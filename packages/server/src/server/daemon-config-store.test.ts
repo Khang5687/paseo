@@ -2009,6 +2009,19 @@ describe("DaemonConfigStore speech settings", () => {
     expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sendMode).toBe("over");
   });
 
+  test("send beep defaults on, saves without rebuilding speech, and clears back to on", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.sendBeep).toBe(true);
+
+    const off = await store.patch({ features: { voiceMode: { sendBeep: false } } });
+    expect(off.features?.voiceMode.sendBeep).toBe(false);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sendBeep).toBe(false);
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { sendBeep: null } } });
+    expect(cleared.features?.voiceMode.sendBeep).toBe(true);
+  });
+
   test("read-back speed defaults to 1.2, saves without rebuilding speech, and refuses wild values", async () => {
     const { paseoHome, store, applied } = createSpeechStore();
     expect(store.get().features?.voiceMode.speechSpeed).toBe(1.2);

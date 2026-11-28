@@ -3229,6 +3229,9 @@ export const es: TranslationResources = {
           'Se envía tras una pausa corta. Di "cancel" justo después del pitido para detenerlo.',
         sendModeOverHint:
           'Se envía cuando terminas con "over". Di "cancel" justo después del pitido para detenerlo.',
+        sendBeep: "Pitido de envío",
+        sendBeepHint:
+          'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Empieza con "Paseo," para preguntar por tus chats. Este modelo responde en voz alta; nada va al chat.',

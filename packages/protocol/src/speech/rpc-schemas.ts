@@ -47,6 +47,9 @@ export const SpeechSettingsSchema = z
         // COMPAT(voiceSpeechSpeed): added after v0.18.1; older daemons omit it.
         // Read-back speed, 1 = normal.
         speechSpeed: z.number().optional(),
+        // COMPAT(voiceSendBeep): added after v0.18.1; older daemons omit it.
+        // `false` silences the send beep.
+        sendBeep: z.boolean().optional(),
         // COMPAT(voiceSideHelper): added after v0.18.1; older daemons omit it.
         // "<provider>/<model>" that answers "Paseo, ..." questions.
         sideHelperModel: z.string().optional(),
@@ -133,6 +136,7 @@ export const SpeechSettingsPatchSchema = z
           .optional(),
         sendMode: z.string().nullable().optional(),
         speechSpeed: z.number().nullable().optional(),
+        sendBeep: z.boolean().nullable().optional(),
         sideHelperModel: z.string().nullable().optional(),
       })
       .passthrough()
