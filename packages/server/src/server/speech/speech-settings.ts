@@ -85,7 +85,9 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     const configured = site?.provider === provider ? site : undefined;
     const { apiKey, ...fields } = configured ?? {};
     const openaiModelEnv = kind === "stt" ? "STT_MODEL" : "TTS_MODEL";
-    recordOverride(`${path}.model`, [provider === "openai" ? openaiModelEnv : localModelEnv]);
+    if (provider !== "elevenlabs") {
+      recordOverride(`${path}.model`, [provider === "openai" ? openaiModelEnv : localModelEnv]);
+    }
     if (kind === "stt") {
       const languageVars =
         path === "features.dictation.stt"
@@ -107,6 +109,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       if (kind === "stt") {
         recordOverride(`${path}.confidenceThreshold`, ["STT_CONFIDENCE_THRESHOLD"]);
       } else recordOverride(`${path}.voice`, ["TTS_VOICE"]);
+    } else if (provider === "elevenlabs") {
+      recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
     } else if (kind === "tts") {
       recordOverride(`${path}.speakerId`, ["PASEO_VOICE_LOCAL_TTS_SPEAKER_ID"]);
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
@@ -118,6 +122,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       ...(provider === "openai"
         ? { hasApiKey: typeof apiKey === "string" && apiKey.trim().length > 0 }
         : {}),
+      // ElevenLabs keeps its key in the daemon environment, so only its presence is reported.
+      ...(provider === "elevenlabs" ? { hasApiKey: Boolean(env.ELEVENLABS_API_KEY?.trim()) } : {}),
     };
   }
 

@@ -134,6 +134,14 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
       voice: z.string().trim().min(1).optional(),
     })
     .strict(),
+  // The API key comes from ELEVENLABS_API_KEY in the daemon environment, never from this file.
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      model: SpeechModelSchema,
+      voice: z.string().trim().min(1).optional(),
+    })
+    .strict(),
 ]);
 
 const FeatureDictationSchema = z
