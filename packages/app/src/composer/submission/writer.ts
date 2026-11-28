@@ -1,3 +1,4 @@
+import type { AttachmentMetadata } from "@/attachments/types";
 import type { MessageSubmissionWriter } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
@@ -9,11 +10,15 @@ import {
 
 function recordSentMessageImages(serverId: string, agentId: string, message: UserMessageItem) {
   if (!message.clientMessageId || !message.images) return;
+  const images = message.images.filter(
+    (image): image is AttachmentMetadata => image.storageType !== "daemon-upload",
+  );
+  if (images.length === 0) return;
   useSentMessageImagesStore.getState().record({
     serverId,
     agentId,
     messageId: message.clientMessageId,
-    images: message.images,
+    images,
   });
 }
 

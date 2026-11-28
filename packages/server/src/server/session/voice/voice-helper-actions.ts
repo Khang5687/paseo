@@ -21,11 +21,7 @@ import { z } from "zod";
 
 import { prepareTextForSpeech } from "./speech-text.js";
 import { interpretSpokenAnswer, parseSpokenQuestions } from "./spoken-question.js";
-import {
-  SPOKEN_CHAT_LIMIT,
-  spokenChatName,
-  type VoiceChatTarget,
-} from "./voice-navigate.js";
+import { SPOKEN_CHAT_LIMIT, spokenChatName, type VoiceChatTarget } from "./voice-navigate.js";
 import type { SideHelperAgentState } from "./voice-side-helper.js";
 
 /** Words of the message read back before it is cut with "..."; the whole text is still sent. */

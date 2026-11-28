@@ -18,8 +18,7 @@ import type { AgentOwner } from "../agent-owner.js";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
 import { startCreatedAgentInitialPrompt } from "../agent-prompt.js";
 import { resolveCreateAgentTitles } from "../create-agent-title.js";
-import { buildAgentPrompt } from "../prompt-attachments.js";
-import { saveInlineImages } from "../prompt-image-files.js";
+import { resolveAgentPrompt } from "../prompt-attachments.js";
 import { normalizeClientMessageId, resolveClientMessageId } from "../../client-message-id.js";
 import { resolveRequiredProviderModel, type ResolvedProviderModel } from "../mcp-shared.js";
 import {
@@ -256,15 +255,13 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
-  const prompt = buildAgentPrompt(
-    trimmedPrompt ?? "",
-    input.images,
-    input.attachments,
-    input.attachmentRefs,
-    input.images?.length
-      ? await saveInlineImages(requirePaseoHome(dependencies), input.images, input.attachmentRefs)
-      : undefined,
-  );
+  const prompt = await resolveAgentPrompt({
+    paseoHome: input.images?.length ? requirePaseoHome(dependencies) : dependencies.paseoHome,
+    text: trimmedPrompt ?? "",
+    images: input.images,
+    attachments: input.attachments,
+    attachmentRefs: input.attachmentRefs,
+  });
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
   const clientMessageId = normalizeClientMessageId(input.clientMessageId);
   const runOptions: AgentRunOptions | undefined =

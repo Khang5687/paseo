@@ -151,6 +151,7 @@ export interface WorkspaceDescriptor {
   title?: string | null;
   pinnedAt?: string | null;
   labels?: string[];
+  metadata?: Record<string, JsonValue>;
   status: WorkspaceDescriptorPayload["status"];
   statusEnteredAt: Date | null;
   // Absent when no subagent runs, or when the daemon predates the count.
@@ -204,6 +205,7 @@ export function normalizeWorkspaceDescriptor(
     pinnedAt: payload.pinnedAt ?? null,
     // COMPAT(workspaceLabels): old daemons omit assignments.
     labels: payload.labels ?? [],
+    metadata: payload.metadata ?? {},
     status: payload.status,
     statusEnteredAt,
     runningSubagentCount: payload.runningSubagentCount,

@@ -19,11 +19,15 @@ import type { AssistantFileLinkContext, GetDirectorySuggestions } from "./resolv
 export interface AssistantFileLinkDaemonClient {
   readFile?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFile"];
   getDirectorySuggestions: GetDirectorySuggestions;
+  /** Without it, a link to a folder is taken for a file. */
+  listDirectory?: (root: string, path: string) => Promise<unknown>;
 }
 
 export interface AssistantFileLinkResolverConfig {
   client?: AssistantFileLinkDaemonClient | null;
   serverId?: string;
+  /** The workspace the Markdown belongs to, for actions that change its panes. */
+  workspaceId?: string;
   workspaceRoot?: string;
   /**
    * Folders to search for a bare file name after the workspace root misses: the workspace folder
@@ -67,6 +71,7 @@ export function useAssistantFileLinkEnvironmentBridge() {
 export function AssistantFileLinkResolverProvider({
   client,
   serverId,
+  workspaceId,
   workspaceRoot,
   searchRoots,
   getKnownFilePaths,
@@ -79,6 +84,7 @@ export function AssistantFileLinkResolverProvider({
   const configRef = useRef<AssistantFileLinkResolverConfig>({
     client,
     serverId,
+    workspaceId,
     workspaceRoot,
     searchRoots,
     getKnownFilePaths,
@@ -90,6 +96,7 @@ export function AssistantFileLinkResolverProvider({
   configRef.current = {
     client,
     serverId,
+    workspaceId,
     workspaceRoot,
     searchRoots,
     getKnownFilePaths,

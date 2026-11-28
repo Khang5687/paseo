@@ -95,6 +95,8 @@ daemon resolves the note without pushing, so the owner gets one alert.
 the app is in the foreground; a note missing from an online snapshot is
 cancelled. Web has no local reminders.
 
+Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
+
 ## Startup and verification
 
 Wait for the root navigator, host registry, remembered selection, and startup

@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useMemo, useState, type ComponentProps } from "react";
 import { Alert, Platform } from "react-native";
 import { router } from "expo-router";
 import {
@@ -11,11 +11,13 @@ import { withUnistyles } from "react-native-unistyles";
 import {
   useAssistantFileLinkActions,
   useAssistantFileLinkEnvironment,
+  type AssistantFileLinkSource,
 } from "@/assistant-file-links";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
+import { isHttpUrl } from "@/utils/http-url";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import type { Theme } from "@/styles/theme";
@@ -28,6 +30,7 @@ import { buildSavedFileRoute } from "@/utils/host-routes";
 import { formatTimeAgo } from "@/utils/time";
 import { density, resolveDensity } from "@/styles/density";
 import { MarkdownBlockStack } from "./block-stack";
+import { LinkMenu, useLinkMenuLongPress, type LinkMenuSubject } from "./link-menu";
 import { WEB_RENDERERS } from "./renderers";
 import { createMarkdownStyles } from "./styles";
 import { PENDING_MARKDOWN_IMAGE } from "./source";
@@ -112,6 +115,35 @@ const CommandMarkdownPart = memo(function CommandMarkdownPart(props: MarkdownRen
   return <MarkdownPart {...props} commandHints={commandHints} />;
 });
 
+type ReadMarkdownLink =
+  | { kind: "web"; url: string }
+  | { kind: "command"; command: string }
+  | { kind: "source"; source: AssistantFileLinkSource }
+  | { kind: "inert" };
+
+/** The text view, with the long press its menu needs on native. */
+function MarkdownText({
+  onSavedCopyLongPress,
+  ...props
+}: ComponentProps<typeof ThemedMarkdown> & {
+  markdown: string;
+  /** Handles a long press for a link with a saved copy; false leaves it to the link menu. */
+  onSavedCopyLongPress?: (event: LinkLongPressEvent) => boolean;
+}) {
+  const longPress = useLinkMenuLongPress(props.markdown);
+  const onLinkLongPress = useStableEvent((event: LinkLongPressEvent) => {
+    if (onSavedCopyLongPress?.(event)) return;
+    longPress?.onLinkLongPress(event);
+  });
+  return (
+    <ThemedMarkdown
+      {...props}
+      onTouchStart={longPress?.onTouchStart}
+      onLinkLongPress={longPress ? onLinkLongPress : undefined}
+    />
+  );
+}
+
 const MarkdownPart = memo(function MarkdownPart({
   text,
   compact = false,
@@ -129,15 +161,17 @@ const MarkdownPart = memo(function MarkdownPart({
   const actions = useAssistantFileLinkActions();
   const workspaceForgeShorthand = useForgeShorthand();
   const forgeShorthand = external ? null : workspaceForgeShorthand;
+  const environmentMatchesHost =
+    !imageContext.serverId || imageContext.serverId === environment.serverId;
   const client =
     imageContext.client ??
-    (environment.client?.readFile
+    (environmentMatchesHost && environment.client?.readFile
       ? { readFile: environment.client.readFile.bind(environment.client) }
       : undefined);
   const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
     text,
     {
-      workspaceRoot: environment.workspaceRoot,
+      workspaceRoot: environmentMatchesHost ? environment.workspaceRoot : undefined,
       serverId: environment.serverId,
       ...imageContext,
       client,
@@ -150,38 +184,54 @@ const MarkdownPart = memo(function MarkdownPart({
   );
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const findSavedCopy = useSavedLinkCopy();
-  const pressLink = useStableEvent(({ url, sourceType }: LinkPressEvent) => {
+  // What a link is, for pressing it and for its menu alike.
+  const readLink = useStableEvent(({ url, sourceType }: LinkPressEvent): ReadMarkdownLink => {
     if (external) {
       // The parser still autolinks bare http, www and email text; only https links open.
       const safe = pluginOverviewUrl(url);
-      if (safe) void openExternalUrl(safe);
-      return;
+      return safe ? { kind: "web", url: safe } : { kind: "inert" };
     }
     const command = commandHints && matchCommandLink(url, sourceType, commandHints.names);
-    if (command) {
-      commandHints.insert(command);
-      return;
-    }
+    if (command) return { kind: "command", command };
     const forgeUrl = sourceType === "text" ? forgeShorthand?.resolve(url) : null;
-    if (forgeUrl) {
-      void openExternalUrl(forgeUrl);
-      return;
-    }
-    const source = linkSource(url, sourceType);
-    const copy = messageAt === undefined ? null : findSavedCopy(source, messageAt);
-    if (copy) {
-      router.push(buildSavedFileRoute(copy.file));
-      return;
-    }
-    if (onLinkPress && !actions.canResolveFile(source)) onLinkPress(url);
-    else actions.open(source, "preferred");
+    if (forgeUrl) return { kind: "web", url: forgeUrl };
+    return { kind: "source", source: linkSource(url, sourceType) };
   });
-  // Native links have no menu; a long press on a file offers to save it for offline use, and a
-  // link with a saved copy offers to fetch it again. Web links get their actions from the
-  // right-click menu (`renderers.web.tsx`).
+  const pressLink = useStableEvent((event: LinkPressEvent) => {
+    const link = readLink(event);
+    if (link.kind === "web") {
+      void openExternalUrl(link.url);
+    } else if (link.kind === "command") {
+      commandHints?.insert(link.command);
+    } else if (link.kind === "source") {
+      const copy = messageAt === undefined ? null : findSavedCopy(link.source, messageAt);
+      if (copy) {
+        router.push(buildSavedFileRoute(copy.file));
+        return;
+      }
+      if (onLinkPress && !actions.canResolveFile(link.source)) onLinkPress(event.url);
+      else actions.open(link.source, "preferred");
+    }
+  });
+  const describeLink = useStableEvent((pressed: LinkPressEvent): LinkMenuSubject | null => {
+    const link = readLink(pressed);
+    const { serverId, workspaceId, workspaceRoot } = environment;
+    const workspace =
+      !external && serverId && workspaceRoot ? { serverId, workspaceId, workspaceRoot } : null;
+    const web = (url: string) =>
+      isHttpUrl(url) ? ({ kind: "web", url, workspace } as const) : null;
+    if (link.kind === "web") return web(link.url);
+    if (link.kind !== "source") return null;
+    const inspection = actions.inspect(link.source);
+    if (inspection?.kind === "url") return web(inspection.url);
+    if (!inspection || !workspace) return null;
+    return { kind: "path", source: link.source, inspection, workspace };
+  });
+  // A link with a saved copy offers on long press to open or fetch it again; any other link
+  // gets the link menu (`link-menu`). Saving a file for offline use sits in that menu.
   const { t } = useTranslation();
   const saveOffline = useSaveFileLinkOffline();
-  const longPressLink = useStableEvent(({ url }: LinkLongPressEvent) => {
+  const longPressLink = useStableEvent(({ url }: LinkLongPressEvent): boolean => {
     const source = linkSource(url);
     const copy = messageAt === undefined ? null : findSavedCopy(source, messageAt);
     if (copy) {
@@ -211,13 +261,9 @@ const MarkdownPart = memo(function MarkdownPart({
         ],
         { cancelable: true },
       );
-      return;
+      return true;
     }
-    if (!actions.canResolveFile(source)) return;
-    Alert.alert(url, undefined, [
-      { text: t("offlineFiles.saveOffline"), onPress: () => saveOffline(source) },
-      { text: t("common.actions.cancel"), style: "cancel" },
-    ]);
+    return false;
   });
   const pressImage = useStableEvent(({ url }: { url: string }) => {
     if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
@@ -239,42 +285,44 @@ const MarkdownPart = memo(function MarkdownPart({
   }, [markdown, canRun]);
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
-      <MarkdownBlockStack imageSources={imageSources}>
-        {segments.map((segment) => {
-          const key = `${segment.kind}:${segment.id}`;
-          if (segment.kind === "mermaid") return <MermaidFence key={key} code={segment.source} />;
-          if (segment.kind === "shell")
+      <LinkMenu describeLink={describeLink}>
+        <MarkdownBlockStack imageSources={imageSources}>
+          {segments.map((segment) => {
+            const key = `${segment.kind}:${segment.id}`;
+            if (segment.kind === "mermaid") return <MermaidFence key={key} code={segment.source} />;
+            if (segment.kind === "shell")
+              return (
+                <CodeFence
+                  key={key}
+                  code={segment.source}
+                  language={segment.language}
+                  meta={segment.meta}
+                />
+              );
             return (
-              <CodeFence
+              <MarkdownText
                 key={key}
-                code={segment.source}
-                language={segment.language}
-                meta={segment.meta}
+                markdown={segment.source}
+                uniProps={pickMarkdownStyle(compact, muted)}
+                flavor="github"
+                selectable={selectable}
+                md4cFlags={external ? EXTERNAL_MD4C_FLAGS : MD4C_FLAGS}
+                linkRecognition={linkRecognition}
+                enableTaskListItemToggle={false}
+                enableLinkPreview={false}
+                enableBlockContextMenu={false}
+                contextMenuItems={contextMenuItems}
+                // JS reveal owns pacing; native fade animation is a separate experiment.
+                streamingAnimation={false}
+                onLinkPress={pressLink}
+                onSavedCopyLongPress={isNative ? longPressLink : undefined}
+                onImagePress={pressImage}
+                renderers={isWeb ? WEB_RENDERERS : undefined}
               />
             );
-          return (
-            <ThemedMarkdown
-              key={key}
-              markdown={segment.source}
-              uniProps={pickMarkdownStyle(compact, muted)}
-              flavor="github"
-              selectable={selectable}
-              md4cFlags={external ? EXTERNAL_MD4C_FLAGS : MD4C_FLAGS}
-              linkRecognition={linkRecognition}
-              enableTaskListItemToggle={false}
-              enableLinkPreview={false}
-              enableBlockContextMenu={false}
-              contextMenuItems={contextMenuItems}
-              // JS reveal owns pacing; native fade animation is a separate experiment.
-              streamingAnimation={false}
-              onLinkPress={pressLink}
-              onLinkLongPress={isNative ? longPressLink : undefined}
-              onImagePress={pressImage}
-              renderers={isWeb ? WEB_RENDERERS : undefined}
-            />
-          );
-        })}
-      </MarkdownBlockStack>
+          })}
+        </MarkdownBlockStack>
+      </LinkMenu>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
     </MarkdownStreamingContext.Provider>
   );

@@ -203,3 +203,26 @@ export function matchEncodedImageRefs<T extends { imageIndex?: number }>(
   if (!refs || (encodedImages?.length ?? 0) === (images?.length ?? 0)) return refs;
   return refs.filter((ref) => ref.imageIndex === undefined);
 }
+
+/**
+ * Uploaded images travel as `uploaded_file` attachments appended after the other attachments, so
+ * image refs address them by attachment index instead of `images` index.
+ */
+export function remapImageRefsToUploadedAttachments<T extends { imageIndex?: number }>(
+  refs: T[] | undefined,
+  input: { uploadedCount: number; imageCount: number; attachmentOffset: number },
+): Array<Omit<T, "imageIndex"> & { attachmentIndex?: number; imageIndex?: number }> | undefined {
+  if (!refs) return refs;
+  const aligned = input.uploadedCount === input.imageCount;
+  const result: Array<Omit<T, "imageIndex"> & { attachmentIndex?: number; imageIndex?: number }> =
+    [];
+  for (const ref of refs) {
+    if (ref.imageIndex === undefined) {
+      result.push(ref);
+    } else if (aligned) {
+      const { imageIndex, ...rest } = ref;
+      result.push({ ...rest, attachmentIndex: input.attachmentOffset + imageIndex });
+    }
+  }
+  return result;
+}

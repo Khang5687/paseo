@@ -6,7 +6,7 @@ import type { AgentMessageDelivery } from "./agent-messages/index.js";
 import { sendPromptToAgent, waitForAgentRunStartWithTimeout } from "./agent-prompt.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { saveInlineImages } from "./prompt-image-files.js";
-import { buildAgentPrompt } from "./prompt-attachments.js";
+import { resolveAgentPrompt } from "./prompt-attachments.js";
 
 export interface AgentMessageQueueDispatcherOptions {
   agentManager: AgentManager;
@@ -188,13 +188,14 @@ export class AgentMessageQueueDispatcher {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         agentId,
-        prompt: buildAgentPrompt(
-          message.text,
-          message.images,
-          message.attachments,
-          message.attachmentRefs,
-          await this.savedImagePaths(message),
-        ),
+        prompt: await resolveAgentPrompt({
+          paseoHome: this.paseoHome,
+          text: message.text,
+          images: message.images,
+          attachments: message.attachments,
+          attachmentRefs: message.attachmentRefs,
+          imagePaths: await this.savedImagePaths(message),
+        }),
         messageId: message.id,
         activeTurnBehavior: options.activeTurnBehavior ?? "steer",
         clearPendingPermissions: true,

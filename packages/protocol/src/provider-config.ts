@@ -74,6 +74,7 @@ export const ProviderOverrideSchema = z.object({
   additionalModels: z.array(ProviderProfileModelSchema).optional(),
   // Model IDs hidden from model lists and refused for new selections; absent means none.
   disabledModels: z.array(z.string().min(1)).optional(),
+  shownModels: z.array(z.string()).optional(),
   disallowedTools: z.array(z.string()).optional(),
   paseoTools: ProviderPaseoToolsPolicySchema.optional(),
   featureDefaults: ProviderFeatureDefaultsSchema.optional(),

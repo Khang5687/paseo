@@ -1,5 +1,12 @@
 import { Text } from "react-native";
-import { forwardRef, useCallback, useMemo, useState, type ComponentProps } from "react";
+import {
+  forwardRef,
+  useCallback,
+  useMemo,
+  useState,
+  type ComponentProps,
+  type MouseEvent,
+} from "react";
 import type {
   CodeBlockRendererProps,
   LinkRendererProps,
@@ -8,11 +15,11 @@ import type {
 import { StyleSheet } from "react-native-unistyles";
 import { useFileLink } from "@/assistant-file-links";
 import { CodeFence } from "@/code-run/fence";
-import { FileLinkContextMenu } from "@/assistant-file-links/context-menu";
 import { MARKDOWN_COPY_RECOGNIZED_LINK_ATTRIBUTE } from "@/assistant-selection-copy/markup";
-import { useSaveFileLinkOffline } from "@/offline-files/use-save-offline";
 import { useForgeShorthand } from "@/git/forge-shorthand";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
+import { useStableEvent } from "@/hooks/use-stable-event";
+import { useOpenLinkMenu } from "./link-menu";
 import { MermaidFence } from "./fence/mermaid";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { WebBlockquote } from "./quote-block.web";
@@ -33,10 +40,8 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
     () => (forgeUrl ? markdownLinkSource(forgeUrl) : markdownLinkSource(link.url, link.sourceType)),
     [forgeUrl, link.url, link.sourceType],
   );
-  const { tooltipPath, fileCandidate, onHoverIn, resolveFile } = useFileLink(source);
+  const { tooltipPath, onHoverIn } = useFileLink(source);
   const tooltip = forgeUrl ?? tooltipPath;
-  const saveFileLinkOffline = useSaveFileLinkOffline();
-  const saveOffline = useCallback(() => saveFileLinkOffline(source), [saveFileLinkOffline, source]);
   const [hovered, setHovered] = useState(false);
   const handleMouseEnter = useCallback(() => setHovered(true), []);
   const handleMouseLeave = useCallback(() => setHovered(false), []);
@@ -57,6 +62,13 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
         : anchorProps,
     [anchorProps, recognized],
   );
+  const openLinkMenu = useOpenLinkMenu();
+  const handleContextMenu = useStableEvent((event: MouseEvent) => {
+    const point = { x: event.pageX, y: event.pageY };
+    if (!openLinkMenu?.({ url: link.url, sourceType: link.sourceType }, point)) return;
+    event.preventDefault();
+    event.stopPropagation();
+  });
   const anchor = (
     <a
       {...copyAnchorProps}
@@ -64,6 +76,7 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
       style={anchorStyle}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
+      onContextMenu={handleContextMenu}
     >
       {children}
     </a>
@@ -71,19 +84,7 @@ function WebLink({ link, anchorProps, children }: LinkRendererProps) {
   return (
     <Tooltip delayDuration={400}>
       <TooltipTrigger asChild onHoverIn={onHoverIn}>
-        <InlineLinkTrigger>
-          {fileCandidate ? (
-            <FileLinkContextMenu
-              fileCandidate={fileCandidate}
-              resolveFile={resolveFile}
-              onSaveOffline={saveOffline}
-            >
-              {anchor}
-            </FileLinkContextMenu>
-          ) : (
-            anchor
-          )}
-        </InlineLinkTrigger>
+        <InlineLinkTrigger>{anchor}</InlineLinkTrigger>
       </TooltipTrigger>
       {tooltip ? (
         <TooltipContent side="top" align="start" maxWidth={520}>

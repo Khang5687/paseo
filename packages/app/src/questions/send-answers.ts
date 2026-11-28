@@ -6,7 +6,6 @@ import type {
 import { dispatchComposerAgentMessage, type ComposerSendClient } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
-import { encodeImages } from "@/utils/encode-images";
 import { buildAnswerMessage } from "./answer-message";
 import { clearQuestionAnswers } from "./answer-store";
 
@@ -34,7 +33,6 @@ export async function sendQuestionAnswers(input: {
       kind: "file" as const,
       attachment: { type: "uploaded_file" as const, ...file },
     })),
-    encodeImages,
     submission: createMessageSubmissionWriter(serverId),
     activeTurnBehavior,
     activeTurnId:

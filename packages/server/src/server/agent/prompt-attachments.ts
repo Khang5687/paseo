@@ -1,13 +1,26 @@
 import { getForgeDefinitionOrNeutral } from "@getpaseo/protocol/forge-manifest";
-import type { AgentAttachment, InlineAttachmentRef } from "@getpaseo/protocol/messages";
+import type {
+  AgentAttachment,
+  InlineAttachmentRef,
+  UploadedFileAttachment,
+  UploadedImage,
+} from "@getpaseo/protocol/messages";
 import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import { readUploadedImageFile } from "../file-upload/index.js";
+import { saveInlineImages } from "./prompt-image-files.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
 
 const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
 
+export interface ResolvedPromptImage {
+  data: string;
+  mimeType: string;
+  uploadedImage?: UploadedImage;
+}
+
 export function buildAgentPrompt(
   text: string,
-  images?: Array<{ data: string; mimeType: string }>,
+  images?: Array<ResolvedPromptImage>,
   attachments?: AgentAttachment[],
   attachmentRefs?: InlineAttachmentRef[],
   // Where the daemon saved each image (see saveInlineImages), in image order.
@@ -63,7 +76,12 @@ export function buildAgentPrompt(
     const label =
       imageLabels.get(index) ?? (path === undefined ? undefined : `Image #${index + 1}`);
     if (label !== undefined) blocks.push(inlineRefNote(`[${label}]:${path ? ` ${path}` : ""}`));
-    blocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+    blocks.push({
+      type: "image",
+      data: image.data,
+      mimeType: image.mimeType,
+      ...(image.uploadedImage ? { uploadedImage: image.uploadedImage } : {}),
+    });
   });
   blocks.push(...otherAttachments);
   return blocks;
@@ -113,6 +131,88 @@ export function splitInlineRefNotes(text: string): {
       .trim(),
     files,
   };
+}
+
+function isUploadedImageAttachment(
+  attachment: AgentAttachment,
+): attachment is UploadedFileAttachment & { role: "image" } {
+  return attachment.type === "uploaded_file" && attachment.role === "image";
+}
+
+/**
+ * The prompt for a request: uploaded image attachments (`role: "image"`) become native image
+ * blocks, pasted base64 images are saved to files, and `attachmentRefs` label both in the notes.
+ * `imagePaths` skips saving the pasted images again (the queue saves once per message).
+ */
+export async function resolveAgentPrompt(input: {
+  paseoHome?: string;
+  text: string;
+  images?: Array<{ data: string; mimeType: string }>;
+  attachments?: AgentAttachment[];
+  attachmentRefs?: InlineAttachmentRef[];
+  imagePaths?: readonly string[];
+}): Promise<AgentPromptInput> {
+  const inlineImages = input.images ?? [];
+  const resolvedImages: ResolvedPromptImage[] = [...inlineImages];
+  const imagePaths: string[] = [];
+  if (inlineImages.length > 0) {
+    const saved =
+      input.imagePaths ??
+      (input.paseoHome
+        ? await saveInlineImages(input.paseoHome, inlineImages, input.attachmentRefs)
+        : undefined);
+    if (saved) {
+      inlineImages.forEach((_image, index) => {
+        imagePaths[index] = saved[index] as string;
+      });
+    }
+  }
+
+  // Refs index the request's own arrays; moving an attachment out shifts them.
+  const imageIndexByAttachment = new Map<number, number>();
+  const attachmentIndexByOriginal = new Map<number, number>();
+  const remainingAttachments: AgentAttachment[] = [];
+  for (const [originalIndex, attachment] of (input.attachments ?? []).entries()) {
+    if (!isUploadedImageAttachment(attachment)) {
+      attachmentIndexByOriginal.set(originalIndex, remainingAttachments.length);
+      remainingAttachments.push(attachment);
+      continue;
+    }
+    if (!input.paseoHome) {
+      throw new Error("paseoHome is required to resolve uploaded image attachments.");
+    }
+    const uploadedImage: UploadedImage = {
+      id: attachment.id,
+      fileName: attachment.fileName,
+      mimeType: attachment.mimeType,
+      size: attachment.size,
+      path: attachment.path,
+    };
+    const file = await readUploadedImageFile({ paseoHome: input.paseoHome, uploadedImage });
+    imageIndexByAttachment.set(originalIndex, resolvedImages.length);
+    imagePaths[resolvedImages.length] = file.resolvedPath;
+    resolvedImages.push({
+      data: file.bytes.toString("base64"),
+      mimeType: attachment.mimeType,
+      uploadedImage: { ...uploadedImage, size: file.size, path: file.resolvedPath },
+    });
+  }
+
+  const attachmentRefs = input.attachmentRefs?.flatMap((ref): InlineAttachmentRef[] => {
+    if (ref.attachmentIndex === undefined) return [ref];
+    const imageIndex = imageIndexByAttachment.get(ref.attachmentIndex);
+    if (imageIndex !== undefined) return [{ label: ref.label, imageIndex }];
+    const attachmentIndex = attachmentIndexByOriginal.get(ref.attachmentIndex);
+    return attachmentIndex === undefined ? [] : [{ label: ref.label, attachmentIndex }];
+  });
+
+  return buildAgentPrompt(
+    input.text,
+    resolvedImages,
+    remainingAttachments,
+    attachmentRefs,
+    imagePaths.length > 0 ? imagePaths : undefined,
+  );
 }
 
 export function renderPromptAttachmentAsText(attachment: AgentAttachment): string {
