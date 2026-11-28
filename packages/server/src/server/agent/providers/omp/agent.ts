@@ -2312,7 +2312,6 @@ export class OmpAgentSession implements AgentSession {
         return;
       case "turn_start":
         this.activeTurnStarted = true;
-        this.providerIdleWait += 1;
         this.clearNoTurnBuffers();
         if (this.outOfBandTurnStartAnnounced) {
           this.outOfBandTurnStartAnnounced = false;

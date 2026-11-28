@@ -138,6 +138,7 @@ export function compactWorkspace(workspace: unknown): unknown {
     projectId: workspace.projectId,
     isolation: workspace.isolation === "worktree" ? "worktree" : undefined,
     background: workspace.background,
+    metadata: workspace.metadata,
   });
 }
 

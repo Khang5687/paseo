@@ -385,6 +385,10 @@ describe("resolveAgentPrompt uploaded images", () => {
 
     expect(prompt).toEqual([
       { type: "text", text: "What is in this image?" },
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("[Image #1]:"),
+      }),
       {
         type: "image",
         data: rawBytes.toString("base64"),
@@ -424,6 +428,10 @@ describe("resolveAgentPrompt uploaded images", () => {
     });
 
     expect(prompt).toEqual([
+      expect.objectContaining({
+        type: "text",
+        text: expect.stringContaining("[Image #1]:"),
+      }),
       {
         type: "image",
         data: rawBytes.toString("base64"),

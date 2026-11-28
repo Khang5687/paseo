@@ -7025,6 +7025,10 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
       expect(dispatched[0]).toEqual({
         prompt: [
           { type: "text", text: "Approve decision D4" },
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining("[Image #1]:"),
+          }),
           { type: "image", data: "aW1n", mimeType: "image/png" },
         ],
         sessionMode: "plan",

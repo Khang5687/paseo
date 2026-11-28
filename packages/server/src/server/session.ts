@@ -10818,8 +10818,13 @@ export class Session {
         ? this.messageReceipts.send({
             agentId,
             messageId: msg.messageId,
+            // The caller's input, not the resolved prompt: saving pasted images names each copy
+            // by a counter, so a retry's prompt differs from the first one's.
             request: {
-              prompt,
+              text: msg.text,
+              images: msg.images,
+              attachments: msg.attachments,
+              attachmentRefs: msg.attachmentRefs,
               sourceAgentId: msg.sourceAgentId,
               sourceAgentServerId: msg.sourceAgentServerId,
               sessionMode: msg.sessionMode,

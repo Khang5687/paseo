@@ -1781,9 +1781,9 @@ describe("OMP agent client and session", () => {
       // The continuation run outlasts the first yield's idle deadline; that wait must not
       // fail the turn.
       const runtime = omp.runtime();
+      vi.setSystemTime(Date.now() + 3_600_000);
       runtime.beginTurn();
       runtime.streamAssistantText("second run", "omp-assistant-2");
-      vi.setSystemTime(Date.now() + 3_600_000);
       scheduler.retry();
       await waitForImmediate();
       expect(omp.turnFailures()).toEqual([]);
