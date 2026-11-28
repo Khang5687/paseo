@@ -103,6 +103,18 @@ describe("CloudWithLocalFallbackTts", () => {
     expect(logger.warn).toHaveBeenCalledTimes(2);
   });
 
+  test("reports the voice the next sentence would use, so cached clips can be made again", async () => {
+    const { tts, cloud, advance } = setup();
+    expect(tts.activeVoice()).toBe("cloud");
+
+    cloud.synthesizeSpeech.mockRejectedValueOnce(new Error("down"));
+    await tts.synthesizeSpeech("One.");
+    expect(tts.activeVoice()).toBe("local");
+
+    advance(CLOUD_TTS_RETRY_AFTER_MS);
+    expect(tts.activeVoice()).toBe("cloud");
+  });
+
   test("an error from the local voice is not hidden", async () => {
     const { tts, cloud, local } = setup();
     cloud.synthesizeSpeech.mockRejectedValueOnce(new Error("down"));

@@ -26,6 +26,10 @@ export class CloudWithLocalFallbackTts implements TextToSpeechProvider {
     private readonly now: () => number = Date.now,
   ) {}
 
+  activeVoice(): string {
+    return this.now() >= this.retryAt ? "cloud" : "local";
+  }
+
   async synthesizeSpeech(
     text: string,
     options?: SpeechSynthesisOptions,

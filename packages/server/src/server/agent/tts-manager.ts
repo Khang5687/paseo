@@ -38,14 +38,16 @@ interface SpeechClip {
 
 interface CachedSpeechClip {
   speed: number | undefined;
+  voice: string | undefined;
   clip: Promise<SpeechClip>;
 }
 
 /**
  * Short fixed lines ("One sec.") synthesized once and kept in memory, so they play the moment
  * they are due. Keyed by the provider, so a new voice setting (a new provider) makes new clips
- * and the old ones go with the old provider. A clip also remembers the speed it was made at: a
- * changed speed makes it again.
+ * and the old ones go with the old provider. A clip also remembers the speed and, for a provider
+ * that switches voices by itself (ElevenLabs with its local fallback), the voice it was made
+ * with: a change in either makes it again.
  */
 const speechClips = new WeakMap<TextToSpeechProvider, Map<string, CachedSpeechClip>>();
 
@@ -217,10 +219,11 @@ export class TTSManager {
       speechClips.set(tts, clips);
     }
     const speed = this.resolveSpeed();
+    const voice = tts.activeVoice?.();
     const cached = clips.get(text);
-    if (cached && cached.speed === speed) return cached.clip;
+    if (cached && cached.speed === speed && cached.voice === voice) return cached.clip;
     const clip = readSpeechClip(tts, text, speed);
-    const entry = { speed, clip };
+    const entry = { speed, voice, clip };
     clips.set(text, entry);
     const forget = clips;
     clip.catch(() => {

@@ -29,7 +29,7 @@ A local `tts.speed` or `PASEO_VOICE_LOCAL_TTS_SPEED` that predates the setting i
 - **Kokoro is a required model while ElevenLabs is selected** (`providers/local/runtime.ts`), so it downloads and loads as the fallback. Voice readiness shows "unavailable" until it has downloaded. With no key the local voice speaks alone (one warn); with no local voice ElevenLabs speaks alone.
 - **Speed.** ElevenLabs takes 0.7 to 1.2. `ElevenLabsTTS` clamps the request and stretches the PCM by the remainder (`time-stretch.ts`, WSOLA, keeps pitch). At 1.2 and below there is no stretching. Quality of a large remainder (2.0 asks for 1.67) was not judged by ear.
 - **Format.** PCM 24 kHz (`pcm;rate=24000`), buffered per sentence like the OpenAI provider.
-- **The "One sec." cue** is cached per provider object. A cue made while ElevenLabs is down is made by Kokoro and stays until the provider or speed changes.
+- **The "One sec." cue** is cached per provider object, speed and voice. `CloudWithLocalFallbackTts.activeVoice()` says `cloud` or `local`; when it changes (an outage starts, or the 30 s rest ends) the next cue request makes the clip again, so a Kokoro cue does not outlive the outage.
 
 ## Checking it again
 

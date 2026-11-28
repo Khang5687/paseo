@@ -176,6 +176,8 @@ const FeatureVoiceModeSchema = z
     sendMode: z.enum(["auto", "over"]).optional(),
     // How fast read-back is spoken, 1 = normal. Every TTS provider maps it to its own speed.
     speechSpeed: z.number().min(MIN_SPEECH_SPEED).max(MAX_SPEECH_SPEED).optional(),
+    // The short beep before a spoken message goes out. On unless `false`.
+    sendBeep: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
   })

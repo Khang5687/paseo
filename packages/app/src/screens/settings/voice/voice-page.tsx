@@ -66,6 +66,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const sideHelperSupported = useHostFeature(serverId, "voiceSideHelper");
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
+  const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -97,6 +98,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendMode = useCallback(
     (sendMode: VoiceSendMode) => saveSwitch({ voiceMode: { sendMode } }),
+    [saveSwitch],
+  );
+  const setSendBeep = useCallback(
+    (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
     [saveSwitch],
   );
   const setSpeechSpeed = useCallback(
@@ -180,6 +185,16 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             <SendModeRow
               value={features.voiceMode.sendMode === "over" ? "over" : "auto"}
               onChange={setSendMode}
+            />
+          ) : null}
+          {sendBeepSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.sendBeep")}
+              hint={t("settings.voice.voiceMode.sendBeepHint")}
+              envVar={undefined}
+              value={features.voiceMode.sendBeep !== false}
+              onChange={setSendBeep}
+              testID="voice-send-beep"
             />
           ) : null}
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (
@@ -322,16 +337,22 @@ function FeatureSwitchRow({
   envVar,
   value,
   onChange,
+  testID,
 }: {
   label: string;
   hint: string;
   envVar: string | undefined;
   value: boolean;
   onChange: (value: boolean) => void;
+  testID?: string;
 }) {
   const { t } = useTranslation();
   return (
-    <SettingsRow label={label} hint={envVar ? t("settings.voice.setBy", { name: envVar }) : hint}>
+    <SettingsRow
+      label={label}
+      hint={envVar ? t("settings.voice.setBy", { name: envVar }) : hint}
+      testID={testID}
+    >
       <Switch
         value={value}
         onValueChange={onChange}

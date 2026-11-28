@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VoiceSession, type VoiceArrival, type VoiceSessionHost } from "./voice-session.js";
 import { SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
+import { sendCuePcm } from "./send-cue.js";
 import type { VoiceSendMode } from "./send-words.js";
 import type { VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { findHostMatches, type VoiceHostChats } from "@getpaseo/protocol/voice/chat-match";
@@ -145,7 +146,11 @@ function createFakeHost(): FakeVoiceHost {
 
 function createVoiceSession(
   tts: TextToSpeechProvider | null = null,
-  options: { sendMode?: () => VoiceSendMode; navMemory?: VoiceNavMemory } = {},
+  options: {
+    sendMode?: () => VoiceSendMode;
+    sendBeep?: () => boolean;
+    navMemory?: VoiceNavMemory;
+  } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
   const detector = new FakeVoiceTurnDetectionSession();
@@ -171,7 +176,7 @@ function createVoiceSession(
       },
     },
     stt,
-    voice: { turnDetection, sendMode: options.sendMode },
+    voice: { turnDetection, sendMode: options.sendMode, sendBeep: options.sendBeep },
     navMemory: options.navMemory,
   });
   return {
@@ -188,6 +193,12 @@ function createVoiceSession(
 
 function isAudioOutput(message: SessionOutboundMessage): boolean {
   return message.type === "audio_output";
+}
+
+function isBeep(message: SessionOutboundMessage): boolean {
+  return (
+    message.type === "audio_output" && message.payload.audio === sendCuePcm().toString("base64")
+  );
 }
 
 /** A TTS whose clips the tests play back at once (see `acknowledgeAudio`). */
@@ -627,6 +638,32 @@ describe("VoiceSession send words", () => {
     expect(host.spokenInput).toEqual([]);
     await vi.waitFor(() => expect(spokenAnnouncements(host)).toEqual(["Cancelled."]));
     expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS, null]);
+    await voiceSession.cleanup();
+  });
+
+  test("with the beep off the hold and 'cancel' work silently, and turning it on applies at once", async () => {
+    vi.useFakeTimers();
+    let beep = false;
+    const setup = createVoiceSession(playedTts, { sendBeep: () => beep });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Delete the staging database.", "segment-1");
+    expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS]);
+    await sayTurn(detector, sttSession, "Cancel.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    expect(host.emitted.some(isBeep)).toBe(false);
+
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-3");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+    expect(host.emitted.some(isBeep)).toBe(false);
+
+    beep = true;
+    await sayTurn(detector, sttSession, "Fix the build.", "segment-4");
+    await vi.waitFor(() => expect(host.emitted.some(isBeep)).toBe(true));
     await voiceSession.cleanup();
   });
 

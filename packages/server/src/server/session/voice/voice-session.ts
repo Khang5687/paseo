@@ -292,6 +292,8 @@ export interface VoiceSessionOptions {
     sendMode?: () => VoiceSendMode;
     /** The host's read-back speed, read at every sentence so a settings change applies at once. */
     speechSpeed?: () => number;
+    /** Whether the send beep plays, read at every utterance so a settings change applies at once. */
+    sendBeep?: () => boolean;
   };
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -430,7 +432,9 @@ export class VoiceSession {
     this.sendGate = new VoiceSendGate({
       getMode: resolveSendMode,
       send: (text) => this.deliverSpokenMessage(text),
-      playSendCue: () => this.playSendCue(),
+      playSendCue: () => {
+        if (voice?.sendBeep?.() !== false) this.playSendCue();
+      },
       speak: (text) => this.queueAnnouncement(text),
       setExpectingShortWord: (expecting) => {
         this.expectingShortWord = expecting;
