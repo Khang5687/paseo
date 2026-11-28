@@ -3270,6 +3270,7 @@ export const en = {
       providers: {
         local: "Local",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "Voice",
       save: "Save",
@@ -3319,6 +3320,11 @@ export const en = {
         missingKey: "API key missing",
         baseUrl: "Base URL",
         baseUrlHint: "For OpenAI-compatible servers. Leave empty to use OpenAI.",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs reads its API key from ELEVENLABS_API_KEY in the host's environment. If ElevenLabs can't be reached, the local voice reads instead.",
+        voiceId: "Voice ID",
+        voiceIdPlaceholder: "Default voice",
       },
       models: {
         loading: "Loading models...",

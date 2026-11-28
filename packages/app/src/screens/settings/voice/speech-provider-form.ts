@@ -51,6 +51,10 @@ export interface SpeechProviderFormState {
   openAiModel: string;
   language: string;
   voice: string;
+  /** The ElevenLabs voice id; empty keeps the host's default voice. */
+  elevenLabsVoice: string;
+  /** The host is set to ElevenLabs but cannot find ELEVENLABS_API_KEY. */
+  elevenLabsKeyMissing: boolean;
   fields: Record<SpeechProviderField, SpeechProviderFieldSource>;
   saving: boolean;
   canSave: boolean;
@@ -72,6 +76,7 @@ export interface SpeechProviderFormModel {
   setOpenAiModel: (value: string) => void;
   setLanguage: (value: string) => void;
   setVoice: (value: string) => void;
+  setElevenLabsVoice: (value: string) => void;
   /** Sends the changed fields through `save`; the inputs survive a failed save. */
   save: (
     save: (patch: SpeechSettingsPatch) => Promise<unknown>,
@@ -96,6 +101,8 @@ export function openSpeechProviderForm(
     voice: resolveOpenAiVoice(savedOpenAi?.voice),
   };
   const initialLanguage = site.language ?? "";
+  const savedElevenLabs = site.provider === "elevenlabs" ? site : undefined;
+  const initialElevenLabsVoice = savedElevenLabs?.voice ?? "";
   // The daemon reports env vars for the provider that is in effect, so they only describe the
   // provider-specific fields while that provider is selected. Language applies to either STT provider.
   const savedFields = buildFieldSources(siteId, envOverrides);
@@ -114,6 +121,8 @@ export function openSpeechProviderForm(
     savedLocalModel: site.provider === "local" ? site.model : undefined,
     apiKey: "",
     hasSavedApiKey: savedOpenAi?.hasApiKey ?? false,
+    elevenLabsVoice: initialElevenLabsVoice,
+    elevenLabsKeyMissing: savedElevenLabs !== undefined && !savedElevenLabs.hasApiKey,
     ...initialOpenAi,
     language: initialLanguage,
     fields: savedFields,
@@ -132,6 +141,9 @@ export function openSpeechProviderForm(
   function isChanged(next: SpeechProviderFormState): boolean {
     if (next.provider !== site.provider) return true;
     if (kind === "stt" && next.language.trim() !== initialLanguage) return true;
+    if (next.provider === "elevenlabs") {
+      return next.elevenLabsVoice.trim() !== initialElevenLabsVoice;
+    }
     if (next.provider === "local") {
       return next.localModel !== null && next.localModel !== next.savedLocalModel;
     }
@@ -160,6 +172,13 @@ export function openSpeechProviderForm(
           ? { model: next.localModel }
           : {}),
       };
+    }
+    if (next.provider === "elevenlabs") {
+      const voice = next.elevenLabsVoice.trim();
+      const voiceChanged = voice !== initialElevenLabsVoice;
+      const voicePatch: Record<string, string | null> =
+        !next.fields.voice.readOnly && voiceChanged ? { voice: voice || null } : {};
+      return { provider: "elevenlabs", ...voicePatch };
     }
     const patch: Record<string, string | null> = { provider: "openai", ...languagePatch };
     const apiKey = next.apiKey.trim();
@@ -206,6 +225,7 @@ export function openSpeechProviderForm(
     setOpenAiModel: (openAiModel) => edit({ openAiModel }),
     setLanguage: (language) => edit({ language }),
     setVoice: (voice) => edit({ voice }),
+    setElevenLabsVoice: (elevenLabsVoice) => edit({ elevenLabsVoice }),
     async save(save) {
       if (!state.canSave) return { status: "skipped" };
       const patch = buildSpeechSitePatch(siteId, buildSitePatch(state));

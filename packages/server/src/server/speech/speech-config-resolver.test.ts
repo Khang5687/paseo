@@ -339,3 +339,51 @@ describe("resolveSpeechConfig", () => {
     });
   });
 });
+
+describe("resolveSpeechConfig with ElevenLabs voice read-back", () => {
+  const voiceOn = { features: { voiceMode: { enabled: true, tts: { provider: "elevenlabs" } } } };
+
+  test("selects ElevenLabs for read-back, keeps the local voice config for the fallback, and reads the key from the environment", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: { ELEVENLABS_API_KEY: "xi-key" } as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(voiceOn),
+    });
+
+    expect(result.speech.providers.voiceTts).toEqual({
+      provider: "elevenlabs",
+      explicit: true,
+      enabled: true,
+    });
+    expect(result.speech.elevenlabs).toMatchObject({ apiKey: "xi-key" });
+    expect(result.speech.local?.models.voiceTts).toBe("kokoro-en-v0_19");
+    expect(result.openai).toBeUndefined();
+  });
+
+  test("has no ElevenLabs config without a key", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: {} as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(voiceOn),
+    });
+
+    expect(result.speech.providers.voiceTts.provider).toBe("elevenlabs");
+    expect(result.speech.elevenlabs).toBeUndefined();
+  });
+
+  test("PASEO_VOICE_TTS_PROVIDER selects it, but only read-back can use it", () => {
+    const persisted = PersistedConfigSchema.parse({});
+    const resolve = (name: string) =>
+      resolveSpeechConfig({
+        paseoHome: "/tmp/paseo-home",
+        env: { [name]: "elevenlabs" } as NodeJS.ProcessEnv,
+        persisted,
+      });
+
+    expect(resolve("PASEO_VOICE_TTS_PROVIDER").speech.providers.voiceTts.provider).toBe(
+      "elevenlabs",
+    );
+    expect(() => resolve("PASEO_VOICE_STT_PROVIDER")).toThrow();
+    expect(() => resolve("PASEO_DICTATION_STT_PROVIDER")).toThrow();
+  });
+});

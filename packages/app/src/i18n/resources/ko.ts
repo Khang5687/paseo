@@ -3147,6 +3147,7 @@ export const ko: TranslationResources = {
       providers: {
         local: "로컬",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "목소리",
       save: "저장",
@@ -3195,6 +3196,11 @@ export const ko: TranslationResources = {
         missingKey: "API 키 없음",
         baseUrl: "기본 URL",
         baseUrlHint: "OpenAI 호환 서버용입니다. OpenAI를 사용하려면 비워 두세요.",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
+        voiceId: "음성 ID",
+        voiceIdPlaceholder: "기본 음성",
       },
       models: {
         loading: "모델을 불러오는 중...",

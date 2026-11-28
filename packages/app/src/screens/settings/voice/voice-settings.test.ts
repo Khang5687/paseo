@@ -7,6 +7,7 @@ import {
   formatModelSize,
   getLocalModelState,
   summarizeSpeechSite,
+  speechProvidersFor,
 } from "./voice-settings";
 
 function model(overrides: Partial<LocalSpeechModel>): LocalSpeechModel {
@@ -118,5 +119,28 @@ describe("voice settings", () => {
     expect(formatLanguages({ languages: whisper, locale: "en", formatMore })).toBe(
       "English, Chinese, German, Spanish, Russian, Korean, French, Japanese, Portuguese, Turkish and 2 more",
     );
+  });
+});
+
+describe("voice settings with ElevenLabs", () => {
+  it("offers ElevenLabs for read-back only, and only on hosts that know it", () => {
+    expect(speechProvidersFor("tts", true)).toEqual(["local", "openai", "elevenlabs"]);
+    expect(speechProvidersFor("tts", false)).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("stt", true)).toEqual(["local", "openai"]);
+  });
+
+  it("reads an ElevenLabs site and says when the host has no key", () => {
+    const features = {
+      dictation: { stt: { provider: "local" } },
+      voiceMode: {
+        stt: { provider: "local" },
+        tts: { provider: "elevenlabs", hasApiKey: false, voice: "abc" },
+      },
+    } as unknown as Parameters<typeof getSpeechSite>[0];
+    const site = getSpeechSite(features, "voiceMode.tts");
+    expect(site).toEqual({ provider: "elevenlabs", hasApiKey: false, voice: "abc" });
+    expect(
+      summarizeSpeechSite({ siteId: "voiceMode.tts", site, envOverrides: {}, localModels: [] }),
+    ).toEqual({ kind: "elevenlabs", missingKey: true });
   });
 });

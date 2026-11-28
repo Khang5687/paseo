@@ -3102,6 +3102,7 @@ export const zhCN: TranslationResources = {
       providers: {
         local: "本地",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "音色",
       save: "保存",
@@ -3148,6 +3149,11 @@ export const zhCN: TranslationResources = {
         missingKey: "缺少 API 密钥",
         baseUrl: "基础 URL",
         baseUrlHint: "用于兼容 OpenAI 的服务器。留空则使用 OpenAI。",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs 从主机的 ELEVENLABS_API_KEY 环境变量读取 API 密钥。无法连接 ElevenLabs 时，由本地语音朗读。",
+        voiceId: "语音 ID",
+        voiceIdPlaceholder: "默认语音",
       },
       models: {
         loading: "正在加载模型...",

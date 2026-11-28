@@ -3178,6 +3178,7 @@ export const ptBR: TranslationResources = {
       providers: {
         local: "Local",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "Voz",
       save: "Salvar",
@@ -3227,6 +3228,11 @@ export const ptBR: TranslationResources = {
         missingKey: "Chave de API ausente",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatíveis com a OpenAI. Deixe vazio para usar a OpenAI.",
+      },
+      elevenlabs: {
+        hint: "O ElevenLabs lê a chave de API da variável ELEVENLABS_API_KEY do host. Se o ElevenLabs não puder ser alcançado, a voz local lê no lugar.",
+        voiceId: "ID da voz",
+        voiceIdPlaceholder: "Voz padrão",
       },
       models: {
         loading: "Carregando modelos...",

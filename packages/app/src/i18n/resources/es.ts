@@ -3197,6 +3197,7 @@ export const es: TranslationResources = {
       providers: {
         local: "Local",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "Voz",
       save: "Guardar",
@@ -3246,6 +3247,11 @@ export const es: TranslationResources = {
         missingKey: "Falta la clave de API",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatibles con OpenAI. Déjala vacía para usar OpenAI.",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs lee su clave de API de la variable ELEVENLABS_API_KEY del host. Si no se puede acceder a ElevenLabs, lee la voz local.",
+        voiceId: "ID de voz",
+        voiceIdPlaceholder: "Voz predeterminada",
       },
       models: {
         loading: "Cargando modelos...",

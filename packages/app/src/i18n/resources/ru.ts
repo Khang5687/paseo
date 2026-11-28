@@ -3189,6 +3189,7 @@ export const ru: TranslationResources = {
       providers: {
         local: "Локально",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "Голос",
       save: "Сохранить",
@@ -3239,6 +3240,11 @@ export const ru: TranslationResources = {
         baseUrl: "Базовый URL",
         baseUrlHint:
           "Для серверов, совместимых с OpenAI. Оставьте пустым, чтобы использовать OpenAI.",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs берёт API-ключ из переменной ELEVENLABS_API_KEY на хосте. Если ElevenLabs недоступен, читает локальный голос.",
+        voiceId: "ID голоса",
+        voiceIdPlaceholder: "Голос по умолчанию",
       },
       models: {
         loading: "Загрузка моделей...",

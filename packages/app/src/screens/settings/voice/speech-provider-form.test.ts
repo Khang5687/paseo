@@ -172,3 +172,53 @@ describe("speech provider form", () => {
     });
   });
 });
+
+describe("speech provider form with ElevenLabs", () => {
+  const tts = { siteId: "voiceMode.tts" as const };
+
+  it("switches read-back to ElevenLabs with no fields to fill in", async () => {
+    const form = open({ ...tts, site: { provider: "local" } });
+    form.setProvider("elevenlabs");
+    expect(form.getState().canSave).toBe(true);
+    expect(await savedPatch(form)).toEqual({ voiceMode: { tts: { provider: "elevenlabs" } } });
+  });
+
+  it("sends a typed voice id, and null to go back to the host's default voice", async () => {
+    const form = open({ ...tts, site: { provider: "local" } });
+    form.setProvider("elevenlabs");
+    form.setElevenLabsVoice(" abc123 ");
+    expect(await savedPatch(form)).toEqual({
+      voiceMode: { tts: { provider: "elevenlabs", voice: "abc123" } },
+    });
+
+    const clear = open({ ...tts, site: { provider: "elevenlabs", hasApiKey: true, voice: "abc" } });
+    expect(clear.getState().canSave).toBe(false);
+    clear.setElevenLabsVoice("");
+    expect(await savedPatch(clear)).toEqual({
+      voiceMode: { tts: { provider: "elevenlabs", voice: null } },
+    });
+  });
+
+  it("does not send a voice id that ELEVENLABS_VOICE_ID decides", () => {
+    const form = open({
+      ...tts,
+      site: { provider: "elevenlabs", hasApiKey: true, voice: "env-voice" },
+      envOverrides: { "features.voiceMode.tts.voice": "ELEVENLABS_VOICE_ID" },
+    });
+    expect(form.getState().fields.voice).toEqual({
+      envVar: "ELEVENLABS_VOICE_ID",
+      readOnly: true,
+    });
+  });
+
+  it("flags a host that is set to ElevenLabs but has no key", () => {
+    expect(
+      open({ ...tts, site: { provider: "elevenlabs", hasApiKey: false } }).getState()
+        .elevenLabsKeyMissing,
+    ).toBe(true);
+    expect(
+      open({ ...tts, site: { provider: "elevenlabs", hasApiKey: true } }).getState()
+        .elevenLabsKeyMissing,
+    ).toBe(false);
+  });
+});
