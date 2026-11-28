@@ -2,6 +2,7 @@
   "pr": 227,
   "title": "feat(voice): ElevenLabs Flash v2.5 read-back voice with local voice fallback",
   "tests": [
+    "packages/server/src/server/config-environment.test.ts",
     "packages/server/src/server/speech/providers/elevenlabs/config.test.ts",
     "packages/server/src/server/speech/providers/elevenlabs/fallback-tts.test.ts",
     "packages/server/src/server/speech/providers/elevenlabs/time-stretch.test.ts",

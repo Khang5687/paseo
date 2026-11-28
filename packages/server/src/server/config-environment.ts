@@ -3,6 +3,8 @@ import { stripAppImageRuntimeEnv } from "./paseo-env.js";
 // Daemon configuration inputs. General provider credentials and executable/runtime
 // controls remain available to managed launches and their agent processes.
 export const DAEMON_SETTING_ENV_KEYS = [
+  "ELEVENLABS_BASE_URL",
+  "ELEVENLABS_VOICE_ID",
   "MCP_DEBUG",
   "OPENAI_STT_BASE_URL",
   "OPENAI_TTS_BASE_URL",
@@ -67,6 +69,7 @@ const CONFIG_CONTEXT_ENV_KEYS = [
   "OPENAI_BASE_URL",
   "OPENAI_STT_API_KEY",
   "OPENAI_TTS_API_KEY",
+  "ELEVENLABS_API_KEY",
 ] as const;
 
 export function configurationEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
