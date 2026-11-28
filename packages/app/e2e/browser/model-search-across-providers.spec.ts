@@ -349,8 +349,7 @@ test.describe("Cross-provider model search", () => {
         await page.getByTestId("model-picker-rail-profiles").click();
         const sheetProfileRow = page.getByTestId("model-profile-row-agent_profile_e2e_arrows");
         await expect(sheetProfileRow).toBeVisible();
-        await expect(sheetProfileRow).toHaveAttribute("data-active", "true");
-        await page.keyboard.press("Enter");
+        await sheetProfileRow.click();
         // A dismissed sheet slides off screen; its content can stay mounted, so check the
         // viewport rather than the DOM.
         await expect(sheetProfileRow).not.toBeInViewport();

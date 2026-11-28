@@ -48,7 +48,7 @@ async function longPressFileLink(page: Page, token = FILE_TOKEN) {
     );
   });
   // On a phone the menu is a bottom sheet; its items live in the sheet's content.
-  const menu = page.getByTestId("file-path-menu-content");
+  const menu = page.getByTestId("markdown-link-menu-content");
   await expect(menu).toBeVisible();
   return menu;
 }
@@ -71,24 +71,24 @@ test("a file path in an agent reply copies its resolved name, relative and full 
 
     const menu = await longPressFileLink(page);
     // A plain browser has no desktop editor bridge, so only the copy actions are offered.
-    await expect(menu.getByTestId("file-path-menu-open-in-editor")).toHaveCount(0);
-    await expect(menu.getByTestId("file-path-menu-reveal")).toHaveCount(0);
+    await expect(menu.getByTestId("markdown-link-menu-open-in-default-app")).toHaveCount(0);
+    await expect(menu.getByTestId("markdown-link-menu-reveal-in-file-manager")).toHaveCount(0);
 
-    await menu.getByTestId("file-path-menu-copy-relative-path").tap();
+    await menu.getByTestId("markdown-link-menu-copy-relative-path").tap();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe("src/linked.ts");
-    await expect(page.getByText("Copied File path")).toBeVisible();
-    await expect(page.getByTestId("file-path-menu-content")).toHaveCount(0);
+    await expect(page.getByText("Copied Relative path")).toBeVisible();
+    await expect(page.getByTestId("markdown-link-menu-content")).toHaveCount(0);
 
     await page.evaluate(() => navigator.clipboard.writeText(""));
     const reopened = await longPressFileLink(page);
-    await reopened.getByTestId("file-path-menu-copy-full-path").tap();
+    await reopened.getByTestId("markdown-link-menu-copy-path").tap();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(resolvedFile);
-    await expect(page.getByTestId("file-path-menu-content")).toHaveCount(0);
+    await expect(page.getByTestId("markdown-link-menu-content")).toHaveCount(0);
 
     const nameMenu = await longPressFileLink(page);
-    await nameMenu.getByTestId("file-path-menu-copy-file-name").tap();
+    await nameMenu.getByTestId("markdown-link-menu-copy-file-name").tap();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("linked.ts");
     await expect(page.getByText("Copied File name")).toBeVisible();
   } finally {
@@ -112,7 +112,7 @@ test("a file path in an agent reply saves the file for offline use from its menu
     const menu = await longPressFileLink(page);
     await menu.getByTestId("file-link-save-offline").tap();
     await expect(page.getByText("Saved for offline use")).toBeVisible();
-    await expect(page.getByTestId("file-path-menu-content")).toHaveCount(0);
+    await expect(page.getByTestId("markdown-link-menu-content")).toHaveCount(0);
   } finally {
     await workspace.cleanup();
   }
@@ -133,8 +133,8 @@ test("a home-relative file path copies its full path under the daemon's home dir
     await openAgentRoute(page, workspace);
 
     const menu = await longPressFileLink(page, token);
-    await expect(menu.getByTestId("file-path-menu-copy-relative-path")).toHaveCount(0);
-    await menu.getByTestId("file-path-menu-copy-full-path").tap();
+    await expect(menu.getByTestId("markdown-link-menu-copy-relative-path")).toHaveCount(0);
+    await menu.getByTestId("markdown-link-menu-copy-path").tap();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(path.join(daemonHome, "notes", "todo.md"));

@@ -193,7 +193,7 @@ test.describe("Big files", () => {
       const bar = page.getByTestId("download-bar");
       await expect(bar).toBeVisible({ timeout: 60_000 });
       await expect(bar.getByText("bigclip.bin", { exact: true })).toBeVisible();
-      await expect(page.getByTestId("file-path-menu-content")).toBeHidden();
+      await expect(page.getByTestId("markdown-link-menu-content")).toBeHidden();
       await expect(page.getByTestId("download-bar-percent")).toHaveText(/^\d+%$/, {
         timeout: 60_000,
       });
