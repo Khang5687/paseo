@@ -138,6 +138,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         enabled: providers.voiceStt.enabled !== false,
         sendMode: voiceMode?.sendMode ?? "auto",
         speechSpeed: resolveSpeechSpeed(persisted, env),
+        sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection

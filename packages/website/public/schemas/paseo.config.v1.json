@@ -1035,6 +1035,9 @@
               "minimum": 0.5,
               "maximum": 2
             },
+            "sendBeep": {
+              "type": "boolean"
+            },
             "sideHelperModel": {
               "type": "string",
               "minLength": 3

@@ -60,6 +60,7 @@ const SPEECH_LIVE_PATHS = [
   "features.voiceMode.sendMode",
   "features.voiceMode.sideHelperModel",
   "features.voiceMode.speechSpeed",
+  "features.voiceMode.sendBeep",
 ];
 
 interface LoggerLike {

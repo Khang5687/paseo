@@ -41,9 +41,9 @@ Pick how a spoken message is sent in **Settings → Host → Voice → Send**:
 - **By itself** (the default): the message goes once you stop talking for about a second.
 - **Say "over"**: Paseo keeps listening across pauses until you end with the word "over". The word itself is not sent. It counts only as the last word, so "go over the plan" or "overall" never send.
 
-When a message is ready you hear a short beep. For about two seconds after it, say "cancel" (or "cancel that") to drop the message, and Paseo answers "Cancelled." Start talking about something else instead and the message goes at once. Only the whole phrase cancels: "cancel the build" is sent as a message. With nothing waiting, "cancel" gets "Nothing to cancel."
+When a message is ready you hear a short, soft beep. Turn it off with **Settings > Voice > Send beep**, or set `features.voiceMode.sendBeep` to `false`. The pause stays, so "cancel" works the same, just without the sound. The row appears once the host runs a version that supports it. For about two seconds after it, say "cancel" (or "cancel that") to drop the message, and Paseo answers "Cancelled." Start talking about something else instead and the message goes at once. Only the whole phrase cancels: "cancel the build" is sent as a message. With nothing waiting, "cancel" gets "Nothing to cancel."
 
-"Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that already beeped and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
+"Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
 
 ## Moving Between Chats
 

@@ -1927,6 +1927,7 @@ export class VoiceAssistantWebSocketServer {
           parseVoiceSendMode(this.daemonConfigStore.get().features?.voiceMode.sendMode),
         speechSpeed: () =>
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
+        sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2334,6 +2335,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSendMode: true,
         // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
         voiceSpeechSpeed: true,
+        // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSendBeep: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.

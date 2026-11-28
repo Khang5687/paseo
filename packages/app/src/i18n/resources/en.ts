@@ -3302,6 +3302,9 @@ export const en = {
           'Sends after a short pause. Say "cancel" right after the beep to stop it.',
         sendModeOverHint:
           'Sends when you end with "over". Say "cancel" right after the beep to stop it.',
+        sendBeep: "Send beep",
+        sendBeepHint:
+          'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',
         sideHelperModel: 'Answers "Paseo, …"',
         sideHelperModelHint:
           'Start with "Paseo," to ask about your chats ("Paseo, which chats are waiting on me?"). This model answers out loud; nothing goes into the chat.',
