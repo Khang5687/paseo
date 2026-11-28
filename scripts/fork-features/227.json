@@ -1,0 +1,16 @@
+{
+  "pr": 227,
+  "title": "feat(voice): ElevenLabs Flash v2.5 read-back voice with local voice fallback",
+  "tests": [
+    "packages/server/src/server/speech/providers/elevenlabs/config.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/fallback-tts.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/time-stretch.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/tts.test.ts",
+    "packages/server/src/server/speech/providers/local/runtime.test.ts",
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-runtime.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/app/src/screens/settings/voice/speech-provider-form.test.ts",
+    "packages/app/src/screens/settings/voice/voice-settings.test.ts"
+  ]
+}
