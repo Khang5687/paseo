@@ -16,6 +16,7 @@ import type {
 import { writeJsonFileAtomic } from "../../atomic-file.js";
 
 const DIGEST_WINDOW_MS = 30_000;
+const MAX_OUTPUT_LINES = 20;
 const LEGACY_DEFAULT_FORGE = "github";
 const LEGACY_INFERENCE_FORGES = ["github", "gitlab"] as const;
 const persistedWatchGroupSchema = z.object({
@@ -53,6 +54,10 @@ interface Dependencies {
 
 function backgroundWorkKey(agentId: string, url: string): DaemonBackgroundWorkKey {
   return { agentId, namespace: "change-request-watch", id: url };
+}
+
+function deliveryKey(agentId: string, url: string): string {
+  return `${agentId}\n${url}`;
 }
 
 function describeUpdate(group: WatchGroup, next: ChangeRequestSnapshot) {
@@ -97,6 +102,8 @@ export function createChangeRequestWatches(deps: Dependencies) {
   const windows = new Map<string, DigestWindow>();
   let closed = false;
   let recoveryError: unknown;
+  // What each watch has told its agent so far; the details page shows it as the watch's output.
+  const delivered = new Map<string, string[]>();
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
     const result = mutations.then(action);
@@ -123,7 +130,18 @@ export function createChangeRequestWatches(deps: Dependencies) {
         prompt: [`Paseo change request update for ${url}`, ...events].join("\n"),
         unarchive: false,
       });
+      recordDelivery(recipientId, url, events);
     }
+  }
+
+  function recordDelivery(agentId: string, url: string, events: string[]): void {
+    const group = groups.get(url);
+    const watcher = group?.watchers.find((entry) => entry.agentId === agentId);
+    if (!group || !watcher) return;
+    const key = deliveryKey(agentId, url);
+    const lines = [...(delivered.get(key) ?? []), ...events.flatMap((event) => event.split("\n"))];
+    delivered.set(key, lines.slice(-MAX_OUTPUT_LINES));
+    publishWatch(group.forge, url, watcher);
   }
 
   function recordChanges(
@@ -226,6 +244,23 @@ export function createChangeRequestWatches(deps: Dependencies) {
     }
   }
 
+  function publishWatch(forge: string, url: string, watcher: Watcher): void {
+    const output = delivered.get(deliveryKey(watcher.agentId, url));
+    deps.backgroundWork.setDaemonBackgroundWork({
+      ...backgroundWorkKey(watcher.agentId, url),
+      kind: "monitor",
+      // A watch waits on the forge, like a heartbeat waits on its cron: listed, not Running.
+      countsAsRunning: false,
+      description: describeWatch(forge, url),
+      url,
+      ...(output ? { outputTail: output } : {}),
+      startedAt: watcher.startedAt ?? new Date().toISOString(),
+      stop: async () => {
+        await unsubscribe(watcher.agentId, url, watcher);
+      },
+    });
+  }
+
   function syncBackgroundWork(
     { forge, url, watchers }: WatchGroup,
     previous: Watcher[] = [],
@@ -234,23 +269,13 @@ export function createChangeRequestWatches(deps: Dependencies) {
     const current = new Set(watchers);
     for (const watcher of previous) {
       if (!current.has(watcher)) {
+        delivered.delete(deliveryKey(watcher.agentId, url));
         deps.backgroundWork.removeDaemonBackgroundWork(backgroundWorkKey(watcher.agentId, url));
       }
     }
     const existing = new Set(previous);
     for (const watcher of watchers) {
-      if (existing.has(watcher)) continue;
-      deps.backgroundWork.setDaemonBackgroundWork({
-        ...backgroundWorkKey(watcher.agentId, url),
-        kind: "monitor",
-        // A watch waits on the forge, like a heartbeat waits on its cron: listed, not Running.
-        countsAsRunning: false,
-        description: describeWatch(forge, url),
-        startedAt: watcher.startedAt ?? new Date().toISOString(),
-        stop: async () => {
-          await unsubscribe(watcher.agentId, url, watcher);
-        },
-      });
+      if (!existing.has(watcher)) publishWatch(forge, url, watcher);
     }
   }
 

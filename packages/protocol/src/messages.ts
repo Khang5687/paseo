@@ -6255,6 +6255,8 @@ export const AgentBackgroundWorkItemSchema = z.object({
   kind: z.string(),
   description: z.string().nullable(),
   command: z.string().optional(),
+  /** The page the work is about, when it has one (a watched pull request). */
+  url: z.string().optional(),
   startedAt: z.string(),
   /** When scheduled work (a heartbeat) next fires. Scheduled work waits; it is not running. */
   nextRunAt: z.string().optional(),
