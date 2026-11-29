@@ -59,6 +59,12 @@ export const SpeechSettingsSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1; older daemons omit it.
         // `false` silences the send beep.
         sendBeep: z.boolean().optional(),
+        // COMPAT(voiceThinkingSound): added after v0.18.1; older daemons omit it.
+        // `true` lets the app play its repeating waiting tone; off by default.
+        thinkingSound: z.boolean().optional(),
+        // COMPAT(voiceSmartEnd): added after v0.18.1; older daemons omit it.
+        // `true` ends a turn when the speaker sounds finished, not after a fixed silence.
+        smartEnd: z.boolean().optional(),
         // COMPAT(voiceSideHelper): added after v0.18.1; older daemons omit it.
         // "<provider>/<model>" that answers "Paseo, ..." questions.
         sideHelperModel: z.string().optional(),
@@ -153,6 +159,8 @@ export const SpeechSettingsPatchSchema = z
         sendMode: z.string().nullable().optional(),
         speechSpeed: z.number().nullable().optional(),
         sendBeep: z.boolean().nullable().optional(),
+        thinkingSound: z.boolean().nullable().optional(),
+        smartEnd: z.boolean().nullable().optional(),
         sideHelperModel: z.string().nullable().optional(),
       })
       .passthrough()

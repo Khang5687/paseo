@@ -295,6 +295,11 @@ export interface VoiceSessionOptions {
     speechSpeed?: () => number;
     /** Whether the send beep plays, read at every utterance so a settings change applies at once. */
     sendBeep?: () => boolean;
+    /**
+     * Whether smart end-of-talk is on, read at every utterance so a settings change applies at
+     * once. It only acts in the "auto" send mode.
+     */
+    smartEnd?: () => boolean;
   };
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -393,6 +398,9 @@ export class VoiceSession {
   /** Speech clips being played now; the VAD keeps its long window while any plays. */
   private activePlaybacks = 0;
   private appliedSpeechConfirmMs: number | null = null;
+  private appliedSmartEnd: boolean | null = null;
+  private readonly resolveSmartEnd: () => boolean;
+  private readonly resolveSendMode: () => VoiceSendMode;
   /** "Paseo." was said alone; the next utterance is the side question. */
   private sideHelperWoken = false;
   /** The side question being answered; a newer one or voice off cancels it. */
@@ -433,9 +441,11 @@ export class VoiceSession {
       finalTimeoutMs: dictation?.finalTimeoutMs,
       onIdle: this.onIdle,
     });
-    const resolveSendMode = voice?.sendMode ?? (() => "auto" as const);
+    this.resolveSendMode = voice?.sendMode ?? (() => "auto" as const);
+    this.resolveSmartEnd = voice?.smartEnd ?? (() => false);
     this.sendGate = new VoiceSendGate({
-      getMode: resolveSendMode,
+      getMode: this.resolveSendMode,
+      isSmartEnd: this.resolveSmartEnd,
       send: (text) => this.deliverSpokenMessage(text),
       playSendCue: () => {
         if (voice?.sendBeep?.() !== false) this.playSendCue();
@@ -877,6 +887,7 @@ export class VoiceSession {
             },
           });
           this.sendGate.handleSpeechStarted();
+          this.refreshSmartEnd();
           this.handleVoiceSpeechStart();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
@@ -941,6 +952,8 @@ export class VoiceSession {
     this.voiceTurnController = controller;
     // A new controller starts on the default window.
     this.appliedSpeechConfirmMs = null;
+    this.appliedSmartEnd = null;
+    this.refreshSmartEnd();
     await controller.start();
     if (this.closed) await controller.stop();
     this.sessionLogger.info("startVoiceTurnController connected");
@@ -2028,6 +2041,17 @@ export class VoiceSession {
     if (confirmMs === this.appliedSpeechConfirmMs) return;
     this.appliedSpeechConfirmMs = confirmMs;
     this.voiceTurnController?.setSpeechConfirmMs(confirmMs);
+  }
+
+  /**
+   * Smart end-of-talk needs the "auto" send mode; "over" mode already waits for a spoken word.
+   * Read at every utterance (and when voice starts, so the model is loaded before the first one).
+   */
+  private refreshSmartEnd(): void {
+    const enabled = this.resolveSmartEnd() && this.resolveSendMode() === "auto";
+    if (enabled === this.appliedSmartEnd) return;
+    this.appliedSmartEnd = enabled;
+    this.voiceTurnController?.setSmartEnd(enabled);
   }
 
   /** Announcements play one after another so two prompts never talk over each other. */

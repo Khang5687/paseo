@@ -13,6 +13,9 @@ import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 
+// Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
+const DEFAULT_SMART_END = false;
+
 interface SpeechRead {
   features: SpeechSettings;
   envOverrides: Record<string, string>;
@@ -145,6 +148,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         sendMode: voiceMode?.sendMode ?? "auto",
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sendBeep: voiceMode?.sendBeep ?? true,
+        thinkingSound: voiceMode?.thinkingSound ?? false,
+        smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection

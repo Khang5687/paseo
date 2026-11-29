@@ -3239,6 +3239,12 @@ export const fr: TranslationResources = {
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        thinkingSound: "Son d'attente",
+        thinkingSoundHint:
+          "Un doux battement de cœur qui se répète pendant que l'agent travaille et que vous attendez en mode vocal. Désactivé, l'attente reste silencieuse.",
+        smartEnd: "Fin de parole intelligente",
+        smartEndHint:
+          'Termine votre tour quand vous semblez avoir fini, pas après un silence fixe. Un mot comme "and" ou "wait" à la fin le garde à l\'écoute. Mode d\'envoi automatique seulement.',
         sideHelperModel: 'Répond à "Paseo, …"',
         sideHelperModelHint:
           'Commencez par "Paseo," pour poser une question sur vos chats. Ce modèle répond à voix haute ; rien ne va dans le chat.',

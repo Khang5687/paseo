@@ -1038,6 +1038,12 @@
             "sendBeep": {
               "type": "boolean"
             },
+            "thinkingSound": {
+              "type": "boolean"
+            },
+            "smartEnd": {
+              "type": "boolean"
+            },
             "sideHelperModel": {
               "type": "string",
               "minLength": 3

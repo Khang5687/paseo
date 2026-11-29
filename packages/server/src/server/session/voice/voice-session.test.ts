@@ -51,6 +51,10 @@ class FakeVoiceTurnDetectionSession extends EventEmitter implements TurnDetectio
   setSpeechConfirmMs(ms: number | null): void {
     this.confirmWindows.push(ms);
   }
+  readonly smartEndStates: boolean[] = [];
+  setSmartEnd(enabled: boolean): void {
+    this.smartEndStates.push(enabled);
+  }
   reset(): void {}
   close(): void {}
 }
@@ -149,6 +153,7 @@ function createVoiceSession(
   options: {
     sendMode?: () => VoiceSendMode;
     sendBeep?: () => boolean;
+    smartEnd?: () => boolean;
     navMemory?: VoiceNavMemory;
   } = {},
 ) {
@@ -176,7 +181,12 @@ function createVoiceSession(
       },
     },
     stt,
-    voice: { turnDetection, sendMode: options.sendMode, sendBeep: options.sendBeep },
+    voice: {
+      turnDetection,
+      sendMode: options.sendMode,
+      sendBeep: options.sendBeep,
+      smartEnd: options.smartEnd,
+    },
     navMemory: options.navMemory,
   });
   return {
@@ -686,6 +696,51 @@ describe("VoiceSession send words", () => {
       { agentId: VOICE_AGENT_ID, text: "Fix the login bug. Then go over the tests." },
     ]);
     expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS, null]);
+    await voiceSession.cleanup();
+  });
+
+  test("smart end is told to the VAD when voice starts and re-read at every utterance, in auto mode only", async () => {
+    vi.useFakeTimers();
+    let smartEnd = true;
+    let mode: VoiceSendMode = "auto";
+    const { voiceSession, detector, sttSession } = createVoiceSession(null, {
+      smartEnd: () => smartEnd,
+      sendMode: () => mode,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    expect(detector.smartEndStates).toEqual([true]);
+
+    smartEnd = false;
+    await sayTurn(detector, sttSession, "Fix the login bug.", "segment-1");
+    expect(detector.smartEndStates).toEqual([true, false]);
+
+    smartEnd = true;
+    mode = "over";
+    await sayTurn(detector, sttSession, "Then run the tests.", "segment-2");
+    // "over" mode already waits for a spoken word, so the VAD keeps its fixed rule.
+    expect(detector.smartEndStates).toEqual([true, false]);
+
+    mode = "auto";
+    await sayTurn(detector, sttSession, "And the linter.", "segment-3");
+    expect(detector.smartEndStates).toEqual([true, false, true]);
+    await voiceSession.cleanup();
+  });
+
+  test("with smart end on, a message that ends on 'and' waits for the rest and goes as one", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(null, {
+      smartEnd: () => true,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Run the unit tests and", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(host.spokenInput).toEqual([]);
+    await sayTurn(detector, sttSession, "tell me which ones fail.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "Run the unit tests and tell me which ones fail." },
+    ]);
     await voiceSession.cleanup();
   });
 
