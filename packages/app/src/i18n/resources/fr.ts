@@ -529,6 +529,8 @@ export const fr: TranslationResources = {
       pillMany: "{{count}} tâches en arrière-plan",
       scheduledOne: "Battement périodique · {{next}}",
       scheduledMany: "{{count}} battements périodiques · {{next}}",
+      watchingOne: "Surveillance",
+      watchingMany: "{{count}} surveillances",
       nextRun: "prochain {{time}}",
       nextRunDue: "imminent",
       waitingOn: "En attente : {{job}}",

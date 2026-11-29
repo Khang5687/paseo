@@ -527,6 +527,8 @@ export const ru: TranslationResources = {
       pillMany: "Фоновые задачи: {{count}}",
       scheduledOne: "Периодический сигнал · {{next}}",
       scheduledMany: "Периодические сигналы: {{count}} · {{next}}",
+      watchingOne: "Слежение",
+      watchingMany: "Слежений: {{count}}",
       nextRun: "следующий {{time}}",
       nextRunDue: "сейчас",
       waitingOn: "Ожидание: {{job}}",

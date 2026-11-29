@@ -527,6 +527,8 @@ export const ptBR: TranslationResources = {
       pillMany: "{{count}} tarefas em segundo plano",
       scheduledOne: "Batimento · {{next}}",
       scheduledMany: "{{count}} batimentos · {{next}}",
+      watchingOne: "Monitorando",
+      watchingMany: "Monitorando {{count}}",
       nextRun: "próximo {{time}}",
       nextRunDue: "pendente agora",
       waitingOn: "Aguardando: {{job}}",

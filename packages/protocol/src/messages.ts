@@ -6260,6 +6260,8 @@ export const AgentBackgroundWorkItemSchema = z.object({
   startedAt: z.string(),
   /** When scheduled work (a heartbeat) next fires. Scheduled work waits; it is not running. */
   nextRunAt: z.string().optional(),
+  /** Listed, not running: a watch waits for something outside the agent. Absent means running. */
+  idle: z.boolean().optional(),
   /** The last lines the work printed, oldest first, at most 20. */
   outputTail: z.array(z.string()).optional(),
   /** The agent's turn is blocked until this work ends. */

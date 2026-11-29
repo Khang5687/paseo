@@ -522,6 +522,8 @@ export const zhCN: TranslationResources = {
       pillMany: "{{count}} 个后台任务",
       scheduledOne: "心跳 · {{next}}",
       scheduledMany: "{{count}} 个心跳 · {{next}}",
+      watchingOne: "监视中",
+      watchingMany: "{{count}} 个监视",
       nextRun: "下次 {{time}}",
       nextRunDue: "即将运行",
       waitingOn: "等待中：{{job}}",
