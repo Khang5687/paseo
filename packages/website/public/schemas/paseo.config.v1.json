@@ -1038,6 +1038,9 @@
             "sendBeep": {
               "type": "boolean"
             },
+            "thinkingSound": {
+              "type": "boolean"
+            },
             "smartEnd": {
               "type": "boolean"
             },

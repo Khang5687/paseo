@@ -3233,6 +3233,9 @@ export const es: TranslationResources = {
         sendBeep: "Pitido de envío",
         sendBeepHint:
           'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',
+        thinkingSound: "Sonido de espera",
+        thinkingSoundHint:
+          "Un suave latido que se repite mientras el agente trabaja y esperas en modo de voz. Apagado mantiene la espera en silencio.",
         smartEnd: "Fin de habla inteligente",
         smartEndHint:
           'Termina tu turno cuando suenas a haber acabado, no tras un silencio fijo. Una palabra como "and" o "wait" al final lo mantiene escuchando. Solo en el modo de envío automático.',

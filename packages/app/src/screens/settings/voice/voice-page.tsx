@@ -67,6 +67,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
+  const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
   const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
@@ -103,6 +104,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendBeep = useCallback(
     (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setThinkingSound = useCallback(
+    (thinkingSound: boolean) => saveSwitch({ voiceMode: { thinkingSound } }),
     [saveSwitch],
   );
   const setSmartEnd = useCallback(
@@ -200,6 +205,16 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               value={features.voiceMode.sendBeep !== false}
               onChange={setSendBeep}
               testID="voice-send-beep"
+            />
+          ) : null}
+          {thinkingSoundSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.thinkingSound")}
+              hint={t("settings.voice.voiceMode.thinkingSoundHint")}
+              envVar={undefined}
+              value={features.voiceMode.thinkingSound === true}
+              onChange={setThinkingSound}
+              testID="voice-thinking-sound"
             />
           ) : null}
           {smartEndSupported ? (

@@ -45,7 +45,11 @@ When a message is ready you hear a short, soft beep. Turn it off with **Settings
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
 
-### Smart end of talk
+## The Waiting Sound
+
+While you wait for the agent in voice mode, the app can play a soft two-beat tone, like a heartbeat, that repeats every few seconds. It is **off** by default. Turn it on with **Settings > Voice > Thinking sound**, or set `features.voiceMode.thinkingSound` to `true`. The change applies at once, even in the middle of a wait. The row appears once the host runs a version that supports it; a host that does not have it keeps playing the tone.
+
+## Smart End of Talk
 
 Turn on **Settings > Voice > Smart end of talk**, or set `features.voiceMode.smartEnd` to `true` (it is off by default). It works in the **By itself** mode only; "Say over" keeps working as before. Instead of waiting a fixed second, Paseo listens for whether you sound finished: a short pause after a finished sentence sends in about 0.7 s, and a pause where you sound like you are still thinking keeps listening, up to 2.5 s. If the model cannot be loaded, Paseo logs it once and uses the fixed second. The change applies from your next sentence, even while voice is on.
 

@@ -4899,6 +4899,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it let the app play its repeating waiting tone only when
+        // `features.voiceMode.thinkingSound` is `true`.
+        voiceThinkingSound: z.boolean().optional(),
         // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `features.voiceMode.smartEnd`.
         voiceSmartEnd: z.boolean().optional(),
