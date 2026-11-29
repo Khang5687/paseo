@@ -16,6 +16,7 @@ import {
   deriveProjectActivity,
   deriveProjectStatus,
   deriveSidebarLoadingState,
+  sameProjectStatusCounts,
   shouldShowSidebarHostLabels,
   type ProjectStatusInput,
   type ProjectStatusSession,
@@ -1203,4 +1204,19 @@ it("prepends newly discovered manual workspaces without dropping filtered saved 
   expect(
     computeSidebarOrderUpdates({ projects, persistedProjectOrder: ["p"] }).workspaceOrders,
   ).toEqual([]);
+});
+
+describe("sameProjectStatusCounts", () => {
+  const base = { needsInput: 0, failed: 0, attention: 0, running: 1, waiting: 0 };
+
+  it("treats equal counts as the same", () => {
+    expect(sameProjectStatusCounts(base, { ...base })).toBe(true);
+  });
+
+  it.each(["needsInput", "failed", "attention", "running", "waiting"] as const)(
+    "sees a change in only %s",
+    (key) => {
+      expect(sameProjectStatusCounts(base, { ...base, [key]: base[key] + 1 })).toBe(false);
+    },
+  );
 });
