@@ -14,6 +14,7 @@ import {
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { SortablePager } from "./pagination/sortable-pager.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
 import { resolveProjectDisplayName } from "./workspace-registry.js";
@@ -405,7 +406,7 @@ export class WorkspaceDirectory {
         requiresAttention: agent.requiresAttention,
         attentionReason: agent.attentionReason ?? null,
         awaitingAnswer: agent.awaitingAnswer,
-        openQuestionCount: agent.openQuestions?.length,
+        openQuestionCount: countUnheldQuestions(agent.openQuestions),
         backgroundWork: agent.backgroundWork,
       });
 
@@ -567,7 +568,7 @@ export class WorkspaceDirectory {
           requiresAttention: agent.requiresAttention,
           attentionReason: agent.attentionReason ?? null,
           awaitingAnswer: agent.awaitingAnswer,
-          openQuestionCount: agent.openQuestions?.length,
+          openQuestionCount: countUnheldQuestions(agent.openQuestions),
           backgroundWork: agent.backgroundWork,
         });
         return derived === winningBucket;
@@ -578,8 +579,11 @@ export class WorkspaceDirectory {
         if (agent.attentionTimestamp) {
           return agent.attentionTimestamp;
         }
-        // A read chat still waits on its open questions since the newest was asked.
-        const lastAsked = agent.openQuestions?.at(-1)?.askedAt;
+        // A read chat still waits on its open questions since the newest was asked. Held ones
+        // do not wait on the user.
+        const lastAsked = agent.openQuestions?.findLast(
+          (question) => !isQuestionHeld(question),
+        )?.askedAt;
         if (winningBucket === "needs_input" && lastAsked) {
           return lastAsked;
         }

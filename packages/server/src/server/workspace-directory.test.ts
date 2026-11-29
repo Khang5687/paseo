@@ -285,6 +285,7 @@ interface AgentState {
   requiresAttention?: boolean;
   attentionReason?: AgentSnapshotPayload["attentionReason"];
   awaitingAnswer?: boolean;
+  openQuestions?: AgentSnapshotPayload["openQuestions"];
   backgroundWork?: AgentSnapshotPayload["backgroundWork"];
   background?: boolean;
 }
@@ -334,6 +335,7 @@ function createAgent(
     attentionReason: input.attentionReason ?? null,
     attentionTimestamp: null,
     ...(input.awaitingAnswer ? { awaitingAnswer: true } : {}),
+    ...(input.openQuestions ? { openQuestions: input.openQuestions } : {}),
     archivedAt: input.archivedAt ?? null,
   } satisfies AgentSnapshotPayload;
 }
@@ -639,6 +641,35 @@ describe("WorkspaceDirectory", () => {
     });
 
     await expect(workspace.workspaceStatus()).resolves.toBe("done");
+  });
+
+  test("held questions alone do not need input; one unheld question beside them does", async () => {
+    const hold = { reason: "after the demo page", heldAt: NOW };
+    const question = (id: string, held: boolean) => ({
+      id,
+      label: id,
+      title: id,
+      body: "",
+      pick: null,
+      askedAt: NOW,
+      ...(held ? { hold } : {}),
+    });
+
+    const allHeld = new WorkspaceStatus();
+    allHeld.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      openQuestions: [question("Q742", true), question("Q743", true)],
+    });
+    await expect(allHeld.workspaceStatus()).resolves.toBe("done");
+
+    const mixed = new WorkspaceStatus();
+    mixed.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      openQuestions: [question("Q742", true), question("Q800", false)],
+    });
+    await expect(mixed.workspaceStatus()).resolves.toBe("needs_input");
   });
 
   test("a running root outranks the question its previous reply asked", async () => {

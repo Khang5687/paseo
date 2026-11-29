@@ -17,6 +17,9 @@ something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot 
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
+- Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds
+  some gets one gray line at the bottom, "On hold: project › chat · 3 · reason", that opens the
+  chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.
