@@ -102,8 +102,14 @@ test.describe("phone width", () => {
       const panel = page.getByTestId("open-questions-panel");
       await expect(panel.getByTestId("held-questions-list")).toContainText("Q743 · The way back");
       await expect(panel.getByTestId("open-questions-send")).toHaveCount(0);
+      await expect(panel.getByTestId("held-questions-list")).toBeInViewport();
       await page.screenshot({ path: test.info().outputPath("held-panel-phone.png") });
-      await pill.tap();
+      // The sheet covers the pill on the phone: close it from its backdrop, as a finger does.
+      const backdrop = page.getByRole("button", { name: "Bottom sheet backdrop" }).first();
+      const backdropBox = await backdrop.boundingBox();
+      if (!backdropBox) throw new Error("The sheet has no backdrop");
+      await page.touchscreen.tap(backdropBox.x + backdropBox.width / 2, backdropBox.y + 24);
+      await expect(backdrop).toHaveCount(0, { timeout: 10_000 });
 
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
       await expect(page.getByTestId("sidebar-needs-you-count")).toHaveCount(0);
@@ -111,7 +117,10 @@ test.describe("phone width", () => {
       await expect(page.getByTestId("needs-you-empty")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId(`needs-you-chat-${workspace.workspaceId}`)).toHaveCount(0);
       const heldLine = page.getByTestId(`needs-you-held-${workspace.workspaceId}`);
-      await expect(heldLine).toHaveText(/^On hold: .+ › Going to the verses · 3$/);
+      // The phone drops the reason; the chat's own pill says it.
+      await expect(heldLine).toHaveText(/^On hold: held-questions-phone-\S+ › .+ · 3$/);
+      // The menu slides away after the tap; wait for it so the picture shows the page.
+      await expect(page.getByTestId("sidebar-project-chip-needs-you")).not.toBeInViewport();
       await page.screenshot({ path: test.info().outputPath("held-needs-you-phone.png") });
 
       await heldLine.tap();
@@ -123,6 +132,7 @@ test.describe("phone width", () => {
       await pill.tap();
       await expect(page.getByTestId("open-question-Q742")).toBeVisible();
       await expect(page.getByTestId("held-questions-list")).toContainText("Q744 · One Bible");
+      await expect(page.getByTestId("open-question-Q742")).toBeInViewport();
       await page.screenshot({ path: test.info().outputPath("held-reasked-phone.png") });
     } finally {
       await cleanup();
@@ -149,7 +159,7 @@ test("desktop Needs you names the held chat with its reason and the rail counts 
     );
     await page.getByTestId("sidebar-project-rail-needs-you").click();
     await expect(page.getByTestId(`needs-you-held-${workspace.workspaceId}`)).toHaveText(
-      /^On hold: .+ › Going to the verses · 3 · after the demo page$/,
+      /^On hold: held-questions-desktop-\S+ › .+ · 3 · after the demo page$/,
       { timeout: 30_000 },
     );
     await page.screenshot({ path: test.info().outputPath("held-needs-you-desktop.png") });
