@@ -38,6 +38,7 @@ import {
 import { CANCELLED_SPEECH, SHORT_WORD_CONFIRM_MS, VoiceSendGate } from "./send-gate.js";
 import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
+import { dropWakeWord } from "./wake-word-text.js";
 import {
   DEFAULT_REPLY_WINDOW_MS,
   VoiceMicFlow,
@@ -1278,12 +1279,14 @@ export class VoiceSession {
   private async handleTranscriptionResultPayload(
     result: VoiceTranscriptionResultPayload,
   ): Promise<void> {
-    const transcriptText = result.text.trim();
+    // The wake word already woke the mic on the device; what follows it is the message.
+    const text = dropWakeWord(result.text);
+    const transcriptText = text.trim();
 
     this.emit({
       type: "transcription_result",
       payload: {
-        text: result.text,
+        text,
         ...(result.language ? { language: result.language } : {}),
         ...(result.duration !== undefined ? { duration: result.duration } : {}),
         requestId: result.requestId,
@@ -1336,7 +1339,7 @@ export class VoiceSession {
         id: uuidv4(),
         timestamp: new Date(),
         type: "transcript",
-        content: result.text,
+        content: text,
         metadata: {
           ...(result.language ? { language: result.language } : {}),
           ...(result.duration !== undefined ? { duration: result.duration } : {}),
@@ -1365,7 +1368,7 @@ export class VoiceSession {
       return;
     }
 
-    await this.routeUtterance(result.text);
+    await this.routeUtterance(text);
   }
 
   /** Where a voice-mode utterance goes: the held message, a command, a card, or the agent. */

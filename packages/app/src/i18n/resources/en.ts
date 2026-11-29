@@ -3324,6 +3324,9 @@ export const en = {
         sendBeep: "Send beep",
         sendBeepHint:
           'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',
+        wakeWord: 'Wake word: "Hey Jarvis"',
+        wakeWordHint:
+          'Say "Hey Jarvis" to open a sleeping mic, or to stop the agent while it speaks. It listens on this device.',
         sideHelperModel: 'Answers "Paseo, …"',
         sideHelperModelHint:
           'Start with "Paseo," to ask about your chats ("Paseo, which chats are waiting on me?"). This model answers out loud; nothing goes into the chat.',

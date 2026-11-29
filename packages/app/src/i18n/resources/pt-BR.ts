@@ -3232,6 +3232,9 @@ export const ptBR: TranslationResources = {
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        wakeWord: 'Palavra de ativação: "Hey Jarvis"',
+        wakeWordHint:
+          'Diga "Hey Jarvis" para abrir um microfone adormecido ou para parar o agente enquanto ele fala. A escuta acontece neste aparelho.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Comece com "Paseo," para perguntar sobre seus chats. Este modelo responde em voz alta; nada vai para o chat.',

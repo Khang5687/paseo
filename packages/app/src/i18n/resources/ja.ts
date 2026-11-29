@@ -3218,6 +3218,9 @@ export const ja: TranslationResources = {
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        wakeWord: "ウェイクワード：「Hey Jarvis」",
+        wakeWordHint:
+          "「Hey Jarvis」と言うと、スリープ中のマイクが開き、話している途中のエージェントを止めます。聞き取りはこの端末で行います。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",

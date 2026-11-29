@@ -66,6 +66,11 @@ export const SpeechSettingsSchema = z
         // COMPAT(voiceSideHelper): added after v0.18.1; older daemons omit it.
         // "<provider>/<model>" that answers "Paseo, ..." questions.
         sideHelperModel: z.string().optional(),
+        // COMPAT(voiceWakeWord): added after v0.18.1; older daemons omit both.
+        // `false` turns "Hey Jarvis" off for this host's voice. `wakeWordThreshold` is the
+        // detector score (0-1) that wakes it; no settings row sets it.
+        wakeWord: z.boolean().optional(),
+        wakeWordThreshold: z.number().optional(),
       })
       .passthrough(),
   })
@@ -160,6 +165,8 @@ export const SpeechSettingsPatchSchema = z
         speechSpeed: z.number().nullable().optional(),
         sendBeep: z.boolean().nullable().optional(),
         sideHelperModel: z.string().nullable().optional(),
+        wakeWord: z.boolean().nullable().optional(),
+        wakeWordThreshold: z.number().nullable().optional(),
       })
       .passthrough()
       .optional(),

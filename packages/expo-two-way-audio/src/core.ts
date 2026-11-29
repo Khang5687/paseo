@@ -121,3 +121,34 @@ export function setPreferredMicrophone(key: string | null): boolean {
   }
   return ExpoTwoWayAudioModule.setPreferredMicrophone(key);
 }
+
+export interface WakeWordStats {
+  frames: number;
+  averageMs: number;
+  maxMs: number;
+  dropped: number;
+}
+
+/**
+ * Android: run "Hey Jarvis" on the voice capture (hits arrive as `onWakeWord`). False when this
+ * binary has no detector, the models fail to load, or before `initialize()`.
+ */
+export function setWakeWord(enabled: boolean, threshold: number): boolean {
+  if (typeof ExpoTwoWayAudioModule.setWakeWord !== "function") {
+    return false;
+  }
+  return ExpoTwoWayAudioModule.setWakeWord(enabled, threshold);
+}
+
+/** Whether this binary has the native "Hey Jarvis" detector. */
+export function hasWakeWord(): boolean {
+  return typeof ExpoTwoWayAudioModule.setWakeWord === "function";
+}
+
+/** Scoring cost so far: frames scored, milliseconds per 80 ms frame, frames dropped. */
+export function getWakeWordStats(): WakeWordStats | null {
+  if (typeof ExpoTwoWayAudioModule.getWakeWordStats !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getWakeWordStats();
+}

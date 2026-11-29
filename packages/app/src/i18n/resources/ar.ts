@@ -3219,6 +3219,9 @@ export const ar: TranslationResources = {
         sendBeep: "صفارة الإرسال",
         sendBeepHint:
           'نغمة هادئة قبل إرسال رسالتك. عند إيقافها تبقى فترة الانتظار القصيرة، فيظل قول "cancel" يعمل.',
+        wakeWord: 'كلمة التنبيه: "Hey Jarvis"',
+        wakeWordHint:
+          'قل "Hey Jarvis" لفتح الميكروفون النائم، أو لإيقاف الوكيل أثناء حديثه. يستمع على هذا الجهاز.',
         sideHelperModel: 'يجيب على "Paseo, …"',
         sideHelperModelHint:
           'ابدأ بـ "Paseo," لتسأل عن محادثاتك. يجيب هذا النموذج بصوت عالٍ ولا يُرسل شيء إلى المحادثة.',

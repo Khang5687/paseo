@@ -2347,6 +2347,8 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabs: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
+        // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
+        voiceWakeWord: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.

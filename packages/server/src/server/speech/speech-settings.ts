@@ -14,6 +14,10 @@ import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 
+// Picked from the measurement in docs/realtime-voice.md ("Hey Jarvis"): 0.25 wakes no more often
+// for real and fires more on sound-alikes; 0.5 misses more in noise.
+const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
+
 interface SpeechRead {
   features: SpeechSettings;
   envOverrides: Record<string, string>;
@@ -149,6 +153,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
+        wakeWord: voiceMode?.wakeWord ?? true,
+        wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {

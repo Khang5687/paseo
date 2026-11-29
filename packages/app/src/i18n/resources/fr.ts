@@ -3257,6 +3257,9 @@ export const fr: TranslationResources = {
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        wakeWord: 'Mot d\'activation : "Hey Jarvis"',
+        wakeWordHint:
+          "Dites \"Hey Jarvis\" pour réveiller un micro endormi ou pour arrêter l'agent pendant qu'il parle. L'écoute se fait sur cet appareil.",
         sideHelperModel: 'Répond à "Paseo, …"',
         sideHelperModelHint:
           'Commencez par "Paseo," pour poser une question sur vos chats. Ce modèle répond à voix haute ; rien ne va dans le chat.',

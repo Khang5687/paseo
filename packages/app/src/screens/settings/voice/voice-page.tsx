@@ -20,6 +20,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
 import { useLocalSpeechModels } from "./use-local-speech-models";
+import { isWakeWordSupported } from "@/voice/wake-word/wake-word-detector";
 import {
   getSpeechSite,
   summarizeSpeechSite,
@@ -72,6 +73,8 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
+  // Host stores the switch; this device must be able to run the detector (not iOS yet).
+  const wakeWordSupported = useHostFeature(serverId, "voiceWakeWord") && isWakeWordSupported();
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -115,6 +118,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendBeep = useCallback(
     (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setWakeWord = useCallback(
+    (wakeWord: boolean) => saveSwitch({ voiceMode: { wakeWord } }),
     [saveSwitch],
   );
   const setSpeechSpeed = useCallback(
@@ -211,6 +218,16 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               value={features.voiceMode.sendBeep !== false}
               onChange={setSendBeep}
               testID="voice-send-beep"
+            />
+          ) : null}
+          {wakeWordSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.wakeWord")}
+              hint={t("settings.voice.voiceMode.wakeWordHint")}
+              envVar={undefined}
+              value={features.voiceMode.wakeWord !== false}
+              onChange={setWakeWord}
+              testID="voice-wake-word"
             />
           ) : null}
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (

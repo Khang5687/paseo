@@ -3200,6 +3200,9 @@ export const ko: TranslationResources = {
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',
+        wakeWord: '호출어: "Hey Jarvis"',
+        wakeWordHint:
+          '"Hey Jarvis"라고 말하면 잠든 마이크가 열리고, 말하는 중인 에이전트를 멈춥니다. 이 기기에서 듣습니다.',
         sideHelperModel: '"Paseo, …"에 답하기',
         sideHelperModelHint:
           '"Paseo,"로 시작하면 채팅에 대해 물어볼 수 있습니다. 이 모델이 소리 내어 답하고, 채팅에는 아무것도 보내지 않습니다.',

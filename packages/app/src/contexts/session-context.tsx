@@ -56,6 +56,8 @@ import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache"
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
+import { isWakeWordSupported } from "@/voice/wake-word/wake-word-detector";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -149,6 +151,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     useHostFeature(serverId, "pluginNotifications") ||
     client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
+  // "Hey Jarvis" settings live in the host's config; the detector runs on this device.
+  const supportsWakeWord = useHostFeature(serverId, "voiceWakeWord") && isWakeWordSupported();
+  const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null)
+    .config?.features?.voiceMode;
+  const wakeWordEnabled = wakeWordConfig ? wakeWordConfig.wakeWord !== false : null;
+  const wakeWordThreshold = wakeWordConfig?.wakeWordThreshold;
 
   // Zustand store actions
   const setIsPlayingAudio = useSessionStore((state) => state.setIsPlayingAudio);
@@ -280,6 +288,17 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     });
     return () => unregister?.();
   }, [client, serverId, setIsPlayingAudio, t, voiceRuntime]);
+
+  useEffect(() => {
+    if (!voiceRuntime) return;
+    voiceRuntime.setWakeWordSettings(
+      serverId,
+      supportsWakeWord && wakeWordEnabled !== null && wakeWordThreshold !== undefined
+        ? { enabled: wakeWordEnabled, threshold: wakeWordThreshold }
+        : null,
+    );
+    return () => voiceRuntime.setWakeWordSettings(serverId, null);
+  }, [serverId, supportsWakeWord, voiceRuntime, wakeWordEnabled, wakeWordThreshold]);
 
   useEffect(() => {
     voiceRuntime?.updateSessionConnection(serverId, isConnected);

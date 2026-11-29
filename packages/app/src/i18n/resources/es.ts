@@ -3251,6 +3251,9 @@ export const es: TranslationResources = {
         sendBeep: "Pitido de envío",
         sendBeepHint:
           'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',
+        wakeWord: 'Palabra de activación: "Hey Jarvis"',
+        wakeWordHint:
+          'Di "Hey Jarvis" para abrir un micrófono dormido o para detener al agente mientras habla. Escucha en este dispositivo.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Empieza con "Paseo," para preguntar por tus chats. Este modelo responde en voz alta; nada va al chat.',
