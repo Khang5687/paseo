@@ -29,14 +29,18 @@ export interface StopWordMatch {
   rest: string;
 }
 
+/** Spellings the recognizer swaps for the same word ("OK" for the agent's "okay"). */
+const SAME_WORD: Readonly<Record<string, string>> = { ok: "okay" };
+
 /** Lowercase, no punctuation, no Vietnamese marks: "Dừng lại," and "dung lai" compare equal. */
 function normalizeWord(word: string): string {
-  return word
+  const plain = word
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .replace(/đ/giu, "d")
     .toLowerCase()
     .replace(/[^\p{L}\p{N}']/gu, "");
+  return SAME_WORD[plain] ?? plain;
 }
 
 const PHRASE_WORDS: ReadonlyArray<{ phrase: string; words: string[] }> = VOICE_STOP_PHRASES.map(
@@ -107,20 +111,24 @@ export function isEchoOfSpeech(
   });
 }
 
-/** Words at the start of what was heard that decide whether a stop word is the agent's echo. */
+/** Words at the start of what was heard that decide whether it is the agent's echo. */
 const ECHO_OPENING_WORDS = 3;
 
 /**
- * True when a stop word that opens `transcript` is the agent's own voice coming back: its first
- * words (the stop word and the words after it) appear, in order and together, in `speaking`.
- * Only the opening is compared, so a long echo the recognizer got partly wrong still counts. A
- * lone word never counts as echo: echo is the agent's running speech, so it comes with the words
- * around it, while the owner says "Stop." on its own.
+ * True when what was heard opens with the agent's own voice coming back: its first words appear,
+ * in order and together, in `speaking`. Only the opening is compared, so a long echo the
+ * recognizer got partly wrong still counts. Fewer than `minWords` words never count: echo is the
+ * agent's running speech and comes with the words around it, while the owner says "Stop." on its
+ * own, or "yes" to an option the agent just read (`minWords` 3).
  */
-export function opensWithEchoOfSpeech(transcript: string, speaking: readonly string[]): boolean {
+export function opensWithEchoOfSpeech(
+  transcript: string,
+  speaking: readonly string[],
+  minWords = 2,
+): boolean {
   const opening = tokenize(transcript)
     .slice(0, ECHO_OPENING_WORDS)
     .map((token) => token.raw);
-  if (opening.length < 2) return false;
+  if (opening.length < minWords) return false;
   return isEchoOfSpeech(opening.join(" "), speaking);
 }

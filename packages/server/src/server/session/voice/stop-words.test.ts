@@ -57,6 +57,7 @@ describe("opensWithEchoOfSpeech", () => {
 
   test("the agent's sentence coming back is echo, even when the recognizer gets its end wrong", () => {
     expect(opensWithEchoOfSpeech("Okay, stop the", speaking)).toBe(true);
+    expect(opensWithEchoOfSpeech("OK, stop the", speaking)).toBe(true);
     expect(opensWithEchoOfSpeech("Okay, stop the server fist then weight", speaking)).toBe(true);
     expect(opensWithEchoOfSpeech("wait for the build", speaking)).toBe(true);
   });

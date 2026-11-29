@@ -44,7 +44,7 @@ import {
   type VoiceListenMode,
   type VoiceListenState,
 } from "./mic-flow.js";
-import { isEchoOfSpeech, matchStopWord, opensWithEchoOfSpeech } from "./stop-words.js";
+import { matchStopWord, opensWithEchoOfSpeech } from "./stop-words.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -2077,7 +2077,7 @@ export class VoiceSession {
 
   /**
    * Counts a playback and keeps its text for the echo check while it plays and a little after
-   * (`isEchoOfSpeech`). Returns the call that ends it.
+   * (`opensWithEchoOfSpeech`). Returns the call that ends it.
    */
   private startSpeaking(text: string): () => void {
     this.activePlaybacks += 1;
@@ -2300,7 +2300,9 @@ export class VoiceSession {
     const match = matchStopWord(transcript);
     if (!match) return false;
     if (heardIn === "partial" && transcript.trim().split(/\s+/).length < 2) return false;
-    if (opensWithEchoOfSpeech(transcript, this.speakingNow)) return false;
+    // The agent's voice may have ended before the transcript came: its echo is in what it just said.
+    const spoken = [...this.speakingNow, ...this.recentSpeech];
+    if (opensWithEchoOfSpeech(transcript, spoken)) return false;
     over.stopped = true;
     this.sessionLogger.info(
       { phrase: match.phrase, heardIn, sinceSpeechStartMs: Date.now() - over.startedAt },
@@ -2327,7 +2329,7 @@ export class VoiceSession {
     if (
       this.activePlaybacks === 0 &&
       transcript &&
-      !isEchoOfSpeech(transcript, this.recentSpeech, ECHO_MIN_WORDS_AFTER_SPEECH)
+      !opensWithEchoOfSpeech(transcript, this.recentSpeech, ECHO_MIN_WORDS_AFTER_SPEECH)
     ) {
       return transcript;
     }

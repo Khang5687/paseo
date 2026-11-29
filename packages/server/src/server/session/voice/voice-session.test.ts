@@ -786,6 +786,27 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
+  test("the agent's echo whose transcript comes after its voice ended is not a stop word", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { sendBeep: () => false });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Okay, stop the server first, then wait for the build.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "OK, stop the");
+    expect(agent.isPlaying()).toBe(true);
+    agent.finish();
+    await agent.playback;
+    // The recognizer got the end wrong; the opening still matches what the agent said.
+    await finalTranscript(setup, "OK, stop the server fist, then weight for the build.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
   test("a wake while the agent speaks stops its voice and plays the wake cue", async () => {
     const setup = createVoiceSession(playedTts);
     const { voiceSession, host } = setup;
