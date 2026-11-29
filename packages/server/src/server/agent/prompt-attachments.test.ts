@@ -396,11 +396,10 @@ describe("resolveAgentPrompt uploaded images", () => {
       },
       plainFileAttachment,
     ]);
-    expect(Array.isArray(resolved.prompt) ? Object.keys(resolved.prompt[1]!) : []).toEqual([
-      "type",
-      "data",
-      "mimeType",
-    ]);
+    const imageBlock = Array.isArray(resolved.prompt)
+      ? resolved.prompt.find((block) => block.type === "image")
+      : undefined;
+    expect(Object.keys(imageBlock ?? {})).toEqual(["type", "data", "mimeType"]);
     expect(resolved.uploadedImages).toEqual([
       {
         id: "upload_1",
