@@ -173,6 +173,8 @@ export const ar: TranslationResources = {
     voice: {
       enableVoiceMode: "تمكين الوضع الصوتي",
       activeOnAnotherDevice: "الصوت مفعّل لهذه المحادثة على جهاز آخر",
+      attachMediaPrompt: "طلب الصوت صورًا أو مقاطع فيديو",
+      attachMediaChoose: "اختيار",
       voiceMode: "وضع الصوت",
       unmuteVoiceMode: "إلغاء كتم وضع الصوت",
       muteVoiceMode: "وضع كتم الصوت",

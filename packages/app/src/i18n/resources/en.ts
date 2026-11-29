@@ -171,6 +171,8 @@ export const en = {
     voice: {
       enableVoiceMode: "Enable Voice mode",
       activeOnAnotherDevice: "Voice is on for this chat on another device",
+      attachMediaPrompt: "Voice asked for photos or videos",
+      attachMediaChoose: "Choose",
       voiceMode: "Voice mode",
       unmuteVoiceMode: "Unmute Voice mode",
       muteVoiceMode: "Mute Voice mode",

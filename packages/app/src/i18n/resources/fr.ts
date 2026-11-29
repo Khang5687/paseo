@@ -175,6 +175,8 @@ export const fr: TranslationResources = {
     voice: {
       enableVoiceMode: "Activer le mode vocal",
       activeOnAnotherDevice: "La voix est activée pour ce chat sur un autre appareil",
+      attachMediaPrompt: "La voix a demandé des photos ou des vidéos",
+      attachMediaChoose: "Choisir",
       voiceMode: "Mode vocal",
       unmuteVoiceMode: "Réactiver le micro du mode vocal",
       muteVoiceMode: "Couper le micro du mode vocal",

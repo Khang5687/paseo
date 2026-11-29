@@ -165,6 +165,7 @@ import type {
   AgentAttachment,
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
+  VoiceAttachMediaResponsePayload,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentOptionControl,
@@ -5658,6 +5659,7 @@ export class DaemonClientCore {
    * `navigation`: this client moves voice to the chat a spoken "go to" names (`voice.navigate`).
    * `navigationHosts`: it also answers `voice.navigate.find_chats.request` for its other hosts.
    * `arrival`: voice just moved here from another host (what to say, and where "go back" goes).
+   * `attachMedia`: it opens its photo picker on `voice.attach_media.request`.
    */
   async setVoiceMode(
     enabled: boolean,
@@ -5666,6 +5668,7 @@ export class DaemonClientCore {
       navigation?: boolean;
       navigationHosts?: boolean;
       arrival?: VoiceArrival;
+      attachMedia?: boolean;
     } = {},
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
@@ -5677,6 +5680,7 @@ export class DaemonClientCore {
       ...(options.navigation ? { navigation: true } : {}),
       ...(options.navigationHosts ? { navigationHosts: true } : {}),
       ...(options.arrival ? { arrival: options.arrival } : {}),
+      ...(options.attachMedia ? { attachMedia: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,
@@ -5939,6 +5943,13 @@ export class DaemonClientCore {
   answerVoiceFindChats(payload: VoiceNavigateFindChatsResponsePayload): void {
     this.sendSessionMessage(
       this.codec.parseInbound({ type: "voice.navigate.find_chats.response", payload }),
+    );
+  }
+
+  /** The answer to the daemon's `voice.attach_media.request`: what was picked and uploaded. */
+  answerVoiceAttachMedia(payload: VoiceAttachMediaResponsePayload): void {
+    this.sendSessionMessage(
+      this.codec.parseInbound({ type: "voice.attach_media.response", payload }),
     );
   }
 

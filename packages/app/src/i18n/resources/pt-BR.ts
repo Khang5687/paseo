@@ -174,6 +174,8 @@ export const ptBR: TranslationResources = {
     voice: {
       enableVoiceMode: "Ativar modo de voz",
       activeOnAnotherDevice: "A voz está ativa para este chat em outro dispositivo",
+      attachMediaPrompt: "A voz pediu fotos ou vídeos",
+      attachMediaChoose: "Escolher",
       voiceMode: "Modo de voz",
       unmuteVoiceMode: "Ativar som do modo de voz",
       muteVoiceMode: "Silenciar modo de voz",
