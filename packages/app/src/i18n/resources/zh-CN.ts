@@ -3153,7 +3153,8 @@ export const zhCN: TranslationResources = {
         sendBeep: "发送提示音",
         sendBeepHint: "消息发出前的轻柔提示音。关闭后仍保留短暂等待，说 “cancel” 依然可取消。",
         wakeWord: "唤醒词：“Hey Jarvis”",
-        wakeWordHint: "说 “Hey Jarvis” 可唤醒休眠的麦克风，或在 Agent 说话时让它停下。在本设备上监听。",
+        wakeWordHint:
+          "说 “Hey Jarvis” 可唤醒休眠的麦克风，或在 Agent 说话时让它停下。在本设备上监听。",
         sideHelperModel: "回答 “Paseo, …”",
         sideHelperModelHint:
           "以 “Paseo,” 开头可询问你的对话。此模型会朗读回答，不会向对话发送任何内容。",

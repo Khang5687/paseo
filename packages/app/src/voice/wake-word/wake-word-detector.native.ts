@@ -21,6 +21,7 @@ export function createWakeWordDetector(): WakeWordDetector {
       const native = nativeModule();
       threshold = options.threshold;
       subscription?.remove();
+      subscription = null;
       const listener = native.addExpoTwoWayAudioEventListener("onWakeWord", (event) => {
         options.onHit({ score: event.score, lagMs: event.lagMs });
       });

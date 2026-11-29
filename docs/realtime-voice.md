@@ -46,16 +46,16 @@ Check route: start an isolated daemon with `features.voiceMode.listenMode: "wake
 
 Measured with the same models in Python (`/tmp/agent-4281e138/wake/`, `report.md`), at threshold 0.3:
 
-| Case | Result |
-| --- | --- |
-| Clean "Hey Jarvis", 432 clips, 36 synthetic voices (Kokoro, some accented) | 100% wake |
-| Same in cafe noise at 15 / 10 / 5 / 0 dB SNR | 100% / 100% / 98% / 80% |
-| Same in car and street noise, 15 to 0 dB | 99-100% |
-| Vietnamese-accent synthetic voice (VieNeu, 14 clips) | 36% |
-| Said over the agent's own voice (no echo cancellation) at 10 / 5 / 0 / -5 dB | 87% / 83% / 61% / 37% |
+| Case                                                                         | Result                                         |
+| ---------------------------------------------------------------------------- | ---------------------------------------------- |
+| Clean "Hey Jarvis", 432 clips, 36 synthetic voices (Kokoro, some accented)   | 100% wake                                      |
+| Same in cafe noise at 15 / 10 / 5 / 0 dB SNR                                 | 100% / 100% / 98% / 80%                        |
+| Same in car and street noise, 15 to 0 dB                                     | 99-100%                                        |
+| Vietnamese-accent synthetic voice (VieNeu, 14 clips)                         | 36%                                            |
+| Said over the agent's own voice (no echo cancellation) at 10 / 5 / 0 / -5 dB | 87% / 83% / 61% / 37%                          |
 | False wakes, 14.5 h of talk, podcast and agent voice, clean and in car noise | 0.28 per hour (4), none from the agent's voice |
-| "Hey Charles" / "Hey Travis" / "Jarvis, open the door" | wakes 100% / 67% / 50% |
-| "Hey Davis", "Hey Marcus", "harvest", "serviced" | 0% |
+| "Hey Charles" / "Hey Travis" / "Jarvis, open the door"                       | wakes 100% / 67% / 50%                         |
+| "Hey Davis", "Hey Marcus", "harvest", "serviced"                             | 0%                                             |
 
 - 0.3 because lower thresholds woke no more often on the real phrase and fired more on sound-alikes, and 0.5 missed more in cafe noise. False wakes: 0.21 per hour at 0.4, 0.07 at 0.5.
 - The Vietnamese-accent result comes from a synthetic voice that STT itself hears as "Hi Javi" or "Hi Chavis", so it does not predict a real speaker. The owner's own clips decide whether the wake word stays on by default. Score them with `/tmp/agent-4281e138/wake/run-owner-clips.sh` (reads `/tmp/agent-4281e138/stt/clips/wake/`; file names that start with `neg` or `no-` must not wake).

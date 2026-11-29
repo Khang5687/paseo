@@ -153,8 +153,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   const toast = useToast();
   // "Hey Jarvis" settings live in the host's config; the detector runs on this device.
   const supportsWakeWord = useWakeWordSupported(serverId);
-  const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null)
-    .config?.features?.voiceMode;
+  const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null).config
+    ?.features?.voiceMode;
   const wakeWordEnabled = wakeWordConfig ? wakeWordConfig.wakeWord !== false : null;
   const wakeWordThreshold = wakeWordConfig?.wakeWordThreshold;
 

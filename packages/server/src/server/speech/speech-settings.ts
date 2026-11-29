@@ -62,9 +62,10 @@ export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.Proce
   return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
 }
 
-function readWakeWordSettings(
-  voiceMode: NonNullable<PersistedConfig["features"]>["voiceMode"],
-): { wakeWord: boolean; wakeWordThreshold: number } {
+function readWakeWordSettings(voiceMode: NonNullable<PersistedConfig["features"]>["voiceMode"]): {
+  wakeWord: boolean;
+  wakeWordThreshold: number;
+} {
   return {
     wakeWord: voiceMode?.wakeWord ?? true,
     wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,

@@ -72,9 +72,7 @@ describe("wake word controller", () => {
     const replayed = t.sent[0];
     const beforeHitMs = -WAKE_WORD_REPLAY_OFFSET_MS;
     expect(replayed.byteLength).toBe((300 + beforeHitMs) * BYTES_PER_MS);
-    expect(replayed.subarray(0, beforeHitMs * BYTES_PER_MS).every((byte) => byte === 1)).toBe(
-      true,
-    );
+    expect(replayed.subarray(0, beforeHitMs * BYTES_PER_MS).every((byte) => byte === 1)).toBe(true);
     expect(replayed.subarray(beforeHitMs * BYTES_PER_MS).every((byte) => byte === 2)).toBe(true);
     // The command keeps streaming even though the daemon still says "asleep".
     expect(t.controller.handleCapture(pcmOfMs(100, 3))).toBe(false);
