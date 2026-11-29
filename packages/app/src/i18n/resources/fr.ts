@@ -3258,9 +3258,20 @@ export const fr: TranslationResources = {
         baseUrlHint: "Pour les serveurs compatibles OpenAI. Laissez vide pour utiliser OpenAI.",
       },
       elevenlabs: {
-        hint: "ElevenLabs lit sa clé d'API dans la variable ELEVENLABS_API_KEY de l'hôte. Si ElevenLabs est injoignable, la voix locale prend le relais.",
+        hint: "ElevenLabs lit sa clé d'API dans ELEVENLABS_API_KEY, ou dans OPENROUTER_API_KEY pour l'atteindre via OpenRouter, dans l'environnement de l'hôte. Si ElevenLabs est injoignable, la voix locale prend le relais.",
         voiceId: "ID de voix",
         voiceIdPlaceholder: "Voix par défaut",
+        missingKeyHint:
+          "Définissez ELEVENLABS_API_KEY ou OPENROUTER_API_KEY dans l'environnement de l'hôte.",
+        route: {
+          direct: "Directement vers ElevenLabs",
+          openrouter: "via OpenRouter",
+        },
+        routeHint: {
+          direct: "Utilise ELEVENLABS_API_KEY de l'hôte.",
+          openrouter:
+            "Utilise OPENROUTER_API_KEY de l'hôte. Définissez ELEVENLABS_API_KEY pour passer directement par ElevenLabs.",
+        },
       },
       models: {
         loading: "Chargement des modèles...",

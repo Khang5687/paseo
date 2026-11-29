@@ -45,6 +45,7 @@ import {
   speechProvidersFor,
   buildOpenAiModelOptions,
   buildOpenAiVoiceOptions,
+  OPENROUTER_VOICE_OPTIONS,
   formatLanguages,
   formatModelSize,
   getLocalModelState,
@@ -228,18 +229,42 @@ function ElevenLabsFields({ state, model }: FormProps) {
   return (
     <>
       {state.elevenLabsKeyMissing ? (
-        <Alert size="md" variant="warning" title={t("settings.voice.openai.missingKey")} />
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.elevenlabs.missingKeyHint")}
+        />
       ) : null}
       <SettingsCard>
-        <SettingsInput
-          label={t("settings.voice.elevenlabs.voiceId")}
-          labelAccessory={info}
-          hint={setByHint(t, state.fields.voice)}
-          initialValue={state.elevenLabsVoice}
-          onChangeText={model.setElevenLabsVoice}
-          placeholder={t("settings.voice.elevenlabs.voiceIdPlaceholder")}
-          disabled={state.fields.voice.readOnly}
-        />
+        {state.elevenLabsRoute ? (
+          <SettingsRow
+            label={t(`settings.voice.elevenlabs.route.${state.elevenLabsRoute}`)}
+            hint={t(`settings.voice.elevenlabs.routeHint.${state.elevenLabsRoute}`)}
+            testID="voice-elevenlabs-route"
+          />
+        ) : null}
+        {state.elevenLabsRoute === "openrouter" ? (
+          <SettingsSelect
+            label={t("settings.voice.voice")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            value={state.elevenLabsVoice}
+            options={OPENROUTER_VOICE_OPTIONS}
+            onValueChange={model.setElevenLabsVoice}
+            disabled={state.fields.voice.readOnly}
+          />
+        ) : (
+          <SettingsInput
+            label={t("settings.voice.elevenlabs.voiceId")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            initialValue={state.elevenLabsVoice}
+            onChangeText={model.setElevenLabsVoice}
+            placeholder={t("settings.voice.elevenlabs.voiceIdPlaceholder")}
+            disabled={state.fields.voice.readOnly}
+          />
+        )}
       </SettingsCard>
     </>
   );

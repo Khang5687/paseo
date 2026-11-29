@@ -177,7 +177,7 @@ Paseo 在配置的 OpenAI base URL 下使用以下路径：
 
 ## ElevenLabs 语音选项 {#elevenlabs-voice-option}
 
-ElevenLabs 可以用快速的云端声音朗读回答（模型 `eleven_flash_v2_5`）。它只用于朗读；口述和语音收听仍然使用本地或 OpenAI。
+ElevenLabs 可以用快速的云端声音（Flash v2.5）朗读回答，可以直连，也可以经 OpenRouter。它只用于朗读；口述和语音收听仍然使用本地或 OpenAI。
 
 在 **设置 > 语音 > 朗读** 中选择 **ElevenLabs**，也可以把 `features.voiceMode.tts.provider` 设为 `"elevenlabs"`（或设置 `PASEO_VOICE_TTS_PROVIDER=elevenlabs`）。主机运行支持该功能的版本后，才会出现这个选项。
 
@@ -191,10 +191,10 @@ ElevenLabs 可以用快速的云端声音朗读回答（模型 `eleven_flash_v2_
 }
 ```
 
-- **密钥放在主机的环境变量里。** Paseo 读取 `ELEVENLABS_API_KEY`，不会把它保存到 `config.json`，也不会在应用中显示。守护进程找不到密钥时，设置页会显示“缺少 API 密钥”。对于 systemd 守护进程，把 `ELEVENLABS_API_KEY=...` 写进一个文件，用 drop-in（`EnvironmentFile=`）让服务单元读取它，然后重启守护进程。
-- **`voice`** 是 ElevenLabs 的音色 ID。留空使用默认音色。`ELEVENLABS_VOICE_ID` 会覆盖它。
-- **本地语音随时待命。** 如果连不上 ElevenLabs（没有密钥、2 秒内没有响应、数据流卡住、服务返回错误），Paseo 会用本地 Kokoro 声音朗读这一句，并在接下来的 30 秒内继续使用它，之后再尝试 ElevenLabs。不会朗读任何关于故障的提示；主机日志只记一条警告。选择 ElevenLabs 会下载本地语音模型作为备用。下载完成前，语音模式显示为不可用。完全没有密钥时，全部由本地语音朗读。
-- **朗读速度仍然有效。** ElevenLabs 接受 0.7x 到 1.2x。超出这个范围的速度在 ElevenLabs 一侧取最接近的上下限，其余部分由 Paseo 在不改变音调的情况下拉伸音频。
+- **密钥放在主机的环境变量里，由它决定走哪条路线。** Paseo 读取 `ELEVENLABS_API_KEY`（直连 ElevenLabs）或 `OPENROUTER_API_KEY`（经 OpenRouter 使用同一个声音），不会把它们保存到 `config.json`，也不会在应用中显示。两者都设置时，ElevenLabs 密钥优先，因为它少一跳。设置页会显示当前路线（“直连 ElevenLabs”或“经 OpenRouter”），守护进程两个密钥都找不到时显示“缺少 API 密钥”。对于 systemd 守护进程，把 `ELEVENLABS_API_KEY=...` 或 `OPENROUTER_API_KEY=...` 写进一个文件，用 drop-in（`EnvironmentFile=`）让服务单元读取它，然后重启守护进程。
+- **`voice`** 在直连路线上是 ElevenLabs 的音色 ID，留空使用默认音色。在 OpenRouter 路线上它是音色名称（`george`、`sarah`、`adam`、`alice`、`bella`、`bill`、`brian`、`callum`、`charlie`、`chris`、`daniel`、`eric`、`harry`、`jessica`、`laura`、`liam`、`lily`、`matilda`、`river`、`roger`、`will`），设置页以列表提供；其他值（包括音色 ID）一律按 `sarah` 朗读，与直连路线的默认音色相同。`ELEVENLABS_VOICE_ID` 在两条路线上都会覆盖它。只有 ElevenLabs 已保存为朗读声音后才会出现这个列表：先选择并保存，再重新打开“朗读”。
+- **本地语音随时待命。** 如果连不上 ElevenLabs（没有密钥、2 秒内没有响应、数据流卡住、ElevenLabs 或 OpenRouter 返回错误），Paseo 会用本地 Kokoro 声音朗读这一句，并在接下来的 30 秒内继续使用它，之后再尝试 ElevenLabs。不会朗读任何关于故障的提示；主机日志只记一条警告。选择 ElevenLabs 会下载本地语音模型作为备用。下载完成前，语音模式显示为不可用。完全没有密钥时，全部由本地语音朗读。
+- **朗读速度仍然有效。** 两条路线的 ElevenLabs 都接受 0.7x 到 1.2x。超出这个范围的速度在 ElevenLabs 一侧取最接近的上下限，其余部分由 Paseo 在不改变音调的情况下拉伸音频。
 
 ## 语音朗读的内容 {#what-voice-reads-aloud}
 
@@ -214,7 +214,7 @@ Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被�
 - `PASEO_VOICE_TTS_PROVIDER`：选择语音模式 TTS Provider（`local`、`openai` 或 `elevenlabs`）
 - `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL`：OpenAI 语音转文字端点（口述 + 语音模式 STT）
 - `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL`：OpenAI 文字转语音端点（语音模式 TTS）
-- `ELEVENLABS_API_KEY`、`ELEVENLABS_VOICE_ID`、`ELEVENLABS_BASE_URL`：ElevenLabs 的密钥、音色和端点（仅限语音模式 TTS）。密钥只从环境变量读取。
+- `ELEVENLABS_API_KEY`、`ELEVENLABS_VOICE_ID`、`ELEVENLABS_BASE_URL`、`OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL`：ElevenLabs 和 OpenRouter 的密钥、音色和端点（仅限语音模式 TTS）。密钥只从环境变量读取。
 - `PASEO_LOCAL_MODELS_DIR`：本地模型存储目录
 - `PASEO_DICTATION_LOCAL_STT_MODEL`：本地口述 STT 模型 ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`、`PASEO_VOICE_LOCAL_TTS_MODEL`：本地语音 STT/TTS 模型 ID

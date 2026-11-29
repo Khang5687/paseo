@@ -3325,9 +3325,19 @@ export const en = {
         baseUrlHint: "For OpenAI-compatible servers. Leave empty to use OpenAI.",
       },
       elevenlabs: {
-        hint: "ElevenLabs reads its API key from ELEVENLABS_API_KEY in the host's environment. If ElevenLabs can't be reached, the local voice reads instead.",
+        hint: "ElevenLabs reads its API key from ELEVENLABS_API_KEY, or OPENROUTER_API_KEY to reach it through OpenRouter, in the host's environment. If ElevenLabs can't be reached, the local voice reads instead.",
         voiceId: "Voice ID",
         voiceIdPlaceholder: "Default voice",
+        missingKeyHint: "Set ELEVENLABS_API_KEY or OPENROUTER_API_KEY in the host's environment.",
+        route: {
+          direct: "Direct to ElevenLabs",
+          openrouter: "via OpenRouter",
+        },
+        routeHint: {
+          direct: "Using ELEVENLABS_API_KEY from the host.",
+          openrouter:
+            "Using OPENROUTER_API_KEY from the host. Set ELEVENLABS_API_KEY to go to ElevenLabs directly.",
+        },
       },
       models: {
         loading: "Loading models...",

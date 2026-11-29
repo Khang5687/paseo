@@ -3153,9 +3153,18 @@ export const zhCN: TranslationResources = {
         baseUrlHint: "用于兼容 OpenAI 的服务器。留空则使用 OpenAI。",
       },
       elevenlabs: {
-        hint: "ElevenLabs 从主机的 ELEVENLABS_API_KEY 环境变量读取 API 密钥。无法连接 ElevenLabs 时，由本地语音朗读。",
+        hint: "ElevenLabs 从主机环境变量 ELEVENLABS_API_KEY 读取 API 密钥（经 OpenRouter 时读取 OPENROUTER_API_KEY）。无法连接 ElevenLabs 时，由本地语音朗读。",
         voiceId: "语音 ID",
         voiceIdPlaceholder: "默认语音",
+        missingKeyHint: "请在主机环境中设置 ELEVENLABS_API_KEY 或 OPENROUTER_API_KEY。",
+        route: {
+          direct: "直连 ElevenLabs",
+          openrouter: "经 OpenRouter",
+        },
+        routeHint: {
+          direct: "使用主机的 ELEVENLABS_API_KEY。",
+          openrouter: "使用主机的 OPENROUTER_API_KEY。设置 ELEVENLABS_API_KEY 可直连 ElevenLabs。",
+        },
       },
       models: {
         loading: "正在加载模型...",

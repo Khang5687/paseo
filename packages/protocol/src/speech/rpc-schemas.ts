@@ -1,5 +1,32 @@
 import { z } from "zod";
 
+// The voices OpenRouter's ElevenLabs Flash v2.5 accepts (`GET /api/v1/audio/speech/models`,
+// checked 2026-11-29). The direct ElevenLabs route takes a voice id instead.
+export const OPENROUTER_ELEVENLABS_VOICES = [
+  "george",
+  "sarah",
+  "adam",
+  "alice",
+  "bella",
+  "bill",
+  "brian",
+  "callum",
+  "charlie",
+  "chris",
+  "daniel",
+  "eric",
+  "harry",
+  "jessica",
+  "laura",
+  "liam",
+  "lily",
+  "matilda",
+  "river",
+  "roger",
+  "will",
+] as const;
+export const DEFAULT_OPENROUTER_ELEVENLABS_VOICE = "sarah";
+
 // Per-site settings mirror config.json. Unknown providers remain parseable by older
 // clients; the feature UI decides whether it knows how to edit them.
 const ModelFields = { model: z.string().optional() };
@@ -27,12 +54,15 @@ export const SpeechTtsSettingsSchema = z.union([
     .object({ provider: z.literal("openai"), ...OpenAiReadFields, voice: z.string().optional() })
     .passthrough(),
   // The key lives in the daemon environment; `hasApiKey` says whether the daemon found it.
+  // `route` says which key it found: "direct" (ELEVENLABS_API_KEY) or "openrouter"
+  // (OPENROUTER_API_KEY). Absent without a key, and from a host that predates the OpenRouter route.
   z
     .object({
       provider: z.literal("elevenlabs"),
       ...ModelFields,
       voice: z.string().optional(),
       hasApiKey: z.boolean(),
+      route: z.string().optional(),
     })
     .passthrough(),
   z.object({ provider: z.string(), ...ModelFields }).passthrough(),

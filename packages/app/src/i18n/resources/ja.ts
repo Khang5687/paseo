@@ -3219,9 +3219,20 @@ export const ja: TranslationResources = {
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
       },
       elevenlabs: {
-        hint: "ElevenLabs の API キーはホストの環境変数 ELEVENLABS_API_KEY から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
+        hint: "ElevenLabs の API キーは、ホストの環境変数 ELEVENLABS_API_KEY（OpenRouter 経由の場合は OPENROUTER_API_KEY）から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
         voiceId: "音声 ID",
         voiceIdPlaceholder: "既定の音声",
+        missingKeyHint:
+          "ホストの環境に ELEVENLABS_API_KEY または OPENROUTER_API_KEY を設定してください。",
+        route: {
+          direct: "ElevenLabs に直接接続",
+          openrouter: "OpenRouter 経由",
+        },
+        routeHint: {
+          direct: "ホストの ELEVENLABS_API_KEY を使用しています。",
+          openrouter:
+            "ホストの OPENROUTER_API_KEY を使用しています。ElevenLabs に直接接続するには ELEVENLABS_API_KEY を設定してください。",
+        },
       },
       models: {
         loading: "モデルを読み込み中...",

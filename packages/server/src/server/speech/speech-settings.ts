@@ -1,5 +1,7 @@
 import type { SpeechSettings, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 
+import { selectElevenLabsRoute } from "./providers/elevenlabs/config.js";
+
 import {
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED,
@@ -116,14 +118,17 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
       recordOverride(`${path}.numThreads`, ["PASEO_VOICE_LOCAL_TTS_THREADS"]);
     }
+    const route = provider === "elevenlabs" ? selectElevenLabsRoute(env) : undefined;
     return {
       ...fields,
       provider,
       ...(provider === "openai"
         ? { hasApiKey: typeof apiKey === "string" && apiKey.trim().length > 0 }
         : {}),
-      // ElevenLabs keeps its key in the daemon environment, so only its presence is reported.
-      ...(provider === "elevenlabs" ? { hasApiKey: Boolean(env.ELEVENLABS_API_KEY?.trim()) } : {}),
+      // ElevenLabs keeps its keys in the daemon environment, so only which one it found is reported.
+      ...(provider === "elevenlabs"
+        ? { hasApiKey: route !== undefined, ...(route ? { route } : {}) }
+        : {}),
     };
   }
 
