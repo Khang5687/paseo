@@ -490,13 +490,16 @@ export class FakeOmpSession implements OmpRuntimeSession {
 
   finishTurn(
     message: OmpAgentMessage = { role: "assistant", content: [] },
-    options: { isTerminal?: boolean } = {},
+    options: { isTerminal?: boolean; awaitingAsyncWork?: boolean } = {},
   ): void {
     this.messages = [...this.messages, message];
     this.emit({
       type: "agent_end",
       messages: this.messages,
       ...(options.isTerminal === undefined ? {} : { isTerminal: options.isTerminal }),
+      ...(options.awaitingAsyncWork === undefined
+        ? {}
+        : { awaitingAsyncWork: options.awaitingAsyncWork }),
     });
   }
 

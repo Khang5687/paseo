@@ -581,6 +581,17 @@ function isOmpAgentSessionEvent(event: OmpRuntimeEvent): event is OmpAgentSessio
   }
 }
 
+/**
+ * Whether an `agent_end` ends OMP's run. OMP marks an end with a scheduled
+ * continuation (todo or plan reminder, queued steer, IRC) non-terminal: the same
+ * run goes on. An end that only background work will resume (`awaitingAsyncWork`)
+ * is non-terminal too, but the run is over: the job's result starts a new run
+ * when it arrives, so that run is a turn of its own.
+ */
+function endsOmpRun(event: Extract<OmpAgentSessionEvent, { type: "agent_end" }>): boolean {
+  return event.isTerminal !== false || event.awaitingAsyncWork === true;
+}
+
 function createRuntime(
   logger: Logger,
   runtimeSettings: ProviderRuntimeSettings | undefined,
@@ -2026,10 +2037,10 @@ export class OmpAgentSession implements AgentSession {
         this.handleCompactionEvent(event, turnId);
         return;
       case "agent_end": {
-        // OMP reports a turn that has a queued continuation or async delivery
-        // as non-terminal. The final end owns the idle wait; starting the
-        // failure clock here would fail a turn that is still running.
-        if (event.isTerminal === false) {
+        // A continuation keeps the run going: the final end owns the idle
+        // wait, and starting the failure clock here would fail a turn that is
+        // still running.
+        if (!endsOmpRun(event)) {
           return;
         }
         const messages = event.messages ?? [];
