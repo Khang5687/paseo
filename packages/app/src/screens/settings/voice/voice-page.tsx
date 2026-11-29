@@ -20,7 +20,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
 import { useLocalSpeechModels } from "./use-local-speech-models";
-import { isWakeWordSupported } from "@/voice/wake-word/wake-word-detector";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
 import {
   getSpeechSite,
   summarizeSpeechSite,
@@ -73,8 +73,6 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
-  // Host stores the switch; this device must be able to run the detector (not iOS yet).
-  const wakeWordSupported = useHostFeature(serverId, "voiceWakeWord") && isWakeWordSupported();
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -220,16 +218,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               testID="voice-send-beep"
             />
           ) : null}
-          {wakeWordSupported ? (
-            <FeatureSwitchRow
-              label={t("settings.voice.voiceMode.wakeWord")}
-              hint={t("settings.voice.voiceMode.wakeWordHint")}
-              envVar={undefined}
-              value={features.voiceMode.wakeWord !== false}
-              onChange={setWakeWord}
-              testID="voice-wake-word"
-            />
-          ) : null}
+          <WakeWordRow
+            serverId={serverId}
+            value={features.voiceMode.wakeWord !== false}
+            onChange={setWakeWord}
+          />
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (
             <SpeechSpeedRow value={features.voiceMode.speechSpeed} onChange={setSpeechSpeed} />
           ) : null}
@@ -271,6 +264,31 @@ function siteLabel(t: TFunction, siteId: SpeechSiteId): string {
     case "voiceMode.tts":
       return t("settings.voice.sites.voiceModeTts");
   }
+}
+
+/** Hidden unless the host stores the switch and this device can run the detector. */
+function WakeWordRow({
+  serverId,
+  value,
+  onChange,
+}: {
+  serverId: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useWakeWordSupported(serverId);
+  if (!supported) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.wakeWord")}
+      hint={t("settings.voice.voiceMode.wakeWordHint")}
+      envVar={undefined}
+      value={value}
+      onChange={onChange}
+      testID="voice-wake-word"
+    />
+  );
 }
 
 function SendModeRow({

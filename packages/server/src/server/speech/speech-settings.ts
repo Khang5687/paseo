@@ -62,6 +62,15 @@ export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.Proce
   return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
 }
 
+function readWakeWordSettings(
+  voiceMode: NonNullable<PersistedConfig["features"]>["voiceMode"],
+): { wakeWord: boolean; wakeWordThreshold: number } {
+  return {
+    wakeWord: voiceMode?.wakeWord ?? true,
+    wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
+  };
+}
+
 export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.ProcessEnv): SpeechRead {
   const dictation = persisted.features?.dictation;
   const voiceMode = persisted.features?.voiceMode;
@@ -153,8 +162,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
-        wakeWord: voiceMode?.wakeWord ?? true,
-        wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
+        ...readWakeWordSettings(voiceMode),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {

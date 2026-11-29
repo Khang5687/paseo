@@ -120,7 +120,9 @@ export function createWakeWordStream(
   let running: Promise<void> | null = null;
 
   async function drain(runGeneration: number): Promise<void> {
-    while (queue.length > 0 && runGeneration === generation) {
+    // reset() bumps the generation while a frame is scored; the next one then stops the drain.
+    const current = () => runGeneration === generation;
+    while (queue.length > 0 && current()) {
       const item = queue.shift()!;
       let score: number | null;
       try {
@@ -129,7 +131,7 @@ export function createWakeWordStream(
         options.onError?.(error);
         return;
       }
-      if (runGeneration !== generation || score === null || score < threshold) continue;
+      if (!current() || score === null || score < threshold) continue;
       if (item.endSample - lastHitAt < refractorySamples) continue;
       lastHitAt = item.endSample;
       options.onHit({ score, atSample: item.endSample });
@@ -174,8 +176,8 @@ export function createWakeWordStream(
       scorer.reset();
     },
     async idle() {
-      while (running) {
-        await running;
+      for (let pass = running; pass; pass = running) {
+        await pass;
       }
     },
   };

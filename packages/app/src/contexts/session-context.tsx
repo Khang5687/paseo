@@ -56,7 +56,7 @@ import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache"
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
-import { isWakeWordSupported } from "@/voice/wake-word/wake-word-detector";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 // Re-export types from session-store and draft-store for backward compatibility
@@ -152,7 +152,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
   // "Hey Jarvis" settings live in the host's config; the detector runs on this device.
-  const supportsWakeWord = useHostFeature(serverId, "voiceWakeWord") && isWakeWordSupported();
+  const supportsWakeWord = useWakeWordSupported(serverId);
   const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null)
     .config?.features?.voiceMode;
   const wakeWordEnabled = wakeWordConfig ? wakeWordConfig.wakeWord !== false : null;

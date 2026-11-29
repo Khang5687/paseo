@@ -26,7 +26,7 @@ async function run(
 }
 
 async function loadModels(): Promise<WakeWordModels> {
-  // Loaded on first use so voice users who never turn the wake word on skip ORT's ~0.4 MB.
+  // Loaded on first use, so voice without the wake word never fetches ORT and its 11 MB wasm.
   const ort = await import("onnxruntime-web/wasm");
   // One thread: the threaded build spawns workers from its own URL, which Metro does not serve.
   ort.env.wasm.numThreads = 1;
