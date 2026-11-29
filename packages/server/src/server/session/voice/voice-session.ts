@@ -1898,8 +1898,9 @@ export class VoiceSession {
     });
   }
 
-  /** Makes "Voice off." ahead of time, so it plays at once instead of after a synthesis. */
+  /** Makes "Voice off." ahead of time, when the app can stop voice by voice, so it plays at once. */
   private prepareStopListeningCue(): void {
+    if (!this.stopListeningEnabled) return;
     this.ttsManager.prepareSpeechClip(VOICE_OFF_SPEECH).catch((error) => {
       this.sessionLogger.warn({ err: error }, "Failed to prepare the voice off cue");
     });
