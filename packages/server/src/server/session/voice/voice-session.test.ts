@@ -727,6 +727,9 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await finalTranscript(setup, "Hold on, check the logs.");
     await agent.playback;
     expect(appToldSpeaking(host)).toBe(true);
+    // The speech had already ended, so the app is not left showing it.
+    const inputStates = host.emitted.filter((message) => message.type === "voice_input_state");
+    expect(inputStates.at(-1)?.payload).toEqual({ isSpeaking: false });
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "check the logs." }]);
     await voiceSession.cleanup();

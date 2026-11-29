@@ -2303,6 +2303,8 @@ export class VoiceSession {
       "Stop word stopped the agent's voice",
     );
     this.startOwnerSpeech();
+    // Heard in the final transcript, the speech already ended: close the signal the app now shows.
+    if (heardIn === "final") this.handleVoiceSpeechStopped();
     return true;
   }
 
