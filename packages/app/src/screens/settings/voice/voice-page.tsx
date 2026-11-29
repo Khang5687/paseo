@@ -299,7 +299,7 @@ function SendModeRow({
  * card draws a divider between the two rows.
  */
 function micFlowRows(
-  voiceMode: { listenMode?: VoiceListenMode; replyWindowSeconds?: number },
+  voiceMode: { listenMode?: string; replyWindowSeconds?: number },
   actions: {
     setListenMode: (value: VoiceListenMode) => void;
     setReplyWindowSeconds: (value: number) => void;
