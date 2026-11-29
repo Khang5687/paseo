@@ -7,10 +7,21 @@ import type {
 // What the Voice page needs to know about speech providers and models, kept free of React
 // so the option lists and model states are testable on their own.
 
-export type SpeechProvider = "local" | "openai";
+export type SpeechProvider = "local" | "openai" | "elevenlabs";
 export type SpeechModelKind = "stt" | "tts";
 
-export const SPEECH_PROVIDERS: readonly SpeechProvider[] = ["local", "openai"];
+/**
+ * The providers a site can choose from. ElevenLabs only reads aloud, and only on hosts that
+ * know it (`server_info.features.voiceElevenLabs`).
+ */
+export function speechProvidersFor(
+  kind: SpeechModelKind,
+  elevenLabsSupported: boolean,
+): readonly SpeechProvider[] {
+  return kind === "tts" && elevenLabsSupported
+    ? ["local", "openai", "elevenlabs"]
+    : ["local", "openai"];
+}
 
 // The three places that use speech. Each carries its own provider settings in config.json
 // under `features.<site>`.
@@ -38,6 +49,7 @@ export type SpeechSite =
       language?: string;
       voice?: string;
     }
+  | { provider: "elevenlabs"; hasApiKey: boolean; voice?: string; language?: undefined }
   | { provider: "unknown"; id: string };
 
 type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["voiceMode"]["tts"];
@@ -64,6 +76,13 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
       baseUrl: text(settings.baseUrl),
       model: text(settings.model),
       language: text(settings.language),
+      voice: text(settings.voice),
+    };
+  }
+  if (settings.provider === "elevenlabs") {
+    return {
+      provider: "elevenlabs",
+      hasApiKey: settings.hasApiKey === true,
       voice: text(settings.voice),
     };
   }
@@ -151,6 +170,7 @@ function withSelected(options: SpeechModelOption[], selected: string): SpeechMod
 export type SpeechSiteSummary =
   | { kind: "local"; model: string | null }
   | { kind: "openai"; model: string; missingKey: boolean }
+  | { kind: "elevenlabs"; missingKey: boolean }
   | { kind: "unknown"; provider: string };
 
 export function summarizeSpeechSite(input: {
@@ -172,6 +192,8 @@ export function summarizeSpeechSite(input: {
         model: resolveOpenAiModel(kind, site.model),
         missingKey: !site.hasApiKey && !input.envOverrides[speechSiteFieldPath(siteId, "apiKey")],
       };
+    case "elevenlabs":
+      return { kind: "elevenlabs", missingKey: !site.hasApiKey };
     case "unknown":
       return { kind: "unknown", provider: site.id };
   }

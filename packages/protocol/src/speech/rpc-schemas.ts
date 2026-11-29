@@ -26,6 +26,15 @@ export const SpeechTtsSettingsSchema = z.union([
   z
     .object({ provider: z.literal("openai"), ...OpenAiReadFields, voice: z.string().optional() })
     .passthrough(),
+  // The key lives in the daemon environment; `hasApiKey` says whether the daemon found it.
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      ...ModelFields,
+      voice: z.string().optional(),
+      hasApiKey: z.boolean(),
+    })
+    .passthrough(),
   z.object({ provider: z.string(), ...ModelFields }).passthrough(),
 ]);
 
@@ -96,6 +105,13 @@ const SpeechTtsSettingsPatchSchema = z.union([
     .object({
       provider: z.literal("openai"),
       ...OpenAiPatchFields,
+      voice: z.string().nullable().optional(),
+    })
+    .passthrough(),
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      ...ModelPatchFields,
       voice: z.string().nullable().optional(),
     })
     .passthrough(),

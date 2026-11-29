@@ -12,13 +12,13 @@ Paseo has first-class voice support for dictation and voice mode conversations w
 
 ## Philosophy
 
-Voice is local-first. You can run speech fully on-device, or choose OpenAI for speech features. For voice reasoning/orchestration, Paseo reuses agent providers already installed and authenticated on your machine.
+Voice is local-first. You can run speech fully on-device, or choose OpenAI for speech features, or ElevenLabs for the spoken voice. For voice reasoning/orchestration, Paseo reuses agent providers already installed and authenticated on your machine.
 
 This keeps credentials and execution in your environment and avoids introducing a separate cloud-only voice stack.
 
 ## Architecture
 
-- Speech I/O: STT and TTS providers per feature (`local` or `openai`)
+- Speech I/O: STT and TTS providers per feature (`local` or `openai`; ElevenLabs for the spoken voice only)
 - Local speech runtime: ONNX models executed on CPU by default
 - Voice mode conversation: the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the `speak` tool.
 - Tooling path: `speak` is part of the [Paseo tools](/docs/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
@@ -84,6 +84,8 @@ Pick the model in **Settings > Voice > Answers "Paseo, …"**, or set `features.
 ## Speaking Speed
 
 Paseo reads answers at 1.2x by default. Pick **Normal**, **1.2x** or **1.4x** in **Settings > Voice > Speaking speed**, or set `features.voiceMode.speechSpeed` (a number from 0.5 to 2, 1 is normal). The change applies from the next sentence, even while voice is on. The same value drives every speech provider: the local voice and OpenAI both get it, so it carries over when you change the voice provider. A local `features.voiceMode.tts.speed` or `PASEO_VOICE_LOCAL_TTS_SPEED` set before this setting existed is used until you pick a speed. The row appears once the host runs a version that supports it.
+
+With ElevenLabs the speed is also applied from the next sentence; see [ElevenLabs Voice Option](#elevenlabs-voice-option) for the 0.7x to 1.2x limit.
 
 ## Local Speech
 
@@ -189,6 +191,27 @@ Paseo uses these paths under the configured OpenAI base URL:
 - voice mode STT: `/v1/audio/transcriptions`
 - voice mode TTS: `/v1/audio/speech`
 
+## ElevenLabs Voice Option
+
+ElevenLabs can read answers aloud in a fast cloud voice (model `eleven_flash_v2_5`). It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
+
+Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"elevenlabs"` (or `PASEO_VOICE_TTS_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "tts": { "provider": "elevenlabs", "voice": "EXAVITQu4vr4xnSDxMaL" }
+    }
+  }
+}
+```
+
+- **The key lives in the host's environment.** Paseo reads `ELEVENLABS_API_KEY` and never saves it in `config.json` or shows it in the app. Settings shows "API key missing" when the daemon cannot find it. For a systemd daemon, put `ELEVENLABS_API_KEY=...` in a file, point the unit at it with a drop-in (`EnvironmentFile=`) and restart the daemon.
+- **`voice`** is an ElevenLabs voice ID. Leave it empty for the default voice. `ELEVENLABS_VOICE_ID` overrides it.
+- **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from the service), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
+- **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
+
 ## What Voice Reads Aloud
 
 Paseo cleans text before it reaches the speech engine. Fenced code blocks are replaced by the words "Code block" (once per message), file paths shrink to their last segment, and URLs shrink to their host. Inline code keeps its words. The chat log keeps the original text. The voice prompt also tells the agent to answer first, in at most three short sentences, and to leave code and paths on screen.
@@ -211,9 +234,11 @@ Keys and base URLs follow the fallback rule above.
 - `TTS_MODEL`, `TTS_VOICE`, OpenAI speaking model and voice
 
 - `PASEO_VOICE_LLM_PROVIDER`, voice agent provider override
-- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, `PASEO_VOICE_TTS_PROVIDER`, speech provider selection (`local` or `openai`)
+- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local` or `openai`)
+- `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)
+- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, ElevenLabs key, voice and endpoint (voice mode TTS only). The key is only read from the environment.
 - `PASEO_LOCAL_MODELS_DIR`, local model storage directory
 - `PASEO_DICTATION_LOCAL_STT_MODEL`, local dictation STT model ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`, `PASEO_VOICE_LOCAL_TTS_MODEL`, local voice STT/TTS model IDs

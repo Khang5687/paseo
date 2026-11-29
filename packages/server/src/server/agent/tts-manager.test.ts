@@ -349,6 +349,29 @@ describe("TTSManager", () => {
     ]);
   });
 
+  it("makes the speech clip again when the provider switches voices by itself", async () => {
+    const calls: string[] = [];
+    let voice = "cloud";
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(text) {
+        calls.push(`${voice}:${text}`);
+        return { stream: Readable.from([Buffer.from("clip")]), format: "pcm" };
+      },
+      activeVoice: () => voice,
+    };
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
+
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+    voice = "local";
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+    voice = "cloud";
+    await manager.prepareSpeechClip("One sec.");
+
+    expect(calls).toEqual(["cloud:One sec.", "local:One sec.", "cloud:One sec."]);
+  });
+
   it("reads the speed again for every sentence, so a change applies mid-answer", async () => {
     const speeds: Array<number | undefined> = [];
     const tts: TextToSpeechProvider = {

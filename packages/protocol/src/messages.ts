@@ -4893,6 +4893,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it speak read-back at `features.voiceMode.speechSpeed`.
         voiceSpeechSpeed: z.boolean().optional(),
+        // COMPAT(voiceElevenLabs): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `features.voiceMode.tts.provider: "elevenlabs"`.
+        voiceElevenLabs: z.boolean().optional(),
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),

@@ -3166,6 +3166,7 @@ export const ar: TranslationResources = {
       providers: {
         local: "محلي",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "الصوت",
       save: "حفظ",
@@ -3217,6 +3218,11 @@ export const ar: TranslationResources = {
         missingKey: "مفتاح API مفقود",
         baseUrl: "عنوان URL الأساسي",
         baseUrlHint: "للخوادم المتوافقة مع OpenAI. اتركه فارغًا لاستخدام OpenAI.",
+      },
+      elevenlabs: {
+        hint: "يقرأ ElevenLabs مفتاح API من متغير البيئة ELEVENLABS_API_KEY على المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",
+        voiceId: "معرّف الصوت",
+        voiceIdPlaceholder: "الصوت الافتراضي",
       },
       models: {
         loading: "جارٍ تحميل النماذج...",

@@ -65,6 +65,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const sendModeSupported = useHostFeature(serverId, "voiceSendMode");
   const sideHelperSupported = useHostFeature(serverId, "voiceSideHelper");
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
+  const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
@@ -216,6 +217,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           siteId={sheet.siteId}
           site={sheetSite}
           envOverrides={envOverrides}
+          elevenLabsSupported={elevenLabsSupported}
           localModels={localModels}
           visible={sheet.visible}
           onClose={closeSheet}
@@ -395,6 +397,10 @@ function summaryLabel(t: TFunction, summary: SpeechSiteSummary): string {
       return `${t("settings.voice.providers.openai")} · ${
         summary.missingKey ? t("settings.voice.openai.missingKey") : summary.model
       }`;
+    case "elevenlabs":
+      return summary.missingKey
+        ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.openai.missingKey")}`
+        : t("settings.voice.providers.elevenlabs");
     case "unknown":
       return t("settings.voice.unknownProvider", { provider: summary.provider });
   }

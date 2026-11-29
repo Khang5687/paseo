@@ -3164,6 +3164,7 @@ export const ja: TranslationResources = {
       providers: {
         local: "ローカル",
         openai: "OpenAI",
+        elevenlabs: "ElevenLabs",
       },
       voice: "ボイス",
       save: "保存",
@@ -3216,6 +3217,11 @@ export const ja: TranslationResources = {
         missingKey: "API キーがありません",
         baseUrl: "ベース URL",
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
+      },
+      elevenlabs: {
+        hint: "ElevenLabs の API キーはホストの環境変数 ELEVENLABS_API_KEY から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
+        voiceId: "音声 ID",
+        voiceIdPlaceholder: "既定の音声",
       },
       models: {
         loading: "モデルを読み込み中...",

@@ -70,4 +70,9 @@ export interface SpeechSynthesisOptions {
 
 export interface TextToSpeechProvider {
   synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult>;
+  /**
+   * Which voice the next sentence would use, for a provider that switches voices by itself.
+   * Clips cached by `TTSManager` are made again when it changes.
+   */
+  activeVoice?(): string;
 }

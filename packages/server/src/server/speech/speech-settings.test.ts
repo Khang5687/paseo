@@ -1,0 +1,50 @@
+import { describe, expect, test } from "vitest";
+import { PersistedConfigSchema } from "../persisted-config.js";
+import { mergeSpeechSettingsPatch, readSpeechSettings } from "./speech-settings.js";
+
+describe("speech settings with ElevenLabs", () => {
+  test("choosing ElevenLabs for read-back saves the provider and voice, and replaces the old provider's fields", () => {
+    const persisted = PersistedConfigSchema.parse({
+      features: { voiceMode: { tts: { provider: "local", speakerId: 3 } } },
+    });
+
+    const merged = mergeSpeechSettingsPatch(persisted, {
+      voiceMode: { tts: { provider: "elevenlabs", voice: " abc " } },
+    });
+
+    expect(merged.features?.voiceMode?.tts).toEqual({ provider: "elevenlabs", voice: "abc" });
+  });
+
+  test("an API key cannot be saved to config.json", () => {
+    expect(() =>
+      mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+        voiceMode: { tts: { provider: "elevenlabs", apiKey: "xi-key" } },
+      }),
+    ).toThrow();
+  });
+
+  test("speech-to-text cannot use ElevenLabs", () => {
+    expect(() =>
+      mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+        voiceMode: { stt: { provider: "elevenlabs" } },
+      }),
+    ).toThrow();
+  });
+
+  test("reports whether the daemon found the key, never the key, and which env var fixes the voice", () => {
+    const persisted = PersistedConfigSchema.parse({
+      features: { voiceMode: { tts: { provider: "elevenlabs" } } },
+    });
+
+    const withKey = readSpeechSettings(persisted, {
+      ELEVENLABS_API_KEY: "xi-secret",
+      ELEVENLABS_VOICE_ID: "v",
+    });
+    const withoutKey = readSpeechSettings(persisted, {});
+
+    expect(withKey.features.voiceMode.tts).toEqual({ provider: "elevenlabs", hasApiKey: true });
+    expect(JSON.stringify(withKey)).not.toContain("xi-secret");
+    expect(withKey.envOverrides["features.voiceMode.tts.voice"]).toBe("ELEVENLABS_VOICE_ID");
+    expect(withoutKey.features.voiceMode.tts).toEqual({ provider: "elevenlabs", hasApiKey: false });
+  });
+});
