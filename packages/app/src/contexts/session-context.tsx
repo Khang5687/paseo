@@ -237,6 +237,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           await client.setVoiceMode(enabled, agentId, {
             navigation: features?.voiceNavigate === true,
             navigationHosts: features?.voiceNavigateHosts === true,
+            stopListening: features?.voiceStopListening === true,
             ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
             // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
             // Older hosts never sleep the mic, so there is nothing to show or wake.
@@ -656,6 +657,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
+    // A spoken "stop listening": end voice exactly like the End voice button. The agent's run goes on.
+    const unsubVoiceStop = client.on("voice.stop", (message) => {
+      if (message.type !== "voice.stop" || !voiceRuntime) return;
+      voiceRuntime.stopVoice().catch((error) => {
+        toast.error(toErrorMessage(error));
+      });
+    });
+
     // The host with voice asks which of the app's other hosts has a spoken name or chat.
     const unsubVoiceFindChats = client.on("voice.navigate.find_chats.request", (message) => {
       if (message.type !== "voice.navigate.find_chats.request") return;
@@ -691,6 +700,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubVoiceListenState();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
+      unsubVoiceStop();
       unsubTerminalAttention();
     };
   }, [

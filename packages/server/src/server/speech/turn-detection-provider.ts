@@ -17,6 +17,11 @@ export interface TurnDetectionSession {
    * without it keeps its own rule.
    */
   setSpeechConfirmMs?(ms: number | null): void;
+  /**
+   * Smart end-of-talk: end a turn when a model says the speaker is done, instead of after a fixed
+   * silence. Optional: a provider without it keeps its fixed rule.
+   */
+  setSmartEnd?(enabled: boolean): void;
   close(): void;
 
   on(event: "speech_started", handler: () => void): unknown;

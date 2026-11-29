@@ -5,17 +5,20 @@ import {
   NOTHING_TO_CANCEL_SPEECH,
   VOICE_SEND_HOLD_MS,
   VoiceSendGate,
+  WORD_HOLD_MS,
 } from "./send-gate.js";
 import type { VoiceSendMode } from "./send-words.js";
 
-function createGate(initialMode: VoiceSendMode = "auto") {
+function createGate(initialMode: VoiceSendMode = "auto", options: { smartEnd?: boolean } = {}) {
   let mode = initialMode;
+  const smartEnd = options.smartEnd ?? false;
   const sent: string[] = [];
   const spoken: string[] = [];
   const shortWord: boolean[] = [];
   let cues = 0;
   const gate = new VoiceSendGate({
     getMode: () => mode,
+    isSmartEnd: () => smartEnd,
     send: async (text) => {
       sent.push(text);
     },
@@ -243,5 +246,160 @@ describe("voice turning off", () => {
     await say(over.gate, "Half a thought");
     await over.gate.flush();
     expect(over.sent).toEqual([]);
+  });
+});
+
+describe("smart end-of-talk (auto mode)", () => {
+  const smart = () => createGate("auto", { smartEnd: true });
+
+  test("a finished sentence goes the same way as without smart end", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Fix the login bug.");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Fix the login bug."]);
+  });
+
+  test("a message ending on 'and' waits silently, then goes through the beep and hold", async () => {
+    const { gate, sent, cues, shortWord } = smart();
+    await say(gate, "Run the tests and");
+    expect(cues()).toBe(0);
+    expect(shortWord).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS - 1);
+    expect(cues()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cues()).toBe(1);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Run the tests and"]);
+  });
+
+  test("words that come in the hold join the message", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Run the tests and");
+    await vi.advanceTimersByTimeAsync(2000);
+    await say(gate, "tell me which ones fail.");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Run the tests and tell me which ones fail."]);
+  });
+
+  test("a second unfinished piece keeps listening and joins both", async () => {
+    const { gate, sent } = smart();
+    await say(gate, "Take the number");
+    await vi.advanceTimersByTimeAsync(1000);
+    await say(gate, "forty two and");
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS + VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Take the number forty two and"]);
+  });
+
+  test("speech in flight when the hold ends is waited for, not cut off", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Fix it because");
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS - 500);
+    gate.handleSpeechStarted();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(cues()).toBe(0);
+    await gate.handleUtterance("the login is broken.");
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Fix it because the login is broken."]);
+  });
+
+  test("noise after the hold ran out lets the held words go", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Fix it and");
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS - 500);
+    gate.handleSpeechStarted();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cues()).toBe(0);
+    expect(await gate.settleHeldMessage("")).toBe(true);
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Fix it and"]);
+  });
+
+  test("'over' sends at once and is not part of the message", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Fix the login bug, over.");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Fix the login bug"]);
+  });
+
+  test("'over' after an unfinished message ends the wait and joins what was said", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Fix the login and");
+    expect(cues()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await say(gate, "over");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Fix the login and"]);
+  });
+
+  test("'go over the plan' is plain text", async () => {
+    const { gate, sent } = smart();
+    await say(gate, "Let's go over the plan.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Let's go over the plan."]);
+  });
+
+  test("'cancel' while words wait drops them", async () => {
+    const { gate, sent, spoken, cues } = smart();
+    await say(gate, "Delete the database and");
+    await say(gate, "Cancel.");
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS + VOICE_SEND_HOLD_MS);
+    expect(spoken).toEqual([CANCELLED_SPEECH]);
+    expect(cues()).toBe(0);
+    expect(sent).toEqual([]);
+  });
+
+  test("'cancel' in the hold after the beep still works", async () => {
+    const { gate, sent, spoken } = smart();
+    await say(gate, "Deploy to production.");
+    await vi.advanceTimersByTimeAsync(800);
+    await say(gate, "Cancel.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(sent).toEqual([]);
+    expect(spoken).toEqual([CANCELLED_SPEECH]);
+  });
+
+  test("turning voice off drops words that never got their beep", async () => {
+    const { gate, sent, cues, shortWord } = smart();
+    await say(gate, "Fix it and");
+    await gate.flush();
+    await vi.advanceTimersByTimeAsync(WORD_HOLD_MS + VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual([]);
+    expect(cues()).toBe(0);
+    expect(shortWord).toEqual([true, false]);
+  });
+
+  test("a spoken wait word holds even with a full stop", async () => {
+    const { gate, sent, cues } = smart();
+    await say(gate, "Wait.");
+    expect(cues()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1000);
+    await say(gate, "Use the staging database instead.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Wait. Use the staging database instead."]);
+  });
+
+  test("without smart end an ending 'and' goes like any message", async () => {
+    const { gate, sent, cues } = createGate("auto");
+    await say(gate, "Run the tests and");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Run the tests and"]);
+  });
+
+  test("over mode ignores smart end", async () => {
+    const { gate, sent, cues } = createGate("over", { smartEnd: true });
+    await say(gate, "Run the tests and");
+    expect(cues()).toBe(0);
+    await say(gate, "tell me which fail, over.");
+    expect(cues()).toBe(1);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(sent).toEqual(["Run the tests and tell me which fail"]);
   });
 });

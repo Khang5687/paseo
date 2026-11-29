@@ -1,0 +1,8 @@
+{
+  "pr": 231,
+  "title": "feat(voice): say \"stop listening\" to turn Voice mode off",
+  "tests": [
+    "packages/server/src/server/session/voice/stop-listening.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts"
+  ]
+}

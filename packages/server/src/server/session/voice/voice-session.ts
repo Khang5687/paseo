@@ -44,6 +44,7 @@ import {
   type VoiceListenMode,
   type VoiceListenState,
 } from "./mic-flow.js";
+import { VOICE_OFF_SPEECH, isStopListeningCommand } from "./stop-listening.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -312,6 +313,11 @@ export interface VoiceSessionOptions {
     speechSpeed?: () => number;
     /** Whether the send beep plays, read at every utterance so a settings change applies at once. */
     sendBeep?: () => boolean;
+    /**
+     * Whether smart end-of-talk is on, read at every utterance so a settings change applies at
+     * once. It only acts in the "auto" send mode.
+     */
+    smartEnd?: () => boolean;
     /** "always" or "wake" (the mic flow), read at every chunk so a settings change applies at once. */
     listenMode?: () => VoiceListenMode;
     /** How long the mic stays open after the agent speaks, in "wake" mode. */
@@ -401,6 +407,10 @@ export class VoiceSession {
   private navigationEnabled = false;
   /** The app also finds chats on its other hosts and moves voice there. */
   private navigationHostsEnabled = false;
+  /** The app ends voice on `voice.stop`; only then is speech read as a stop command. */
+  private stopListeningEnabled = false;
+  /** "Stop listening" was said; "Voice off." plays, then the app ends voice. */
+  private stopListeningPending = false;
   /** Chat names were read out; the next utterance picks one. */
   private pendingChatPick: PendingChatPick | null = null;
   /** The same name is on several machines; the next utterance picks the machine. */
@@ -410,6 +420,9 @@ export class VoiceSession {
   /** Speech clips being played now; the VAD keeps its long window while any plays. */
   private activePlaybacks = 0;
   private appliedSpeechConfirmMs: number | null = null;
+  private appliedSmartEnd: boolean | null = null;
+  private readonly resolveSmartEnd: () => boolean;
+  private readonly resolveSendMode: () => VoiceSendMode;
   /** "Paseo." was said alone; the next utterance is the side question. */
   private sideHelperWoken = false;
   /** The side question being answered; a newer one or voice off cancels it. */
@@ -454,9 +467,11 @@ export class VoiceSession {
       finalTimeoutMs: dictation?.finalTimeoutMs,
       onIdle: this.onIdle,
     });
-    const resolveSendMode = voice?.sendMode ?? (() => "auto" as const);
+    this.resolveSendMode = voice?.sendMode ?? (() => "auto" as const);
+    this.resolveSmartEnd = voice?.smartEnd ?? (() => false);
     this.sendGate = new VoiceSendGate({
-      getMode: resolveSendMode,
+      getMode: this.resolveSendMode,
+      isSmartEnd: this.resolveSmartEnd,
       send: (text) => this.deliverSpokenMessage(text),
       playSendCue: () => {
         if (voice?.sendBeep?.() !== false) this.playSendCue();
@@ -593,6 +608,7 @@ export class VoiceSession {
     options: {
       navigation?: boolean;
       navigationHosts?: boolean;
+      stopListening?: boolean;
       micFlow?: boolean;
       arrival?: VoiceArrival;
     } = {},
@@ -655,10 +671,12 @@ export class VoiceSession {
         );
         this.isVoiceMode = !this.closed;
         this.setNavigation(options);
+        this.stopListeningPending = false;
         this.startMicFlow(options.micFlow);
         this.refreshSpeechConfirm();
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
+        this.prepareStopListeningCue();
         this.sessionLogger.info(
           {
             agentId: this.voiceModeAgentId,
@@ -689,6 +707,8 @@ export class VoiceSession {
       this.isVoiceMode = false;
       this.navigationEnabled = false;
       this.navigationHostsEnabled = false;
+      this.stopListeningEnabled = false;
+      this.stopListeningPending = false;
       this.refreshSpeechConfirm();
       this.pendingChatPick = null;
       this.pendingHostPick = null;
@@ -901,6 +921,7 @@ export class VoiceSession {
           });
           this.micFlow.ownerSpeechStarted();
           this.sendGate.handleSpeechStarted();
+          this.refreshSmartEnd();
           this.handleVoiceSpeechStart();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
@@ -969,6 +990,8 @@ export class VoiceSession {
     this.voiceTurnController = controller;
     // A new controller starts on the default window.
     this.appliedSpeechConfirmMs = null;
+    this.appliedSmartEnd = null;
+    this.refreshSmartEnd();
     await controller.start();
     if (this.closed) await controller.stop();
     this.sessionLogger.info("startVoiceTurnController connected");
@@ -1368,8 +1391,65 @@ export class VoiceSession {
     await this.routeUtterance(result.text);
   }
 
+  /**
+   * "Stop listening": voice goes off exactly like the End voice button, after a short "Voice
+   * off." The held message and any text waiting for "over" are dropped, a side question or
+   * read-back is cancelled, and the app is told to end voice once the line has played, because
+   * ending voice stops the audio at once. The agent's run is not touched. Voice stays off until
+   * the owner turns it on again.
+   */
+  private stopListening(): void {
+    this.stopListeningPending = true;
+    this.sendGate.discard();
+    this.cancelSideHelper();
+    this.pendingChatPick = null;
+    this.pendingHostPick = null;
+    this.queueAnnouncement(VOICE_OFF_SPEECH, { clip: true });
+    this.announcementChain = this.announcementChain.then(() =>
+      this.closed || !this.isVoiceMode
+        ? undefined
+        : this.emit({ type: "voice.stop", payload: { reason: "stop_listening" } }),
+    );
+  }
+
+  /** True when the words are used up: voice is already stopping, or they are "stop listening". */
+  private takeStopListening(text: string): boolean {
+    if (this.stopListeningPending) return true;
+    if (!this.stopListeningEnabled || !isStopListeningCommand(text)) return false;
+    this.stopListening();
+    return true;
+  }
+
+  /** "Paseo" alone, a side question, or the owner calling the question off. */
+  private async routeSideHelperCall(sideCall: SideHelperCall | { kind: "cancel" }): Promise<void> {
+    if (sideCall.kind === "wake") {
+      this.sideHelperWoken = true;
+      this.queueAnnouncement(SIDE_HELPER_WAKE_SPEECH);
+    } else if (sideCall.kind === "cancel") {
+      this.queueAnnouncement(CANCELLED_SPEECH);
+    } else if (
+      // "Paseo, stop listening" is the same command.
+      !this.takeStopListening(sideCall.question) &&
+      !(
+        this.navigationEnabled &&
+        parseVoiceNavCommand(sideCall.question) &&
+        (await this.handleNavigation(sideCall.question))
+      )
+    ) {
+      this.startSideHelper(sideCall.question);
+    }
+  }
+
   /** Where a voice-mode utterance goes: the held message, a command, a card, or the agent. */
   private async routeUtterance(text: string): Promise<void> {
+    // "stop listening", checked first so it works while a message is held, a read-back waits for
+    // its yes, or the agent was just talking. Once it is said, later words are ignored until
+    // voice is turned on again. It never reaches the agent.
+    if (this.takeStopListening(text)) {
+      await this.flushPendingAudioSegments("stop listening");
+      return;
+    }
+
     // A message waiting out its hold: "cancel" drops it, other words send it first.
     if (await this.sendGate.settleHeldMessage(text)) {
       await this.flushPendingAudioSegments("held message settled");
@@ -1385,20 +1465,7 @@ export class VoiceSession {
     // "Paseo, ..." asks the side helper. A navigation command after the name still moves voice.
     const sideCall = this.readSideHelperCall(text);
     if (sideCall) {
-      if (sideCall.kind === "wake") {
-        this.sideHelperWoken = true;
-        this.queueAnnouncement(SIDE_HELPER_WAKE_SPEECH);
-      } else if (sideCall.kind === "cancel") {
-        this.queueAnnouncement(CANCELLED_SPEECH);
-      } else if (
-        !(
-          this.navigationEnabled &&
-          parseVoiceNavCommand(sideCall.question) &&
-          (await this.handleNavigation(sideCall.question))
-        )
-      ) {
-        this.startSideHelper(sideCall.question);
-      }
+      await this.routeSideHelperCall(sideCall);
       await this.flushPendingAudioSegments("side helper");
       return;
     }
@@ -1427,9 +1494,14 @@ export class VoiceSession {
     await this.flushPendingAudioSegments("transcription complete");
   }
 
-  private setNavigation(options: { navigation?: boolean; navigationHosts?: boolean }): void {
+  private setNavigation(options: {
+    navigation?: boolean;
+    navigationHosts?: boolean;
+    stopListening?: boolean;
+  }): void {
     this.navigationEnabled = options.navigation === true;
     this.navigationHostsEnabled = this.navigationEnabled && options.navigationHosts === true;
+    this.stopListeningEnabled = options.stopListening === true;
   }
 
   /** Returns true when the utterance was a navigation command (or the reply to "Which one?"). */
@@ -1866,6 +1938,13 @@ export class VoiceSession {
     });
   }
 
+  /** Makes "Voice off." ahead of time, so it plays at once instead of after a synthesis. */
+  private prepareStopListeningCue(): void {
+    this.ttsManager.prepareSpeechClip(VOICE_OFF_SPEECH).catch((error) => {
+      this.sessionLogger.warn({ err: error }, "Failed to prepare the voice off cue");
+    });
+  }
+
   private async deliverSpokenMessage(text: string): Promise<void> {
     const agentId = this.voiceModeAgentId;
     if (!agentId) {
@@ -2061,11 +2140,22 @@ export class VoiceSession {
     const short =
       this.expectingShortWord ||
       this.helperPending !== null ||
-      (this.navigationEnabled && this.activePlaybacks === 0);
+      ((this.navigationEnabled || this.stopListeningEnabled) && this.activePlaybacks === 0);
     const confirmMs = short ? SHORT_WORD_CONFIRM_MS : null;
     if (confirmMs === this.appliedSpeechConfirmMs) return;
     this.appliedSpeechConfirmMs = confirmMs;
     this.voiceTurnController?.setSpeechConfirmMs(confirmMs);
+  }
+
+  /**
+   * Smart end-of-talk needs the "auto" send mode; "over" mode already waits for a spoken word.
+   * Read at every utterance (and when voice starts, so the model is loaded before the first one).
+   */
+  private refreshSmartEnd(): void {
+    const enabled = this.resolveSmartEnd() && this.resolveSendMode() === "auto";
+    if (enabled === this.appliedSmartEnd) return;
+    this.appliedSmartEnd = enabled;
+    this.voiceTurnController?.setSmartEnd(enabled);
   }
 
   /** Announcements play one after another so two prompts never talk over each other. */

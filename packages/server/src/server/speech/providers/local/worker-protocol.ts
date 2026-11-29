@@ -73,6 +73,13 @@ export type LocalSpeechWorkerRequest =
       confirmMs: number | null;
     }
   | {
+      type: "session.smart_end";
+      requestId: string;
+      sessionId: string;
+      /** Turn detection only: end turns with Smart Turn instead of a fixed silence. */
+      enabled: boolean;
+    }
+  | {
       type: "session.close";
       requestId: string;
       sessionId: string;

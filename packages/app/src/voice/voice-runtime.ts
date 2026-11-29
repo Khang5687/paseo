@@ -138,6 +138,8 @@ interface RuntimeState {
   segmentDurationTimer: ReturnType<typeof setInterval> | null;
   lastDisplayVolumePublishMs: number;
   serverSpeechStartedAt: number | null;
+  /** The host setting for the repeating waiting tone. On until the app learns the host turns it off. */
+  thinkingSoundEnabled: boolean;
 }
 
 type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output" }>["payload"];
@@ -242,6 +244,12 @@ export interface VoiceRuntime {
   /** The overlay or black screen was tapped, or the wake word was heard. */
   wake(source: string): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
+  /**
+   * Turns the repeating waiting tone on or off. Takes effect at once: a tone that is playing
+   * stops. The app sets it from the active host's `features.voiceMode.thinkingSound`; a host that
+   * does not have the setting keeps today's behavior, tone on.
+   */
+  setThinkingSoundEnabled(enabled: boolean): void;
 }
 
 export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
@@ -259,6 +267,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     segmentDurationTimer: null,
     lastDisplayVolumePublishMs: 0,
     serverSpeechStartedAt: null,
+    thinkingSoundEnabled: true,
   };
   const playback: RuntimePlaybackState = {
     groups: new Map(),
@@ -491,6 +500,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
   function canPlayCue(): boolean {
     return (
+      state.thinkingSoundEnabled &&
       state.snapshot.isVoiceMode &&
       state.snapshot.phase === "waiting" &&
       !state.telemetry.isSpeaking
@@ -1030,6 +1040,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         patchSnapshot((prev) => ({ ...prev, phase: "listening" }));
       }
       stopCue();
+    },
+
+    setThinkingSoundEnabled(enabled) {
+      if (state.thinkingSoundEnabled === enabled) {
+        return;
+      }
+      state.thinkingSoundEnabled = enabled;
+      reconcileCue();
     },
   };
 
