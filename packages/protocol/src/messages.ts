@@ -1466,7 +1466,13 @@ export const SetVoiceModeMessageSchema = z.object({
   // COMPAT(voiceNavigateHosts): added after v0.18.1. The app answers
   // `voice.navigate.find_chats.request` and moves voice to chats on other hosts.
   navigationHosts: z.boolean().optional(),
+  // COMPAT(voiceStopListening): added after v0.18.1. The app ends voice when the daemon sends
+  // `voice.stop`; without it the daemon never reads speech as a stop command.
+  stopListening: z.boolean().optional(),
   arrival: VoiceArrivalSchema.optional(),
+  // COMPAT(voiceAttachMedia): added after v0.18.1. The app opens its photo and video picker on
+  // `voice.attach_media.request`; without it the daemon never reads "attach a photo" as a command.
+  attachMedia: z.boolean().optional(),
   // COMPAT(voiceMicFlow): added after v0.18.1. The app shows `voice.listen_state` and sends
   // `voice.wake`; without it the daemon keeps the mic always listening.
   micFlow: z.boolean().optional(),
@@ -1624,6 +1630,21 @@ export const UploadedFileAttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   path: z.string(),
   role: z.literal("image").optional(),
+});
+
+// COMPAT(voiceAttachMedia): added after v0.18.1. The app's answer to the daemon's
+// `voice.attach_media.request`: what the owner picked, already uploaded (`file.upload.request`).
+// Pictures carry `role: "image"`, videos none. `tooLarge`: names of picked files over the upload
+// limit, left out. Nothing picked (cancel) is an empty `attachments`; `failed` means the picker or
+// an upload broke.
+export const VoiceAttachMediaResponseSchema = z.object({
+  type: z.literal("voice.attach_media.response"),
+  payload: z.object({
+    requestId: z.string(),
+    attachments: z.array(UploadedFileAttachmentSchema),
+    tooLarge: z.array(z.string()).optional(),
+    failed: z.boolean().optional(),
+  }),
 });
 
 export const AgentAttachmentSchema = z.discriminatedUnion("type", [
@@ -4376,6 +4397,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceArchiveUndoRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
+  VoiceAttachMediaResponseSchema,
   VoiceWakeMessageSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
@@ -4696,6 +4718,14 @@ export const VoiceNavigateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceStopListening): added after v0.18.1. A spoken "stop listening" turned voice off: the
+// app ends voice exactly like its End voice button. Sent only to the socket that has voice on, and
+// only when its `set_voice_mode` had `stopListening: true`.
+export const VoiceStopMessageSchema = z.object({
+  type: z.literal("voice.stop"),
+  payload: z.object({ reason: z.literal("stop_listening") }),
+});
+
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Daemon-to-app request, answered by
 // `voice.navigate.find_chats.response` with the same `requestId`. Sent only when the socket's
 // `set_voice_mode` had `navigationHosts: true`. `name`: a spoken go-to target to match on every
@@ -4708,6 +4738,18 @@ export const VoiceNavigateFindChatsRequestSchema = z.object({
       z.object({ kind: z.literal("name"), target: z.string() }),
       z.object({ kind: z.literal("chat"), serverId: z.string(), agentId: z.string() }),
     ]),
+  }),
+});
+
+// COMPAT(voiceAttachMedia): added after v0.18.1. Daemon-to-app request after a spoken "attach a
+// photo": open the photo and video picker for `agentId`'s chat. Answered by
+// `voice.attach_media.response` with the same `requestId`. Sent only when the socket's
+// `set_voice_mode` had `attachMedia: true`.
+export const VoiceAttachMediaRequestSchema = z.object({
+  type: z.literal("voice.attach_media.request"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
   }),
 });
 
@@ -4921,6 +4963,9 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it ask the app for chats on other hosts (`voice.navigate.find_chats.request`)
         // and move voice there.
         voiceNavigateHosts: z.boolean().optional(),
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "attach a photo" and send `voice.attach_media.request`.
+        voiceAttachMedia: z.boolean().optional(),
         // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it speak read-back at `features.voiceMode.speechSpeed`.
         voiceSpeechSpeed: z.boolean().optional(),
@@ -4930,6 +4975,16 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it let the app play its repeating waiting tone only when
+        // `features.voiceMode.thinkingSound` is `true`.
+        voiceThinkingSound: z.boolean().optional(),
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `features.voiceMode.smartEnd`.
+        voiceSmartEnd: z.boolean().optional(),
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "stop listening" and send `voice.stop`.
+        voiceStopListening: z.boolean().optional(),
         // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it store `features.voiceMode.wakeWord` and `wakeWordThreshold`; the app
         // runs "Hey Jarvis" for them and wakes the mic with `voice.wake`.
@@ -9032,7 +9087,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   VoiceListenStateMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
+  VoiceStopMessageSchema,
   VoiceNavigateFindChatsRequestSchema,
+  VoiceAttachMediaRequestSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,
   DictationStreamPartialMessageSchema,
@@ -9525,6 +9582,9 @@ export type VoiceNavigateFindChatsResponsePayload = z.infer<
 >["payload"];
 export type VoiceNavigateFindChatsRequestPayload = z.infer<
   typeof VoiceNavigateFindChatsRequestSchema
+>["payload"];
+export type VoiceAttachMediaResponsePayload = z.infer<
+  typeof VoiceAttachMediaResponseSchema
 >["payload"];
 export type FetchAgentsRequestMessage = z.infer<typeof FetchAgentsRequestMessageSchema>;
 export type FetchAgentHistoryRequestMessage = z.infer<typeof FetchAgentHistoryRequestMessageSchema>;

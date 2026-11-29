@@ -149,6 +149,8 @@ interface RuntimeState {
   segmentDurationTimer: ReturnType<typeof setInterval> | null;
   lastDisplayVolumePublishMs: number;
   serverSpeechStartedAt: number | null;
+  /** The host setting for the repeating waiting tone. On until the app learns the host turns it off. */
+  thinkingSoundEnabled: boolean;
 }
 
 type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output" }>["payload"];
@@ -255,6 +257,12 @@ export interface VoiceRuntime {
   /** A host's "Hey Jarvis" settings; null when the host has no wake word. */
   setWakeWordSettings(serverId: string, settings: WakeWordSettings | null): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
+  /**
+   * Turns the repeating waiting tone on or off. Takes effect at once: a tone that is playing
+   * stops. The app sets it from the active host's `features.voiceMode.thinkingSound`; a host that
+   * does not have the setting keeps today's behavior, tone on.
+   */
+  setThinkingSoundEnabled(enabled: boolean): void;
 }
 
 export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
@@ -272,6 +280,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     segmentDurationTimer: null,
     lastDisplayVolumePublishMs: 0,
     serverSpeechStartedAt: null,
+    thinkingSoundEnabled: true,
   };
   const playback: RuntimePlaybackState = {
     groups: new Map(),
@@ -340,16 +349,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
   }
 
   function onWakeWordHit(): void {
-    if (!state.snapshot.isVoiceMode) return;
-    // Only a word stops the agent's voice (talking over it does not): stop it here at once,
-    // the daemon stops its side on the wake.
-    if (state.snapshot.phase === "playing" || playback.groups.size > 0) {
-      resetPlaybackState();
-      stopCue();
-      deps.engine.stop();
-      deps.engine.clearQueue();
-      getActiveSession()?.adapter.setAssistantAudioPlaying(false);
-    }
+    // wake() cuts the agent's voice first: only a word stops it (talking over it does not).
     api.wake("wake_word");
   }
 
@@ -402,6 +402,22 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     playback.orderedGroupIds = [];
     playback.activeGroupId = null;
     playback.processing = false;
+  }
+
+  function isPlaybackActive(): boolean {
+    return state.snapshot.phase === "playing" || playback.groups.size > 0;
+  }
+
+  /** Cuts the agent's voice here at once: the host was told, or tells us, to stop it. */
+  function interruptPlayback(): void {
+    const wasPlaying = isPlaybackActive();
+    resetPlaybackState();
+    stopCue();
+    if (wasPlaying) {
+      deps.engine.stop();
+      deps.engine.clearQueue();
+    }
+    getActiveSession()?.adapter.setAssistantAudioPlaying(false);
   }
 
   function activateNextPlaybackGroup(): void {
@@ -539,6 +555,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
   function canPlayCue(): boolean {
     return (
+      state.thinkingSoundEnabled &&
       state.snapshot.isVoiceMode &&
       state.snapshot.phase === "waiting" &&
       !state.telemetry.isSpeaking
@@ -1023,17 +1040,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
       state.serverSpeechDetected = isSpeaking;
       state.serverSpeechStartedAt = isSpeaking ? (state.serverSpeechStartedAt ?? Date.now()) : null;
-      if (isSpeaking) {
-        const shouldInterruptPlayback =
-          state.snapshot.phase === "playing" || playback.groups.size > 0;
-        resetPlaybackState();
-        stopCue();
-        if (shouldInterruptPlayback) {
-          deps.engine.stop();
-          deps.engine.clearQueue();
-        }
-        getActiveSession()?.adapter.setAssistantAudioPlaying(false);
-      }
+      if (isSpeaking) interruptPlayback();
       patchTelemetry((prev) => ({
         ...prev,
         isSpeaking,
@@ -1052,6 +1059,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
     wake(source) {
       if (!state.snapshot.isVoiceMode) return;
+      // A wake while the agent speaks stops its voice here first; the host stops sending it.
+      if (isPlaybackActive()) interruptPlayback();
       getActiveSession()
         ?.adapter.wake(source)
         .catch((error) => console.warn("[VoiceRuntime] Failed to wake the mic:", error));
@@ -1086,6 +1095,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         patchSnapshot((prev) => ({ ...prev, phase: "listening" }));
       }
       stopCue();
+    },
+
+    setThinkingSoundEnabled(enabled) {
+      if (state.thinkingSoundEnabled === enabled) {
+        return;
+      }
+      state.thinkingSoundEnabled = enabled;
+      reconcileCue();
     },
   };
 

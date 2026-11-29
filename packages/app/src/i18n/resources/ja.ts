@@ -174,6 +174,8 @@ export const ja: TranslationResources = {
     voice: {
       enableVoiceMode: "音声モードを有効にする",
       activeOnAnotherDevice: "このチャットの音声は別のデバイスでオンになっています",
+      attachMediaPrompt: "音声が写真または動画を求めています",
+      attachMediaChoose: "選択",
       voiceMode: "音声モード",
       unmuteVoiceMode: "音声モードのミュートを解除",
       muteVoiceMode: "音声モードをミュート",
@@ -3218,6 +3220,12 @@ export const ja: TranslationResources = {
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        thinkingSound: "待機音",
+        thinkingSoundHint:
+          "音声モードでエージェントの作業を待つ間、繰り返し鳴る小さな鼓動のような音です。オフにすると待ち時間は無音になります。",
+        smartEnd: "スマート発話終了",
+        smartEndHint:
+          "一定の無音ではなく、話し終えたように聞こえたときに発話を終わらせます。末尾が「and」や「wait」のような言葉だと聞き続けます。自動送信モードのみ。",
         wakeWord: "ウェイクワード：「Hey Jarvis」",
         wakeWordHint:
           "「Hey Jarvis」と言うと、スリープ中のマイクが開き、話している途中のエージェントを止めます。聞き取りはこの端末で行います。",

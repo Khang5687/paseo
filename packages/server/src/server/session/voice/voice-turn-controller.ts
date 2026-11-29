@@ -66,6 +66,8 @@ export interface VoiceTurnController {
   appendClientChunk(input: { audioBase64: string; format: string }): Promise<void>;
   /** Shorter confirm window while a short command word is expected; `null` restores the default. */
   setSpeechConfirmMs(ms: number | null): void;
+  /** Smart end-of-talk on or off for the turns that follow. */
+  setSmartEnd(enabled: boolean): void;
   /**
    * The mic flow closed the mic: forget listening audio (the STT pre-roll and the VAD's
    * unconfirmed speech) so it never joins the turn after the next wake. A turn being captured
@@ -119,7 +121,9 @@ export function createVoiceTurnController(params: {
   let sttInputRate = 0;
   let queued = Promise.resolve();
   let activeTranscriptSegmentId: string | null = null;
-  let partialTranscriptFired = false;
+  // Every new partial of the turn is passed on: stop words while the agent speaks are matched on
+  // them (`stop-words.ts`).
+  let lastPartialTranscript: string | null = null;
   let reconnectAttemptedForTurn = false;
   const sealedTranscriptSegmentIds = new Set<string>();
   let currentFinalizingTurn: FinalizingVoiceTurn | null = null;
@@ -134,11 +138,11 @@ export function createVoiceTurnController(params: {
   }
 
   function firePartialTranscript(segmentId: string, transcript: string): void {
-    if (partialTranscriptFired || state.status !== "capturing") {
+    if (transcript === lastPartialTranscript || state.status !== "capturing") {
       return;
     }
 
-    partialTranscriptFired = true;
+    lastPartialTranscript = transcript;
     void runSerial(async () => {
       await params.callbacks.onPartialTranscript({ segmentId, transcript });
     });
@@ -297,7 +301,7 @@ export function createVoiceTurnController(params: {
   }
 
   function handlePartialSttTranscript(event: StreamingTranscriptionEvent): void {
-    if (state.status !== "capturing" || partialTranscriptFired) {
+    if (state.status !== "capturing") {
       return;
     }
 
@@ -430,7 +434,7 @@ export function createVoiceTurnController(params: {
 
     const startedAt = Date.now();
     activeTranscriptSegmentId = null;
-    partialTranscriptFired = false;
+    lastPartialTranscript = null;
     reconnectAttemptedForTurn = false;
     clearFinalizingTurnTimeout();
     currentFinalizingTurn = null;
@@ -530,6 +534,10 @@ export function createVoiceTurnController(params: {
 
     setSpeechConfirmMs(ms: number | null): void {
       detector.setSpeechConfirmMs?.(ms);
+    },
+
+    setSmartEnd(enabled: boolean): void {
+      detector.setSmartEnd?.(enabled);
     },
 
     dropListeningAudio(): void {

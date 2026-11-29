@@ -72,6 +72,8 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
+  const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
+  const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
   const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
@@ -116,6 +118,14 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendBeep = useCallback(
     (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setThinkingSound = useCallback(
+    (thinkingSound: boolean) => saveSwitch({ voiceMode: { thinkingSound } }),
+    [saveSwitch],
+  );
+  const setSmartEnd = useCallback(
+    (smartEnd: boolean) => saveSwitch({ voiceMode: { smartEnd } }),
     [saveSwitch],
   );
   const setWakeWord = useCallback(
@@ -205,9 +215,6 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               onChange={setSendMode}
             />
           ) : null}
-          {micFlowSupported
-            ? micFlowRows(features.voiceMode, { setListenMode, setReplyWindowSeconds })
-            : null}
           {sendBeepSupported ? (
             <FeatureSwitchRow
               label={t("settings.voice.voiceMode.sendBeep")}
@@ -218,6 +225,30 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               testID="voice-send-beep"
             />
           ) : null}
+          {thinkingSoundSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.thinkingSound")}
+              hint={t("settings.voice.voiceMode.thinkingSoundHint")}
+              envVar={undefined}
+              value={features.voiceMode.thinkingSound === true}
+              onChange={setThinkingSound}
+              testID="voice-thinking-sound"
+            />
+          ) : null}
+          {smartEndSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.smartEnd")}
+              hint={t("settings.voice.voiceMode.smartEndHint")}
+              envVar={undefined}
+              value={features.voiceMode.smartEnd === true}
+              onChange={setSmartEnd}
+              testID="voice-smart-end"
+            />
+          ) : null}
+          {micFlowRows(micFlowSupported, features.voiceMode, {
+            setListenMode,
+            setReplyWindowSeconds,
+          })}
           <WakeWordRow
             serverId={serverId}
             value={features.voiceMode.wakeWord !== false}
@@ -330,16 +361,18 @@ function SendModeRow({
 }
 
 /**
- * The Mic row, and Listen after reply under it in wake mode. An array, not a fragment, so the
- * card draws a divider between the two rows.
+ * The Mic row, and Listen after reply under it in wake mode, on a host that has the mic flow.
+ * An array, not a fragment, so the card draws a divider between the two rows.
  */
 function micFlowRows(
+  supported: boolean,
   voiceMode: { listenMode?: string; replyWindowSeconds?: number },
   actions: {
     setListenMode: (value: VoiceListenMode) => void;
     setReplyWindowSeconds: (value: number) => void;
   },
 ) {
+  if (!supported) return null;
   const listenMode = voiceMode.listenMode === "wake" ? "wake" : "always";
   const rows = [
     <ListenModeRow key="listen-mode" value={listenMode} onChange={actions.setListenMode} />,

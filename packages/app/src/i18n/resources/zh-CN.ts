@@ -173,6 +173,8 @@ export const zhCN: TranslationResources = {
     voice: {
       enableVoiceMode: "启用语音模式",
       activeOnAnotherDevice: "此聊天的语音已在另一台设备上开启",
+      attachMediaPrompt: "语音请求添加照片或视频",
+      attachMediaChoose: "选择",
       voiceMode: "语音模式",
       unmuteVoiceMode: "取消静音语音模式",
       muteVoiceMode: "静音语音模式",
@@ -3152,6 +3154,12 @@ export const zhCN: TranslationResources = {
         replyWindowSeconds: "{{seconds}} 秒",
         sendBeep: "发送提示音",
         sendBeepHint: "消息发出前的轻柔提示音。关闭后仍保留短暂等待，说 “cancel” 依然可取消。",
+        thinkingSound: "等待提示音",
+        thinkingSoundHint:
+          "语音模式下，智能体工作、你在等待时会反复响起的轻柔心跳声。关闭后等待时保持安静。",
+        smartEnd: "智能结束说话",
+        smartEndHint:
+          "在你听起来说完时结束这一轮，而不是固定静音一段时间后。结尾是 “and” 或 “wait” 之类的词时会继续听。仅限自动发送模式。",
         wakeWord: "唤醒词：“Hey Jarvis”",
         wakeWordHint:
           "说 “Hey Jarvis” 可唤醒休眠的麦克风，或在 Agent 说话时让它停下。在本设备上监听。",

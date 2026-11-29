@@ -27,7 +27,7 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 Agent 运行期间也可以开启语音模式，并随时说话。麦克风设为 **唤醒词** 时，Agent 工作期间要先唤醒它（见 [麦克风何时收听](#when-the-mic-listens)）。
 
-- 你一开口，正在播放的语音回复会立刻停止，Agent 继续工作。
+- Agent 朗读时，只有停止词能打断它的声音："Jarvis"、"hey Jarvis"、"wait"、"stop"、"hold on"，或越南语 "khoan"、"dừng lại"、"chờ đã"、"thôi"。停止词要放在最前面："wait, run the tests" 会停止朗读并发送 "run the tests"；只说 "stop" 只会停止朗读。其他说话声，以及扬声器传回的 Agent 自己的声音，都不会打断朗读，也不会被发送。轻点语音面板，或在黑屏上双击退出黑屏，也会停止朗读。无论哪种方式，Agent 都会继续工作。
 - 你说完后，消息会加入 Agent 正在进行的轮次，与使用 **引导（Steer）** 发送方式输入的文字消息相同。如果 Agent 空闲，则开始新一轮。
 - 要停止 Agent，请按 **停止**（红色方块）。语音开启且 Agent 运行时，它位于语音面板的末端。说话不会停止 Agent，结束语音也不会：挂断按钮和语音快捷键只关闭语音。
 - 语音模式通过重新加载会话，为 Agent 配置语音提示和 `speak` 工具，而重新加载会结束正在运行的轮次。如果你在 Agent 运行期间开启语音模式，Paseo 会等这一轮结束后再应用它们。在此之前，你的消息会在没有 `speak` 工具的情况下送达 Agent，所以它用普通聊天消息回答，而不是朗读。运行期间关闭语音模式，同样会等这一轮结束。
@@ -42,6 +42,30 @@ Agent 运行期间也可以开启语音模式，并随时说话。麦克风设�
 消息准备好时会响一声轻柔的短提示音。可在 **设置 > 语音 > 发送提示音** 中关闭它，或把 `features.voiceMode.sendBeep` 设为 `false`。等待时间保持不变，所以 “cancel” 的用法相同，只是没有声音。主机升级到支持该功能的版本后，才会显示这一行。提示音之后约两秒内，说 “cancel”（或 “cancel that”）即可丢弃这条消息，Paseo 会回答 “Cancelled.”。如果你接着说别的内容，这条消息会立刻发送。只有整句都是这个词时才算取消：“cancel the build” 会作为消息发送。没有待发送的消息时，说 “cancel” 会听到 “Nothing to cancel.”。
 
 无论你说什么语言，“over” 和 “cancel” 都是英文单词。关闭语音模式时，已经在等待发送的消息会发送，还在等待 “over” 的内容会被丢弃。主机升级到支持该功能的版本后，才会显示 **发送** 这一行。
+
+## 等待提示音 {#the-waiting-sound}
+
+在语音模式下等待 Agent 时，应用可以播放一段轻柔的两拍提示音，像心跳一样，每隔几秒重复一次。它默认**关闭**。在 **设置 > 语音 > 等待提示音** 中开启，或把 `features.voiceMode.thinkingSound` 设为 `true`。修改立即生效，等待过程中也一样。主机升级到支持该功能的版本后，才会显示这一行；不支持的主机会继续播放这段提示音。
+
+## 智能结束说话 {#smart-end-of-talk}
+
+在 **设置 > 语音 > 智能结束说话** 中开启，或把 `features.voiceMode.smartEnd` 设为 `true`（默认关闭）。它只在 **自动** 模式下生效；“说 over” 模式保持原样。Paseo 不再固定等一秒，而是听你是否说完：一句话说完后短暂停顿，约 0.7 秒就会发送；如果你听起来还在思考，它会继续听，最长 2.5 秒。如果模型无法加载，Paseo 只记录一次日志，并改用固定的一秒。修改从你的下一句开始生效，语音开启时也一样。
+
+如果最后一个词表明你还没说完，Paseo 也会保留这条消息。下面这些词作为最后一个词、且后面没有句号时，它总共会等约五秒，并把你接着说的内容合并进同一条消息：
+
+- 英文：and, but, so, or, the, a, to, with, because, number，以及最后出现的阿拉伯数字（例如 “42”）。
+- 越南语：và, rồi, là, mà, thì, nhưng, với, của, cho, số。
+
+下面这些说法即使带句号也会保留：wait, hold on, hang on, let me think；khoan (đã), chờ / đợi chút / đã / tí, để anh / em / tôi / mình nghĩ (đã / chút / tí)。“I can't wait.” 不会保留。这些列表是固定的。“rồi”、“mà” 这样的词也可能结束一句完整的话（“Được rồi.”），所以带句号时连接词不会触发保留。如果列表里的某个词妨碍了你，或者缺少某个词，请告诉我们，我们会修改列表。结尾说 “over” 仍会立刻发送，提示音后的两秒内 “cancel” 仍然有效。判断停顿的音频模型对越南语最弱，请先试用，再决定是否长期开启。主机升级到支持该功能的版本后，才会显示这一行。
+
+## 用语音关闭语音 {#turning-voice-off-by-voice}
+
+单独说一句 “stop listening”，语音就会完全关闭，效果和挂断按钮一样。Paseo 会说 “Voice off.”，关闭麦克风，Agent 继续工作。语音保持关闭，直到你再次打开。
+
+- 英文：“stop listening”、“stop listening to me”、“voice off”。
+- 越南语：“tắt nghe”、“đừng nghe nữa”、“tắt giọng nói”。
+
+任何状态下都有效：消息正在等待那两秒时（这条消息会被丢弃，不会发送）、Paseo 等你说 “yes” 时，以及 Agent 正在朗读时。只有整句都是这个词时才算：“I told it to stop listening for events” 会作为消息发送。需要 App 和主机都支持该功能。
 
 ## 麦克风何时收听 {#when-the-mic-listens}
 
@@ -72,6 +96,16 @@ Agent 工作时面板显示 “休眠中”，轮到你说话时显示倒计时�
 语音在新对话中开启后，Paseo 会说出你在哪里（“fitup, food scan.”）。这些命令没有提示音，也不需要说 “over”。名字是模糊匹配的：“fit up” 能找到 FitUp，长标题只说其中一段也可以。以 “go to” 开头但没有说出项目或对话的句子（“go to the auth module and add logging”）会照常发给 Agent。对话指未归档的顶层 Agent，子 Agent 不会列出。这些命令是英文单词，并且需要支持该功能的 App 和主机。
 
 “Go to” 会在 App 连接的所有主机上查找。对话在另一台主机上时，Paseo 到达时会说出主机名（“fitup on Mac, gym log.”）。两台主机上有同名项目时，Paseo 会问 “fitup on Omen or on Mac?”，用主机名或 “the second one” 回答。唯一匹配的项目在离线或休眠的主机上时，Paseo 会说明（“groceries is on Mac, which is offline.”），语音留在原处。主机名就是这些主机在 App 里的名字。“List chats” 读出的是你当前主机上当前项目的对话。
+
+## 附加照片和视频 {#attaching-photos-and-videos}
+
+单独说一句 **“attach a photo”**，Paseo 会在开着语音的对话上打开相册选择器。它会说 “Opening photos.”，选择器打开期间不再收听。选好一张或多张照片或视频后，Paseo 会说 “Attached 2. Say your message.”，你说的下一条消息会带着它们发给 Agent。不选就关闭选择器，Paseo 会说 “No photos attached.”。
+
+- 其他说法也可以：“send a picture”、“add a video”、“attach photos”、“gửi ảnh”、“đính kèm ảnh”、“gửi video”。只有整句都是命令时才算：“send a picture of the bug to Bob” 会作为普通消息发给 Agent。
+- Agent 会把照片当作图片看到。视频和附件按钮发送的文件一样，作为主机上的文件送达：Agent 拿到文件路径，可以用自己的工具打开。大多数 Agent 无法直接观看视频。
+- 每个文件最大 50 MB。更大的视频会被略过，Paseo 会读出来，并在屏幕上提示。
+- 在手机上，系统选择器会直接打开。在桌面 App 中会打开只显示图片和视频的文件对话框。在浏览器中，需要点一下出现的提示里的 **Choose**，因为浏览器只有在点击之后才允许打开文件对话框。
+- 关闭语音或切换到其他对话时，已选但还没发送的照片会被丢弃。
 
 ## 向 Paseo 提问 {#asking-paseo}
 

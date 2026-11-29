@@ -174,6 +174,8 @@ export const ptBR: TranslationResources = {
     voice: {
       enableVoiceMode: "Ativar modo de voz",
       activeOnAnotherDevice: "A voz está ativa para este chat em outro dispositivo",
+      attachMediaPrompt: "A voz pediu fotos ou vídeos",
+      attachMediaChoose: "Escolher",
       voiceMode: "Modo de voz",
       unmuteVoiceMode: "Ativar som do modo de voz",
       muteVoiceMode: "Silenciar modo de voz",
@@ -3232,6 +3234,12 @@ export const ptBR: TranslationResources = {
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        thinkingSound: "Som de espera",
+        thinkingSoundHint:
+          "Uma batida suave que se repete enquanto o agente trabalha e você espera no modo de voz. Desligado, a espera fica em silêncio.",
+        smartEnd: "Fim de fala inteligente",
+        smartEndHint:
+          'Encerra sua vez quando você parece ter terminado, não após um silêncio fixo. Uma palavra como "and" ou "wait" no fim o mantém ouvindo. Só no modo de envio automático.',
         wakeWord: 'Palavra de ativação: "Hey Jarvis"',
         wakeWordHint:
           'Diga "Hey Jarvis" para abrir um microfone adormecido ou para parar o agente enquanto ele fala. A escuta acontece neste aparelho.',

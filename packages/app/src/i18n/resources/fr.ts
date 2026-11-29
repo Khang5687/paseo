@@ -175,6 +175,8 @@ export const fr: TranslationResources = {
     voice: {
       enableVoiceMode: "Activer le mode vocal",
       activeOnAnotherDevice: "La voix est activée pour ce chat sur un autre appareil",
+      attachMediaPrompt: "La voix a demandé des photos ou des vidéos",
+      attachMediaChoose: "Choisir",
       voiceMode: "Mode vocal",
       unmuteVoiceMode: "Réactiver le micro du mode vocal",
       muteVoiceMode: "Couper le micro du mode vocal",
@@ -3257,6 +3259,12 @@ export const fr: TranslationResources = {
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        thinkingSound: "Son d'attente",
+        thinkingSoundHint:
+          "Un doux battement de cœur qui se répète pendant que l'agent travaille et que vous attendez en mode vocal. Désactivé, l'attente reste silencieuse.",
+        smartEnd: "Fin de parole intelligente",
+        smartEndHint:
+          'Termine votre tour quand vous semblez avoir fini, pas après un silence fixe. Un mot comme "and" ou "wait" à la fin le garde à l\'écoute. Mode d\'envoi automatique seulement.',
         wakeWord: 'Mot d\'activation : "Hey Jarvis"',
         wakeWordHint:
           "Dites \"Hey Jarvis\" pour réveiller un micro endormi ou pour arrêter l'agent pendant qu'il parle. L'écoute se fait sur cet appareil.",

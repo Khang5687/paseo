@@ -29,7 +29,7 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
-- When you start speaking, spoken replies stop playing at once. The agent keeps working.
+- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. Other speech, and the agent's own voice coming back through the speaker, never cut it and are not sent. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
 - Voice mode gives the agent a voice prompt and a `speak` tool by reloading its session, and a reload ends a running turn. If you start voice mode during a run, Paseo waits for the run to finish and then applies them. Until then your messages reach the agent without the `speak` tool, so it answers in normal chat messages instead of speaking. Turning voice mode off during a run waits for the run to finish in the same way.
@@ -44,6 +44,30 @@ Pick how a spoken message is sent in **Settings → Host → Voice → Send**:
 When a message is ready you hear a short, soft beep. Turn it off with **Settings > Voice > Send beep**, or set `features.voiceMode.sendBeep` to `false`. The pause stays, so "cancel" works the same, just without the sound. The row appears once the host runs a version that supports it. For about two seconds after it, say "cancel" (or "cancel that") to drop the message, and Paseo answers "Cancelled." Start talking about something else instead and the message goes at once. Only the whole phrase cancels: "cancel the build" is sent as a message. With nothing waiting, "cancel" gets "Nothing to cancel."
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
+
+## The Waiting Sound
+
+While you wait for the agent in voice mode, the app can play a soft two-beat tone, like a heartbeat, that repeats every few seconds. It is **off** by default. Turn it on with **Settings > Voice > Thinking sound**, or set `features.voiceMode.thinkingSound` to `true`. The change applies at once, even in the middle of a wait. The row appears once the host runs a version that supports it; a host that does not have it keeps playing the tone.
+
+## Smart End of Talk
+
+Turn on **Settings > Voice > Smart end of talk**, or set `features.voiceMode.smartEnd` to `true` (it is off by default). It works in the **By itself** mode only; "Say over" keeps working as before. Instead of waiting a fixed second, Paseo listens for whether you sound finished: a short pause after a finished sentence sends in about 0.7 s, and a pause where you sound like you are still thinking keeps listening, up to 2.5 s. If the model cannot be loaded, Paseo logs it once and uses the fixed second. The change applies from your next sentence, even while voice is on.
+
+Paseo also keeps your message when its words say you are not done. After one of these as the last word, with no full stop, it waits about five seconds in all for more and joins what you say next into the same message:
+
+- English: and, but, so, or, the, a, to, with, because, number, and a number written in digits last (like "42").
+- Vietnamese: và, rồi, là, mà, thì, nhưng, với, của, cho, số.
+
+These words hold even with a full stop: wait, hold on, hang on, let me think; khoan (đã), chờ / đợi chút / đã / tí, để anh / em / tôi / mình nghĩ (đã / chút / tí). "I can't wait." does not hold. The lists are fixed. A word like "rồi" or "mà" can also end a finished sentence ("Được rồi."), which is why a full stop cancels the hold for the connector words. If a word on these lists gets in your way, or one is missing, tell us and we change the list. Saying "over" at the end still sends at once, and "cancel" still works in the two seconds after the beep. The audio model that judges pauses is weakest on Vietnamese, so check how it feels for you before leaving it on. The row appears once the host runs a version that supports it.
+
+## Turning Voice Off by Voice
+
+Say "stop listening" by itself and voice turns fully off, the same as the hang-up button. Paseo says "Voice off.", closes the microphone, and the agent keeps working. Voice stays off until you turn it on again.
+
+- English: "stop listening", "stop listening to me", "voice off".
+- Vietnamese: "tắt nghe", "đừng nghe nữa", "tắt giọng nói".
+
+It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking. Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
 
 ## When the Mic Listens
 
@@ -74,6 +98,16 @@ Say a command by itself, as the whole sentence, and voice moves to another chat 
 Once voice is on in the new chat, Paseo says where you are ("fitup, food scan."). Commands play no beep and need no "over". Names match loosely: "fit up" finds FitUp, and a part of a long chat title is enough. A sentence that starts with "go to" but names no project or chat ("go to the auth module and add logging") is sent to the agent as usual. A chat is a top-level agent that is not archived; subagents are not listed. The commands are English words, and they need an app and host that support them.
 
 "Go to" looks on every host the app is connected to. When the chat is on another host, Paseo names the host as you arrive ("fitup on Mac, gym log."). When two hosts have a project of the same name, Paseo asks "fitup on Omen or on Mac?"; answer with the host's name or "the second one". When the only match is on a host that is offline or asleep, Paseo says so ("groceries is on Mac, which is offline.") and voice stays where it is. Host names are the names the hosts have in the app. "List chats" reads the project you are in, on the host you are on.
+
+## Attaching Photos and Videos
+
+Say **"attach a photo"** by itself, and Paseo opens your photo picker on the chat voice is on. It says "Opening photos." and stops listening while the picker is open. Pick one or more photos or videos. Paseo says "Attached 2. Say your message.", and your next spoken message goes to the agent with them. Close the picker without picking and Paseo says "No photos attached."
+
+- Other phrases work too: "send a picture", "add a video", "attach photos", "gửi ảnh", "đính kèm ảnh", "gửi video". Only the whole sentence counts: "send a picture of the bug to Bob" goes to the agent as words.
+- The agent sees photos as images. A video reaches it as a file on the host, the same as a file from the attach button: the agent gets its path and can open it with its own tools. Most agents cannot watch a video directly.
+- Each file can be up to 50 MB. A bigger video is left out, and Paseo says so out loud and in a message on screen.
+- On a phone the system picker opens at once. In the desktop app a file dialog opens, showing pictures and videos. In a browser, tap **Choose** on the message that appears, because a browser only opens a file dialog after a tap.
+- Turning voice off or moving to another chat drops photos you picked but have not sent yet.
 
 ## Asking Paseo
 

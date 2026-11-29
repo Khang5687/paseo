@@ -14,9 +14,27 @@ import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 
+// Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
+const DEFAULT_SMART_END = false;
 // Picked from the measurement in docs/realtime-voice.md ("Hey Jarvis"): 0.25 wakes no more often
 // for real and fires more on sound-alikes; 0.5 misses more in noise.
 const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
+
+type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
+
+/** The voice mode switches that are a stored value or their default. */
+function readVoiceModeChoices(voiceMode: PersistedVoiceMode | undefined) {
+  return {
+    sendMode: voiceMode?.sendMode ?? "auto",
+    listenMode: voiceMode?.listenMode ?? "always",
+    replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
+    sendBeep: voiceMode?.sendBeep ?? true,
+    thinkingSound: voiceMode?.thinkingSound ?? false,
+    smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
+    wakeWord: voiceMode?.wakeWord ?? true,
+    wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
+  } as const;
+}
 
 interface SpeechRead {
   features: SpeechSettings;
@@ -60,16 +78,6 @@ export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.Proce
   const speed = persisted.features?.voiceMode?.speechSpeed ?? legacy;
   if (!Number.isFinite(speed)) return DEFAULT_SPEECH_SPEED;
   return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
-}
-
-function readWakeWordSettings(voiceMode: NonNullable<PersistedConfig["features"]>["voiceMode"]): {
-  wakeWord: boolean;
-  wakeWordThreshold: number;
-} {
-  return {
-    wakeWord: voiceMode?.wakeWord ?? true,
-    wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
-  };
 }
 
 export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.ProcessEnv): SpeechRead {
@@ -157,13 +165,9 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
-        sendMode: voiceMode?.sendMode ?? "auto",
-        listenMode: voiceMode?.listenMode ?? "always",
-        replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
+        ...readVoiceModeChoices(voiceMode),
         speechSpeed: resolveSpeechSpeed(persisted, env),
-        sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
-        ...readWakeWordSettings(voiceMode),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {

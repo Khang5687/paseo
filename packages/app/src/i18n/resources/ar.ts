@@ -173,6 +173,8 @@ export const ar: TranslationResources = {
     voice: {
       enableVoiceMode: "تمكين الوضع الصوتي",
       activeOnAnotherDevice: "الصوت مفعّل لهذه المحادثة على جهاز آخر",
+      attachMediaPrompt: "طلب الصوت صورًا أو مقاطع فيديو",
+      attachMediaChoose: "اختيار",
       voiceMode: "وضع الصوت",
       unmuteVoiceMode: "إلغاء كتم وضع الصوت",
       muteVoiceMode: "وضع كتم الصوت",
@@ -3219,6 +3221,12 @@ export const ar: TranslationResources = {
         sendBeep: "صفارة الإرسال",
         sendBeepHint:
           'نغمة هادئة قبل إرسال رسالتك. عند إيقافها تبقى فترة الانتظار القصيرة، فيظل قول "cancel" يعمل.',
+        thinkingSound: "صوت التفكير",
+        thinkingSoundHint:
+          "نغمة هادئة تشبه نبض القلب تتكرر أثناء عمل الوكيل وانتظارك في وضع الصوت. عند إيقافها يبقى الانتظار صامتًا.",
+        smartEnd: "إنهاء ذكي للكلام",
+        smartEndHint:
+          'ينهي دورك عندما يبدو أنك انتهيت، لا بعد صمت ثابت. كلمات مثل "and" أو "wait" في النهاية تُبقيه يستمع. يعمل في وضع الإرسال التلقائي فقط.',
         wakeWord: 'كلمة التنبيه: "Hey Jarvis"',
         wakeWordHint:
           'قل "Hey Jarvis" لفتح الميكروفون النائم، أو لإيقاف الوكيل أثناء حديثه. يستمع على هذا الجهاز.',

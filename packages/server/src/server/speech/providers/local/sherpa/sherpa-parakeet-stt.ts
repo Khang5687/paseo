@@ -21,6 +21,17 @@ export interface SherpaParakeetSttConfig {
   silencePeakThreshold?: number;
 }
 
+/**
+ * Live sessions decode the opening of each utterance again every so often and send it as a
+ * partial transcript. A stop word must open what was said (`session/voice/stop-words.ts`), and the
+ * whole utterance is only decoded at its end, so this is what lets one stop the agent's voice
+ * while the owner is still talking. Only the opening: decoding a long utterance over and over
+ * would hold the speech worker for nothing.
+ */
+const OPENING_PARTIAL_MIN_SECONDS = 0.4;
+const OPENING_PARTIAL_MAX_SECONDS = 2.5;
+const OPENING_PARTIAL_INTERVAL_MS = 300;
+
 export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
   private readonly engine: SherpaOfflineRecognizerEngine;
   private readonly silencePeakThreshold: number;
@@ -45,6 +56,34 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
     let segmentId = uuidv4();
     let previousSegmentId: string | null = null;
     let pcm16: Buffer = Buffer.alloc(0);
+    let openingDecodedAt = 0;
+    let openingPartial = "";
+
+    const decodeOpening = async () => {
+      const seconds = pcm16.length / 2 / requiredSampleRate;
+      if (seconds < OPENING_PARTIAL_MIN_SECONDS || seconds > OPENING_PARTIAL_MAX_SECONDS) return;
+      const now = Date.now();
+      if (now - openingDecodedAt < OPENING_PARTIAL_INTERVAL_MS) return;
+      openingDecodedAt = now;
+      const decodedSegmentId = segmentId;
+      try {
+        const rt = await this.transcribeAudio(pcm16, `audio/pcm;rate=${requiredSampleRate}`);
+        // The utterance ended meanwhile: its final transcript is on the way.
+        if (segmentId !== decodedSegmentId || !rt.text || rt.text === openingPartial) return;
+        openingPartial = rt.text;
+        emitter.emit("transcript", {
+          segmentId: decodedSegmentId,
+          transcript: rt.text,
+          isFinal: false,
+        });
+      } catch (error) {
+        logger.debug({ err: error }, "Parakeet opening decode failed");
+      }
+    };
+    const resetOpening = () => {
+      openingDecodedAt = 0;
+      openingPartial = "";
+    };
 
     return {
       requiredSampleRate,
@@ -57,6 +96,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
           return;
         }
         pcm16 = pcm16.length === 0 ? chunk : Buffer.concat([pcm16, chunk]);
+        void decodeOpening();
       },
       commit: () => {
         if (!connected) {
@@ -70,6 +110,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
         previousSegmentId = committedId;
         segmentId = uuidv4();
         pcm16 = Buffer.alloc(0);
+        resetOpening();
         emitter.emit("committed", { segmentId: committedId, previousSegmentId: prev });
 
         void (async () => {
@@ -97,6 +138,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
       clear() {
         pcm16 = Buffer.alloc(0);
         segmentId = uuidv4();
+        resetOpening();
       },
       close() {
         connected = false;

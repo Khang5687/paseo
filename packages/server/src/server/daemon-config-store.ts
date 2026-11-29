@@ -63,6 +63,8 @@ const SPEECH_LIVE_PATHS = [
   "features.voiceMode.sideHelperModel",
   "features.voiceMode.speechSpeed",
   "features.voiceMode.sendBeep",
+  "features.voiceMode.thinkingSound",
+  "features.voiceMode.smartEnd",
   // Read by the app only: the detector runs on the device.
   "features.voiceMode.wakeWord",
   "features.voiceMode.wakeWordThreshold",

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
 import { SherpaOnnxParakeetSTT } from "./sherpa-parakeet-stt.js";
@@ -89,5 +89,55 @@ describe("SherpaOnnxParakeetSTT session", () => {
         isFinal: true,
       }),
     ]);
+  });
+
+  it("sends the opening of an utterance as partials, and only the opening", async () => {
+    vi.useFakeTimers();
+    try {
+      const provider = new TestSherpaOnnxParakeetStt();
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const transcripts: Array<{ segmentId: string; transcript: string; isFinal: boolean }> = [];
+      session.on("transcript", (payload) => {
+        transcripts.push(payload);
+      });
+      await session.connect();
+      // 16 kHz PCM16: 32000 bytes a second, appended in 100 ms frames.
+      const frame = Buffer.alloc(3200, 1);
+      const speak = async (frames: number) => {
+        for (let index = 0; index < frames; index += 1) {
+          session.appendPcm16(frame);
+          await vi.advanceTimersByTimeAsync(100);
+        }
+      };
+
+      await speak(3);
+      expect(provider.calls).toHaveLength(0);
+      await speak(1);
+      expect(provider.calls.map((call) => call.audio.length)).toEqual([12800]);
+      provider.pending[0]?.resolve({ text: "Wait, run", duration: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transcripts).toEqual([
+        expect.objectContaining({ transcript: "Wait, run", isFinal: false }),
+      ]);
+
+      // One decode every 300 ms or more, and none past the opening 2.5 s.
+      await speak(40);
+      expect(provider.calls.length).toBeGreaterThan(2);
+      expect(provider.calls.length).toBeLessThanOrEqual(8);
+      expect(Math.max(...provider.calls.map((call) => call.audio.length))).toBeLessThanOrEqual(
+        80000,
+      );
+
+      // A partial decode that finishes after the utterance ended is not sent.
+      const callsBefore = provider.calls.length;
+      session.commit();
+      for (const pending of provider.pending.slice(1, callsBefore)) {
+        pending.resolve({ text: "late opening", duration: 1 });
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transcripts.some((entry) => entry.transcript === "late opening")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

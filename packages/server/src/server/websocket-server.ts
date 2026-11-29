@@ -1936,6 +1936,7 @@ export class VoiceAssistantWebSocketServer {
         speechSpeed: () =>
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
         sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
+        smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2347,6 +2348,10 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabs: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        voiceThinkingSound: true,
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSmartEnd: true,
         // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
         voiceWakeWord: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
@@ -2357,6 +2362,10 @@ export class VoiceAssistantWebSocketServer {
         voiceMicFlow: true,
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigateHosts: true,
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        voiceAttachMedia: true,
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        voiceStopListening: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

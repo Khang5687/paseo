@@ -171,6 +171,8 @@ export const en = {
     voice: {
       enableVoiceMode: "Enable Voice mode",
       activeOnAnotherDevice: "Voice is on for this chat on another device",
+      attachMediaPrompt: "Voice asked for photos or videos",
+      attachMediaChoose: "Choose",
       voiceMode: "Voice mode",
       unmuteVoiceMode: "Unmute Voice mode",
       muteVoiceMode: "Mute Voice mode",
@@ -3324,6 +3326,12 @@ export const en = {
         sendBeep: "Send beep",
         sendBeepHint:
           'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',
+        thinkingSound: "Thinking sound",
+        thinkingSoundHint:
+          "A soft heartbeat tone that repeats while the agent works and you wait in voice mode. Off keeps the wait silent.",
+        smartEnd: "Smart end of talk",
+        smartEndHint:
+          'Ends your turn when you sound finished, not after a fixed silence. A word like "and" or "wait" at the end keeps it listening. Auto send mode only.',
         wakeWord: 'Wake word: "Hey Jarvis"',
         wakeWordHint:
           'Say "Hey Jarvis" to open a sleeping mic, or to stop the agent while it speaks. It listens on this device.',
