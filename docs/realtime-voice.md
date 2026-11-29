@@ -25,12 +25,27 @@ The mic listen mode (Settings, Voice, "Mic") is "Always on" or "Wake word". Alwa
 - A closed mic drops audio before the VAD and STT. No transcript costs, no stray sends. The daemon also clears the STT pre-roll and the detector when the mic closes, so sound from before the sleep never joins the next turn.
 - The window closes 1 s after its length (`WINDOW_CLOSE_GRACE_MS`). The VAD confirms speech up to 800 ms after it starts; without the grace, a word started at the last second is cut.
 - Speech that starts in the window keeps the mic open until its transcript is handled. An utterance that sends nothing (noise, a "Paseo, ..." question) starts a fresh window.
-- A wake is `voice.wake`: a tap on the sleeping panel, a double-tap on the black screen, or the on-device wake word. It plays a soft two-note cue (`wakeCuePcm`, quieter than the send beep) only when the mic was closed.
+- A wake is `voice.wake`: a tap on the sleeping panel, a double-tap on the black screen, or the on-device wake word. It plays a soft two-note cue (`wakeCuePcm`, quieter than the send beep) only when it opened a closed mic or cut the agent's voice.
 - The app opts in with `set_voice_mode` `micFlow: true`. Without it the daemon keeps the mic always on, so an app that cannot show or wake a sleeping mic never gets one.
 - The panel shows the state in the meter's slot: "Asleep" or "Tap to wake" in place of the meter, and the countdown beside the meter in the window. The black screen shows the same state in dim words at the bottom. Always on shows nothing new.
 - Spoken "stop listening" and other spoken commands need an open mic. From `asleep` or `waiting_for_wake`, wake it first or tap End voice.
 
 Check route: start an isolated daemon with `features.voiceMode.listenMode: "wake"` and a mock or omp agent, open the chat on web at 390×844, and turn voice on while a fake mic streams 100 ms PCM frames with silence between clips (`docs/voice-send.md`, "Checking it again"). Say a message: after the beep and the hold the panel shows "Asleep", and a clip played while the agent works logs no `Voice VAD speech_started`. When the agent speaks the panel shows the meter again, then the countdown. Stay quiet: after the window plus 1 s it shows "Tap to wake" and clips are ignored. Tap it: the wake cue plays and a clip becomes a turn again. The daemon logs each change as `voice listen state` at debug level. Unit coverage: `mic-flow.test.ts` and the "VoiceSession mic flow" block in `voice-session.test.ts`.
+
+## Talking over the agent
+
+While the agent speaks, only a stop word cuts its voice. Any other speech (a passer-by, the radio, the agent's own voice coming back through the speaker) plays on and is never sent. The words live in `stop-words.ts` (`VOICE_STOP_PHRASES`): "Jarvis", "hey Jarvis", "wait", "stop", "hold on", and in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi".
+
+- The word must open what you say, after fillers like "uh" or "okay". "Wait, run the tests" stops the voice and sends "run the tests"; "Stop." alone sends nothing. "I said stop" does not stop it.
+- The daemon matches on every partial transcript. Local Parakeet re-decodes about every 350 ms, so the voice stops while you are still talking. OpenAI STT sends only a final transcript, so with it the voice stops after you finish the sentence.
+- The daemon holds back `voice_input_state` `isSpeaking: true` while speech plays and sends it only on a match. The app already stops its player on that message, so an app without this change follows the same rule.
+- Echo check: a match is ignored when the heard words appear, in order, in the text being spoken. "Stop the server" heard while the agent says "stop the server" is its own voice.
+- Speech that started over the agent's voice and goes on after it ends is your reply, unless three or more of its words came back in a row from what the agent just said. A short answer ("yes") that repeats an option it read still counts.
+- The VAD confirm window is 300 ms while speech plays (`refreshSpeechConfirm`), so a lone "wait" is heard. Noise that passes the VAD costs a transcript and nothing else.
+- A wake during speech stops it at once, in the app and on the daemon, and plays the wake cue. While speech plays the panel takes a tap even in Always on, and the double-tap that leaves the black screen counts as a wake.
+- Stop words are spoken commands. In Wake word mode the mic hears them while the agent speaks, because speech playing keeps it in `listening`.
+
+Check route: same daemon and fake mic as above, Always on. Ask the agent for a long spoken answer. While it plays, stream a clip of other speech: playback goes on, the daemon logs "Speech over the agent's voice had no stop word; dropped", and no message is sent. Stream "wait, run the tests": the daemon logs "Stop word stopped the agent's voice" with `sinceSpeechStartMs`, the app goes silent, and "run the tests" is sent after the beep. Unit coverage: `stop-words.test.ts` and the "VoiceSession stop words while the agent speaks" block in `voice-session.test.ts`.
 
 ## Black screen
 

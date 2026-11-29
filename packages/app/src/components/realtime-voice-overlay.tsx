@@ -34,9 +34,11 @@ export function RealtimeVoiceOverlay({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const { volume, isSpeaking } = useVoiceTelemetry();
-  const { listenState, wake } = useVoice();
+  const { listenState, wake, phase } = useVoice();
   const listen = useVoiceListenLabels(listenState);
   const isAsleep = listen?.asleep === true;
+  // A tap wakes a sleeping mic, and cuts the agent's voice while it speaks.
+  const canTapWake = isAsleep || phase === "playing";
   const handleTapWake = useCallback(() => wake("tap"), [wake]);
   const muteButtonStyle = useMemo(
     () => [
@@ -58,19 +60,19 @@ export function RealtimeVoiceOverlay({
   // Lives in the panel, so ending live voice unmounts the panel and the black screen with it.
   const [isBlack, setIsBlack] = useState(false);
   const handleBlack = useCallback(() => setIsBlack(true), []);
-  // Waking the screen while the mic sleeps wakes the mic too: the owner is looking to talk.
+  // Waking the screen is a wake: it opens a sleeping mic or cuts the agent's voice.
   const handleWake = useCallback(() => {
     setIsBlack(false);
-    if (isAsleep) wake("tap");
-  }, [isAsleep, wake]);
+    if (canTapWake) wake("tap");
+  }, [canTapWake, wake]);
   return (
     <View style={styles.container}>
       {isBlack ? <VoiceBlackScreen onWake={handleWake} label={listen?.long} /> : null}
       <Pressable
         style={styles.meterContainer}
         onPress={handleTapWake}
-        disabled={!isAsleep}
-        accessibilityRole={isAsleep ? "button" : undefined}
+        disabled={!canTapWake}
+        accessibilityRole={canTapWake ? "button" : undefined}
         accessibilityLabel={listen?.long}
         testID="realtime-voice-listen-state"
       >

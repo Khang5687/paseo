@@ -356,6 +356,22 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     playback.processing = false;
   }
 
+  function isPlaybackActive(): boolean {
+    return state.snapshot.phase === "playing" || playback.groups.size > 0;
+  }
+
+  /** Cuts the agent's voice here at once: the host was told, or tells us, to stop it. */
+  function interruptPlayback(): void {
+    const wasPlaying = isPlaybackActive();
+    resetPlaybackState();
+    stopCue();
+    if (wasPlaying) {
+      deps.engine.stop();
+      deps.engine.clearQueue();
+    }
+    getActiveSession()?.adapter.setAssistantAudioPlaying(false);
+  }
+
   function activateNextPlaybackGroup(): void {
     while (playback.orderedGroupIds.length > 0) {
       const groupId = playback.orderedGroupIds[0];
@@ -973,17 +989,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
       state.serverSpeechDetected = isSpeaking;
       state.serverSpeechStartedAt = isSpeaking ? (state.serverSpeechStartedAt ?? Date.now()) : null;
-      if (isSpeaking) {
-        const shouldInterruptPlayback =
-          state.snapshot.phase === "playing" || playback.groups.size > 0;
-        resetPlaybackState();
-        stopCue();
-        if (shouldInterruptPlayback) {
-          deps.engine.stop();
-          deps.engine.clearQueue();
-        }
-        getActiveSession()?.adapter.setAssistantAudioPlaying(false);
-      }
+      if (isSpeaking) interruptPlayback();
       patchTelemetry((prev) => ({
         ...prev,
         isSpeaking,
@@ -1002,6 +1008,8 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
     wake(source) {
       if (!state.snapshot.isVoiceMode) return;
+      // A wake while the agent speaks stops its voice here first; the host stops sending it.
+      if (isPlaybackActive()) interruptPlayback();
       getActiveSession()
         ?.adapter.wake(source)
         .catch((error) => console.warn("[VoiceRuntime] Failed to wake the mic:", error));

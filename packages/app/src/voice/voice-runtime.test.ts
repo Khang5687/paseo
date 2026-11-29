@@ -492,6 +492,37 @@ describe("voice runtime", () => {
     expect(runtime.getTelemetrySnapshot().isSpeaking).toBe(true);
   });
 
+  it("a wake while the agent speaks stops its voice here and tells the host", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onAssistantAudioStarted("server-1");
+    vi.mocked(engine.stop).mockClear();
+
+    runtime.wake("double_tap");
+
+    expect(engine.stop).toHaveBeenCalled();
+    expect(engine.clearQueue).toHaveBeenCalled();
+    expect(adapter.setAssistantAudioPlaying).toHaveBeenCalledWith(false);
+    expect(adapter.wake).toHaveBeenCalledWith("double_tap");
+  });
+
+  it("a wake with nothing playing leaves the player alone", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    vi.mocked(engine.stop).mockClear();
+
+    runtime.wake("tap");
+
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(adapter.wake).toHaveBeenCalledWith("tap");
+  });
+
   it("drops queued voice chunks that arrive after server speech interrupts playback", async () => {
     const adapter = createSessionAdapter();
     const { runtime, engine } = createRuntime();
