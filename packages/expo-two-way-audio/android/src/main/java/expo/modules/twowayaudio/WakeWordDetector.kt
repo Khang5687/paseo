@@ -100,6 +100,8 @@ class WakeWordDetector(private val context: Context) {
     fun stop() {
         if (!enabled) return
         enabled = false
+        val cost = stats()
+        Log.i(TAG, "Stopped: frames=${cost.frames} avgMs=${"%.2f".format(cost.averageMs)} dropped=${cost.dropped}")
         generation += 1
         executor?.shutdownNow()
         executor = null
@@ -232,7 +234,13 @@ class WakeWordDetector(private val context: Context) {
             ) {
                 lastHitAt = endSample
                 val lagMs = (capturedSamples - endSample).coerceAtLeast(0L) / 16
-                Log.i(TAG, "Hey Jarvis score=$score lagMs=$lagMs")
+                val cost = stats()
+                Log.i(
+                    TAG,
+                    "Hey Jarvis score=$score lagMs=$lagMs frames=${cost.frames} " +
+                        "avgMs=${"%.2f".format(cost.averageMs)} maxMs=${"%.2f".format(cost.maxMs)} " +
+                        "dropped=${cost.dropped}"
+                )
                 onHit?.invoke(Hit(score, lagMs))
             }
         } catch (e: Exception) {

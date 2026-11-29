@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
+import expo.modules.twowayaudio.WakeWordDetector
 import java.util.LinkedList
 import java.util.Queue
 import java.util.concurrent.Executors
