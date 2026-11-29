@@ -52,7 +52,7 @@ Say "stop listening" by itself and voice turns fully off, the same as the hang-u
 - English: "stop listening", "stop listening to me", "voice off".
 - Vietnamese: "tắt nghe", "đừng nghe nữa", "tắt giọng nói".
 
-It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking (say it after the sentence if the line is very short). Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
+It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking (say the longer "stop listening to me" then, or wait for the sentence to end). Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
 
 ## Moving Between Chats
 

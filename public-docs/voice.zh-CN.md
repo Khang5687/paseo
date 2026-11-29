@@ -50,7 +50,7 @@ Agent 运行期间也可以开启语音模式，并随时说话。
 - 英文：“stop listening”、“stop listening to me”、“voice off”。
 - 越南语：“tắt nghe”、“đừng nghe nữa”、“tắt giọng nói”。
 
-任何状态下都有效：消息正在等待那两秒时（这条消息会被丢弃，不会发送）、Paseo 等你说 “yes” 时，以及 Agent 正在朗读时（很短的词请在这句读完后再说）。只有整句都是这个词时才算：“I told it to stop listening for events” 会作为消息发送。需要 App 和主机都支持该功能。
+任何状态下都有效：消息正在等待那两秒时（这条消息会被丢弃，不会发送）、Paseo 等你说 “yes” 时，以及 Agent 正在朗读时（这时请说较长的 “stop listening to me”，或等这句读完再说）。只有整句都是这个词时才算：“I told it to stop listening for events” 会作为消息发送。需要 App 和主机都支持该功能。
 
 ## 在对话之间切换 {#moving-between-chats}
 
