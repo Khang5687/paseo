@@ -2022,6 +2022,19 @@ describe("DaemonConfigStore speech settings", () => {
     expect(cleared.features?.voiceMode.sendBeep).toBe(true);
   });
 
+  test("thinking sound defaults off, saves without rebuilding speech, and clears back to off", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.thinkingSound).toBe(false);
+
+    const on = await store.patch({ features: { voiceMode: { thinkingSound: true } } });
+    expect(on.features?.voiceMode.thinkingSound).toBe(true);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.thinkingSound).toBe(true);
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { thinkingSound: null } } });
+    expect(cleared.features?.voiceMode.thinkingSound).toBe(false);
+  });
+
   test("read-back speed defaults to 1.2, saves without rebuilding speech, and refuses wild values", async () => {
     const { paseoHome, store, applied } = createSpeechStore();
     expect(store.get().features?.voiceMode.speechSpeed).toBe(1.2);

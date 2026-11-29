@@ -45,6 +45,10 @@ When a message is ready you hear a short, soft beep. Turn it off with **Settings
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
 
+## The Waiting Sound
+
+While you wait for the agent in voice mode, the app can play a soft two-beat tone, like a heartbeat, that repeats every few seconds. It is **off** by default. Turn it on with **Settings > Voice > Thinking sound**, or set `features.voiceMode.thinkingSound` to `true`. The change applies at once, even in the middle of a wait. The row appears once the host runs a version that supports it; a host that does not have it keeps playing the tone.
+
 ## Moving Between Chats
 
 Say a command by itself, as the whole sentence, and voice moves to another chat without a tap:

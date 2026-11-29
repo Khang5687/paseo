@@ -3306,6 +3306,9 @@ export const en = {
         sendBeep: "Send beep",
         sendBeepHint:
           'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',
+        thinkingSound: "Thinking sound",
+        thinkingSoundHint:
+          "A soft heartbeat tone that repeats while the agent works and you wait in voice mode. Off keeps the wait silent.",
         sideHelperModel: 'Answers "Paseo, …"',
         sideHelperModelHint:
           'Start with "Paseo," to ask about your chats ("Paseo, which chats are waiting on me?"). This model answers out loud; nothing goes into the chat.',
