@@ -44,6 +44,7 @@ While the agent speaks, only a stop word cuts its voice. Any other speech (a pas
 - The VAD confirm window is 300 ms while speech plays (`refreshSpeechConfirm`), so a lone "wait" is heard. Noise that passes the VAD costs a transcript and nothing else.
 - A wake during speech stops it at once, in the app and on the daemon, and plays the wake cue. While speech plays the panel takes a tap even in Always on, and the double-tap that leaves the black screen counts as a wake.
 - Stop words are spoken commands. In Wake word mode the mic hears them while the agent speaks, because speech playing keeps it in `listening`.
+- A whole "stop listening" (`stop-listening.ts`) works over the agent's voice too, with or without a stop word in it: it cuts the voice and turns voice off. It is checked first, so "Stop listening." is never cut down to "listening." and sent.
 
 Check route: same daemon and fake mic as above, Always on. Ask the agent for a long spoken answer. While it plays, stream a clip of other speech: playback goes on, the daemon logs "Speech over the agent's voice had no stop word; dropped", and no message is sent. Stream "wait, run the tests": the daemon logs "Stop word stopped the agent's voice" with `sinceSpeechStartMs`, the app goes silent, and "run the tests" is sent after the beep. Unit coverage: `stop-words.test.ts` and the "VoiceSession stop words while the agent speaks" block in `voice-session.test.ts`.
 
@@ -60,6 +61,17 @@ Black covers the whole window in pure `#000` while voice keeps listening and spe
 - The status bar is hidden while black. On Android the modal is its own dialog window, and React Native hides the bar only on windows it already knows, so the black screen calls `StatusBar.setHidden` after the modal's `onShow`. Called earlier, it hides the bar behind the dialog and the clock stays visible. Use the imperative call, not `<StatusBar hidden />`: the component resets the bar style when it unmounts, which overrides the theme's `SystemBars` (react-native-edge-to-edge) style and leaves white icons on the light theme. The Android navigation bar stays: hiding it needs immersive mode, which React Native does not expose.
 
 Check route: start realtime voice in a chat, tap Black. The screen goes black, the status bar (clock, battery) is gone, and voice keeps going. Tap once: nothing. Double-tap: the panel is back with the status bar in its theme colors (dark icons on the light theme), and voice is still on. On Android, screenshot with `adb -s <device> exec-out screencap -p`; the black frame has no lit pixels except the navigation pill. On web at 390×844 the same taps work with the mouse, and Escape wakes it too.
+
+## Waiting sound
+
+While voice waits for the agent, the app repeats a soft two-beat tone: `voice-runtime.ts` `reconcileCue()` plays `thinking-tone.native-pcm.ts` (from `assets/audio/thinking-tone.wav`: two decaying 330 Hz thumps 0.7 s apart, about -22 dBFS peak, then silence to 3 s, repeating every 3.3 s) once the wait has lasted 1.5 s with nobody speaking. It is the only sound that repeats in voice mode; dictation plays none. The send beep is a different sound and plays once per utterance ([voice-send.md](voice-send.md)).
+
+- The host setting `features.voiceMode.thinkingSound` (default **off**) allows it. The app reads it from the daemon config of the active host (`VoiceThinkingSoundSync` in `voice-context.tsx`) and hands it to `setThinkingSoundEnabled`. Flipping it while voice waits starts or stops the tone at once, and a tone that is playing is aborted.
+- The row is gated on `server_info.features.voiceThinkingSound`. A host without the flag has no row and the tone keeps playing, as before. On a host with the flag, the tone stays off until the config has loaded, so a slow load never lets it through.
+- The setting sits in `SPEECH_LIVE_PATHS`, so saving it does not rebuild the speech providers. The daemon never reads it; only the app does.
+- The tone preview on the settings screen (Diagnostics > Test audio > Play test) ignores the setting.
+
+Check route: isolated daemon with the `mock` provider (`modeId: "load-test"`, a slow model), web app at 390×844, voice on in a chat. Default: send a message and wait; no sound plays. Settings > Voice > Thinking sound on: the tone starts 1.5 s into the next wait. Off while it plays: it stops. Count plays through the audio engine's `play` calls (the runtime logs nothing), for example by wrapping `window`'s `AudioContext.createBufferSource` in the page.
 
 ## Other audio
 

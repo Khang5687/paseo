@@ -214,6 +214,7 @@ export class VoiceSessions {
         return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId, {
           navigation: message.navigation === true,
           navigationHosts: message.navigationHosts === true,
+          stopListening: message.stopListening === true,
           micFlow: message.micFlow === true,
           arrival: message.arrival,
         });
@@ -243,6 +244,7 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "transcription_result":
     case "voice_input_state":
     case "voice.navigate":
+    case "voice.stop":
     case "voice.listen_state":
     case "voice.navigate.find_chats.request":
     case "set_voice_mode_response":

@@ -1,3 +1,4 @@
+import { endsUnfinished } from "./end-holds.js";
 import { isCancelCommand, takeOverWord, type VoiceSendMode } from "./send-words.js";
 
 /**
@@ -15,11 +16,20 @@ export const VOICE_SEND_HOLD_MS = 2000;
  */
 export const SHORT_WORD_CONFIRM_MS = 300;
 
+/**
+ * Smart end-of-talk: how long a message that ends on a word like "and" or "wait" keeps listening
+ * for more before it goes on to the beep. It starts when the transcript arrives, so with the quiet
+ * before it the speaker gets about 5 s in all.
+ */
+export const WORD_HOLD_MS = 4000;
+
 export const CANCELLED_SPEECH = "Cancelled.";
 export const NOTHING_TO_CANCEL_SPEECH = "Nothing to cancel.";
 
 export interface VoiceSendGateDeps {
   getMode(): VoiceSendMode;
+  /** Smart end-of-talk is on (auto mode only): words that end a message early can hold it. */
+  isSmartEnd?(): boolean;
   /** Deliver a message to the agent. */
   send(text: string): Promise<void>;
   /** The short beep that says "about to send". */
@@ -40,6 +50,13 @@ interface HeldMessage {
   heardSpeech: boolean;
 }
 
+/** A message that ended on an unfinished word: no beep yet, more speech may join it. */
+interface WordHold {
+  timer: ReturnType<typeof setTimeout>;
+  expired: boolean;
+  heardSpeech: boolean;
+}
+
 /**
  * Decides when a spoken utterance becomes a message for the agent: the send mode ("over"),
  * the beep, the hold and "cancel". Owns no audio; the voice session feeds it speech starts
@@ -51,6 +68,7 @@ export class VoiceSendGate {
   private waiting: string[] = [];
   private held: HeldMessage | null = null;
   private expectingShortWord = false;
+  private wordHold: WordHold | null = null;
 
   constructor(deps: VoiceSendGateDeps) {
     this.deps = deps;
@@ -63,6 +81,7 @@ export class VoiceSendGate {
   /** Detected speech: a held message now waits for what this speech turns out to be. */
   handleSpeechStarted(): void {
     if (this.held) this.held.heardSpeech = true;
+    if (this.wordHold) this.wordHold.heardSpeech = true;
   }
 
   /**
@@ -71,7 +90,7 @@ export class VoiceSendGate {
    */
   async settleHeldMessage(transcript: string): Promise<boolean> {
     const held = this.held;
-    if (!held) return false;
+    if (!held) return this.settleWordHold(transcript);
     if (isCancelCommand(transcript)) {
       this.dropHeld();
       this.deps.speak(CANCELLED_SPEECH);
@@ -94,6 +113,7 @@ export class VoiceSendGate {
     if (isCancelCommand(text)) {
       if (this.waiting.length > 0) {
         this.waiting = [];
+        this.clearWordHold();
         this.deps.speak(CANCELLED_SPEECH);
       } else {
         this.deps.speak(NOTHING_TO_CANCEL_SPEECH);
@@ -103,6 +123,7 @@ export class VoiceSendGate {
     }
 
     if (this.deps.getMode() === "over") {
+      this.clearWordHold();
       const { over, text: rest } = takeOverWord(text);
       if (rest) this.waiting.push(rest);
       if (over && this.waiting.length > 0) {
@@ -110,6 +131,23 @@ export class VoiceSendGate {
         return;
       }
       this.refreshShortWord();
+      return;
+    }
+
+    if (this.deps.isSmartEnd?.()) {
+      // "over" still sends at once; an unfinished ending keeps listening a little longer.
+      const { over, text: rest } = takeOverWord(text);
+      if (rest) this.waiting.push(rest);
+      if (this.waiting.length === 0) {
+        this.refreshShortWord();
+        return;
+      }
+      if (!over && endsUnfinished(rest)) {
+        this.startWordHold();
+        return;
+      }
+      this.clearWordHold();
+      this.hold(this.takeWaiting());
       return;
     }
 
@@ -124,15 +162,62 @@ export class VoiceSendGate {
    */
   async flush(): Promise<void> {
     this.waiting = [];
+    this.clearWordHold();
     if (this.held) await this.release();
     this.refreshShortWord();
+  }
+
+  /**
+   * "Stop listening": voice is going off on the owner's word, so a held message and any text
+   * still waiting for "over" are dropped, not sent. The owner chose to leave; a message the
+   * beep announced a second ago is not worth sending behind their back.
+   */
+  discard(): void {
+    this.waiting = [];
+    this.dropHeld();
   }
 
   /** Session closed: nothing more is sent. */
   dispose(): void {
     this.waiting = [];
+    this.clearWordHold();
     clearTimeout(this.held?.timer);
     this.held = null;
+  }
+
+  private startWordHold(): void {
+    this.clearWordHold();
+    const wordHold: WordHold = {
+      timer: setTimeout(() => {
+        wordHold.expired = true;
+        if (this.wordHold === wordHold && !wordHold.heardSpeech) this.endWordHold();
+      }, WORD_HOLD_MS),
+      expired: false,
+      heardSpeech: false,
+    };
+    this.wordHold = wordHold;
+    this.refreshShortWord();
+  }
+
+  private clearWordHold(): void {
+    clearTimeout(this.wordHold?.timer);
+    this.wordHold = null;
+  }
+
+  /** Nothing more came: the words said so far are the message. */
+  private endWordHold(): void {
+    this.clearWordHold();
+    if (this.waiting.length > 0) this.hold(this.takeWaiting());
+    else this.refreshShortWord();
+  }
+
+  /** Noise while words wait: the hold goes on, or ends if its time is up. */
+  private settleWordHold(transcript: string): boolean {
+    const wordHold = this.wordHold;
+    if (!wordHold || transcript.trim()) return false;
+    wordHold.heardSpeech = false;
+    if (wordHold.expired) this.endWordHold();
+    return true;
   }
 
   private takeWaiting(): string {
@@ -176,7 +261,9 @@ export class VoiceSendGate {
 
   private refreshShortWord(): void {
     const expecting =
-      this.held !== null || (this.deps.getMode() === "over" && this.waiting.length > 0);
+      this.held !== null ||
+      this.wordHold !== null ||
+      (this.deps.getMode() === "over" && this.waiting.length > 0);
     if (expecting === this.expectingShortWord) return;
     this.expectingShortWord = expecting;
     this.deps.setExpectingShortWord(expecting);

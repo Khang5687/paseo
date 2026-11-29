@@ -14,6 +14,23 @@ import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 
+// Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
+const DEFAULT_SMART_END = false;
+
+type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
+
+/** The voice mode switches that are a stored value or their default. */
+function readVoiceModeChoices(voiceMode: PersistedVoiceMode | undefined) {
+  return {
+    sendMode: voiceMode?.sendMode ?? "auto",
+    listenMode: voiceMode?.listenMode ?? "always",
+    replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
+    sendBeep: voiceMode?.sendBeep ?? true,
+    thinkingSound: voiceMode?.thinkingSound ?? false,
+    smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
+  } as const;
+}
+
 interface SpeechRead {
   features: SpeechSettings;
   envOverrides: Record<string, string>;
@@ -143,11 +160,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
-        sendMode: voiceMode?.sendMode ?? "auto",
-        listenMode: voiceMode?.listenMode ?? "always",
-        replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
+        ...readVoiceModeChoices(voiceMode),
         speechSpeed: resolveSpeechSpeed(persisted, env),
-        sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
