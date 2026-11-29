@@ -30,6 +30,7 @@ function createSessionAdapter(serverId = "server-1"): VoiceSessionAdapter {
     sendVoiceAudioChunk: vi.fn().mockResolvedValue(undefined),
     audioPlayed: vi.fn().mockResolvedValue(undefined),
     abortRequest: vi.fn().mockResolvedValue(undefined),
+    wake: vi.fn().mockResolvedValue(undefined),
     setAssistantAudioPlaying: vi.fn(),
   };
 }
@@ -106,6 +107,44 @@ describe("voice runtime", () => {
       activeServerId: "server-1",
       activeAgentId: "agent-1",
     });
+  });
+
+  it("shows only the active host's mic state, with the window's end on this clock, until voice ends", async () => {
+    const omen = createSessionAdapter("omen");
+    const mac = createSessionAdapter("mac");
+    const { runtime } = createRuntime();
+    runtime.registerSession(omen);
+    runtime.registerSession(mac);
+    await runtime.startVoice("omen", "omen-chat");
+
+    const now = Date.now();
+    runtime.onListenStateChanged("omen", {
+      state: "reply_window",
+      mode: "wake",
+      windowMs: 8000,
+      remainingMs: 8000,
+    });
+    expect(runtime.getSnapshot().listenState).toEqual({
+      state: "reply_window",
+      mode: "wake",
+      endsAt: now + 8000,
+    });
+
+    // Another host's state and a state this app does not know change nothing visible.
+    runtime.onListenStateChanged("mac", { state: "asleep", mode: "wake" });
+    expect(runtime.getSnapshot().listenState?.state).toBe("reply_window");
+    runtime.onListenStateChanged("omen", { state: "dozing", mode: "wake" });
+    expect(runtime.getSnapshot().listenState).toBeNull();
+
+    runtime.onListenStateChanged("omen", { state: "waiting_for_wake", mode: "wake" });
+    runtime.wake("tap");
+    expect(omen.wake).toHaveBeenCalledWith("tap");
+    expect(mac.wake).not.toHaveBeenCalled();
+
+    await runtime.stopVoice();
+    expect(runtime.getSnapshot().listenState).toBeNull();
+    runtime.wake("tap");
+    expect(omen.wake).toHaveBeenCalledTimes(1);
   });
 
   it("tells the new host where voice came from when it moves to another host", async () => {
@@ -299,6 +338,63 @@ describe("voice runtime", () => {
     expect(engine.play).toHaveBeenCalled();
   });
 
+  it("never starts the thinking tone while the host setting is off", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+    runtime.setThinkingSoundEnabled(false);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onTurnEvent("server-1", "agent-1", "turn_started");
+
+    expect(runtime.getSnapshot().phase).toBe("waiting");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS * 5);
+    expect(engine.play).not.toHaveBeenCalled();
+  });
+
+  it("stops a playing thinking tone, and stays quiet, when the setting is switched off", async () => {
+    const adapter = createSessionAdapter();
+    let resolvePlay!: (duration: number) => void;
+    const engine = createAudioEngineMock();
+    vi.mocked(engine.play).mockImplementation(
+      () =>
+        new Promise<number>((resolve) => {
+          resolvePlay = resolve;
+        }),
+    );
+    const { runtime } = createRuntime({ engine });
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onTurnEvent("server-1", "agent-1", "turn_started");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS);
+    expect(engine.play).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(engine.play).mock.calls[0][1]?.aborted).toBe(false);
+
+    runtime.setThinkingSoundEnabled(false);
+
+    expect(vi.mocked(engine.play).mock.calls[0][1]?.aborted).toBe(true);
+    resolvePlay(0.1);
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS * 5);
+    expect(engine.play).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts the thinking tone when the setting is switched on during the wait", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+    runtime.setThinkingSoundEnabled(false);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onTurnEvent("server-1", "agent-1", "turn_started");
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS * 2);
+    expect(engine.play).not.toHaveBeenCalled();
+
+    runtime.setThinkingSoundEnabled(true);
+    await vi.advanceTimersByTimeAsync(THINKING_TONE_MIN_SILENCE_MS);
+    expect(engine.play).toHaveBeenCalledTimes(1);
+  });
+
   it("does not restart the thinking tone from local detection jitter while waiting", async () => {
     const adapter = createSessionAdapter();
     let resolvePlay!: (duration: number) => void;
@@ -451,6 +547,37 @@ describe("voice runtime", () => {
     expect(engine.clearQueue).toHaveBeenCalled();
     expect(adapter.setAssistantAudioPlaying).toHaveBeenCalledWith(false);
     expect(runtime.getTelemetrySnapshot().isSpeaking).toBe(true);
+  });
+
+  it("a wake while the agent speaks stops its voice here and tells the host", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    runtime.onAssistantAudioStarted("server-1");
+    vi.mocked(engine.stop).mockClear();
+
+    runtime.wake("double_tap");
+
+    expect(engine.stop).toHaveBeenCalled();
+    expect(engine.clearQueue).toHaveBeenCalled();
+    expect(adapter.setAssistantAudioPlaying).toHaveBeenCalledWith(false);
+    expect(adapter.wake).toHaveBeenCalledWith("double_tap");
+  });
+
+  it("a wake with nothing playing leaves the player alone", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    vi.mocked(engine.stop).mockClear();
+
+    runtime.wake("tap");
+
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(adapter.wake).toHaveBeenCalledWith("tap");
   });
 
   it("drops queued voice chunks that arrive after server speech interrupts playback", async () => {

@@ -2342,6 +2342,14 @@ export const ar: TranslationResources = {
       hearingAid: "{{name}} (سماعة طبية)",
       toast: "الميكروفون: {{name}}",
     },
+    listen: {
+      asleep: "نائم",
+      asleepLong: "الميكروفون نائم أثناء عمل الوكيل",
+      replyWindow: "{{seconds}} ث",
+      replyWindowLong: "دورك: {{seconds}} ث",
+      waiting: "اضغط للتنبيه",
+      waitingLong: "الميكروفون نائم حتى تنبّهه",
+    },
   },
   rewind: {
     tooltip: "الترجيع إلى هذه الرسالة",
@@ -3200,9 +3208,25 @@ export const ar: TranslationResources = {
         sendModeAutoHint: 'يُرسل بعد توقف قصير. قل "cancel" بعد الصفارة مباشرة لإيقافه.',
         sendModeOverHint:
           'يُرسل عندما تنهي كلامك بكلمة "over". قل "cancel" بعد الصفارة مباشرة لإيقافه.',
+        listenMode: "الميكروفون",
+        listenModeAlways: "يعمل دائمًا",
+        listenModeWake: "كلمة التنبيه",
+        listenModeAlwaysHint: "يسمع كل ما تقوله ما دام الصوت يعمل.",
+        listenModeWakeHint:
+          "ينام أثناء عمل الوكيل ويستمع بضع ثوانٍ بعد رده. اضغط على اللوحة لتنبيهه.",
+        replyWindow: "الاستماع بعد الرد",
+        replyWindowHint: "المدة التي يبقى فيها الميكروفون مفتوحًا بعد أن يتكلم الوكيل.",
+        replyWindowOff: "إيقاف",
+        replyWindowSeconds: "{{seconds}} ث",
         sendBeep: "صفارة الإرسال",
         sendBeepHint:
           'نغمة هادئة قبل إرسال رسالتك. عند إيقافها تبقى فترة الانتظار القصيرة، فيظل قول "cancel" يعمل.',
+        thinkingSound: "صوت التفكير",
+        thinkingSoundHint:
+          "نغمة هادئة تشبه نبض القلب تتكرر أثناء عمل الوكيل وانتظارك في وضع الصوت. عند إيقافها يبقى الانتظار صامتًا.",
+        smartEnd: "إنهاء ذكي للكلام",
+        smartEndHint:
+          'ينهي دورك عندما يبدو أنك انتهيت، لا بعد صمت ثابت. كلمات مثل "and" أو "wait" في النهاية تُبقيه يستمع. يعمل في وضع الإرسال التلقائي فقط.',
         sideHelperModel: 'يجيب على "Paseo, …"',
         sideHelperModelHint:
           'ابدأ بـ "Paseo," لتسأل عن محادثاتك. يجيب هذا النموذج بصوت عالٍ ولا يُرسل شيء إلى المحادثة.',

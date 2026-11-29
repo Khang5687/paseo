@@ -174,10 +174,18 @@ const FeatureVoiceModeSchema = z
     tts: SpeechTtsConfigSchema.optional(),
     // "auto" sends after 1 s of quiet; "over" waits for the spoken word "over".
     sendMode: z.enum(["auto", "over"]).optional(),
+    // "always" hears every word; "wake" sleeps the mic while the agent works and opens it for
+    // `replyWindowSeconds` after the agent speaks (0 = only a wake opens it). See `mic-flow.ts`.
+    listenMode: z.enum(["always", "wake"]).optional(),
+    replyWindowSeconds: z.number().int().min(0).max(60).optional(),
     // How fast read-back is spoken, 1 = normal. Every TTS provider maps it to its own speed.
     speechSpeed: z.number().min(MIN_SPEECH_SPEED).max(MAX_SPEECH_SPEED).optional(),
     // The short beep before a spoken message goes out. On unless `false`.
     sendBeep: z.boolean().optional(),
+    // The repeating tone the app plays while voice waits for the agent. Off unless `true`.
+    thinkingSound: z.boolean().optional(),
+    // End of talk by a model that hears whether the speaker is finished, not a fixed silence.
+    smartEnd: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
   })

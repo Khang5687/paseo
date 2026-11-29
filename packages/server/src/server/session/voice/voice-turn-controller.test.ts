@@ -245,31 +245,26 @@ describe("voice turn controller", () => {
     expect(harness.onError).not.toHaveBeenCalled();
   });
 
-  it("fires onPartialTranscript exactly once for the first non-empty partial in a turn", async () => {
+  it("passes on each new partial of a turn once, so stop words can be matched as they are heard", async () => {
     const harness = createControllerHarness();
 
     await harness.controller.start();
     harness.detector.emit("speech_started");
     await settleSerialQueue();
 
-    harness.sttSessions[0]?.emitTranscript({
-      segmentId: "segment-1",
-      transcript: "hello",
-      isFinal: false,
-    });
-    await settleSerialQueue();
-    harness.sttSessions[0]?.emitTranscript({
-      segmentId: "segment-1",
-      transcript: "hello again",
-      isFinal: false,
-    });
-    await settleSerialQueue();
+    for (const transcript of ["hello", "hello", "hello again"]) {
+      harness.sttSessions[0]?.emitTranscript({
+        segmentId: "segment-1",
+        transcript,
+        isFinal: false,
+      });
+      await settleSerialQueue();
+    }
 
-    expect(harness.onPartialTranscript).toHaveBeenCalledTimes(1);
-    expect(harness.onPartialTranscript).toHaveBeenCalledWith({
-      segmentId: "segment-1",
-      transcript: "hello",
-    });
+    expect(harness.onPartialTranscript.mock.calls.map(([input]) => input)).toEqual([
+      { segmentId: "segment-1", transcript: "hello" },
+      { segmentId: "segment-1", transcript: "hello again" },
+    ]);
   });
 
   it("does not fire onPartialTranscript for filler-only partials, but fires once the partial grows past the filler", async () => {

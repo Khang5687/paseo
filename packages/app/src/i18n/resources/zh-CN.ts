@@ -2318,6 +2318,14 @@ export const zhCN: TranslationResources = {
       hearingAid: "{{name}}（助听器）",
       toast: "麦克风：{{name}}",
     },
+    listen: {
+      asleep: "休眠中",
+      asleepLong: "智能体工作时麦克风休眠",
+      replyWindow: "{{seconds}} 秒",
+      replyWindowLong: "轮到你：{{seconds}} 秒",
+      waiting: "轻点唤醒",
+      waitingLong: "麦克风休眠中，唤醒后才会收听",
+    },
   },
   rewind: {
     tooltip: "回退到此消息",
@@ -3135,8 +3143,23 @@ export const zhCN: TranslationResources = {
         sendModeOver: "说 “over”",
         sendModeAutoHint: "短暂停顿后发送。听到提示音后立即说 “cancel” 可取消。",
         sendModeOverHint: "以 “over” 结尾时发送。听到提示音后立即说 “cancel” 可取消。",
+        listenMode: "麦克风",
+        listenModeAlways: "始终开启",
+        listenModeWake: "唤醒词",
+        listenModeAlwaysHint: "语音开启时会听到你说的每句话。",
+        listenModeWakeHint: "智能体工作时休眠，回复后收听几秒。轻点面板即可唤醒。",
+        replyWindow: "回复后收听",
+        replyWindowHint: "智能体说完后麦克风保持开启的时长。",
+        replyWindowOff: "关闭",
+        replyWindowSeconds: "{{seconds}} 秒",
         sendBeep: "发送提示音",
         sendBeepHint: "消息发出前的轻柔提示音。关闭后仍保留短暂等待，说 “cancel” 依然可取消。",
+        thinkingSound: "等待提示音",
+        thinkingSoundHint:
+          "语音模式下，智能体工作、你在等待时会反复响起的轻柔心跳声。关闭后等待时保持安静。",
+        smartEnd: "智能结束说话",
+        smartEndHint:
+          "在你听起来说完时结束这一轮，而不是固定静音一段时间后。结尾是 “and” 或 “wait” 之类的词时会继续听。仅限自动发送模式。",
         sideHelperModel: "回答 “Paseo, …”",
         sideHelperModelHint:
           "以 “Paseo,” 开头可询问你的对话。此模型会朗读回答，不会向对话发送任何内容。",

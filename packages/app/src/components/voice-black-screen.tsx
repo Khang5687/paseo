@@ -4,6 +4,7 @@ import {
   type AccessibilityActionEvent,
   type GestureResponderEvent,
   StatusBar,
+  Text,
   View,
 } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -14,6 +15,8 @@ import { registerWakeTap, type WakeTap, type WakeTapPoint } from "@/voice/black-
 
 interface VoiceBlackScreenProps {
   onWake: () => void;
+  /** The mic state in words ("Asleep while the agent works"), dim at the bottom. */
+  label?: string;
 }
 
 const ACCESSIBILITY_ACTIONS = [{ name: "activate" }];
@@ -29,7 +32,7 @@ function tapPoint(event: GestureResponderEvent): WakeTapPoint {
  * the responder system (no press feedback), and only a double-tap (or Escape, or a screen
  * reader's activate) wakes it. No `onRequestClose`: Android back must not wake it from a pocket.
  */
-export function VoiceBlackScreen({ onWake }: VoiceBlackScreenProps) {
+export function VoiceBlackScreen({ onWake, label }: VoiceBlackScreenProps) {
   const { t } = useTranslation();
   const modalLayer = useGlobalOverlayLayer("modal", true);
   const pressStartRef = useRef<WakeTapPoint | null>(null);
@@ -98,7 +101,11 @@ export function VoiceBlackScreen({ onWake }: VoiceBlackScreenProps) {
         testID="voice-black-screen"
         accessible
         accessibilityRole="button"
-        accessibilityLabel={t("realtimeVoice.blackScreen.wake")}
+        accessibilityLabel={
+          label
+            ? `${t("realtimeVoice.blackScreen.wake")}. ${label}`
+            : t("realtimeVoice.blackScreen.wake")
+        }
         accessibilityActions={ACCESSIBILITY_ACTIONS}
         onAccessibilityAction={handleAccessibilityAction}
         onStartShouldSetResponder={claimTouch}
@@ -107,7 +114,13 @@ export function VoiceBlackScreen({ onWake }: VoiceBlackScreenProps) {
         onResponderRelease={handleTouchEnd}
         onResponderTerminate={handleTouchCancel}
         style={styles.root}
-      />
+      >
+        {label ? (
+          <Text style={styles.label} numberOfLines={2}>
+            {label}
+          </Text>
+        ) : null}
+      </View>
     </Modal>
   );
 }
@@ -115,7 +128,17 @@ export function VoiceBlackScreen({ onWake }: VoiceBlackScreenProps) {
 const styles = StyleSheet.create((theme) => ({
   root: {
     flex: 1,
+    justifyContent: "flex-end",
+    alignItems: "center",
+    paddingBottom: theme.spacing[12],
+    paddingHorizontal: theme.spacing[6],
     // Pure black whatever the theme or skin: OLED pixels are off.
     backgroundColor: theme.colors.palette.black,
+  },
+  // Dim so the screen stays dark in a pocket; readable at a glance.
+  label: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.palette.zinc[600],
+    textAlign: "center",
   },
 }));

@@ -2396,6 +2396,14 @@ export const fr: TranslationResources = {
       hearingAid: "{{name}} (aide auditive)",
       toast: "Micro : {{name}}",
     },
+    listen: {
+      asleep: "En veille",
+      asleepLong: "Micro en veille pendant que l'agent travaille",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "À vous : {{seconds}} s",
+      waiting: "Touchez pour réveiller",
+      waitingLong: "Micro en veille jusqu'à ce que vous le réveilliez",
+    },
   },
   rewind: {
     tooltip: "Revenir à ce message",
@@ -3238,9 +3246,25 @@ export const fr: TranslationResources = {
           'Envoie après une courte pause. Dites "cancel" juste après le bip pour l\'arrêter.',
         sendModeOverHint:
           'Envoie quand vous finissez par "over". Dites "cancel" juste après le bip pour l\'arrêter.',
+        listenMode: "Micro",
+        listenModeAlways: "Toujours actif",
+        listenModeWake: "Mot d'activation",
+        listenModeAlwaysHint: "Entend tout ce que vous dites tant que la voix est active.",
+        listenModeWakeHint:
+          "Se met en veille pendant que l'agent travaille et écoute quelques secondes après sa réponse. Touchez le panneau pour le réveiller.",
+        replyWindow: "Écoute après la réponse",
+        replyWindowHint: "Combien de temps le micro reste ouvert après que l'agent a parlé.",
+        replyWindowOff: "Désactivé",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        thinkingSound: "Son d'attente",
+        thinkingSoundHint:
+          "Un doux battement de cœur qui se répète pendant que l'agent travaille et que vous attendez en mode vocal. Désactivé, l'attente reste silencieuse.",
+        smartEnd: "Fin de parole intelligente",
+        smartEndHint:
+          'Termine votre tour quand vous semblez avoir fini, pas après un silence fixe. Un mot comme "and" ou "wait" à la fin le garde à l\'écoute. Mode d\'envoi automatique seulement.',
         sideHelperModel: 'Répond à "Paseo, …"',
         sideHelperModelHint:
           'Commencez par "Paseo," pour poser une question sur vos chats. Ce modèle répond à voix haute ; rien ne va dans le chat.',

@@ -2022,6 +2022,60 @@ describe("DaemonConfigStore speech settings", () => {
     expect(cleared.features?.voiceMode.sendBeep).toBe(true);
   });
 
+  test("thinking sound defaults off, saves without rebuilding speech, and clears back to off", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.thinkingSound).toBe(false);
+
+    const on = await store.patch({ features: { voiceMode: { thinkingSound: true } } });
+    expect(on.features?.voiceMode.thinkingSound).toBe(true);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.thinkingSound).toBe(true);
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { thinkingSound: null } } });
+    expect(cleared.features?.voiceMode.thinkingSound).toBe(false);
+  });
+
+  test("smart end of talk defaults off, saves without rebuilding speech, and clears back to the default", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.smartEnd).toBe(false);
+
+    const on = await store.patch({ features: { voiceMode: { smartEnd: true } } });
+    expect(on.features?.voiceMode.smartEnd).toBe(true);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.smartEnd).toBe(true);
+    // A rebuild restarts the local speech worker and deafens a live voice session.
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { smartEnd: null } } });
+    expect(cleared.features?.voiceMode.smartEnd).toBe(false);
+  });
+
+  test("the mic flow defaults to always listening with an 8 s reply window, saves without rebuilding speech", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.listenMode).toBe("always");
+    expect(store.get().features?.voiceMode.replyWindowSeconds).toBe(8);
+
+    const wake = await store.patch({
+      features: { voiceMode: { listenMode: "wake", replyWindowSeconds: 15 } },
+    });
+    expect(wake.features?.voiceMode.listenMode).toBe("wake");
+    expect(wake.features?.voiceMode.replyWindowSeconds).toBe(15);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.listenMode).toBe("wake");
+    expect(applied).toEqual([]);
+
+    await expect(
+      store.patch({ features: { voiceMode: { replyWindowSeconds: 600 } } }),
+    ).rejects.toThrow();
+    await expect(
+      store.patch({ features: { voiceMode: { listenMode: "never" } } }),
+    ).rejects.toThrow();
+
+    const cleared = await store.patch({
+      features: { voiceMode: { listenMode: null, replyWindowSeconds: null } },
+    });
+    expect(cleared.features?.voiceMode.listenMode).toBe("always");
+    expect(cleared.features?.voiceMode.replyWindowSeconds).toBe(8);
+  });
+
   test("read-back speed defaults to 1.2, saves without rebuilding speech, and refuses wild values", async () => {
     const { paseoHome, store, applied } = createSpeechStore();
     expect(store.get().features?.voiceMode.speechSpeed).toBe(1.2);

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VoiceSession, type VoiceArrival, type VoiceSessionHost } from "./voice-session.js";
 import { SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
-import { sendCuePcm } from "./send-cue.js";
+import { sendCuePcm, wakeCuePcm } from "./send-cue.js";
+import { MIN_WAKE_WINDOW_MS, WINDOW_CLOSE_GRACE_MS, type VoiceListenMode } from "./mic-flow.js";
 import type { VoiceSendMode } from "./send-words.js";
 import type { VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { findHostMatches, type VoiceHostChats } from "@getpaseo/protocol/voice/chat-match";
@@ -46,12 +47,20 @@ class FakeVoiceTurnDetectionSession extends EventEmitter implements TurnDetectio
 
   async connect(): Promise<void> {}
 
-  appendPcm16(_chunk: Buffer): void {}
+  /** PCM chunks the detector heard; a sleeping mic adds none. */
+  appendedChunks = 0;
+  appendPcm16(_chunk: Buffer): void {
+    this.appendedChunks += 1;
+  }
 
   flush(): void {}
   readonly confirmWindows: Array<number | null> = [];
   setSpeechConfirmMs(ms: number | null): void {
     this.confirmWindows.push(ms);
+  }
+  readonly smartEndStates: boolean[] = [];
+  setSmartEnd(enabled: boolean): void {
+    this.smartEndStates.push(enabled);
   }
   reset(): void {}
   close(): void {}
@@ -164,7 +173,10 @@ function createVoiceSession(
   options: {
     sendMode?: () => VoiceSendMode;
     sendBeep?: () => boolean;
+    smartEnd?: () => boolean;
     navMemory?: VoiceNavMemory;
+    listenMode?: () => VoiceListenMode;
+    replyWindowMs?: () => number;
   } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
@@ -191,7 +203,14 @@ function createVoiceSession(
       },
     },
     stt,
-    voice: { turnDetection, sendMode: options.sendMode, sendBeep: options.sendBeep },
+    voice: {
+      turnDetection,
+      sendMode: options.sendMode,
+      sendBeep: options.sendBeep,
+      smartEnd: options.smartEnd,
+      listenMode: options.listenMode,
+      replyWindowMs: options.replyWindowMs,
+    },
     navMemory: options.navMemory,
   });
   return {
@@ -276,33 +295,6 @@ async function sayTurn(
 describe("VoiceSession streaming transcription", () => {
   afterEach(() => {
     vi.useRealTimers();
-  });
-
-  test("speech detection stops playback but leaves the agent's run alone", async () => {
-    const tts: TextToSpeechProvider = {
-      async synthesizeSpeech() {
-        return { stream: Readable.from([Buffer.from("audio")]), format: "pcm;rate=24000" };
-      },
-    };
-    const { voiceSession, detector, host, speak } = createVoiceSession(tts);
-    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
-    host.setRunActive(true);
-    const playback = speak({ text: "A spoken response." });
-    try {
-      await waitForAudioOutput(host);
-      detector.emit("speech_started");
-      await settle();
-      expect(host.emitted).toContainEqual({
-        type: "voice_input_state",
-        payload: { isSpeaking: true },
-      });
-      // Playback only resolves once the client confirms it or it is cancelled.
-      await playback;
-      expect(host.interruptAgentIfRunning).not.toHaveBeenCalled();
-    } finally {
-      await voiceSession.cleanup();
-      await playback.catch(() => {});
-    }
   });
 
   test("an explicit abort request stops playback and interrupts the agent's run", async () => {
@@ -607,6 +599,251 @@ describe("VoiceSession streaming transcription", () => {
   });
 });
 
+describe("VoiceSession stop words while the agent speaks", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The agent starts saying `text` (one sentence, one clip); it plays until `finish` or a stop. */
+  async function agentSays(setup: ReturnType<typeof createVoiceSession>, text: string) {
+    let ended = false;
+    const playback = setup.speak({ text }).finally(() => {
+      ended = true;
+    });
+    await waitForAudioOutput(setup.host);
+    const clip = setup.host.emitted.find(isAudioOutput);
+    return {
+      playback,
+      isPlaying: () => !ended,
+      finish: () => {
+        if (clip?.type === "audio_output") setup.voiceSession.handleAudioPlayed(clip.payload.id);
+      },
+    };
+  }
+
+  // One STT segment per utterance; the controller ignores a segment it already sealed.
+  let segment = 0;
+
+  function partial(setup: ReturnType<typeof createVoiceSession>, transcript: string) {
+    setup.sttSession.emitTranscript({
+      segmentId: `segment-${segment}`,
+      transcript,
+      isFinal: false,
+    });
+    return settle();
+  }
+
+  async function finalTranscript(setup: ReturnType<typeof createVoiceSession>, transcript: string) {
+    const segmentId = `segment-${segment}`;
+    segment += 1;
+    setup.detector.emit("speech_stopped");
+    await settle();
+    setup.sttSession.emitCommitted({ segmentId, previousSegmentId: null });
+    setup.sttSession.emitTranscript({
+      segmentId,
+      transcript,
+      isFinal: true,
+      avgLogprob: -0.1,
+      isLowConfidence: false,
+    });
+    await settle();
+  }
+
+  function appToldSpeaking(host: FakeVoiceHost): boolean {
+    return host.emitted.some(
+      (message) => message.type === "voice_input_state" && message.payload.isSpeaking,
+    );
+  }
+
+  test("other speech while it speaks stops nothing, tells the app nothing, and is not sent", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Turn left at the light");
+    await finalTranscript(setup, "Turn left at the light.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    expect(agent.isPlaying()).toBe(true);
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(host.spokenInput).toEqual([]);
+    agent.finish();
+    await agent.playback;
+    await voiceSession.cleanup();
+  });
+
+  test("'Wait, ...' stops the voice at its first two-word partial and sends only the words after it", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    host.setRunActive(true);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    expect(detector.confirmWindows.at(-1)).toBe(SHORT_WORD_CONFIRM_MS);
+    // One word alone could be the agent's echo; the next word shows it is not.
+    await partial(setup, "Wait");
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(agent.isPlaying()).toBe(true);
+    await partial(setup, "Wait, run");
+    expect(appToldSpeaking(host)).toBe(true);
+    await agent.playback;
+    expect(agent.isPlaying()).toBe(false);
+
+    await finalTranscript(setup, "Wait, run the tests first.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "run the tests first." }]);
+    expect(host.interruptAgentIfRunning).not.toHaveBeenCalled();
+    await voiceSession.cleanup();
+  });
+
+  test("a bare stop word only stops the voice", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Here is the long summary of the change.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Dừng lại.");
+    await agent.playback;
+    await finalTranscript(setup, "Dừng lại.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("the agent's own words heard back are not a stop word", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Stop the server, then wait for the build.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Stop the server");
+    await finalTranscript(setup, "Stop the server, then wait.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(agent.isPlaying()).toBe(true);
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(host.spokenInput).toEqual([]);
+    agent.finish();
+    await agent.playback;
+    await voiceSession.cleanup();
+  });
+
+  test("a bare stop word the agent's sentence also holds stops the voice once the owner stops talking", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Okay, stop the server first, then wait for the build.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Stop.");
+    expect(agent.isPlaying()).toBe(true);
+    await finalTranscript(setup, "Stop.");
+    await agent.playback;
+    expect(appToldSpeaking(host)).toBe(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("with no partials (a final-only STT) the stop word acts on the final transcript", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await finalTranscript(setup, "Hold on, check the logs.");
+    await agent.playback;
+    expect(appToldSpeaking(host)).toBe(true);
+    // The speech had already ended, so the app is not left showing it.
+    const inputStates = host.emitted.filter((message) => message.type === "voice_input_state");
+    expect(inputStates.at(-1)?.payload).toEqual({ isSpeaking: false });
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "check the logs." }]);
+    await voiceSession.cleanup();
+  });
+
+  test("words that go on after the agent finished are the reply, unless they are its echo", async () => {
+    vi.useFakeTimers();
+    // No send beep: an unheard beep would hold back the agent's next clip.
+    const setup = createVoiceSession(playedTts, { sendBeep: () => false });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    const first = await agentSays(setup, "Should I deploy it now?");
+    detector.emit("speech_started");
+    await settle();
+    first.finish();
+    await first.playback;
+    await finalTranscript(setup, "Yes, deploy it.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Yes, deploy it." }]);
+
+    host.emitted.length = 0;
+    const second = await agentSays(setup, "Deployed, is there anything else to do?");
+    detector.emit("speech_started");
+    await settle();
+    second.finish();
+    await second.playback;
+    await finalTranscript(setup, "Anything else to do?");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toHaveLength(1);
+    await voiceSession.cleanup();
+  });
+
+  test("the agent's echo whose transcript comes after its voice ended is not a stop word", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { sendBeep: () => false });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Okay, stop the server first, then wait for the build.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "OK, stop the");
+    expect(agent.isPlaying()).toBe(true);
+    agent.finish();
+    await agent.playback;
+    // The recognizer got the end wrong; the opening still matches what the agent said.
+    await finalTranscript(setup, "OK, stop the server fist, then weight for the build.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("a wake while the agent speaks stops its voice and plays the wake cue", async () => {
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    const agent = await agentSays(setup, "Here is the long summary of the change.");
+
+    voiceSession.handleWake("wake-word");
+    await agent.playback;
+    const wakeCue = wakeCuePcm().toString("base64");
+    const isWakeCue = (message: SessionOutboundMessage) =>
+      message.type === "audio_output" && message.payload.audio === wakeCue;
+    await vi.waitFor(() => expect(host.emitted.some(isWakeCue)).toBe(true));
+    await voiceSession.cleanup();
+  });
+});
+
 describe("VoiceSession start", () => {
   test("refuses voice mode with the reason when the agent would have no speak tool", async () => {
     const { voiceSession, host, speak } = createVoiceSession();
@@ -652,7 +889,13 @@ describe("VoiceSession send words", () => {
 
     expect(host.spokenInput).toEqual([]);
     await vi.waitFor(() => expect(spokenAnnouncements(host)).toEqual(["Cancelled."]));
-    expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS, null]);
+    // "Cancelled." plays in the short window too: only a stop word could act on it.
+    expect(detector.confirmWindows).toEqual([
+      SHORT_WORD_CONFIRM_MS,
+      null,
+      SHORT_WORD_CONFIRM_MS,
+      null,
+    ]);
     await voiceSession.cleanup();
   });
 
@@ -704,6 +947,51 @@ describe("VoiceSession send words", () => {
     await voiceSession.cleanup();
   });
 
+  test("smart end is told to the VAD when voice starts and re-read at every utterance, in auto mode only", async () => {
+    vi.useFakeTimers();
+    let smartEnd = true;
+    let mode: VoiceSendMode = "auto";
+    const { voiceSession, detector, sttSession } = createVoiceSession(null, {
+      smartEnd: () => smartEnd,
+      sendMode: () => mode,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    expect(detector.smartEndStates).toEqual([true]);
+
+    smartEnd = false;
+    await sayTurn(detector, sttSession, "Fix the login bug.", "segment-1");
+    expect(detector.smartEndStates).toEqual([true, false]);
+
+    smartEnd = true;
+    mode = "over";
+    await sayTurn(detector, sttSession, "Then run the tests.", "segment-2");
+    // "over" mode already waits for a spoken word, so the VAD keeps its fixed rule.
+    expect(detector.smartEndStates).toEqual([true, false]);
+
+    mode = "auto";
+    await sayTurn(detector, sttSession, "And the linter.", "segment-3");
+    expect(detector.smartEndStates).toEqual([true, false, true]);
+    await voiceSession.cleanup();
+  });
+
+  test("with smart end on, a message that ends on 'and' waits for the rest and goes as one", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(null, {
+      smartEnd: () => true,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Run the unit tests and", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(host.spokenInput).toEqual([]);
+    await sayTurn(detector, sttSession, "tell me which ones fail.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "Run the unit tests and tell me which ones fail." },
+    ]);
+    await voiceSession.cleanup();
+  });
+
   test("turning voice off in the hold still sends the message", async () => {
     vi.useFakeTimers();
     const { voiceSession, detector, sttSession, host } = createVoiceSession();
@@ -713,6 +1001,153 @@ describe("VoiceSession send words", () => {
     expect(host.spokenInput).toEqual([]);
     await voiceSession.handleSetVoiceMode(false);
     expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+  });
+});
+
+describe("VoiceSession mic flow", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const PCM_CHUNK = {
+    type: "voice_audio_chunk" as const,
+    audio: Buffer.alloc(3200).toString("base64"),
+    format: "audio/pcm;rate=16000",
+  };
+
+  function listenStates(host: FakeVoiceHost): string[] {
+    return host.emitted.flatMap((message) =>
+      message.type === "voice.listen_state" ? [message.payload.state] : [],
+    );
+  }
+
+  function isWakeCue(message: SessionOutboundMessage): boolean {
+    return (
+      message.type === "audio_output" && message.payload.audio === wakeCuePcm().toString("base64")
+    );
+  }
+
+  /** Sends one 100 ms chunk and returns whether the detector heard it. */
+  async function chunkHeard(setup: ReturnType<typeof createVoiceSession>): Promise<boolean> {
+    const before = setup.detector.appendedChunks;
+    await setup.voiceSession.handleAudioChunk(PCM_CHUNK);
+    await settle();
+    return setup.detector.appendedChunks > before;
+  }
+
+  test("after a send nothing is heard until the agent's run ends, then the reply window opens", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, {
+      listenMode: () => "wake",
+      replyWindowMs: () => 5000,
+    });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    expect(listenStates(host)).toEqual(["reply_window"]);
+
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+    // Straight from listening to asleep: no reply window flashes up while the message goes out.
+    expect(listenStates(host).slice(-2)).toEqual(["listening", "asleep"]);
+    expect(await chunkHeard(setup)).toBe(false);
+
+    host.setRunActive(false);
+    await settle();
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(5000 + WINDOW_CLOSE_GRACE_MS);
+    expect(listenStates(host).at(-1)).toBe("waiting_for_wake");
+    expect(await chunkHeard(setup)).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  test("the agent speaking opens a sleeping mic; its reply window starts when it stops", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    const { voiceSession, detector, sttSession, host, speak } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(listenStates(host).at(-1)).toBe("asleep");
+
+    acknowledgeAudio(setup);
+    const spoken = speak({ text: "All tests pass." });
+    await vi.waitFor(() => expect(listenStates(host)).toContain("listening"));
+    await spoken;
+    await vi.waitFor(() => expect(listenStates(host).at(-1)).toBe("reply_window"));
+    expect(await chunkHeard(setup)).toBe(true);
+    await voiceSession.cleanup();
+  });
+
+  test("a tap wakes a waiting mic with a soft cue; a second tap plays no cue", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, {
+      listenMode: () => "wake",
+      replyWindowMs: () => 0,
+    });
+    acknowledgeAudio(setup);
+    const { voiceSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await vi.advanceTimersByTimeAsync(MIN_WAKE_WINDOW_MS + WINDOW_CLOSE_GRACE_MS);
+    expect(listenStates(host).at(-1)).toBe("waiting_for_wake");
+    expect(await chunkHeard(setup)).toBe(false);
+
+    voiceSession.handleWake("tap");
+    await vi.waitFor(() => expect(host.emitted.filter(isWakeCue)).toHaveLength(1));
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+
+    voiceSession.handleWake("tap");
+    await settle();
+    expect(host.emitted.filter(isWakeCue)).toHaveLength(1);
+    await voiceSession.cleanup();
+  });
+
+  test("an app without the mic flow keeps today's always-listening mic, even in wake mode", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toHaveLength(1);
+    expect(await chunkHeard(setup)).toBe(true);
+    voiceSession.handleWake("tap");
+    await settle();
+    expect(host.emitted.some(isWakeCue)).toBe(false);
+    expect(listenStates(host)).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("voice off from a sleeping mic sends no more states; voice on again starts open", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(listenStates(host).at(-1)).toBe("asleep");
+
+    await voiceSession.handleSetVoiceMode(false);
+    const count = listenStates(host).length;
+    host.setRunActive(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listenStates(host)).toHaveLength(count);
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+    await voiceSession.cleanup();
   });
 });
 
@@ -793,8 +1228,8 @@ describe("VoiceSession navigation", () => {
       ]),
     );
     expect(navigations(host)).toEqual([]);
-    // Short words ("go back", a chat name) are heard while nothing plays; the list kept the long window.
-    expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS, null, SHORT_WORD_CONFIRM_MS]);
+    // Short words ("go back", a chat name, a stop word) are heard all the time, the list included.
+    expect(detector.confirmWindows).toEqual([SHORT_WORD_CONFIRM_MS]);
     await sayTurn(detector, sttSession, "The second one.", "segment-2");
     expect(navigations(host)).toEqual([SYNC_CHAT_ID]);
 
@@ -1439,6 +1874,204 @@ describe("VoiceSession side helper", () => {
     await sayTurn(detector, sttSession, "Yes please.", "segment-3");
     await vi.waitFor(() => expect(runSideHelperAction).toHaveBeenCalledWith(sendAction));
     expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession stop listening", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function startStopSession(
+    options: {
+      stopListening?: boolean;
+      sendMode?: () => VoiceSendMode;
+      withHelper?: boolean;
+    } = {},
+  ) {
+    const setup = createVoiceSession(playedTts, { sendMode: options.sendMode });
+    acknowledgeAudio(setup);
+    if (options.withHelper) {
+      setup.host.askSideHelper = vi.fn(async () => ({
+        kind: "confirm" as const,
+        action: { type: "send_message" as const, agentId: VOICE_AGENT_ID, text: "Run the tests." },
+        readBack: "Send to FitUp, Main chat: Run the tests. Okay?",
+        askAgain: "Should I send it? Say yes or no.",
+        yesWords: ["send"],
+      }));
+      setup.host.runSideHelperAction = vi.fn(async () => "Sent.");
+    }
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      stopListening: options.stopListening ?? true,
+    });
+    return setup;
+  }
+
+  function voiceStops(host: FakeVoiceHost): number {
+    return host.emitted.filter((message) => message.type === "voice.stop").length;
+  }
+
+  /** "Voice off." is spoken first, and only then is the app told to end voice. */
+  async function expectVoiceOff(host: FakeVoiceHost): Promise<void> {
+    await vi.waitFor(() => expect(voiceStops(host)).toBe(1));
+    const types = host.emitted.map((message) => message.type);
+    expect(types.lastIndexOf("audio_output")).toBeLessThan(types.indexOf("voice.stop"));
+    expect(spokenAnnouncements(host).at(-1)).toBe("Voice off.");
+  }
+
+  test.each([
+    "Stop listening.",
+    "stop listening to me",
+    "Voice off.",
+    "Tắt nghe.",
+    "Đừng nghe nữa",
+  ])("idle: %j says 'Voice off.', ends voice and never reaches the agent", async (phrase) => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession();
+    await sayTurn(detector, sttSession, phrase, "segment-1");
+    await expectVoiceOff(host);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    expect(host.emitted.some(isBeep)).toBe(false);
+    expect(host.interruptAgentIfRunning).not.toHaveBeenCalled();
+    await voiceSession.cleanup();
+  });
+
+  test("a sentence that only contains the words is sent to the agent", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession();
+    await sayTurn(detector, sttSession, "I told it to stop listening for events.", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "I told it to stop listening for events." },
+    ]);
+    expect(voiceStops(host)).toBe(0);
+    await voiceSession.cleanup();
+  });
+
+  test("an app that cannot end voice sends the words to the agent as before", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession({
+      stopListening: false,
+    });
+    await sayTurn(detector, sttSession, "Stop listening.", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Stop listening." }]);
+    expect(voiceStops(host)).toBe(0);
+    await voiceSession.cleanup();
+  });
+
+  test("during the send hold it drops the held message too, and says 'Voice off.' not 'Cancelled.'", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession();
+    await sayTurn(detector, sttSession, "Delete the staging database.", "segment-1");
+    await vi.waitFor(() => expect(host.emitted.some(isBeep)).toBe(true));
+
+    await sayTurn(detector, sttSession, "Stop listening.", "segment-2");
+    await expectVoiceOff(host);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    expect(spokenAnnouncements(host)).toEqual(["Voice off."]);
+    await voiceSession.cleanup();
+  });
+
+  test("in Say over mode, text still waiting for 'over' is dropped and '..., over' also works", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession({
+      sendMode: () => "over",
+    });
+    await sayTurn(detector, sttSession, "Fix the login bug.", "segment-1");
+    await sayTurn(detector, sttSession, "Stop listening, over.", "segment-2");
+    await expectVoiceOff(host);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    expect(host.emitted.some(isBeep)).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  // Over the agent's voice only a stop word acts, but a whole "stop listening" works with or
+  // without one, and its words are never cut down to what follows "stop".
+  test.each(["Stop listening.", "Voice off."])(
+    "while the agent speaks %j cuts the speech, says 'Voice off.' and leaves the run alone",
+    async (phrase) => {
+      const setup = createVoiceSession(playedTts);
+      const { voiceSession, detector, sttSession, host, speak } = setup;
+      await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+        stopListening: true,
+      });
+      host.setRunActive(true);
+      const playback = speak({ text: "Here is a long answer about the build." });
+      await waitForAudioOutput(host);
+
+      await sayTurn(detector, sttSession, phrase, "segment-1");
+      await playback;
+      // The cue plays only once the app confirms it; the app confirms every clip it is sent.
+      await vi.waitFor(() => expect(host.emitted.filter(isAudioOutput)).toHaveLength(2));
+      expect(voiceStops(host)).toBe(0);
+      const cue = host.emitted.filter(isAudioOutput)[1];
+      if (cue.type !== "audio_output") throw new Error("expected audio output");
+      voiceSession.handleAudioPlayed(cue.payload.id);
+      await expectVoiceOff(host);
+      expect(host.spokenInput).toEqual([]);
+      expect(host.interruptAgentIfRunning).not.toHaveBeenCalled();
+      await voiceSession.cleanup();
+    },
+  );
+
+  test("a pending read-back is cancelled and the words never answer it", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession({
+      withHelper: true,
+    });
+    await sayTurn(detector, sttSession, "Paseo, tell main chat to run the tests.", "segment-1");
+    await vi.waitFor(() =>
+      expect(spokenAnnouncements(host)).toEqual(["Send to FitUp, Main chat: Run the tests. Okay?"]),
+    );
+
+    await sayTurn(detector, sttSession, "Stop listening.", "segment-2");
+    await vi.waitFor(() => expect(voiceStops(host)).toBe(1));
+    expect(host.runSideHelperAction).not.toHaveBeenCalled();
+    expect(spokenAnnouncements(host).at(-1)).toBe("Voice off.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("'Paseo, stop listening' works too, and 'Paseo.' then 'stop listening' does", async () => {
+    vi.useFakeTimers();
+    const first = await startStopSession({ withHelper: true });
+    await sayTurn(first.detector, first.sttSession, "Paseo, stop listening.", "segment-1");
+    await expectVoiceOff(first.host);
+    expect(first.host.askSideHelper).not.toHaveBeenCalled();
+    await first.voiceSession.cleanup();
+
+    const second = await startStopSession({ withHelper: true });
+    await sayTurn(second.detector, second.sttSession, "Paseo.", "segment-2");
+    await vi.waitFor(() => expect(spokenAnnouncements(second.host)).toEqual(["Yes?"]));
+    await sayTurn(second.detector, second.sttSession, "Stop listening.", "segment-3");
+    await expectVoiceOff(second.host);
+    expect(second.host.askSideHelper).not.toHaveBeenCalled();
+    await second.voiceSession.cleanup();
+  });
+
+  test("once voice is stopping, later words are ignored, and turning voice on again clears it", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = await startStopSession();
+    await sayTurn(detector, sttSession, "Stop listening.", "segment-1");
+    await expectVoiceOff(host);
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+
+    await voiceSession.handleSetVoiceMode(false);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      stopListening: true,
+    });
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-3");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+    expect(voiceStops(host)).toBe(1);
     await voiceSession.cleanup();
   });
 });

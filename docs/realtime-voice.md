@@ -1,6 +1,6 @@
 # Realtime voice
 
-Realtime voice is the voice agent the composer swaps in for the text field: the panel with the volume meter, Black, mute, End voice, and, while the agent runs, the agent's Stop (`packages/app/src/components/realtime-voice-overlay.tsx`). The session itself runs in `packages/app/src/voice/voice-runtime.ts`, which holds the `paseo:voice` keep-awake for as long as voice is on.
+Realtime voice is the voice agent the composer swaps in for the text field: the panel with the volume meter, Black, mute, End voice, and, while the agent runs, the agent's Stop (`packages/app/src/components/realtime-voice-overlay.tsx`). The session itself runs in `packages/app/src/voice/voice-runtime.ts`, which holds the `paseo:voice` keep-awake for as long as voice is on. The daemon decides when speech becomes a turn (`packages/server/src/server/session/voice/`).
 
 ## End voice and Stop
 
@@ -11,6 +11,43 @@ Ending voice never cancels the run; only the agent's Stop does. Every voice-off 
 
 Check route: start a long mock run (`paseo run --provider mock --mode load-test`), open it on web at 390×844 and tap Enable Voice mode. The panel shows Black, mute, End voice, and the red Stop. Tap End voice: the panel closes and the agent stays `running` (`paseo ls -a --json`). Start voice again and tap Stop: the agent goes `idle`, voice stays on, and Stop leaves the panel. At desktop width, Ctrl+Shift+D twice turns voice on and off and the agent stays `running`.
 
+## When the mic listens
+
+The mic listen mode (Settings, Voice, "Mic") is "Always on" or "Wake word". Always on hears every word, as voice always did. Wake word sleeps the mic while the agent works, so road noise and side talk never become messages. The daemon owns the state (`mic-flow.ts`), because it already owns the VAD and turns:
+
+| State              | When                                                                                                           | The mic                                                                                 |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `listening`        | Always on, or busy in Wake word: you are talking, speech is playing, a held message or a short word is pending | Hears everything                                                                        |
+| `asleep`           | A spoken message went out                                                                                      | Drops audio until the agent speaks or asks, or its run ends                             |
+| `reply_window`     | The agent stopped speaking, voice turned on, or a wake                                                         | Hears speech for "Listen after reply" seconds (8 by default), at least 8 s after a wake |
+| `waiting_for_wake` | The reply window ran out                                                                                       | Drops audio until a wake                                                                |
+
+- A closed mic drops audio before the VAD and STT. No transcript costs, no stray sends. The daemon also clears the STT pre-roll and the detector when the mic closes, so sound from before the sleep never joins the next turn.
+- The window closes 1 s after its length (`WINDOW_CLOSE_GRACE_MS`). The VAD confirms speech up to 800 ms after it starts; without the grace, a word started at the last second is cut.
+- Speech that starts in the window keeps the mic open until its transcript is handled. An utterance that sends nothing (noise, a "Paseo, ..." question) starts a fresh window.
+- A wake is `voice.wake`: a tap on the sleeping panel, a double-tap on the black screen, or the on-device wake word. It plays a soft two-note cue (`wakeCuePcm`, quieter than the send beep) only when it opened a closed mic or cut the agent's voice.
+- The app opts in with `set_voice_mode` `micFlow: true`. Without it the daemon keeps the mic always on, so an app that cannot show or wake a sleeping mic never gets one.
+- The panel shows the state in the meter's slot: "Asleep" or "Tap to wake" in place of the meter, and the countdown beside the meter in the window. The black screen shows the same state in dim words at the bottom. Always on shows nothing new.
+- Spoken "stop listening" and other spoken commands need an open mic. From `asleep` or `waiting_for_wake`, wake it first or tap End voice.
+
+Check route: start an isolated daemon with `features.voiceMode.listenMode: "wake"` and a mock or omp agent, open the chat on web at 390×844, and turn voice on while a fake mic streams 100 ms PCM frames with silence between clips (`docs/voice-send.md`, "Checking it again"). Say a message: after the beep and the hold the panel shows "Asleep", and a clip played while the agent works logs no `Voice VAD speech_started`. When the agent speaks the panel shows the meter again, then the countdown. Stay quiet: after the window plus 1 s it shows "Tap to wake" and clips are ignored. Tap it: the wake cue plays and a clip becomes a turn again. The daemon logs each change as `voice listen state` at debug level. Unit coverage: `mic-flow.test.ts` and the "VoiceSession mic flow" block in `voice-session.test.ts`.
+
+## Talking over the agent
+
+While the agent speaks, only a stop word cuts its voice. Any other speech (a passer-by, the radio, the agent's own voice coming back through the speaker) plays on and is never sent. The words live in `stop-words.ts` (`VOICE_STOP_PHRASES`): "Jarvis", "hey Jarvis", "wait", "stop", "hold on", and in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi".
+
+- The word must open what you say, after fillers like "uh" or "okay". "Wait, run the tests" stops the voice and sends "run the tests"; "Stop." alone sends nothing. "I said stop" does not stop it.
+- The daemon matches on partial transcripts. Local voice STT decodes a whole utterance only at its end, so its session also decodes the first 2.5 s of each utterance every 300 ms and sends that as a partial (`sherpa-parakeet-stt.ts`); only the opening, because a stop word must open what you say and re-decoding a long utterance would hold the speech worker. With it the voice stops while you are still talking. OpenAI STT sends only a final transcript, so with it the voice stops after you finish the sentence.
+- The daemon holds back `voice_input_state` `isSpeaking: true` while speech plays and sends it only on a match. The app already stops its player on that message, so an app without this change follows the same rule.
+- Echo check: a match is ignored when its first words (the stop word and up to two after it) appear, in order, in the text being spoken (`opensWithEchoOfSpeech`). "Okay, stop the server" heard while the agent says it is its own voice. A partial of one word waits for the next word, since echo and your "stop" look the same until then. A final of one word is never echo: echo is running speech and comes with the words around it. So a bare "Stop." stops the voice once you stop talking, even when the agent's sentence holds "stop"; "Wait, run the tests" stops it at "wait, run".
+- Speech that started over the agent's voice and goes on after it ends is your reply, unless three or more of its words came back in a row from what the agent just said. A short answer ("yes") that repeats an option it read still counts.
+- The VAD confirm window is 300 ms while speech plays (`refreshSpeechConfirm`), so a lone "wait" is heard. Noise that passes the VAD costs a transcript and nothing else.
+- A wake during speech stops it at once, in the app and on the daemon, and plays the wake cue. While speech plays the panel takes a tap even in Always on, and the double-tap that leaves the black screen counts as a wake.
+- Stop words are spoken commands. In Wake word mode the mic hears them while the agent speaks, because speech playing keeps it in `listening`.
+- A whole "stop listening" (`stop-listening.ts`) works over the agent's voice too, with or without a stop word in it: it cuts the voice and turns voice off. It is checked first, so "Stop listening." is never cut down to "listening." and sent.
+
+Check route: same daemon and fake mic as above, Always on. Ask the agent for a long spoken answer. While it plays, stream a clip of other speech: playback goes on, the daemon logs "Speech over the agent's voice had no stop word; dropped", and no message is sent. Stream "wait, run the tests": the daemon logs "Stop word stopped the agent's voice" with `sinceSpeechStartMs`, the app goes silent, and "run the tests" is sent after the beep. Unit coverage: `stop-words.test.ts` and the "VoiceSession stop words while the agent speaks" block in `voice-session.test.ts`.
+
 ## Black screen
 
 Black covers the whole window in pure `#000` while voice keeps listening and speaking, so the phone can ride in a pocket. On OLED screens black pixels are off.
@@ -20,9 +57,21 @@ Black covers the whole window in pure `#000` while voice keeps listening and spe
 - Android back does not wake it. The modal has no `onRequestClose` for the same pocket reason.
 - Escape wakes it on a hardware keyboard, and a screen reader's activate action wakes it.
 - The state lives in the panel. Ending voice unmounts the panel, which ends black with it.
+- In Wake word mode the black screen shows the mic state in dim words at the bottom ("Mic asleep while the agent works"), and the double-tap that wakes the screen also wakes a sleeping mic.
 - The status bar is hidden while black. On Android the modal is its own dialog window, and React Native hides the bar only on windows it already knows, so the black screen calls `StatusBar.setHidden` after the modal's `onShow`. Called earlier, it hides the bar behind the dialog and the clock stays visible. Use the imperative call, not `<StatusBar hidden />`: the component resets the bar style when it unmounts, which overrides the theme's `SystemBars` (react-native-edge-to-edge) style and leaves white icons on the light theme. The Android navigation bar stays: hiding it needs immersive mode, which React Native does not expose.
 
 Check route: start realtime voice in a chat, tap Black. The screen goes black, the status bar (clock, battery) is gone, and voice keeps going. Tap once: nothing. Double-tap: the panel is back with the status bar in its theme colors (dark icons on the light theme), and voice is still on. On Android, screenshot with `adb -s <device> exec-out screencap -p`; the black frame has no lit pixels except the navigation pill. On web at 390×844 the same taps work with the mouse, and Escape wakes it too.
+
+## Waiting sound
+
+While voice waits for the agent, the app repeats a soft two-beat tone: `voice-runtime.ts` `reconcileCue()` plays `thinking-tone.native-pcm.ts` (from `assets/audio/thinking-tone.wav`: two decaying 330 Hz thumps 0.7 s apart, about -22 dBFS peak, then silence to 3 s, repeating every 3.3 s) once the wait has lasted 1.5 s with nobody speaking. It is the only sound that repeats in voice mode; dictation plays none. The send beep is a different sound and plays once per utterance ([voice-send.md](voice-send.md)).
+
+- The host setting `features.voiceMode.thinkingSound` (default **off**) allows it. The app reads it from the daemon config of the active host (`VoiceThinkingSoundSync` in `voice-context.tsx`) and hands it to `setThinkingSoundEnabled`. Flipping it while voice waits starts or stops the tone at once, and a tone that is playing is aborted.
+- The row is gated on `server_info.features.voiceThinkingSound`. A host without the flag has no row and the tone keeps playing, as before. On a host with the flag, the tone stays off until the config has loaded, so a slow load never lets it through.
+- The setting sits in `SPEECH_LIVE_PATHS`, so saving it does not rebuild the speech providers. The daemon never reads it; only the app does.
+- The tone preview on the settings screen (Diagnostics > Test audio > Play test) ignores the setting.
+
+Check route: isolated daemon with the `mock` provider (`modeId: "load-test"`, a slow model), web app at 390×844, voice on in a chat. Default: send a message and wait; no sound plays. Settings > Voice > Thinking sound on: the tone starts 1.5 s into the next wait. Off while it plays: it stops. Count plays through the audio engine's `play` calls (the runtime logs nothing), for example by wrapping `window`'s `AudioContext.createBufferSource` in the page.
 
 ## Other audio
 

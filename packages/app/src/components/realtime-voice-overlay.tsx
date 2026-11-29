@@ -2,13 +2,14 @@ import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Pressable, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { Mic, MicOff, Moon, PhoneOff } from "lucide-react-native";
 import { FOOTER_HEIGHT } from "@/constants/layout";
-import { useVoiceTelemetry } from "@/contexts/voice-context";
+import { useVoice, useVoiceTelemetry } from "@/contexts/voice-context";
 import { RealtimeVoiceMicrophoneButton } from "./realtime-voice-microphone-button";
 import { VoiceBlackScreen } from "./voice-black-screen";
+import { useVoiceListenLabels } from "./voice-listen-state";
 import { VolumeMeter } from "./volume-meter";
 
 /** `onStop` ends live voice only; `agentStop` is the agent's own Stop, shown while it runs. */
@@ -33,6 +34,12 @@ export function RealtimeVoiceOverlay({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const { volume, isSpeaking } = useVoiceTelemetry();
+  const { listenState, wake, phase } = useVoice();
+  const listen = useVoiceListenLabels(listenState);
+  const isAsleep = listen?.asleep === true;
+  // A tap wakes a sleeping mic, and cuts the agent's voice while it speaks.
+  const canTapWake = isAsleep || phase === "playing";
+  const handleTapWake = useCallback(() => wake("tap"), [wake]);
   const muteButtonStyle = useMemo(
     () => [
       styles.actionButton,
@@ -53,18 +60,36 @@ export function RealtimeVoiceOverlay({
   // Lives in the panel, so ending live voice unmounts the panel and the black screen with it.
   const [isBlack, setIsBlack] = useState(false);
   const handleBlack = useCallback(() => setIsBlack(true), []);
-  const handleWake = useCallback(() => setIsBlack(false), []);
+  // Waking the screen is a wake: it opens a sleeping mic or cuts the agent's voice.
+  const handleWake = useCallback(() => {
+    setIsBlack(false);
+    if (canTapWake) wake("tap");
+  }, [canTapWake, wake]);
   return (
     <View style={styles.container}>
-      {isBlack ? <VoiceBlackScreen onWake={handleWake} /> : null}
-      <View style={styles.meterContainer}>
-        <VolumeMeter
-          volume={volume}
-          isMuted={isMuted}
-          isSpeaking={isSpeaking}
-          orientation="horizontal"
-        />
-      </View>
+      {isBlack ? <VoiceBlackScreen onWake={handleWake} label={listen?.long} /> : null}
+      <Pressable
+        style={styles.meterContainer}
+        onPress={handleTapWake}
+        disabled={!canTapWake}
+        accessibilityRole={canTapWake ? "button" : undefined}
+        accessibilityLabel={listen?.long}
+        testID="realtime-voice-listen-state"
+      >
+        {isAsleep ? null : (
+          <VolumeMeter
+            volume={volume}
+            isMuted={isMuted}
+            isSpeaking={isSpeaking}
+            orientation="horizontal"
+          />
+        )}
+        {listen ? (
+          <Text style={styles.listenLabel} numberOfLines={1}>
+            {listen.short}
+          </Text>
+        ) : null}
+      </Pressable>
 
       <View style={styles.actionsContainer}>
         <RealtimeVoiceMicrophoneButton />
@@ -130,8 +155,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   meterContainer: {
     flex: 1,
+    flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    gap: theme.spacing[1],
+  },
+  listenLabel: {
+    flexShrink: 1,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
   },
   actionsContainer: {
     flexDirection: "row",

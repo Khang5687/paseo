@@ -3,6 +3,7 @@ import type {
   AgentStreamEventPayload,
   SessionOutboundMessage,
   VoiceArrival,
+  VoiceListenStatePayload,
 } from "@getpaseo/protocol/messages";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import type { DaemonServerInfo } from "@/stores/session-store";
@@ -48,6 +49,49 @@ export interface VoiceRuntimeSnapshot {
   isMuted: boolean;
   activeServerId: string | null;
   activeAgentId: string | null;
+  /** The daemon's mic flow; null when the host does not have it or voice is off. */
+  listenState: VoiceListenView | null;
+}
+
+/**
+ * When the daemon turns speech into turns. "always" mode is always `listening`. In "wake" mode
+ * the mic sleeps after a send (`asleep`), opens after the agent speaks (`reply_window`, until
+ * `endsAt` on this device's clock) and then waits for the wake word or a tap.
+ */
+export interface VoiceListenView {
+  state: "listening" | "asleep" | "reply_window" | "waiting_for_wake";
+  mode: "always" | "wake";
+  endsAt: number | null;
+}
+
+const LISTEN_STATES: Record<VoiceListenView["state"], true> = {
+  listening: true,
+  asleep: true,
+  reply_window: true,
+  waiting_for_wake: true,
+};
+
+function isListenState(state: string): state is VoiceListenView["state"] {
+  return Object.hasOwn(LISTEN_STATES, state);
+}
+
+function toListenView(payload: VoiceListenStatePayload, now: number): VoiceListenView | null {
+  const { state } = payload;
+  if (!isListenState(state)) return null;
+  return {
+    state,
+    mode: payload.mode === "wake" ? "wake" : "always",
+    endsAt:
+      state === "reply_window" && payload.remainingMs !== undefined
+        ? now + payload.remainingMs
+        : null,
+  };
+}
+
+function listenViewsEqual(left: VoiceListenView | null, right: VoiceListenView | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.state === right.state && left.mode === right.mode && left.endsAt === right.endsAt;
 }
 
 export interface VoiceRuntimeTelemetrySnapshot {
@@ -62,6 +106,8 @@ export interface VoiceSessionAdapter {
   sendVoiceAudioChunk(audioData: string, mimeType: string): Promise<void>;
   audioPlayed(chunkId: string): Promise<void>;
   abortRequest(): Promise<void>;
+  /** Open a sleeping mic; a host without the mic flow ignores it. */
+  wake(source: string): Promise<void>;
   setAssistantAudioPlaying(isPlaying: boolean): void;
 }
 
@@ -92,6 +138,8 @@ interface RuntimeState {
   segmentDurationTimer: ReturnType<typeof setInterval> | null;
   lastDisplayVolumePublishMs: number;
   serverSpeechStartedAt: number | null;
+  /** The host setting for the repeating waiting tone. On until the app learns the host turns it off. */
+  thinkingSoundEnabled: boolean;
 }
 
 type AudioOutputPayload = Extract<SessionOutboundMessage, { type: "audio_output" }>["payload"];
@@ -133,6 +181,7 @@ const INITIAL_SNAPSHOT: VoiceRuntimeSnapshot = {
   isMuted: false,
   activeServerId: null,
   activeAgentId: null,
+  listenState: null,
 };
 
 const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -150,7 +199,8 @@ function snapshotsEqual(left: VoiceRuntimeSnapshot, right: VoiceRuntimeSnapshot)
     left.isVoiceSwitching === right.isVoiceSwitching &&
     left.isMuted === right.isMuted &&
     left.activeServerId === right.activeServerId &&
-    left.activeAgentId === right.activeAgentId
+    left.activeAgentId === right.activeAgentId &&
+    listenViewsEqual(left.listenState, right.listenState)
   );
 }
 
@@ -190,7 +240,16 @@ export interface VoiceRuntime {
   onAssistantAudioFinished(serverId: string): void;
   onTranscriptionResult(serverId: string, text: string): void;
   onServerSpeechStateChanged(serverId: string, isSpeaking: boolean): void;
+  onListenStateChanged(serverId: string, payload: VoiceListenStatePayload): void;
+  /** The overlay or black screen was tapped, or the wake word was heard. */
+  wake(source: string): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
+  /**
+   * Turns the repeating waiting tone on or off. Takes effect at once: a tone that is playing
+   * stops. The app sets it from the active host's `features.voiceMode.thinkingSound`; a host that
+   * does not have the setting keeps today's behavior, tone on.
+   */
+  setThinkingSoundEnabled(enabled: boolean): void;
 }
 
 export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
@@ -208,6 +267,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     segmentDurationTimer: null,
     lastDisplayVolumePublishMs: 0,
     serverSpeechStartedAt: null,
+    thinkingSoundEnabled: true,
   };
   const playback: RuntimePlaybackState = {
     groups: new Map(),
@@ -303,6 +363,22 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     playback.orderedGroupIds = [];
     playback.activeGroupId = null;
     playback.processing = false;
+  }
+
+  function isPlaybackActive(): boolean {
+    return state.snapshot.phase === "playing" || playback.groups.size > 0;
+  }
+
+  /** Cuts the agent's voice here at once: the host was told, or tells us, to stop it. */
+  function interruptPlayback(): void {
+    const wasPlaying = isPlaybackActive();
+    resetPlaybackState();
+    stopCue();
+    if (wasPlaying) {
+      deps.engine.stop();
+      deps.engine.clearQueue();
+    }
+    getActiveSession()?.adapter.setAssistantAudioPlaying(false);
   }
 
   function activateNextPlaybackGroup(): void {
@@ -440,6 +516,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
   function canPlayCue(): boolean {
     return (
+      state.thinkingSoundEnabled &&
       state.snapshot.isVoiceMode &&
       state.snapshot.phase === "waiting" &&
       !state.telemetry.isSpeaking
@@ -742,6 +819,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         phase: "starting",
         activeServerId: serverId,
         activeAgentId: agentId,
+        listenState: null,
       }));
 
       try {
@@ -921,23 +999,30 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
       state.serverSpeechDetected = isSpeaking;
       state.serverSpeechStartedAt = isSpeaking ? (state.serverSpeechStartedAt ?? Date.now()) : null;
-      if (isSpeaking) {
-        const shouldInterruptPlayback =
-          state.snapshot.phase === "playing" || playback.groups.size > 0;
-        resetPlaybackState();
-        stopCue();
-        if (shouldInterruptPlayback) {
-          deps.engine.stop();
-          deps.engine.clearQueue();
-        }
-        getActiveSession()?.adapter.setAssistantAudioPlaying(false);
-      }
+      if (isSpeaking) interruptPlayback();
       patchTelemetry((prev) => ({
         ...prev,
         isSpeaking,
       }));
       reconcileSegmentDurationTimer();
       reconcileCue();
+    },
+
+    onListenStateChanged(serverId, payload) {
+      // Accepted while starting too: the host sends the first state before it answers.
+      if (serverId !== state.snapshot.activeServerId || state.snapshot.phase === "disabled") {
+        return;
+      }
+      patchSnapshot((prev) => ({ ...prev, listenState: toListenView(payload, Date.now()) }));
+    },
+
+    wake(source) {
+      if (!state.snapshot.isVoiceMode) return;
+      // A wake while the agent speaks stops its voice here first; the host stops sending it.
+      if (isPlaybackActive()) interruptPlayback();
+      getActiveSession()
+        ?.adapter.wake(source)
+        .catch((error) => console.warn("[VoiceRuntime] Failed to wake the mic:", error));
     },
 
     onTurnEvent(serverId, agentId, eventType) {
@@ -963,6 +1048,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         patchSnapshot((prev) => ({ ...prev, phase: "listening" }));
       }
       stopCue();
+    },
+
+    setThinkingSoundEnabled(enabled) {
+      if (state.thinkingSoundEnabled === enabled) {
+        return;
+      }
+      state.thinkingSoundEnabled = enabled;
+      reconcileCue();
     },
   };
 
