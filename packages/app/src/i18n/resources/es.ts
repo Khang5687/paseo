@@ -3602,6 +3602,13 @@ export const es: TranslationResources = {
         codeSizeHint: "Se usa en código, diferencias y la salida del terminal",
         codeSizeAccessibility: "Tamaño de fuente del código",
       },
+      highlight: {
+        title: "Resaltado",
+        color: "Color de resaltado",
+        colorHint: "Se usa en las preguntas, el contador de Te necesita y el punto Nuevo",
+        purple: "Morado",
+        orange: "Naranja",
+      },
       layout: {
         title: "Diseño",
         contentWidth: "Ancho del contenido",

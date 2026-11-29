@@ -88,6 +88,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       codeFontSize: settings.codeFontSize,
       contentMaxWidth,
       syntaxTheme: settings.syntaxTheme,
+      signatureColor: settings.signatureColor,
     });
     setHasAppliedAppearance(true);
   }, [
@@ -101,6 +102,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     settings.codeFontSize,
     contentMaxWidth,
     settings.syntaxTheme,
+    settings.signatureColor,
   ]);
 
   // The main effect above rewrites the plugin theme slot whenever any of its inputs change,
@@ -120,6 +122,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     settings.codeFontSize,
     contentMaxWidth,
     settings.syntaxTheme,
+    settings.signatureColor,
     skinSurfaces,
   ]);
 

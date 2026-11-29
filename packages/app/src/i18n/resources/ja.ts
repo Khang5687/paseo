@@ -3559,6 +3559,13 @@ export const ja: TranslationResources = {
         codeSizeHint: "コード、差分、ターミナル出力に使用されます",
         codeSizeAccessibility: "コードフォントサイズ",
       },
+      highlight: {
+        title: "ハイライト",
+        color: "ハイライトの色",
+        colorHint: "質問、「あなた待ち」の件数、「新規」ドットに使われます",
+        purple: "紫",
+        orange: "オレンジ",
+      },
       layout: {
         title: "レイアウト",
         contentWidth: "コンテンツ幅",
