@@ -5657,6 +5657,7 @@ export class DaemonClientCore {
   /**
    * `navigation`: this client moves voice to the chat a spoken "go to" names (`voice.navigate`).
    * `navigationHosts`: it also answers `voice.navigate.find_chats.request` for its other hosts.
+   * `stopListening`: it ends voice on `voice.stop`, sent after a spoken "stop listening".
    * `arrival`: voice just moved here from another host (what to say, and where "go back" goes).
    */
   async setVoiceMode(
@@ -5665,6 +5666,7 @@ export class DaemonClientCore {
     options: {
       navigation?: boolean;
       navigationHosts?: boolean;
+      stopListening?: boolean;
       arrival?: VoiceArrival;
     } = {},
   ): Promise<SetVoiceModePayload> {
@@ -5676,6 +5678,7 @@ export class DaemonClientCore {
       requestId,
       ...(options.navigation ? { navigation: true } : {}),
       ...(options.navigationHosts ? { navigationHosts: true } : {}),
+      ...(options.stopListening ? { stopListening: true } : {}),
       ...(options.arrival ? { arrival: options.arrival } : {}),
     });
     const response = await this.sendRequest({

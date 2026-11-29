@@ -45,6 +45,15 @@ When a message is ready you hear a short, soft beep. Turn it off with **Settings
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
 
+## Turning Voice Off by Voice
+
+Say "stop listening" by itself and voice turns fully off, the same as the hang-up button. Paseo says "Voice off.", closes the microphone, and the agent keeps working. Voice stays off until you turn it on again.
+
+- English: "stop listening", "stop listening to me", "voice off".
+- Vietnamese: "tắt nghe", "đừng nghe nữa", "tắt giọng nói".
+
+It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking (say it after the sentence if the line is very short). Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
+
 ## Moving Between Chats
 
 Say a command by itself, as the whole sentence, and voice moves to another chat without a tap:

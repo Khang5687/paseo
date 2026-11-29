@@ -1466,6 +1466,9 @@ export const SetVoiceModeMessageSchema = z.object({
   // COMPAT(voiceNavigateHosts): added after v0.18.1. The app answers
   // `voice.navigate.find_chats.request` and moves voice to chats on other hosts.
   navigationHosts: z.boolean().optional(),
+  // COMPAT(voiceStopListening): added after v0.18.1. The app ends voice when the daemon sends
+  // `voice.stop`; without it the daemon never reads speech as a stop command.
+  stopListening: z.boolean().optional(),
   arrival: VoiceArrivalSchema.optional(),
 });
 
@@ -4669,6 +4672,14 @@ export const VoiceNavigateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceStopListening): added after v0.18.1. A spoken "stop listening" turned voice off: the
+// app ends voice exactly like its End voice button. Sent only to the socket that has voice on, and
+// only when its `set_voice_mode` had `stopListening: true`.
+export const VoiceStopMessageSchema = z.object({
+  type: z.literal("voice.stop"),
+  payload: z.object({ reason: z.literal("stop_listening") }),
+});
+
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Daemon-to-app request, answered by
 // `voice.navigate.find_chats.response` with the same `requestId`. Sent only when the socket's
 // `set_voice_mode` had `navigationHosts: true`. `name`: a spoken go-to target to match on every
@@ -4899,6 +4910,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "stop listening" and send `voice.stop`.
+        voiceStopListening: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
@@ -8996,6 +9010,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   TranscriptionResultMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
+  VoiceStopMessageSchema,
   VoiceNavigateFindChatsRequestSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,

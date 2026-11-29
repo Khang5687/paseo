@@ -38,6 +38,7 @@ import {
 import { CANCELLED_SPEECH, SHORT_WORD_CONFIRM_MS, VoiceSendGate } from "./send-gate.js";
 import { SEND_CUE_FORMAT, sendCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
+import { VOICE_OFF_SPEECH, isStopListeningCommand } from "./stop-listening.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -379,6 +380,10 @@ export class VoiceSession {
   private navigationEnabled = false;
   /** The app also finds chats on its other hosts and moves voice there. */
   private navigationHostsEnabled = false;
+  /** The app ends voice on `voice.stop`; only then is speech read as a stop command. */
+  private stopListeningEnabled = false;
+  /** "Stop listening" was said; "Voice off." plays, then the app ends voice. */
+  private stopListeningPending = false;
   /** Chat names were read out; the next utterance picks one. */
   private pendingChatPick: PendingChatPick | null = null;
   /** The same name is on several machines; the next utterance picks the machine. */
@@ -560,7 +565,12 @@ export class VoiceSession {
     enabled: boolean,
     agentId?: string,
     requestId?: string,
-    options: { navigation?: boolean; navigationHosts?: boolean; arrival?: VoiceArrival } = {},
+    options: {
+      navigation?: boolean;
+      navigationHosts?: boolean;
+      stopListening?: boolean;
+      arrival?: VoiceArrival;
+    } = {},
   ): Promise<void> {
     const startedAt = Date.now();
     try {
@@ -620,9 +630,11 @@ export class VoiceSession {
         );
         this.isVoiceMode = !this.closed;
         this.setNavigation(options);
+        this.stopListeningPending = false;
         this.refreshSpeechConfirm();
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
+        this.prepareStopListeningCue();
         this.sessionLogger.info(
           {
             agentId: this.voiceModeAgentId,
@@ -653,6 +665,8 @@ export class VoiceSession {
       this.isVoiceMode = false;
       this.navigationEnabled = false;
       this.navigationHostsEnabled = false;
+      this.stopListeningEnabled = false;
+      this.stopListeningPending = false;
       this.refreshSpeechConfirm();
       this.pendingChatPick = null;
       this.pendingHostPick = null;
@@ -1324,8 +1338,65 @@ export class VoiceSession {
     await this.routeUtterance(result.text);
   }
 
+  /**
+   * "Stop listening": voice goes off exactly like the End voice button, after a short "Voice
+   * off." The held message and any text waiting for "over" are dropped, a side question or
+   * read-back is cancelled, and the app is told to end voice once the line has played, because
+   * ending voice stops the audio at once. The agent's run is not touched. Voice stays off until
+   * the owner turns it on again.
+   */
+  private stopListening(): void {
+    this.stopListeningPending = true;
+    this.sendGate.discard();
+    this.cancelSideHelper();
+    this.pendingChatPick = null;
+    this.pendingHostPick = null;
+    this.queueAnnouncement(VOICE_OFF_SPEECH, { clip: true });
+    this.announcementChain = this.announcementChain.then(() =>
+      this.closed || !this.isVoiceMode
+        ? undefined
+        : this.emit({ type: "voice.stop", payload: { reason: "stop_listening" } }),
+    );
+  }
+
+  /** True when the words are used up: voice is already stopping, or they are "stop listening". */
+  private takeStopListening(text: string): boolean {
+    if (this.stopListeningPending) return true;
+    if (!this.stopListeningEnabled || !isStopListeningCommand(text)) return false;
+    this.stopListening();
+    return true;
+  }
+
+  /** "Paseo" alone, a side question, or the owner calling the question off. */
+  private async routeSideHelperCall(sideCall: SideHelperCall | { kind: "cancel" }): Promise<void> {
+    if (sideCall.kind === "wake") {
+      this.sideHelperWoken = true;
+      this.queueAnnouncement(SIDE_HELPER_WAKE_SPEECH);
+    } else if (sideCall.kind === "cancel") {
+      this.queueAnnouncement(CANCELLED_SPEECH);
+    } else if (
+      // "Paseo, stop listening" is the same command.
+      !this.takeStopListening(sideCall.question) &&
+      !(
+        this.navigationEnabled &&
+        parseVoiceNavCommand(sideCall.question) &&
+        (await this.handleNavigation(sideCall.question))
+      )
+    ) {
+      this.startSideHelper(sideCall.question);
+    }
+  }
+
   /** Where a voice-mode utterance goes: the held message, a command, a card, or the agent. */
   private async routeUtterance(text: string): Promise<void> {
+    // "stop listening", checked first so it works while a message is held, a read-back waits for
+    // its yes, or the agent was just talking. Once it is said, later words are ignored until
+    // voice is turned on again. It never reaches the agent.
+    if (this.takeStopListening(text)) {
+      await this.flushPendingAudioSegments("stop listening");
+      return;
+    }
+
     // A message waiting out its hold: "cancel" drops it, other words send it first.
     if (await this.sendGate.settleHeldMessage(text)) {
       await this.flushPendingAudioSegments("held message settled");
@@ -1341,20 +1412,7 @@ export class VoiceSession {
     // "Paseo, ..." asks the side helper. A navigation command after the name still moves voice.
     const sideCall = this.readSideHelperCall(text);
     if (sideCall) {
-      if (sideCall.kind === "wake") {
-        this.sideHelperWoken = true;
-        this.queueAnnouncement(SIDE_HELPER_WAKE_SPEECH);
-      } else if (sideCall.kind === "cancel") {
-        this.queueAnnouncement(CANCELLED_SPEECH);
-      } else if (
-        !(
-          this.navigationEnabled &&
-          parseVoiceNavCommand(sideCall.question) &&
-          (await this.handleNavigation(sideCall.question))
-        )
-      ) {
-        this.startSideHelper(sideCall.question);
-      }
+      await this.routeSideHelperCall(sideCall);
       await this.flushPendingAudioSegments("side helper");
       return;
     }
@@ -1383,9 +1441,14 @@ export class VoiceSession {
     await this.flushPendingAudioSegments("transcription complete");
   }
 
-  private setNavigation(options: { navigation?: boolean; navigationHosts?: boolean }): void {
+  private setNavigation(options: {
+    navigation?: boolean;
+    navigationHosts?: boolean;
+    stopListening?: boolean;
+  }): void {
     this.navigationEnabled = options.navigation === true;
     this.navigationHostsEnabled = this.navigationEnabled && options.navigationHosts === true;
+    this.stopListeningEnabled = options.stopListening === true;
   }
 
   /** Returns true when the utterance was a navigation command (or the reply to "Which one?"). */
@@ -1822,6 +1885,13 @@ export class VoiceSession {
     });
   }
 
+  /** Makes "Voice off." ahead of time, so it plays at once instead of after a synthesis. */
+  private prepareStopListeningCue(): void {
+    this.ttsManager.prepareSpeechClip(VOICE_OFF_SPEECH).catch((error) => {
+      this.sessionLogger.warn({ err: error }, "Failed to prepare the voice off cue");
+    });
+  }
+
   private async deliverSpokenMessage(text: string): Promise<void> {
     const agentId = this.voiceModeAgentId;
     if (!agentId) {
@@ -1953,7 +2023,7 @@ export class VoiceSession {
     const short =
       this.expectingShortWord ||
       this.helperPending !== null ||
-      (this.navigationEnabled && this.activePlaybacks === 0);
+      ((this.navigationEnabled || this.stopListeningEnabled) && this.activePlaybacks === 0);
     const confirmMs = short ? SHORT_WORD_CONFIRM_MS : null;
     if (confirmMs === this.appliedSpeechConfirmMs) return;
     this.appliedSpeechConfirmMs = confirmMs;

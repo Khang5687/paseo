@@ -20,6 +20,18 @@ Silero VAD confirms speech only after it lasts `speechConfirmMs` (800 ms by defa
 
 A lone "cancel" said when nothing is held may therefore not be heard at all. That is fine as long as it is dropped: `voice-turn-controller.ts` keeps only the last 1.5 s of listening audio for STT (`STT_PREROLL_MS`) and streams the rest only once the VAD confirms speech. Before that change, every sound the VAD rejected stayed in the STT buffer and was glued onto the next message ("Cancel cancel cancel the build...").
 
+## Stop listening
+
+A whole-utterance "stop listening", "stop listening to me" or "voice off" (English), or "tắt nghe", "đừng nghe nữa" or "tắt giọng nói" (Vietnamese) turns voice fully off. It is one more fixed list in the command path, `stop-listening.ts`, matched like "cancel" and the navigation commands: no model, filler and a trailing "over" allowed, a sentence that merely contains the words is talk. `wordsOf` folds case and diacritics, so "tắt nghe" and an STT line without accents are the same words; the cost is that "tất nghe" matches too.
+
+- Both sides are gated, like navigation. The host advertises `server_info.features.voiceStopListening`; the app then sends `stopListening: true` in `set_voice_mode`. An app without the flag has no `voice.stop` handler, so its "stop listening" goes to the agent as before.
+- `routeUtterance` checks it first, before the held message, a pending read-back and the question cards, so it works in every state. "Paseo, stop listening" and "Paseo." followed by "stop listening" work too.
+- It does what the End voice button does, not something new: the daemon sends `voice.stop` and the app calls `voiceRuntime.stopVoice()`. Voice off here is the same state the button makes; a later wake word can start voice from it.
+- Order matters. `stopVoice` cuts playback at once, so the daemon speaks "Voice off." (a clip made when voice went on, like "One sec.") and sends `voice.stop` only after the clip has played, through `announcementChain`.
+- Unlike turning voice off by tap, which sends a held message, it drops the held message and any over-mode text: the owner chose to leave, and the beep that announced the message was a second ago. The agent's run is not touched.
+- After the phrase the session ignores later words (`stopListeningPending`) until voice is turned off and on again, so noise during "Voice off." cannot send anything.
+- The VAD window follows the same short-word rule as navigation: 300 ms whenever no speech plays. While the agent speaks it is 800 ms, so "stop listening" (about 1 s) is heard but a very short "voice off" or "tắt nghe" may not be; saying it again after the agent stops works.
+
 ## Checking it again
 
 Needs a built daemon (`npm run build:server`), the local speech models in `~/.paseo/models/local-speech`, and a free port.

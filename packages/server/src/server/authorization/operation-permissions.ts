@@ -551,6 +551,7 @@ const OUTBOUND_PERMISSION = {
   validate_branch_response: "workspace.read",
   "voice.navigate": "workspace.write",
   "voice.navigate.find_chats.request": "workspace.write",
+  "voice.stop": "workspace.write",
   voice_input_state: "workspace.write",
   wait_for_finish_response: "workspace.read",
   "workspace.clear_attention.response": "workspace.write",
