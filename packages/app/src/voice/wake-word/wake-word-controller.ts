@@ -4,10 +4,11 @@ import type { WakeWordDetector, WakeWordDetectorHit } from "./wake-word-detector
 /**
  * Where the replay starts, relative to the end of the frame that fired. The detector fires about
  * 360 ms after "Jarvis" ends (median), and people barely pause before the command, so the replay
- * starts before the hit. Earlier keeps "-vis" in the transcript; later cuts the command's first
- * word. Measured on 96 "Hey Jarvis, <command>" clips (docs/realtime-voice.md, "Hey Jarvis").
+ * starts before the hit. Earlier keeps "-vis" in the transcript (Parakeet hears it as a word, such
+ * as "Service"); later cuts the command's first word. Measured on 96 "Hey Jarvis, <command>"
+ * clips with the daemon's Parakeet STT (docs/realtime-voice.md, "Hey Jarvis").
  */
-export const WAKE_WORD_REPLAY_OFFSET_MS = -320;
+export const WAKE_WORD_REPLAY_OFFSET_MS = -160;
 // Covers the replay offset plus a slow phone's scoring lag.
 const REPLAY_CAP_MS = 3000;
 // After a hit, the daemon's "asleep" may still be in flight. Ignore it this long, or until the
