@@ -2134,7 +2134,6 @@ export const fr: TranslationResources = {
     searchPlaceholder: "Rechercher des modèles…",
     openProviderSettings: "Ouvrir les paramètres de {{provider}}",
     searchModelsAndProfilesPlaceholder: "Rechercher des modèles et des profils…",
-    shownOfTotal: "{{shown}} affichés sur {{total}}",
     olderModels: "Modèles plus anciens ({{count}})",
     allModels: "Tous les modèles ({{count}})",
     olderTag: "Ancien",

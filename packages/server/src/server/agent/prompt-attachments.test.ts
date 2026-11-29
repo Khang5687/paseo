@@ -366,7 +366,7 @@ describe("resolveAgentPrompt uploaded images", () => {
       path: join(home, "uploads", "upload_plain", "report.pdf"),
     };
 
-    const prompt = await resolveAgentPrompt({
+    const resolved = await resolveAgentPrompt({
       paseoHome: home,
       text: "What is in this image?",
       attachments: [
@@ -383,7 +383,7 @@ describe("resolveAgentPrompt uploaded images", () => {
       ],
     });
 
-    expect(prompt).toEqual([
+    expect(resolved.prompt).toEqual([
       { type: "text", text: "What is in this image?" },
       expect.objectContaining({
         type: "text",
@@ -393,15 +393,22 @@ describe("resolveAgentPrompt uploaded images", () => {
         type: "image",
         data: rawBytes.toString("base64"),
         mimeType: "image/png",
-        uploadedImage: {
-          id: "upload_1",
-          fileName: "photo.png",
-          mimeType: "image/png",
-          size: rawBytes.byteLength,
-          path: imagePath,
-        },
       },
       plainFileAttachment,
+    ]);
+    expect(Array.isArray(resolved.prompt) ? Object.keys(resolved.prompt[1]!) : []).toEqual([
+      "type",
+      "data",
+      "mimeType",
+    ]);
+    expect(resolved.uploadedImages).toEqual([
+      {
+        id: "upload_1",
+        fileName: "photo.png",
+        mimeType: "image/png",
+        size: rawBytes.byteLength,
+        path: imagePath,
+      },
     ]);
   });
 
@@ -411,7 +418,7 @@ describe("resolveAgentPrompt uploaded images", () => {
     const imagePath = join(home, "uploads", "upload_1", "only.jpg");
     await writeFile(imagePath, rawBytes);
 
-    const prompt = await resolveAgentPrompt({
+    const resolved = await resolveAgentPrompt({
       paseoHome: home,
       text: "   ",
       attachments: [
@@ -427,7 +434,7 @@ describe("resolveAgentPrompt uploaded images", () => {
       ],
     });
 
-    expect(prompt).toEqual([
+    expect(resolved.prompt).toEqual([
       expect.objectContaining({
         type: "text",
         text: expect.stringContaining("[Image #1]:"),
@@ -436,13 +443,15 @@ describe("resolveAgentPrompt uploaded images", () => {
         type: "image",
         data: rawBytes.toString("base64"),
         mimeType: "image/jpeg",
-        uploadedImage: {
-          id: "upload_1",
-          fileName: "only.jpg",
-          mimeType: "image/jpeg",
-          size: rawBytes.byteLength,
-          path: imagePath,
-        },
+      },
+    ]);
+    expect(resolved.uploadedImages).toEqual([
+      {
+        id: "upload_1",
+        fileName: "only.jpg",
+        mimeType: "image/jpeg",
+        size: rawBytes.byteLength,
+        path: imagePath,
       },
     ]);
   });

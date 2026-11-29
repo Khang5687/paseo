@@ -2114,7 +2114,6 @@ export const en = {
     searchPlaceholder: "Search models...",
     openProviderSettings: "Open {{provider}} settings",
     searchModelsAndProfilesPlaceholder: "Search models and profiles...",
-    shownOfTotal: "{{shown}} shown of {{total}}",
     olderModels: "Older models ({{count}})",
     allModels: "All models ({{count}})",
     olderTag: "Older",

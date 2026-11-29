@@ -678,16 +678,21 @@ go back to evicting whole hosts for timeline growth: when one host holds most of
 new chat wipes that host's sidebar and every chat with it, and offline the app shows "Connecting"
 with an empty sidebar.
 
-Save order lives in the timeline payload as `savedAt`, the payload's first key, so startup reads it
-from the row's prefix instead of parsing every payload. Rows without it count as the oldest. Only
-when the directories alone, or the chats in the current write, pass the cap does the cache evict
-whole hosts, oldest written first. After a host eviction, only a baseline replacement stores that
-host's directory again. Mutations queued around the eviction are dropped when they are written, so
-a checkpoint never outlives its rows. The in-memory index keeps each row's key and size, not its
-payload. Budget bookkeeping may scan opaque row sizes during a deferred write, never during host
-registry startup or before a requested cache row can paint. The row store is not encrypted. A cached
-timeline can contain source code, prompts, and tool output; encrypted-at-rest storage is a separate
-security decision.
+Save order lives in the timeline payload as `savedAt`, the payload's first key, so it reads from the
+row's prefix without parsing the rest. The startup index carries sizes, not payloads, so the save
+times of chats stored before the app started are read once, when the budget first has to evict a
+chat. Chats saved since then count as newer. Rows without a `savedAt` count as the oldest. Only when the directories alone, or the chats in the current write,
+pass the cap does the cache evict whole hosts, oldest written first. After a host eviction, only a
+baseline replacement stores that host's directory again. Mutations queued around the eviction are
+dropped when they are written, so a checkpoint never outlives its rows. Budget bookkeeping may scan
+opaque row sizes during a deferred write, never during host registry startup or before a requested
+cache row can paint. The cache holds only each row's key and UTF-8 payload size, never the payload:
+a timeline row can be megabytes, and the renderer would hold a second copy of every cached
+transcript until restart. Each store reports sizes without loading payloads. SQLite measures the
+stored text, and IndexedDB records the size on the row and reads an index over it. Opening an
+IndexedDB database written before that index existed drops its rows, because they would be readable
+but never counted against the budget. The row store is not encrypted. A cached timeline can contain
+source code, prompts, and tool output; encrypted-at-rest storage is a separate security decision.
 
 ### Saved hosts
 

@@ -1,5 +1,5 @@
 import type { SelectedFile } from "@/attachments/selected-file";
-import { uploadImageAttachments } from "@/attachments/service";
+import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
 import type {
   ActiveTurnBehavior,
@@ -72,6 +72,7 @@ export interface ComposerSendClient {
     file: UploadedFileAttachment | null;
     error: string | null;
   }>;
+  getLastServerInfoMessage: () => { features?: { uploadedImageAttachments?: boolean } } | null;
 }
 
 export interface ComposerCancelClient {
@@ -128,7 +129,7 @@ export async function pickAndPersistImages(input: {
 }
 
 export async function uploadFileAttachments(input: {
-  client: ComposerSendClient;
+  client: Pick<ComposerSendClient, "uploadFile">;
   files: SelectedFile[];
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
@@ -220,15 +221,19 @@ export async function dispatchComposerAgentMessage(
   });
   input.submission.begin(input.agentId, userMessage);
   try {
-    const uploadedImageAttachments = input.uploadImages
-      ? await input.uploadImages(wirePayload.images)
-      : await uploadImageAttachments({ client: input.client, images: wirePayload.images });
+    const imagePayload = input.uploadImages
+      ? { attachments: await input.uploadImages(wirePayload.images) }
+      : await prepareImageAttachmentsForSend({
+          client: input.client,
+          images: wirePayload.images,
+        });
     await input.client.sendAgentMessage(input.agentId, input.text, {
       messageId: clientMessageId,
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
-      attachments: [...wirePayload.attachments, ...(uploadedImageAttachments ?? [])],
+      ...(imagePayload.images ? { images: imagePayload.images } : {}),
+      attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
       attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
-        uploadedCount: uploadedImageAttachments?.length ?? 0,
+        uploadedCount: imagePayload.attachments?.length ?? 0,
         imageCount: wirePayload.images.length,
         attachmentOffset: wirePayload.attachments.length,
       }),

@@ -231,7 +231,6 @@ export type AgentPromptContentBlock =
       type: "image";
       data: string;
       mimeType: string;
-      uploadedImage?: import("@getpaseo/protocol/agent-types").UploadedImage;
     }
   | AgentAttachment;
 
