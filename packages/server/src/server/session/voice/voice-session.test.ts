@@ -655,7 +655,7 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
-  test("'Wait, ...' stops the voice at the first partial and sends only the words after it", async () => {
+  test("'Wait, ...' stops the voice at its first two-word partial and sends only the words after it", async () => {
     vi.useFakeTimers();
     const setup = createVoiceSession(playedTts);
     const { voiceSession, detector, host } = setup;
@@ -666,7 +666,11 @@ describe("VoiceSession stop words while the agent speaks", () => {
     detector.emit("speech_started");
     await settle();
     expect(detector.confirmWindows.at(-1)).toBe(SHORT_WORD_CONFIRM_MS);
+    // One word alone could be the agent's echo; the next word shows it is not.
     await partial(setup, "Wait");
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(agent.isPlaying()).toBe(true);
+    await partial(setup, "Wait, run");
     expect(appToldSpeaking(host)).toBe(true);
     await agent.playback;
     expect(agent.isPlaying()).toBe(false);
@@ -712,6 +716,25 @@ describe("VoiceSession stop words while the agent speaks", () => {
     expect(host.spokenInput).toEqual([]);
     agent.finish();
     await agent.playback;
+    await voiceSession.cleanup();
+  });
+
+  test("a bare stop word the agent's sentence also holds stops the voice once the owner stops talking", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Okay, stop the server first, then wait for the build.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Stop.");
+    expect(agent.isPlaying()).toBe(true);
+    await finalTranscript(setup, "Stop.");
+    await agent.playback;
+    expect(appToldSpeaking(host)).toBe(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
     await voiceSession.cleanup();
   });
 

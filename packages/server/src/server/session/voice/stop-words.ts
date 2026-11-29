@@ -88,9 +88,8 @@ export function matchStopWord(transcript: string): StopWordMatch | null {
 
 /**
  * True when what was heard could be the agent's own voice: its words appear, in order and
- * together, in `speaking`. A lone "stop" while the agent says "stop the server" counts as echo; the
- * owner can say another stop word or tap. `minWords` keeps short answers that repeat the agent's
- * words ("yes" to "Options: yes, no") from counting as echo.
+ * together, in `speaking`. `minWords` keeps short answers that repeat the agent's words ("yes" to
+ * "Options: yes, no") from counting as echo.
  */
 export function isEchoOfSpeech(
   transcript: string,
@@ -106,4 +105,22 @@ export function isEchoOfSpeech(
     }
     return false;
   });
+}
+
+/** Words at the start of what was heard that decide whether a stop word is the agent's echo. */
+const ECHO_OPENING_WORDS = 3;
+
+/**
+ * True when a stop word that opens `transcript` is the agent's own voice coming back: its first
+ * words (the stop word and the words after it) appear, in order and together, in `speaking`.
+ * Only the opening is compared, so a long echo the recognizer got partly wrong still counts. A
+ * lone word never counts as echo: echo is the agent's running speech, so it comes with the words
+ * around it, while the owner says "Stop." on its own.
+ */
+export function opensWithEchoOfSpeech(transcript: string, speaking: readonly string[]): boolean {
+  const opening = tokenize(transcript)
+    .slice(0, ECHO_OPENING_WORDS)
+    .map((token) => token.raw);
+  if (opening.length < 2) return false;
+  return isEchoOfSpeech(opening.join(" "), speaking);
 }

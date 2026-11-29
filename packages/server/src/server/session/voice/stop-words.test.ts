@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { isEchoOfSpeech, matchStopWord } from "./stop-words.js";
+import { isEchoOfSpeech, matchStopWord, opensWithEchoOfSpeech } from "./stop-words.js";
 
 describe("matchStopWord", () => {
   test.each([
@@ -49,5 +49,21 @@ describe("isEchoOfSpeech", () => {
     const read = ["Ship it? Options: Yes. No."];
     expect(isEchoOfSpeech("Yes.", read, 3)).toBe(false);
     expect(isEchoOfSpeech("Ship it? Options:", read, 3)).toBe(true);
+  });
+});
+
+describe("opensWithEchoOfSpeech", () => {
+  const speaking = ["Okay, stop the server first, then wait for the build."];
+
+  test("the agent's sentence coming back is echo, even when the recognizer gets its end wrong", () => {
+    expect(opensWithEchoOfSpeech("Okay, stop the", speaking)).toBe(true);
+    expect(opensWithEchoOfSpeech("Okay, stop the server fist then weight", speaking)).toBe(true);
+    expect(opensWithEchoOfSpeech("wait for the build", speaking)).toBe(true);
+  });
+
+  test("a lone stop word and the owner's own words after one are not", () => {
+    expect(opensWithEchoOfSpeech("Stop.", speaking)).toBe(false);
+    expect(opensWithEchoOfSpeech("Wait, run the tests first.", speaking)).toBe(false);
+    expect(opensWithEchoOfSpeech("Stop, stop", speaking)).toBe(false);
   });
 });

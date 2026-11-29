@@ -44,7 +44,7 @@ import {
   type VoiceListenMode,
   type VoiceListenState,
 } from "./mic-flow.js";
-import { isEchoOfSpeech, matchStopWord } from "./stop-words.js";
+import { isEchoOfSpeech, matchStopWord, opensWithEchoOfSpeech } from "./stop-words.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -2288,7 +2288,9 @@ export class VoiceSession {
 
   /**
    * Speech over the agent's voice stops it only when it opens with a stop word that is not the
-   * agent's own echo. Returns true when it stopped the voice.
+   * agent's own echo. A partial of one word waits for more: echo and a real "stop" look the same
+   * until the next words show whether they follow the agent's sentence. Returns true when it
+   * stopped the voice.
    */
   private stopOnStopWord(
     over: SpeechOverPlayback,
@@ -2296,7 +2298,9 @@ export class VoiceSession {
     heardIn: "partial" | "final",
   ): boolean {
     const match = matchStopWord(transcript);
-    if (!match || isEchoOfSpeech(transcript, this.speakingNow)) return false;
+    if (!match) return false;
+    if (heardIn === "partial" && transcript.trim().split(/\s+/).length < 2) return false;
+    if (opensWithEchoOfSpeech(transcript, this.speakingNow)) return false;
     over.stopped = true;
     this.sessionLogger.info(
       { phrase: match.phrase, heardIn, sinceSpeechStartMs: Date.now() - over.startedAt },
