@@ -3135,6 +3135,9 @@ export const zhCN: TranslationResources = {
         sendModeOverHint: "以 “over” 结尾时发送。听到提示音后立即说 “cancel” 可取消。",
         sendBeep: "发送提示音",
         sendBeepHint: "消息发出前的轻柔提示音。关闭后仍保留短暂等待，说 “cancel” 依然可取消。",
+        smartEnd: "智能结束说话",
+        smartEndHint:
+          "在你听起来说完时结束这一轮，而不是固定静音一段时间后。结尾是 “and” 或 “wait” 之类的词时会继续听。仅限自动发送模式。",
         sideHelperModel: "回答 “Paseo, …”",
         sideHelperModelHint:
           "以 “Paseo,” 开头可询问你的对话。此模型会朗读回答，不会向对话发送任何内容。",

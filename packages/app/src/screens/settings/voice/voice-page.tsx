@@ -67,6 +67,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
+  const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -102,6 +103,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendBeep = useCallback(
     (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setSmartEnd = useCallback(
+    (smartEnd: boolean) => saveSwitch({ voiceMode: { smartEnd } }),
     [saveSwitch],
   );
   const setSpeechSpeed = useCallback(
@@ -195,6 +200,16 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               value={features.voiceMode.sendBeep !== false}
               onChange={setSendBeep}
               testID="voice-send-beep"
+            />
+          ) : null}
+          {smartEndSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.smartEnd")}
+              hint={t("settings.voice.voiceMode.smartEndHint")}
+              envVar={undefined}
+              value={features.voiceMode.smartEnd === true}
+              onChange={setSmartEnd}
+              testID="voice-smart-end"
             />
           ) : null}
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (

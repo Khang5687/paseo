@@ -3200,6 +3200,9 @@ export const ja: TranslationResources = {
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        smartEnd: "スマート発話終了",
+        smartEndHint:
+          "一定の無音ではなく、話し終えたように聞こえたときに発話を終わらせます。末尾が「and」や「wait」のような言葉だと聞き続けます。自動送信モードのみ。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",

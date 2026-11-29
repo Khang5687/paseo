@@ -3214,6 +3214,9 @@ export const ptBR: TranslationResources = {
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        smartEnd: "Fim de fala inteligente",
+        smartEndHint:
+          'Encerra sua vez quando você parece ter terminado, não após um silêncio fixo. Uma palavra como "and" ou "wait" no fim o mantém ouvindo. Só no modo de envio automático.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Comece com "Paseo," para perguntar sobre seus chats. Este modelo responde em voz alta; nada vai para o chat.',

@@ -3182,6 +3182,9 @@ export const ko: TranslationResources = {
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',
+        smartEnd: "스마트 말 끝 감지",
+        smartEndHint:
+          '일정한 침묵이 아니라 말이 끝난 것처럼 들릴 때 차례를 끝냅니다. 끝에 "and"나 "wait" 같은 말이 있으면 계속 듣습니다. 자동 전송 모드에서만 작동합니다.',
         sideHelperModel: '"Paseo, …"에 답하기',
         sideHelperModelHint:
           '"Paseo,"로 시작하면 채팅에 대해 물어볼 수 있습니다. 이 모델이 소리 내어 답하고, 채팅에는 아무것도 보내지 않습니다.',
