@@ -165,8 +165,13 @@ export class VoiceSendGate {
     if (!held) return;
     clearTimeout(held.timer);
     this.held = null;
-    this.refreshShortWord();
-    await this.deps.send(held.text);
+    // The short-word window ends once the send is done, so the mic flow goes from listening
+    // straight to asleep instead of opening a reply window for the length of the send.
+    try {
+      await this.deps.send(held.text);
+    } finally {
+      this.refreshShortWord();
+    }
   }
 
   private refreshShortWord(): void {

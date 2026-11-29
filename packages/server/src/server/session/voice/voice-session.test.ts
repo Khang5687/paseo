@@ -760,7 +760,8 @@ describe("VoiceSession mic flow", () => {
     host.setRunActive(true);
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
-    expect(listenStates(host).at(-1)).toBe("asleep");
+    // Straight from listening to asleep: no reply window flashes up while the message goes out.
+    expect(listenStates(host).slice(-2)).toEqual(["listening", "asleep"]);
     expect(await chunkHeard(setup)).toBe(false);
 
     host.setRunActive(false);
