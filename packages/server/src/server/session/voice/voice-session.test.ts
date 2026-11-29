@@ -6,7 +6,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VoiceSession, type VoiceArrival, type VoiceSessionHost } from "./voice-session.js";
 import { SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
-import { sendCuePcm } from "./send-cue.js";
+import { sendCuePcm, wakeCuePcm } from "./send-cue.js";
+import { MIN_WAKE_WINDOW_MS, WINDOW_CLOSE_GRACE_MS, type VoiceListenMode } from "./mic-flow.js";
 import type { VoiceSendMode } from "./send-words.js";
 import type { VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { findHostMatches, type VoiceHostChats } from "@getpaseo/protocol/voice/chat-match";
@@ -44,7 +45,11 @@ class FakeVoiceTurnDetectionSession extends EventEmitter implements TurnDetectio
 
   async connect(): Promise<void> {}
 
-  appendPcm16(_chunk: Buffer): void {}
+  /** PCM chunks the detector heard; a sleeping mic adds none. */
+  appendedChunks = 0;
+  appendPcm16(_chunk: Buffer): void {
+    this.appendedChunks += 1;
+  }
 
   flush(): void {}
   readonly confirmWindows: Array<number | null> = [];
@@ -150,6 +155,8 @@ function createVoiceSession(
     sendMode?: () => VoiceSendMode;
     sendBeep?: () => boolean;
     navMemory?: VoiceNavMemory;
+    listenMode?: () => VoiceListenMode;
+    replyWindowMs?: () => number;
   } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
@@ -176,7 +183,13 @@ function createVoiceSession(
       },
     },
     stt,
-    voice: { turnDetection, sendMode: options.sendMode, sendBeep: options.sendBeep },
+    voice: {
+      turnDetection,
+      sendMode: options.sendMode,
+      sendBeep: options.sendBeep,
+      listenMode: options.listenMode,
+      replyWindowMs: options.replyWindowMs,
+    },
     navMemory: options.navMemory,
   });
   return {
@@ -698,6 +711,152 @@ describe("VoiceSession send words", () => {
     expect(host.spokenInput).toEqual([]);
     await voiceSession.handleSetVoiceMode(false);
     expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+  });
+});
+
+describe("VoiceSession mic flow", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const PCM_CHUNK = {
+    type: "voice_audio_chunk" as const,
+    audio: Buffer.alloc(3200).toString("base64"),
+    format: "audio/pcm;rate=16000",
+  };
+
+  function listenStates(host: FakeVoiceHost): string[] {
+    return host.emitted.flatMap((message) =>
+      message.type === "voice.listen_state" ? [message.payload.state] : [],
+    );
+  }
+
+  function isWakeCue(message: SessionOutboundMessage): boolean {
+    return (
+      message.type === "audio_output" && message.payload.audio === wakeCuePcm().toString("base64")
+    );
+  }
+
+  /** Sends one 100 ms chunk and returns whether the detector heard it. */
+  async function chunkHeard(setup: ReturnType<typeof createVoiceSession>): Promise<boolean> {
+    const before = setup.detector.appendedChunks;
+    await setup.voiceSession.handleAudioChunk(PCM_CHUNK);
+    await settle();
+    return setup.detector.appendedChunks > before;
+  }
+
+  test("after a send nothing is heard until the agent's run ends, then the reply window opens", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, {
+      listenMode: () => "wake",
+      replyWindowMs: () => 5000,
+    });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    expect(listenStates(host)).toEqual(["reply_window"]);
+
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
+    expect(listenStates(host).at(-1)).toBe("asleep");
+    expect(await chunkHeard(setup)).toBe(false);
+
+    host.setRunActive(false);
+    await settle();
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(5000 + WINDOW_CLOSE_GRACE_MS);
+    expect(listenStates(host).at(-1)).toBe("waiting_for_wake");
+    expect(await chunkHeard(setup)).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  test("the agent speaking opens a sleeping mic; its reply window starts when it stops", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    const { voiceSession, detector, sttSession, host, speak } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(listenStates(host).at(-1)).toBe("asleep");
+
+    acknowledgeAudio(setup);
+    const spoken = speak({ text: "All tests pass." });
+    await vi.waitFor(() => expect(listenStates(host)).toContain("listening"));
+    await spoken;
+    await vi.waitFor(() => expect(listenStates(host).at(-1)).toBe("reply_window"));
+    expect(await chunkHeard(setup)).toBe(true);
+    await voiceSession.cleanup();
+  });
+
+  test("a tap wakes a waiting mic with a soft cue; a second tap plays no cue", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, {
+      listenMode: () => "wake",
+      replyWindowMs: () => 0,
+    });
+    acknowledgeAudio(setup);
+    const { voiceSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await vi.advanceTimersByTimeAsync(MIN_WAKE_WINDOW_MS + WINDOW_CLOSE_GRACE_MS);
+    expect(listenStates(host).at(-1)).toBe("waiting_for_wake");
+    expect(await chunkHeard(setup)).toBe(false);
+
+    voiceSession.handleWake("tap");
+    await vi.waitFor(() => expect(host.emitted.filter(isWakeCue)).toHaveLength(1));
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+
+    voiceSession.handleWake("tap");
+    await settle();
+    expect(host.emitted.filter(isWakeCue)).toHaveLength(1);
+    await voiceSession.cleanup();
+  });
+
+  test("an app without the mic flow keeps today's always-listening mic, even in wake mode", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toHaveLength(1);
+    expect(await chunkHeard(setup)).toBe(true);
+    voiceSession.handleWake("tap");
+    await settle();
+    expect(host.emitted.some(isWakeCue)).toBe(false);
+    expect(listenStates(host)).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("voice off from a sleeping mic sends no more states; voice on again starts open", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { listenMode: () => "wake" });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    await sayTurn(detector, sttSession, "Run the tests.", "segment-1");
+    host.setRunActive(true);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(listenStates(host).at(-1)).toBe("asleep");
+
+    await voiceSession.handleSetVoiceMode(false);
+    const count = listenStates(host).length;
+    host.setRunActive(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(listenStates(host)).toHaveLength(count);
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { micFlow: true });
+    expect(listenStates(host).at(-1)).toBe("reply_window");
+    expect(await chunkHeard(setup)).toBe(true);
+    await voiceSession.cleanup();
   });
 });
 

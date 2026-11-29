@@ -53,6 +53,10 @@ export const SpeechSettingsSchema = z
         turnDetection: z.object({ provider: z.string().optional() }).passthrough().optional(),
         // COMPAT(voiceSendMode): added after v0.18.1; older daemons omit it. "auto" or "over".
         sendMode: z.string().optional(),
+        // COMPAT(voiceMicFlow): added after v0.18.1; older daemons omit it. "always" or "wake":
+        // "wake" sleeps the mic while the agent works. Seconds the mic stays open after a reply.
+        listenMode: z.string().optional(),
+        replyWindowSeconds: z.number().optional(),
         // COMPAT(voiceSpeechSpeed): added after v0.18.1; older daemons omit it.
         // Read-back speed, 1 = normal.
         speechSpeed: z.number().optional(),
@@ -151,6 +155,8 @@ export const SpeechSettingsPatchSchema = z
           .passthrough()
           .optional(),
         sendMode: z.string().nullable().optional(),
+        listenMode: z.string().nullable().optional(),
+        replyWindowSeconds: z.number().nullable().optional(),
         speechSpeed: z.number().nullable().optional(),
         sendBeep: z.boolean().nullable().optional(),
         sideHelperModel: z.string().nullable().optional(),

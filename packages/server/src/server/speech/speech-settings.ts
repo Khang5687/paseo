@@ -12,6 +12,7 @@ import { resolveRequestedSpeechProviders, resolveSpeechConfig } from "./speech-c
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
+import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 
 interface SpeechRead {
   features: SpeechSettings;
@@ -143,6 +144,8 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
         sendMode: voiceMode?.sendMode ?? "auto",
+        listenMode: voiceMode?.listenMode ?? "always",
+        replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sendBeep: voiceMode?.sendBeep ?? true,
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,

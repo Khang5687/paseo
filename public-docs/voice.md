@@ -27,7 +27,7 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 ## Talking While the Agent Works
 
-You can start voice mode while the agent is running, and talk at any time.
+You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
 - When you start speaking, spoken replies stop playing at once. The agent keeps working.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
@@ -44,6 +44,15 @@ Pick how a spoken message is sent in **Settings → Host → Voice → Send**:
 When a message is ready you hear a short, soft beep. Turn it off with **Settings > Voice > Send beep**, or set `features.voiceMode.sendBeep` to `false`. The pause stays, so "cancel" works the same, just without the sound. The row appears once the host runs a version that supports it. For about two seconds after it, say "cancel" (or "cancel that") to drop the message, and Paseo answers "Cancelled." Start talking about something else instead and the message goes at once. Only the whole phrase cancels: "cancel the build" is sent as a message. With nothing waiting, "cancel" gets "Nothing to cancel."
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
+
+## When the Mic Listens
+
+Pick when the mic listens in **Settings → Host → Voice → Mic**:
+
+- **Always on** (the default): the mic hears everything you say while voice is on.
+- **Wake word**: the mic sleeps after your message goes out, so traffic and people around you never become messages. It opens when the agent speaks or asks you something, and stays open for a few seconds after it stops (**Listen after reply**: Off, 5, 8 or 15 seconds; 8 by default). Speech that starts in that time is heard to the end. After that, tap the voice panel (or double-tap the black screen) to wake it; a soft two-note tone says it is listening again.
+
+The panel shows "Asleep" while the agent works and a countdown while it is your turn. A sleeping mic hears nothing, spoken commands included, so wake it before you say "stop listening" or "go to". In config they are `features.voiceMode.listenMode` (`"always"` or `"wake"`) and `features.voiceMode.replyWindowSeconds`. Both rows appear once the host runs a version that supports them.
 
 ## Moving Between Chats
 

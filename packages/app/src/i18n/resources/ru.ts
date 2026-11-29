@@ -2380,6 +2380,14 @@ export const ru: TranslationResources = {
       hearingAid: "{{name}} (слуховой аппарат)",
       toast: "Микрофон: {{name}}",
     },
+    listen: {
+      asleep: "Спит",
+      asleepLong: "Микрофон спит, пока агент работает",
+      replyWindow: "{{seconds}} с",
+      replyWindowLong: "Ваша очередь: {{seconds}} с",
+      waiting: "Нажмите, чтобы разбудить",
+      waitingLong: "Микрофон спит, пока вы его не разбудите",
+    },
   },
   rewind: {
     tooltip: "Вернуться к этому сообщению",
@@ -3222,6 +3230,16 @@ export const ru: TranslationResources = {
           "Отправляет после короткой паузы. Скажите «cancel» сразу после сигнала, чтобы отменить.",
         sendModeOverHint:
           "Отправляет, когда вы заканчиваете словом «over». Скажите «cancel» сразу после сигнала, чтобы отменить.",
+        listenMode: "Микрофон",
+        listenModeAlways: "Всегда включён",
+        listenModeWake: "Слово активации",
+        listenModeAlwaysHint: "Слышит всё, что вы говорите, пока голос включён.",
+        listenModeWakeHint:
+          "Спит, пока агент работает, и слушает несколько секунд после его ответа. Нажмите на панель, чтобы разбудить его.",
+        replyWindow: "Слушать после ответа",
+        replyWindowHint: "Сколько микрофон остаётся открытым после того, как агент говорит.",
+        replyWindowOff: "Выкл.",
+        replyWindowSeconds: "{{seconds}} с",
         sendBeep: "Сигнал отправки",
         sendBeepHint:
           "Тихий сигнал перед отправкой сообщения. Если выключить, короткая пауза остаётся, и «cancel» всё равно работает.",

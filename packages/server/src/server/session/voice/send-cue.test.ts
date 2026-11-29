@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { sendCuePcm } from "./send-cue.js";
+import { sendCuePcm, wakeCuePcm } from "./send-cue.js";
 
 function stats(pcm: Buffer) {
   const samples = pcm.length / 2;
@@ -38,5 +38,18 @@ describe("sendCuePcm", () => {
       maxJump = Math.max(maxJump, Math.abs(pcm.readInt16LE(i * 2) - pcm.readInt16LE((i - 1) * 2)));
     }
     expect(maxJump).toBeLessThan(0.02 * 32768);
+  });
+});
+
+describe("wakeCuePcm", () => {
+  test("is quieter than the send beep and short, with no hard edges", () => {
+    const wake = stats(wakeCuePcm());
+    const send = stats(sendCuePcm());
+    expect(wake.rmsDb).toBeLessThan(send.rmsDb - 3);
+    expect(wake.rmsDb).toBeLessThan(-28);
+    expect((wake.samples / 24000) * 1000).toBeLessThan(200);
+    const pcm = wakeCuePcm();
+    expect(Math.abs(pcm.readInt16LE(0))).toBeLessThanOrEqual(2);
+    expect(Math.abs(pcm.readInt16LE(pcm.length - 2))).toBeLessThanOrEqual(2);
   });
 });

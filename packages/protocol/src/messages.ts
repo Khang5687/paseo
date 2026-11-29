@@ -1467,6 +1467,9 @@ export const SetVoiceModeMessageSchema = z.object({
   // `voice.navigate.find_chats.request` and moves voice to chats on other hosts.
   navigationHosts: z.boolean().optional(),
   arrival: VoiceArrivalSchema.optional(),
+  // COMPAT(voiceMicFlow): added after v0.18.1. The app shows `voice.listen_state` and sends
+  // `voice.wake`; without it the daemon keeps the mic always listening.
+  micFlow: z.boolean().optional(),
 });
 
 export const VoiceChatSchema = z.object({
@@ -1501,6 +1504,14 @@ export const VoiceNavigateFindChatsResponseSchema = z.object({
     hostName: z.string(),
     matches: z.array(VoiceHostMatchSchema),
   }),
+});
+
+// COMPAT(voiceMicFlow): added after v0.18.1. Fire-and-forget, no response: the wake word or a
+// tap opens a sleeping mic (`voice.listen_state` "asleep" or "waiting_for_wake"). `source` is for
+// logs ("tap", "wake_word"); any value wakes. Sent only to hosts with `features.voiceMicFlow`.
+export const VoiceWakeMessageSchema = z.object({
+  type: z.literal("voice.wake"),
+  source: z.string().optional(),
 });
 
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
@@ -4365,6 +4376,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceArchiveUndoRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
+  VoiceWakeMessageSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
@@ -4654,6 +4666,21 @@ export const VoiceInputStateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceMicFlow): added after v0.18.1. Sent only to a socket whose `set_voice_mode` had
+// `micFlow: true`, whenever the mic state changes. `state`: "listening", "asleep" (a message went
+// out, waiting for the agent), "reply_window" (open for `remainingMs` of `windowMs`), or
+// "waiting_for_wake". `mode`: "always" or "wake". Strings, not enums, so a later state never
+// fails an older app's parse; an app shows nothing for a state it does not know.
+export const VoiceListenStateMessageSchema = z.object({
+  type: z.literal("voice.listen_state"),
+  payload: z.object({
+    state: z.string(),
+    mode: z.string(),
+    windowMs: z.number().optional(),
+    remainingMs: z.number().optional(),
+  }),
+});
+
 // COMPAT(voiceNavigate): added after v0.18.1. A spoken "go to <project> <chat>" named this chat;
 // the app opens it and turns voice on there. Sent only to the socket that has voice on, and only
 // when its `set_voice_mode` had `navigation: true`.
@@ -4886,6 +4913,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it answer "Paseo, ..." by voice and read `features.voiceMode.sideHelperModel`.
         voiceSideHelper: z.boolean().optional(),
+        // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read `features.voiceMode.listenMode` and `replyWindowSeconds`, accept
+        // `set_voice_mode` `micFlow`, send `voice.listen_state` and take `voice.wake`.
+        voiceMicFlow: z.boolean().optional(),
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it ask the app for chats on other hosts (`voice.navigate.find_chats.request`)
         // and move voice there.
@@ -8994,6 +9025,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AssistantChunkMessageSchema,
   AudioOutputMessageSchema,
   TranscriptionResultMessageSchema,
+  VoiceListenStateMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
   VoiceNavigateFindChatsRequestSchema,
@@ -9483,6 +9515,7 @@ export type ActivityLogPayload = z.infer<typeof ActivityLogPayloadSchema>;
 // Type exports for inbound message types
 export type VoiceAudioChunkMessage = z.infer<typeof VoiceAudioChunkMessageSchema>;
 export type VoiceArrival = z.infer<typeof VoiceArrivalSchema>;
+export type VoiceListenStatePayload = z.infer<typeof VoiceListenStateMessageSchema>["payload"];
 export type VoiceNavigateFindChatsResponsePayload = z.infer<
   typeof VoiceNavigateFindChatsResponseSchema
 >["payload"];

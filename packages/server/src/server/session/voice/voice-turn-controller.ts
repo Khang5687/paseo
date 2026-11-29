@@ -66,6 +66,12 @@ export interface VoiceTurnController {
   appendClientChunk(input: { audioBase64: string; format: string }): Promise<void>;
   /** Shorter confirm window while a short command word is expected; `null` restores the default. */
   setSpeechConfirmMs(ms: number | null): void;
+  /**
+   * The mic flow closed the mic: forget listening audio (the STT pre-roll and the VAD's
+   * unconfirmed speech) so it never joins the turn after the next wake. A turn being captured
+   * is kept.
+   */
+  dropListeningAudio(): void;
 }
 
 interface TranscriptSegmentMeta {
@@ -524,6 +530,15 @@ export function createVoiceTurnController(params: {
 
     setSpeechConfirmMs(ms: number | null): void {
       detector.setSpeechConfirmMs?.(ms);
+    },
+
+    dropListeningAudio(): void {
+      void runSerial(async () => {
+        if (state.status !== "listening") return;
+        sttPreroll = [];
+        sttPrerollBytes = 0;
+        detector.reset();
+      });
     },
 
     async appendClientChunk(input): Promise<void> {

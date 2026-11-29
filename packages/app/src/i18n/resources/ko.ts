@@ -2353,6 +2353,14 @@ export const ko: TranslationResources = {
       hearingAid: "{{name}} (보청기)",
       toast: "마이크: {{name}}",
     },
+    listen: {
+      asleep: "절전 중",
+      asleepLong: "에이전트가 작업하는 동안 마이크가 절전 중입니다",
+      replyWindow: "{{seconds}}초",
+      replyWindowLong: "내 차례: {{seconds}}초",
+      waiting: "탭하여 깨우기",
+      waitingLong: "깨울 때까지 마이크가 절전 중입니다",
+    },
   },
   rewind: {
     tooltip: "이 메시지로 되감기",
@@ -3179,6 +3187,16 @@ export const ko: TranslationResources = {
         sendModeAutoHint: '잠시 멈추면 보냅니다. 삐 소리 직후 "cancel"이라고 말하면 취소됩니다.',
         sendModeOverHint:
           '"over"로 끝내면 보냅니다. 삐 소리 직후 "cancel"이라고 말하면 취소됩니다.',
+        listenMode: "마이크",
+        listenModeAlways: "항상 켜짐",
+        listenModeWake: "호출어",
+        listenModeAlwaysHint: "음성이 켜져 있는 동안 말하는 모든 것을 듣습니다.",
+        listenModeWakeHint:
+          "에이전트가 작업하는 동안 절전하고, 응답 후 몇 초 동안 듣습니다. 패널을 탭하면 깨어납니다.",
+        replyWindow: "응답 후 듣기",
+        replyWindowHint: "에이전트가 말한 뒤 마이크가 열려 있는 시간입니다.",
+        replyWindowOff: "끄기",
+        replyWindowSeconds: "{{seconds}}초",
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',

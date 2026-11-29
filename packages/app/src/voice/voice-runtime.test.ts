@@ -30,6 +30,7 @@ function createSessionAdapter(serverId = "server-1"): VoiceSessionAdapter {
     sendVoiceAudioChunk: vi.fn().mockResolvedValue(undefined),
     audioPlayed: vi.fn().mockResolvedValue(undefined),
     abortRequest: vi.fn().mockResolvedValue(undefined),
+    wake: vi.fn().mockResolvedValue(undefined),
     setAssistantAudioPlaying: vi.fn(),
   };
 }
@@ -106,6 +107,44 @@ describe("voice runtime", () => {
       activeServerId: "server-1",
       activeAgentId: "agent-1",
     });
+  });
+
+  it("shows only the active host's mic state, with the window's end on this clock, until voice ends", async () => {
+    const omen = createSessionAdapter("omen");
+    const mac = createSessionAdapter("mac");
+    const { runtime } = createRuntime();
+    runtime.registerSession(omen);
+    runtime.registerSession(mac);
+    await runtime.startVoice("omen", "omen-chat");
+
+    const now = Date.now();
+    runtime.onListenStateChanged("omen", {
+      state: "reply_window",
+      mode: "wake",
+      windowMs: 8000,
+      remainingMs: 8000,
+    });
+    expect(runtime.getSnapshot().listenState).toEqual({
+      state: "reply_window",
+      mode: "wake",
+      endsAt: now + 8000,
+    });
+
+    // Another host's state and a state this app does not know change nothing visible.
+    runtime.onListenStateChanged("mac", { state: "asleep", mode: "wake" });
+    expect(runtime.getSnapshot().listenState?.state).toBe("reply_window");
+    runtime.onListenStateChanged("omen", { state: "dozing", mode: "wake" });
+    expect(runtime.getSnapshot().listenState).toBeNull();
+
+    runtime.onListenStateChanged("omen", { state: "waiting_for_wake", mode: "wake" });
+    runtime.wake("tap");
+    expect(omen.wake).toHaveBeenCalledWith("tap");
+    expect(mac.wake).not.toHaveBeenCalled();
+
+    await runtime.stopVoice();
+    expect(runtime.getSnapshot().listenState).toBeNull();
+    runtime.wake("tap");
+    expect(omen.wake).toHaveBeenCalledTimes(1);
   });
 
   it("tells the new host where voice came from when it moves to another host", async () => {

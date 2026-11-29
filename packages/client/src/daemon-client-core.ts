@@ -5658,6 +5658,7 @@ export class DaemonClientCore {
    * `navigation`: this client moves voice to the chat a spoken "go to" names (`voice.navigate`).
    * `navigationHosts`: it also answers `voice.navigate.find_chats.request` for its other hosts.
    * `arrival`: voice just moved here from another host (what to say, and where "go back" goes).
+   * `micFlow`: this client shows `voice.listen_state` and can wake a sleeping mic (`wakeVoice`).
    */
   async setVoiceMode(
     enabled: boolean,
@@ -5666,6 +5667,7 @@ export class DaemonClientCore {
       navigation?: boolean;
       navigationHosts?: boolean;
       arrival?: VoiceArrival;
+      micFlow?: boolean;
     } = {},
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
@@ -5677,6 +5679,7 @@ export class DaemonClientCore {
       ...(options.navigation ? { navigation: true } : {}),
       ...(options.navigationHosts ? { navigationHosts: true } : {}),
       ...(options.arrival ? { arrival: options.arrival } : {}),
+      ...(options.micFlow ? { micFlow: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,
@@ -5706,6 +5709,11 @@ export class DaemonClientCore {
 
   async sendVoiceAudioChunk(audio: string, format: string, isLast = false): Promise<void> {
     return this.sendSessionMessageStrict({ type: "voice_audio_chunk", audio, format, isLast });
+  }
+
+  /** Open a sleeping mic (the wake word, a tap). Fire-and-forget: the mic state comes back as `voice.listen_state`. */
+  async wakeVoice(source?: string): Promise<void> {
+    return this.sendSessionMessageStrict({ type: "voice.wake", ...(source ? { source } : {}) });
   }
 
   async startDictationStream(dictationId: string, format: string): Promise<void> {

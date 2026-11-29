@@ -3,6 +3,7 @@ import type {
   AgentStreamEventPayload,
   SessionOutboundMessage,
   VoiceArrival,
+  VoiceListenStatePayload,
 } from "@getpaseo/protocol/messages";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import type { DaemonServerInfo } from "@/stores/session-store";
@@ -48,6 +49,49 @@ export interface VoiceRuntimeSnapshot {
   isMuted: boolean;
   activeServerId: string | null;
   activeAgentId: string | null;
+  /** The daemon's mic flow; null when the host does not have it or voice is off. */
+  listenState: VoiceListenView | null;
+}
+
+/**
+ * When the daemon turns speech into turns. "always" mode is always `listening`. In "wake" mode
+ * the mic sleeps after a send (`asleep`), opens after the agent speaks (`reply_window`, until
+ * `endsAt` on this device's clock) and then waits for the wake word or a tap.
+ */
+export interface VoiceListenView {
+  state: "listening" | "asleep" | "reply_window" | "waiting_for_wake";
+  mode: "always" | "wake";
+  endsAt: number | null;
+}
+
+const LISTEN_STATES: Record<VoiceListenView["state"], true> = {
+  listening: true,
+  asleep: true,
+  reply_window: true,
+  waiting_for_wake: true,
+};
+
+function isListenState(state: string): state is VoiceListenView["state"] {
+  return Object.hasOwn(LISTEN_STATES, state);
+}
+
+function toListenView(payload: VoiceListenStatePayload, now: number): VoiceListenView | null {
+  const { state } = payload;
+  if (!isListenState(state)) return null;
+  return {
+    state,
+    mode: payload.mode === "wake" ? "wake" : "always",
+    endsAt:
+      state === "reply_window" && payload.remainingMs !== undefined
+        ? now + payload.remainingMs
+        : null,
+  };
+}
+
+function listenViewsEqual(left: VoiceListenView | null, right: VoiceListenView | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return left.state === right.state && left.mode === right.mode && left.endsAt === right.endsAt;
 }
 
 export interface VoiceRuntimeTelemetrySnapshot {
@@ -62,6 +106,8 @@ export interface VoiceSessionAdapter {
   sendVoiceAudioChunk(audioData: string, mimeType: string): Promise<void>;
   audioPlayed(chunkId: string): Promise<void>;
   abortRequest(): Promise<void>;
+  /** Open a sleeping mic; a host without the mic flow ignores it. */
+  wake(source: string): Promise<void>;
   setAssistantAudioPlaying(isPlaying: boolean): void;
 }
 
@@ -133,6 +179,7 @@ const INITIAL_SNAPSHOT: VoiceRuntimeSnapshot = {
   isMuted: false,
   activeServerId: null,
   activeAgentId: null,
+  listenState: null,
 };
 
 const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -150,7 +197,8 @@ function snapshotsEqual(left: VoiceRuntimeSnapshot, right: VoiceRuntimeSnapshot)
     left.isVoiceSwitching === right.isVoiceSwitching &&
     left.isMuted === right.isMuted &&
     left.activeServerId === right.activeServerId &&
-    left.activeAgentId === right.activeAgentId
+    left.activeAgentId === right.activeAgentId &&
+    listenViewsEqual(left.listenState, right.listenState)
   );
 }
 
@@ -190,6 +238,9 @@ export interface VoiceRuntime {
   onAssistantAudioFinished(serverId: string): void;
   onTranscriptionResult(serverId: string, text: string): void;
   onServerSpeechStateChanged(serverId: string, isSpeaking: boolean): void;
+  onListenStateChanged(serverId: string, payload: VoiceListenStatePayload): void;
+  /** The overlay or black screen was tapped, or the wake word was heard. */
+  wake(source: string): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
 }
 
@@ -742,6 +793,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         phase: "starting",
         activeServerId: serverId,
         activeAgentId: agentId,
+        listenState: null,
       }));
 
       try {
@@ -938,6 +990,21 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       }));
       reconcileSegmentDurationTimer();
       reconcileCue();
+    },
+
+    onListenStateChanged(serverId, payload) {
+      // Accepted while starting too: the host sends the first state before it answers.
+      if (serverId !== state.snapshot.activeServerId || state.snapshot.phase === "disabled") {
+        return;
+      }
+      patchSnapshot((prev) => ({ ...prev, listenState: toListenView(payload, Date.now()) }));
+    },
+
+    wake(source) {
+      if (!state.snapshot.isVoiceMode) return;
+      getActiveSession()
+        ?.adapter.wake(source)
+        .catch((error) => console.warn("[VoiceRuntime] Failed to wake the mic:", error));
     },
 
     onTurnEvent(serverId, agentId, eventType) {

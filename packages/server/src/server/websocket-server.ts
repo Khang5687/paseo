@@ -157,6 +157,7 @@ import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js
 import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
+import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -1925,6 +1926,13 @@ export class VoiceAssistantWebSocketServer {
         turnDetection: () => this.speech?.resolveTurnDetection() ?? null,
         sendMode: () =>
           parseVoiceSendMode(this.daemonConfigStore.get().features?.voiceMode.sendMode),
+        listenMode: () =>
+          this.daemonConfigStore.get().features?.voiceMode.listenMode === "wake"
+            ? "wake"
+            : "always",
+        replyWindowMs: () =>
+          (this.daemonConfigStore.get().features?.voiceMode.replyWindowSeconds ??
+            DEFAULT_REPLY_WINDOW_SECONDS) * 1000,
         speechSpeed: () =>
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
         sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
@@ -2343,6 +2351,8 @@ export class VoiceAssistantWebSocketServer {
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.
         voiceSideHelper: true,
+        // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+        voiceMicFlow: true,
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigateHosts: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
