@@ -221,6 +221,8 @@ export default defineConfig({
       "zustand",
       "zustand/middleware",
       "zod",
+      // Imported through the composer and the answer-files button; found only mid-run otherwise.
+      "expo-document-picker",
       "htmlparser2",
       "markdown-it",
       "turndown",

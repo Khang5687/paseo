@@ -160,3 +160,7 @@ export const Laptop = StubIcon;
 export const Network = StubIcon;
 export const PcCase = StubIcon;
 export const Waypoints = StubIcon;
+export const CalendarClock = StubIcon;
+export const HardDriveDownload = StubIcon;
+export const Hourglass = StubIcon;
+export const NotebookPen = StubIcon;
