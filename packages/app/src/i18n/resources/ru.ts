@@ -2567,7 +2567,7 @@ export const ru: TranslationResources = {
       updateAvailable: "Готово к установке",
       updateCurrent: "У вас новейшая сборка",
       upToDate: "Обновлено",
-      whatsNew: "Что нового",
+      whatsNew: "Сборки форка",
       whatsNewHint: "Все изменения каждой сборки",
     },
     updatedToast: "Обновлено до сборки {{build}}",

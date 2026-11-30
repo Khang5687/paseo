@@ -2556,7 +2556,7 @@ export const en = {
       updateAvailable: "Ready to install",
       updateCurrent: "You run the newest build",
       upToDate: "Up to date",
-      whatsNew: "What's new",
+      whatsNew: "Fork builds",
       whatsNewHint: "Every change in each build",
     },
     updatedToast: "Updated to build {{build}}",

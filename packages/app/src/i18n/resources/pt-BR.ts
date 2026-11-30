@@ -2566,7 +2566,7 @@ export const ptBR: TranslationResources = {
       updateAvailable: "Pronta para instalar",
       updateCurrent: "Você usa o build mais recente",
       upToDate: "Atualizado",
-      whatsNew: "Novidades",
+      whatsNew: "Versões do fork",
       whatsNewHint: "Cada mudança de cada build",
     },
     updatedToast: "Atualizado para o build {{build}}",

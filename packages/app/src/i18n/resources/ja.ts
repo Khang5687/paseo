@@ -2550,7 +2550,7 @@ export const ja: TranslationResources = {
       updateAvailable: "インストールできます",
       updateCurrent: "最新ビルドを使っています",
       upToDate: "最新です",
-      whatsNew: "新機能",
+      whatsNew: "フォークのビルド",
       whatsNewHint: "各ビルドのすべての変更",
     },
     updatedToast: "ビルド {{build}} にアップデートしました",

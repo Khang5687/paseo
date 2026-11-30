@@ -2497,7 +2497,7 @@ export const zhCN: TranslationResources = {
       updateAvailable: "可以安装",
       updateCurrent: "你使用的是最新构建",
       upToDate: "已是最新",
-      whatsNew: "新功能",
+      whatsNew: "分支构建",
       whatsNewHint: "每个构建的每项更改",
     },
     updatedToast: "已更新到构建 {{build}}",

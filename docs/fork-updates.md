@@ -38,7 +38,7 @@ Restart runs `$PASEO_HOME/fork-daemon/update` detached (`packages/desktop/src/fe
 
 ## Settings › About
 
-Fork builds add four rows under App version: This device, Newest build ("N changes since yours"), Update (the same button as the card), and What's new (every build the feed keeps, with its PRs, the update's builds marked New).
+Fork builds add four rows under App version: This device, Newest build ("N changes since yours"), Update (the same button as the card), and Fork builds (every build the feed keeps, with its PRs, the update's builds marked New). The row is not called "What's new" because About already has Paseo's own release-notes row by that name; the card's button keeps "What's new".
 
 ## First rollout
 
@@ -52,5 +52,5 @@ Builds made before this feature carry no identity and no update launcher, so the
    - Write a feed in a scratch dir with two records: an old build whose sha you will claim, and a newer one with `phone: {path, bytes, sha256}` pointing at any file and some `changes`.
    - Start a dev daemon with `PASEO_FORK_UPDATES_FEED=<feed>`. Run the server alone (`npm run dev --workspace=@getpaseo/server` with `PASEO_HOME` and `PASEO_LISTEN` set) under `devrun`; `scripts/dev-daemon.sh` also starts the protocol and client watchers, which this check does not need.
    - Start Expo in `packages/app` under `devrun` with `EXPO_PUBLIC_LOCAL_DAEMON=localhost:<port>`, `PASEO_FORK_BUILD_SHA=<old sha>`, `PASEO_FORK_BUILD_TIME=<iso time>`, `--max-workers 1` and `DEVRUN_MEMORY_MAX=4G`; the default 3 GB cap ran Metro's web bundle out of memory. Open it at 390×844. A browser profile that used the same port before remembers its old host: clear the origin's localStorage and IndexedDB first.
-   - You should see "Update ready · … · downloaded" at the bottom of the sidebar, "Saved on this device 1", and the four rows in Settings › About; the What's new row opens the build list with New and This device badges. To see "waiting for Wi-Fi", clear the saved copy and define `navigator.connection` as `{type: "cellular"}` before the app loads (Puppeteer `evaluateOnNewDocument`); Download now then fetches it.
+   - You should see "Update ready · … · downloaded" at the bottom of the sidebar, "Saved on this device 1", and the four rows in Settings › About; the Fork builds row opens the build list with New and This device badges. To see "waiting for Wi-Fi", clear the saved copy and define `navigator.connection` as `{type: "cellular"}` before the app loads (Puppeteer `evaluateOnNewDocument`); Download now then fetches it.
 4. A real phone and a real Mac need a fork build with this feature installed by hand first (see First rollout); then the next `fork-build.mjs` that changes the app sends the push.

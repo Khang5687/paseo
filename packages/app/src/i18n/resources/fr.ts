@@ -2588,7 +2588,7 @@ export const fr: TranslationResources = {
       updateAvailable: "Prête à installer",
       updateCurrent: "Vous utilisez le dernier build",
       upToDate: "À jour",
-      whatsNew: "Nouveautés",
+      whatsNew: "Versions du fork",
       whatsNewHint: "Chaque changement de chaque build",
     },
     updatedToast: "Mis à jour vers le build {{build}}",
