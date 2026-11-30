@@ -198,6 +198,7 @@ describe("update pushes", () => {
       newest: null,
       updateAvailable: false,
       changes: [],
+      builds: [],
     });
   });
 });

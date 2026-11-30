@@ -8,6 +8,7 @@ import {
   resolveForkUpdate,
   type ForkFeed,
   type ForkUpdatePlatform,
+  type ForkFeedBuild,
   type ForkUpdateResolution,
 } from "./feed.js";
 
@@ -42,6 +43,8 @@ export interface ForkUpdatesDeps {
 export interface ForkUpdateStatus extends ForkUpdateResolution {
   /** False when this host has no feed: it is not the build host. */
   feed: boolean;
+  /** Every build the feed keeps, newest first. */
+  builds: ForkFeedBuild[];
 }
 
 /** "Nov 30 · 08:56" in this host's time zone, as the build list and the push say it. */
@@ -120,7 +123,9 @@ export class ForkUpdatesService {
   }): Promise<ForkUpdateStatus> {
     return this.serialize(async () => {
       const changed = await this.reloadFeed();
-      if (!this.feed) return { feed: false, newest: null, updateAvailable: false, changes: [] };
+      if (!this.feed) {
+        return { feed: false, newest: null, updateAvailable: false, changes: [], builds: [] };
+      }
       const resolution = resolveForkUpdate(this.feed, input);
       const token = input.pushToken?.trim();
       if (input.platform === "android" && token) {
@@ -138,7 +143,7 @@ export class ForkUpdatesService {
       }
       // A build this read found first still reaches the other phones; the answer does not wait.
       if (changed) void this.notifyPhones();
-      return { feed: true, ...resolution };
+      return { feed: true, ...resolution, builds: this.feed.builds };
     });
   }
 

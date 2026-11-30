@@ -1,0 +1,154 @@
+import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
+
+// Fork-only (Khang5687/paseo): the fork update feed in the app. The build host's daemon says
+// which fork build is newest; this decides what the card and Settings › About show and what the
+// phone does next. See docs/fork-updates.md.
+
+export type ForkUpdatePlatform = "android" | "mac";
+
+/** The sidebar card's id; the phone sidebar shows only this card. */
+export const FORK_UPDATE_CALLOUT_ID = "fork-update";
+
+/** The fork main commit this app was built from. */
+export interface ForkBuildIdentity {
+  id: string | null;
+  sha: string;
+  builtAt: string | null;
+}
+
+/** What one host's feed said, for the first host that has a feed. */
+export interface ForkUpdateSource {
+  serverId: string;
+  status: ForkUpdatesStatus;
+}
+
+/** The phone's copy of the newest APK. */
+export type ForkUpdateDownload =
+  | { kind: "none" }
+  | { kind: "waitingWifi" }
+  | { kind: "downloading"; percent: number }
+  | { kind: "ready" }
+  | { kind: "failed"; message: string };
+
+/** The Mac's Restart: the install script runs, then the window restarts. */
+export type ForkUpdateInstall =
+  | { kind: "idle" }
+  | { kind: "running" }
+  | { kind: "failed"; message: string };
+
+/** The host to update from: the first one whose daemon has a feed (the build host). */
+export function pickForkUpdateSource(
+  answers: readonly ForkUpdateSource[],
+): ForkUpdateSource | null {
+  return answers.find((answer) => answer.status.feed) ?? null;
+}
+
+/**
+ * The phone's next step for an update it has not installed. A saved copy of the right size is
+ * ready. Without one it downloads on Wi-Fi by itself, or when the owner asked; on mobile data it
+ * waits.
+ */
+export function nextPhoneStep(input: {
+  savedBytes: number | null;
+  expectedBytes: number | null;
+  onUnmeteredNetwork: boolean;
+  asked: boolean;
+}): "ready" | "download" | "waitWifi" {
+  if (input.savedBytes !== null && input.savedBytes === input.expectedBytes) return "ready";
+  if (input.asked || input.onUnmeteredNetwork) return "download";
+  return "waitWifi";
+}
+
+/** "Nov 30 · 08:56", in this device's time zone; the build list and the push say it the same. */
+export function formatForkBuildLabel(builtAt: string | null | undefined, locale?: string): string {
+  if (!builtAt) return "";
+  const date = new Date(builtAt);
+  if (Number.isNaN(date.getTime())) return builtAt;
+  const day = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" }).format(date);
+  const time = new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+  return `${day} · ${time}`;
+}
+
+/** A change as the What's new list shows it: `#245 Update card`, or the upstream sync's title. */
+export function formatForkChange(change: { pr: number | null; title: string }): string {
+  return change.pr === null ? change.title : `#${change.pr} ${change.title}`;
+}
+
+export interface ForkBuildEntry {
+  id: string;
+  builtAt: string;
+  changes: ForkUpdatesStatus["builds"][number]["changes"];
+  /** Part of the update this app has not installed yet. */
+  isNew: boolean;
+  /** The build this app runs. */
+  isYours: boolean;
+}
+
+/** The feed's builds, newest first, marked with the one this app runs and the update's builds. */
+export function describeForkBuilds(status: ForkUpdatesStatus, ownSha: string): ForkBuildEntry[] {
+  const ownIndex = status.builds.findIndex((build) => build.sha === ownSha);
+  const newestIndex = status.builds.findIndex((build) => build.id === status.newest?.id);
+  return status.builds.map((build, index) => ({
+    id: build.id,
+    builtAt: build.builtAt,
+    changes: build.changes,
+    isYours: index === ownIndex,
+    // Builds after the newest app build changed only tests or scripts: not in this update.
+    isNew: status.updateAvailable && index >= newestIndex && (ownIndex === -1 || index < ownIndex),
+  }));
+}
+
+export type ForkUpdateCardAction = "whatsNew" | "update" | "downloadNow" | "restart" | "retry";
+
+export type ForkUpdateCard =
+  | { kind: "phoneReady"; actions: ForkUpdateCardAction[] }
+  | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
+  | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
+  | { kind: "downloadFailed"; message: string; actions: ForkUpdateCardAction[] }
+  | { kind: "macReady"; actions: ForkUpdateCardAction[] }
+  | { kind: "installing"; actions: ForkUpdateCardAction[] }
+  | { kind: "installFailed"; message: string; actions: ForkUpdateCardAction[] };
+
+/**
+ * The sidebar card. It shows while an update waits and has no close button: it leaves when this
+ * app runs the newest build.
+ */
+export function describeForkUpdateCard(input: {
+  platform: ForkUpdatePlatform;
+  updateAvailable: boolean;
+  download: ForkUpdateDownload;
+  install: ForkUpdateInstall;
+}): ForkUpdateCard | null {
+  if (!input.updateAvailable) return null;
+  if (input.platform === "mac") {
+    if (input.install.kind === "running") return { kind: "installing", actions: [] };
+    if (input.install.kind === "failed") {
+      return {
+        kind: "installFailed",
+        message: input.install.message,
+        actions: ["whatsNew", "restart"],
+      };
+    }
+    return { kind: "macReady", actions: ["whatsNew", "restart"] };
+  }
+  switch (input.download.kind) {
+    case "ready":
+      return { kind: "phoneReady", actions: ["whatsNew", "update"] };
+    case "waitingWifi":
+      return { kind: "waitingWifi", actions: ["whatsNew", "downloadNow"] };
+    case "downloading":
+      return { kind: "downloading", percent: input.download.percent, actions: ["whatsNew"] };
+    case "failed":
+      return {
+        kind: "downloadFailed",
+        message: input.download.message,
+        actions: ["whatsNew", "retry"],
+      };
+    case "none":
+      return null;
+  }
+}

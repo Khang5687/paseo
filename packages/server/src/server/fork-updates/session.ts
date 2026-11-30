@@ -32,6 +32,7 @@ export class ForkUpdatesSession {
         newest: null,
         updateAvailable: false,
         changes: [],
+        builds: [],
         error: getErrorMessage(error),
       };
     });
@@ -40,7 +41,7 @@ export class ForkUpdatesSession {
 
   private async status(msg: StatusRequest): Promise<StatusPayload> {
     const platform = parseForkUpdatePlatform(msg.platform);
-    const empty = { feed: false, newest: null, updateAvailable: false, changes: [] };
+    const empty = { feed: false, newest: null, updateAvailable: false, changes: [], builds: [] };
     const status = platform
       ? await this.service.status({ platform, sha: msg.sha, pushToken: msg.pushToken })
       : empty;
@@ -61,6 +62,7 @@ export class ForkUpdatesSession {
         : null,
       updateAvailable: status.updateAvailable,
       changes: status.changes,
+      builds: status.builds.map(({ id, sha, builtAt, changes }) => ({ id, sha, builtAt, changes })),
       error: null,
     };
   }

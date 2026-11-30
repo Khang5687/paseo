@@ -19,6 +19,14 @@ export const ForkUpdateBuildSchema = z.object({
   bytes: z.number().nullable(),
 });
 
+/** One build of fork main in the feed, for the "What's new" list. */
+export const ForkUpdateFeedBuildSchema = z.object({
+  id: z.string(),
+  sha: z.string(),
+  builtAt: z.string(),
+  changes: z.array(ForkUpdateChangeSchema),
+});
+
 /**
  * Asks for the newest build of one app. `platform` is `android` or `mac`; it is open so a later
  * app does not break old daemons. `sha` is the fork main commit the asking app was built from.
@@ -45,6 +53,8 @@ export const ForkUpdatesStatusResponseSchema = z.object({
     // Changes between the app's build and `newest`, newest first. When the feed no longer has
     // the app's build, these are the changes the feed still has.
     changes: z.array(ForkUpdateChangeSchema),
+    // Every build the feed keeps, newest first, whether or not it changed this app.
+    builds: z.array(ForkUpdateFeedBuildSchema),
     error: z.string().nullable(),
   }),
 });

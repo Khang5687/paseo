@@ -12,6 +12,7 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { findNote } from "@/notes/find-note";
 import { openNote } from "@/notes/open-note";
 import { useSendToStore } from "@/send-to/store";
+import { openForkUpdateFromPush } from "@/fork-updates/store";
 import { createNotificationOpenRouter } from "../model";
 import { createNotificationOpenSource } from "../source";
 
@@ -54,6 +55,7 @@ const notificationRouter = createNotificationOpenRouter({
   resolveNote: ({ serverId, noteId }) => findNote(serverId, noteId),
   openNote,
   openSentFile: async (target) => useSendToStore.getState().tap(target),
+  openForkUpdate: (target) => openForkUpdateFromPush(target.serverId),
   whenReadyToNavigate: () =>
     ready
       ? Promise.resolve()
