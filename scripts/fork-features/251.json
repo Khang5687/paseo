@@ -1,0 +1,6 @@
+{
+  "pr": 251,
+  "title": "fix(fork): copy upstream's precompress step into the fork desktop build",
+  "tests": [],
+  "untested": "build script; the fork build's desktop step runs it"
+}
