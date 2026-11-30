@@ -27,7 +27,7 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 Agent 运行期间也可以开启语音模式，并随时说话。麦克风设为 **唤醒词** 时，Agent 工作期间要先唤醒它（见 [麦克风何时收听](#when-the-mic-listens)）。
 
-- 你一开口，正在播放的语音回复会立刻停止，Agent 继续工作。
+- Agent 朗读时，只有停止词能打断它的声音："Jarvis"、"hey Jarvis"、"wait"、"stop"、"hold on"，或越南语 "khoan"、"dừng lại"、"chờ đã"、"thôi"。停止词要放在最前面："wait, run the tests" 会停止朗读并发送 "run the tests"；只说 "stop" 只会停止朗读。其他说话声，以及扬声器传回的 Agent 自己的声音，都不会打断朗读，也不会被发送。轻点语音面板，或在黑屏上双击退出黑屏，也会停止朗读。无论哪种方式，Agent 都会继续工作。
 - 你说完后，消息会加入 Agent 正在进行的轮次，与使用 **引导（Steer）** 发送方式输入的文字消息相同。如果 Agent 空闲，则开始新一轮。
 - 要停止 Agent，请按 **停止**（红色方块）。语音开启且 Agent 运行时，它位于语音面板的末端。说话不会停止 Agent，结束语音也不会：挂断按钮和语音快捷键只关闭语音。
 - 语音模式通过重新加载会话，为 Agent 配置语音提示和 `speak` 工具，而重新加载会结束正在运行的轮次。如果你在 Agent 运行期间开启语音模式，Paseo 会等这一轮结束后再应用它们。在此之前，你的消息会在没有 `speak` 工具的情况下送达 Agent，所以它用普通聊天消息回答，而不是朗读。运行期间关闭语音模式，同样会等这一轮结束。
@@ -65,7 +65,7 @@ Agent 运行期间也可以开启语音模式，并随时说话。麦克风设�
 - 英文：“stop listening”、“stop listening to me”、“voice off”。
 - 越南语：“tắt nghe”、“đừng nghe nữa”、“tắt giọng nói”。
 
-任何状态下都有效：消息正在等待那两秒时（这条消息会被丢弃，不会发送）、Paseo 等你说 “yes” 时，以及 Agent 正在朗读时（这时请说较长的 “stop listening to me”，或等这句读完再说）。只有整句都是这个词时才算：“I told it to stop listening for events” 会作为消息发送。需要 App 和主机都支持该功能。
+任何状态下都有效：消息正在等待那两秒时（这条消息会被丢弃，不会发送）、Paseo 等你说 “yes” 时，以及 Agent 正在朗读时。只有整句都是这个词时才算：“I told it to stop listening for events” 会作为消息发送。需要 App 和主机都支持该功能。
 
 ## 麦克风何时收听 {#when-the-mic-listens}
 

@@ -29,7 +29,7 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
-- When you start speaking, spoken replies stop playing at once. The agent keeps working.
+- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. Other speech, and the agent's own voice coming back through the speaker, never cut it and are not sent. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
 - Voice mode gives the agent a voice prompt and a `speak` tool by reloading its session, and a reload ends a running turn. If you start voice mode during a run, Paseo waits for the run to finish and then applies them. Until then your messages reach the agent without the `speak` tool, so it answers in normal chat messages instead of speaking. Turning voice mode off during a run waits for the run to finish in the same way.
@@ -67,7 +67,7 @@ Say "stop listening" by itself and voice turns fully off, the same as the hang-u
 - English: "stop listening", "stop listening to me", "voice off".
 - Vietnamese: "tắt nghe", "đừng nghe nữa", "tắt giọng nói".
 
-It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking (say the longer "stop listening to me" then, or wait for the sentence to end). Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
+It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking. Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
 
 ## When the Mic Listens
 

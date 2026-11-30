@@ -55,6 +55,8 @@ function setup(options: { registerThrows?: boolean } = {}) {
   const detector = new FakeDetector();
   const stt = new FakeStt();
   let speakHandler: VoiceSpeakHandler | undefined;
+  // Audio chunks the fake client has played; each synthesized text makes one chunk.
+  let played = 0;
 
   const tts: TextToSpeechProvider = {
     async synthesizeSpeech(text: string) {
@@ -67,7 +69,10 @@ function setup(options: { registerThrows?: boolean } = {}) {
       emitted.push(message);
       // The client confirms each audio chunk once it has played it.
       if (message.type === "audio_output") {
-        queueMicrotask(() => voice.handleAudioPlayed(message.payload.id));
+        queueMicrotask(() => {
+          voice.handleAudioPlayed(message.payload.id);
+          played += 1;
+        });
       }
     },
     loadAgent: async (agentId) =>
@@ -107,8 +112,13 @@ function setup(options: { registerThrows?: boolean } = {}) {
     },
   });
 
-  /** One finished spoken turn: the user starts talking, stops, and the transcript arrives. */
+  /**
+   * One finished spoken turn: the user waits for the read-back to end (speech over it is dropped
+   * unless it opens with a stop word), starts talking, stops, and the transcript arrives.
+   */
   async function say(transcript: string): Promise<void> {
+    await vi.waitFor(() => expect(played).toBe(synthesized.length));
+    await settle();
     detector.emit("speech_started");
     await settle();
     detector.emit("speech_stopped");
@@ -134,6 +144,8 @@ function setup(options: { registerThrows?: boolean } = {}) {
     synthesized,
     spoken: () => synthesized.join(" "),
     say,
+    /** Waits until a read-back reached text-to-speech, so `say` waits for it to finish. */
+    readingStarted: () => vi.waitFor(() => expect(synthesized.length).toBeGreaterThan(0)),
     speak: (text: string) => {
       if (!speakHandler) throw new Error("speak handler not registered");
       return speakHandler({ text, callerAgentId: AGENT_ID });
@@ -208,6 +220,7 @@ describe("VoiceSession question read-back", () => {
       questionCard("q1", [{ question: "Ship it?", header: "Ship", options: ["Yes", "No"] }]),
     );
 
+    await t.readingStarted();
     await t.say("yes");
 
     expect(t.interrupted).toEqual([]);
@@ -289,6 +302,7 @@ describe("VoiceSession question read-back", () => {
       questionCard("q1", [{ question: "Ship it?", header: "Ship", options: ["Yes", "No"] }]),
     );
 
+    await t.readingStarted();
     await t.say("dismiss");
 
     expect(t.permissionResponses).toEqual([
@@ -306,6 +320,7 @@ describe("VoiceSession question read-back", () => {
       questionCard("q1", [{ question: "Ship it?", header: "Ship", options: ["Yes", "No"] }]),
     );
 
+    await t.readingStarted();
     t.voice.handlePermissionResolved(AGENT_ID, "q1");
     await t.say("yes");
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
@@ -391,6 +406,7 @@ describe("VoiceSession permission read-back", () => {
     const t = setup();
     await t.voice.handleSetVoiceMode(true, AGENT_ID);
     t.voice.announcePermissionRequest(AGENT_ID, bashPrompt);
+    await t.readingStarted();
     t.voice.handlePermissionResolved(AGENT_ID, bashPrompt.id);
 
     await t.say("stop that");

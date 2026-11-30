@@ -26,7 +26,7 @@ interface VoiceContextValue extends VoiceRuntimeSnapshot {
   stopVoice: () => Promise<void>;
   isVoiceModeForAgent: (serverId: string, agentId: string) => boolean;
   toggleMute: () => void;
-  /** Open a sleeping mic (`listenState` "asleep" or "waiting_for_wake"). */
+  /** Open a sleeping mic (`listenState` "asleep" or "waiting_for_wake"), or cut the agent's voice. */
   wake: (source: string) => void;
 }
 

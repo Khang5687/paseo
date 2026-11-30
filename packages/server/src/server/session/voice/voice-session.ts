@@ -45,6 +45,7 @@ import {
   type VoiceListenState,
 } from "./mic-flow.js";
 import { VOICE_OFF_SPEECH, isStopListeningCommand } from "./stop-listening.js";
+import { matchStopWord, opensWithEchoOfSpeech } from "./stop-words.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
 import {
@@ -147,6 +148,19 @@ const HELPER_SPEECH_GRACE_MS = 1000;
 /** Longest a pending action can wait, however long the owner keeps talking. */
 const HELPER_PENDING_MAX_MS = 30_000;
 const HELPER_PICK_AGAIN_SPEECH = "Which one? Say a name or a number.";
+
+/** Speech that began while the agent spoke; `stopped` once a stop word cut the agent's voice. */
+interface SpeechOverPlayback {
+  startedAt: number;
+  stopped: boolean;
+}
+/** Finished sentences kept for the echo check of speech that outlasts them. */
+const RECENT_SPEECH_KEPT = 3;
+/**
+ * Speech that outlasts the agent's voice is its echo only when at least this many of the agent's
+ * words came back in a row; a one- or two-word answer often repeats an option it just read.
+ */
+const ECHO_MIN_WORDS_AFTER_SPEECH = 3;
 
 /** The mic flow on this session's settings; "always" with the default window when none are set. */
 function createMicFlow(
@@ -434,6 +448,11 @@ export class VoiceSession {
   private readonly micFlow: VoiceMicFlow;
   /** Waits for the agent's run to end after a spoken message, so a silent reply opens the mic. */
   private runEndWatch: AbortController | null = null;
+  /** The utterance that began over the agent's voice, until its transcript is handled. */
+  private speechOverPlayback: SpeechOverPlayback | null = null;
+  /** What the agent is saying now and just said, so its echo never counts as the owner's words. */
+  private readonly speakingNow: string[] = [];
+  private recentSpeech: string[] = [];
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -910,27 +929,31 @@ export class VoiceSession {
       sttLanguage: this.sttLanguage,
       callbacks: {
         onSpeechStarted: async () => {
-          // Voice STT providers return final transcripts only. Use the detector's
-          // confirmed speech event so interruption does not wait for transcription.
           this.sessionLogger.debug("Voice VAD speech_started");
-          this.emit({
-            type: "voice_input_state",
-            payload: {
-              isSpeaking: true,
-            },
-          });
           this.micFlow.ownerSpeechStarted();
           this.sendGate.handleSpeechStarted();
           this.refreshSmartEnd();
-          this.handleVoiceSpeechStart();
+          if (this.activePlaybacks > 0) {
+            // While the agent speaks only a stop word stops it (`stop-words.ts`); until one is
+            // heard the app is not told, because the app stops its player on `isSpeaking`.
+            this.speechOverPlayback = { startedAt: Date.now(), stopped: false };
+            return;
+          }
+          this.speechOverPlayback = null;
+          this.startOwnerSpeech();
         },
         onPartialTranscript: async ({ segmentId, transcript }) => {
           this.sessionLogger.debug(
             { segmentId, transcriptLength: transcript.trim().length },
             "Voice partial transcript",
           );
+          const over = this.speechOverPlayback;
+          if (over && !over.stopped) this.stopOnStopWord(over, transcript, "partial");
         },
         onSpeechStopped: async () => {
+          // Speech over the agent's voice with no stop word yet: nothing to show until its
+          // transcript says whether it was a stop word, a reply, or side talk.
+          if (this.speechOverPlayback?.stopped === false) return;
           this.handleVoiceSpeechStopped();
           this.setPhase("transcribing");
           this.emit({
@@ -968,8 +991,10 @@ export class VoiceSession {
             "Transcription result",
           );
           try {
+            const text = this.resolveSpeechOverPlayback(transcriptText);
+            if (text === null) return;
             await this.handleTranscriptionResultPayload({
-              text: transcriptText,
+              text,
               requestId,
               ...(language ? { language } : {}),
               duration: durationMs,
@@ -1999,12 +2024,20 @@ export class VoiceSession {
   }
 
   /**
-   * The wake word or a tap opens a sleeping mic. The soft cue plays only when the mic was closed,
-   * so the owner hears that it is listening again.
+   * The wake word or a tap opens a sleeping mic, and stops the agent's voice if it is speaking
+   * (the app stops its own player first). The soft cue plays when the mic was closed or the voice
+   * was cut, so the owner hears that it is listening.
    */
   handleWake(source: string | undefined): void {
-    if (!this.isVoiceMode || !this.micFlow.wake()) return;
-    this.sessionLogger.info({ source: source ?? null }, "Voice mic woken");
+    if (!this.isVoiceMode) return;
+    const wasSpeaking = this.activePlaybacks > 0;
+    if (wasSpeaking) {
+      this.ttsManager.cancelPendingPlaybacks("wake");
+      this.createAbortController();
+    }
+    const opened = this.micFlow.wake();
+    if (!opened && !wasSpeaking) return;
+    this.sessionLogger.info({ source: source ?? null, wasSpeaking }, "Voice mic woken");
     this.ttsManager
       .playAudio(
         wakeCuePcm(),
@@ -2092,8 +2125,7 @@ export class VoiceSession {
 
   /** A short fixed line played from memory (`TTSManager.playSpeechClip`). */
   private async speakClipAloud(text: string): Promise<void> {
-    this.activePlaybacks += 1;
-    this.refreshSpeechConfirm();
+    const done = this.startSpeaking(text);
     try {
       await this.ttsManager.playSpeechClip(
         text,
@@ -2101,8 +2133,7 @@ export class VoiceSession {
         this.abortController.signal,
       );
     } finally {
-      this.activePlaybacks -= 1;
-      this.refreshSpeechConfirm();
+      done();
     }
     this.logSpoken(text);
   }
@@ -2114,22 +2145,37 @@ export class VoiceSession {
     });
   }
 
-  /** Plays speech in voice mode; the VAD keeps its long window meanwhile so noise cannot cut it. */
+  /** Plays speech in voice mode; meanwhile only a stop word stops it (`stop-words.ts`). */
   private async playSpeech(text: string, signal: AbortSignal): Promise<void> {
-    this.activePlaybacks += 1;
-    this.refreshSpeechConfirm();
+    const done = this.startSpeaking(text);
     try {
       await this.ttsManager.generateAndWaitForPlayback(text, (msg) => this.emit(msg), signal, true);
     } finally {
-      this.activePlaybacks -= 1;
-      this.refreshSpeechConfirm();
+      done();
     }
   }
 
   /**
-   * The VAD confirm window. A short word ("cancel", "over", "go back", a chat name) lasts under the
-   * default 800 ms, so it needs the short window to be heard at all. Short while a send-gate word is
-   * expected, and, when the app can move voice, whenever no speech is playing.
+   * Counts a playback and keeps its text for the echo check while it plays and a little after
+   * (`opensWithEchoOfSpeech`). Returns the call that ends it.
+   */
+  private startSpeaking(text: string): () => void {
+    this.activePlaybacks += 1;
+    this.speakingNow.push(text);
+    this.refreshSpeechConfirm();
+    return () => {
+      this.activePlaybacks -= 1;
+      this.speakingNow.splice(this.speakingNow.indexOf(text), 1);
+      this.recentSpeech = [...this.recentSpeech, text].slice(-RECENT_SPEECH_KEPT);
+      this.refreshSpeechConfirm();
+    };
+  }
+
+  /**
+   * The VAD confirm window. A short word ("cancel", "over", "go back", a chat name, a stop word)
+   * lasts under the default 800 ms, so it needs the short window to be heard at all. Short while a
+   * send-gate word is expected, while speech plays (only a stop word acts on what is heard then),
+   * and, when the app can move voice or turn it off by voice, all the time.
    */
   private refreshSpeechConfirm(): void {
     // The mic flow follows the same activity: a short word expected or speech playing keeps the
@@ -2141,7 +2187,9 @@ export class VoiceSession {
     const short =
       this.expectingShortWord ||
       this.helperPending !== null ||
-      ((this.navigationEnabled || this.stopListeningEnabled) && this.activePlaybacks === 0);
+      this.activePlaybacks > 0 ||
+      this.navigationEnabled ||
+      this.stopListeningEnabled;
     const confirmMs = short ? SHORT_WORD_CONFIRM_MS : null;
     if (confirmMs === this.appliedSpeechConfirmMs) return;
     this.appliedSpeechConfirmMs = confirmMs;
@@ -2322,6 +2370,75 @@ export class VoiceSession {
    */
   handleAudioPlayed(id: string): void {
     this.ttsManager.confirmAudioPlayed(id);
+  }
+
+  /** Your speech begins a turn: the app and the daemon stop the agent's voice at once. */
+  private startOwnerSpeech(): void {
+    this.emit({ type: "voice_input_state", payload: { isSpeaking: true } });
+    this.handleVoiceSpeechStart();
+  }
+
+  /**
+   * Speech over the agent's voice stops it only when it opens with a stop word that is not the
+   * agent's own echo. A partial of one word waits for more: echo and a real "stop" look the same
+   * until the next words show whether they follow the agent's sentence. Returns true when it
+   * stopped the voice.
+   */
+  private stopOnStopWord(
+    over: SpeechOverPlayback,
+    transcript: string,
+    heardIn: "partial" | "final",
+  ): boolean {
+    const match = matchStopWord(transcript);
+    if (!match) return false;
+    if (heardIn === "partial" && transcript.trim().split(/\s+/).length < 2) return false;
+    // The agent's voice may have ended before the transcript came: its echo is in what it just said.
+    const spoken = [...this.speakingNow, ...this.recentSpeech];
+    if (opensWithEchoOfSpeech(transcript, spoken)) return false;
+    over.stopped = true;
+    this.sessionLogger.info(
+      { phrase: match.phrase, heardIn, sinceSpeechStartMs: Date.now() - over.startedAt },
+      "Stop word stopped the agent's voice",
+    );
+    this.startOwnerSpeech();
+    // Heard in the final transcript, the speech already ended: close the signal the app now shows.
+    if (heardIn === "final") this.handleVoiceSpeechStopped();
+    return true;
+  }
+
+  /**
+   * What a finished utterance that began over the agent's voice sends, or null to drop it. A whole
+   * "stop listening" stops the voice and keeps its words for the command path, stop word or not.
+   * After a stop word: the words that followed it. With none: your reply when the agent had
+   * already finished and the words are not its own echo; otherwise side talk, dropped.
+   */
+  private resolveSpeechOverPlayback(transcript: string): string | null {
+    const over = this.speechOverPlayback;
+    this.speechOverPlayback = null;
+    if (!over) return transcript;
+    if (this.stopListeningEnabled && isStopListeningCommand(transcript)) {
+      if (!over.stopped) {
+        over.stopped = true;
+        this.startOwnerSpeech();
+        this.handleVoiceSpeechStopped();
+      }
+      return transcript;
+    }
+    if (over.stopped || this.stopOnStopWord(over, transcript, "final")) {
+      return matchStopWord(transcript)?.rest ?? transcript;
+    }
+    if (
+      this.activePlaybacks === 0 &&
+      transcript &&
+      !opensWithEchoOfSpeech(transcript, this.recentSpeech, ECHO_MIN_WORDS_AFTER_SPEECH)
+    ) {
+      return transcript;
+    }
+    this.sessionLogger.info(
+      { transcriptLength: transcript.length },
+      "Speech over the agent's voice had no stop word; dropped",
+    );
+    return null;
   }
 
   /**
