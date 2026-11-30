@@ -5,6 +5,7 @@ import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import {
   appendSubmittedUserMessage,
   removeSubmittedUserMessage,
+  type ProviderSwitchItem,
   type UserMessageItem,
 } from "@/types/stream";
 
@@ -26,14 +27,26 @@ function forgetSentMessageImages(serverId: string, agentId: string, clientMessag
   useSentMessageImagesStore.getState().remove({ serverId, agentId, messageId: clientMessageId });
 }
 
-function appendUntrackedSubmission(serverId: string, agentId: string, message: UserMessageItem) {
+function appendUntrackedSubmission(
+  serverId: string,
+  agentId: string,
+  message: UserMessageItem,
+  options?: { providerSwitch?: ProviderSwitchItem },
+) {
   const session = useSessionStore.getState().sessions[serverId];
   if (!session) return;
   const tail = session.agentStreamTail.get(agentId) ?? [];
   const head = session.agentStreamHead.get(agentId) ?? [];
-  useSessionStore
-    .getState()
-    .setAgentStreamState(serverId, agentId, appendSubmittedUserMessage({ tail, head, message }));
+  useSessionStore.getState().setAgentStreamState(
+    serverId,
+    agentId,
+    appendSubmittedUserMessage({
+      tail,
+      head,
+      message,
+      providerSwitch: options?.providerSwitch,
+    }),
+  );
 }
 
 function removeUntrackedSubmission(
@@ -56,9 +69,9 @@ function removeUntrackedSubmission(
 
 function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   return {
-    begin: (agentId, message) => {
+    begin: (agentId, message, options) => {
       recordSentMessageImages(serverId, agentId, message);
-      appendUntrackedSubmission(serverId, agentId, message);
+      appendUntrackedSubmission(serverId, agentId, message, options);
     },
     accept: () => undefined,
     reject: (agentId, clientMessageId) => {
@@ -78,9 +91,9 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
     return createUntrackedMessageSubmissionWriter(serverId);
   }
   return {
-    begin: (agentId, message) => {
+    begin: (agentId, message, options) => {
       recordSentMessageImages(serverId, agentId, message);
-      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message);
+      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
     },
     accept: (agentId, clientMessageId) =>
       useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),

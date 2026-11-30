@@ -26,10 +26,9 @@ export const STATUS_RING_FRAME_SIZE = STATUS_RING_SIZE + STATUS_RING_HALO_INSET 
 export const STATUS_RING_TRACK_OPACITY = 0.3;
 export const STATUS_RING_HEAD_OPACITY = 0.9;
 
-// One period for every ring in the app. Each platform owns one mount-independent timeline: web
-// animations share an absolute document-timeline start, while native publishes this wall-clock
-// phase in steps from one shared JS timer (see `clock.ts`). A row that appears mid-flight
-// therefore lands in step with the rings already turning.
+// One period for every ring in the app. Each platform runs the rings off one clock that does not
+// depend on when a ring mounted, so a row that appears mid-flight lands in step with the rings
+// already turning.
 export const STATUS_RING_PERIOD_MS = 900;
 
 /**

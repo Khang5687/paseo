@@ -26,7 +26,6 @@ import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
-  AgentProvider,
   AgentSessionConfig,
 } from "../../agent/agent-sdk-types.js";
 import { prepareTextForSpeech } from "./speech-text.js";
@@ -279,10 +278,10 @@ export interface VoiceSessionHost {
   emit(msg: SessionOutboundMessage): void;
   loadAgent(agentId: string): Promise<ManagedAgent>;
   /** Why an agent of this provider would have no `speak` tool, or null when it has one. */
-  speakToolUnavailableReason(provider: AgentProvider): string | null;
   reloadAgentSession(
     agentId: string,
     overrides: Partial<AgentSessionConfig>,
+    options?: { requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent>;
   respondToPermission(
     agentId: string,
@@ -823,10 +822,6 @@ export class VoiceSession {
       "enableVoiceModeForAgent.ensureAgentLoaded.done",
     );
 
-    // Voice mode answers only through `speak`; without it the agent would stay silent.
-    const speakUnavailable = this.host.speakToolUnavailableReason(existing.provider);
-    if (speakUnavailable) throw new Error(speakUnavailable);
-
     this.registerVoiceBridgeForAgent(agentId);
 
     const baseConfig: VoiceModeBaseConfig = {
@@ -859,7 +854,9 @@ export class VoiceSession {
         { agentId, elapsedMs: Date.now() - startedAt },
         "enableVoiceModeForAgent.reloadAgentSession.start",
       );
-      const refreshed = await this.host.reloadAgentSession(agentId, refreshOverrides);
+      const refreshed = await this.host.reloadAgentSession(agentId, refreshOverrides, {
+        requireVoiceSpeak: true,
+      });
       this.sessionLogger.info(
         { agentId, refreshedAgentId: refreshed.id, elapsedMs: Date.now() - startedAt },
         "enableVoiceModeForAgent.reloadAgentSession.done",
@@ -902,6 +899,9 @@ export class VoiceSession {
     }
 
     this.deferredVoicePrompt?.abort();
+    this.unregisterVoiceSpeakHandler?.(agentId);
+    this.unregisterVoiceCallerContext?.(agentId);
+
     // Restoring the prompt reloads the session, and a reload cancels a run in flight.
     // A prompt that never reached the agent needs no restoring.
     if (restoreAgentConfig && this.voiceModeBaseConfig && !this.deferredVoicePrompt) {
@@ -919,8 +919,6 @@ export class VoiceSession {
     }
     this.deferredVoicePrompt = null;
 
-    this.unregisterVoiceSpeakHandler?.(agentId);
-    this.unregisterVoiceCallerContext?.(agentId);
     this.voiceModeBaseConfig = null;
     this.voiceModeAgentId = null;
   }

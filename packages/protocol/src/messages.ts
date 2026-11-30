@@ -286,6 +286,40 @@ const MutableBrowserToolsConfigSchema = z
     enabled: z.boolean().default(false),
   })
   .passthrough();
+
+export {
+  BUILTIN_TOOL_GROUPS,
+  DEFAULT_DAEMON_TOOL_GROUPS,
+  type BuiltInToolGroup,
+} from "./tool-groups.js";
+
+export const MutableDaemonToolGroupsSchema = z
+  .object({
+    orchestration: z.boolean().optional(),
+    schedules: z.boolean().optional(),
+    changeRequests: z.boolean().optional(),
+    browser: z.boolean().optional(),
+  })
+  .passthrough();
+
+export const MutableDaemonToolsConfigSchema = z
+  .object({
+    enabled: z.boolean(),
+    groups: MutableDaemonToolGroupsSchema.optional(),
+  })
+  .passthrough();
+
+export const MutableDaemonToolsConfigPatchSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    groups: MutableDaemonToolGroupsSchema.optional(),
+  })
+  .passthrough();
+
+export type MutableDaemonToolGroups = z.infer<typeof MutableDaemonToolGroupsSchema>;
+export type MutableDaemonToolsConfig = z.infer<typeof MutableDaemonToolsConfigSchema>;
+export type MutableDaemonToolsConfigPatch = z.infer<typeof MutableDaemonToolsConfigPatchSchema>;
+
 const MutableRelayConfigSchema = z
   .object({
     enabled: z.boolean(),
@@ -299,12 +333,15 @@ export const MutableDaemonConfigSchema = z
   .object({
     // COMPAT(relayConfig): added in v0.2.6, remove after 2027-01-31 when old daemons are unsupported.
     relay: MutableRelayConfigSchema.optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read mcp.injectIntoAgents.
     mcp: z
       .object({
         enabled: z.boolean().optional(),
         injectIntoAgents: z.boolean(),
       })
       .passthrough(),
+    // COMPAT(daemonToolsConfig): added in v0.18.2, optional while older daemons omit it.
+    tools: MutableDaemonToolsConfigSchema.optional(),
     hostnames: z.union([z.literal(true), z.array(z.string())]).optional(),
     cors: z
       .object({
@@ -323,6 +360,7 @@ export const MutableDaemonConfigSchema = z
     catalogRefreshTimeoutMs: z.number().int().positive().optional(),
     // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
     usage: z.object({ enabled: z.boolean() }).optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients read browserTools.enabled.
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: false }),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
@@ -352,8 +390,12 @@ export const MutableDaemonConfigSchema = z
 export const MutableDaemonConfigPatchSchema = z
   .object({
     relay: MutableRelayConfigSchema.partial().optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients patch mcp.injectIntoAgents.
     mcp: z.object({ injectIntoAgents: z.boolean().optional() }).passthrough().optional(),
+    // COMPAT(daemonToolsConfig): added in v0.18.2, optional while older clients omit it.
+    tools: MutableDaemonToolsConfigPatchSchema.optional(),
     usage: z.object({ enabled: z.boolean() }).optional(),
+    // COMPAT(legacyToolsConfig): added in v0.18.2, keep while older clients patch browserTools.enabled.
     browserTools: MutableBrowserToolsConfigSchema.partial().optional(),
     providers: z
       .record(z.string(), MutableDaemonProviderConfigSchema.partial().passthrough())
@@ -915,6 +957,22 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     version: z.number(),
     data: JsonWireValueSchema,
   }),
+  z.object({
+    type: z.literal("provider_switch"),
+    fromProvider: AgentProviderSchema,
+    toProvider: AgentProviderSchema,
+    fromModel: z.string().nullable().optional(),
+    toModel: z.string().nullable().optional(),
+    fromSessionId: z.string().nullable().optional(),
+    toSessionId: z.string().nullable().optional(),
+    context: z.object({
+      includedItems: z.number().int().nonnegative(),
+      truncated: z.boolean(),
+      charCount: z.number().int().nonnegative(),
+      budgetChars: z.number().int().nonnegative(),
+      omittedReasons: z.array(z.string()).optional(),
+    }),
+  }),
 ]);
 
 export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
@@ -954,6 +1012,7 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
     provider: AgentProviderSchema,
     item: AgentTimelineItemPayloadSchema,
     turnId: z.string().optional(),
+    turnMetrics: z.array(AgentMetricSchema).optional(),
   }),
   z.object({
     type: z.literal("permission_requested"),
@@ -2612,6 +2671,7 @@ export const SetAgentModeRequestMessageSchema = z.object({
   type: z.literal("set_agent_mode_request"),
   agentId: z.string(),
   modeId: z.string(),
+  expectedProvider: AgentProviderSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2632,6 +2692,7 @@ export const SetAgentModelRequestMessageSchema = z.object({
   type: z.literal("set_agent_model_request"),
   agentId: z.string(),
   modelId: z.string().nullable(),
+  expectedProvider: AgentProviderSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2644,6 +2705,7 @@ export const SetAgentThinkingRequestMessageSchema = z.object({
   type: z.literal("set_agent_thinking_request"),
   agentId: z.string(),
   thinkingOptionId: z.string().nullable(),
+  expectedProvider: AgentProviderSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2657,6 +2719,7 @@ export const SetAgentFeatureRequestMessageSchema = z.object({
   agentId: z.string(),
   featureId: z.string(),
   value: z.unknown(),
+  expectedProvider: AgentProviderSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2692,6 +2755,7 @@ export const AgentConfigApplyRequestMessageSchema = z.object({
   type: z.literal("agent.config.apply.request"),
   agentId: z.string(),
   config: AgentConfigApplySchema,
+  expectedProvider: AgentProviderSchema.optional(),
   requestId: z.string(),
 });
 
@@ -2801,6 +2865,21 @@ export const AgentRewindResponseMessageSchema = z.object({
     ok: z.boolean(),
     error: z.string().nullable(),
   }),
+});
+
+export const AgentProviderSwitchRequestSchema = z.object({
+  type: z.literal("agent.provider.switch.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  provider: AgentProviderSchema,
+  model: z.string().nullable().optional(),
+  modeId: z.string().nullable().optional(),
+  thinkingOptionId: z.string().nullable().optional(),
+  providerOptions: z.record(z.string(), z.unknown()).optional(),
+  text: z.string(),
+  messageId: z.string().min(1),
+  images: z.array(ImageAttachmentSchema).optional(),
+  attachments: AgentAttachmentsSchema,
 });
 
 export const UpdateAgentResponseMessageSchema = z.object({
@@ -3435,6 +3514,7 @@ export const PaseoWorktreeArchiveRequestSchema = z.object({
   // cwd resolves to the target directory, then removes the directory if it is
   // Paseo-owned. Omitted/unknown values default to "workspace" for old-client safety.
   scope: z.enum(["workspace", "worktree"]).optional().default("workspace"),
+  force: z.boolean().optional(),
   // COMPAT(worktreeDiskDeletion): added in v0.1.97, ignored as of v0.1.97
   // (disk removal derived from scope + last-reference + ownership); field
   // retained for wire parse-compat, drop when floor >= v0.1.97.
@@ -3615,6 +3695,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
   workspaceId: z.string(),
+  force: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -4408,6 +4489,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   VoiceAttachMediaResponseSchema,
   VoiceWakeMessageSchema,
   SendAgentMessageRequestSchema,
+  AgentProviderSwitchRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
   DaemonTailscaleSetRequestSchema,
@@ -4895,6 +4977,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(usageSetting): added in v0.14, remove after 2027-05-01.
         usageSetting: z.boolean().optional(),
         usageSources: z.boolean().optional(),
+        // COMPAT(daemonToolsConfig): added in v0.18.2, remove gate after 2027-06-01.
+        daemonToolsConfig: z.boolean().optional(),
         // COMPAT(providerInstallation): added in v0.17.0, remove gate after 2027-05-13.
         providerInstallation: z.boolean().optional(),
         // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
@@ -5058,6 +5142,11 @@ export const ServerInfoStatusPayloadSchema = z
         "terminal-grapheme-widths": z.boolean().optional(),
         // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.
         rewind: z.boolean().optional(),
+        // COMPAT(timelineRewindOperations): added in v0.18.0, remove gate after 2027-05-25.
+        // A conversation rewind arrives as `agent.timeline.rewind`, not a replacement.
+        timelineRewindOperations: z.boolean().optional(),
+        // COMPAT(providerSwitching): added in v0.18.0, remove gate after 2027-05-25.
+        providerSwitching: z.boolean().optional(),
         // COMPAT(agentTimelinePromptIndex): added in v0.2.X, drop the gate when floor >= v0.2.X.
         agentTimelinePromptIndex: z.boolean().optional(),
         // COMPAT(agentHistorySearch): added in v0.3.0, remove gate after 2027-02-07.
@@ -5317,6 +5406,8 @@ export const AgentResumedStatusPayloadSchema = z
 export const AgentRefreshedStatusPayloadSchema = z
   .object({
     status: z.literal("agent_refreshed"),
+    /** The provider's history differs from the kept history, which Reload agent did not change. */
+    historyDiverged: z.boolean().optional(),
   })
   .extend(AgentStatusWithTimelineSchema.shape);
 
@@ -6218,6 +6309,8 @@ export const ArchiveWorkspaceResponseMessageSchema = z.object({
     workspaceId: z.string(),
     archivedAt: z.string().nullable(),
     error: z.string().nullable(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     // An undo stopped this archive before it finished; `error` carries the reason.
     canceled: z.boolean().optional(),
   }),
@@ -6251,6 +6344,12 @@ export const AgentTimelineEntryPayloadSchema = z.object({
   turnMetrics: z.array(AgentMetricSchema).optional(),
 });
 
+/** Active rows anchored in `[retireFromSeq, seq)` left the conversation. `seq` is the retirement's own. */
+export const AgentTimelineRetirementSchema = z.object({
+  seq: z.number().int().nonnegative(),
+  retireFromSeq: z.number().int().nonnegative(),
+});
+
 export const FetchAgentTimelineResponseMessageSchema = z.object({
   type: z.literal("fetch_agent_timeline_response"),
   payload: z.object({
@@ -6274,6 +6373,11 @@ export const FetchAgentTimelineResponseMessageSchema = z.object({
     hasNewer: z.boolean(),
     mergeWindow: z.boolean().optional(),
     entries: z.array(AgentTimelineEntryPayloadSchema),
+    // COMPAT(timelineRewindOperations): added in v0.18.0. Retirements whose seq lies in the page's
+    // span; apply them before the entries. Sent only to clients with the capability.
+    retirements: z.array(AgentTimelineRetirementSchema).optional(),
+    /** Seq of the latest active provider_switch marker, or 0 if never switched. */
+    activeSegmentStartSeq: z.number().int().nonnegative().optional(),
     error: z.string().nullable(),
   }),
 });
@@ -6284,6 +6388,18 @@ export const AgentTimelineReplacementMessageSchema = z.object({
     subscriptionId: z.string().optional(),
     agentId: z.string(),
     epoch: z.string(),
+  }),
+});
+
+/** A conversation rewind retired active rows. Apply it when `seq` follows the loaded end. */
+export const AgentTimelineRewindMessageSchema = z.object({
+  type: z.literal("agent.timeline.rewind"),
+  payload: z.object({
+    subscriptionId: z.string().optional(),
+    agentId: z.string(),
+    epoch: z.string(),
+    seq: z.number().int().nonnegative(),
+    retireFromSeq: z.number().int().nonnegative(),
   }),
 });
 
@@ -6786,6 +6902,17 @@ export const SendAgentMessageResponseMessageSchema = z.object({
     activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
     /** What happens to a queued agent message, and how the sender can change it. */
     guidance: z.string().optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentProviderSwitchResponseMessageSchema = z.object({
+  type: z.literal("agent.provider.switch.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    accepted: z.boolean(),
+    agent: AgentSnapshotPayloadSchema.optional(),
     error: z.string().nullable(),
   }),
 });
@@ -7873,6 +8000,8 @@ export const PaseoWorktreeArchiveResponseSchema = z.object({
   payload: z.object({
     success: z.boolean(),
     removedAgents: z.array(z.string()).optional(),
+    removedDirectory: z.boolean().optional(),
+    directoryLeftBehind: z.object({ path: z.string(), reason: z.string() }).optional(),
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
@@ -9166,6 +9295,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentResponseMessageSchema,
   FetchAgentTimelineResponseMessageSchema,
   AgentTimelineReplacementMessageSchema,
+  AgentTimelineRewindMessageSchema,
   AgentTimelineSearchResponseMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
@@ -9198,6 +9328,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueClearResponseSchema,
   AgentQueueSetPausedResponseSchema,
   SendAgentMessageResponseMessageSchema,
+  AgentProviderSwitchResponseMessageSchema,
   SetVoiceModeResponseMessageSchema,
   DaemonGetStatusResponseSchema,
   DaemonTailscaleSetResponseSchema,
@@ -9460,6 +9591,9 @@ export type AgentForkResponseMessage = z.infer<typeof AgentForkResponseMessageSc
 export type AgentAskResponseMessage = z.infer<typeof AgentAskResponseMessageSchema>;
 export type CancelAgentResponseMessage = z.infer<typeof CancelAgentResponseMessageSchema>;
 export type SendAgentMessageResponseMessage = z.infer<typeof SendAgentMessageResponseMessageSchema>;
+export type AgentProviderSwitchResponseMessage = z.infer<
+  typeof AgentProviderSwitchResponseMessageSchema
+>;
 export type SetVoiceModeResponseMessage = z.infer<typeof SetVoiceModeResponseMessageSchema>;
 export type SetAgentModeResponseMessage = z.infer<typeof SetAgentModeResponseMessageSchema>;
 export type SetAgentModelResponseMessage = z.infer<typeof SetAgentModelResponseMessageSchema>;
@@ -9624,6 +9758,7 @@ export type AgentForkContextRequestMessage = z.infer<typeof AgentForkContextRequ
 export type AgentForkRequestMessage = z.infer<typeof AgentForkRequestMessageSchema>;
 export type AgentAskRequestMessage = z.infer<typeof AgentAskRequestMessageSchema>;
 export type SendAgentMessageRequest = z.infer<typeof SendAgentMessageRequestSchema>;
+export type AgentProviderSwitchRequest = z.infer<typeof AgentProviderSwitchRequestSchema>;
 export type WaitForFinishRequest = z.infer<typeof WaitForFinishRequestSchema>;
 export type DictationStreamStartMessage = z.infer<typeof DictationStreamStartMessageSchema>;
 export type DictationStreamChunkMessage = z.infer<typeof DictationStreamChunkMessageSchema>;
@@ -9982,7 +10117,10 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.compactProviderSnapshots]: z.boolean().optional(),
       [CLIENT_CAPS.providerSnapshotReferences]: z.boolean().optional(),
       [CLIENT_CAPS.timelineReplacementInvalidation]: z.boolean().optional(),
+      [CLIENT_CAPS.timelineRewindOperations]: z.boolean().optional(),
       [CLIENT_CAPS.timelineNotifications]: z.boolean().optional(),
+      [CLIENT_CAPS.pluginTimelineItems]: z.boolean().optional(),
+      [CLIENT_CAPS.timelineProviderSwitches]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.browserHost]: BrowserAutomationHostCapabilitySchema.optional(),
     })

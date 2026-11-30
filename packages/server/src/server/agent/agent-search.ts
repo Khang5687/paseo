@@ -139,8 +139,11 @@ function formatLabels(labels: Record<string, string> | undefined): string | null
   return entries.length > 0 ? entries.map(([key, value]) => `${key}=${value}`).join(" ") : null;
 }
 
-function candidateText(source: AgentSearchSource, candidate: Candidate): AgentSearchText {
-  const messages = source.manager.getSearchableMessages(candidate.id);
+async function candidateText(
+  source: AgentSearchSource,
+  candidate: Candidate,
+): Promise<AgentSearchText> {
+  const messages = await source.manager.getSearchableMessages(candidate.id);
   return {
     title: candidate.record?.title ?? candidate.live?.config.title ?? null,
     labels: formatLabels(candidate.live?.labels ?? candidate.record?.labels),
@@ -193,9 +196,10 @@ export async function searchAgents(
 
   candidates.sort((left, right) => right.updatedAt - left.updatedAt);
   const scanned = candidates.slice(0, scanLimit);
+  const texts = await Promise.all(scanned.map((candidate) => candidateText(source, candidate)));
   const ranked = scanned
-    .flatMap((candidate) => {
-      const match = matchAgentSearchText(candidateText(source, candidate), tokens);
+    .flatMap((candidate, index) => {
+      const match = matchAgentSearchText(texts[index], tokens);
       return match ? [{ candidate, match }] : [];
     })
     .sort(
