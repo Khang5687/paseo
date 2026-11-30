@@ -91,6 +91,16 @@ Once voice is on in the new chat, Paseo says where you are ("fitup, food scan.")
 
 "Go to" looks on every host the app is connected to. When the chat is on another host, Paseo names the host as you arrive ("fitup on Mac, gym log."). When two hosts have a project of the same name, Paseo asks "fitup on Omen or on Mac?"; answer with the host's name or "the second one". When the only match is on a host that is offline or asleep, Paseo says so ("groceries is on Mac, which is offline.") and voice stays where it is. Host names are the names the hosts have in the app. "List chats" reads the project you are in, on the host you are on.
 
+## Attaching Photos and Videos
+
+Say **"attach a photo"** by itself, and Paseo opens your photo picker on the chat voice is on. It says "Opening photos." and stops listening while the picker is open. Pick one or more photos or videos. Paseo says "Attached 2. Say your message.", and your next spoken message goes to the agent with them. Close the picker without picking and Paseo says "No photos attached."
+
+- Other phrases work too: "send a picture", "add a video", "attach photos", "gửi ảnh", "đính kèm ảnh", "gửi video". Only the whole sentence counts: "send a picture of the bug to Bob" goes to the agent as words.
+- The agent sees photos as images. A video reaches it as a file on the host, the same as a file from the attach button: the agent gets its path and can open it with its own tools. Most agents cannot watch a video directly.
+- Each file can be up to 50 MB. A bigger video is left out, and Paseo says so out loud and in a message on screen.
+- On a phone the system picker opens at once. In the desktop app a file dialog opens, showing pictures and videos. In a browser, tap **Choose** on the message that appears, because a browser only opens a file dialog after a tap.
+- Turning voice off or moving to another chat drops photos you picked but have not sent yet.
+
 ## Asking Paseo
 
 Start a sentence with "Paseo," and a pause, and Paseo answers it out loud instead of sending it to the agent:

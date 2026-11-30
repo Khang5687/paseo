@@ -18,6 +18,8 @@ import {
   type VoiceNavMemory,
 } from "./voice-navigate.js";
 import { SIDE_HELPER_TIMEOUT_MS, SIDE_HELPER_WAIT_MS } from "./voice-side-helper.js";
+import type { VoiceMediaPick } from "./voice-attach-media.js";
+import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import {
   HELPER_CONFIRM_SILENCE_MS,
   type SideHelperReply,
@@ -99,6 +101,10 @@ interface FakeVoiceHost extends VoiceSessionHost {
   setRunActive(active: boolean): void;
   /** What `listVoiceChats` returns. */
   chats: VoiceChatProject[];
+  /** Attachments sent with each spoken message, in order. */
+  readonly spokenAttachments: Array<UploadedFileAttachment[] | undefined>;
+  /** Pickers the session asked the app to open; `answer` closes one. */
+  readonly mediaPicks: Array<{ agentId: string; answer: (pick: VoiceMediaPick | null) => void }>;
 }
 
 function createFakeHost(): FakeVoiceHost {
@@ -107,6 +113,8 @@ function createFakeHost(): FakeVoiceHost {
   const reloadedAgentIds: string[] = [];
   const speakToolReady: boolean[] = [];
   const reloads: Array<Partial<AgentSessionConfig>> = [];
+  const spokenAttachments: Array<UploadedFileAttachment[] | undefined> = [];
+  const mediaPicks: FakeVoiceHost["mediaPicks"] = [];
   const idleWaiters: Array<() => void> = [];
   let runActive = false;
   const host: FakeVoiceHost = {
@@ -116,6 +124,8 @@ function createFakeHost(): FakeVoiceHost {
     speakUnavailable: null,
     speakToolReady,
     reloads,
+    spokenAttachments,
+    mediaPicks,
     setRunActive: (active) => {
       runActive = active;
       if (!active) for (const release of idleWaiters.splice(0)) release();
@@ -138,6 +148,7 @@ function createFakeHost(): FakeVoiceHost {
     respondToPermission: async () => {},
     sendSpokenInput: async (agentId, text, options) => {
       spokenInput.push({ agentId, text });
+      spokenAttachments.push(options.attachments);
       speakToolReady.push(options.speakToolReady);
     },
     interruptAgentIfRunning: vi.fn(async () => {}),
@@ -149,6 +160,10 @@ function createFakeHost(): FakeVoiceHost {
       }),
     chats: [],
     listVoiceChats: async () => host.chats,
+    pickMedia: (agentId) =>
+      new Promise((resolve) => {
+        mediaPicks.push({ agentId, answer: resolve });
+      }),
   };
   return host;
 }
@@ -1427,6 +1442,119 @@ describe("VoiceSession navigation", () => {
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(ask).not.toHaveBeenCalled();
     expect(setup.host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Go to groceries." }]);
+    await setup.voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession attach media", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const IMAGE: UploadedFileAttachment = {
+    type: "uploaded_file",
+    id: "image-1",
+    fileName: "photo.jpg",
+    mimeType: "image/jpeg",
+    size: 1000,
+    path: "/tmp/uploads/image-1/photo.jpg",
+    role: "image",
+  };
+  const VIDEO: UploadedFileAttachment = {
+    type: "uploaded_file",
+    id: "video-1",
+    fileName: "clip.mp4",
+    mimeType: "video/mp4",
+    size: 2000,
+    path: "/tmp/uploads/video-1/clip.mp4",
+  };
+
+  async function startAttachingSession(attachMedia = true) {
+    const setup = createVoiceSession(playedTts);
+    acknowledgeAudio(setup);
+    await setup.voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { attachMedia });
+    return setup;
+  }
+
+  async function sayAndSend(
+    setup: ReturnType<typeof createVoiceSession>,
+    transcript: string,
+    segmentId: string,
+  ): Promise<void> {
+    await sayTurn(setup.detector, setup.sttSession, transcript, segmentId);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+  }
+
+  test("'attach a photo' opens the picker, ignores speech while it is open, and sends the picks with the next message", async () => {
+    vi.useFakeTimers();
+    const setup = await startAttachingSession();
+    const { host } = setup;
+
+    await sayAndSend(setup, "Attach a photo.", "segment-1");
+    expect(host.mediaPicks.map((pick) => pick.agentId)).toEqual([VOICE_AGENT_ID]);
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toEqual(["Opening photos."]));
+
+    await sayAndSend(setup, "Hmm, which one was it.", "segment-2");
+    expect(host.spokenInput).toEqual([]);
+
+    host.mediaPicks[0]!.answer({ attachments: [IMAGE, VIDEO], tooLarge: [], failed: false });
+    await vi.waitFor(() =>
+      expect(spokenAnnouncements(host)).toEqual([
+        "Opening photos.",
+        "Attached 2. Say your message.",
+      ]),
+    );
+
+    await sayAndSend(setup, "What is in these?", "segment-3");
+    await sayAndSend(setup, "And one more thing.", "segment-4");
+    expect(host.spokenInput.map((input) => input.text)).toEqual([
+      "What is in these?",
+      "And one more thing.",
+    ]);
+    expect(host.spokenAttachments).toEqual([[IMAGE, VIDEO], undefined]);
+    await setup.voiceSession.cleanup();
+  });
+
+  test("a closed picker says nothing was attached and the next message goes alone", async () => {
+    vi.useFakeTimers();
+    const setup = await startAttachingSession();
+    const { host } = setup;
+
+    await sayAndSend(setup, "Gửi ảnh", "segment-1");
+    host.mediaPicks[0]!.answer(null);
+    await vi.waitFor(() =>
+      expect(spokenAnnouncements(host)).toEqual(["Opening photos.", "No photos attached."]),
+    );
+
+    await sayAndSend(setup, "Never mind, check the logs.", "segment-2");
+    expect(host.spokenInput.map((input) => input.text)).toEqual(["Never mind, check the logs."]);
+    expect(host.spokenAttachments).toEqual([undefined]);
+    await setup.voiceSession.cleanup();
+  });
+
+  test("picks are dropped when voice goes off before the next message", async () => {
+    vi.useFakeTimers();
+    const setup = await startAttachingSession();
+    const { host, voiceSession } = setup;
+
+    await sayAndSend(setup, "Send a video.", "segment-1");
+    host.mediaPicks[0]!.answer({ attachments: [VIDEO], tooLarge: [], failed: false });
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toHaveLength(2));
+
+    await voiceSession.handleSetVoiceMode(false);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { attachMedia: true });
+    await sayAndSend(setup, "Here it is.", "segment-2");
+    expect(host.spokenAttachments).toEqual([undefined]);
+    await voiceSession.cleanup();
+  });
+
+  test("without the app's picker the words go to the agent", async () => {
+    vi.useFakeTimers();
+    const setup = await startAttachingSession(false);
+
+    await sayAndSend(setup, "Attach a photo.", "segment-1");
+    expect(setup.host.mediaPicks).toEqual([]);
+    expect(setup.host.spokenInput.map((input) => input.text)).toEqual(["Attach a photo."]);
     await setup.voiceSession.cleanup();
   });
 });

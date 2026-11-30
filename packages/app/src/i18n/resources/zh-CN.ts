@@ -173,6 +173,8 @@ export const zhCN: TranslationResources = {
     voice: {
       enableVoiceMode: "启用语音模式",
       activeOnAnotherDevice: "此聊天的语音已在另一台设备上开启",
+      attachMediaPrompt: "语音请求添加照片或视频",
+      attachMediaChoose: "选择",
       voiceMode: "语音模式",
       unmuteVoiceMode: "取消静音语音模式",
       muteVoiceMode: "静音语音模式",

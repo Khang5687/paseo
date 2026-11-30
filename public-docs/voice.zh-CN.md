@@ -89,6 +89,16 @@ Agent 工作时面板显示 “休眠中”，轮到你说话时显示倒计时�
 
 “Go to” 会在 App 连接的所有主机上查找。对话在另一台主机上时，Paseo 到达时会说出主机名（“fitup on Mac, gym log.”）。两台主机上有同名项目时，Paseo 会问 “fitup on Omen or on Mac?”，用主机名或 “the second one” 回答。唯一匹配的项目在离线或休眠的主机上时，Paseo 会说明（“groceries is on Mac, which is offline.”），语音留在原处。主机名就是这些主机在 App 里的名字。“List chats” 读出的是你当前主机上当前项目的对话。
 
+## 附加照片和视频 {#attaching-photos-and-videos}
+
+单独说一句 **“attach a photo”**，Paseo 会在开着语音的对话上打开相册选择器。它会说 “Opening photos.”，选择器打开期间不再收听。选好一张或多张照片或视频后，Paseo 会说 “Attached 2. Say your message.”，你说的下一条消息会带着它们发给 Agent。不选就关闭选择器，Paseo 会说 “No photos attached.”。
+
+- 其他说法也可以：“send a picture”、“add a video”、“attach photos”、“gửi ảnh”、“đính kèm ảnh”、“gửi video”。只有整句都是命令时才算：“send a picture of the bug to Bob” 会作为普通消息发给 Agent。
+- Agent 会把照片当作图片看到。视频和附件按钮发送的文件一样，作为主机上的文件送达：Agent 拿到文件路径，可以用自己的工具打开。大多数 Agent 无法直接观看视频。
+- 每个文件最大 50 MB。更大的视频会被略过，Paseo 会读出来，并在屏幕上提示。
+- 在手机上，系统选择器会直接打开。在桌面 App 中会打开只显示图片和视频的文件对话框。在浏览器中，需要点一下出现的提示里的 **Choose**，因为浏览器只有在点击之后才允许打开文件对话框。
+- 关闭语音或切换到其他对话时，已选但还没发送的照片会被丢弃。
+
 ## 向 Paseo 提问 {#asking-paseo}
 
 以 “Paseo,” 开头并稍作停顿，Paseo 会直接朗读回答，而不是把这句话发给 Agent：

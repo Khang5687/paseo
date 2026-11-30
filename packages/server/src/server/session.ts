@@ -45,6 +45,7 @@ import { basename, join, resolve, sep } from "path";
 import { homedir, tmpdir } from "node:os";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-reference";
+import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
 import {
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
@@ -177,7 +178,6 @@ import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import type { AskAgentThreads } from "./agent/ask-agent.js";
 import { forkAgent } from "./agent/fork-agent.js";
 import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
-import { saveInlineImages } from "./agent/prompt-image-files.js";
 import { assertUploadedFilesExist } from "./file-upload/index.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
@@ -229,6 +229,7 @@ import {
 } from "@getpaseo/protocol/voice/chat-directory";
 import { createVoiceSideHelper } from "./session/voice/voice-side-helper.js";
 import { runVoiceHelperAction } from "./session/voice/voice-helper-actions.js";
+import { spokenAttachmentRefs } from "./session/voice/voice-attach-media.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
 import {
   createWorkspaceGitObserverService,
@@ -1548,15 +1549,21 @@ export class Session {
           respondToPermission: async (agentId, requestId, response) => {
             await this.agentManager.respondToPermission(agentId, requestId, response);
           },
-          sendSpokenInput: async (agentId, text, { speakToolReady }) => {
+          sendSpokenInput: async (agentId, text, { speakToolReady, attachments }) => {
             await this.handleSendAgentMessage(
               agentId,
               text,
+              // With picks the daemon records the message itself, as for a typed one, so the chat
+              // shows the photo's thumbnail and the video's file chip.
+              attachments ? uuidv4() : undefined,
               undefined,
+              attachments,
               undefined,
-              undefined,
-              undefined,
-              { spokenInput: true, speakToolReady },
+              {
+                spokenInput: true,
+                speakToolReady,
+                ...(attachments ? { attachmentRefs: spokenAttachmentRefs(attachments) } : {}),
+              },
             );
           },
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
@@ -3455,6 +3462,7 @@ export class Session {
       case "audio_played":
       case "set_voice_mode":
       case "voice.navigate.find_chats.response":
+      case "voice.attach_media.response":
       case "voice.wake":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
@@ -5226,7 +5234,12 @@ export class Session {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: { spokenInput?: boolean; speakToolReady?: boolean; steer?: boolean },
+    options?: {
+      spokenInput?: boolean;
+      speakToolReady?: boolean;
+      steer?: boolean;
+      attachmentRefs?: InlineAttachmentRef[];
+    },
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     this.sessionLogger.info(
       {
@@ -5247,13 +5260,15 @@ export class Session {
     const promptText = options?.spokenInput
       ? wrapSpokenInput(text, options.speakToolReady ?? true)
       : text;
-    const prompt = buildAgentPrompt(
-      promptText,
+    // Uploads with `role: "image"` become image blocks, as for a typed message.
+    await assertUploadedFilesExist(attachments);
+    const { prompt, uploadedImages } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text: promptText,
       images,
       attachments,
-      undefined,
-      await saveInlineImages(this.paseoHome, images, undefined),
-    );
+      attachmentRefs: options?.attachmentRefs,
+    });
 
     try {
       await sendPromptToAgent({
@@ -5262,6 +5277,7 @@ export class Session {
         agentStorage: this.agentStorage,
         agentId,
         prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
         messageId,
         runOptions,
         // Speech never replaces a run in progress: a spoken turn joins it, like a typed

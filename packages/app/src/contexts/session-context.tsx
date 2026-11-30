@@ -56,6 +56,7 @@ import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache"
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
+import { handleVoiceAttachMediaRequest } from "@/voice/voice-attach-media-request";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -239,6 +240,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
             navigationHosts: features?.voiceNavigateHosts === true,
             stopListening: features?.voiceStopListening === true,
             ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
+            // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+            // Without it the host sends "attach a photo" to the agent as words.
+            attachMedia: features?.voiceAttachMedia === true,
             // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
             // Older hosts never sleep the mic, so there is nothing to show or wake.
             micFlow: features?.voiceMicFlow === true,
@@ -671,6 +675,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       client.answerVoiceFindChats(answerVoiceFindChatsRequest(serverId, message.payload));
     });
 
+    // A spoken "attach a photo": open the picker, upload what was picked, answer the host.
+    const unsubVoiceAttachMedia = client.on("voice.attach_media.request", (message) => {
+      if (message.type !== "voice.attach_media.request") return;
+      void handleVoiceAttachMediaRequest({ client, toast, requestId: message.payload.requestId });
+    });
+
     const unsubTerminalAttention = onFeed("terminal_attention_required", (message) => {
       if (message.type !== "terminal_attention_required") {
         return;
@@ -700,6 +710,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubVoiceListenState();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
+      unsubVoiceAttachMedia();
       unsubVoiceStop();
       unsubTerminalAttention();
     };

@@ -1466,6 +1466,9 @@ export const SetVoiceModeMessageSchema = z.object({
   // `voice.stop`; without it the daemon never reads speech as a stop command.
   stopListening: z.boolean().optional(),
   arrival: VoiceArrivalSchema.optional(),
+  // COMPAT(voiceAttachMedia): added after v0.18.1. The app opens its photo and video picker on
+  // `voice.attach_media.request`; without it the daemon never reads "attach a photo" as a command.
+  attachMedia: z.boolean().optional(),
   // COMPAT(voiceMicFlow): added after v0.18.1. The app shows `voice.listen_state` and sends
   // `voice.wake`; without it the daemon keeps the mic always listening.
   micFlow: z.boolean().optional(),
@@ -1623,6 +1626,21 @@ export const UploadedFileAttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   path: z.string(),
   role: z.literal("image").optional(),
+});
+
+// COMPAT(voiceAttachMedia): added after v0.18.1. The app's answer to the daemon's
+// `voice.attach_media.request`: what the owner picked, already uploaded (`file.upload.request`).
+// Pictures carry `role: "image"`, videos none. `tooLarge`: names of picked files over the upload
+// limit, left out. Nothing picked (cancel) is an empty `attachments`; `failed` means the picker or
+// an upload broke.
+export const VoiceAttachMediaResponseSchema = z.object({
+  type: z.literal("voice.attach_media.response"),
+  payload: z.object({
+    requestId: z.string(),
+    attachments: z.array(UploadedFileAttachmentSchema),
+    tooLarge: z.array(z.string()).optional(),
+    failed: z.boolean().optional(),
+  }),
 });
 
 export const AgentAttachmentSchema = z.discriminatedUnion("type", [
@@ -4371,6 +4389,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceArchiveUndoRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
+  VoiceAttachMediaResponseSchema,
   VoiceWakeMessageSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
@@ -4714,6 +4733,18 @@ export const VoiceNavigateFindChatsRequestSchema = z.object({
   }),
 });
 
+// COMPAT(voiceAttachMedia): added after v0.18.1. Daemon-to-app request after a spoken "attach a
+// photo": open the photo and video picker for `agentId`'s chat. Answered by
+// `voice.attach_media.response` with the same `requestId`. Sent only when the socket's
+// `set_voice_mode` had `attachMedia: true`.
+export const VoiceAttachMediaRequestSchema = z.object({
+  type: z.literal("voice.attach_media.request"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+  }),
+});
+
 export const DictationStreamAckMessageSchema = z.object({
   type: z.literal("dictation_stream_ack"),
   payload: z.object({
@@ -4924,6 +4955,9 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it ask the app for chats on other hosts (`voice.navigate.find_chats.request`)
         // and move voice there.
         voiceNavigateHosts: z.boolean().optional(),
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "attach a photo" and send `voice.attach_media.request`.
+        voiceAttachMedia: z.boolean().optional(),
         // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it speak read-back at `features.voiceMode.speechSpeed`.
         voiceSpeechSpeed: z.boolean().optional(),
@@ -9047,6 +9081,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   VoiceNavigateMessageSchema,
   VoiceStopMessageSchema,
   VoiceNavigateFindChatsRequestSchema,
+  VoiceAttachMediaRequestSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,
   DictationStreamPartialMessageSchema,
@@ -9539,6 +9574,9 @@ export type VoiceNavigateFindChatsResponsePayload = z.infer<
 >["payload"];
 export type VoiceNavigateFindChatsRequestPayload = z.infer<
   typeof VoiceNavigateFindChatsRequestSchema
+>["payload"];
+export type VoiceAttachMediaResponsePayload = z.infer<
+  typeof VoiceAttachMediaResponseSchema
 >["payload"];
 export type FetchAgentsRequestMessage = z.infer<typeof FetchAgentsRequestMessageSchema>;
 export type FetchAgentHistoryRequestMessage = z.infer<typeof FetchAgentHistoryRequestMessageSchema>;

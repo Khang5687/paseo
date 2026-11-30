@@ -9,6 +9,7 @@ import {
   type VoiceFindChatsQuery,
   type VoiceNavMemory,
 } from "./voice-navigate.js";
+import { MEDIA_PICK_TIMEOUT_MS, type VoiceMediaPick } from "./voice-attach-media.js";
 
 /** How long a voice command waits for the app to say what its other hosts have. */
 export const FIND_CHATS_TIMEOUT_MS = 3000;
@@ -22,6 +23,7 @@ type VoiceMessage = Extract<
       | "audio_played"
       | "set_voice_mode"
       | "voice.navigate.find_chats.response"
+      | "voice.attach_media.response"
       | "voice.wake"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
@@ -31,6 +33,7 @@ type VoiceMessage = Extract<
 >;
 
 type FindChatsResponse = Extract<VoiceMessage, { type: "voice.navigate.find_chats.response" }>;
+type AttachMediaResponse = Extract<VoiceMessage, { type: "voice.attach_media.response" }>;
 
 /**
  * Questions this daemon asked an app about its other hosts, by request id. An answer counts only
@@ -75,6 +78,51 @@ export class FindChatsRequests {
   }
 }
 
+/**
+ * Photo pickers this daemon asked an app to open, by request id. An answer counts only from the
+ * socket that was asked; a picker still open after `MEDIA_PICK_TIMEOUT_MS` resolves null.
+ */
+export class MediaPickRequests {
+  private readonly requests = new Map<
+    string,
+    {
+      source: object;
+      resolve: (pick: VoiceMediaPick | null) => void;
+      timeout: ReturnType<typeof setTimeout>;
+    }
+  >();
+
+  ask(
+    source: object,
+    emit: (message: SessionOutboundMessage) => void,
+    agentId: string,
+  ): Promise<VoiceMediaPick | null> {
+    const requestId = uuidv4();
+    return new Promise((resolve) => {
+      const timeout = setTimeout(() => this.settle(requestId, null), MEDIA_PICK_TIMEOUT_MS);
+      this.requests.set(requestId, { source, resolve, timeout });
+      emit({ type: "voice.attach_media.request", payload: { requestId, agentId } });
+    });
+  }
+
+  answer(source: object, payload: AttachMediaResponse["payload"]): void {
+    if (this.requests.get(payload.requestId)?.source !== source) return;
+    this.settle(payload.requestId, {
+      attachments: payload.attachments,
+      tooLarge: payload.tooLarge ?? [],
+      failed: payload.failed === true,
+    });
+  }
+
+  private settle(requestId: string, pick: VoiceMediaPick | null): void {
+    const request = this.requests.get(requestId);
+    if (!request) return;
+    clearTimeout(request.timeout);
+    this.requests.delete(requestId);
+    request.resolve(pick);
+  }
+}
+
 interface ActiveVoiceSource {
   voice: VoiceSession;
   owner: OwnedOperation;
@@ -89,6 +137,8 @@ export class VoiceSessions {
   private readonly navMemory = new WeakMap<object, VoiceNavMemory>();
   /** Questions to the app about its other hosts. */
   private readonly findChats = new FindChatsRequests();
+  /** Photo pickers open on the app. */
+  private readonly mediaPicks = new MediaPickRequests();
 
   constructor(
     private readonly options: VoiceSessionOptions,
@@ -127,6 +177,10 @@ export class VoiceSessions {
     // An answer to a question this daemon asked: it never starts a voice session.
     if (message.type === "voice.navigate.find_chats.response") {
       this.findChats.answer(source, message.payload);
+      return Promise.resolve();
+    }
+    if (message.type === "voice.attach_media.response") {
+      this.mediaPicks.answer(source, message.payload);
       return Promise.resolve();
     }
     // A wake only opens the mic of a voice session that is already on.
@@ -175,6 +229,8 @@ export class VoiceSessions {
           emit: (message) => owner.emit(message),
           findChatsOnOtherHosts: (query) =>
             this.findChats.ask(source, (message) => owner.emit(message), query),
+          pickMedia: (agentId) =>
+            this.mediaPicks.ask(source, (message) => owner.emit(message), agentId),
         },
         onIdle: () => this.releaseIdle(active),
         navMemory: this.navMemoryFor(source),
@@ -217,8 +273,10 @@ export class VoiceSessions {
           stopListening: message.stopListening === true,
           micFlow: message.micFlow === true,
           arrival: message.arrival,
+          attachMedia: message.attachMedia === true,
         });
       case "voice.navigate.find_chats.response":
+      case "voice.attach_media.response":
       case "voice.wake":
         return;
       case "dictation_stream_start":
@@ -247,6 +305,7 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "voice.stop":
     case "voice.listen_state":
     case "voice.navigate.find_chats.request":
+    case "voice.attach_media.request":
     case "set_voice_mode_response":
     case "dictation_stream_ack":
     case "dictation_stream_partial":

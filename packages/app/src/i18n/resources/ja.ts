@@ -174,6 +174,8 @@ export const ja: TranslationResources = {
     voice: {
       enableVoiceMode: "音声モードを有効にする",
       activeOnAnotherDevice: "このチャットの音声は別のデバイスでオンになっています",
+      attachMediaPrompt: "音声が写真または動画を求めています",
+      attachMediaChoose: "選択",
       voiceMode: "音声モード",
       unmuteVoiceMode: "音声モードのミュートを解除",
       muteVoiceMode: "音声モードをミュート",

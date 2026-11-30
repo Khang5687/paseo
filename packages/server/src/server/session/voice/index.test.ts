@@ -3,7 +3,13 @@ import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { SessionOutboundMessage } from "../../messages.js";
 import { SessionDelivery } from "../owned-subscriptions/index.js";
-import { FIND_CHATS_TIMEOUT_MS, FindChatsRequests, VoiceSessions } from "./index.js";
+import {
+  FIND_CHATS_TIMEOUT_MS,
+  FindChatsRequests,
+  MediaPickRequests,
+  VoiceSessions,
+} from "./index.js";
+import { MEDIA_PICK_TIMEOUT_MS } from "./voice-attach-media.js";
 import type { StreamingTranscriptionSession } from "../../speech/speech-provider.js";
 
 test("a failed speech close reports the failure without retaining observation demand", async () => {
@@ -98,5 +104,37 @@ describe("asking the app for chats on its other hosts", () => {
     requests.answer({}, { requestId, hostName: "Intruder", matches: [] });
     requests.answer(appSocket, { requestId, hostName: "Omen", matches: [] });
     await expect(asked).resolves.toEqual({ hostName: "Omen", matches: [] });
+  });
+});
+
+describe("asking the app to open its photo picker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("the asked socket's answer is the pick; a picker left open times out as nothing picked", async () => {
+    vi.useFakeTimers();
+    const requests = new MediaPickRequests();
+    const appSocket = {};
+    const sent: SessionOutboundMessage[] = [];
+    const answered = requests.ask(appSocket, (message) => sent.push(message), "agent-1");
+    const request = sent[0];
+    if (request?.type !== "voice.attach_media.request") throw new Error("No request sent");
+    expect(request.payload.agentId).toBe("agent-1");
+    requests.answer({}, { requestId: request.payload.requestId, attachments: [], failed: true });
+    requests.answer(appSocket, {
+      requestId: request.payload.requestId,
+      attachments: [],
+      tooLarge: ["big.mov"],
+    });
+    await expect(answered).resolves.toEqual({
+      attachments: [],
+      tooLarge: ["big.mov"],
+      failed: false,
+    });
+
+    const forgotten = requests.ask(appSocket, () => {}, "agent-1");
+    await vi.advanceTimersByTimeAsync(MEDIA_PICK_TIMEOUT_MS);
+    await expect(forgotten).resolves.toBeNull();
   });
 });

@@ -2,7 +2,11 @@ import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import type pino from "pino";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
-import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
+import type {
+  SessionInboundMessage,
+  SessionOutboundMessage,
+  UploadedFileAttachment,
+} from "../../messages.js";
 import { TTSManager } from "../../agent/tts-manager.js";
 import { STTManager } from "../../agent/stt-manager.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech/speech-provider.js";
@@ -71,6 +75,12 @@ import {
   type VoiceNavMemory,
   type VoiceChatTarget,
 } from "./voice-navigate.js";
+import {
+  OPENING_PICKER_SPEECH,
+  buildMediaPickSpeech,
+  isAttachMediaCommand,
+  type VoiceMediaPick,
+} from "./voice-attach-media.js";
 import {
   SIDE_HELPER_FAILED_SPEECH,
   SIDE_HELPER_TIMEOUT_MS,
@@ -281,7 +291,8 @@ export interface VoiceSessionHost {
   sendSpokenInput(
     agentId: string,
     text: string,
-    options: { speakToolReady: boolean },
+    /** `attachments`: photos and videos picked after "attach a photo", already uploaded. */
+    options: { speakToolReady: boolean; attachments?: UploadedFileAttachment[] },
   ): Promise<void>;
   interruptAgentIfRunning(agentId: string): Promise<void>;
   hasActiveAgentRun(agentId: string | null): boolean;
@@ -309,6 +320,11 @@ export interface VoiceSessionHost {
   }): Promise<SideHelperReply>;
   /** Runs an action the owner confirmed out loud; resolves to what to say ("Sent."). */
   runSideHelperAction?(action: VoiceHelperAction): Promise<string>;
+  /**
+   * Asks the app that has voice on to open its photo and video picker for `agentId`'s chat. Set
+   * per socket by `VoiceSessions`; resolves null when the app does not answer in time.
+   */
+  pickMedia?(agentId: string): Promise<VoiceMediaPick | null>;
 }
 
 export interface VoiceSessionOptions {
@@ -453,6 +469,12 @@ export class VoiceSession {
   /** What the agent is saying now and just said, so its echo never counts as the owner's words. */
   private readonly speakingNow: string[] = [];
   private recentSpeech: string[] = [];
+  /** The app opens its photo and video picker on "attach a photo". */
+  private attachMediaEnabled = false;
+  /** Set while the picker is open on the app: speech is dropped until it closes. */
+  private mediaPick: object | null = null;
+  /** Picked and uploaded; they go with the next spoken message. */
+  private pendingMediaAttachments: UploadedFileAttachment[] = [];
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -619,6 +641,7 @@ export class VoiceSession {
    * Handle voice mode toggle. `navigation`: the app moves voice when told to (`voice.navigate`).
    * `navigationHosts`: it also finds chats on its other hosts. `micFlow`: it shows the mic states
    * (`voice.listen_state`) and sends `voice.wake`. `arrival`: voice came from another host.
+   * `attachMedia`: the app opens its photo picker on "attach a photo".
    */
   async handleSetVoiceMode(
     enabled: boolean,
@@ -630,6 +653,7 @@ export class VoiceSession {
       stopListening?: boolean;
       micFlow?: boolean;
       arrival?: VoiceArrival;
+      attachMedia?: boolean;
     } = {},
   ): Promise<void> {
     const startedAt = Date.now();
@@ -660,6 +684,7 @@ export class VoiceSession {
             "set_voice_mode disabling previous active voice agent",
           );
           await this.disableVoiceModeForActiveAgent(true);
+          this.endMediaPick();
         }
 
         if (!this.isVoiceMode || this.voiceModeAgentId !== normalizedAgentId) {
@@ -728,6 +753,7 @@ export class VoiceSession {
       this.navigationHostsEnabled = false;
       this.stopListeningEnabled = false;
       this.stopListeningPending = false;
+      this.endMediaPick();
       this.refreshSpeechConfirm();
       this.pendingChatPick = null;
       this.pendingHostPick = null;
@@ -1475,6 +1501,13 @@ export class VoiceSession {
       return;
     }
 
+    // The photo picker is open on the phone: nothing said now is meant for voice.
+    if (this.mediaPick) {
+      this.sessionLogger.debug("Dropping speech while the photo picker is open");
+      await this.flushPendingAudioSegments("photo picker open");
+      return;
+    }
+
     // A message waiting out its hold: "cancel" drops it, other words send it first.
     if (await this.sendGate.settleHeldMessage(text)) {
       await this.flushPendingAudioSegments("held message settled");
@@ -1492,6 +1525,13 @@ export class VoiceSession {
     if (sideCall) {
       await this.routeSideHelperCall(sideCall);
       await this.flushPendingAudioSegments("side helper");
+      return;
+    }
+
+    // "Attach a photo": the app opens its picker; what is picked goes with the next message.
+    if (this.attachMediaEnabled && isAttachMediaCommand(text)) {
+      this.startMediaPick();
+      await this.flushPendingAudioSegments("photo picker");
       return;
     }
 
@@ -1523,10 +1563,42 @@ export class VoiceSession {
     navigation?: boolean;
     navigationHosts?: boolean;
     stopListening?: boolean;
+    attachMedia?: boolean;
   }): void {
     this.navigationEnabled = options.navigation === true;
     this.navigationHostsEnabled = this.navigationEnabled && options.navigationHosts === true;
     this.stopListeningEnabled = options.stopListening === true;
+    this.attachMediaEnabled = options.attachMedia === true && this.host.pickMedia !== undefined;
+  }
+
+  /**
+   * Asks the app to open its picker and stops listening until it closes. The answer is spoken
+   * ("Attached 2. Say your message.") and its files wait for the next spoken message. An answer
+   * that comes after voice went off or moved to another chat is dropped.
+   */
+  private startMediaPick(): void {
+    const pickMedia = this.host.pickMedia?.bind(this.host);
+    const agentId = this.voiceModeAgentId;
+    if (!pickMedia || !agentId || this.mediaPick) return;
+    const run = {};
+    this.mediaPick = run;
+    this.queueAnnouncement(OPENING_PICKER_SPEECH);
+    const finish = (pick: VoiceMediaPick | null) => {
+      if (this.mediaPick !== run || this.voiceModeAgentId !== agentId || this.closed) return;
+      this.mediaPick = null;
+      if (pick) this.pendingMediaAttachments.push(...pick.attachments);
+      this.queueAnnouncement(buildMediaPickSpeech(pick));
+    };
+    pickMedia(agentId).then(finish, (error: unknown) => {
+      this.sessionLogger.warn({ err: error }, "Photo picker failed");
+      finish({ attachments: [], tooLarge: [], failed: true });
+    });
+  }
+
+  /** Voice is off: forget an open picker and anything picked but not yet sent. */
+  private endMediaPick(): void {
+    this.mediaPick = null;
+    this.pendingMediaAttachments = [];
   }
 
   /** Returns true when the utterance was a navigation command (or the reply to "Which one?"). */
@@ -1977,8 +2049,12 @@ export class VoiceSession {
       this.sessionLogger.warn("Dropping spoken message: no agent is voice-enabled");
       return;
     }
+    // Taken before the send, so a message spoken during a slow send does not carry them again.
+    const attachments = this.pendingMediaAttachments;
+    this.pendingMediaAttachments = [];
     await this.host.sendSpokenInput(agentId, text, {
       speakToolReady: !this.deferredVoicePrompt,
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
     this.micFlow.messageSent();
     this.watchRunEnd(agentId);

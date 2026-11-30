@@ -2370,6 +2370,8 @@ export class VoiceAssistantWebSocketServer {
         voiceMicFlow: true,
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigateHosts: true,
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        voiceAttachMedia: true,
         // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
         voiceStopListening: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
