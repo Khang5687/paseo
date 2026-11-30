@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  ASSETS,
   buildNotes,
   classifyTitle,
   groupChanges,
@@ -206,4 +207,27 @@ test("the message to the starting agent says what to report, or what failed and 
     logDir: "/logs",
   });
   assert.match(early, /Nothing was created on GitHub/);
+});
+
+test("the file matchers take what electron-builder names and leave its side files", () => {
+  const found = (names) =>
+    ASSETS.map((asset) => [asset.key, names.filter((name) => asset.match.test(name))]);
+  assert.deepEqual(
+    found([
+      "Paseo-x86_64.AppImage",
+      "Paseo-0.18.1-amd64.deb",
+      "Paseo-Setup-0.18.1-x64.exe",
+      "Paseo-Setup-0.18.1-x64.exe.blockmap",
+      "latest-linux.yml",
+      "Paseo-android-arm64.apk",
+      "Paseo-mac-arm64.tgz",
+    ]),
+    [
+      ["phone", ["Paseo-android-arm64.apk"]],
+      ["mac", ["Paseo-mac-arm64.tgz"]],
+      ["linux-appimage", ["Paseo-x86_64.AppImage"]],
+      ["linux-deb", ["Paseo-0.18.1-amd64.deb"]],
+      ["windows", ["Paseo-Setup-0.18.1-x64.exe"]],
+    ],
+  );
 });

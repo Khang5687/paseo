@@ -19,12 +19,12 @@ One line names the upstream Paseo version. Upstream release tags are not ancesto
 
 ### The files
 
-| File                                              | Source                                                                            |
-| ------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `Paseo-android-arm64.apk`                         | The APK the feed record published, in the build's log dir.                        |
-| `Paseo-mac-arm64.tgz`                             | The Mac tarball the feed record published.                                        |
-| `Paseo-x64.AppImage`, `Paseo-<version>-amd64.deb` | Built on the build host by `scripts/fork-release-linux.mjs`.                      |
-| `Paseo-Setup-<version>-x64.exe`                   | Built by `.github/workflows/fork-release-windows.yml` on a GitHub Windows runner. |
+| File                                                 | Source                                                                            |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `Paseo-android-arm64.apk`                            | The APK the feed record published, in the build's log dir.                        |
+| `Paseo-mac-arm64.tgz`                                | The Mac tarball the feed record published.                                        |
+| `Paseo-x86_64.AppImage`, `Paseo-<version>-amd64.deb` | Built on the build host by `scripts/fork-release-linux.mjs`.                      |
+| `Paseo-Setup-<version>-x64.exe`                      | Built by `.github/workflows/fork-release-windows.yml` on a GitHub Windows runner. |
 
 A record publishes an app only when files that app ships changed, so the newest APK may come from an older record. The script allows that only when `shippedTo` finds no change for that app between the record and the target. It then checks the file's size and sha256 against the feed (APK) or the build's `Paseo-mac-arm64.json` (Mac: sha, not dirty, size, sha256). Anything that does not match stops the release before anything is created. The build host keeps only the newest copies, so a record whose file is gone needs a new build.
 

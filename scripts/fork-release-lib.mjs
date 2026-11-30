@@ -98,7 +98,7 @@ export const ASSETS = [
   {
     key: "linux-appimage",
     label: "Linux x64 AppImage",
-    match: /^Paseo-x64\.AppImage$/,
+    match: /^Paseo-(?:x64|x86_64)\.AppImage$/,
     note: "**Not tested.** Built on a Linux server with no desktop session, so it was never started.",
   },
   {
