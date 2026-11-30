@@ -1460,6 +1460,12 @@ export const ptBR: TranslationResources = {
       recentWorkspaces: "Workspaces recentes",
       nextWaiting: "Próximo aguardando · {{count}}",
       quietMore: "Mais · {{count}} parados",
+      chatAsking: "Pergunta a você",
+      chatFailed: "Falhou",
+      chatDone: "Concluído",
+      chatWorking: "Trabalhando",
+      chatWaiting: "Aguardando",
+      chatHidden: "oculto",
     },
     navButtons: {
       title: "Botões visíveis",

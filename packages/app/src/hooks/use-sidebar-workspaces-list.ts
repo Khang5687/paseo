@@ -8,12 +8,15 @@ import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import { useWorkspaceStructure } from "@/stores/session-store-hooks";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
   createSidebarWorkspacePlacementSelector,
   computeSidebarOrderUpdates,
   countProjectWorkspaceStatuses,
   deriveProjectActivity,
+  listProjectStatusChats,
+  type ProjectStatusChat,
   deriveProjectStatus,
   deriveSidebarLoadingState,
   type ProjectStatusCounts,
@@ -38,6 +41,7 @@ export {
   deriveProjectStatus,
   deriveSidebarLoadingState,
   shouldShowSidebarHostLabels,
+  type ProjectStatusChat,
   type ProjectStatusCounts,
   type ProjectStatusSummary,
   type SidebarLoadingState,
@@ -117,6 +121,35 @@ export function useSidebarProjectStatusCounts(
   );
 
   return useStoreWithEqualityFn(useSessionStore, selector, sameProjectStatusCounts);
+}
+
+/**
+ * The chats behind a project's status dots, for the project menu and the rail peek. Mount it only
+ * while one of those is open: unlike the counts it rebuilds a list on every session update.
+ */
+export function useSidebarProjectStatusChats(project: SidebarProjectEntry): ProjectStatusChat[] {
+  const pendingCreateAttempts = useStoreWithEqualityFn(
+    useCreateFlowStore,
+    (state) => state.pendingByDraftId,
+    workspaceEqualityFns.deep,
+  );
+  const expandedThreadKeys = useSidebarCollapsedSectionsStore((state) => state.expandedThreadKeys);
+  const projectCollapsed = useSidebarCollapsedSectionsStore((state) =>
+    state.collapsedProjectKeys.has(project.viewKey),
+  );
+  const { workspaces } = project;
+  const selector = useCallback(
+    (state: { sessions: Record<string, ProjectStatusSession | undefined> }) =>
+      listProjectStatusChats({
+        workspaces,
+        sessions: state.sessions,
+        pendingCreateAttempts,
+        expandedThreadKeys,
+        projectCollapsed,
+      }),
+    [expandedThreadKeys, pendingCreateAttempts, projectCollapsed, workspaces],
+  );
+  return useStoreWithEqualityFn(useSessionStore, selector, workspaceEqualityFns.deep);
 }
 
 const QUIET_CLOCK_TICK_MS = 60 * 60 * 1000;

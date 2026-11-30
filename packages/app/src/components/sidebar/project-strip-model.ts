@@ -110,3 +110,8 @@ export function listProjectStatusDots(counts: ProjectStatusCounts): ProjectStatu
   if (all.length <= PROJECT_STATUS_DOT_LIMIT) return { dots: all, more: false };
   return { dots: all.slice(0, PROJECT_STATUS_DOT_LIMIT - 1), more: true };
 }
+
+/** Whether any chat sits behind the project's dots: the menu and the rail peek then list them. */
+export function hasProjectStatusChats(counts: ProjectStatusCounts): boolean {
+  return counts.needsInput + counts.failed + counts.attention + counts.running + counts.waiting > 0;
+}

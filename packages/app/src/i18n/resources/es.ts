@@ -1471,6 +1471,12 @@ export const es: TranslationResources = {
       recentWorkspaces: "Espacios de trabajo recientes",
       nextWaiting: "Siguiente en espera · {{count}}",
       quietMore: "Más · {{count}} en calma",
+      chatAsking: "Te pregunta",
+      chatFailed: "Falló",
+      chatDone: "Terminado",
+      chatWorking: "Trabajando",
+      chatWaiting: "Esperando",
+      chatHidden: "oculto",
     },
     navButtons: {
       title: "Botones visibles",

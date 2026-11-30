@@ -1452,6 +1452,12 @@ export const ru: TranslationResources = {
       recentWorkspaces: "Недавние рабочие пространства",
       nextWaiting: "Следующее ожидающее · {{count}}",
       quietMore: "Ещё · тихих: {{count}}",
+      chatAsking: "Спрашивает вас",
+      chatFailed: "Ошибка",
+      chatDone: "Готово",
+      chatWorking: "Работает",
+      chatWaiting: "Ждёт",
+      chatHidden: "скрыт",
     },
     navButtons: {
       title: "Показывать кнопки",

@@ -1441,6 +1441,12 @@ export const ko: TranslationResources = {
       recentWorkspaces: "최근 워크스페이스",
       nextWaiting: "다음 대기 중 · {{count}}",
       quietMore: "더 보기 · 조용한 {{count}}개",
+      chatAsking: "질문 중",
+      chatFailed: "실패",
+      chatDone: "완료",
+      chatWorking: "작업 중",
+      chatWaiting: "대기 중",
+      chatHidden: "숨김",
     },
     navButtons: {
       title: "표시할 버튼",

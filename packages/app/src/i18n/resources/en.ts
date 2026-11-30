@@ -1444,6 +1444,12 @@ export const en = {
       recentWorkspaces: "Recent workspaces",
       nextWaiting: "Next waiting · {{count}}",
       quietMore: "More · {{count}} quiet",
+      chatAsking: "Asks you",
+      chatFailed: "Failed",
+      chatDone: "Done",
+      chatWorking: "Working",
+      chatWaiting: "Waiting",
+      chatHidden: "hidden",
     },
     navButtons: {
       title: "Buttons to show",
