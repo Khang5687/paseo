@@ -3247,9 +3247,19 @@ export const ru: TranslationResources = {
           "Для серверов, совместимых с OpenAI. Оставьте пустым, чтобы использовать OpenAI.",
       },
       elevenlabs: {
-        hint: "ElevenLabs берёт API-ключ из переменной ELEVENLABS_API_KEY на хосте. Если ElevenLabs недоступен, читает локальный голос.",
+        hint: "ElevenLabs берёт API-ключ из ELEVENLABS_API_KEY (или из OPENROUTER_API_KEY, чтобы работать через OpenRouter) в окружении хоста. Если ElevenLabs недоступен, читает локальный голос.",
         voiceId: "ID голоса",
         voiceIdPlaceholder: "Голос по умолчанию",
+        missingKeyHint: "Задайте ELEVENLABS_API_KEY или OPENROUTER_API_KEY в окружении хоста.",
+        route: {
+          direct: "Напрямую в ElevenLabs",
+          openrouter: "через OpenRouter",
+        },
+        routeHint: {
+          direct: "Используется ELEVENLABS_API_KEY с хоста.",
+          openrouter:
+            "Используется OPENROUTER_API_KEY с хоста. Задайте ELEVENLABS_API_KEY, чтобы обращаться к ElevenLabs напрямую.",
+        },
       },
       models: {
         loading: "Загрузка моделей...",

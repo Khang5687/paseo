@@ -3203,9 +3203,19 @@ export const ko: TranslationResources = {
         baseUrlHint: "OpenAI 호환 서버용입니다. OpenAI를 사용하려면 비워 두세요.",
       },
       elevenlabs: {
-        hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
+        hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수(OpenRouter를 거치려면 OPENROUTER_API_KEY)에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
         voiceId: "음성 ID",
         voiceIdPlaceholder: "기본 음성",
+        missingKeyHint: "호스트 환경에 ELEVENLABS_API_KEY 또는 OPENROUTER_API_KEY를 설정하세요.",
+        route: {
+          direct: "ElevenLabs에 직접 연결",
+          openrouter: "OpenRouter 경유",
+        },
+        routeHint: {
+          direct: "호스트의 ELEVENLABS_API_KEY를 사용합니다.",
+          openrouter:
+            "호스트의 OPENROUTER_API_KEY를 사용합니다. ElevenLabs에 직접 연결하려면 ELEVENLABS_API_KEY를 설정하세요.",
+        },
       },
       models: {
         loading: "모델을 불러오는 중...",

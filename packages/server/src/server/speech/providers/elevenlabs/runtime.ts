@@ -25,7 +25,7 @@ export function initializeElevenLabsVoiceTts(params: {
   if (!isElevenLabsVoiceRequested(providers)) return null;
   if (!config) {
     logger.warn(
-      "ElevenLabs voice selected but ELEVENLABS_API_KEY is not set in the daemon environment; read-back uses the local voice",
+      "ElevenLabs voice selected but neither ELEVENLABS_API_KEY nor OPENROUTER_API_KEY is set in the daemon environment; read-back uses the local voice",
     );
     return localVoiceTtsProvider;
   }

@@ -3222,9 +3222,19 @@ export const ar: TranslationResources = {
         baseUrlHint: "للخوادم المتوافقة مع OpenAI. اتركه فارغًا لاستخدام OpenAI.",
       },
       elevenlabs: {
-        hint: "يقرأ ElevenLabs مفتاح API من متغير البيئة ELEVENLABS_API_KEY على المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",
+        hint: "يقرأ ElevenLabs مفتاح API من ELEVENLABS_API_KEY، أو من OPENROUTER_API_KEY للوصول إليه عبر OpenRouter، في بيئة المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",
         voiceId: "معرّف الصوت",
         voiceIdPlaceholder: "الصوت الافتراضي",
+        missingKeyHint: "عيّن ELEVENLABS_API_KEY أو OPENROUTER_API_KEY في بيئة المضيف.",
+        route: {
+          direct: "مباشرةً إلى ElevenLabs",
+          openrouter: "عبر OpenRouter",
+        },
+        routeHint: {
+          direct: "يستخدم ELEVENLABS_API_KEY من المضيف.",
+          openrouter:
+            "يستخدم OPENROUTER_API_KEY من المضيف. عيّن ELEVENLABS_API_KEY للاتصال بـ ElevenLabs مباشرةً.",
+        },
       },
       models: {
         loading: "جارٍ تحميل النماذج...",
