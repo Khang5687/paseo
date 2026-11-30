@@ -2076,6 +2076,30 @@ describe("DaemonConfigStore speech settings", () => {
     expect(cleared.features?.voiceMode.replyWindowSeconds).toBe(8);
   });
 
+  test("Hey Jarvis defaults on at threshold 0.3, saves without rebuilding speech, and refuses a threshold out of range", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.wakeWord).toBe(true);
+    expect(store.get().features?.voiceMode.wakeWordThreshold).toBe(0.3);
+
+    const off = await store.patch({
+      features: { voiceMode: { wakeWord: false, wakeWordThreshold: 0.5 } },
+    });
+    expect(off.features?.voiceMode.wakeWord).toBe(false);
+    expect(off.features?.voiceMode.wakeWordThreshold).toBe(0.5);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.wakeWord).toBe(false);
+    expect(applied).toEqual([]);
+
+    await expect(
+      store.patch({ features: { voiceMode: { wakeWordThreshold: 1.5 } } }),
+    ).rejects.toThrow();
+
+    const cleared = await store.patch({
+      features: { voiceMode: { wakeWord: null, wakeWordThreshold: null } },
+    });
+    expect(cleared.features?.voiceMode.wakeWord).toBe(true);
+    expect(cleared.features?.voiceMode.wakeWordThreshold).toBe(0.3);
+  });
+
   test("read-back speed defaults to 1.2, saves without rebuilding speech, and refuses wild values", async () => {
     const { paseoHome, store, applied } = createSpeechStore();
     expect(store.get().features?.voiceMode.speechSpeed).toBe(1.2);

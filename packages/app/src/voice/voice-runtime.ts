@@ -12,6 +12,9 @@ import {
   THINKING_TONE_NATIVE_PCM_BASE64,
   THINKING_TONE_NATIVE_PCM_DURATION_MS,
 } from "@/utils/thinking-tone.native-pcm";
+import { createWakeWordController } from "@/voice/wake-word/wake-word-controller";
+import { createWakeWordDetector } from "@/voice/wake-word/wake-word-detector";
+import type { WakeWordDetector } from "@/voice/wake-word/wake-word-detector-types";
 
 const PCM_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
 const KEEP_AWAKE_TAG = "paseo:voice";
@@ -116,6 +119,14 @@ export interface VoiceRuntimeDeps {
   getServerInfo(serverId: string): DaemonServerInfo | null;
   activateKeepAwake(tag: string): Promise<void>;
   deactivateKeepAwake(tag: string): Promise<void>;
+  /** "Hey Jarvis" on this device; defaults to the platform detector. */
+  wakeWordDetector?: WakeWordDetector;
+}
+
+/** A host's "Hey Jarvis" settings (`features.voiceMode.wakeWord`, `wakeWordThreshold`). */
+export interface WakeWordSettings {
+  enabled: boolean;
+  threshold: number;
 }
 
 interface RuntimeSessionState {
@@ -243,6 +254,8 @@ export interface VoiceRuntime {
   onListenStateChanged(serverId: string, payload: VoiceListenStatePayload): void;
   /** The overlay or black screen was tapped, or the wake word was heard. */
   wake(source: string): void;
+  /** A host's "Hey Jarvis" settings; null when the host has no wake word. */
+  setWakeWordSettings(serverId: string, settings: WakeWordSettings | null): void;
   onTurnEvent(serverId: string, agentId: string, eventType: TurnEventType): void;
   /**
    * Turns the repeating waiting tone on or off. Takes effect at once: a tone that is playing
@@ -288,6 +301,12 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       return cuePcm16.buffer.slice(cuePcm16.byteOffset, cuePcm16.byteOffset + cuePcm16.byteLength);
     },
   };
+  const wakeWordSettings = new Map<string, WakeWordSettings>();
+  const wakeWord = createWakeWordController({
+    detector: deps.wakeWordDetector ?? createWakeWordDetector(),
+    wake: () => onWakeWordHit(),
+    send: (pcm) => uploader.pushPcmChunk(pcm),
+  });
   function emit(): void {
     for (const listener of listeners) {
       listener();
@@ -311,7 +330,27 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       return;
     }
     state.snapshot = next;
+    reconcileWakeWord();
     emit();
+  }
+
+  /**
+   * "Hey Jarvis" runs while voice is on and unmuted on a host with the mic flow and the switch
+   * on. While the daemon's mic sleeps, capture is held on the device instead of sent.
+   */
+  function reconcileWakeWord(): void {
+    const { isVoiceMode, isMuted, activeServerId, listenState } = state.snapshot;
+    const settings = activeServerId ? wakeWordSettings.get(activeServerId) : undefined;
+    const run = Boolean(isVoiceMode && !isMuted && listenState && settings?.enabled);
+    void wakeWord.setEnabled(run, settings?.threshold ?? 0);
+    wakeWord.setHolding(
+      listenState?.state === "asleep" || listenState?.state === "waiting_for_wake",
+    );
+  }
+
+  function onWakeWordHit(): void {
+    // wake() cuts the agent's voice first: only a word stops it (talking over it does not).
+    api.wake("wake_word");
   }
 
   function patchTelemetry(
@@ -721,6 +760,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (!state.snapshot.isVoiceMode || state.snapshot.isMuted) {
         return;
       }
+      if (wakeWord.handleCapture(chunk)) return;
       uploader.pushPcmChunk(chunk);
     },
 
@@ -907,6 +947,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
 
     async destroy() {
       await this.stopVoice().catch(() => undefined);
+      wakeWord.dispose();
       await deps.engine.destroy();
       listeners.clear();
       telemetryListeners.clear();
@@ -1023,6 +1064,12 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       getActiveSession()
         ?.adapter.wake(source)
         .catch((error) => console.warn("[VoiceRuntime] Failed to wake the mic:", error));
+    },
+
+    setWakeWordSettings(serverId, settings) {
+      if (settings) wakeWordSettings.set(serverId, settings);
+      else wakeWordSettings.delete(serverId);
+      if (serverId === state.snapshot.activeServerId) reconcileWakeWord();
     },
 
     onTurnEvent(serverId, agentId, eventType) {

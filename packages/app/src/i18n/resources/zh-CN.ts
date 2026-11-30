@@ -3159,6 +3159,9 @@ export const zhCN: TranslationResources = {
         smartEnd: "智能结束说话",
         smartEndHint:
           "在你听起来说完时结束这一轮，而不是固定静音一段时间后。结尾是 “and” 或 “wait” 之类的词时会继续听。仅限自动发送模式。",
+        wakeWord: "唤醒词：“Hey Jarvis”",
+        wakeWordHint:
+          "说 “Hey Jarvis” 可唤醒休眠的麦克风，或在 Agent 说话时让它停下。在本设备上监听。",
         sideHelperModel: "回答 “Paseo, …”",
         sideHelperModelHint:
           "以 “Paseo,” 开头可询问你的对话。此模型会朗读回答，不会向对话发送任何内容。",

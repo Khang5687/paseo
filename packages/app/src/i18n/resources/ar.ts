@@ -3226,6 +3226,9 @@ export const ar: TranslationResources = {
         smartEnd: "إنهاء ذكي للكلام",
         smartEndHint:
           'ينهي دورك عندما يبدو أنك انتهيت، لا بعد صمت ثابت. كلمات مثل "and" أو "wait" في النهاية تُبقيه يستمع. يعمل في وضع الإرسال التلقائي فقط.',
+        wakeWord: 'كلمة التنبيه: "Hey Jarvis"',
+        wakeWordHint:
+          'قل "Hey Jarvis" لفتح الميكروفون النائم، أو لإيقاف الوكيل أثناء حديثه. يستمع على هذا الجهاز.',
         sideHelperModel: 'يجيب على "Paseo, …"',
         sideHelperModelHint:
           'ابدأ بـ "Paseo," لتسأل عن محادثاتك. يجيب هذا النموذج بصوت عالٍ ولا يُرسل شيء إلى المحادثة.',

@@ -3331,6 +3331,9 @@ export const en = {
         smartEnd: "Smart end of talk",
         smartEndHint:
           'Ends your turn when you sound finished, not after a fixed silence. A word like "and" or "wait" at the end keeps it listening. Auto send mode only.',
+        wakeWord: 'Wake word: "Hey Jarvis"',
+        wakeWordHint:
+          'Say "Hey Jarvis" to open a sleeping mic, or to stop the agent while it speaks. It listens on this device.',
         sideHelperModel: 'Answers "Paseo, …"',
         sideHelperModelHint:
           'Start with "Paseo," to ask about your chats ("Paseo, which chats are waiting on me?"). This model answers out loud; nothing goes into the chat.',

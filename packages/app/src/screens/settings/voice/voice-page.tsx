@@ -20,6 +20,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
 import { useLocalSpeechModels } from "./use-local-speech-models";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
 import {
   getSpeechSite,
   summarizeSpeechSite,
@@ -125,6 +126,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSmartEnd = useCallback(
     (smartEnd: boolean) => saveSwitch({ voiceMode: { smartEnd } }),
+    [saveSwitch],
+  );
+  const setWakeWord = useCallback(
+    (wakeWord: boolean) => saveSwitch({ voiceMode: { wakeWord } }),
     [saveSwitch],
   );
   const setSpeechSpeed = useCallback(
@@ -244,6 +249,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             setListenMode,
             setReplyWindowSeconds,
           })}
+          <WakeWordRow
+            serverId={serverId}
+            value={features.voiceMode.wakeWord !== false}
+            onChange={setWakeWord}
+          />
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (
             <SpeechSpeedRow value={features.voiceMode.speechSpeed} onChange={setSpeechSpeed} />
           ) : null}
@@ -285,6 +295,31 @@ function siteLabel(t: TFunction, siteId: SpeechSiteId): string {
     case "voiceMode.tts":
       return t("settings.voice.sites.voiceModeTts");
   }
+}
+
+/** Hidden unless the host stores the switch and this device can run the detector. */
+function WakeWordRow({
+  serverId,
+  value,
+  onChange,
+}: {
+  serverId: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useWakeWordSupported(serverId);
+  if (!supported) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.wakeWord")}
+      hint={t("settings.voice.voiceMode.wakeWordHint")}
+      envVar={undefined}
+      value={value}
+      onChange={onChange}
+      testID="voice-wake-word"
+    />
+  );
 }
 
 function SendModeRow({

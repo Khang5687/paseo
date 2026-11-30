@@ -200,6 +200,11 @@ const FeatureVoiceModeSchema = z
     smartEnd: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
+    // "Hey Jarvis" wakes a sleeping mic and stops the agent's voice. On unless `false`.
+    wakeWord: z.boolean().optional(),
+    // The detector score that counts as "Hey Jarvis" (default 0.3, measured in
+    // docs/realtime-voice.md). Lower wakes more easily and more often by mistake.
+    wakeWordThreshold: z.number().min(0.05).max(0.95).optional(),
   })
   .strict();
 

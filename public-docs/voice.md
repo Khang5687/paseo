@@ -78,6 +78,14 @@ Pick when the mic listens in **Settings → Host → Voice → Mic**:
 
 The panel shows "Asleep" while the agent works and a countdown while it is your turn. A sleeping mic hears nothing, spoken commands included, so wake it before you say "stop listening" or "go to". In config they are `features.voiceMode.listenMode` (`"always"` or `"wake"`) and `features.voiceMode.replyWindowSeconds`. Both rows appear once the host runs a version that supports them.
 
+## Hey Jarvis
+
+Say **"Hey Jarvis"** to wake a sleeping mic without a tap. Say it in one breath with your message ("Hey Jarvis, list chats") and the message goes through without the wake word. Say it while the agent speaks and the agent stops talking at once.
+
+The wake word listens on your phone or in your browser, not on the host, so a sleeping mic still sends nothing. It works on Android, web and desktop; iOS does not have it yet. Turn it off with **Settings → Host → Voice → Wake word: "Hey Jarvis"**, or set `features.voiceMode.wakeWord` to `false`. `features.voiceMode.wakeWordThreshold` (0.3 by default, 0.05 to 0.95) sets how sure it must be: lower wakes more easily and more often by mistake. Names that sound close, like "Hey Charles" or "Hey Travis", can wake it too.
+
+The wake word model is openWakeWord's "hey jarvis", licensed CC BY-NC-SA 4.0 (non-commercial).
+
 ## Moving Between Chats
 
 Say a command by itself, as the whole sentence, and voice moves to another chat without a tap:

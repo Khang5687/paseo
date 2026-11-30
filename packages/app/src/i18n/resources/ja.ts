@@ -3225,6 +3225,9 @@ export const ja: TranslationResources = {
         smartEnd: "スマート発話終了",
         smartEndHint:
           "一定の無音ではなく、話し終えたように聞こえたときに発話を終わらせます。末尾が「and」や「wait」のような言葉だと聞き続けます。自動送信モードのみ。",
+        wakeWord: "ウェイクワード：「Hey Jarvis」",
+        wakeWordHint:
+          "「Hey Jarvis」と言うと、スリープ中のマイクが開き、話している途中のエージェントを止めます。聞き取りはこの端末で行います。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",

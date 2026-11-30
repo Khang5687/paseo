@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
+import expo.modules.twowayaudio.WakeWordDetector
 import java.util.LinkedList
 import java.util.Queue
 import java.util.concurrent.Executors
@@ -100,6 +101,9 @@ class AudioEngine (context: Context) {
     var onOutputVolumeCallback: ((Float) -> Unit)? = null
     var onAudioInterruptionCallback: ((String) -> Unit)? = null
     var onMicrophoneRoutesChangeCallback: (() -> Unit)? = null
+
+    /** "Hey Jarvis", fed from this capture so it hears the echo-cancelled voice mic. */
+    val wakeWord = WakeWordDetector(context)
 
     init {
         initializeAudio(context)
@@ -472,6 +476,7 @@ class AudioEngine (context: Context) {
                     if (!isRecording || audioRecord !== recorder) break
                     if (read < 0) throw IllegalStateException("AudioRecord read failed: $read")
                     if (read > 0 && !captureSilenced) {
+                        wakeWord.feed(buffer, read)
                         val data = buffer.copyOf(read)
                         micEvents += 1
                         micBytes += data.size.toLong()
@@ -664,6 +669,7 @@ class AudioEngine (context: Context) {
         audioTrack.release()
         executorServiceMicrophone.shutdownNow()
         executorServicePlayback.shutdownNow()
+        wakeWord.release()
     }
 
 

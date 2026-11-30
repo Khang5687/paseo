@@ -48,6 +48,38 @@ While the agent speaks, only a stop word cuts its voice. Any other speech (a pas
 
 Check route: same daemon and fake mic as above, Always on. Ask the agent for a long spoken answer. While it plays, stream a clip of other speech: playback goes on, the daemon logs "Speech over the agent's voice had no stop word; dropped", and no message is sent. Stream "wait, run the tests": the daemon logs "Stop word stopped the agent's voice" with `sinceSpeechStartMs`, the app goes silent, and "run the tests" is sent after the beep. Unit coverage: `stop-words.test.ts` and the "VoiceSession stop words while the agent speaks" block in `voice-session.test.ts`.
 
+## Hey Jarvis
+
+"Hey Jarvis" is the on-device wake word. It runs on the phone (Android) or in the browser (web, Electron), never on the daemon, so a sleeping mic sends no audio at all. A hit does two things: it sends `voice.wake` (`source: "wake_word"`), and while the agent speaks it stops playback on the device at once, the same way server speech does.
+
+- The model is openWakeWord's `hey_jarvis_v0.1` with its shared mel and embedding models, in `packages/expo-two-way-audio/assets/wakeword/` (sources and hashes in its `README.md`). The weights are CC BY-NC-SA 4.0: fine for this personal build, not for a commercial one.
+- The pipeline is ported, not the openwakeword-android library: that library opens its own `VOICE_RECOGNITION` recorder, and voice needs the one `VOICE_COMMUNICATION` recorder with echo cancellation. Android: `WakeWordDetector.kt`, fed from `AudioEngine.kt`'s capture loop with ONNX Runtime Android. Web: `wake-word-pipeline.ts` with `onnxruntime-web` (wasm, one thread), loaded only when the wake word starts. Both score 80 ms frames of 16 kHz PCM, the same three models in a row.
+- Metro cannot bundle `onnxruntime-web` as shipped: ORT loads its wasm glue with `import(url)`, which Metro rejects, and the glue ends in a top-level `await`. `packages/app/babel-plugin-onnxruntime-web-glue.js` rewrites both. Without it the web app still builds, and the wake word fails at first use with "Failed to load the models". Check it after any `onnxruntime-web` upgrade.
+- The detector hears only what the app captures. Muted capture is not fed.
+- The app holds capture while the daemon says `asleep` or `waiting_for_wake` (`wake-word-controller.ts`), and keeps the last 3 s. On a hit it sends the audio from 160 ms before the hit (`WAKE_WORD_REPLAY_OFFSET_MS`), so "Hey Jarvis, list chats" said in one breath reaches STT as "list chats". The detector fires about 360 ms after "Jarvis" ends (median; 5th-95th percentile 260-470 ms). With the daemon's Parakeet STT on 96 clips, the command survived in 84 at 160 ms before the hit, 81 at 240 ms and 37 at the hit; at 320 ms before, Parakeet turned the "-vis" tail into a word ("Service list chats") and kept the command in only 56. Whisper is less fussy: 82 of 96 at 160 ms, none with "-vis" left.
+- After a hit the app sends for up to 3 s even while the daemon still says `asleep`, because the daemon's wake answer may still be on its way.
+- When the mic was already open, "Hey Jarvis" reaches STT with the rest. The daemon drops a leading "Hey/Hi Jarvis" from every transcript (`wake-word-text.ts`), so "Hey Jarvis, list chats" still runs the command and "Hey Jarvis" alone sends nothing. "Jarvis" without the greeting stays, since it may be a name.
+- On by default at threshold 0.3: `features.voiceMode.wakeWord` and `features.voiceMode.wakeWordThreshold` (0.05-0.95). The Voice settings page has a switch; the threshold has no row. The switch shows when the host has `server_info.features.voiceWakeWord` and the device can run the detector (not iOS).
+
+Measured offline with the same models in Python, at threshold 0.3:
+
+| Case                                                                         | Result                                         |
+| ---------------------------------------------------------------------------- | ---------------------------------------------- |
+| Clean "Hey Jarvis", 432 clips, 36 synthetic voices (Kokoro, some accented)   | 100% wake                                      |
+| Same in cafe noise at 15 / 10 / 5 / 0 dB SNR                                 | 100% / 100% / 98% / 80%                        |
+| Same in car and street noise, 15 to 0 dB                                     | 99-100%                                        |
+| Vietnamese-accent synthetic voice (VieNeu, 14 clips)                         | 36%                                            |
+| Said over the agent's own voice (no echo cancellation) at 10 / 5 / 0 / -5 dB | 87% / 83% / 61% / 37%                          |
+| False wakes, 14.5 h of talk, podcast and agent voice, clean and in car noise | 0.28 per hour (4), none from the agent's voice |
+| "Hey Charles" / "Hey Travis" / "Jarvis, open the door"                       | wakes 100% / 67% / 50%                         |
+| "Hey Davis", "Hey Marcus", "harvest", "serviced"                             | 0%                                             |
+
+- 0.3 because lower thresholds woke no more often on the real phrase and fired more on sound-alikes, and 0.5 missed more in cafe noise. False wakes: 0.21 per hour at 0.4, 0.07 at 0.5.
+- The Vietnamese-accent result comes from a synthetic voice that STT itself hears as "Hi Javi" or "Hi Chavis", so it does not predict a real speaker. Real speakers' clips should decide whether the wake word stays on by default.
+- Cost: 3.2 ms per 80 ms frame (median) in Python ONNX Runtime on the Omen; 3.2-4.7 ms average on an x86_64 Android emulator. On Android, `getWakeWordStats()` returns frames, average and max ms, and dropped frames, and each hit logs them under the `WakeWordDetector` tag.
+
+Check route: unit coverage is `wake-word-pipeline.test.ts` (the real models on a "Hey Jarvis, list chats" clip and a "Hey Davis" clip, in Node), `wake-word-controller.test.ts` (hold, replay, re-hold) and the "Hey Jarvis" block of `voice-runtime.test.ts`. On an Android emulator, start voice with `listenMode: "wake"`, let the mic go to "Tap to wake", then inject `fixtures/hey-jarvis-list-chats.wav` through the emulator's gRPC `injectAudio`: logcat shows `WakeWordDetector: Hey Jarvis score=…`, the daemon logs `Voice mic woken` with `source: "wake_word"`, and the transcript is "list chats". The emulator's capture often breaks a few seconds after voice starts (`pcmRead failure` in logcat, then silence): stop voice, inject a clip while nothing records, start voice, and inject right away. On web at 390×844, run Chrome with `--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<wav>`, where the wav is 20 s of silence and then the same clip (the file starts when capture opens, and the mic needs those seconds to fall asleep). Voice on: the ORT bundle, its `.wasm` and the three `.onnx` files load, the state reads "Tap to wake", then the daemon logs `Voice mic woken` with `source: "wake_word"` and the transcript "List chats.".
+
 ## Black screen
 
 Black covers the whole window in pure `#000` while voice keeps listening and speaking, so the phone can ride in a pocket. On OLED screens black pixels are off.

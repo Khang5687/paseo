@@ -4977,6 +4977,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it read a spoken "stop listening" and send `voice.stop`.
         voiceStopListening: z.boolean().optional(),
+        // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it store `features.voiceMode.wakeWord` and `wakeWordThreshold`; the app
+        // runs "Hey Jarvis" for them and wakes the mic with `voice.wake`.
+        voiceWakeWord: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

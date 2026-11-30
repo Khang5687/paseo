@@ -3258,6 +3258,9 @@ export const es: TranslationResources = {
         smartEnd: "Fin de habla inteligente",
         smartEndHint:
           'Termina tu turno cuando suenas a haber acabado, no tras un silencio fijo. Una palabra como "and" o "wait" al final lo mantiene escuchando. Solo en el modo de envío automático.',
+        wakeWord: 'Palabra de activación: "Hey Jarvis"',
+        wakeWordHint:
+          'Di "Hey Jarvis" para abrir un micrófono dormido o para detener al agente mientras habla. Escucha en este dispositivo.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Empieza con "Paseo," para preguntar por tus chats. Este modelo responde en voz alta; nada va al chat.',

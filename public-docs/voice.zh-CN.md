@@ -76,6 +76,14 @@ Agent 运行期间也可以开启语音模式，并随时说话。麦克风设�
 
 Agent 工作时面板显示 “休眠中”，轮到你说话时显示倒计时。休眠的麦克风什么都听不到，语音命令也一样，所以说 “stop listening” 或 “go to” 之前要先唤醒它。对应的配置是 `features.voiceMode.listenMode`（`"always"` 或 `"wake"`）和 `features.voiceMode.replyWindowSeconds`。主机升级到支持该功能的版本后，才会显示这两行。
 
+## Hey Jarvis {#hey-jarvis}
+
+说 **“Hey Jarvis”** 即可唤醒休眠的麦克风，不用点屏幕。把它和消息一口气说完（“Hey Jarvis, list chats”），消息会照常发出，唤醒词本身不会被发送。在 Agent 说话时说出它，Agent 会立刻停下。
+
+唤醒词在你的手机或浏览器上收听，而不是在主机上，所以休眠的麦克风依然什么都不发送。它支持 Android、网页和桌面端，iOS 暂不支持。在 **设置 → 主机 → 语音 → 唤醒词：“Hey Jarvis”** 中关闭它，或把 `features.voiceMode.wakeWord` 设为 `false`。`features.voiceMode.wakeWordThreshold`（默认 0.3，范围 0.05 到 0.95）决定它要多确定才唤醒：越低越容易唤醒，误唤醒也越多。发音相近的名字，比如 “Hey Charles” 或 “Hey Travis”，也可能唤醒它。
+
+唤醒词模型是 openWakeWord 的 “hey jarvis”，采用 CC BY-NC-SA 4.0 许可（非商业用途）。
+
 ## 在对话之间切换 {#moving-between-chats}
 
 把命令单独说成一整句，语音就会切换到另一个对话，不用点屏幕：
