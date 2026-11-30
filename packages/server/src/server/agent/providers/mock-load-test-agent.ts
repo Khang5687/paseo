@@ -505,6 +505,15 @@ function parseAgentStreamStressPrompt(prompt: AgentPromptInput): AgentStreamStre
   };
 }
 
+/** A turn that lists its to-do steps and stays open until interrupted, for the "3 of 7 steps" UI. */
+function parseHeldTodoPrompt(prompt: AgentPromptInput): { total: number; done: number } | null {
+  const match = /hold a todo list of (\d+) steps with (\d+) done/i.exec(promptToText(prompt));
+  if (!match) return null;
+  const total = Math.min(Number(match[1]), 50);
+  const done = Math.min(Number(match[2]), total);
+  return total > 0 ? { total, done } : null;
+}
+
 function parseStructuredBranchNamePrompt(
   prompt: AgentPromptInput,
 ): { title: string; branch: string } | null {
@@ -953,6 +962,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     const structuredBranchName = parseStructuredBranchNamePrompt(prompt);
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
+    const heldTodo = parseHeldTodoPrompt(prompt);
     const scheduleTurn = () => {
       if (shouldEmitTurnFailure(prompt)) {
         this.scheduleFailedTurn(turn);
@@ -975,6 +985,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleBackgroundJobTurn(turn);
       } else if (questionPrompt) {
         this.scheduleQuestionPromptTurn(turn, questionPrompt);
+      } else if (heldTodo) {
+        this.scheduleHeldTodoTurn(turn, heldTodo);
       } else if (largePayload) {
         this.scheduleLargePayloadTurn(turn, largePayload);
       } else if (stress) {
@@ -1354,6 +1366,21 @@ export class MockLoadTestAgentSession implements AgentSession {
   private scheduleStressTurn(turn: ActiveTurn, stress: AgentStreamStressRequest): void {
     turn.timer = setTimeout(() => {
       this.emitStressTurn(turn, stress);
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  private scheduleHeldTodoTurn(turn: ActiveTurn, todo: { total: number; done: number }): void {
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.emitTurnStarted(turn);
+      this.emitTimeline(turn.turnId, {
+        type: "todo",
+        items: Array.from({ length: todo.total }, (_, index) => ({
+          text: `Step ${index + 1}`,
+          completed: index < todo.done,
+        })),
+      });
     }, 0);
     turn.timer.unref?.();
   }

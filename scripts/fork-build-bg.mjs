@@ -114,8 +114,23 @@ async function runWorker() {
   const resultPath = path.join(workerDir, "result.json");
   const stdoutPath = path.join(workerDir, "stdout.log");
   const stdout = openSync(stdoutPath, "w");
-  const stderr = openSync(path.join(workerDir, "stderr.log"), "w");
+  const stderrPath = path.join(workerDir, "stderr.log");
+  const stderr = openSync(stderrPath, "w");
   const root = gitRoot();
+  // The asking agent's chat shows the build as a job row with time left (docs/script-jobs.md).
+  // Dry runs get their own name so their short times never feed a real build's estimate.
+  const dryRun = buildArgs.includes("--dry-run");
+  const jobId = scriptJob([
+    "start",
+    "--name",
+    dryRun ? "Fork build (dry run)" : "Fork build",
+    "--agent",
+    notifyId,
+    "--log",
+    stderrPath,
+    "--pid",
+    String(process.pid),
+  ]);
   const exitCode = await new Promise((resolve) => {
     const child = spawn("node", [path.join(root, "scripts/fork-build.mjs"), ...buildArgs], {
       cwd: root,
@@ -129,6 +144,15 @@ async function runWorker() {
   closeSync(stderr);
 
   const result = existsSync(resultPath) ? JSON.parse(readFileSync(resultPath, "utf8")) : null;
+  if (jobId) {
+    const code = result?.code ?? exitCode;
+    const skipped = result?.skipped?.length ?? 0;
+    const ok = result !== null && code === 0;
+    let line = `exit ${code}`;
+    if (result === null) line = "crashed before it wrote a result";
+    else if (ok) line = skipped > 0 ? `build OK, ${skipped} PR(s) skipped` : "build OK";
+    scriptJob(["end", jobId, "--status", ok ? "ok" : "failed", "--summary", line]);
+  }
   const summaryPath = result?.summaryPath;
   const summary =
     summaryPath && existsSync(summaryPath)
@@ -148,4 +172,18 @@ async function runWorker() {
   writeFileSync(path.join(workerDir, "send.log"), log);
   process.stderr.write(log);
   return sent.status === 0 ? 0 : 1;
+}
+
+/** `paseo job start|end`; never fails the build. Returns the job id from `start`, or null. */
+function scriptJob(args) {
+  const run = spawnSync(paseoCli(), ["job", ...args, "--json"], { encoding: "utf8" });
+  if (run.status !== 0) {
+    process.stderr.write(`[fork-build-bg] paseo job ${args[0]}: exit ${run.status}\n${run.stderr}`);
+    return null;
+  }
+  try {
+    return JSON.parse(run.stdout).jobId ?? null;
+  } catch {
+    return null;
+  }
 }

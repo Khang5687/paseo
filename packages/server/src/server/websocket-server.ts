@@ -159,6 +159,11 @@ import type { FileCopies } from "./file-copies/service.js";
 import { FileDeviceRegistry } from "./file-send/device-registry.js";
 import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js";
 import { ForkUpdatesService } from "./fork-updates/service.js";
+import {
+  createScriptJobs,
+  type ScriptJobEndedEvent,
+  type ScriptJobs,
+} from "./agent/script-jobs/index.js";
 import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
@@ -691,6 +696,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly fileDevices: FileDeviceRegistry;
   readonly fileSend: FileSendService;
   private readonly forkUpdates: ForkUpdatesService;
+  private readonly scriptJobs: ScriptJobs;
   private readonly detachFileCopySender: () => void;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -1021,6 +1027,21 @@ export class VoiceAssistantWebSocketServer {
       logger: this.logger.child({ module: "fork-updates" }),
     });
     this.forkUpdates.start();
+    this.scriptJobs = createScriptJobs({
+      paseoHome,
+      logger: this.logger.child({ module: "script-jobs" }),
+      backgroundWork: this.agentManager,
+      agentExists: async (agentId) =>
+        Boolean(this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId))),
+      onEnded: (event) => {
+        void this.broadcastScriptJobEnded(event).catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to announce a script job's end");
+        });
+      },
+    });
+    void this.scriptJobs.start().catch((err) => {
+      this.logger.warn({ err }, "Failed to restore script jobs");
+    });
 
     this.notesService = this.wireFiredNotes(notesService);
     this.agentManager.setAgentAttentionCallback((params) => {
@@ -1390,6 +1411,7 @@ export class VoiceAssistantWebSocketServer {
     await this.agentMessages.close();
     this.detachFileCopySender();
     this.forkUpdates.stop();
+    await this.scriptJobs.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1932,6 +1954,7 @@ export class VoiceAssistantWebSocketServer {
       fileCopies: this.fileCopies,
       fileSend: { service: this.fileSend, registry: this.fileDevices },
       forkUpdates: this.forkUpdates,
+      scriptJobs: this.scriptJobs,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2340,6 +2363,8 @@ export class VoiceAssistantWebSocketServer {
         sendToDevice: true,
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: true,
+        // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
+        scriptJobs: true,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
@@ -3471,6 +3496,66 @@ export class VoiceAssistantWebSocketServer {
       if (message.type === "session" && this.sessions.get(ws)?.session.delivery.isModern(ws))
         this.sessions.get(ws)!.session.publishToSource(ws, message.message);
       else this.sendToClient(ws, message);
+    }
+  }
+
+  // Fork-only (docs/script-jobs.md): one alert when a script job ends, opening its agent's chat.
+  // It rides agent_attention_required so the app's alert and push tap paths need nothing new.
+  private async broadcastScriptJobEnded(event: ScriptJobEndedEvent): Promise<void> {
+    const workspaceId =
+      this.agentManager.getAgent(event.agentId)?.workspaceId ??
+      (await this.agentStorage.get(event.agentId))?.workspaceId;
+    if (!workspaceId) return;
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      // An older app would take the event for the agent's own finish; only modern sources get it.
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "agent_attention_required")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "agent_attention_required")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const nowMs = Date.now();
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: { kind: "agent", id: event.agentId },
+      pushEligible: true,
+      nowMs,
+    });
+    const minutes = Math.max(1, Math.round(event.durationMs / 60_000));
+    const notification = {
+      title: `${event.name} finished: ${event.status}`,
+      body: [`${minutes} min`, event.summary].filter(Boolean).join(" · "),
+      data: {
+        serverId: this.serverId,
+        workspaceId,
+        agentId: event.agentId,
+        reason: "finished" as const,
+      },
+    };
+    const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
+    if (plan.shouldPush && !snoozed) {
+      void this.pushNotificationSender
+        .send(notification, { kind: "agent", reason: "finished" })
+        .catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
+        });
+    }
+    const timestamp = new Date(nowMs).toISOString();
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "agent_attention_required",
+        payload: {
+          agentId: event.agentId,
+          reason: "finished",
+          timestamp,
+          shouldNotify: !snoozed && plan.inAppRecipientIndex === index,
+          notification,
+        },
+      });
     }
   }
 

@@ -59,6 +59,8 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   nextRunAt: string | null;
   /** The job its working chat waits on ("" when unnamed); null when it is not waiting. */
   waitingOn: string | null;
+  /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
+  steps?: { completed: number; total: number } | null;
   // The background jobs and subagents a settled chat waits on: the row reads running with an
   // hourglass. Null while the chat works, asks you, or has nothing running.
   waiting: WorkspaceWait | null;
@@ -192,6 +194,7 @@ export function createSidebarWorkspaceEntry(input: {
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),
     nextRunAt: activity?.nextRunAt ?? null,
     waitingOn: activity?.waitingOn ?? null,
+    steps: activity?.steps ?? null,
     waiting: effectiveStatus.waiting,
     isNew: activity?.hasUnseenAgent ?? false,
   };

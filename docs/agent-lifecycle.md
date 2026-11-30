@@ -593,6 +593,11 @@ ring. The app reads `waitingOn` only while the turn is open; when the turn moves
 back. The "why" on the details page is the tool call's `intent`, which OMP sends only when intent
 tracing is on; without it the page starts at the command.
 
+A script job is a long script an agent started outside its provider (a fork build), registered with
+`paseo job start`. It is a daemon item with a `job` field and gets its own pill with a progress bar
+instead of a row in the Background pill; a settled chat waits on it by name. See
+[script-jobs.md](script-jobs.md).
+
 OMP jobs come from its RPC events with no OMP change (`providers/omp/background-jobs.ts`). A
 `bash` or `eval` call with `async: true` ends with `details.async = {state: "running", jobId}`,
 then keeps sending `tool_execution_update` frames under the same tool call id, with the output so

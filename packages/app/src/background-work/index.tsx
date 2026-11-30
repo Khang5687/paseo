@@ -24,8 +24,11 @@ import {
   tallyBackgroundWork,
   WAITING_SHORT_TITLE_CHARS,
 } from "./presentation";
+import { isScriptJobItem, type ScriptJobItem } from "./script-job";
+import { ScriptJobPill } from "./script-job-pill";
 export { createHostBackgroundWorkModel } from "./host";
 export { formatNextRunLabel, formatWaitingLabel } from "./presentation";
+export { formatTodoSteps } from "./script-job";
 
 type BackgroundWorkModel = ReturnType<typeof createHostBackgroundWorkModel>;
 
@@ -72,24 +75,32 @@ export function BackgroundWorkTrack({
   model,
   summary,
   waits = false,
+  steps,
 }: {
   model: BackgroundWorkModel;
   summary: AgentBackgroundWorkSummary;
   /** The chat's turn ended and nothing in it is for you: its running jobs are what it waits on. */
   waits?: boolean;
+  /** "3 of 7 steps" from the agent's to-do list, said on the waiting pill. */
+  steps?: string;
 }) {
   const { t } = useTranslation();
-  const { items, status, stops } = useSyncExternalStore(
-    model.subscribe,
-    model.getSnapshot,
-    model.getSnapshot,
-  );
+  const {
+    items: allItems,
+    status,
+    stops,
+  } = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const { scriptJobs, items } = splitScriptJobs(allItems);
+  const otherSummary = withoutScriptJobs(summary);
   const missing = Object.values(stops ?? {}).filter(
     (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
   );
   const rows = [...(items ?? []), ...missing.map((entry) => entry.item)];
-  if (summary.count === 0 && rows.length === 0) return null;
-  const tally = tallyBackgroundWork(items?.length ? items : null, summary);
+  const jobPills = scriptJobs.map((item) => (
+    <ScriptJobPill key={item.id} item={item} waits={waits} />
+  ));
+  if (otherSummary.count === 0 && rows.length === 0) return jobPills;
+  const tally = tallyBackgroundWork(items?.length ? items : null, otherSummary);
   const segments: ComposerTrackPillSegment[] = [];
   if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, waits));
   if (tally.nextRunAt) {
@@ -136,8 +147,10 @@ export function BackgroundWorkTrack({
           model={model}
           ready={ready}
           stops={stops}
+          steps={steps}
         />
       ) : null}
+      {jobPills}
       <ComposerTrackPill
         testID="background-work"
         panelTitle={t("message.backgroundWork.title")}
@@ -183,6 +196,33 @@ export function BackgroundWorkTrack({
 }
 
 /**
+ * Script jobs get a pill each (docs/script-jobs.md); the Background pill counts the rest. Running
+ * jobs lead, newest first, so the live one is not pushed off a phone's track by an ended one.
+ */
+function splitScriptJobs(items: PaseoAgentBackgroundWorkItem[] | null): {
+  scriptJobs: ScriptJobItem[];
+  items: PaseoAgentBackgroundWorkItem[] | null;
+} {
+  if (!items) return { scriptJobs: [], items: null };
+  const scriptJobs = items.filter(isScriptJobItem).sort((left, right) => {
+    const running = Number(right.job.status === "running") - Number(left.job.status === "running");
+    return running || Date.parse(right.startedAt) - Date.parse(left.startedAt);
+  });
+  return { scriptJobs, items: items.filter((item) => !isScriptJobItem(item)) };
+}
+
+/** The summary without the agent's script jobs, which have pills of their own. */
+function withoutScriptJobs(summary: AgentBackgroundWorkSummary): AgentBackgroundWorkSummary {
+  const jobs = summary.scriptJobs ?? [];
+  if (jobs.length === 0) return summary;
+  const running = jobs.filter((job) => job.running).length;
+  const { scriptJobs: _scriptJobs, ...rest } = summary;
+  const count = summary.count - jobs.length;
+  const runningCount = (summary.runningCount ?? summary.count) - running;
+  return { ...rest, count, ...(runningCount !== count ? { runningCount } : {}) };
+}
+
+/**
  * The turn is blocked on a job: an hourglass and the job's name in place of a bare spinner.
  * Tapping it opens that job's details directly.
  */
@@ -192,21 +232,24 @@ function BackgroundWorkWaitingPill({
   model,
   ready,
   stops,
+  steps,
 }: {
   waitingOn: NonNullable<AgentBackgroundWorkSummary["waitingOn"]>;
   item: PaseoAgentBackgroundWorkItem | null;
   model: BackgroundWorkModel;
   ready: boolean;
   stops: BackgroundWorkStops;
+  steps?: string;
 }) {
   const { t } = useTranslation();
   const label = formatWaitingLabel(waitingOn.title, WAITING_SHORT_TITLE_CHARS);
+  const withSteps = (text: string) => (steps ? `${text} · ${steps}` : text);
   return (
     <ComposerTrackPill
       testID="background-work-waiting"
       panelTitle={formatWaitingLabel(waitingOn.title)}
-      accessibilityLabel={formatWaitingLabel(waitingOn.title)}
-      segments={[{ bucket: "running", waiting: true, text: label }]}
+      accessibilityLabel={withSteps(formatWaitingLabel(waitingOn.title))}
+      segments={[{ bucket: "running", waiting: true, text: withSteps(label) }]}
     >
       {item ? (
         <BackgroundWorkDetails

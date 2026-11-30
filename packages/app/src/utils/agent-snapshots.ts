@@ -104,13 +104,14 @@ function projectQueue(
   };
 }
 
-/** What the daemon reads out of the agent's replies: open ❓ questions and the owner's to-dos. */
+/** What the daemon reads out of the agent's replies and its to-do list. */
 function projectReplyLists(
   agent: Agent,
-): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos"> {
+): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "todoProgress"> {
   return {
     ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
     ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
+    ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
   };
 }
 
@@ -186,5 +187,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     openQuestions: snapshot.openQuestions,
     // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
     ownerTodos: snapshot.ownerTodos,
+    // COMPAT(todoProgress): fork; absent on upstream daemons.
+    todoProgress: snapshot.todoProgress,
   };
 }
