@@ -3202,6 +3202,9 @@ export const ja: TranslationResources = {
         thinkingSound: "待機音",
         thinkingSoundHint:
           "音声モードでエージェントの作業を待つ間、繰り返し鳴る小さな鼓動のような音です。オフにすると待ち時間は無音になります。",
+        smartEnd: "スマート発話終了",
+        smartEndHint:
+          "一定の無音ではなく、話し終えたように聞こえたときに発話を終わらせます。末尾が「and」や「wait」のような言葉だと聞き続けます。自動送信モードのみ。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",

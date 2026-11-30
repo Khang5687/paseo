@@ -66,6 +66,8 @@ export interface VoiceTurnController {
   appendClientChunk(input: { audioBase64: string; format: string }): Promise<void>;
   /** Shorter confirm window while a short command word is expected; `null` restores the default. */
   setSpeechConfirmMs(ms: number | null): void;
+  /** Smart end-of-talk on or off for the turns that follow. */
+  setSmartEnd(enabled: boolean): void;
 }
 
 interface TranscriptSegmentMeta {
@@ -524,6 +526,10 @@ export function createVoiceTurnController(params: {
 
     setSpeechConfirmMs(ms: number | null): void {
       detector.setSpeechConfirmMs?.(ms);
+    },
+
+    setSmartEnd(enabled: boolean): void {
+      detector.setSmartEnd?.(enabled);
     },
 
     async appendClientChunk(input): Promise<void> {

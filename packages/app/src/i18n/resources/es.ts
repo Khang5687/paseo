@@ -3235,6 +3235,9 @@ export const es: TranslationResources = {
         thinkingSound: "Sonido de espera",
         thinkingSoundHint:
           "Un suave latido que se repite mientras el agente trabaja y esperas en modo de voz. Apagado mantiene la espera en silencio.",
+        smartEnd: "Fin de habla inteligente",
+        smartEndHint:
+          'Termina tu turno cuando suenas a haber acabado, no tras un silencio fijo. Una palabra como "and" o "wait" al final lo mantiene escuchando. Solo en el modo de envío automático.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Empieza con "Paseo," para preguntar por tus chats. Este modelo responde en voz alta; nada va al chat.',

@@ -1938,6 +1938,7 @@ export class VoiceAssistantWebSocketServer {
         speechSpeed: () =>
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
         sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
+        smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2351,6 +2352,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSendBeep: true,
         // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
         voiceThinkingSound: true,
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSmartEnd: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.

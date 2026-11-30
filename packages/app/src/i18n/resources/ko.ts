@@ -3184,6 +3184,9 @@ export const ko: TranslationResources = {
         thinkingSound: "대기 소리",
         thinkingSoundHint:
           "음성 모드에서 에이전트가 작업하는 동안 반복해서 나는 작은 심장 박동 소리입니다. 끄면 기다리는 동안 조용합니다.",
+        smartEnd: "스마트 말 끝 감지",
+        smartEndHint:
+          '일정한 침묵이 아니라 말이 끝난 것처럼 들릴 때 차례를 끝냅니다. 끝에 "and"나 "wait" 같은 말이 있으면 계속 듣습니다. 자동 전송 모드에서만 작동합니다.',
         sideHelperModel: '"Paseo, …"에 답하기',
         sideHelperModelHint:
           '"Paseo,"로 시작하면 채팅에 대해 물어볼 수 있습니다. 이 모델이 소리 내어 답하고, 채팅에는 아무것도 보내지 않습니다.',

@@ -192,6 +192,8 @@ const FeatureVoiceModeSchema = z
     sendBeep: z.boolean().optional(),
     // The repeating tone the app plays while voice waits for the agent. Off unless `true`.
     thinkingSound: z.boolean().optional(),
+    // End of talk by a model that hears whether the speaker is finished, not a fixed silence.
+    smartEnd: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
   })
