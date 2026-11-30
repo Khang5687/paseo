@@ -1,0 +1,5 @@
+{
+  "pr": 247,
+  "title": "feat(fork): one command makes a fork release on GitHub",
+  "tests": ["scripts/fork-release-lib.test.mjs"]
+}
