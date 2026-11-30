@@ -47,6 +47,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/offline-files.md](docs/offline-files.md)                       | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](docs/downloads.md)                               | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |
 | [docs/fork-updates.md](docs/fork-updates.md)                         | Fork updates: the build host's feed, which builds reach the phone or Mac, the Update card, Restart, check route                |
+| [docs/fork-releases.md](docs/fork-releases.md)                       | Fork releases: the GitHub page, tag, notes, the five attached apps, the Windows workflow, how to rerun                         |
 | [docs/providers.md](docs/providers.md)                               | Adding a new agent provider end-to-end                                                                                         |
 | [docs/forge-providers.md](docs/forge-providers.md)                   | Adding a git forge: registry/manifest, drop-in checklist, self-host/GHES, the two facts tiers                                  |
 | [docs/custom-providers.md](docs/custom-providers.md)                 | Custom provider config: Z.AI, Alibaba/Qwen, ACP agents, profiles, custom binaries                                              |
@@ -237,6 +238,10 @@ When the owner says "build it", one agent integrates. That agent is the only one
 4. Move each merged entry to `## Merged` as one line (`#N branch: merge <sha>, <date>`) and keep the last 10. Add one line under `## Builds`: date, `main` sha, PRs included, smoke result, each remote host's result, APK path.
 5. Remove the worktree of each merged entry: `git worktree remove ../paseo-<slug>`. Each worktree holds its own ~2.4 GB `node_modules`, so worktrees live only as long as their PR is open. Skip one that has uncommitted changes, unpushed commits, or an agent still working in it (`list_agents` cwd), and say so in the report. The branch stays. `../paseo-sync` is not a PR worktree; it stays.
 6. Report to the owner what merged, what was skipped and why, the upstream sync result, which remote hosts switched or why not, the timing table, and the install steps: the Mac app (`scripts/fork-update.sh --install` on the Mac, any time; it fetches the build, smoke-launches it, the window restarts on the new build and the daemon switches once nothing is working) and the phone (copy `~/Downloads/paseo-fork-main.apk` from the build host to the phone and tap it; it updates Paseo Debug in place).
+
+### Fork releases
+
+When the owner says "release", start `npm run fork:release -- --notify "$PASEO_AGENT_ID"` in the main checkout and end your turn: it makes a GitHub release page with grouped notes and the phone, Mac, Linux and Windows apps, from the newest green fork build, with no model work. "Upstream release" is `docs/release.md`, a different thing. Details, reruns and failures: [docs/fork-releases.md](docs/fork-releases.md).
 
 ### Upstream PRs
 
