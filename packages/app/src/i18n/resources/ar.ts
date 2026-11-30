@@ -2522,7 +2522,7 @@ export const ar: TranslationResources = {
       updateAvailable: "جاهز للتثبيت",
       updateCurrent: "تشغّل أحدث بناء",
       upToDate: "محدّث",
-      whatsNew: "ما الجديد",
+      whatsNew: "إصدارات النسخة المعدّلة",
       whatsNewHint: "كل تغيير في كل بناء",
     },
     updatedToast: "تم التحديث إلى البناء {{build}}",

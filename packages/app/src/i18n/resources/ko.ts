@@ -2537,7 +2537,7 @@ export const ko: TranslationResources = {
       updateAvailable: "설치 준비됨",
       updateCurrent: "최신 빌드를 실행 중입니다",
       upToDate: "최신 상태",
-      whatsNew: "새로운 기능",
+      whatsNew: "포크 빌드",
       whatsNewHint: "각 빌드의 모든 변경",
     },
     updatedToast: "빌드 {{build}}(으)로 업데이트됨",
