@@ -17,6 +17,7 @@ import {
   deriveProjectStatus,
   deriveSidebarLoadingState,
   type ProjectStatusCounts,
+  sameProjectStatusCounts,
   type ProjectStatusSession,
   type ProjectStatusSummary,
   type SidebarProjectEntry,
@@ -115,16 +116,7 @@ export function useSidebarProjectStatusCounts(
     [pendingCreateAttempts, workspaces],
   );
 
-  return useStoreWithEqualityFn(useSessionStore, selector, sameStatusCounts);
-}
-
-function sameStatusCounts(a: ProjectStatusCounts, b: ProjectStatusCounts) {
-  return (
-    a.needsInput === b.needsInput &&
-    a.failed === b.failed &&
-    a.attention === b.attention &&
-    a.running === b.running
-  );
+  return useStoreWithEqualityFn(useSessionStore, selector, sameProjectStatusCounts);
 }
 
 const QUIET_CLOCK_TICK_MS = 60 * 60 * 1000;

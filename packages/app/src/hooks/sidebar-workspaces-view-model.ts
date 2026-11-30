@@ -345,6 +345,27 @@ export interface ProjectStatusCounts {
   waiting: number;
 }
 
+const PROJECT_STATUS_COUNT_KEYS = [
+  "needsInput",
+  "failed",
+  "attention",
+  "running",
+  "waiting",
+] as const satisfies readonly (keyof ProjectStatusCounts)[];
+
+// Listing every key through `satisfies` keeps a new count from being forgotten here;
+// the type below fails to compile when a key is missing.
+type MissingCountKeys = Exclude<
+  keyof ProjectStatusCounts,
+  (typeof PROJECT_STATUS_COUNT_KEYS)[number]
+>;
+const assertAllCountKeys: [MissingCountKeys] extends [never] ? true : never = true;
+void assertAllCountKeys;
+
+export function sameProjectStatusCounts(a: ProjectStatusCounts, b: ProjectStatusCounts): boolean {
+  return PROJECT_STATUS_COUNT_KEYS.every((key) => a[key] === b[key]);
+}
+
 export function countProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectStatusCounts {
   const counts: ProjectStatusCounts = {
     needsInput: 0,
