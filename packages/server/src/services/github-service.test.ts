@@ -168,7 +168,7 @@ if [ "$1" = "repo" ] && [ "$2" = "view" ]; then
   exit 0
 fi
 if [ "$1" = "api" ]; then
-  echo '{"url":"https://github.acme.internal/acme/repo/pull/7","number":7}'
+  echo '{"url":"https://github.acme.internal/api/v3/repos/acme/repo/pulls/7","html_url":"https://github.acme.internal/acme/repo/pull/7","number":7}'
   exit 0
 fi
 echo "unexpected gh args: $*" >&2
@@ -3056,12 +3056,12 @@ describe("ForgeService", () => {
     expect(second.failedJobs[0]?.logTail).toBe(first.failedJobs[0]?.logTail);
     expect(runner.calls.map((call) => call.args)).toEqual([
       ["api", "repos/acme/repo/check-runs/12345"],
-      ["api", "repos/acme/repo/check-runs/12345/annotations", "-f", "per_page=20"],
-      ["api", "repos/acme/repo/actions/runs/456/jobs", "-f", "per_page=100"],
+      ["api", "repos/acme/repo/check-runs/12345/annotations?per_page=20"],
+      ["api", "repos/acme/repo/actions/runs/456/jobs?per_page=100"],
       ["api", "repos/acme/repo/actions/jobs/789/logs"],
       ["api", "repos/acme/repo/check-runs/12345"],
-      ["api", "repos/acme/repo/check-runs/12345/annotations", "-f", "per_page=20"],
-      ["api", "repos/acme/repo/actions/runs/456/jobs", "-f", "per_page=100"],
+      ["api", "repos/acme/repo/check-runs/12345/annotations?per_page=20"],
+      ["api", "repos/acme/repo/actions/runs/456/jobs?per_page=100"],
     ]);
   });
 
@@ -3122,8 +3122,8 @@ describe("ForgeService", () => {
     ]);
     expect(runner.calls.map((call) => call.args)).toEqual([
       ["api", "repos/acme/repo/check-runs/12345"],
-      ["api", "repos/acme/repo/check-runs/12345/annotations", "-f", "per_page=20"],
-      ["api", "repos/acme/repo/actions/runs/456/jobs", "-f", "per_page=100"],
+      ["api", "repos/acme/repo/check-runs/12345/annotations?per_page=20"],
+      ["api", "repos/acme/repo/actions/runs/456/jobs?per_page=100"],
       ["api", "repos/acme/repo/actions/jobs/800/logs"],
       ["api", "repos/acme/repo/actions/jobs/801/logs"],
       ["api", "repos/acme/repo/actions/jobs/802/logs"],
@@ -4827,7 +4827,11 @@ describe("ForgeService", () => {
   it("resolves the repo slug from the workspace when creating a pull request", async () => {
     const runner = createRunner([
       JSON.stringify({ owner: { login: "acme" }, name: "repo" }),
-      JSON.stringify({ url: "https://github.com/acme/repo/pull/7", number: 7 }),
+      JSON.stringify({
+        url: "https://api.github.com/repos/acme/repo/pulls/7",
+        html_url: "https://github.com/acme/repo/pull/7",
+        number: 7,
+      }),
     ]);
     const service = createGitHubService({
       runner: runner.runner,
@@ -4866,7 +4870,11 @@ describe("ForgeService", () => {
   it("routes gh calls to the resolved GitHub Enterprise host via GH_HOST", async () => {
     const runner = createRunner([
       JSON.stringify({ owner: { login: "acme" }, name: "repo" }),
-      JSON.stringify({ url: "https://github.acme.internal/acme/repo/pull/7", number: 7 }),
+      JSON.stringify({
+        url: "https://github.acme.internal/api/v3/repos/acme/repo/pulls/7",
+        html_url: "https://github.acme.internal/acme/repo/pull/7",
+        number: 7,
+      }),
     ]);
     const service = createGitHubService({
       runner: runner.runner,

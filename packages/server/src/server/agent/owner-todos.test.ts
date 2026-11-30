@@ -45,7 +45,11 @@ function apply(
     previous: options.previous,
     done: options.done,
     reply,
-    earlierReplies: () => options.earlier ?? [],
+    scanEarlierReplies: async (visit) => {
+      for (const earlier of options.earlier ?? []) {
+        if (visit(earlier)) return;
+      }
+    },
     now: options.now ?? NOW,
   });
 }
@@ -109,16 +113,16 @@ function commandLabels(todo: AgentOwnerTodo): string[] | undefined {
 }
 
 describe("applyReplyTodos", () => {
-  it("links Cn to this reply's command, else an earlier reply's", () => {
+  it("links Cn to this reply's command, else an earlier reply's", async () => {
     const earlier = "C20: restarts the bridge\n\n```bash\nsystemctl --user restart bridge\n```";
-    const todos = apply(REPLY, { earlier: [earlier] });
+    const todos = await apply(REPLY, { earlier: [earlier] });
     expect(todos?.map(commandLabels)).toEqual([undefined, undefined, ["C19", "C20"]]);
     expect(todos?.[2].commands?.[1].code).toBe("systemctl --user restart bridge");
   });
 
-  it("lets the newest reply replace the list and keeps when an item was first listed", () => {
-    const first = apply(REPLY) ?? [];
-    const next = apply("Left to do:\n- **You:** install the phone app by hand once.", {
+  it("lets the newest reply replace the list and keeps when an item was first listed", async () => {
+    const first = (await apply(REPLY)) ?? [];
+    const next = await apply("Left to do:\n- **You:** install the phone app by hand once.", {
       previous: first,
       now: LATER,
     });
@@ -127,30 +131,31 @@ describe("applyReplyTodos", () => {
     ]);
   });
 
-  it("leaves the list alone when the reply has no section", () => {
-    expect(apply("Noted for the full report.", { previous: apply(REPLY) ?? [] })).toBeNull();
+  it("leaves the list alone when the reply has no section", async () => {
+    const previous = (await apply(REPLY)) ?? [];
+    expect(await apply("Noted for the full report.", { previous })).toBeNull();
   });
 
-  it("keeps a command once given, when a later reply only names it", () => {
-    const first = apply(REPLY) ?? [];
-    const next = apply("Left to do:\n- **You:** run C19 (deletes the leftover folder)", {
+  it("keeps a command once given, when a later reply only names it", async () => {
+    const first = (await apply(REPLY)) ?? [];
+    const next = await apply("Left to do:\n- **You:** run C19 (deletes the leftover folder)", {
       previous: first,
     });
     expect(next?.[0].commands?.[0].code).toBe("rm -rf ~/tmp/old");
   });
 
-  it("keeps a done item away when a later reply still lists it", () => {
-    const first = apply(REPLY) ?? [];
+  it("keeps a done item away when a later reply still lists it", async () => {
+    const first = (await apply(REPLY)) ?? [];
     const marked = markTodoDone(first, [], first[1].id);
     expect(marked?.todos.map((todo) => todo.id)).not.toContain(first[1].id);
-    const next = apply(
+    const next = await apply(
       "Left to do:\n- **You:**\n  - Install the phone app by hand, once!\n  - pay the invoice",
       { previous: marked?.todos, done: marked?.done },
     );
     expect(next?.map((todo) => todo.text)).toEqual(["pay the invoice"]);
   });
 
-  it("refuses to tick off an item that is not listed", () => {
-    expect(markTodoDone(apply(REPLY) ?? [], [], "t000000000000")).toBeNull();
+  it("refuses to tick off an item that is not listed", async () => {
+    expect(markTodoDone((await apply(REPLY)) ?? [], [], "t000000000000")).toBeNull();
   });
 });
