@@ -3199,6 +3199,9 @@ export const ja: TranslationResources = {
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        thinkingSound: "待機音",
+        thinkingSoundHint:
+          "音声モードでエージェントの作業を待つ間、繰り返し鳴る小さな鼓動のような音です。オフにすると待ち時間は無音になります。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",

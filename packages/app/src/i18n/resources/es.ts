@@ -3232,6 +3232,9 @@ export const es: TranslationResources = {
         sendBeep: "Pitido de envío",
         sendBeepHint:
           'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',
+        thinkingSound: "Sonido de espera",
+        thinkingSoundHint:
+          "Un suave latido que se repite mientras el agente trabaja y esperas en modo de voz. Apagado mantiene la espera en silencio.",
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Empieza con "Paseo," para preguntar por tus chats. Este modelo responde en voz alta; nada va al chat.',

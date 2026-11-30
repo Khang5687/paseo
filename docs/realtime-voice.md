@@ -24,6 +24,17 @@ Black covers the whole window in pure `#000` while voice keeps listening and spe
 
 Check route: start realtime voice in a chat, tap Black. The screen goes black, the status bar (clock, battery) is gone, and voice keeps going. Tap once: nothing. Double-tap: the panel is back with the status bar in its theme colors (dark icons on the light theme), and voice is still on. On Android, screenshot with `adb -s <device> exec-out screencap -p`; the black frame has no lit pixels except the navigation pill. On web at 390×844 the same taps work with the mouse, and Escape wakes it too.
 
+## Waiting sound
+
+While voice waits for the agent, the app repeats a soft two-beat tone: `voice-runtime.ts` `reconcileCue()` plays `thinking-tone.native-pcm.ts` (from `assets/audio/thinking-tone.wav`: two decaying 330 Hz thumps 0.7 s apart, about -22 dBFS peak, then silence to 3 s, repeating every 3.3 s) once the wait has lasted 1.5 s with nobody speaking. It is the only sound that repeats in voice mode; dictation plays none. The send beep is a different sound and plays once per utterance ([voice-send.md](voice-send.md)).
+
+- The host setting `features.voiceMode.thinkingSound` (default **off**) allows it. The app reads it from the daemon config of the active host (`VoiceThinkingSoundSync` in `voice-context.tsx`) and hands it to `setThinkingSoundEnabled`. Flipping it while voice waits starts or stops the tone at once, and a tone that is playing is aborted.
+- The row is gated on `server_info.features.voiceThinkingSound`. A host without the flag has no row and the tone keeps playing, as before. On a host with the flag, the tone stays off until the config has loaded, so a slow load never lets it through.
+- The setting sits in `SPEECH_LIVE_PATHS`, so saving it does not rebuild the speech providers. The daemon never reads it; only the app does.
+- The tone preview on the settings screen (Diagnostics > Test audio > Play test) ignores the setting.
+
+Check route: isolated daemon with the `mock` provider (`modeId: "load-test"`, a slow model), web app at 390×844, voice on in a chat. Default: send a message and wait; no sound plays. Settings > Voice > Thinking sound on: the tone starts 1.5 s into the next wait. Off while it plays: it stops. Count plays through the audio engine's `play` calls (the runtime logs nothing), for example by wrapping `window`'s `AudioContext.createBufferSource` in the page.
+
 ## Other audio
 
 Music and other apps keep playing, quieter, while voice or dictation holds the audio session, and go back to full volume when Paseo releases it ([Releasing the audio session when idle](mobile-testing.md#releasing-the-audio-session-when-idle)).
