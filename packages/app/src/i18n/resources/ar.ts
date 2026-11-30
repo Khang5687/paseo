@@ -2339,6 +2339,14 @@ export const ar: TranslationResources = {
       hearingAid: "{{name}} (سماعة طبية)",
       toast: "الميكروفون: {{name}}",
     },
+    listen: {
+      asleep: "نائم",
+      asleepLong: "الميكروفون نائم أثناء عمل الوكيل",
+      replyWindow: "{{seconds}} ث",
+      replyWindowLong: "دورك: {{seconds}} ث",
+      waiting: "اضغط للتنبيه",
+      waitingLong: "الميكروفون نائم حتى تنبّهه",
+    },
   },
   rewind: {
     tooltip: "الترجيع إلى هذه الرسالة",
@@ -3197,6 +3205,16 @@ export const ar: TranslationResources = {
         sendModeAutoHint: 'يُرسل بعد توقف قصير. قل "cancel" بعد الصفارة مباشرة لإيقافه.',
         sendModeOverHint:
           'يُرسل عندما تنهي كلامك بكلمة "over". قل "cancel" بعد الصفارة مباشرة لإيقافه.',
+        listenMode: "الميكروفون",
+        listenModeAlways: "يعمل دائمًا",
+        listenModeWake: "كلمة التنبيه",
+        listenModeAlwaysHint: "يسمع كل ما تقوله ما دام الصوت يعمل.",
+        listenModeWakeHint:
+          "ينام أثناء عمل الوكيل ويستمع بضع ثوانٍ بعد رده. اضغط على اللوحة لتنبيهه.",
+        replyWindow: "الاستماع بعد الرد",
+        replyWindowHint: "المدة التي يبقى فيها الميكروفون مفتوحًا بعد أن يتكلم الوكيل.",
+        replyWindowOff: "إيقاف",
+        replyWindowSeconds: "{{seconds}} ث",
         sendBeep: "صفارة الإرسال",
         sendBeepHint:
           'نغمة هادئة قبل إرسال رسالتك. عند إيقافها تبقى فترة الانتظار القصيرة، فيظل قول "cancel" يعمل.',

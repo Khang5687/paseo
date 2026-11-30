@@ -29,6 +29,10 @@ import {
 
 type SavePatch = (patch: SpeechSettingsPatch) => Promise<unknown>;
 type VoiceSendMode = "auto" | "over";
+type VoiceListenMode = "always" | "wake";
+// Reply window steps in seconds; any other number in config.json shows as its own option.
+const REPLY_WINDOW_SECONDS = [0, 5, 8, 15];
+const DEFAULT_REPLY_WINDOW_SECONDS = 8;
 // Read-back speed steps; any other number in config.json shows as its own "<n>x" option.
 const SPEECH_SPEEDS = [1, 1.2, 1.4];
 const EMPTY_ENV_OVERRIDES: Record<string, string> = {};
@@ -69,6 +73,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
   const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
+  const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -100,6 +105,14 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendMode = useCallback(
     (sendMode: VoiceSendMode) => saveSwitch({ voiceMode: { sendMode } }),
+    [saveSwitch],
+  );
+  const setListenMode = useCallback(
+    (listenMode: VoiceListenMode) => saveSwitch({ voiceMode: { listenMode } }),
+    [saveSwitch],
+  );
+  const setReplyWindowSeconds = useCallback(
+    (replyWindowSeconds: number) => saveSwitch({ voiceMode: { replyWindowSeconds } }),
     [saveSwitch],
   );
   const setSendBeep = useCallback(
@@ -227,6 +240,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               testID="voice-smart-end"
             />
           ) : null}
+          {micFlowRows(micFlowSupported, features.voiceMode, {
+            setListenMode,
+            setReplyWindowSeconds,
+          })}
           {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (
             <SpeechSpeedRow value={features.voiceMode.speechSpeed} onChange={setSpeechSpeed} />
           ) : null}
@@ -303,6 +320,101 @@ function SendModeRow({
             testID: "voice-send-mode-over",
           },
         ]}
+      />
+    </SettingsRow>
+  );
+}
+
+/**
+ * The Mic row, and Listen after reply under it in wake mode, on a host that has the mic flow.
+ * An array, not a fragment, so the card draws a divider between the two rows.
+ */
+function micFlowRows(
+  supported: boolean,
+  voiceMode: { listenMode?: string; replyWindowSeconds?: number },
+  actions: {
+    setListenMode: (value: VoiceListenMode) => void;
+    setReplyWindowSeconds: (value: number) => void;
+  },
+) {
+  if (!supported) return null;
+  const listenMode = voiceMode.listenMode === "wake" ? "wake" : "always";
+  const rows = [
+    <ListenModeRow key="listen-mode" value={listenMode} onChange={actions.setListenMode} />,
+  ];
+  if (listenMode === "wake") {
+    rows.push(
+      <ReplyWindowRow
+        key="reply-window"
+        value={voiceMode.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS}
+        onChange={actions.setReplyWindowSeconds}
+      />,
+    );
+  }
+  return rows;
+}
+
+function ListenModeRow({
+  value,
+  onChange,
+}: {
+  value: VoiceListenMode;
+  onChange: (value: VoiceListenMode) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.listenMode")}
+      hint={
+        value === "wake"
+          ? t("settings.voice.voiceMode.listenModeWakeHint")
+          : t("settings.voice.voiceMode.listenModeAlwaysHint")
+      }
+      testID="voice-listen-mode"
+    >
+      <SegmentedControl<VoiceListenMode>
+        value={value}
+        onValueChange={onChange}
+        options={[
+          {
+            value: "always",
+            label: t("settings.voice.voiceMode.listenModeAlways"),
+            testID: "voice-listen-mode-always",
+          },
+          {
+            value: "wake",
+            label: t("settings.voice.voiceMode.listenModeWake"),
+            testID: "voice-listen-mode-wake",
+          },
+        ]}
+      />
+    </SettingsRow>
+  );
+}
+
+function ReplyWindowRow({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const { t } = useTranslation();
+  const steps = REPLY_WINDOW_SECONDS.includes(value)
+    ? REPLY_WINDOW_SECONDS
+    : [...REPLY_WINDOW_SECONDS, value];
+  const handleChange = useCallback((next: string) => onChange(Number(next)), [onChange]);
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.replyWindow")}
+      hint={t("settings.voice.voiceMode.replyWindowHint")}
+      testID="voice-reply-window"
+    >
+      <SegmentedControl<string>
+        value={String(value)}
+        onValueChange={handleChange}
+        options={steps.map((seconds) => ({
+          value: String(seconds),
+          label:
+            seconds === 0
+              ? t("settings.voice.voiceMode.replyWindowOff")
+              : t("settings.voice.voiceMode.replyWindowSeconds", { seconds }),
+          testID: `voice-reply-window-${seconds}`,
+        }))}
       />
     </SettingsRow>
   );

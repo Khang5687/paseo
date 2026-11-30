@@ -22,6 +22,7 @@ type VoiceMessage = Extract<
       | "audio_played"
       | "set_voice_mode"
       | "voice.navigate.find_chats.response"
+      | "voice.wake"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
       | "dictation_stream_finish"
@@ -128,6 +129,12 @@ export class VoiceSessions {
       this.findChats.answer(source, message.payload);
       return Promise.resolve();
     }
+    // A wake only opens the mic of a voice session that is already on.
+    if (message.type === "voice.wake") {
+      const active = this.sources.get(source);
+      if (active && !active.closing) active.voice.handleWake(message.source);
+      return Promise.resolve();
+    }
     const existing = this.sources.get(source);
     if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
     const active = existing ?? this.startSource(source);
@@ -208,9 +215,11 @@ export class VoiceSessions {
           navigation: message.navigation === true,
           navigationHosts: message.navigationHosts === true,
           stopListening: message.stopListening === true,
+          micFlow: message.micFlow === true,
           arrival: message.arrival,
         });
       case "voice.navigate.find_chats.response":
+      case "voice.wake":
         return;
       case "dictation_stream_start":
         return voice.handleDictationStreamStart(message);
@@ -236,6 +245,7 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "voice_input_state":
     case "voice.navigate":
     case "voice.stop":
+    case "voice.listen_state":
     case "voice.navigate.find_chats.request":
     case "set_voice_mode_response":
     case "dictation_stream_ack":

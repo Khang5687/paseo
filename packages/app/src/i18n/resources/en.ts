@@ -2369,6 +2369,14 @@ export const en = {
       hearingAid: "{{name}} (hearing aid)",
       toast: "Mic: {{name}}",
     },
+    listen: {
+      asleep: "Asleep",
+      asleepLong: "Mic asleep while the agent works",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "Your turn: {{seconds}} s",
+      waiting: "Tap to wake",
+      waitingLong: "Mic asleep until you wake it",
+    },
   },
   rewind: {
     tooltip: "Rewind to this message",
@@ -3302,6 +3310,16 @@ export const en = {
           'Sends after a short pause. Say "cancel" right after the beep to stop it.',
         sendModeOverHint:
           'Sends when you end with "over". Say "cancel" right after the beep to stop it.',
+        listenMode: "Mic",
+        listenModeAlways: "Always on",
+        listenModeWake: "Wake word",
+        listenModeAlwaysHint: "Hears everything you say while voice is on.",
+        listenModeWakeHint:
+          "Sleeps while the agent works and listens for a few seconds after it answers. Tap the panel to wake it.",
+        replyWindow: "Listen after reply",
+        replyWindowHint: "How long the mic stays open after the agent speaks.",
+        replyWindowOff: "Off",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Send beep",
         sendBeepHint:
           'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',

@@ -3455,6 +3455,7 @@ export class Session {
       case "audio_played":
       case "set_voice_mode":
       case "voice.navigate.find_chats.response":
+      case "voice.wake":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
       case "dictation_stream_finish":

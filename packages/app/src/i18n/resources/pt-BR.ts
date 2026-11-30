@@ -2379,6 +2379,14 @@ export const ptBR: TranslationResources = {
       hearingAid: "{{name}} (aparelho auditivo)",
       toast: "Microfone: {{name}}",
     },
+    listen: {
+      asleep: "Dormindo",
+      asleepLong: "Microfone dormindo enquanto o agente trabalha",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "Sua vez: {{seconds}} s",
+      waiting: "Toque para ativar",
+      waitingLong: "Microfone dormindo até você ativá-lo",
+    },
   },
   rewind: {
     tooltip: "Voltar para esta mensagem",
@@ -3210,6 +3218,16 @@ export const ptBR: TranslationResources = {
           'Envia após uma pausa curta. Diga "cancel" logo após o bipe para impedir.',
         sendModeOverHint:
           'Envia quando você termina com "over". Diga "cancel" logo após o bipe para impedir.',
+        listenMode: "Microfone",
+        listenModeAlways: "Sempre ligado",
+        listenModeWake: "Palavra de ativação",
+        listenModeAlwaysHint: "Ouve tudo o que você diz enquanto a voz está ligada.",
+        listenModeWakeHint:
+          "Dorme enquanto o agente trabalha e escuta por alguns segundos depois que ele responde. Toque no painel para ativá-lo.",
+        replyWindow: "Ouvir após a resposta",
+        replyWindowHint: "Quanto tempo o microfone fica aberto depois que o agente fala.",
+        replyWindowOff: "Desligado",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',

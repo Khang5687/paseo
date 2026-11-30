@@ -239,6 +239,9 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
             navigationHosts: features?.voiceNavigateHosts === true,
             stopListening: features?.voiceStopListening === true,
             ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
+            // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+            // Older hosts never sleep the mic, so there is nothing to show or wake.
+            micFlow: features?.voiceMicFlow === true,
           });
         } catch (error) {
           if (isVoiceActiveElsewhereError(error)) {
@@ -264,6 +267,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           throw new Error(t("common.errors.daemonUnavailable"));
         }
         await client.abortRequest();
+      },
+      wake: async (source) => {
+        if (!client) {
+          throw new Error(t("common.errors.daemonUnavailable"));
+        }
+        if (client.getLastServerInfoMessage()?.features?.voiceMicFlow !== true) return;
+        await client.wakeVoice(source);
       },
       setAssistantAudioPlaying: (isPlaying) => {
         setIsPlayingAudio(serverId, isPlaying);
@@ -630,6 +640,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       voiceRuntime?.onServerSpeechStateChanged(serverId, message.payload.isSpeaking);
     });
 
+    const unsubVoiceListenState = client.on("voice.listen_state", (message) => {
+      if (message.type !== "voice.listen_state") return;
+      voiceRuntime?.onListenStateChanged(serverId, message.payload);
+    });
+
     // A spoken "go to <project> <chat>": open that chat and move voice there, on this host or
     // on another one the app is connected to (`serverId`), which then says where voice is.
     const unsubVoiceNavigate = client.on("voice.navigate", (message) => {
@@ -682,6 +697,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubActivity();
       unsubTranscription();
       unsubVoiceInputState();
+      unsubVoiceListenState();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
       unsubVoiceStop();

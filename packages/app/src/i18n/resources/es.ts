@@ -2396,6 +2396,14 @@ export const es: TranslationResources = {
       hearingAid: "{{name}} (audífono)",
       toast: "Micrófono: {{name}}",
     },
+    listen: {
+      asleep: "Dormido",
+      asleepLong: "Micrófono dormido mientras el agente trabaja",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "Tu turno: {{seconds}} s",
+      waiting: "Toca para activar",
+      waitingLong: "Micrófono dormido hasta que lo actives",
+    },
   },
   rewind: {
     tooltip: "Rebobinar a este mensaje",
@@ -3229,6 +3237,16 @@ export const es: TranslationResources = {
           'Se envía tras una pausa corta. Di "cancel" justo después del pitido para detenerlo.',
         sendModeOverHint:
           'Se envía cuando terminas con "over". Di "cancel" justo después del pitido para detenerlo.',
+        listenMode: "Micrófono",
+        listenModeAlways: "Siempre activo",
+        listenModeWake: "Palabra de activación",
+        listenModeAlwaysHint: "Oye todo lo que dices mientras la voz está activa.",
+        listenModeWakeHint:
+          "Duerme mientras el agente trabaja y escucha unos segundos después de que responde. Toca el panel para activarlo.",
+        replyWindow: "Escuchar tras la respuesta",
+        replyWindowHint: "Cuánto tiempo sigue abierto el micrófono después de que habla el agente.",
+        replyWindowOff: "Apagado",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Pitido de envío",
         sendBeepHint:
           'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',

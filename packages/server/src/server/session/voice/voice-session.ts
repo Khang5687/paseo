@@ -36,8 +36,14 @@ import {
   type SpokenQuestion,
 } from "./spoken-question.js";
 import { CANCELLED_SPEECH, SHORT_WORD_CONFIRM_MS, VoiceSendGate } from "./send-gate.js";
-import { SEND_CUE_FORMAT, sendCuePcm } from "./send-cue.js";
+import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
+import {
+  DEFAULT_REPLY_WINDOW_MS,
+  VoiceMicFlow,
+  type VoiceListenMode,
+  type VoiceListenState,
+} from "./mic-flow.js";
 import { VOICE_OFF_SPEECH, isStopListeningCommand } from "./stop-listening.js";
 import type { VoiceChat, VoiceChatProject } from "@getpaseo/protocol/voice/chat-directory";
 import { pickHostMatch, scoreGoToTarget } from "@getpaseo/protocol/voice/chat-match";
@@ -141,6 +147,18 @@ const HELPER_SPEECH_GRACE_MS = 1000;
 /** Longest a pending action can wait, however long the owner keeps talking. */
 const HELPER_PENDING_MAX_MS = 30_000;
 const HELPER_PICK_AGAIN_SPEECH = "Which one? Say a name or a number.";
+
+/** The mic flow on this session's settings; "always" with the default window when none are set. */
+function createMicFlow(
+  voice: VoiceSessionOptions["voice"],
+  hooks: { emit: (state: VoiceListenState) => void; onClosed: () => void },
+): VoiceMicFlow {
+  return new VoiceMicFlow({
+    getMode: voice?.listenMode ?? (() => "always" as const),
+    getReplyWindowMs: voice?.replyWindowMs ?? (() => DEFAULT_REPLY_WINDOW_MS),
+    ...hooks,
+  });
+}
 
 interface PendingSpokenQuestion {
   agentId: string;
@@ -300,6 +318,10 @@ export interface VoiceSessionOptions {
      * once. It only acts in the "auto" send mode.
      */
     smartEnd?: () => boolean;
+    /** "always" or "wake" (the mic flow), read at every chunk so a settings change applies at once. */
+    listenMode?: () => VoiceListenMode;
+    /** How long the mic stays open after the agent speaks, in "wake" mode. */
+    replyWindowMs?: () => number;
   };
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -408,6 +430,10 @@ export class VoiceSession {
   /** The action waiting for "yes" (or for "which one?"), and its quiet timer. */
   private helperPending: PendingHelperStep | null = null;
   private helperSilenceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When speech becomes turns: always, or asleep/reply window/wake word (`mic-flow.ts`). */
+  private readonly micFlow: VoiceMicFlow;
+  /** Waits for the agent's run to end after a spoken message, so a silent reply opens the mic. */
+  private runEndWatch: AbortController | null = null;
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -458,6 +484,10 @@ export class VoiceSession {
       onSendError: (error) => this.reportSendError(error),
     });
     this.navMemory = options.navMemory ?? createVoiceNavMemory();
+    this.micFlow = createMicFlow(voice, {
+      emit: (state) => this.emitListenState(state),
+      onClosed: () => this.voiceTurnController?.dropListeningAudio(),
+    });
   }
 
   get hasDemand(): boolean {
@@ -568,8 +598,8 @@ export class VoiceSession {
 
   /**
    * Handle voice mode toggle. `navigation`: the app moves voice when told to (`voice.navigate`).
-   * `navigationHosts`: it also finds chats on its other hosts. `arrival`: voice came from another
-   * host.
+   * `navigationHosts`: it also finds chats on its other hosts. `micFlow`: it shows the mic states
+   * (`voice.listen_state`) and sends `voice.wake`. `arrival`: voice came from another host.
    */
   async handleSetVoiceMode(
     enabled: boolean,
@@ -579,6 +609,7 @@ export class VoiceSession {
       navigation?: boolean;
       navigationHosts?: boolean;
       stopListening?: boolean;
+      micFlow?: boolean;
       arrival?: VoiceArrival;
     } = {},
   ): Promise<void> {
@@ -641,6 +672,7 @@ export class VoiceSession {
         this.isVoiceMode = !this.closed;
         this.setNavigation(options);
         this.stopListeningPending = false;
+        this.startMicFlow(options.micFlow);
         this.refreshSpeechConfirm();
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
@@ -814,6 +846,7 @@ export class VoiceSession {
     await this.sendGate.flush().catch((error) => this.reportSendError(error));
     this.pendingQuestion = null;
     this.pendingPermissionIds.clear();
+    this.stopMicFlow();
     await this.stopVoiceTurnController();
 
     const agentId = this.voiceModeAgentId;
@@ -886,6 +919,7 @@ export class VoiceSession {
               isSpeaking: true,
             },
           });
+          this.micFlow.ownerSpeechStarted();
           this.sendGate.handleSpeechStarted();
           this.refreshSmartEnd();
           this.handleVoiceSpeechStart();
@@ -933,14 +967,18 @@ export class VoiceSession {
             },
             "Transcription result",
           );
-          await this.handleTranscriptionResultPayload({
-            text: transcriptText,
-            requestId,
-            ...(language ? { language } : {}),
-            duration: durationMs,
-            ...(avgLogprob !== undefined ? { avgLogprob } : {}),
-            ...(isLowConfidence !== undefined ? { isLowConfidence } : {}),
-          });
+          try {
+            await this.handleTranscriptionResultPayload({
+              text: transcriptText,
+              requestId,
+              ...(language ? { language } : {}),
+              duration: durationMs,
+              ...(avgLogprob !== undefined ? { avgLogprob } : {}),
+              ...(isLowConfidence !== undefined ? { isLowConfidence } : {}),
+            });
+          } finally {
+            this.micFlow.ownerTurnEnded();
+          }
         },
         onError: (error) => {
           this.sessionLogger.error({ err: error }, "Voice turn controller failed");
@@ -1025,6 +1063,8 @@ export class VoiceSession {
     if (!this.voiceTurnController) {
       throw new Error("Voice mode is enabled but the voice turn controller is not running");
     }
+    // A sleeping mic hears nothing: no VAD, no transcript, no turn.
+    if (!this.micFlow.acceptsAudio()) return;
     const chunkBytes = Buffer.byteLength(msg.audio, "base64");
     this.voiceInputChunkCount += 1;
     this.voiceInputBytes += chunkBytes;
@@ -1915,6 +1955,64 @@ export class VoiceSession {
     await this.host.sendSpokenInput(agentId, text, {
       speakToolReady: !this.deferredVoicePrompt,
     });
+    this.micFlow.messageSent();
+    this.watchRunEnd(agentId);
+  }
+
+  /**
+   * The mic sleeps after a send until the agent answers. Speech opens it; this opens it when the
+   * run ends without any (a text-only reply, a failed send, a run that never started).
+   */
+  private watchRunEnd(agentId: string): void {
+    this.runEndWatch?.abort();
+    const watch = new AbortController();
+    this.runEndWatch = watch;
+    void (async () => {
+      if (this.host.hasActiveAgentRun(agentId)) {
+        await this.host.waitForAgentIdle(agentId, watch.signal);
+      }
+      if (watch.signal.aborted) return;
+      this.runEndWatch = null;
+      this.micFlow.agentRunEnded();
+    })().catch((error) => {
+      this.sessionLogger.warn({ err: error, agentId }, "Failed to watch the voice agent's run");
+    });
+  }
+
+  /**
+   * Without the app's opt-in the mic always listens: an app that cannot show or wake a sleeping
+   * mic must never be left with one.
+   */
+  private startMicFlow(optIn: boolean | undefined): void {
+    this.micFlow.start(optIn === true && this.isVoiceMode);
+  }
+
+  private stopMicFlow(): void {
+    this.runEndWatch?.abort();
+    this.runEndWatch = null;
+    this.micFlow.stop();
+  }
+
+  private emitListenState(state: VoiceListenState): void {
+    this.sessionLogger.debug({ listenState: state }, "voice listen state");
+    this.emit({ type: "voice.listen_state", payload: state });
+  }
+
+  /**
+   * The wake word or a tap opens a sleeping mic. The soft cue plays only when the mic was closed,
+   * so the owner hears that it is listening again.
+   */
+  handleWake(source: string | undefined): void {
+    if (!this.isVoiceMode || !this.micFlow.wake()) return;
+    this.sessionLogger.info({ source: source ?? null }, "Voice mic woken");
+    this.ttsManager
+      .playAudio(
+        wakeCuePcm(),
+        SEND_CUE_FORMAT,
+        (msg) => this.emit(msg),
+        this.abortController.signal,
+      )
+      .catch((error) => this.sessionLogger.warn({ err: error }, "Failed to play the wake cue"));
   }
 
   private playSendCue(): void {
@@ -2034,6 +2132,12 @@ export class VoiceSession {
    * expected, and, when the app can move voice, whenever no speech is playing.
    */
   private refreshSpeechConfirm(): void {
+    // The mic flow follows the same activity: a short word expected or speech playing keeps the
+    // mic open without a countdown.
+    this.micFlow.setActivity({
+      playing: this.activePlaybacks > 0,
+      expectingInput: this.expectingShortWord || this.helperPending !== null,
+    });
     const short =
       this.expectingShortWord ||
       this.helperPending !== null ||
@@ -2398,6 +2502,7 @@ export class VoiceSession {
     if (this.closed) return;
     this.closed = true;
     this.abortController.abort();
+    this.stopMicFlow();
     this.cancelSideHelper();
     this.clearBufferTimeout();
     this.pendingAudioSegments = [];

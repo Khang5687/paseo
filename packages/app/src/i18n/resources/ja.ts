@@ -2363,6 +2363,14 @@ export const ja: TranslationResources = {
       hearingAid: "{{name}}（補聴器）",
       toast: "マイク: {{name}}",
     },
+    listen: {
+      asleep: "スリープ中",
+      asleepLong: "エージェントの作業中はマイクがスリープします",
+      replyWindow: "{{seconds}} 秒",
+      replyWindowLong: "あなたの番: {{seconds}} 秒",
+      waiting: "タップで起動",
+      waitingLong: "起動するまでマイクはスリープ中です",
+    },
   },
   rewind: {
     tooltip: "このメッセージに巻き戻す",
@@ -3196,6 +3204,16 @@ export const ja: TranslationResources = {
           "少し間が空くと送信します。ビープ音の直後に「cancel」と言うと取り消せます。",
         sendModeOverHint:
           "最後に「over」と言うと送信します。ビープ音の直後に「cancel」と言うと取り消せます。",
+        listenMode: "マイク",
+        listenModeAlways: "常にオン",
+        listenModeWake: "ウェイクワード",
+        listenModeAlwaysHint: "音声がオンの間、話した内容をすべて聞き取ります。",
+        listenModeWakeHint:
+          "エージェントの作業中はスリープし、応答後の数秒間だけ聞き取ります。パネルをタップすると起動します。",
+        replyWindow: "応答後に聞き取る",
+        replyWindowHint: "エージェントが話し終えた後、マイクを開いておく時間です。",
+        replyWindowOff: "オフ",
+        replyWindowSeconds: "{{seconds}} 秒",
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
