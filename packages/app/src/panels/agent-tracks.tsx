@@ -1,4 +1,5 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
+import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
 import { memo, useCallback, useMemo, type ReactElement } from "react";
 import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "@/background-work";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
@@ -105,7 +106,7 @@ export const AgentTracks = memo(function AgentTracks({
       pendingPermissionCount: agent.pendingPermissions.length,
       requiresAttention: agent.requiresAttention,
       attentionReason: agent.attentionReason,
-      openQuestionCount: agent.openQuestions?.length,
+      openQuestionCount: countUnheldQuestions(agent.openQuestions),
     });
     return bucket !== "needs_input" && bucket !== "failed";
   });

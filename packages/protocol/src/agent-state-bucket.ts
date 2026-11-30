@@ -16,8 +16,9 @@ export interface AgentStateBucketInput {
   awaitingAnswer?: boolean;
   backgroundWork?: AgentBackgroundWorkSummary | null;
   /**
-   * Questions from the agent's replies that the user has not answered. Unlike `awaitingAnswer`
-   * they outlive reading the chat, so a settled agent stays waiting on the user until answered.
+   * Questions from the agent's replies that the user has not answered, leaving out the ones the
+   * agent put on hold (`countUnheldQuestions`). Unlike `awaitingAnswer` they outlive reading the
+   * chat, so a settled agent stays waiting on the user until answered.
    */
   openQuestionCount?: number;
 }

@@ -2,7 +2,12 @@ import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
-import { countNeedsYouChats, listNeedsYouChats, type NeedsYouSessionInput } from "./model";
+import {
+  countNeedsYouChats,
+  listHeldQuestionChats,
+  listNeedsYouChats,
+  type NeedsYouSessionInput,
+} from "./model";
 
 function workspace(
   id: string,
@@ -127,5 +132,48 @@ describe("Needs you", () => {
     expect(a?.permissions).toEqual([]);
     expect(b?.questionGroups.map((group) => group.agentId)).toEqual(["other"]);
     expect(b?.permissions.map((entry) => entry.key)).toEqual(["other:p1"]);
+  });
+
+  test("held questions are not cards; a chat that holds questions gets one gray line", () => {
+    const held = (id: string, reason: string, heldAt: string): AgentOpenQuestion => ({
+      ...question(id),
+      hold: { reason, heldAt },
+    });
+    const sessions = {
+      omen: session({
+        // The host does not count held questions, so a chat that only holds is not waiting.
+        workspaces: [
+          workspace("verses", "done", null, { title: "Going to the verses" }),
+          workspace("mixed", "needs_input", "2026-01-01T09:00:00Z"),
+          workspace("hidden", "done", null, { background: true }),
+        ],
+        agents: {
+          bible: {
+            workspaceId: "verses",
+            openQuestions: [
+              held("Q742", "after the build", "2026-01-01T08:00:00Z"),
+              held("Q743", "after the demo page", "2026-01-01T09:00:00Z"),
+              held("Q744", "after the demo page", "2026-01-01T09:00:00Z"),
+            ],
+          },
+          paseo: {
+            workspaceId: "mixed",
+            openQuestions: [held("Q10", "", "2026-01-01T09:00:00Z"), question("Q11")],
+          },
+          secret: { workspaceId: "hidden", openQuestions: [held("Q1", "x", "2026-01-01")] },
+        },
+      }),
+    };
+
+    const waiting = listNeedsYouChats(sessions);
+    expect(waiting.map((chat) => chat.key)).toEqual(["omen:mixed"]);
+    expect(waiting[0]?.questionGroups[0]?.questions.map((entry) => entry.id)).toEqual(["Q11"]);
+    expect(countNeedsYouChats(sessions)).toBe(1);
+    expect(
+      listHeldQuestionChats(sessions).map((chat) => [chat.title, chat.count, chat.reason]),
+    ).toEqual([
+      ["Chat mixed", 1, ""],
+      ["Going to the verses", 3, "after the demo page"],
+    ]);
   });
 });

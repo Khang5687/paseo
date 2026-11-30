@@ -36,6 +36,7 @@ import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { buildStoredAgentPayload, toAgentPayload } from "./agent-projections.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
+import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
 import { projectTimelineRows } from "./timeline-projection.js";
 import {
   getOpenAgentTabLabel,
@@ -7314,6 +7315,112 @@ test("a reply's ✖️ lines withdraw its own open questions on every surface", 
       manager.effectiveOptionsFor(provider, own),
     ).openQuestions,
   ).toBeUndefined();
+});
+
+test("a reply's ⏸️ line holds its own open questions until it asks them again", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-hold-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `hold-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000138",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const payload = () => toAgentPayload(manager.getAgent(snapshot.id)!);
+  const state = () => (payload().openQuestions ?? []).map((q) => [q.id, q.hold?.reason ?? null]);
+  const bucket = () => {
+    const agent = payload();
+    return deriveAgentStateBucket({
+      status: agent.status,
+      requiresAttention: agent.requiresAttention,
+      attentionReason: agent.attentionReason ?? null,
+      awaitingAnswer: agent.awaitingAnswer,
+      openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    });
+  };
+  let sent = 0;
+  const turn = async (text: string, reply: string) => {
+    replies.push(reply);
+    await manager.runAgent(snapshot.id, text, { clientMessageId: `hold-${++sent}` });
+    await manager.flush();
+    await manager.clearAgentAttention(snapshot.id);
+  };
+
+  await turn(
+    "plan it",
+    [
+      "❓ **Q742** - **How you land**: dim?",
+      "❓ **Q743** - **The way back**: back?",
+      "❓ **Q744** - **One Bible**: one?",
+    ].join("\n"),
+  );
+  expect(bucket()).toBe("needs_input");
+
+  // Every open question held: still open with its words, but nothing waits on the user.
+  await turn(
+    "Can't picture it. Demo first?",
+    ["OK, making a demo page first.", "", "⏸️ Q742 Q743 Q744: after the demo page"].join("\n"),
+  );
+  expect(state()).toEqual([
+    ["Q742", "after the demo page"],
+    ["Q743", "after the demo page"],
+    ["Q744", "after the demo page"],
+  ]);
+  expect(payload().openQuestions?.[0]?.title).toBe("How you land");
+  expect(bucket()).toBe("done");
+  // The hold survives a restart.
+  const record = await storage.get(snapshot.id);
+  expect(record?.openQuestions?.every((q) => q.hold?.reason === "after the demo page")).toBe(true);
+
+  // A blanket "ok" does not answer held questions; naming one does.
+  await turn("ok", "Working on the demo.");
+  expect(state().map(([id]) => id)).toEqual(["Q742", "Q743", "Q744"]);
+  await turn("Q744 one Bible", "Noted.");
+  expect(state().map(([id]) => id)).toEqual(["Q742", "Q743"]);
+
+  // Mixed: a new question waits on the user beside the held ones.
+  await turn("go on", "❓ **Q800** - **Port**: 6769?");
+  expect(bucket()).toBe("needs_input");
+  await turn("Q800 yes", "Done with the port.");
+  expect(bucket()).toBe("done");
+
+  // Asked again: the hold clears and the question waits on the user again.
+  await turn("demo?", "Demo page ready. Asking again:\n\n❓ **Q742** - **How you land**: dim?");
+  expect(state()).toEqual([
+    ["Q743", "after the demo page"],
+    ["Q742", null],
+  ]);
+  expect(bucket()).toBe("needs_input");
 });
 
 test("archiveSnapshot clears persisted attention and normalizes running status", async () => {

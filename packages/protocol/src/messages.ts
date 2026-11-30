@@ -1070,6 +1070,15 @@ export const AgentQuestionAnswerSchema = z.object({
 
 export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;
 
+/** Why an agent put one of its open questions on hold, from its `⏸️ Q742: reason` reply line. */
+export const AgentQuestionHoldSchema = z.object({
+  /** The agent's words after the colon; empty when it gave none. */
+  reason: z.string(),
+  heldAt: z.string(),
+});
+
+export type AgentQuestionHold = z.infer<typeof AgentQuestionHoldSchema>;
+
 /**
  * A question the agent wrote in its reply text, in the grilling format:
  * `❓ **Q12** - **Title**: body` with an optional `➡️ pick` line under it. Parsed by the daemon
@@ -1088,6 +1097,9 @@ export const AgentOpenQuestionSchema = z.object({
   askedAt: z.string(),
   // COMPAT(questionAnswers): added with the questions bar; absent on older fork daemons.
   answer: AgentQuestionAnswerSchema.optional(),
+  // COMPAT(questionHold): fork; absent on older daemons, which never hold a question. A held
+  // question stays open but does not wait on the user until the agent asks it again.
+  hold: AgentQuestionHoldSchema.optional(),
 });
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
@@ -5173,6 +5185,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionWithdraw): fork. An agent's "✖️ Q630 → Q653" reply line withdraws its own
         // open question. Without it the app shows that line as plain text.
         questionWithdraw: z.boolean().optional(),
+        // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
+        // open questions. Without it the app shows that line as plain text.
+        questionHold: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),
