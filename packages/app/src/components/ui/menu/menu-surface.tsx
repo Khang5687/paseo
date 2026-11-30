@@ -108,7 +108,10 @@ export interface MenuSurfaceProps {
   children: ReactNode;
   /** Sub pages, reachable from a `MenuSubTrigger` on the root page. */
   pages?: readonly MenuPageDefinition[];
-  /** Title shown on the sheet's root page. Sheets always have a header; popovers never do. */
+  /**
+   * Title shown on the sheet's root page. Sheets always have a header; a popover has none of its
+   * own, so a caller that wants a title there renders a `MenuLabel` as its first child.
+   */
   sheetTitle?: string;
   /** Controls on the right of the sheet's root title. */
   sheetTrailing?: ReactNode;
