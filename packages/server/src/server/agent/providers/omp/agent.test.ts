@@ -742,11 +742,11 @@ describe("OMP agent client and session", () => {
   const SLEEP_JOB = { id: "bg_1", type: "bash", label: "sleep 45", command: "sleep 45" };
   const WATCH_JOB = { id: "bg_2", type: "bash", label: "npm run watch" };
 
-  test("completes the turn waiting on a background job when Stop leaves nothing pending", async () => {
+  test("ends the turn when only a background job is left, and Stop does not end it twice", async () => {
     const omp = new OmpHarness();
     await omp.start({ modeId: "ask" }, createToolCatalog());
     await omp.startTurnWaitingOnJobs("run it in the background", [SLEEP_JOB]);
-    expect(omp.eventTypes().filter(isTurnLifecycle)).toEqual(["turn_started"]);
+    expect(omp.eventTypes().filter(isTurnLifecycle)).toEqual(["turn_started", "turn_completed"]);
 
     await omp.stopBackgroundWork("bg_1");
 
@@ -754,14 +754,13 @@ describe("OMP agent client and session", () => {
     await omp.requireStartTurn("follow up");
   });
 
-  test("keeps the turn waiting until Stop reaches the last of two background jobs", async () => {
+  test("keeps listing the remaining background job after Stop reaches the first of two", async () => {
     const omp = new OmpHarness();
     await omp.start({ modeId: "ask" }, createToolCatalog());
     await omp.startTurnWaitingOnJobs("run both", [SLEEP_JOB, WATCH_JOB]);
 
     await omp.stopBackgroundWork("bg_1");
     expect(omp.backgroundWorkUpdates().at(-1)).toEqual([expect.objectContaining({ id: "bg_2" })]);
-    expect(omp.eventTypes().filter(isTurnLifecycle)).toEqual(["turn_started"]);
 
     await omp.stopBackgroundWork("bg_2");
     expect(omp.eventTypes().filter(isTurnLifecycle)).toEqual(["turn_started", "turn_completed"]);

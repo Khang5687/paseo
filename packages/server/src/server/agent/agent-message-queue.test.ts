@@ -299,9 +299,9 @@ test("queued messages dispatch one at a time as each turn ends, and persist with
   expect(session.turns).toHaveLength(2);
   // The recorded row names the saved picture, so every client can show it.
   expect(
-    manager
-      .getTimeline(agentId)
-      .find((item) => item.type === "user_message" && item.clientMessageId === first.id),
+    (await manager.getTimeline(agentId)).find(
+      (item) => item.type === "user_message" && item.clientMessageId === first.id,
+    ),
   ).toMatchObject({ attachmentFiles: [{ label: "Image #1", path: imagePath }] });
 
   const thirdTurn = session.waitForNextTurn();
@@ -382,8 +382,7 @@ test("a steered send_now records the entry as the turn's canonical user message"
   // record is the only user_message a client will ever see for this entry.
   expect(steered.map(promptText)).toEqual(["steer me in"]);
   expect(session.turns).toHaveLength(1);
-  const userMessages = manager
-    .getTimeline(agentId)
+  const userMessages = (await manager.getTimeline(agentId))
     .filter((item) => item.type === "user_message")
     .map((item) => ({ text: item.text, clientMessageId: item.clientMessageId }));
   expect(userMessages).toEqual([{ text: "steer me in", clientMessageId: queued.id }]);
@@ -625,14 +624,12 @@ test("an automatic drain that cannot send puts the same entry back at the head, 
     attentionReason: "error",
   });
   expect(
-    manager
-      .getTimeline(agentId)
-      .some(
-        (item) =>
-          item.type === "assistant_message" &&
-          item.text.includes("Couldn't send a queued message") &&
-          item.text.includes("provider is offline"),
-      ),
+    (await manager.getTimeline(agentId)).some(
+      (item) =>
+        item.type === "assistant_message" &&
+        item.text.includes("Couldn't send a queued message") &&
+        item.text.includes("provider is offline"),
+    ),
   ).toBe(true);
   // Paused, so later idle states do not retry in a loop. The no-op move runs in
   // the agent's lifecycle lane, after any dispatch the drain could have started.

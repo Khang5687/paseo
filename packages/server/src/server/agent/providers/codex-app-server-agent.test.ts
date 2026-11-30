@@ -1900,6 +1900,7 @@ describe("Codex app-server provider", () => {
       expect(startConfig).toEqual({
         "mcp_servers.paseo": {
           url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          tool_timeout_sec: 660,
           tools: { speak: { approval_mode: "approve" } },
         },
       });

@@ -218,7 +218,7 @@ describe("OMP CLI runtime", () => {
     });
     const argv = launches[0]?.argv ?? [];
     const extensionPath = argv[argv.indexOf("--extension") + 1];
-    expect(argv.slice(-4)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
+    expect(argv.slice(-6, -2)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
     await expect(access(extensionPath!)).resolves.toBeUndefined();
 
     await session.close();

@@ -1514,6 +1514,9 @@ test("the idle clock does not run while a round is in flight", async () => {
   client.copy.replyDelayMs = 5000;
 
   const two = threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1", threadId });
+  // The round starts after real async work (the copy's timeline reads); the idle clock must
+  // already be cleared by the time fake time moves.
+  await new Promise<void>((resolve) => setImmediate(resolve));
   await vi.advanceTimersByTimeAsync(5100);
 
   await expect(two).resolves.toMatchObject({ answer: `answer 2 from ${COPY}` });
