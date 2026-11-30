@@ -925,6 +925,44 @@ describe("OMP agent client and session", () => {
     });
   });
 
+  test("completes the turn when OMP's run ends with only a background job left", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const { completion } = await omp.startPromptAwaitingAsyncWork(
+      "watch memory in the background",
+      "watcher started",
+    );
+
+    // The job still runs (OMP reports pending async work), yet the turn ends.
+    await expect(completion).resolves.toMatchObject({ finalText: "watcher started" });
+    expect(omp.runtime().state.hasPendingAsyncWork).toBe(true);
+    const [promptStarted, promptCompleted] = omp.turnLifecycle();
+    expect(promptStarted).toEqual({ type: "turn_started", turnId: expect.any(String) });
+    expect(promptCompleted).toEqual({ type: "turn_completed", turnId: promptStarted?.turnId });
+
+    // The job's result starts a run OMP owns. It is a turn of its own, with no Paseo turn id,
+    // so the agent manager tracks it as an autonomous run.
+    const runtime = omp.runtime();
+    runtime.state = { ...runtime.state, hasPendingAsyncWork: false, isSettled: true };
+    runtime.emit({ type: "agent_start" });
+    runtime.beginTurn();
+    runtime.acceptCustomMessage("Background job bg_1 finished: done");
+    runtime.streamAssistantText("the watcher saw no memory pressure", "omp-assistant-2");
+    runtime.finishTurn();
+    await waitForImmediate();
+
+    expect(omp.turnLifecycle().slice(2)).toEqual([
+      { type: "turn_started", turnId: undefined },
+      { type: "turn_completed", turnId: undefined },
+    ]);
+    expect(omp.timeline()).toContainEqual(
+      expect.objectContaining({
+        type: "assistant_message",
+        text: "the watcher saw no memory pressure",
+      }),
+    );
+  });
+
   test("extends the idle deadline while the provider keeps producing events", async () => {
     const scheduler = new ManualIdleScheduler();
     const omp = new OmpHarness({ providerIdleScheduler: scheduler, providerIdleDeadlineMs: 80 });
