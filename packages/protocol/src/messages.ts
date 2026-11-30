@@ -154,6 +154,10 @@ import {
   FilesSentMessageSchema,
 } from "./file-send/schemas.js";
 import {
+  ForkUpdatesStatusRequestSchema,
+  ForkUpdatesStatusResponseSchema,
+} from "./fork-updates/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -4628,6 +4632,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileDevicesRegisterRequestSchema,
   FileDevicesListRequestSchema,
   FileSendToDeviceRequestSchema,
+  ForkUpdatesStatusRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -4904,6 +4909,8 @@ export const ServerInfoStatusPayloadSchema = z
         fileCopies: z.boolean().optional(),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: z.boolean().optional(),
+        // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
+        forkUpdates: z.boolean().optional(),
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: z.boolean().optional(),
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
@@ -9363,6 +9370,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FileDevicesListResponseSchema,
   FileSendToDeviceResponseSchema,
   FilesSentMessageSchema,
+  ForkUpdatesStatusResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

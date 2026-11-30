@@ -136,6 +136,8 @@ import type { NotesService } from "./notes/notes-service.js";
 import type { FileCopies } from "./file-copies/service.js";
 import { FileCopiesSession } from "./file-copies/session.js";
 import { FileSendSession, type FileSendBundle } from "./file-send/session.js";
+import type { ForkUpdatesService } from "./fork-updates/service.js";
+import { ForkUpdatesSession } from "./fork-updates/session.js";
 
 import { AgentManager, AgentRunCancellationError } from "./agent/agent-manager.js";
 import { buildTimelinePromptIndex } from "./agent/timeline-prompt-index.js";
@@ -578,6 +580,8 @@ export interface SessionOptions {
   notesService?: NotesService;
   fileCopies?: FileCopies;
   fileSend?: FileSendBundle;
+  /** Fork-only: the fork update feed (docs/fork-updates.md). */
+  forkUpdates?: ForkUpdatesService;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -865,6 +869,18 @@ export class Session {
       this.sessionLogger,
     );
   }
+
+  private createForkUpdatesSession(
+    forkUpdates: ForkUpdatesService | undefined,
+  ): ForkUpdatesSession | null {
+    if (!forkUpdates) return null;
+    return new ForkUpdatesSession(
+      (msg, source) => this.emitForSource(msg, source),
+      forkUpdates,
+      this.sessionLogger,
+    );
+  }
+
   private createFileSendSession(fileSend: FileSendBundle | undefined): FileSendSession | null {
     if (!fileSend) return null;
     return new FileSendSession(
@@ -986,6 +1002,7 @@ export class Session {
   private readonly fileCopiesSession: FileCopiesSession | null;
   private readonly fileSend: FileSendBundle | undefined;
   private readonly fileSendSession: FileSendSession | null;
+  private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1059,6 +1076,7 @@ export class Session {
       notesService,
       fileCopies,
       fileSend,
+      forkUpdates,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1147,6 +1165,7 @@ export class Session {
     this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
     this.fileSend = fileSend;
     this.fileSendSession = this.createFileSendSession(fileSend);
+    this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -3941,7 +3960,8 @@ export class Session {
       default:
         return (
           this.fileSendSession?.dispatch(msg, source) ??
-          this.fileCopiesSession?.dispatch(msg, source)
+          this.fileCopiesSession?.dispatch(msg, source) ??
+          this.forkUpdatesSession?.dispatch(msg, source)
         );
     }
   }

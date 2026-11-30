@@ -158,6 +158,7 @@ import type { NoteFiredEvent, NotesService } from "./notes/notes-service.js";
 import type { FileCopies } from "./file-copies/service.js";
 import { FileDeviceRegistry } from "./file-send/device-registry.js";
 import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js";
+import { ForkUpdatesService } from "./fork-updates/service.js";
 import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
@@ -228,10 +229,24 @@ interface WebSocketServerConfig {
   askThreads?: AskAgentThreads;
   /** Devices that can receive sent files, loaded from disk at startup. */
   fileDevices?: FileDeviceRegistry;
+  /**
+   * Fork-only: the update feed the fork's builds write (docs/fork-updates.md). Defaults to
+   * PASEO_FORK_UPDATES_FEED, else ~/.paseo-fork-build/updates.json; absent on hosts that build
+   * nothing.
+   */
+  forkUpdatesFeedPath?: string;
 }
 
 function resolveFileDevices(injected: FileDeviceRegistry | undefined): FileDeviceRegistry {
   return injected ?? FileDeviceRegistry.inMemory();
+}
+
+function resolveForkUpdatesFeedPath(injected: string | undefined): string {
+  return (
+    injected ??
+    process.env.PASEO_FORK_UPDATES_FEED ??
+    join(homedir(), ".paseo-fork-build", "updates.json")
+  );
 }
 
 type WebSocketRuntimeMetrics = SessionRuntimeMetrics & CheckoutDiffMetrics;
@@ -675,6 +690,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly fileCopies: FileCopies | undefined;
   private readonly fileDevices: FileDeviceRegistry;
   readonly fileSend: FileSendService;
+  private readonly forkUpdates: ForkUpdatesService;
   private readonly detachFileCopySender: () => void;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -982,7 +998,10 @@ export class VoiceAssistantWebSocketServer {
       paseoHome,
       pushNotifications,
       pushNotificationSender,
-      (token) => this.fileDevices.removeByToken(token),
+      (token) => {
+        this.fileDevices.removeByToken(token);
+        this.forkUpdates.forgetToken(token);
+      },
     );
     this.pushNotifications = push.pushNotifications;
     this.pushNotificationSender = push.pushNotificationSender;
@@ -994,6 +1013,14 @@ export class VoiceAssistantWebSocketServer {
       liveTargets: (deviceId) => this.liveFileSendTargets(deviceId),
       logger: this.logger.child({ module: "file-send" }),
     });
+    this.forkUpdates = new ForkUpdatesService({
+      feedPath: resolveForkUpdatesFeedPath(wsConfig.forkUpdatesFeedPath),
+      statePath: join(paseoHome, "fork-updates.json"),
+      serverId,
+      sendPush: (tokens, payload) => this.sendFilePush(tokens, payload),
+      logger: this.logger.child({ module: "fork-updates" }),
+    });
+    this.forkUpdates.start();
 
     this.notesService = this.wireFiredNotes(notesService);
     this.agentManager.setAgentAttentionCallback((params) => {
@@ -1362,6 +1389,7 @@ export class VoiceAssistantWebSocketServer {
     this.networkTunnel.close();
     await this.agentMessages.close();
     this.detachFileCopySender();
+    this.forkUpdates.stop();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1903,6 +1931,7 @@ export class VoiceAssistantWebSocketServer {
       notesService: this.notesService ?? undefined,
       fileCopies: this.fileCopies,
       fileSend: { service: this.fileSend, registry: this.fileDevices },
+      forkUpdates: this.forkUpdates,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2307,6 +2336,8 @@ export class VoiceAssistantWebSocketServer {
         ...(this.fileCopies ? { fileCopies: true } : {}),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
         sendToDevice: true,
+        // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
+        forkUpdates: true,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
