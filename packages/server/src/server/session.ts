@@ -5262,7 +5262,7 @@ export class Session {
       : text;
     // Uploads with `role: "image"` become image blocks, as for a typed message.
     await assertUploadedFilesExist(attachments);
-    const prompt = await resolveAgentPrompt({
+    const { prompt, uploadedImages } = await resolveAgentPrompt({
       paseoHome: this.paseoHome,
       text: promptText,
       images,
@@ -5277,6 +5277,7 @@ export class Session {
         agentStorage: this.agentStorage,
         agentId,
         prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
         messageId,
         runOptions,
         // Speech never replaces a run in progress: a spoken turn joins it, like a typed
