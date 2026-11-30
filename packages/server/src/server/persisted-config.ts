@@ -17,10 +17,21 @@ import {
   writePrivateFileAtomicSync,
 } from "./private-files.js";
 import { AgentProfileSchema, AgentSkillSelectionSchema } from "@getpaseo/protocol/agent-profile";
-import { PluginIdSchema, PluginSourceSchema } from "@getpaseo/protocol/plugin-config";
+import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/plugin-config";
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { ProviderFeatureDefaultsSchema } from "@getpaseo/protocol/provider-config";
+
+// config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
+// protocol are wire schemas there, which ignore unknown keys, so tighten them here.
+const ConfigServicePortAllocationSchema = PaseoServicePortAllocationSchema.strict();
+const ConfigPluginSourceSchema = z.discriminatedUnion("source", [
+  DirectoryPluginSourceSchema.strict(),
+]);
+const ConfigAgentSkillSelectionSchema = z.discriminatedUnion("mode", [
+  AgentSkillSelectionSchema.options[0].strict(),
+  AgentSkillSelectionSchema.options[1].strict(),
+]);
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -71,7 +82,7 @@ const ProvidersSchema = z
 const WorktreesConfigSchema = z
   .object({
     root: z.string().min(1).optional(),
-    servicePorts: PaseoServicePortAllocationSchema.optional(),
+    servicePorts: ConfigServicePortAllocationSchema.optional(),
   })
   .strict();
 
@@ -394,7 +405,7 @@ export const PersistedConfigSchema = z
     providers: ProvidersSchema.optional(),
     pluginRegistries: PluginRegistriesSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
-    plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
+    plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
     files: z
       .object({
@@ -454,7 +465,10 @@ export const PersistedConfigSchema = z
           })
           .strict()
           .optional(),
-        skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).strict().optional(),
+        skills: z
+          .object({ selection: ConfigAgentSkillSelectionSchema.optional() })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),

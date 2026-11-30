@@ -212,7 +212,8 @@ export function remapImageRefsToUploadedAttachments<T extends { imageIndex?: num
   refs: T[] | undefined,
   input: { uploadedCount: number; imageCount: number; attachmentOffset: number },
 ): Array<Omit<T, "imageIndex"> & { attachmentIndex?: number; imageIndex?: number }> | undefined {
-  if (!refs) return refs;
+  // Images sent inline (older hosts) keep addressing the `images` array.
+  if (!refs || input.uploadedCount === 0) return refs;
   const aligned = input.uploadedCount === input.imageCount;
   const result: Array<Omit<T, "imageIndex"> & { attachmentIndex?: number; imageIndex?: number }> =
     [];
