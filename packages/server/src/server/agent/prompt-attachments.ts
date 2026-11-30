@@ -12,15 +12,14 @@ import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-type
 
 const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
 
-export interface ResolvedPromptImage {
-  data: string;
-  mimeType: string;
-  uploadedImage?: UploadedImage;
+export interface ResolvedAgentPrompt {
+  prompt: AgentPromptInput;
+  uploadedImages: UploadedImage[];
 }
 
 export function buildAgentPrompt(
   text: string,
-  images?: Array<ResolvedPromptImage>,
+  images?: Array<{ data: string; mimeType: string }>,
   attachments?: AgentAttachment[],
   attachmentRefs?: InlineAttachmentRef[],
   // Where the daemon saved each image (see saveInlineImages), in image order.
@@ -80,7 +79,6 @@ export function buildAgentPrompt(
       type: "image",
       data: image.data,
       mimeType: image.mimeType,
-      ...(image.uploadedImage ? { uploadedImage: image.uploadedImage } : {}),
     });
   });
   blocks.push(...otherAttachments);
@@ -151,9 +149,10 @@ export async function resolveAgentPrompt(input: {
   attachments?: AgentAttachment[];
   attachmentRefs?: InlineAttachmentRef[];
   imagePaths?: readonly string[];
-}): Promise<AgentPromptInput> {
+}): Promise<ResolvedAgentPrompt> {
   const inlineImages = input.images ?? [];
-  const resolvedImages: ResolvedPromptImage[] = [...inlineImages];
+  const resolvedImages: Array<{ data: string; mimeType: string }> = [...inlineImages];
+  const uploadedImages: UploadedImage[] = [];
   const imagePaths: string[] = [];
   if (inlineImages.length > 0) {
     const saved =
@@ -194,8 +193,8 @@ export async function resolveAgentPrompt(input: {
     resolvedImages.push({
       data: file.bytes.toString("base64"),
       mimeType: attachment.mimeType,
-      uploadedImage: { ...uploadedImage, size: file.size, path: file.resolvedPath },
     });
+    uploadedImages.push({ ...uploadedImage, size: file.size, path: file.resolvedPath });
   }
 
   const attachmentRefs = input.attachmentRefs?.flatMap((ref): InlineAttachmentRef[] => {
@@ -206,13 +205,16 @@ export async function resolveAgentPrompt(input: {
     return attachmentIndex === undefined ? [] : [{ label: ref.label, attachmentIndex }];
   });
 
-  return buildAgentPrompt(
-    input.text,
-    resolvedImages,
-    remainingAttachments,
-    attachmentRefs,
-    imagePaths.length > 0 ? imagePaths : undefined,
-  );
+  return {
+    prompt: buildAgentPrompt(
+      input.text,
+      resolvedImages,
+      remainingAttachments,
+      attachmentRefs,
+      imagePaths.length > 0 ? imagePaths : undefined,
+    ),
+    uploadedImages,
+  };
 }
 
 export function renderPromptAttachmentAsText(attachment: AgentAttachment): string {

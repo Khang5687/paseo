@@ -183,19 +183,21 @@ export class AgentMessageQueueDispatcher {
       // records no canonical user_message for a steered dispatch (providers do
       // not echo steered prompts), and a client that pre-renders the entry on
       // send-now has nothing to reconcile its row against.
+      const { prompt, uploadedImages } = await resolveAgentPrompt({
+        paseoHome: this.paseoHome,
+        text: message.text,
+        images: message.images,
+        attachments: message.attachments,
+        attachmentRefs: message.attachmentRefs,
+        imagePaths: await this.savedImagePaths(message),
+      });
       const result = await sendPromptToAgent({
         agentMessages: this.agentMessages,
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
         agentId,
-        prompt: await resolveAgentPrompt({
-          paseoHome: this.paseoHome,
-          text: message.text,
-          images: message.images,
-          attachments: message.attachments,
-          attachmentRefs: message.attachmentRefs,
-          imagePaths: await this.savedImagePaths(message),
-        }),
+        prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
         messageId: message.id,
         activeTurnBehavior: options.activeTurnBehavior ?? "steer",
         clearPendingPermissions: true,
