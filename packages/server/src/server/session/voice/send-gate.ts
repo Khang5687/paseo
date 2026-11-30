@@ -167,6 +167,16 @@ export class VoiceSendGate {
     this.refreshShortWord();
   }
 
+  /**
+   * "Stop listening": voice is going off on the owner's word, so a held message and any text
+   * still waiting for "over" are dropped, not sent. The owner chose to leave; a message the
+   * beep announced a second ago is not worth sending behind their back.
+   */
+  discard(): void {
+    this.waiting = [];
+    this.dropHeld();
+  }
+
   /** Session closed: nothing more is sent. */
   dispose(): void {
     this.waiting = [];

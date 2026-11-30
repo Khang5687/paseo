@@ -2360,6 +2360,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSideHelper: true,
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigateHosts: true,
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        voiceStopListening: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

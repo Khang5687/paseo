@@ -207,6 +207,7 @@ export class VoiceSessions {
         return voice.handleSetVoiceMode(message.enabled, message.agentId, message.requestId, {
           navigation: message.navigation === true,
           navigationHosts: message.navigationHosts === true,
+          stopListening: message.stopListening === true,
           arrival: message.arrival,
         });
       case "voice.navigate.find_chats.response":
@@ -234,6 +235,7 @@ function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "transcription_result":
     case "voice_input_state":
     case "voice.navigate":
+    case "voice.stop":
     case "voice.navigate.find_chats.request":
     case "set_voice_mode_response":
     case "dictation_stream_ack":

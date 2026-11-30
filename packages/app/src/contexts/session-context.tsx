@@ -237,6 +237,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           await client.setVoiceMode(enabled, agentId, {
             navigation: features?.voiceNavigate === true,
             navigationHosts: features?.voiceNavigateHosts === true,
+            stopListening: features?.voiceStopListening === true,
             ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
           });
         } catch (error) {
@@ -641,6 +642,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
+    // A spoken "stop listening": end voice exactly like the End voice button. The agent's run goes on.
+    const unsubVoiceStop = client.on("voice.stop", (message) => {
+      if (message.type !== "voice.stop" || !voiceRuntime) return;
+      voiceRuntime.stopVoice().catch((error) => {
+        toast.error(toErrorMessage(error));
+      });
+    });
+
     // The host with voice asks which of the app's other hosts has a spoken name or chat.
     const unsubVoiceFindChats = client.on("voice.navigate.find_chats.request", (message) => {
       if (message.type !== "voice.navigate.find_chats.request") return;
@@ -675,6 +684,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubVoiceInputState();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
+      unsubVoiceStop();
       unsubTerminalAttention();
     };
   }, [
