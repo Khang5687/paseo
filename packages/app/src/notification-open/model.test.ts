@@ -118,6 +118,7 @@ describe("notification open", () => {
     const terminals: unknown[] = [];
     const openedNotes: { serverId: string; noteId: string }[] = [];
     const sentFiles: { serverId: string; path: string }[] = [];
+    const forkUpdates: { serverId: string; buildId: string }[] = [];
     const router = createNotificationOpenRouter({
       source,
       openAgent: (target) => {
@@ -143,9 +144,12 @@ describe("notification open", () => {
       openSentFile: async (target) => {
         sentFiles.push(target);
       },
+      openForkUpdate: async (target) => {
+        forkUpdates.push(target);
+      },
       whenReadyToNavigate,
     });
-    return { source, agents, routes, terminals, openedNotes, sentFiles, router };
+    return { source, agents, routes, terminals, openedNotes, sentFiles, forkUpdates, router };
   }
 
   it("takes the launch tap once across remounts", async () => {
@@ -262,6 +266,17 @@ describe("notification open", () => {
     expect(routes).toEqual([]);
     expect(agents).not.toContainEqual({ serverId: "host", agentId: "ignored" });
     expect(source.acknowledged).toContain("file");
+    stop();
+  });
+
+  it("starts the fork update from 'Paseo update ready' instead of opening the host", async () => {
+    const { source, forkUpdates, routes, router } = setup();
+    const stop = router.start();
+    source.tap({ id: "update", data: { serverId: "omen", forkUpdate: "2026-11-30T015750Z" } });
+    await flush();
+    expect(forkUpdates).toEqual([{ serverId: "omen", buildId: "2026-11-30T015750Z" }]);
+    expect(routes).toEqual([]);
+    expect(source.acknowledged).toContain("update");
     stop();
   });
 

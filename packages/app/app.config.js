@@ -224,6 +224,15 @@ export default {
       installPackages,
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
+      // Fork-only: the fork build this APK is, so the app can tell when the update feed has a
+      // newer one (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
+      forkBuild: process.env.PASEO_FORK_BUILD_SHA
+        ? {
+            id: process.env.PASEO_FORK_BUILD_ID || null,
+            sha: process.env.PASEO_FORK_BUILD_SHA,
+            builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
+          }
+        : null,
       router: {},
       eas: {
         projectId: forkEasProject?.projectId ?? "0e7f65ce-0367-46c8-a238-2b65963d235a",

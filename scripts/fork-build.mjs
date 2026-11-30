@@ -23,6 +23,8 @@
 //    cannot hold both. Nothing is installed and no daemon is restarted. On Linux the desktop build
 //    is the Mac app tarball (fork-mac-app.mjs), written to the log dir for the Mac to fetch, and a
 //    `local` line in ~/.paseo-fork-remotes builds this machine's own fork daemon.
+// 6. The update feed (scripts/fork-updates-feed.mjs, docs/fork-updates.md): one record per built
+//    main, so phones and Mac windows offer the build. Test-only builds publish no app.
 //
 // Logs and the summary go to ~/.paseo-fork-build/<time>/. Exit codes: 0 pushed and every build
 // passed, 1 something failed (see the summary), 4 not enough disk. When PASEO_FORK_BUILD_RESULT
@@ -43,6 +45,7 @@ import {
   MIN_FREE_GB,
   planBuilds,
 } from "./fork-build-lib.mjs";
+import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -331,14 +334,20 @@ function build(name, command, commandArgs, env = {}) {
 }
 
 // On Linux the Mac app tarball goes beside this run's logs; the Mac's fork-update.sh fetches it.
+// PASEO_FORK_BUILD_ID is baked into both apps, so each knows which feed record it is.
 const desktop = build("desktop", "scripts/fork-update.sh", ["--build-only"], {
   PASEO_FORK_MAC_APP_OUT: logDir,
+  PASEO_FORK_BUILD_ID: stamp,
 });
 const jobs = [
   desktop,
   ...hosts.map((host) => build(`remote ${host}`, "scripts/fork-remote-daemon.sh", [host, "build"])),
 ];
-const apk = () => build("android", "node", ["scripts/fork-android-apk.mjs"]);
+const apkPath = path.join(os.homedir(), "Downloads", "paseo-fork-main.apk");
+const apk = () =>
+  build("android", "node", ["scripts/fork-android-apk.mjs", "--out", apkPath], {
+    PASEO_FORK_BUILD_ID: stamp,
+  });
 if (plan.android === "parallel") jobs.push(apk());
 if (plan.android === "after-desktop") jobs.push(desktop.then(apk));
 const results = await Promise.all(jobs);
@@ -352,6 +361,30 @@ for (const result of results) {
     detail = `ok, Mac app ${path.join(logDir, "Paseo-mac-arm64.tgz")}`;
   }
   summary.push(`  - ${result.name}: ${detail} (log ${result.logPath})`);
+}
+
+// 6. The update feed.
+const built = (name) => results.some((result) => result.name === name && result.ok);
+try {
+  const record = await publishBuild({
+    root,
+    feedPath: defaultFeedPath(os.homedir()),
+    id: stamp,
+    builtAt: new Date().toISOString(),
+    apk: built("android") ? apkPath : null,
+    apkCopy: path.join(logDir, "Paseo-android-arm64.apk"),
+    mac:
+      built("desktop") && process.platform === "linux"
+        ? path.join(logDir, "Paseo-mac-arm64.tgz")
+        : null,
+  });
+  summary.push(
+    record
+      ? `- Update feed: phone ${record.phone ? "offered" : "not offered (no app change or no APK)"}, Mac ${record.mac ? "offered" : "not offered (no shipped change or no tarball)"}; ${record.changes.length} changes.`
+      : "- Update feed: this main was already published; unchanged.",
+  );
+} catch (error) {
+  summary.push(`- Update feed: NOT written: ${error instanceof Error ? error.message : error}`);
 }
 summary.push(
   "",

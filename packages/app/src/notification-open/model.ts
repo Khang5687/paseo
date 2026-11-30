@@ -24,7 +24,9 @@ export type NotificationOpenTarget =
   | NotificationPlaceTarget
   | { kind: "note"; serverId: string; noteId: string; fallback: NotificationPlaceTarget }
   /** A file another device sent to this one: opens from Saved once it is kept there. */
-  | { kind: "file"; serverId: string; path: string };
+  | { kind: "file"; serverId: string; path: string }
+  /** Fork-only: "Paseo update ready" for a new fork build (docs/fork-updates.md). */
+  | { kind: "forkUpdate"; serverId: string; buildId: string };
 
 function readId(data: object, key: string): string {
   const value: unknown = Reflect.get(data, key);
@@ -95,6 +97,8 @@ export function parseNotificationOpenTarget(data: unknown): NotificationOpenTarg
   if (!serverId) return null;
   const sentFilePath = readId(data, "sentFilePath");
   if (sentFilePath) return { kind: "file", serverId, path: sentFilePath };
+  const forkUpdate = readId(data, "forkUpdate");
+  if (forkUpdate) return { kind: "forkUpdate", serverId, buildId: forkUpdate };
   const fallback = parsePlaceTarget(data, serverId);
   if (!fallback) return null;
   const noteId = readId(data, "noteId");
@@ -113,6 +117,8 @@ interface NotificationOpenRouterDeps {
   openNote: (serverId: string, note: Note) => boolean;
   /** Keep a sent file in Saved and open it; the caller reports any failure to the user. */
   openSentFile: (target: { serverId: string; path: string }) => Promise<void>;
+  /** Download the new fork build if needed and open Android's installer on it. */
+  openForkUpdate?: (target: { serverId: string; buildId: string }) => Promise<void>;
   openPlugin?: (
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
@@ -149,6 +155,10 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
       await openNoteTarget(target);
     } else if (target?.kind === "file") {
       await deps.openSentFile({ serverId: target.serverId, path: target.path }).catch(() => {});
+    } else if (target?.kind === "forkUpdate") {
+      // The download can take minutes; the tap is handled once it starts.
+      const update = { serverId: target.serverId, buildId: target.buildId };
+      void deps.openForkUpdate?.(update).catch(() => {});
     } else if (target) {
       const opened = openPlace(target);
       if (opened) await opened;

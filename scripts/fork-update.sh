@@ -58,6 +58,23 @@ if [[ "$(uname -s)" == "Linux" && "${1:-}" != "--build-only" ]]; then
   exit 2
 fi
 
+# The Paseo window's Restart button (docs/fork-updates.md) runs $PASEO_HOME/fork-daemon/update to
+# install the newest build. It comes back to this checkout with this run's PATH, since an app
+# opened from the Dock has a bare one.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  updater_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon"
+  mkdir -p "$updater_dir"
+  {
+    echo '#!/usr/bin/env bash'
+    echo "# Written by $PWD/scripts/fork-update.sh. The Paseo window's Restart button runs it."
+    printf 'export PATH=%q\n' "$PATH"
+    printf 'cd %q || exit 1\n' "$PWD"
+    echo 'exec scripts/fork-update.sh --install'
+  } >"$updater_dir/.update.partial"
+  chmod +x "$updater_dir/.update.partial"
+  mv "$updater_dir/.update.partial" "$updater_dir/update"
+fi
+
 build_host=""
 if [[ -f $BUILD_HOST_FILE ]]; then
   build_host="$(grep -vE '^\s*(#|$)' "$BUILD_HOST_FILE" | head -n 1 | tr -d '[:space:]')"

@@ -27,6 +27,7 @@ import {
   type AppUpdateCheckIntent,
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
+import { createForkUpdater, readForkBuild, type ForkUpdater } from "../features/fork-update.js";
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
@@ -135,6 +136,13 @@ function parseDesktopDaemonStopReason(
 
 function getPaseoHome(): string {
   return resolvePaseoHome(process.env);
+}
+
+// Fork-only: the window's Restart button for fork builds (docs/fork-updates.md).
+let forkUpdater: ForkUpdater | null = null;
+function getForkUpdater(): ForkUpdater {
+  forkUpdater ??= createForkUpdater({ home: getPaseoHome() });
+  return forkUpdater;
 }
 
 function logFilePath(): string {
@@ -586,6 +594,10 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
         },
       );
     },
+    // Fork-only (docs/fork-updates.md): which fork build this app is, and its Restart button.
+    get_fork_build: () => (app.isPackaged ? readForkBuild(process.resourcesPath) : null),
+    install_fork_update: () => getForkUpdater().install(),
+    get_fork_update_state: () => getForkUpdater().state(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),
     uninstall_cli: () => uninstallCli(),

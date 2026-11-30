@@ -1042,6 +1042,16 @@ export interface FileSendReceipt {
   /** `push` reached the push service; `live` reached the app over its connection. */
   delivery: string;
 }
+type ForkUpdatesStatusRequest = Extract<
+  SessionInboundMessage,
+  { type: "fork.updates.status.request" }
+>;
+export type ForkUpdatesStatusOptions = Omit<ForkUpdatesStatusRequest, "type" | "requestId">;
+/** Fork-only: what the build host's update feed says about one app (docs/fork-updates.md). */
+export type ForkUpdatesStatus = Omit<
+  Extract<SessionOutboundMessage, { type: "fork.updates.status.response" }>["payload"],
+  "requestId" | "error"
+>;
 type ProjectListRequest = Extract<SessionInboundMessage, { type: "project.list.request" }>;
 export type ProjectListOptions = Omit<ProjectListRequest, "type" | "requestId"> & {
   requestId?: string;
@@ -3858,6 +3868,27 @@ export class DaemonClientCore {
       selectPayload: (payload) => {
         if (payload.error) throw this.fileSendError("files.send_to_device.request", payload);
         return { deviceName: payload.deviceName ?? "", delivery: payload.delivery ?? "" };
+      },
+    });
+  }
+
+  /** Fork-only (gate on server_info.features.forkUpdates): the newest fork build for this app. */
+  getForkUpdateStatus(options: ForkUpdatesStatusOptions): Promise<ForkUpdatesStatus> {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "fork.updates.status.response",
+      ForkUpdatesStatus
+    >({
+      message: { type: "fork.updates.status.request", ...options },
+      selectPayload: (payload) => {
+        if (payload.error) {
+          throw new DaemonRpcError({
+            requestId: payload.requestId,
+            requestType: "fork.updates.status.request",
+            error: payload.error,
+          });
+        }
+        const { requestId: _requestId, error: _error, ...status } = payload;
+        return status;
       },
     });
   }

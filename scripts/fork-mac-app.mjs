@@ -262,6 +262,17 @@ timer.run("fix up natives", () => {
   }
 });
 
+// The build the window reports to the update feed (docs/fork-updates.md); written before signing
+// so the signature covers it. The desktop app reads it from its Resources folder.
+writeFileSync(
+  path.join(app, "Contents", "Resources", "fork-build.json"),
+  `${JSON.stringify({
+    id: process.env.PASEO_FORK_BUILD_ID || stamp,
+    sha: git(["rev-parse", "HEAD"]),
+    builtAt: new Date().toISOString(),
+  })}\n`,
+);
+
 // 4. Ad-hoc sign.
 const rcodesignTarball = await cached(
   RCODESIGN.url,
