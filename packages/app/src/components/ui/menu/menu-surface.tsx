@@ -292,6 +292,7 @@ function MenuPopoverSurface({
               depth={depth}
               anchorRef={getAnchor(page.id)}
               minWidth={minWidth}
+              maxWidth={maxWidth}
               maxHeight={maxHeight}
               scrollable={scrollable}
               testID={testID ? `${testID}-${page.id}` : undefined}
@@ -313,6 +314,7 @@ function MenuFlyout({
   depth,
   anchorRef,
   minWidth,
+  maxWidth,
   maxHeight,
   scrollable,
   testID,
@@ -321,6 +323,7 @@ function MenuFlyout({
   depth: number;
   anchorRef: React.RefObject<View | null> | null;
   minWidth?: number;
+  maxWidth?: number;
   maxHeight?: number;
   scrollable?: boolean;
   testID?: string;
@@ -354,6 +357,7 @@ function MenuFlyout({
       align="start"
       offset={-SUBMENU_OVERLAP}
       minWidth={minWidth}
+      maxWidth={maxWidth}
       maxHeight={maxHeight}
       scrollable={scrollable}
       backdrop={false}

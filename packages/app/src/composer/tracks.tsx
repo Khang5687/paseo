@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -19,6 +20,7 @@ import {
   MenuTrigger,
   useMenuContext,
   useMenuDepth,
+  useMenuSurface,
   type MenuPageDefinition,
   type MenuTriggerState,
 } from "@/components/ui/menu";
@@ -325,8 +327,14 @@ export function ComposerTrackRow({
   testID,
 }: ComposerTrackRowProps): ReactElement {
   const { selectItem, openSub } = useMenuContext("ComposerTrackRow");
+  const { registerSubAnchor } = useMenuSurface("ComposerTrackRow");
   const depth = useMenuDepth();
   const [hovered, setHovered] = useState(false);
+  // A page opens beside its row on a popover, so the surface has to know where the row is.
+  const anchorRef = useRef<View>(null);
+  useEffect(() => {
+    if (opensPage) registerSubAnchor(opensPage, anchorRef);
+  }, [opensPage, registerSubAnchor]);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const handleSelect = useCallback(() => {
@@ -360,7 +368,12 @@ export function ComposerTrackRow({
   }
 
   return (
-    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
+    <View
+      ref={anchorRef}
+      collapsable={false}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
       <Pressable
         accessibilityRole="menuitem"
         dataSet={itemDataSet}

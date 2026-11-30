@@ -20,12 +20,6 @@ vi.mock("@/components/markdown/renderer", () => ({
 // App sources compile against the classic JSX runtime, which expects React on the global.
 beforeEach(() => vi.stubGlobal("React", React));
 
-// The Markdown stack (syntax themes, clipboard, diagram icons) does not load under the browser
-// test stubs. These tests cover answering, so the question renders as its raw text.
-vi.mock("@/components/markdown/renderer", () => ({
-  MarkdownRenderer: ({ text }: { text: string }) => text,
-}));
-
 // The paperclip pulls in the composer's upload stack, which does not load under the stubs
 // either. These cards get no client, so it never renders.
 vi.mock("@/questions/answer-files", () => ({
