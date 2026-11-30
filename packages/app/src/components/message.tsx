@@ -1,4 +1,5 @@
 import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
+import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessagePreview, MessageSender } from "@/components/user-message";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -37,13 +38,16 @@ import {
   useSentMessageImagesStore,
 } from "@/stores/sent-message-images-store";
 import { TaskListRow } from "@/components/task-list-row";
+import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
+import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type {
   DaemonUploadedImageAttachment,
@@ -64,13 +68,17 @@ import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type {
   AgentCapabilityFlags,
   AgentMetric,
+  AgentProvider,
+  ProviderSwitchContextSummary,
   ToolCallDetail,
   UserMessageAttachmentFile,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import {
+  ArrowRightLeft,
   Check,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   CircleDot,
   Copy,
@@ -158,8 +166,6 @@ function useDisableOuterSpacing(disableOuterSpacing: boolean | undefined) {
   return disableOuterSpacing ?? contextValue;
 }
 
-const WEB_TOOLCALL_SHIMMER_KEYFRAME_ID = "paseo-toolcall-shimmer-keyframes";
-const WEB_TOOLCALL_SHIMMER_ANIMATION_NAME = "paseo-toolcall-shimmer";
 const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
@@ -178,48 +184,12 @@ const mutedForegroundColorMapping = (theme: Theme) => ({
 const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
 const infoColorMapping = (theme: Theme) => ({ color: theme.colors.palette.blue[300] });
 const warningColorMapping = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
-const WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS = `
-  @keyframes ${WEB_TOOLCALL_SHIMMER_ANIMATION_NAME} {
-    0% {
-      background-position: var(--paseo-shimmer-start, -200px) 0;
-    }
-    100% {
-      background-position: var(--paseo-shimmer-end, 200px) 0;
-    }
-  }
-`;
-let webToolCallShimmerRegistered = false;
 const SCROLL_EDGE_EPSILON = 0.5;
 
 // Font size for stream metadata (timestamps, durations, live elapsed timer).
 // Lives between theme.fontSize.sm (12) and theme.fontSize.base (14); no token.
 export const STREAM_METADATA_FONT_SIZE = 13;
 type ScrollAxis = "x" | "y";
-
-function ensureWebToolCallShimmerKeyframes() {
-  if (isNative) {
-    return;
-  }
-  if (typeof document === "undefined") {
-    return;
-  }
-  const existing = document.getElementById(WEB_TOOLCALL_SHIMMER_KEYFRAME_ID);
-  if (existing) {
-    if (existing.textContent !== WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS) {
-      existing.textContent = WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS;
-    }
-    webToolCallShimmerRegistered = true;
-    return;
-  }
-  if (webToolCallShimmerRegistered) {
-    return;
-  }
-  const styleElement = document.createElement("style");
-  styleElement.id = WEB_TOOLCALL_SHIMMER_KEYFRAME_ID;
-  styleElement.textContent = WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS;
-  document.head.appendChild(styleElement);
-  webToolCallShimmerRegistered = true;
-}
 
 function getWheelEventElementTarget(event: WheelEvent, fallback: HTMLElement): HTMLElement {
   const { target } = event;
@@ -752,9 +722,13 @@ export const UserMessage = memo(function UserMessage({
               </View>
             ) : null}
             {hasText ? (
-              <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
+              <AppearanceText
+                selectable
+                style={userMessageStylesheet.text}
+                dataSet={MESSAGE_TEXT_DATASET}
+              >
                 {renderInlineRefChips(message, imagesByLabel, openInlineImage)}
-              </Text>
+              </AppearanceText>
             ) : null}
           </MessagePreview>
         </View>
@@ -1228,14 +1202,6 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
   secondaryLabelActive: {
     color: theme.colors.foreground,
   },
-  shimmerText: {
-    color: "transparent",
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.normal,
-  },
-  spacer: {
-    flex: 1,
-  },
   chevron: {
     flexShrink: 0,
   },
@@ -1273,16 +1239,6 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
   },
   detailWrapperBorderless: {
     borderWidth: 0,
-  },
-  shimmerOverlay: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    flexDirection: "row",
-    alignItems: "center",
-    overflow: "hidden",
   },
 }));
 
@@ -1625,6 +1581,206 @@ export const CompactionMarker = memo(function CompactionMarker({
   );
 });
 
+const StyledSwitchIcon = withUnistyles(ArrowRightLeft, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const StyledChevronDownIcon = withUnistyles(ChevronDown, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const StyledChevronRightIcon = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+
+export interface ProviderSwitchMarkerProps {
+  serverId?: string | null;
+  fromProvider: AgentProvider;
+  toProvider: AgentProvider;
+  fromModel?: string | null;
+  toModel?: string | null;
+  context?: ProviderSwitchContextSummary;
+}
+
+const providerSwitchStylesheet = StyleSheet.create((theme) => ({
+  wrapper: {
+    paddingVertical: theme.spacing[2],
+    gap: theme.spacing[2],
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    width: "100%",
+  },
+  line: {
+    flex: 1,
+    minWidth: 12,
+    height: 1,
+    backgroundColor: theme.colors.border,
+  },
+  triggerButton: {
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "85%",
+  },
+  triggerContent: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: "100%",
+    gap: theme.spacing[1.5],
+  },
+  triggerText: {
+    flexShrink: 1,
+    minWidth: 0,
+    fontFamily: theme.fontFamily.ui,
+    fontSize: 13,
+    color: theme.colors.foregroundMuted,
+  },
+  chevronSlot: {
+    width: 12,
+    height: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  detailsCard: {
+    alignSelf: "center",
+    maxWidth: 480,
+    width: "100%",
+    paddingVertical: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: theme.borderRadius.md,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
+    gap: theme.spacing[1],
+  },
+  detailRow: {
+    fontFamily: theme.fontFamily.ui,
+    fontSize: 12,
+    color: theme.colors.foregroundMuted,
+  },
+}));
+
+function resolveProviderSwitchLabel(
+  provider: string,
+  entries: ReturnType<typeof useProvidersSnapshot>["entries"],
+): string {
+  return entries?.find((entry) => entry.provider === provider)?.label ?? provider;
+}
+
+function resolveProviderSwitchModelLabel(
+  provider: string,
+  modelId: string | null | undefined,
+  entries: ReturnType<typeof useProvidersSnapshot>["entries"],
+): string | null {
+  if (!modelId) return null;
+  const entry = entries?.find((candidate) => candidate.provider === provider);
+  return entry?.models?.find((model) => model.id === modelId)?.label ?? modelId;
+}
+
+function formatProviderSwitchEndpoint(providerLabel: string, modelLabel: string | null): string {
+  return modelLabel ? `${providerLabel} (${modelLabel})` : providerLabel;
+}
+
+export const ProviderSwitchMarker = memo(function ProviderSwitchMarker({
+  serverId = null,
+  fromProvider,
+  toProvider,
+  fromModel,
+  toModel,
+  context,
+}: ProviderSwitchMarkerProps) {
+  const { t } = useTranslation();
+  const { entries: providerEntries } = useProvidersSnapshot(serverId);
+  const [expanded, setExpanded] = useState(false);
+  const handleToggle = useCallback(() => setExpanded((prev) => !prev), []);
+
+  const fromLabel = resolveProviderSwitchLabel(fromProvider, providerEntries);
+  const toLabel = resolveProviderSwitchLabel(toProvider, providerEntries);
+  const fromModelLabel = resolveProviderSwitchModelLabel(fromProvider, fromModel, providerEntries);
+  const toModelLabel = resolveProviderSwitchModelLabel(toProvider, toModel, providerEntries);
+
+  const title = t("message.providerSwitch.switched", {
+    from: fromLabel,
+    to: toLabel,
+  });
+  const contextLine = context
+    ? t("message.providerSwitch.contextSummary", {
+        count: context.includedItems,
+        chars: context.charCount.toLocaleString(),
+        budget: context.budgetChars.toLocaleString(),
+      })
+    : null;
+  const reasonsLine =
+    context?.truncated && context.omittedReasons?.length
+      ? t("message.providerSwitch.trimmed", {
+          reasons: context.omittedReasons
+            .map((reason) => {
+              if (reason === "tail_window_limit") {
+                return t("message.providerSwitch.reasonTailWindow");
+              }
+              if (reason === "char_budget") {
+                return t("message.providerSwitch.reasonCharBudget");
+              }
+              return reason;
+            })
+            .join(", "),
+        })
+      : null;
+
+  let chevronIcon: React.ReactNode = null;
+  if (context) {
+    chevronIcon = expanded ? (
+      <StyledChevronDownIcon size={12} />
+    ) : (
+      <StyledChevronRightIcon size={12} />
+    );
+  }
+
+  return (
+    <View style={providerSwitchStylesheet.wrapper} testID="provider-switch-marker">
+      <View style={providerSwitchStylesheet.row}>
+        <View style={providerSwitchStylesheet.line} />
+        <Button
+          variant="ghost"
+          size="sm"
+          style={providerSwitchStylesheet.triggerButton}
+          onPress={context ? handleToggle : undefined}
+          accessibilityLabel={title}
+          testID="provider-switch-marker-toggle"
+        >
+          <View style={providerSwitchStylesheet.triggerContent}>
+            <StyledSwitchIcon size={12} />
+            <Text
+              style={providerSwitchStylesheet.triggerText}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {title}
+            </Text>
+            <View style={providerSwitchStylesheet.chevronSlot}>{chevronIcon}</View>
+          </View>
+        </Button>
+        <View style={providerSwitchStylesheet.line} />
+      </View>
+      {expanded && context ? (
+        <View style={providerSwitchStylesheet.detailsCard} testID="provider-switch-marker-details">
+          <Text style={providerSwitchStylesheet.detailRow}>
+            {`${formatProviderSwitchEndpoint(fromLabel, fromModelLabel)} → ${formatProviderSwitchEndpoint(toLabel, toModelLabel)}`}
+          </Text>
+          {contextLine ? (
+            <Text style={providerSwitchStylesheet.detailRow}>{contextLine}</Text>
+          ) : null}
+          {reasonsLine ? (
+            <Text style={providerSwitchStylesheet.detailRow}>{reasonsLine}</Text>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
+});
+
 interface TodoListCardProps {
   items: TodoEntry[];
   activity: TaskActivity;
@@ -1730,55 +1886,21 @@ interface ExpandableBadgeProps {
 interface ExpandableBadgeSecondaryLabelProps {
   secondaryLabel?: string;
   secondaryLabelStyle: StyleProp<TextStyle>;
-  shouldMeasureWebShimmer: boolean;
-  onSecondaryLayout: (event: LayoutChangeEvent) => void;
+  onLayout: ((event: LayoutChangeEvent) => void) | undefined;
 }
 
 function ExpandableBadgeSecondaryLabel({
   secondaryLabel,
   secondaryLabelStyle,
-  shouldMeasureWebShimmer,
-  onSecondaryLayout,
+  onLayout,
 }: ExpandableBadgeSecondaryLabelProps) {
   if (!secondaryLabel) {
     return null;
   }
   return (
-    <Text
-      style={secondaryLabelStyle}
-      numberOfLines={1}
-      onLayout={shouldMeasureWebShimmer ? onSecondaryLayout : undefined}
-    >
+    <Text style={secondaryLabelStyle} numberOfLines={1} onLayout={onLayout}>
       {secondaryLabel}
     </Text>
-  );
-}
-
-interface ExpandableBadgeWebShimmerOverlayProps {
-  label: string;
-  secondaryLabel?: string;
-  shimmerLabelTextStyle: StyleProp<TextStyle>;
-  shimmerSecondaryTextStyle: StyleProp<TextStyle>;
-}
-
-function ExpandableBadgeWebShimmerOverlay({
-  label,
-  secondaryLabel,
-  shimmerLabelTextStyle,
-  shimmerSecondaryTextStyle,
-}: ExpandableBadgeWebShimmerOverlayProps) {
-  return (
-    <View style={expandableBadgeStylesheet.shimmerOverlay} pointerEvents="none">
-      <Text style={shimmerLabelTextStyle} numberOfLines={1}>
-        {label}
-      </Text>
-      {secondaryLabel ? (
-        <Text style={shimmerSecondaryTextStyle} numberOfLines={1}>
-          {secondaryLabel}
-        </Text>
-      ) : null}
-      {!secondaryLabel ? <View style={expandableBadgeStylesheet.spacer} /> : null}
-    </View>
   );
 }
 
@@ -1787,12 +1909,7 @@ interface ExpandableBadgeLabelRowProps {
   labelStyle: StyleProp<TextStyle>;
   secondaryLabel?: string;
   secondaryLabelStyle: StyleProp<TextStyle>;
-  shouldMeasureWebShimmer: boolean;
-  isWebShimmer: boolean;
-  shimmerLabelTextStyle: StyleProp<TextStyle>;
-  shimmerSecondaryTextStyle: StyleProp<TextStyle>;
-  onLabelLayout: (event: LayoutChangeEvent) => void;
-  onSecondaryLayout: (event: LayoutChangeEvent) => void;
+  isLoading: boolean;
 }
 
 function ExpandableBadgeLabelRow({
@@ -1800,34 +1917,26 @@ function ExpandableBadgeLabelRow({
   labelStyle,
   secondaryLabel,
   secondaryLabelStyle,
-  shouldMeasureWebShimmer,
-  isWebShimmer,
-  shimmerLabelTextStyle,
-  shimmerSecondaryTextStyle,
-  onLabelLayout,
-  onSecondaryLayout,
+  isLoading,
 }: ExpandableBadgeLabelRowProps) {
+  const measuring = useLabelMeasurements(isLoading);
   return (
-    <View style={expandableBadgeStylesheet.labelRow}>
-      <Text
-        style={labelStyle}
-        numberOfLines={1}
-        onLayout={shouldMeasureWebShimmer ? onLabelLayout : undefined}
-      >
+    <View style={expandableBadgeStylesheet.labelRow} onLayout={measuring.onRowLayout}>
+      <Text style={labelStyle} numberOfLines={1} onLayout={measuring.onLabelLayout}>
         {label}
       </Text>
       <ExpandableBadgeSecondaryLabel
         secondaryLabel={secondaryLabel}
         secondaryLabelStyle={secondaryLabelStyle}
-        shouldMeasureWebShimmer={shouldMeasureWebShimmer}
-        onSecondaryLayout={onSecondaryLayout}
+        onLayout={measuring.onSecondaryLayout}
       />
-      {isWebShimmer ? (
-        <ExpandableBadgeWebShimmerOverlay
+      {isLoading ? (
+        <LabelShimmer
           label={label}
           secondaryLabel={secondaryLabel}
-          shimmerLabelTextStyle={shimmerLabelTextStyle}
-          shimmerSecondaryTextStyle={shimmerSecondaryTextStyle}
+          labelStyle={expandableBadgeStylesheet.label}
+          secondaryLabelStyle={expandableBadgeStylesheet.secondaryLabel}
+          measurements={measuring.measurements}
         />
       ) : null}
     </View>
@@ -1902,45 +2011,6 @@ function renderExpandableBadgeIconSlot({
   return iconNode;
 }
 
-// Tool-call shimmer is web-only. On native it ran a looping masked gradient for every running
-// tool call; the dimmed loading label and the turn's working indicator carry that state instead.
-function computeShimmerMetrics(input: {
-  label: string;
-  secondaryLabel: string | undefined;
-  isLoading: boolean;
-  labelOffsetX: number;
-  labelWidth: number;
-  secondaryOffsetX: number;
-  secondaryWidth: number;
-}) {
-  const totalShimmerChars = input.label.trim().length + (input.secondaryLabel?.trim().length ?? 0);
-  const shortTextDurationAdjustment = totalShimmerChars <= 12 ? 0.25 : 0;
-  const shimmerDuration = Math.max(
-    1,
-    Math.min(2.3, 1.25 + totalShimmerChars * 0.008 - shortTextDurationAdjustment),
-  );
-  const isWebShimmer = input.isLoading && isWeb;
-  // React Native Web only observes a node when onLayout exists at mount. Keep
-  // measuring while idle so a retained badge has dimensions when it starts loading.
-  const shouldMeasureWebShimmer = isWeb;
-  const webShimmerSpanStartX = input.labelOffsetX;
-  const webShimmerSpanEndX = input.secondaryLabel
-    ? input.secondaryOffsetX + input.secondaryWidth
-    : input.labelOffsetX + input.labelWidth;
-  const webShimmerSpanWidth = Math.max(1, webShimmerSpanEndX - webShimmerSpanStartX);
-  const webShimmerPeakWidth = Math.max(42, Math.min(120, webShimmerSpanWidth * 0.22));
-  const webShimmerTrackStart = webShimmerSpanStartX - webShimmerPeakWidth;
-  const webShimmerTrackEnd = webShimmerSpanEndX;
-  return {
-    shimmerDuration,
-    isWebShimmer,
-    shouldMeasureWebShimmer,
-    webShimmerPeakWidth,
-    webShimmerTrackStart,
-    webShimmerTrackEnd,
-  };
-}
-
 function useDetailWheelPropagationBlocker(input: {
   detailWrapperRef: React.RefObject<View | null>;
   enabled: boolean;
@@ -1965,33 +2035,6 @@ function useDetailWheelPropagationBlocker(input: {
       node.removeEventListener("wheel", stopWheelPropagation);
     };
   }, [detailWrapperRef, enabled]);
-}
-
-const SHIMMER_GRADIENT =
-  "linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.45) 24%, #ffffff 40%, #ffffff 60%, rgba(255, 255, 255, 0.45) 76%, rgba(255, 255, 255, 0) 100%)";
-
-function buildShimmerTextStyle(input: {
-  isWebShimmer: boolean;
-  webShimmerPeakWidth: number;
-  shimmerDuration: number;
-  webShimmerTrackStart: number;
-  webShimmerTrackEnd: number;
-  offsetX: number;
-}): object | null {
-  if (!input.isWebShimmer) return null;
-  return inlineUnistylesStyle({
-    opacity: 1,
-    color: "transparent",
-    backgroundImage: SHIMMER_GRADIENT,
-    backgroundSize: `${input.webShimmerPeakWidth}px 100%`,
-    backgroundRepeat: "no-repeat",
-    backgroundClip: "text",
-    WebkitBackgroundClip: "text",
-    WebkitTextFillColor: "transparent",
-    animation: `${WEB_TOOLCALL_SHIMMER_ANIMATION_NAME} ${input.shimmerDuration}s linear infinite`,
-    "--paseo-shimmer-start": `${input.webShimmerTrackStart - input.offsetX}px`,
-    "--paseo-shimmer-end": `${input.webShimmerTrackEnd - input.offsetX}px`,
-  });
 }
 
 export const ExpandableBadge = memo(function ExpandableBadge({
@@ -2057,103 +2100,10 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [onFileContextMenu],
   );
 
-  const [labelOffsetX, setLabelOffsetX] = useState(0);
-  const [labelWidth, setLabelWidth] = useState(0);
-  const [secondaryOffsetX, setSecondaryOffsetX] = useState(0);
-  const [secondaryWidth, setSecondaryWidth] = useState(0);
-
-  const {
-    shimmerDuration,
-    isWebShimmer,
-    shouldMeasureWebShimmer,
-    webShimmerPeakWidth,
-    webShimmerTrackStart,
-    webShimmerTrackEnd,
-  } = computeShimmerMetrics({
-    label,
-    secondaryLabel,
-    isLoading,
-    labelOffsetX,
-    labelWidth,
-    secondaryOffsetX,
-    secondaryWidth,
-  });
-
-  const handleLabelLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      if (!shouldMeasureWebShimmer) {
-        return;
-      }
-      const { x, width } = event.nativeEvent.layout;
-      setLabelOffsetX((previous) => (Math.abs(previous - x) > 0.5 ? x : previous));
-      setLabelWidth((previous) => (Math.abs(previous - width) > 0.5 ? width : previous));
-    },
-    [shouldMeasureWebShimmer],
-  );
-
-  const handleSecondaryLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      if (!shouldMeasureWebShimmer || !secondaryLabel) {
-        return;
-      }
-      const { x, width } = event.nativeEvent.layout;
-      setSecondaryOffsetX((previous) => (Math.abs(previous - x) > 0.5 ? x : previous));
-      setSecondaryWidth((previous) => (Math.abs(previous - width) > 0.5 ? width : previous));
-    },
-    [shouldMeasureWebShimmer, secondaryLabel],
-  );
-
-  useEffect(() => {
-    if (!isWebShimmer) {
-      return;
-    }
-    ensureWebToolCallShimmerKeyframes();
-  }, [isWebShimmer]);
-
   useDetailWheelPropagationBlocker({
     detailWrapperRef,
     enabled: !isNative && isExpanded && hasDetailContent,
   });
-
-  const shimmerLabelStyle = useMemo<StyleProp<TextStyle>>(
-    () =>
-      buildShimmerTextStyle({
-        isWebShimmer,
-        webShimmerPeakWidth,
-        shimmerDuration,
-        webShimmerTrackStart,
-        webShimmerTrackEnd,
-        offsetX: labelOffsetX,
-      }),
-    [
-      isWebShimmer,
-      webShimmerPeakWidth,
-      shimmerDuration,
-      webShimmerTrackStart,
-      webShimmerTrackEnd,
-      labelOffsetX,
-    ],
-  );
-
-  const shimmerSecondaryStyle = useMemo<StyleProp<TextStyle>>(
-    () =>
-      buildShimmerTextStyle({
-        isWebShimmer,
-        webShimmerPeakWidth,
-        shimmerDuration,
-        webShimmerTrackStart,
-        webShimmerTrackEnd,
-        offsetX: secondaryOffsetX,
-      }),
-    [
-      isWebShimmer,
-      webShimmerPeakWidth,
-      shimmerDuration,
-      webShimmerTrackStart,
-      webShimmerTrackEnd,
-      secondaryOffsetX,
-    ],
-  );
 
   const containerStyle = useMemo(
     () => [
@@ -2212,25 +2162,6 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [isActive],
   );
 
-  const shimmerLabelTextStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.label,
-      isLoading && expandableBadgeStylesheet.labelLoading,
-      expandableBadgeStylesheet.shimmerText,
-      shimmerLabelStyle,
-    ],
-    [isLoading, shimmerLabelStyle],
-  );
-
-  const shimmerSecondaryTextStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.secondaryLabel,
-      expandableBadgeStylesheet.shimmerText,
-      shimmerSecondaryStyle,
-    ],
-    [shimmerSecondaryStyle],
-  );
-
   const chevronStyle = useMemo(
     () => [
       expandableBadgeStylesheet.chevron,
@@ -2284,12 +2215,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
             labelStyle={labelStyle}
             secondaryLabel={secondaryLabel}
             secondaryLabelStyle={secondaryLabelStyle}
-            shouldMeasureWebShimmer={shouldMeasureWebShimmer}
-            isWebShimmer={isWebShimmer}
-            shimmerLabelTextStyle={shimmerLabelTextStyle}
-            shimmerSecondaryTextStyle={shimmerSecondaryTextStyle}
-            onLabelLayout={handleLabelLayout}
-            onSecondaryLayout={handleSecondaryLayout}
+            isLoading={isLoading}
           />
         </Pressable>
         {onOpenFile && isHovered ? (
