@@ -1,6 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { darkHighlightColors, resolveSyntaxColors } from "@getpaseo/highlight";
-import { DEFAULT_UI_FONT_STACK, REGISTERED_THEMES, type Theme } from "@/styles/theme";
+import {
+  DEFAULT_UI_FONT_STACK,
+  REGISTERED_THEMES,
+  SIGNATURE_COLORS,
+  type Theme,
+} from "@/styles/theme";
 import { applyAppearance, type AppearanceInput } from "./apply";
 
 // Override the global react-native-unistyles mock (vitest.setup.ts) so that
@@ -38,7 +43,7 @@ interface FakeTheme {
   };
   lineHeight: { diff: number };
   contentMaxWidth: Theme["contentMaxWidth"];
-  colors: { foreground: string; syntax: Record<string, string> };
+  colors: { foreground: string; signature: string; syntax: Record<string, string> };
 }
 
 function makeFakeTheme(): FakeTheme {
@@ -58,7 +63,7 @@ function makeFakeTheme(): FakeTheme {
     },
     lineHeight: { diff: 22 },
     contentMaxWidth: 820,
-    colors: { foreground: "#fff", syntax: {} },
+    colors: { foreground: "#fff", signature: "#seed", syntax: {} },
   };
 }
 
@@ -71,6 +76,7 @@ function makeInput(overrides: Partial<AppearanceInput> = {}): AppearanceInput {
     codeFontSize: 12,
     contentMaxWidth: 820,
     syntaxTheme: "one",
+    signatureColor: "purple",
     ...overrides,
   };
 }
@@ -190,6 +196,17 @@ describe("applyAppearance", () => {
     applyAppearance(makeInput({ codeFontSize: 18 }));
 
     expect(runCapturedUpdater().lineHeight.diff).toBe(Math.round(18 * 1.5)); // 27
+  });
+
+  it.each([
+    ["purple", SIGNATURE_COLORS.purple],
+    ["orange", SIGNATURE_COLORS.orange],
+  ] as const)("paints colors.signature %s on every registered theme", (name, color) => {
+    applyAppearance(makeInput({ signatureColor: name }));
+
+    for (let call = 0; call < ALL_THEME_KEYS.length; call++) {
+      expect(runCapturedUpdater(call).colors.signature).toBe(color);
+    }
   });
 
   it("swaps colors.syntax to the resolved palette for the named theme", () => {

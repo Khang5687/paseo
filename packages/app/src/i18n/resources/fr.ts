@@ -3610,6 +3610,13 @@ export const fr: TranslationResources = {
         codeSizeHint: "Utilisée pour le code, les diffs et la sortie du terminal",
         codeSizeAccessibility: "Taille de police du code",
       },
+      highlight: {
+        title: "Accent",
+        color: "Couleur d’accent",
+        colorHint: "Utilisée pour les questions, le compteur Vous attend et le point Nouveau",
+        purple: "Violet",
+        orange: "Orange",
+      },
       layout: {
         title: "Mise en page",
         contentWidth: "Largeur du contenu",

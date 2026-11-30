@@ -9,10 +9,12 @@ import { seedRunningSubagent } from "../support/helpers/subagents";
 
 // A chat whose turn ended and that only waits on its background jobs or subagents shows a blue
 // hourglass, not the working ring, and says what it waits on. Everything that asks you is the
-// palette purple.
+// signature color: palette purple by default, orange when Settings > Appearance > Highlight
+// color says so.
 
-// theme.colors.palette.purple[500].
+// theme.colors.palette.purple[500] and palette.orange[600].
 const ASKING_PURPLE = "rgb(168, 85, 247)";
+const ASKING_ORANGE = "rgb(234, 88, 12)";
 
 const QUESTION_REPLY = [
   "One thing before I build.",
@@ -60,6 +62,13 @@ async function shot(page: Page, name: string, target?: Locator): Promise<void> {
   const path = test.info().outputPath(name);
   await (target ?? page).screenshot({ path });
   await test.info().attach(name, { path, contentType: "image/png" });
+}
+
+/** The settings store writes to localStorage a moment after a tap; wait for it. */
+async function expectSavedSettings(page: Page, fragment: string): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("@paseo:app-settings")))
+    .toContain(fragment);
 }
 
 async function expectHourglass(row: Locator): Promise<void> {
@@ -217,6 +226,39 @@ test.describe("Chat waiting status", () => {
         await expect(line).toContainText("Waiting on 1 background task", { timeout: 30_000 });
         await expect(line).toContainText("Waiting on 1 subagent");
         await shot(page, "phone-footer-waiting.png");
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+
+    test("Highlight color Orange turns the asking row and pill orange, picked by tapping", async ({
+      page,
+    }) => {
+      const { workspace } = await seedChat("chat-waiting-orange-", {
+        prompt: "Plan the icons.",
+        responses: [QUESTION_REPLY],
+      });
+      try {
+        await page.goto("/settings/appearance");
+        await page
+          .getByTestId("signature-color-options")
+          .getByText("Orange", { exact: true })
+          .tap();
+        await expectSavedSettings(page, '"signatureColor":"orange"');
+        await shot(page, "phone-settings-highlight-orange.png");
+
+        await gotoAppShell(page);
+        await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+        const row = workspaceRow(page, workspace);
+        const alert = row.getByTestId("workspace-status-indicator-needs_input");
+        await expect(alert).toBeVisible({ timeout: 30_000 });
+        await expect(alert.locator("svg")).toHaveCSS("fill", ASKING_ORANGE);
+        await shot(page, "phone-sidebar-asking-orange.png");
+
+        await row.tap();
+        const mark = page.getByTestId("open-questions-pill-segment-0").locator("div").first();
+        await expect(mark).toHaveCSS("background-color", ASKING_ORANGE, { timeout: 30_000 });
+        await shot(page, "phone-footer-asking-orange.png");
       } finally {
         await workspace.cleanup();
       }

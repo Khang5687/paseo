@@ -3594,6 +3594,13 @@ export const ru: TranslationResources = {
         codeSizeHint: "Используется для кода, диффов и вывода терминала",
         codeSizeAccessibility: "Размер шрифта кода",
       },
+      highlight: {
+        title: "Акцент",
+        color: "Цвет акцента",
+        colorHint: "Для вопросов, счётчика «Ждут вас» и метки «Новое»",
+        purple: "Фиолетовый",
+        orange: "Оранжевый",
+      },
       layout: {
         title: "Макет",
         contentWidth: "Ширина содержимого",

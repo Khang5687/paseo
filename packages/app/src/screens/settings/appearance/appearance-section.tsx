@@ -28,7 +28,11 @@ import {
   type AppSettings,
   type ContentWidthPreset,
 } from "@/hooks/use-settings";
-import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
+import {
+  DEFAULT_MONO_FONT_STACK,
+  DEFAULT_UI_FONT_STACK,
+  type SignatureColorName,
+} from "@/styles/theme";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
@@ -205,6 +209,34 @@ function ContentWidthRow({
   );
 }
 
+function SignatureColorRow({
+  value,
+  onChange,
+}: {
+  value: SignatureColorName;
+  onChange: (value: SignatureColorName) => void;
+}) {
+  const { t } = useTranslation();
+
+  return (
+    <View style={styles.contentWidthRow}>
+      <View>
+        <Text style={settingsStyles.rowTitle}>{t("settings.appearance.highlight.color")}</Text>
+        <Text style={settingsStyles.rowHint}>{t("settings.appearance.highlight.colorHint")}</Text>
+      </View>
+      <SegmentedControl<SignatureColorName>
+        testID="signature-color-options"
+        value={value}
+        onValueChange={onChange}
+        options={[
+          { value: "purple", label: t("settings.appearance.highlight.purple") },
+          { value: "orange", label: t("settings.appearance.highlight.orange") },
+        ]}
+      />
+    </View>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Syntax highlight theme picker (commits immediately)
 // ---------------------------------------------------------------------------
@@ -314,6 +346,13 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
+  const handleSignatureColorChange = useCallback(
+    (signatureColor: SignatureColorName) => {
+      void updateSettings({ signatureColor });
+    },
+    [updateSettings],
+  );
+
   const commitUiFontFamily = useCallback(
     (value: string) => {
       const sanitized = sanitizeFontFamily(value);
@@ -414,6 +453,14 @@ export function AppearanceSection() {
       <SettingsSection title={t("settings.appearance.theme.title")}>
         <View style={[settingsStyles.card, styles.themeCard]}>
           <ThemePicker />
+        </View>
+      </SettingsSection>
+      <SettingsSection title={t("settings.appearance.highlight.title")}>
+        <View style={settingsStyles.card}>
+          <SignatureColorRow
+            value={settings.signatureColor}
+            onChange={handleSignatureColorChange}
+          />
         </View>
       </SettingsSection>
       <BackgroundSection />

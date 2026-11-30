@@ -3557,6 +3557,13 @@ export const ar: TranslationResources = {
         codeSizeHint: "يُستخدم للكود والفروقات ومخرجات الطرفية",
         codeSizeAccessibility: "حجم خط الكود",
       },
+      highlight: {
+        title: "التمييز",
+        color: "لون التمييز",
+        colorHint: "يُستخدم للأسئلة وعدّاد «بانتظارك» ونقطة «جديد»",
+        purple: "بنفسجي",
+        orange: "برتقالي",
+      },
       layout: {
         title: "التخطيط",
         contentWidth: "عرض المحتوى",

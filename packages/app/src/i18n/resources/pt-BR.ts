@@ -3578,6 +3578,13 @@ export const ptBR: TranslationResources = {
         codeSizeHint: "Usado em código, diffs e saída do terminal",
         codeSizeAccessibility: "Tamanho da fonte de código",
       },
+      highlight: {
+        title: "Destaque",
+        color: "Cor de destaque",
+        colorHint: "Usada nas perguntas, na contagem de Precisa de você e no ponto Novo",
+        purple: "Roxo",
+        orange: "Laranja",
+      },
       layout: {
         title: "Layout",
         contentWidth: "Largura do conteúdo",

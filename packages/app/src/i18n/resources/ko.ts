@@ -3542,6 +3542,13 @@ export const ko: TranslationResources = {
         codeSizeHint: "코드, diff 및 터미널 출력에 사용됩니다",
         codeSizeAccessibility: "코드 글꼴 크기",
       },
+      highlight: {
+        title: "강조",
+        color: "강조 색상",
+        colorHint: "질문, 응답 필요 개수, 새 항목 점에 사용됩니다",
+        purple: "보라",
+        orange: "주황",
+      },
       layout: {
         title: "레이아웃",
         contentWidth: "콘텐츠 너비",

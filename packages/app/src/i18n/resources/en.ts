@@ -3663,6 +3663,13 @@ export const en = {
         codeSizeHint: "Used for code, diffs, and terminal output",
         codeSizeAccessibility: "Code font size",
       },
+      highlight: {
+        title: "Highlight",
+        color: "Highlight color",
+        colorHint: "Used for questions, the Needs you count, and the New dot",
+        purple: "Purple",
+        orange: "Orange",
+      },
       layout: {
         title: "Layout",
         contentWidth: "Content width",

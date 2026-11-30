@@ -3485,6 +3485,13 @@ export const zhCN: TranslationResources = {
         codeSizeHint: "用于代码、差异和终端输出",
         codeSizeAccessibility: "代码字号",
       },
+      highlight: {
+        title: "强调色",
+        color: "强调色",
+        colorHint: "用于提问、“等你处理”计数和“新”标记",
+        purple: "紫色",
+        orange: "橙色",
+      },
       layout: {
         title: "布局",
         contentWidth: "内容宽度",

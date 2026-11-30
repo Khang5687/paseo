@@ -162,7 +162,7 @@ const styles = StyleSheet.create((theme) => ({
     height: DOT_SIZE,
     borderRadius: DOT_SIZE / 2,
   },
-  // The one asking purple every needs_input mark uses (getStatusDotColor).
+  // The one signature color every needs_input mark uses (getStatusDotColor).
   needsInput: {
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
   },

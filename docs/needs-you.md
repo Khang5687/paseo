@@ -7,7 +7,7 @@ or the first chip in the phone's chip row. Route: `/needs-you`
 
 ## What waits
 
-A chat waits when its sidebar row is `needs_input`, the purple status: a pending permission or
+A chat waits when its sidebar row is `needs_input`, the signature-color status (purple by default): a pending permission or
 question box, open ❓ questions ([docs/questions.md](questions.md)), or a reply that asks
 something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot reads, through
 `deriveEffectiveWorkspaceStatus`, so the page and the dots never disagree.
@@ -37,7 +37,7 @@ Permission boxes answer on their own buttons, at once, as in the chat.
 
 ## The number
 
-The rail button and the phone chip carry a purple count, the color of a chat asking you. It counts
+The rail button and the phone chip carry a count in the signature color (purple by default), the color of a chat asking you. It counts
 waiting chats plus what plugins count (`addNeedsYouItem`, see
 [docs/plugins.md](plugins.md#contribute-needs-you-items)); the Tasks plugin adds late and
 due-today tasks. `useNeedsYouCount` selects a number from the session store, so streaming in
