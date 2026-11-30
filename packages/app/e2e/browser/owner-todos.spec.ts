@@ -50,12 +50,20 @@ async function seedTodoChat(prefix: string) {
   return { workspace, cleanup };
 }
 
-async function runAndFinish(page: Page) {
+function todoRow(page: Page, text: string) {
+  return page.getByTestId("needs-you-todos").locator('[data-testid^="needs-you-todo-t"]', {
+    hasText: text,
+  });
+}
+
+// Run on the item that names C1 opens the chat's Run card under the row; its Run starts it.
+async function runC1(page: Page, press: "tap" | "click") {
   const section = page.getByTestId("needs-you-todos");
-  await section.getByRole("button", { name: "Run C1" }).click();
+  await section.getByTestId(/^needs-you-todo-run-t[0-9a-f]+-C1$/)[press]();
   const card = section.getByTestId("code-run-card");
-  await card.getByTestId("code-run-confirm").click();
+  await card.getByTestId("code-run-confirm")[press]();
   await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByTestId("code-run-output")).toContainText("hello-from-todos");
 }
 
 test.describe("phone width", () => {
@@ -67,6 +75,9 @@ test.describe("phone width", () => {
     const { workspace, cleanup } = await seedTodoChat("owner-todos-phone-");
     try {
       await openAgentRoute(page, workspace);
+      await expect(page.getByText("install the phone app by hand once;")).toBeVisible({
+        timeout: 30_000,
+      });
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
       // To-dos are not questions: nothing is counted.
       await expect(page.getByTestId("sidebar-needs-you-count")).toHaveCount(0);
@@ -79,19 +90,19 @@ test.describe("phone width", () => {
       await expect(section).toContainText("install the phone app by hand once");
       await expect(section).not.toContainText("start the build");
       await expect(page.getByTestId("needs-you-empty")).toHaveCount(0);
-      await expect(page.getByTestId("sidebar-project-chip-needs-you")).not.toBeInViewport();
+      // The menu slides away after the tap; a trial tap waits until nothing covers the rows.
+      await section
+        .getByTestId(/^needs-you-todo-done-/)
+        .first()
+        .tap({ trial: true });
       await page.screenshot({ path: test.info().outputPath("owner-todos-phone.png") });
 
-      await section.getByRole("button", { name: "Run C1" }).tap();
-      const card = section.getByTestId("code-run-card");
-      await card.getByTestId("code-run-confirm").tap();
-      await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+      await runC1(page, "tap");
       await page.screenshot({ path: test.info().outputPath("owner-todos-ran-phone.png") });
 
-      const item = section.locator('[data-testid^="needs-you-todo-t"]', {
-        hasText: "install the phone app by hand once",
-      });
-      await item.getByRole("button", { name: "Done" }).tap();
+      await todoRow(page, "install the phone app by hand once")
+        .getByTestId(/^needs-you-todo-done-/)
+        .tap();
       await expect(page.getByText("Done on all your devices · chat told")).toBeVisible();
       await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
       await expect(section).not.toContainText("install the phone app by hand once");
@@ -123,13 +134,12 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
     await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
     await page.screenshot({ path: test.info().outputPath("owner-todos-desktop.png") });
 
-    await runAndFinish(page);
+    await runC1(page, "click");
     await page.screenshot({ path: test.info().outputPath("owner-todos-ran-desktop.png") });
 
-    const item = section.locator('[data-testid^="needs-you-todo-t"]', {
-      hasText: "answer Q277 from the demo page",
-    });
-    await item.getByRole("button", { name: "Done" }).click();
+    await todoRow(page, "answer Q277 from the demo page")
+      .getByTestId(/^needs-you-todo-done-/)
+      .click();
     await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
     await expect(section).not.toContainText("answer Q277 from the demo page");
     await page.screenshot({ path: test.info().outputPath("owner-todos-done-desktop.png") });
