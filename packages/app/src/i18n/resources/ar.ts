@@ -525,6 +525,8 @@ export const ar: TranslationResources = {
       pillMany: "{{count}} مهمة في الخلفية",
       scheduledOne: "نبضة دورية · {{next}}",
       scheduledMany: "{{count}} نبضات دورية · {{next}}",
+      watchingOne: "مراقبة",
+      watchingMany: "{{count}} مراقبات",
       nextRun: "التالية {{time}}",
       nextRunDue: "مستحقة الآن",
       waitingOn: "في الانتظار: {{job}}",

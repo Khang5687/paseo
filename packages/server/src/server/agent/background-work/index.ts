@@ -19,6 +19,8 @@ export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
   url?: string;
   startedAt: string;
   nextRunAt?: string;
+  /** Listed, not running; see `countsAsRunning`. */
+  idle?: boolean;
   stopToken?: string;
 }
 
@@ -130,6 +132,7 @@ export class AgentBackgroundWorkStore {
       ...(outputTail?.length ? { outputTail } : {}),
       startedAt,
       ...(nextRunAt ? { nextRunAt } : {}),
+      ...(countsAsRunning ? {} : { idle: true }),
       canStop: true,
       stopToken: previous?.item.stopToken ?? randomUUID(),
     };

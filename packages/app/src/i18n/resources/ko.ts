@@ -527,6 +527,8 @@ export const ko: TranslationResources = {
       pillMany: "백그라운드 작업 {{count}}개",
       scheduledOne: "하트비트 · {{next}}",
       scheduledMany: "하트비트 {{count}}개 · {{next}}",
+      watchingOne: "감시 중",
+      watchingMany: "감시 {{count}}개",
       nextRun: "다음 {{time}}",
       nextRunDue: "곧 실행",
       waitingOn: "대기 중: {{job}}",

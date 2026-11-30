@@ -33,11 +33,13 @@ test("a heartbeat waits for its time instead of counting as running work", () =>
   expect(tallyBackgroundWork([weekly], { count: 1, runningCount: 0 })).toEqual({
     running: 0,
     scheduled: 1,
+    idle: 0,
     nextRunAt: weekly.nextRunAt,
   });
   expect(tallyBackgroundWork([shell, weekly, hourly], { count: 3, runningCount: 1 })).toEqual({
     running: 1,
     scheduled: 2,
+    idle: 0,
     nextRunAt: hourly.nextRunAt,
   });
 });
@@ -45,10 +47,28 @@ test("a heartbeat waits for its time instead of counting as running work", () =>
 test("before the list loads, the agent summary decides what spins", () => {
   expect(
     tallyBackgroundWork(null, { count: 1, runningCount: 0, nextRunAt: "2026-06-06T09:00:00.000Z" }),
-  ).toEqual({ running: 0, scheduled: 1, nextRunAt: "2026-06-06T09:00:00.000Z" });
+  ).toEqual({ running: 0, scheduled: 1, idle: 0, nextRunAt: "2026-06-06T09:00:00.000Z" });
   expect(tallyBackgroundWork(null, { count: 2 })).toEqual({
     running: 2,
     scheduled: 0,
+    idle: 0,
     nextRunAt: null,
   });
+  expect(tallyBackgroundWork(null, { count: 2, runningCount: 0 })).toEqual({
+    running: 0,
+    scheduled: 0,
+    idle: 2,
+    nextRunAt: null,
+  });
+});
+
+test("a watch is listed but never counts as running", () => {
+  const watch = { idle: true };
+  expect(tallyBackgroundWork([watch, watch], { count: 2, runningCount: 0 })).toEqual({
+    running: 0,
+    scheduled: 0,
+    idle: 2,
+    nextRunAt: null,
+  });
+  expect(tallyBackgroundWork([{}, watch], { count: 2, runningCount: 1 }).running).toBe(1);
 });

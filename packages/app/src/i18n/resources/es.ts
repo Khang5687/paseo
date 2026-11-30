@@ -531,6 +531,8 @@ export const es: TranslationResources = {
       pillMany: "{{count}} tareas en segundo plano",
       scheduledOne: "Latido · {{next}}",
       scheduledMany: "{{count}} latidos · {{next}}",
+      watchingOne: "Vigilando",
+      watchingMany: "Vigilando {{count}}",
       nextRun: "próximo {{time}}",
       nextRunDue: "pendiente ahora",
       waitingOn: "Esperando: {{job}}",

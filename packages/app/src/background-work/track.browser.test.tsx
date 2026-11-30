@@ -27,6 +27,7 @@ const WATCH: PaseoAgentBackgroundWorkItem = {
   url: PR_URL,
   startedAt: "2026-11-30T00:00:00.000Z",
   outputTail: ['Check failed on abc123: "build"', "Checks passed on def456."],
+  idle: true,
   canStop: true,
   stopToken: "stop-watch",
 };
@@ -104,10 +105,16 @@ async function click(element: Element): Promise<void> {
   });
 }
 
-function Track({ items }: { items: PaseoAgentBackgroundWorkItem[] }) {
+function Track({
+  items,
+  waits = false,
+}: {
+  items: PaseoAgentBackgroundWorkItem[];
+  waits?: boolean;
+}) {
   const model = useMemo(() => createModel(items), [items]);
   const summary = useMemo(() => ({ count: items.length, runningCount: 0 }), [items]);
-  return <BackgroundWorkTrack model={model} summary={summary} />;
+  return <BackgroundWorkTrack model={model} summary={summary} waits={waits} />;
 }
 
 async function openRow(items: PaseoAgentBackgroundWorkItem[], rowId: string): Promise<void> {
@@ -131,6 +138,18 @@ describe("background work rows", () => {
     await click(link as Element);
 
     expect(openExternalUrl).toHaveBeenCalledWith(PR_URL);
+  });
+
+  it("lists watches as watching, never as waiting on or running work", async () => {
+    const second = { ...WATCH, id: `${WATCH.id}-2`, stopToken: "stop-watch-2" };
+    await mount(<Track items={[WATCH, second]} waits />);
+
+    await vi.waitFor(() =>
+      expect(byTestID("background-work")?.textContent).toContain("Watching 2"),
+    );
+    expect(byTestID("background-work")?.textContent).not.toContain("Waiting");
+    await click(byTestID("background-work") as Element);
+    await vi.waitFor(() => expect(byTestID(`background-work-row-${WATCH.id}`)).not.toBeNull());
   });
 
   it("opens a scheduled heartbeat's details", async () => {

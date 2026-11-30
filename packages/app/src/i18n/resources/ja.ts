@@ -531,6 +531,8 @@ export const ja: TranslationResources = {
       pillMany: "バックグラウンドタスク{{count}}件",
       scheduledOne: "ハートビート · {{next}}",
       scheduledMany: "ハートビート{{count}}件 · {{next}}",
+      watchingOne: "監視中",
+      watchingMany: "監視{{count}}件",
       nextRun: "次回 {{time}}",
       nextRunDue: "まもなく実行",
       waitingOn: "待機中: {{job}}",

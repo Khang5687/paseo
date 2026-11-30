@@ -524,6 +524,8 @@ export const en = {
       pillMany: "{{count}} background tasks",
       scheduledOne: "Heartbeat · {{next}}",
       scheduledMany: "{{count}} heartbeats · {{next}}",
+      watchingOne: "Watching",
+      watchingMany: "Watching {{count}}",
       nextRun: "next {{time}}",
       nextRunDue: "due now",
       waitingOn: "Waiting: {{job}}",

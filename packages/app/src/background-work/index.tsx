@@ -103,6 +103,15 @@ export function BackgroundWorkTrack({
           : t("message.backgroundWork.scheduledMany", { count: tally.scheduled, next }),
     });
   }
+  if (tally.idle > 0) {
+    segments.push({
+      bucket: "done",
+      text:
+        tally.idle === 1
+          ? t("message.backgroundWork.watchingOne")
+          : t("message.backgroundWork.watchingMany", { count: tally.idle }),
+    });
+  }
   const ready = status === "ready";
   // Every live row opens its details; a row that is gone has nothing left to show.
   const pages: MenuPageDefinition[] = (items ?? []).map((item) => ({
