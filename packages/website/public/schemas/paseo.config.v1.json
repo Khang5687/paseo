@@ -1030,12 +1030,27 @@
               "type": "string",
               "enum": ["auto", "over"]
             },
+            "listenMode": {
+              "type": "string",
+              "enum": ["always", "wake"]
+            },
+            "replyWindowSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 60
+            },
             "speechSpeed": {
               "type": "number",
               "minimum": 0.5,
               "maximum": 2
             },
             "sendBeep": {
+              "type": "boolean"
+            },
+            "thinkingSound": {
+              "type": "boolean"
+            },
+            "smartEnd": {
               "type": "boolean"
             },
             "sideHelperModel": {

@@ -67,6 +67,10 @@ import { NetworkTunnelService } from "./network-tunnel/index.js";
 import { asUint8Array, decodeBinaryFrame } from "@getpaseo/protocol/binary-frames/index";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "@getpaseo/protocol/websocket-message-limit";
+import {
+  safeParseSkippingUnknownVariants,
+  type WirePath,
+} from "@getpaseo/protocol/validation/unknown-variants";
 import type { HostnamesConfig } from "./hostnames.js";
 import { isHostnameAllowed } from "./hostnames.js";
 import {
@@ -157,6 +161,7 @@ import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js
 import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
+import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -843,7 +848,12 @@ export class VoiceAssistantWebSocketServer {
         agentManager.tryRunOutOfBand(
           request.recipientId,
           request.prompt,
-          { clientMessageId: request.messageIds[0] },
+          {
+            clientMessageId: request.messageIds[0],
+            ...(request.uploadedImages.length > 0
+              ? { uploadedImages: request.uploadedImages }
+              : {}),
+          },
           onAccepted,
         ),
       isRunning: (agentId) => agentManager.hasInFlightRun(agentId),
@@ -863,6 +873,7 @@ export class VoiceAssistantWebSocketServer {
           agentStorage,
           agentId: batch.recipientId,
           prompt: batch.prompt,
+          ...(batch.uploadedImages.length > 0 ? { uploadedImages: batch.uploadedImages } : {}),
           activeTurnBehavior: batch.activeTurnBehavior,
           idleOnly: batch.idleOnly,
           admit: batch.admit,
@@ -1925,9 +1936,17 @@ export class VoiceAssistantWebSocketServer {
         turnDetection: () => this.speech?.resolveTurnDetection() ?? null,
         sendMode: () =>
           parseVoiceSendMode(this.daemonConfigStore.get().features?.voiceMode.sendMode),
+        listenMode: () =>
+          this.daemonConfigStore.get().features?.voiceMode.listenMode === "wake"
+            ? "wake"
+            : "always",
+        replyWindowMs: () =>
+          (this.daemonConfigStore.get().features?.voiceMode.replyWindowSeconds ??
+            DEFAULT_REPLY_WINDOW_SECONDS) * 1000,
         speechSpeed: () =>
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
         sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
+        smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2280,6 +2299,8 @@ export class VoiceAssistantWebSocketServer {
         questionBoxDrafts: true,
         // COMPAT(questionWithdraw): fork, agents withdraw their own open questions with ✖️ lines.
         questionWithdraw: true,
+        // COMPAT(questionHold): fork, agents put their own open questions on hold with ⏸️ lines.
+        questionHold: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
         // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.
@@ -2339,12 +2360,24 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabs: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        voiceThinkingSound: true,
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        voiceSmartEnd: true,
+        // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
+        voiceWakeWord: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.
         voiceSideHelper: true,
+        // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+        voiceMicFlow: true,
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigateHosts: true,
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        voiceAttachMedia: true,
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        voiceStopListening: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
@@ -2541,6 +2574,8 @@ export class VoiceAssistantWebSocketServer {
         networkTunnel: true,
         // COMPAT(providerShownModels): added in v0.18.1, remove gate after 2027-05-28.
         providerShownModels: true,
+        // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
+        uploadedImageAttachments: true,
       },
     };
   }
@@ -3001,7 +3036,7 @@ export class VoiceAssistantWebSocketServer {
       }
 
       const parsed = JSON.parse(buffer.toString());
-      const parsedMessage = WSInboundMessageSchema.safeParse(parsed);
+      const parsedMessage = safeParseSkippingUnknownVariants(WSInboundMessageSchema, parsed);
       if (!parsedMessage.success) {
         this.handleInvalidInboundMessage({
           ws,
@@ -3016,6 +3051,7 @@ export class VoiceAssistantWebSocketServer {
 
       const message = parsedMessage.data;
       this.recordInboundMessageType(message.type);
+      logSkippedInboundElements(log, message, parsedMessage.skipped);
 
       if (message.type === "ping" && activeConnection) {
         // A plugin socket is IPC to a child this daemon already supervises, not
@@ -3729,6 +3765,21 @@ function createWebSocketConnectionIdentity(
     ...(metadata?.securityMode ? { securityMode: metadata.securityMode } : {}),
     ...(metadata?.hubDaemonId ? { hubDaemonId: metadata.hubDaemonId } : {}),
   };
+}
+
+function logSkippedInboundElements(
+  log: pino.Logger,
+  message: WSInboundMessage,
+  skipped: readonly WirePath[],
+): void {
+  if (skipped.length === 0) return;
+  log.warn(
+    {
+      messageType: message.type === "session" ? message.message.type : message.type,
+      skipped: skipped.map((path) => path.join(".")),
+    },
+    "Skipped inbound message elements this daemon does not recognize",
+  );
 }
 
 function isHandshakeMessage(message: WSInboundMessage): boolean {

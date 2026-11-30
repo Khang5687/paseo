@@ -175,6 +175,8 @@ export const fr: TranslationResources = {
     voice: {
       enableVoiceMode: "Activer le mode vocal",
       activeOnAnotherDevice: "La voix est activée pour ce chat sur un autre appareil",
+      attachMediaPrompt: "La voix a demandé des photos ou des vidéos",
+      attachMediaChoose: "Choisir",
       voiceMode: "Mode vocal",
       unmuteVoiceMode: "Réactiver le micro du mode vocal",
       muteVoiceMode: "Couper le micro du mode vocal",
@@ -529,6 +531,8 @@ export const fr: TranslationResources = {
       pillMany: "{{count}} tâches en arrière-plan",
       scheduledOne: "Battement périodique · {{next}}",
       scheduledMany: "{{count}} battements périodiques · {{next}}",
+      watchingOne: "Surveillance",
+      watchingMany: "{{count}} surveillances",
       nextRun: "prochain {{time}}",
       nextRunDue: "imminent",
       waitingOn: "En attente : {{job}}",
@@ -2134,7 +2138,6 @@ export const fr: TranslationResources = {
     searchPlaceholder: "Rechercher des modèles…",
     openProviderSettings: "Ouvrir les paramètres de {{provider}}",
     searchModelsAndProfilesPlaceholder: "Rechercher des modèles et des profils…",
-    shownOfTotal: "{{shown}} affichés sur {{total}}",
     olderModels: "Modèles plus anciens ({{count}})",
     allModels: "Tous les modèles ({{count}})",
     olderTag: "Ancien",
@@ -2394,6 +2397,14 @@ export const fr: TranslationResources = {
       hearingAid: "{{name}} (aide auditive)",
       toast: "Micro : {{name}}",
     },
+    listen: {
+      asleep: "En veille",
+      asleepLong: "Micro en veille pendant que l'agent travaille",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "À vous : {{seconds}} s",
+      waiting: "Touchez pour réveiller",
+      waitingLong: "Micro en veille jusqu'à ce que vous le réveilliez",
+    },
   },
   rewind: {
     tooltip: "Revenir à ce message",
@@ -2563,6 +2574,13 @@ export const fr: TranslationResources = {
     uploadFailed: "Impossible d’envoyer les fichiers",
     sendFailed: "Impossible d’envoyer les réponses",
     withdrawn: "{{label}} retirée",
+    heldLine: "{{labels}} en attente",
+    heldLineReason: "{{labels}} en attente : {{reason}}",
+    heldTag: "en attente",
+    heldPill_one: "{{count}} en attente",
+    heldPill_other: "{{count}} en attente",
+    heldPanelTitle: "Questions en attente",
+    heldHeading: "En attente, rien à répondre pour l’instant",
     jumpTo: "Aller à {{label}}",
     notLoaded: "{{label}} n’est pas dans la conversation chargée",
     copyAnswers: "Copier les réponses",
@@ -2573,6 +2591,8 @@ export const fr: TranslationResources = {
     subtitle: "En attente de vous · les plus anciens d’abord",
     empty: "Rien ne vous attend.",
     waited: "attend depuis {{time}}",
+    held: "En attente : {{chat}} · {{count}}",
+    heldReason: "En attente : {{chat}} · {{count}} · {{reason}}",
     openChat: "Ouvrir le chat",
     answerInChat: "La question est dans sa réponse. Ouvrez le chat pour répondre.",
     summary: "{{answered}} sur {{total}} répondues · les autres restent ouvertes",
@@ -3236,9 +3256,28 @@ export const fr: TranslationResources = {
           'Envoie après une courte pause. Dites "cancel" juste après le bip pour l\'arrêter.',
         sendModeOverHint:
           'Envoie quand vous finissez par "over". Dites "cancel" juste après le bip pour l\'arrêter.',
+        listenMode: "Micro",
+        listenModeAlways: "Toujours actif",
+        listenModeWake: "Mot d'activation",
+        listenModeAlwaysHint: "Entend tout ce que vous dites tant que la voix est active.",
+        listenModeWakeHint:
+          "Se met en veille pendant que l'agent travaille et écoute quelques secondes après sa réponse. Touchez le panneau pour le réveiller.",
+        replyWindow: "Écoute après la réponse",
+        replyWindowHint: "Combien de temps le micro reste ouvert après que l'agent a parlé.",
+        replyWindowOff: "Désactivé",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        thinkingSound: "Son d'attente",
+        thinkingSoundHint:
+          "Un doux battement de cœur qui se répète pendant que l'agent travaille et que vous attendez en mode vocal. Désactivé, l'attente reste silencieuse.",
+        smartEnd: "Fin de parole intelligente",
+        smartEndHint:
+          'Termine votre tour quand vous semblez avoir fini, pas après un silence fixe. Un mot comme "and" ou "wait" à la fin le garde à l\'écoute. Mode d\'envoi automatique seulement.',
+        wakeWord: 'Mot d\'activation : "Hey Jarvis"',
+        wakeWordHint:
+          "Dites \"Hey Jarvis\" pour réveiller un micro endormi ou pour arrêter l'agent pendant qu'il parle. L'écoute se fait sur cet appareil.",
         sideHelperModel: 'Répond à "Paseo, …"',
         sideHelperModelHint:
           'Commencez par "Paseo," pour poser une question sur vos chats. Ce modèle répond à voix haute ; rien ne va dans le chat.',
@@ -3258,9 +3297,20 @@ export const fr: TranslationResources = {
         baseUrlHint: "Pour les serveurs compatibles OpenAI. Laissez vide pour utiliser OpenAI.",
       },
       elevenlabs: {
-        hint: "ElevenLabs lit sa clé d'API dans la variable ELEVENLABS_API_KEY de l'hôte. Si ElevenLabs est injoignable, la voix locale prend le relais.",
+        hint: "ElevenLabs lit sa clé d'API dans ELEVENLABS_API_KEY, ou dans OPENROUTER_API_KEY pour l'atteindre via OpenRouter, dans l'environnement de l'hôte. Si ElevenLabs est injoignable, la voix locale prend le relais.",
         voiceId: "ID de voix",
         voiceIdPlaceholder: "Voix par défaut",
+        missingKeyHint:
+          "Définissez ELEVENLABS_API_KEY ou OPENROUTER_API_KEY dans l'environnement de l'hôte.",
+        route: {
+          direct: "Directement vers ElevenLabs",
+          openrouter: "via OpenRouter",
+        },
+        routeHint: {
+          direct: "Utilise ELEVENLABS_API_KEY de l'hôte.",
+          openrouter:
+            "Utilise OPENROUTER_API_KEY de l'hôte. Définissez ELEVENLABS_API_KEY pour passer directement par ElevenLabs.",
+        },
       },
       models: {
         loading: "Chargement des modèles...",
@@ -3610,6 +3660,13 @@ export const fr: TranslationResources = {
         codeSize: "Taille du code",
         codeSizeHint: "Utilisée pour le code, les diffs et la sortie du terminal",
         codeSizeAccessibility: "Taille de police du code",
+      },
+      highlight: {
+        title: "Accent",
+        color: "Couleur d’accent",
+        colorHint: "Utilisée pour les questions, le compteur Vous attend et le point Nouveau",
+        purple: "Violet",
+        orange: "Orange",
       },
       layout: {
         title: "Mise en page",

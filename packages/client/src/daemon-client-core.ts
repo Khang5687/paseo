@@ -30,7 +30,8 @@ import { CreationClient } from "./creation/index.js";
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { z } from "zod";
-import type { SessionEventSubscription } from "@getpaseo/protocol/messages";
+import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
+import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
@@ -165,6 +166,7 @@ import type {
   AgentAttachment,
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
+  VoiceAttachMediaResponsePayload,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentOptionControl,
@@ -3492,7 +3494,9 @@ export class DaemonClientCore {
     workspaceId: string,
     options?: { requestId?: string },
   ): Promise<FetchWorkspacesEntry | null> {
-    const filter = this.supportsBackgroundWorkspaces() ? { includeBackground: true } : {};
+    const filter = this.supportsBackgroundWorkspaces()
+      ? { query: workspaceId, includeBackground: true }
+      : { query: workspaceId };
     let cursor: string | undefined;
     let requestId = options?.requestId;
     do {
@@ -5657,7 +5661,10 @@ export class DaemonClientCore {
   /**
    * `navigation`: this client moves voice to the chat a spoken "go to" names (`voice.navigate`).
    * `navigationHosts`: it also answers `voice.navigate.find_chats.request` for its other hosts.
+   * `stopListening`: it ends voice on `voice.stop`, sent after a spoken "stop listening".
    * `arrival`: voice just moved here from another host (what to say, and where "go back" goes).
+   * `attachMedia`: it opens its photo picker on `voice.attach_media.request`.
+   * `micFlow`: this client shows `voice.listen_state` and can wake a sleeping mic (`wakeVoice`).
    */
   async setVoiceMode(
     enabled: boolean,
@@ -5665,7 +5672,10 @@ export class DaemonClientCore {
     options: {
       navigation?: boolean;
       navigationHosts?: boolean;
+      stopListening?: boolean;
       arrival?: VoiceArrival;
+      attachMedia?: boolean;
+      micFlow?: boolean;
     } = {},
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
@@ -5676,7 +5686,10 @@ export class DaemonClientCore {
       requestId,
       ...(options.navigation ? { navigation: true } : {}),
       ...(options.navigationHosts ? { navigationHosts: true } : {}),
+      ...(options.stopListening ? { stopListening: true } : {}),
       ...(options.arrival ? { arrival: options.arrival } : {}),
+      ...(options.attachMedia ? { attachMedia: true } : {}),
+      ...(options.micFlow ? { micFlow: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,
@@ -5706,6 +5719,11 @@ export class DaemonClientCore {
 
   async sendVoiceAudioChunk(audio: string, format: string, isLast = false): Promise<void> {
     return this.sendSessionMessageStrict({ type: "voice_audio_chunk", audio, format, isLast });
+  }
+
+  /** Open a sleeping mic (the wake word, a tap). Fire-and-forget: the mic state comes back as `voice.listen_state`. */
+  async wakeVoice(source?: string): Promise<void> {
+    return this.sendSessionMessageStrict({ type: "voice.wake", ...(source ? { source } : {}) });
   }
 
   async startDictationStream(dictationId: string, format: string): Promise<void> {
@@ -5939,6 +5957,13 @@ export class DaemonClientCore {
   answerVoiceFindChats(payload: VoiceNavigateFindChatsResponsePayload): void {
     this.sendSessionMessage(
       this.codec.parseInbound({ type: "voice.navigate.find_chats.response", payload }),
+    );
+  }
+
+  /** The answer to the daemon's `voice.attach_media.request`: what was picked and uploaded. */
+  answerVoiceAttachMedia(payload: VoiceAttachMediaResponsePayload): void {
+    this.sendSessionMessage(
+      this.codec.parseInbound({ type: "voice.attach_media.response", payload }),
     );
   }
 
@@ -8773,6 +8798,17 @@ export class DaemonClientCore {
     }
   }
 
+  private logSkippedElements(message: WSOutboundMessage, skipped: readonly WirePath[]): void {
+    if (skipped.length === 0) return;
+    this.logger.warn(
+      {
+        msgType: message.type === "session" ? message.message.type : message.type,
+        skipped: skipped.map((path) => path.join(".")),
+      },
+      "Skipped message elements this client does not recognize",
+    );
+  }
+
   private handleJsonPayload(payload: string, rawBytesLength: number | undefined): void {
     const bytes = rawBytesLength ?? payload.length;
     const startMs = perfNow();
@@ -8819,6 +8855,7 @@ export class DaemonClientCore {
     }
 
     this.consecutiveLivenessFailures = 0;
+    this.logSkippedElements(parsed.data, parsed.skipped);
 
     if (parsed.data.type === "pong") {
       this.traceInstant("paseo.ws.message.inbound", {

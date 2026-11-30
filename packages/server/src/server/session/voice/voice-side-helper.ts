@@ -5,6 +5,7 @@
 // `voice-helper-actions.ts`; the model never runs anything.
 
 import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
+import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { getAgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 import type pino from "pino";
 
@@ -199,6 +200,8 @@ export interface SideHelperChatInfo {
   status: string;
   /** Why the chat waits on the owner, or null. */
   waiting: string | null;
+  /** The questions the agent put on hold and why: they do not wait on the owner. */
+  onHold?: string | null;
   lastActiveAt: number;
 }
 
@@ -208,7 +211,7 @@ export interface SideHelperAgentState {
   status: string;
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
-  openQuestions?: Array<{ label: string | null; title: string }>;
+  openQuestions?: Array<{ label: string | null; title: string; hold?: { reason: string } }>;
   pendingPermissions: Array<
     Pick<AgentPermissionRequest, "kind" | "name" | "title" | "input" | "detail">
   >;
@@ -235,12 +238,23 @@ function waitingReason(agent: SideHelperAgentState): string | null {
     reasons.push(describeRequest(request));
   }
   for (const question of agent.openQuestions ?? []) {
+    if (isQuestionHeld(question)) continue;
     reasons.push(`asked ${question.label ? `${question.label} ` : ""}${question.title}`);
   }
   if (reasons.length === 0 && agent.requiresAttention) {
     reasons.push(agent.attentionReason === "error" ? "stopped with an error" : "finished, unread");
   }
   return reasons.length > 0 ? reasons.join("; ") : null;
+}
+
+// "3 questions: after the demo page". Voice says how many wait for later and why, so "anything
+// for me?" does not stay silent about questions that are coming back.
+function heldSummary(agent: SideHelperAgentState): string | null {
+  const held = (agent.openQuestions ?? []).filter(isQuestionHeld);
+  if (held.length === 0) return null;
+  const reasons = [...new Set(held.flatMap((question) => question.hold?.reason || []))];
+  const count = `${held.length} question${held.length === 1 ? "" : "s"}`;
+  return reasons.length > 0 ? `${count}: ${reasons.join("; ")}` : count;
 }
 
 /** The chat list for the helper: every chat voice can name, with its state. */
@@ -260,6 +274,7 @@ export function buildSideHelperChats(
         title: chat.title,
         status: agent?.status ?? "unknown",
         waiting: agent ? waitingReason(agent) : null,
+        onHold: agent ? heldSummary(agent) : null,
         lastActiveAt: chat.lastActiveAt,
       });
     }
@@ -309,6 +324,7 @@ function chatLine(chat: SideHelperChatInfo, now: number, currentAgentId: string 
     `last active ${ago(now, chat.lastActiveAt)}`,
   ];
   if (chat.waiting) parts.push(`waiting on you: ${chat.waiting}`);
+  if (chat.onHold) parts.push(`on hold, not waiting on you: ${chat.onHold}`);
   if (chat.agentId === currentAgentId) parts.push("this is the chat voice is in");
   return `- [${chat.ref}] ${parts.join(" | ")}`;
 }
@@ -400,6 +416,7 @@ export const SIDE_HELPER_SYSTEM_PROMPT = [
   "Reply with exactly one JSON object and nothing else.",
   "",
   'To answer: {"type":"answer","text":"..."}. Answer only from the chat data in the message; if it does not say, say you don\'t know. Answer first, in at most three short sentences of plain spoken English. No markdown, lists, code, file paths or refs.',
+  "Questions on hold do not wait on him. When he asks what waits on him, also say how many questions each chat has on hold and why, for example: Bible app: 3 questions on hold until the demo page is ready.",
   "",
   "When he asks you to do one of these, propose it. You never do it yourself: Paseo reads it back and does it only after he says yes.",
   '- Send a message to a chat: {"type":"send_message","chat":"c3","target":"<his words naming the chat>","text":"<the message, written as he would type it to that agent>"}',

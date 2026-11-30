@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -13,12 +14,14 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Clock, Hourglass } from "lucide-react-native";
 import {
   MENU_ITEM_HEIGHT,
+  MenuLabel,
   MenuRoot,
   MenuSeparator,
   MenuSurface,
   MenuTrigger,
   useMenuContext,
   useMenuDepth,
+  useMenuSurface,
   type MenuPageDefinition,
   type MenuTriggerState,
 } from "@/components/ui/menu";
@@ -139,7 +142,7 @@ export interface ComposerTrackPillProps {
    * of them is hidden behind the others.
    */
   segments: readonly ComposerTrackPillSegment[];
-  /** Sheet header on compact. Popovers never show one. */
+  /** Sheet header on compact; on wide screens the popover's title row, followed by the segments. */
   panelTitle: string;
   testID: string;
   /** Spell out anything the segments abbreviate — a bare count reads as nothing out loud. */
@@ -160,11 +163,34 @@ const PANEL_MIN_WIDTH = 280;
 const PANEL_MAX_WIDTH = 620;
 const PANEL_MAX_HEIGHT = 440;
 /**
- * Gap between the pill and its panel. Wider than a dropdown's, because the panel is not a menu
- * hanging off a control — it is a surface parked over the composer, and it needs to read as
- * separate from the pill that opened it.
+ * Gap between the pill and its panel. Small, because the panel's title row already says what it
+ * is; a wider gap made it read as a stray card instead of the pill's own list.
  */
-const PANEL_OFFSET = 12;
+const PANEL_OFFSET = 6;
+
+/**
+ * The popover's title row: the panel title and the pill's own text, "Subagents · 1 working". The
+ * sheet already draws `sheetTitle` in its header, so it gets no second one.
+ */
+function ComposerTrackPanelTitle({
+  title,
+  segments,
+  testID,
+}: {
+  title: string;
+  segments: readonly ComposerTrackPillSegment[];
+  testID: string;
+}): ReactElement | null {
+  const { presentation } = useMenuContext("ComposerTrackPill");
+  if (presentation === "sheet") {
+    return null;
+  }
+  return (
+    <MenuLabel testID={testID}>
+      {[title, ...segments.map((segment) => segment.text)].join(" · ")}
+    </MenuLabel>
+  );
+}
 
 export function ComposerTrackPill({
   segments,
@@ -193,6 +219,11 @@ export function ComposerTrackPill({
         scrollable
         testID={`${testID}-panel`}
       >
+        <ComposerTrackPanelTitle
+          title={panelTitle}
+          segments={segments}
+          testID={`${testID}-panel-title`}
+        />
         {children}
       </MenuSurface>
     </MenuRoot>
@@ -325,8 +356,14 @@ export function ComposerTrackRow({
   testID,
 }: ComposerTrackRowProps): ReactElement {
   const { selectItem, openSub } = useMenuContext("ComposerTrackRow");
+  const { registerSubAnchor } = useMenuSurface("ComposerTrackRow");
   const depth = useMenuDepth();
   const [hovered, setHovered] = useState(false);
+  // A page opens beside its row on a popover, so the surface has to know where the row is.
+  const anchorRef = useRef<View>(null);
+  useEffect(() => {
+    if (opensPage) registerSubAnchor(opensPage, anchorRef);
+  }, [opensPage, registerSubAnchor]);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const handleSelect = useCallback(() => {
@@ -360,7 +397,12 @@ export function ComposerTrackRow({
   }
 
   return (
-    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
+    <View
+      ref={anchorRef}
+      collapsable={false}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
       <Pressable
         accessibilityRole="menuitem"
         dataSet={itemDataSet}

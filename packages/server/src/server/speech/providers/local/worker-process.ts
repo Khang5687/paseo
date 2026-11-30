@@ -242,9 +242,25 @@ type LocalSpeechWorkerSessionRequest = Extract<
       | "session.flush"
       | "session.reset"
       | "session.confirm"
+      | "session.smart_end"
       | "session.close";
   }
 >;
+
+function applyTurnDetectionOption(
+  session: ReturnType<typeof sessions.get>,
+  message: Extract<
+    LocalSpeechWorkerSessionRequest,
+    { type: "session.confirm" | "session.smart_end" }
+  >,
+): void {
+  if (!session) return;
+  if (message.type === "session.confirm") {
+    if ("setSpeechConfirmMs" in session) session.setSpeechConfirmMs?.(message.confirmMs);
+    return;
+  }
+  if ("setSmartEnd" in session) session.setSmartEnd?.(message.enabled);
+}
 
 function handleSessionRequest(message: LocalSpeechWorkerSessionRequest): void {
   if (message.type === "session.close") {
@@ -279,9 +295,8 @@ function handleSessionRequest(message: LocalSpeechWorkerSessionRequest): void {
       }
       break;
     case "session.confirm":
-      if (session && "setSpeechConfirmMs" in session) {
-        session.setSpeechConfirmMs?.(message.confirmMs);
-      }
+    case "session.smart_end":
+      applyTurnDetectionOption(session, message);
       break;
   }
   sendOk(message.requestId);

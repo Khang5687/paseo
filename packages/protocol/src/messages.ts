@@ -336,7 +336,7 @@ export const MutableDaemonConfigSchema = z
     appendSystemPrompt: z.string().default(""),
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
-    skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).strict().optional(),
+    skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).optional(),
     pluginsEnabled: z.boolean().optional(),
     plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
     // COMPAT(speechSettings): added in v0.12.0, optional because older daemons omit it.
@@ -586,19 +586,15 @@ export const AgentMetricSchema: z.ZodType<AgentMetric> = z.object({
 });
 const ProviderOptionsSchema = z.record(z.string(), z.unknown());
 
-const McpToolRefSchema = z
-  .object({
-    kind: z.literal("mcp"),
-    server: z.string().trim().min(1),
-    tool: z.string().trim().min(1),
-  })
-  .strict();
+const McpToolRefSchema = z.object({
+  kind: z.literal("mcp"),
+  server: z.string().trim().min(1),
+  tool: z.string().trim().min(1),
+});
 
-const ToolPolicySchema = z
-  .object({
-    preapproved: z.array(McpToolRefSchema),
-  })
-  .strict();
+const ToolPolicySchema = z.object({
+  preapproved: z.array(McpToolRefSchema),
+});
 
 const AgentSessionConfigSchema = z.object({
   provider: AgentProviderSchema,
@@ -1074,6 +1070,15 @@ export const AgentQuestionAnswerSchema = z.object({
 
 export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;
 
+/** Why an agent put one of its open questions on hold, from its `⏸️ Q742: reason` reply line. */
+export const AgentQuestionHoldSchema = z.object({
+  /** The agent's words after the colon; empty when it gave none. */
+  reason: z.string(),
+  heldAt: z.string(),
+});
+
+export type AgentQuestionHold = z.infer<typeof AgentQuestionHoldSchema>;
+
 /**
  * A question the agent wrote in its reply text, in the grilling format:
  * `❓ **Q12** - **Title**: body` with an optional `➡️ pick` line under it. Parsed by the daemon
@@ -1092,6 +1097,9 @@ export const AgentOpenQuestionSchema = z.object({
   askedAt: z.string(),
   // COMPAT(questionAnswers): added with the questions bar; absent on older fork daemons.
   answer: AgentQuestionAnswerSchema.optional(),
+  // COMPAT(questionHold): fork; absent on older daemons, which never hold a question. A held
+  // question stays open but does not wait on the user until the agent asks it again.
+  hold: AgentQuestionHoldSchema.optional(),
 });
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
@@ -1466,7 +1474,16 @@ export const SetVoiceModeMessageSchema = z.object({
   // COMPAT(voiceNavigateHosts): added after v0.18.1. The app answers
   // `voice.navigate.find_chats.request` and moves voice to chats on other hosts.
   navigationHosts: z.boolean().optional(),
+  // COMPAT(voiceStopListening): added after v0.18.1. The app ends voice when the daemon sends
+  // `voice.stop`; without it the daemon never reads speech as a stop command.
+  stopListening: z.boolean().optional(),
   arrival: VoiceArrivalSchema.optional(),
+  // COMPAT(voiceAttachMedia): added after v0.18.1. The app opens its photo and video picker on
+  // `voice.attach_media.request`; without it the daemon never reads "attach a photo" as a command.
+  attachMedia: z.boolean().optional(),
+  // COMPAT(voiceMicFlow): added after v0.18.1. The app shows `voice.listen_state` and sends
+  // `voice.wake`; without it the daemon keeps the mic always listening.
+  micFlow: z.boolean().optional(),
 });
 
 export const VoiceChatSchema = z.object({
@@ -1501,6 +1518,14 @@ export const VoiceNavigateFindChatsResponseSchema = z.object({
     hostName: z.string(),
     matches: z.array(VoiceHostMatchSchema),
   }),
+});
+
+// COMPAT(voiceMicFlow): added after v0.18.1. Fire-and-forget, no response: the wake word or a
+// tap opens a sleeping mic (`voice.listen_state` "asleep" or "waiting_for_wake"). `source` is for
+// logs ("tap", "wake_word"); any value wakes. Sent only to hosts with `features.voiceMicFlow`.
+export const VoiceWakeMessageSchema = z.object({
+  type: z.literal("voice.wake"),
+  source: z.string().optional(),
 });
 
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
@@ -1613,6 +1638,21 @@ export const UploadedFileAttachmentSchema = z.object({
   size: z.number().int().nonnegative(),
   path: z.string(),
   role: z.literal("image").optional(),
+});
+
+// COMPAT(voiceAttachMedia): added after v0.18.1. The app's answer to the daemon's
+// `voice.attach_media.request`: what the owner picked, already uploaded (`file.upload.request`).
+// Pictures carry `role: "image"`, videos none. `tooLarge`: names of picked files over the upload
+// limit, left out. Nothing picked (cancel) is an empty `attachments`; `failed` means the picker or
+// an upload broke.
+export const VoiceAttachMediaResponseSchema = z.object({
+  type: z.literal("voice.attach_media.response"),
+  payload: z.object({
+    requestId: z.string(),
+    attachments: z.array(UploadedFileAttachmentSchema),
+    tooLarge: z.array(z.string()).optional(),
+    failed: z.boolean().optional(),
+  }),
 });
 
 export const AgentAttachmentSchema = z.discriminatedUnion("type", [
@@ -2076,9 +2116,9 @@ export const AgentTimelineAppendRequestSchema = z.object({
 });
 
 export const AgentSkillOperationSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("add"), name: z.string() }).strict(),
-  z.object({ kind: z.literal("update"), name: z.string() }).strict(),
-  z.object({ kind: z.literal("delete"), name: z.string() }).strict(),
+  z.object({ kind: z.literal("add"), name: z.string() }),
+  z.object({ kind: z.literal("update"), name: z.string() }),
+  z.object({ kind: z.literal("delete"), name: z.string() }),
 ]);
 export type AgentSkillOperation = z.infer<typeof AgentSkillOperationSchema>;
 
@@ -2091,7 +2131,7 @@ export const AgentSkillsStatusSchema = z.object({
 });
 export type AgentSkillsStatus = z.infer<typeof AgentSkillsStatusSchema>;
 
-export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) }).strict();
+export const AgentSkillsConfirmationSchema = z.object({ removals: z.array(z.string()) });
 export type AgentSkillsConfirmation = z.infer<typeof AgentSkillsConfirmationSchema>;
 
 export const AgentSkillsSaveResultSchema = AgentSkillsStatusSchema.extend({
@@ -2100,7 +2140,7 @@ export const AgentSkillsSaveResultSchema = AgentSkillsStatusSchema.extend({
 export type AgentSkillsSaveResult = z.infer<typeof AgentSkillsSaveResultSchema>;
 
 function agentSkillsRequest<const Type extends string>(type: Type) {
-  return z.object({ type: z.literal(type), requestId: z.string() }).strict();
+  return z.object({ type: z.literal(type), requestId: z.string() });
 }
 
 export const AgentSkillsGetStatusRequestSchema = agentSkillsRequest(
@@ -2112,21 +2152,17 @@ export const AgentSkillsReconcileRequestSchema = agentSkillsRequest(
 export const AgentSkillsUninstallRequestSchema = agentSkillsRequest(
   "agent.skills.uninstall.request",
 );
-export const AgentSkillsSaveSelectionRequestSchema = z
-  .object({
-    type: z.literal("agent.skills.save_selection.request"),
-    requestId: z.string(),
-    selection: AgentSkillSelectionSchema,
-    confirmedRemovals: z.array(z.string()).optional(),
-  })
-  .strict();
-export const AgentSkillsImportLegacySelectionRequestSchema = z
-  .object({
-    type: z.literal("agent.skills.import_legacy_selection.request"),
-    requestId: z.string(),
-    selection: AgentSkillSelectionSchema,
-  })
-  .strict();
+export const AgentSkillsSaveSelectionRequestSchema = z.object({
+  type: z.literal("agent.skills.save_selection.request"),
+  requestId: z.string(),
+  selection: AgentSkillSelectionSchema,
+  confirmedRemovals: z.array(z.string()).optional(),
+});
+export const AgentSkillsImportLegacySelectionRequestSchema = z.object({
+  type: z.literal("agent.skills.import_legacy_selection.request"),
+  requestId: z.string(),
+  selection: AgentSkillSelectionSchema,
+});
 
 export const GetDaemonConfigRequestMessageSchema = z.object({
   type: z.literal("get_daemon_config_request"),
@@ -4365,6 +4401,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceArchiveUndoRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
+  VoiceAttachMediaResponseSchema,
+  VoiceWakeMessageSchema,
   SendAgentMessageRequestSchema,
   WaitForFinishRequestSchema,
   DaemonGetStatusRequestSchema,
@@ -4654,6 +4692,21 @@ export const VoiceInputStateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceMicFlow): added after v0.18.1. Sent only to a socket whose `set_voice_mode` had
+// `micFlow: true`, whenever the mic state changes. `state`: "listening", "asleep" (a message went
+// out, waiting for the agent), "reply_window" (open for `remainingMs` of `windowMs`), or
+// "waiting_for_wake". `mode`: "always" or "wake". Strings, not enums, so a later state never
+// fails an older app's parse; an app shows nothing for a state it does not know.
+export const VoiceListenStateMessageSchema = z.object({
+  type: z.literal("voice.listen_state"),
+  payload: z.object({
+    state: z.string(),
+    mode: z.string(),
+    windowMs: z.number().optional(),
+    remainingMs: z.number().optional(),
+  }),
+});
+
 // COMPAT(voiceNavigate): added after v0.18.1. A spoken "go to <project> <chat>" named this chat;
 // the app opens it and turns voice on there. Sent only to the socket that has voice on, and only
 // when its `set_voice_mode` had `navigation: true`.
@@ -4669,6 +4722,14 @@ export const VoiceNavigateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceStopListening): added after v0.18.1. A spoken "stop listening" turned voice off: the
+// app ends voice exactly like its End voice button. Sent only to the socket that has voice on, and
+// only when its `set_voice_mode` had `stopListening: true`.
+export const VoiceStopMessageSchema = z.object({
+  type: z.literal("voice.stop"),
+  payload: z.object({ reason: z.literal("stop_listening") }),
+});
+
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Daemon-to-app request, answered by
 // `voice.navigate.find_chats.response` with the same `requestId`. Sent only when the socket's
 // `set_voice_mode` had `navigationHosts: true`. `name`: a spoken go-to target to match on every
@@ -4681,6 +4742,18 @@ export const VoiceNavigateFindChatsRequestSchema = z.object({
       z.object({ kind: z.literal("name"), target: z.string() }),
       z.object({ kind: z.literal("chat"), serverId: z.string(), agentId: z.string() }),
     ]),
+  }),
+});
+
+// COMPAT(voiceAttachMedia): added after v0.18.1. Daemon-to-app request after a spoken "attach a
+// photo": open the photo and video picker for `agentId`'s chat. Answered by
+// `voice.attach_media.response` with the same `requestId`. Sent only when the socket's
+// `set_voice_mode` had `attachMedia: true`.
+export const VoiceAttachMediaRequestSchema = z.object({
+  type: z.literal("voice.attach_media.request"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
   }),
 });
 
@@ -4886,10 +4959,17 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it answer "Paseo, ..." by voice and read `features.voiceMode.sideHelperModel`.
         voiceSideHelper: z.boolean().optional(),
+        // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read `features.voiceMode.listenMode` and `replyWindowSeconds`, accept
+        // `set_voice_mode` `micFlow`, send `voice.listen_state` and take `voice.wake`.
+        voiceMicFlow: z.boolean().optional(),
         // COMPAT(voiceNavigateHosts): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it ask the app for chats on other hosts (`voice.navigate.find_chats.request`)
         // and move voice there.
         voiceNavigateHosts: z.boolean().optional(),
+        // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "attach a photo" and send `voice.attach_media.request`.
+        voiceAttachMedia: z.boolean().optional(),
         // COMPAT(voiceSpeechSpeed): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it speak read-back at `features.voiceMode.speechSpeed`.
         voiceSpeechSpeed: z.boolean().optional(),
@@ -4899,6 +4979,20 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
+        // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it let the app play its repeating waiting tone only when
+        // `features.voiceMode.thinkingSound` is `true`.
+        voiceThinkingSound: z.boolean().optional(),
+        // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `features.voiceMode.smartEnd`.
+        voiceSmartEnd: z.boolean().optional(),
+        // COMPAT(voiceStopListening): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it read a spoken "stop listening" and send `voice.stop`.
+        voiceStopListening: z.boolean().optional(),
+        // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it store `features.voiceMode.wakeWord` and `wakeWordThreshold`; the app
+        // runs "Hey Jarvis" for them and wakes the mic with `voice.wake`.
+        voiceWakeWord: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
@@ -5091,6 +5185,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionWithdraw): fork. An agent's "✖️ Q630 → Q653" reply line withdraws its own
         // open question. Without it the app shows that line as plain text.
         questionWithdraw: z.boolean().optional(),
+        // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
+        // open questions. Without it the app shows that line as plain text.
+        questionHold: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),
@@ -5137,6 +5234,10 @@ export const ServerInfoStatusPayloadSchema = z
         networkTunnel: z.boolean().optional(),
         // COMPAT(providerShownModels): added in v0.18.1, remove gate after 2027-05-28.
         providerShownModels: z.boolean().optional(),
+        // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
+        // Older hosts strip `role: "image"` from `uploaded_file` attachments and render them
+        // as plain file-path text instead of vision blocks.
+        uploadedImageAttachments: z.boolean().optional(),
       })
       .optional(),
   })
@@ -6255,9 +6356,13 @@ export const AgentBackgroundWorkItemSchema = z.object({
   kind: z.string(),
   description: z.string().nullable(),
   command: z.string().optional(),
+  /** The page the work is about, when it has one (a watched pull request). */
+  url: z.string().optional(),
   startedAt: z.string(),
   /** When scheduled work (a heartbeat) next fires. Scheduled work waits; it is not running. */
   nextRunAt: z.string().optional(),
+  /** Listed, not running: a watch waits for something outside the agent. Absent means running. */
+  idle: z.boolean().optional(),
   /** The last lines the work printed, oldest first, at most 20. */
   outputTail: z.array(z.string()).optional(),
   /** The agent's turn is blocked until this work ends. */
@@ -8873,7 +8978,7 @@ export const PluginEnableResponseSchema = pluginActionResponse("plugin.enable.re
 export const PluginDisableResponseSchema = pluginActionResponse("plugin.disable.response");
 export const PluginRemoveResponseSchema = z.object({
   type: z.literal("plugin.remove.response"),
-  payload: z.object({ requestId: z.string() }).strict(),
+  payload: z.object({ requestId: z.string() }),
 });
 
 export const PluginRpcInvokeResponseSchema = z.object({
@@ -8994,9 +9099,12 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AssistantChunkMessageSchema,
   AudioOutputMessageSchema,
   TranscriptionResultMessageSchema,
+  VoiceListenStateMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
+  VoiceStopMessageSchema,
   VoiceNavigateFindChatsRequestSchema,
+  VoiceAttachMediaRequestSchema,
   DictationStreamAckMessageSchema,
   DictationStreamFinishAcceptedMessageSchema,
   DictationStreamPartialMessageSchema,
@@ -9483,11 +9591,15 @@ export type ActivityLogPayload = z.infer<typeof ActivityLogPayloadSchema>;
 // Type exports for inbound message types
 export type VoiceAudioChunkMessage = z.infer<typeof VoiceAudioChunkMessageSchema>;
 export type VoiceArrival = z.infer<typeof VoiceArrivalSchema>;
+export type VoiceListenStatePayload = z.infer<typeof VoiceListenStateMessageSchema>["payload"];
 export type VoiceNavigateFindChatsResponsePayload = z.infer<
   typeof VoiceNavigateFindChatsResponseSchema
 >["payload"];
 export type VoiceNavigateFindChatsRequestPayload = z.infer<
   typeof VoiceNavigateFindChatsRequestSchema
+>["payload"];
+export type VoiceAttachMediaResponsePayload = z.infer<
+  typeof VoiceAttachMediaResponseSchema
 >["payload"];
 export type FetchAgentsRequestMessage = z.infer<typeof FetchAgentsRequestMessageSchema>;
 export type FetchAgentHistoryRequestMessage = z.infer<typeof FetchAgentHistoryRequestMessageSchema>;

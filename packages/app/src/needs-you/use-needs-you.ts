@@ -1,7 +1,13 @@
 import { useMemo } from "react";
 import { usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { useSessionStore } from "@/stores/session-store";
-import { countNeedsYouChats, listNeedsYouChats, type NeedsYouChat } from "./model";
+import {
+  countNeedsYouChats,
+  listHeldQuestionChats,
+  listNeedsYouChats,
+  type HeldQuestionsChat,
+  type NeedsYouChat,
+} from "./model";
 
 /** The rail's Needs you number: waiting chats on every host, plus what plugins count. */
 export function useNeedsYouCount(): number {
@@ -13,4 +19,10 @@ export function useNeedsYouCount(): number {
 export function useNeedsYouChats(): NeedsYouChat[] {
   const sessions = useSessionStore((state) => state.sessions);
   return useMemo(() => listNeedsYouChats(sessions), [sessions]);
+}
+
+/** Chats whose agents hold questions for later; the page's gray lines. */
+export function useHeldQuestionChats(): HeldQuestionsChat[] {
+  const sessions = useSessionStore((state) => state.sessions);
+  return useMemo(() => listHeldQuestionChats(sessions), [sessions]);
 }

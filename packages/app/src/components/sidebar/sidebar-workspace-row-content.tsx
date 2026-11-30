@@ -855,8 +855,8 @@ const styles = StyleSheet.create((theme) => ({
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,
     height: STATUS_INDICATOR_FILLED_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    // The palette purple, not the green accent: the owner's pick for the New dot.
-    backgroundColor: theme.colors.palette.purple[500],
+    // The signature color (purple by default, orange by setting), not the green accent.
+    backgroundColor: theme.colors.signature,
   },
   statusDotNeedsInput: {
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,

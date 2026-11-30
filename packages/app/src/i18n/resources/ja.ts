@@ -174,6 +174,8 @@ export const ja: TranslationResources = {
     voice: {
       enableVoiceMode: "音声モードを有効にする",
       activeOnAnotherDevice: "このチャットの音声は別のデバイスでオンになっています",
+      attachMediaPrompt: "音声が写真または動画を求めています",
+      attachMediaChoose: "選択",
       voiceMode: "音声モード",
       unmuteVoiceMode: "音声モードのミュートを解除",
       muteVoiceMode: "音声モードをミュート",
@@ -529,6 +531,8 @@ export const ja: TranslationResources = {
       pillMany: "バックグラウンドタスク{{count}}件",
       scheduledOne: "ハートビート · {{next}}",
       scheduledMany: "ハートビート{{count}}件 · {{next}}",
+      watchingOne: "監視中",
+      watchingMany: "監視{{count}}件",
       nextRun: "次回 {{time}}",
       nextRunDue: "まもなく実行",
       waitingOn: "待機中: {{job}}",
@@ -2107,7 +2111,6 @@ export const ja: TranslationResources = {
     searchPlaceholder: "モデルを検索...",
     openProviderSettings: "{{provider}}の設定を開く",
     searchModelsAndProfilesPlaceholder: "モデルとプロファイルを検索...",
-    shownOfTotal: "{{total}} 件中 {{shown}} 件を表示",
     olderModels: "以前のモデル ({{count}})",
     allModels: "すべてのモデル ({{count}})",
     olderTag: "以前",
@@ -2364,6 +2367,14 @@ export const ja: TranslationResources = {
       hearingAid: "{{name}}（補聴器）",
       toast: "マイク: {{name}}",
     },
+    listen: {
+      asleep: "スリープ中",
+      asleepLong: "エージェントの作業中はマイクがスリープします",
+      replyWindow: "{{seconds}} 秒",
+      replyWindowLong: "あなたの番: {{seconds}} 秒",
+      waiting: "タップで起動",
+      waitingLong: "起動するまでマイクはスリープ中です",
+    },
   },
   rewind: {
     tooltip: "このメッセージに巻き戻す",
@@ -2526,6 +2537,13 @@ export const ja: TranslationResources = {
     uploadFailed: "ファイルをアップロードできませんでした",
     sendFailed: "回答を送信できませんでした",
     withdrawn: "{{label}} は取り下げ",
+    heldLine: "{{labels}} は保留中",
+    heldLineReason: "{{labels}} は保留中: {{reason}}",
+    heldTag: "保留中",
+    heldPill_one: "保留中 {{count}} 件",
+    heldPill_other: "保留中 {{count}} 件",
+    heldPanelTitle: "保留中の質問",
+    heldHeading: "保留中、まだ回答は不要",
     jumpTo: "{{label}} へ移動",
     notLoaded: "{{label}} は読み込まれたチャットにありません",
     copyAnswers: "回答をコピー",
@@ -2536,6 +2554,8 @@ export const ja: TranslationResources = {
     subtitle: "あなたの返事待ち · 古い順",
     empty: "あなた待ちのものはありません。",
     waited: "{{time}} 待機中",
+    held: "保留中: {{chat}} · {{count}}",
+    heldReason: "保留中: {{chat}} · {{count}} · {{reason}}",
     openChat: "チャットを開く",
     answerInChat: "返信の中で質問しています。チャットを開いて回答してください。",
     summary: "{{total}} 件中 {{answered}} 件回答済み · スキップしたものは残ります",
@@ -3197,9 +3217,28 @@ export const ja: TranslationResources = {
           "少し間が空くと送信します。ビープ音の直後に「cancel」と言うと取り消せます。",
         sendModeOverHint:
           "最後に「over」と言うと送信します。ビープ音の直後に「cancel」と言うと取り消せます。",
+        listenMode: "マイク",
+        listenModeAlways: "常にオン",
+        listenModeWake: "ウェイクワード",
+        listenModeAlwaysHint: "音声がオンの間、話した内容をすべて聞き取ります。",
+        listenModeWakeHint:
+          "エージェントの作業中はスリープし、応答後の数秒間だけ聞き取ります。パネルをタップすると起動します。",
+        replyWindow: "応答後に聞き取る",
+        replyWindowHint: "エージェントが話し終えた後、マイクを開いておく時間です。",
+        replyWindowOff: "オフ",
+        replyWindowSeconds: "{{seconds}} 秒",
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        thinkingSound: "待機音",
+        thinkingSoundHint:
+          "音声モードでエージェントの作業を待つ間、繰り返し鳴る小さな鼓動のような音です。オフにすると待ち時間は無音になります。",
+        smartEnd: "スマート発話終了",
+        smartEndHint:
+          "一定の無音ではなく、話し終えたように聞こえたときに発話を終わらせます。末尾が「and」や「wait」のような言葉だと聞き続けます。自動送信モードのみ。",
+        wakeWord: "ウェイクワード：「Hey Jarvis」",
+        wakeWordHint:
+          "「Hey Jarvis」と言うと、スリープ中のマイクが開き、話している途中のエージェントを止めます。聞き取りはこの端末で行います。",
         sideHelperModel: "「Paseo, …」に答える",
         sideHelperModelHint:
           "「Paseo,」で始めるとチャットについて質問できます。このモデルが声で答え、チャットには何も送りません。",
@@ -3219,9 +3258,20 @@ export const ja: TranslationResources = {
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
       },
       elevenlabs: {
-        hint: "ElevenLabs の API キーはホストの環境変数 ELEVENLABS_API_KEY から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
+        hint: "ElevenLabs の API キーは、ホストの環境変数 ELEVENLABS_API_KEY（OpenRouter 経由の場合は OPENROUTER_API_KEY）から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
         voiceId: "音声 ID",
         voiceIdPlaceholder: "既定の音声",
+        missingKeyHint:
+          "ホストの環境に ELEVENLABS_API_KEY または OPENROUTER_API_KEY を設定してください。",
+        route: {
+          direct: "ElevenLabs に直接接続",
+          openrouter: "OpenRouter 経由",
+        },
+        routeHint: {
+          direct: "ホストの ELEVENLABS_API_KEY を使用しています。",
+          openrouter:
+            "ホストの OPENROUTER_API_KEY を使用しています。ElevenLabs に直接接続するには ELEVENLABS_API_KEY を設定してください。",
+        },
       },
       models: {
         loading: "モデルを読み込み中...",
@@ -3558,6 +3608,13 @@ export const ja: TranslationResources = {
         codeSize: "コードサイズ",
         codeSizeHint: "コード、差分、ターミナル出力に使用されます",
         codeSizeAccessibility: "コードフォントサイズ",
+      },
+      highlight: {
+        title: "ハイライト",
+        color: "ハイライトの色",
+        colorHint: "質問、「あなた待ち」の件数、「新規」ドットに使われます",
+        purple: "紫",
+        orange: "オレンジ",
       },
       layout: {
         title: "レイアウト",

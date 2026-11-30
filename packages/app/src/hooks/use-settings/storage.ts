@@ -25,10 +25,12 @@ import {
 } from "@/components/sidebar/display-preferences/row-items";
 import { isNative } from "@/constants/platform";
 import {
+  DEFAULT_SIGNATURE_COLOR,
   DEFAULT_CONTENT_MAX_WIDTH,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
+  type SignatureColorName,
   type ThemePreference,
 } from "@/styles/theme";
 import { z } from "zod";
@@ -110,6 +112,8 @@ export interface AppSettings {
   /** Numbers preserve widths saved before presets were introduced. */
   contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
+  /** Which color the app's purple marks (questions, Needs you, New dot) paint. */
+  signatureColor: SignatureColorName;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -189,6 +193,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentWidth: "default",
   syntaxTheme: "one",
+  signatureColor: DEFAULT_SIGNATURE_COLOR,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -301,6 +306,7 @@ const StoredAppSettingsSchema = z
     // COMPAT(contentMaxWidth): preserve the previous numeric preference.
     contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
+    signatureColor: z.enum(["purple", "orange"]).catch(DEFAULT_SIGNATURE_COLOR),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,

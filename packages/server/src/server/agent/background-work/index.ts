@@ -15,8 +15,12 @@ export interface AgentBackgroundWorkInput {
 }
 
 export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
+  /** The page the work is about, when it has one (a watched pull request). */
+  url?: string;
   startedAt: string;
   nextRunAt?: string;
+  /** Listed, not running; see `countsAsRunning`. */
+  idle?: boolean;
   stopToken?: string;
 }
 
@@ -32,6 +36,9 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   startedAt: string;
   /** Scheduled work: when it next fires. */
   nextRunAt?: string;
+  url?: string;
+  /** What the work delivered so far, oldest first, at most 20. */
+  outputTail?: string[];
   countsAsRunning?: boolean;
   stop: () => Promise<void>;
 }
@@ -109,6 +116,8 @@ export class AgentBackgroundWorkStore {
       description,
       startedAt,
       nextRunAt,
+      url,
+      outputTail,
       countsAsRunning = true,
       stop,
     } = input;
@@ -119,8 +128,11 @@ export class AgentBackgroundWorkStore {
       id,
       kind,
       description,
+      ...(url ? { url } : {}),
+      ...(outputTail?.length ? { outputTail } : {}),
       startedAt,
       ...(nextRunAt ? { nextRunAt } : {}),
+      ...(countsAsRunning ? {} : { idle: true }),
       canStop: true,
       stopToken: previous?.item.stopToken ?? randomUUID(),
     };
@@ -212,6 +224,7 @@ function sameItems(
         item.kind === other.kind &&
         item.description === other.description &&
         item.command === other.command &&
+        item.url === other.url &&
         item.canStop === other.canStop &&
         item.stopToken === other.stopToken &&
         item.startedAt === other.startedAt &&

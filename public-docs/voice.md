@@ -27,9 +27,9 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 ## Talking While the Agent Works
 
-You can start voice mode while the agent is running, and talk at any time.
+You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
-- When you start speaking, spoken replies stop playing at once. The agent keeps working.
+- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. Other speech, and the agent's own voice coming back through the speaker, never cut it and are not sent. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
 - Voice mode gives the agent a voice prompt and a `speak` tool by reloading its session, and a reload ends a running turn. If you start voice mode during a run, Paseo waits for the run to finish and then applies them. Until then your messages reach the agent without the `speak` tool, so it answers in normal chat messages instead of speaking. Turning voice mode off during a run waits for the run to finish in the same way.
@@ -45,6 +45,47 @@ When a message is ready you hear a short, soft beep. Turn it off with **Settings
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go and drops words still waiting for "over". The **Send** row appears once the host runs a version that supports it.
 
+## The Waiting Sound
+
+While you wait for the agent in voice mode, the app can play a soft two-beat tone, like a heartbeat, that repeats every few seconds. It is **off** by default. Turn it on with **Settings > Voice > Thinking sound**, or set `features.voiceMode.thinkingSound` to `true`. The change applies at once, even in the middle of a wait. The row appears once the host runs a version that supports it; a host that does not have it keeps playing the tone.
+
+## Smart End of Talk
+
+Turn on **Settings > Voice > Smart end of talk**, or set `features.voiceMode.smartEnd` to `true` (it is off by default). It works in the **By itself** mode only; "Say over" keeps working as before. Instead of waiting a fixed second, Paseo listens for whether you sound finished: a short pause after a finished sentence sends in about 0.7 s, and a pause where you sound like you are still thinking keeps listening, up to 2.5 s. If the model cannot be loaded, Paseo logs it once and uses the fixed second. The change applies from your next sentence, even while voice is on.
+
+Paseo also keeps your message when its words say you are not done. After one of these as the last word, with no full stop, it waits about five seconds in all for more and joins what you say next into the same message:
+
+- English: and, but, so, or, the, a, to, with, because, number, and a number written in digits last (like "42").
+- Vietnamese: và, rồi, là, mà, thì, nhưng, với, của, cho, số.
+
+These words hold even with a full stop: wait, hold on, hang on, let me think; khoan (đã), chờ / đợi chút / đã / tí, để anh / em / tôi / mình nghĩ (đã / chút / tí). "I can't wait." does not hold. The lists are fixed. A word like "rồi" or "mà" can also end a finished sentence ("Được rồi."), which is why a full stop cancels the hold for the connector words. If a word on these lists gets in your way, or one is missing, tell us and we change the list. Saying "over" at the end still sends at once, and "cancel" still works in the two seconds after the beep. The audio model that judges pauses is weakest on Vietnamese, so check how it feels for you before leaving it on. The row appears once the host runs a version that supports it.
+
+## Turning Voice Off by Voice
+
+Say "stop listening" by itself and voice turns fully off, the same as the hang-up button. Paseo says "Voice off.", closes the microphone, and the agent keeps working. Voice stays off until you turn it on again.
+
+- English: "stop listening", "stop listening to me", "voice off".
+- Vietnamese: "tắt nghe", "đừng nghe nữa", "tắt giọng nói".
+
+It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking. Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
+
+## When the Mic Listens
+
+Pick when the mic listens in **Settings → Host → Voice → Mic**:
+
+- **Always on** (the default): the mic hears everything you say while voice is on.
+- **Wake word**: the mic sleeps after your message goes out, so traffic and people around you never become messages. It opens when the agent speaks or asks you something, and stays open for a few seconds after it stops (**Listen after reply**: Off, 5, 8 or 15 seconds; 8 by default). Speech that starts in that time is heard to the end. After that, tap the voice panel (or double-tap the black screen) to wake it; a soft two-note tone says it is listening again.
+
+The panel shows "Asleep" while the agent works and a countdown while it is your turn. A sleeping mic hears nothing, spoken commands included, so wake it before you say "stop listening" or "go to". In config they are `features.voiceMode.listenMode` (`"always"` or `"wake"`) and `features.voiceMode.replyWindowSeconds`. Both rows appear once the host runs a version that supports them.
+
+## Hey Jarvis
+
+Say **"Hey Jarvis"** to wake a sleeping mic without a tap. Say it in one breath with your message ("Hey Jarvis, list chats") and the message goes through without the wake word. Say it while the agent speaks and the agent stops talking at once.
+
+The wake word listens on your phone or in your browser, not on the host, so a sleeping mic still sends nothing. It works on Android, web and desktop; iOS does not have it yet. Turn it off with **Settings → Host → Voice → Wake word: "Hey Jarvis"**, or set `features.voiceMode.wakeWord` to `false`. `features.voiceMode.wakeWordThreshold` (0.3 by default, 0.05 to 0.95) sets how sure it must be: lower wakes more easily and more often by mistake. Names that sound close, like "Hey Charles" or "Hey Travis", can wake it too.
+
+The wake word model is openWakeWord's "hey jarvis", licensed CC BY-NC-SA 4.0 (non-commercial).
+
 ## Moving Between Chats
 
 Say a command by itself, as the whole sentence, and voice moves to another chat without a tap:
@@ -57,6 +98,16 @@ Say a command by itself, as the whole sentence, and voice moves to another chat 
 Once voice is on in the new chat, Paseo says where you are ("fitup, food scan."). Commands play no beep and need no "over". Names match loosely: "fit up" finds FitUp, and a part of a long chat title is enough. A sentence that starts with "go to" but names no project or chat ("go to the auth module and add logging") is sent to the agent as usual. A chat is a top-level agent that is not archived; subagents are not listed. The commands are English words, and they need an app and host that support them.
 
 "Go to" looks on every host the app is connected to. When the chat is on another host, Paseo names the host as you arrive ("fitup on Mac, gym log."). When two hosts have a project of the same name, Paseo asks "fitup on Omen or on Mac?"; answer with the host's name or "the second one". When the only match is on a host that is offline or asleep, Paseo says so ("groceries is on Mac, which is offline.") and voice stays where it is. Host names are the names the hosts have in the app. "List chats" reads the project you are in, on the host you are on.
+
+## Attaching Photos and Videos
+
+Say **"attach a photo"** by itself, and Paseo opens your photo picker on the chat voice is on. It says "Opening photos." and stops listening while the picker is open. Pick one or more photos or videos. Paseo says "Attached 2. Say your message.", and your next spoken message goes to the agent with them. Close the picker without picking and Paseo says "No photos attached."
+
+- Other phrases work too: "send a picture", "add a video", "attach photos", "gửi ảnh", "đính kèm ảnh", "gửi video". Only the whole sentence counts: "send a picture of the bug to Bob" goes to the agent as words.
+- The agent sees photos as images. A video reaches it as a file on the host, the same as a file from the attach button: the agent gets its path and can open it with its own tools. Most agents cannot watch a video directly.
+- Each file can be up to 50 MB. A bigger video is left out, and Paseo says so out loud and in a message on screen.
+- On a phone the system picker opens at once. In the desktop app a file dialog opens, showing pictures and videos. In a browser, tap **Choose** on the message that appears, because a browser only opens a file dialog after a tap.
+- Turning voice off or moving to another chat drops photos you picked but have not sent yet.
 
 ## Asking Paseo
 
@@ -193,7 +244,7 @@ Paseo uses these paths under the configured OpenAI base URL:
 
 ## ElevenLabs Voice Option
 
-ElevenLabs can read answers aloud in a fast cloud voice (model `eleven_flash_v2_5`). It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
+ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
 
 Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"elevenlabs"` (or `PASEO_VOICE_TTS_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
 
@@ -207,10 +258,10 @@ Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.vo
 }
 ```
 
-- **The key lives in the host's environment.** Paseo reads `ELEVENLABS_API_KEY` and never saves it in `config.json` or shows it in the app. Settings shows "API key missing" when the daemon cannot find it. For a systemd daemon, put `ELEVENLABS_API_KEY=...` in a file, point the unit at it with a drop-in (`EnvironmentFile=`) and restart the daemon.
-- **`voice`** is an ElevenLabs voice ID. Leave it empty for the default voice. `ELEVENLABS_VOICE_ID` overrides it.
-- **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from the service), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
-- **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
+- **The key lives in the host's environment, and it picks the route.** Paseo reads `ELEVENLABS_API_KEY` (direct to ElevenLabs) or `OPENROUTER_API_KEY` (the same voice through OpenRouter) and never saves either in `config.json` or shows it in the app. If both are set, the ElevenLabs key wins, because it skips a hop. Settings says which route is in use ("Direct to ElevenLabs" or "via OpenRouter") and shows "API key missing" when the daemon finds neither. For a systemd daemon, put `ELEVENLABS_API_KEY=...` or `OPENROUTER_API_KEY=...` in a file, point the unit at it with a drop-in (`EnvironmentFile=`) and restart the daemon.
+- **`voice`** is an ElevenLabs voice ID on the direct route; leave it empty for the default voice. On the OpenRouter route it is a voice name (`george`, `sarah`, `adam`, `alice`, `bella`, `bill`, `brian`, `callum`, `charlie`, `chris`, `daniel`, `eric`, `harry`, `jessica`, `laura`, `liam`, `lily`, `matilda`, `river`, `roger`, `will`), which Settings offers as a list, and anything else, a voice ID included, reads as `sarah`, the same voice as the direct default. `ELEVENLABS_VOICE_ID` overrides it on both routes. The list appears once ElevenLabs is the saved voice: choose it, save, and open Speaking again.
+- **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from ElevenLabs or OpenRouter), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
+- **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x on both routes. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
 
 ## What Voice Reads Aloud
 
@@ -238,7 +289,7 @@ Keys and base URLs follow the fallback rule above.
 - `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)
-- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, ElevenLabs key, voice and endpoint (voice mode TTS only). The key is only read from the environment.
+- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, ElevenLabs and OpenRouter keys, voice and endpoints (voice mode TTS only). The keys are only read from the environment.
 - `PASEO_LOCAL_MODELS_DIR`, local model storage directory
 - `PASEO_DICTATION_LOCAL_STT_MODEL`, local dictation STT model ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`, `PASEO_VOICE_LOCAL_TTS_MODEL`, local voice STT/TTS model IDs

@@ -1264,7 +1264,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.palette.purple[500],
+    backgroundColor: theme.colors.signature,
   },
   needsYouCountFloating: {
     position: "absolute",
@@ -1278,7 +1278,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.full,
     borderWidth: 2,
     borderColor: theme.colors.surfaceSidebar,
-    backgroundColor: theme.colors.palette.purple[500],
+    backgroundColor: theme.colors.signature,
   },
   needsYouCountText: {
     color: theme.colors.palette.white,

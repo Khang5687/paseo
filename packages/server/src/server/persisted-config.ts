@@ -17,10 +17,21 @@ import {
   writePrivateFileAtomicSync,
 } from "./private-files.js";
 import { AgentProfileSchema, AgentSkillSelectionSchema } from "@getpaseo/protocol/agent-profile";
-import { PluginIdSchema, PluginSourceSchema } from "@getpaseo/protocol/plugin-config";
+import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/plugin-config";
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { ProviderFeatureDefaultsSchema } from "@getpaseo/protocol/provider-config";
+
+// config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
+// protocol are wire schemas there, which ignore unknown keys, so tighten them here.
+const ConfigServicePortAllocationSchema = PaseoServicePortAllocationSchema.strict();
+const ConfigPluginSourceSchema = z.discriminatedUnion("source", [
+  DirectoryPluginSourceSchema.strict(),
+]);
+const ConfigAgentSkillSelectionSchema = z.discriminatedUnion("mode", [
+  AgentSkillSelectionSchema.options[0].strict(),
+  AgentSkillSelectionSchema.options[1].strict(),
+]);
 
 export const LogLevelSchema = z.enum(["trace", "debug", "info", "warn", "error", "fatal"]);
 export const LogFormatSchema = z.enum(["pretty", "json"]);
@@ -71,7 +82,7 @@ const ProvidersSchema = z
 const WorktreesConfigSchema = z
   .object({
     root: z.string().min(1).optional(),
-    servicePorts: PaseoServicePortAllocationSchema.optional(),
+    servicePorts: ConfigServicePortAllocationSchema.optional(),
   })
   .strict();
 
@@ -134,7 +145,8 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
       voice: z.string().trim().min(1).optional(),
     })
     .strict(),
-  // The API key comes from ELEVENLABS_API_KEY in the daemon environment, never from this file.
+  // The API keys come from ELEVENLABS_API_KEY or OPENROUTER_API_KEY in the daemon environment,
+  // never from this file.
   z
     .object({
       provider: z.literal("elevenlabs"),
@@ -174,12 +186,25 @@ const FeatureVoiceModeSchema = z
     tts: SpeechTtsConfigSchema.optional(),
     // "auto" sends after 1 s of quiet; "over" waits for the spoken word "over".
     sendMode: z.enum(["auto", "over"]).optional(),
+    // "always" hears every word; "wake" sleeps the mic while the agent works and opens it for
+    // `replyWindowSeconds` after the agent speaks (0 = only a wake opens it). See `mic-flow.ts`.
+    listenMode: z.enum(["always", "wake"]).optional(),
+    replyWindowSeconds: z.number().int().min(0).max(60).optional(),
     // How fast read-back is spoken, 1 = normal. Every TTS provider maps it to its own speed.
     speechSpeed: z.number().min(MIN_SPEECH_SPEED).max(MAX_SPEECH_SPEED).optional(),
     // The short beep before a spoken message goes out. On unless `false`.
     sendBeep: z.boolean().optional(),
+    // The repeating tone the app plays while voice waits for the agent. Off unless `true`.
+    thinkingSound: z.boolean().optional(),
+    // End of talk by a model that hears whether the speaker is finished, not a fixed silence.
+    smartEnd: z.boolean().optional(),
     // The model that answers "Paseo, ..." questions: "<provider>/<model>".
     sideHelperModel: z.string().min(3).optional(),
+    // "Hey Jarvis" wakes a sleeping mic and stops the agent's voice. On unless `false`.
+    wakeWord: z.boolean().optional(),
+    // The detector score that counts as "Hey Jarvis" (default 0.3, measured in
+    // docs/realtime-voice.md). Lower wakes more easily and more often by mistake.
+    wakeWordThreshold: z.number().min(0.05).max(0.95).optional(),
   })
   .strict();
 
@@ -386,7 +411,7 @@ export const PersistedConfigSchema = z
     providers: ProvidersSchema.optional(),
     pluginRegistries: PluginRegistriesSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
-    plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
+    plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
     files: z
       .object({
@@ -446,7 +471,10 @@ export const PersistedConfigSchema = z
           })
           .strict()
           .optional(),
-        skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).strict().optional(),
+        skills: z
+          .object({ selection: ConfigAgentSkillSelectionSchema.optional() })
+          .strict()
+          .optional(),
       })
       .strict()
       .optional(),

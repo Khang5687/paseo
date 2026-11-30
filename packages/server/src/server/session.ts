@@ -45,6 +45,7 @@ import { basename, join, resolve, sep } from "path";
 import { homedir, tmpdir } from "node:os";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-reference";
+import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
 import {
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
@@ -177,7 +178,6 @@ import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import type { AskAgentThreads } from "./agent/ask-agent.js";
 import { forkAgent } from "./agent/fork-agent.js";
 import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
-import { saveInlineImages } from "./agent/prompt-image-files.js";
 import { assertUploadedFilesExist } from "./file-upload/index.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
@@ -229,6 +229,7 @@ import {
 } from "@getpaseo/protocol/voice/chat-directory";
 import { createVoiceSideHelper } from "./session/voice/voice-side-helper.js";
 import { runVoiceHelperAction } from "./session/voice/voice-helper-actions.js";
+import { spokenAttachmentRefs } from "./session/voice/voice-attach-media.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
 import {
   createWorkspaceGitObserverService,
@@ -1526,6 +1527,8 @@ export class Session {
       listProviderSubagentActivity: async () => this.agentManager.listProviderSubagentActivity(),
       listTerminalActivityContributions: () => this.listTerminalActivityContributions(),
       isProviderVisibleToClient: (provider) => this.isProviderVisibleToClient(provider),
+      resolveWorkspaceName: (workspace, nameOptions) =>
+        this.resolveWorkspaceDescriptorName(workspace, nameOptions),
       buildWorkspaceDescriptor: (input) => this.buildWorkspaceDescriptor(input),
     });
 
@@ -1546,15 +1549,21 @@ export class Session {
           respondToPermission: async (agentId, requestId, response) => {
             await this.agentManager.respondToPermission(agentId, requestId, response);
           },
-          sendSpokenInput: async (agentId, text, { speakToolReady }) => {
+          sendSpokenInput: async (agentId, text, { speakToolReady, attachments }) => {
             await this.handleSendAgentMessage(
               agentId,
               text,
+              // With picks the daemon records the message itself, as for a typed one, so the chat
+              // shows the photo's thumbnail and the video's file chip.
+              attachments ? uuidv4() : undefined,
               undefined,
+              attachments,
               undefined,
-              undefined,
-              undefined,
-              { spokenInput: true, speakToolReady },
+              {
+                spokenInput: true,
+                speakToolReady,
+                ...(attachments ? { attachmentRefs: spokenAttachmentRefs(attachments) } : {}),
+              },
             );
           },
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
@@ -3453,6 +3462,8 @@ export class Session {
       case "audio_played":
       case "set_voice_mode":
       case "voice.navigate.find_chats.response":
+      case "voice.attach_media.response":
+      case "voice.wake":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
       case "dictation_stream_finish":
@@ -5223,7 +5234,12 @@ export class Session {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
-    options?: { spokenInput?: boolean; speakToolReady?: boolean; steer?: boolean },
+    options?: {
+      spokenInput?: boolean;
+      speakToolReady?: boolean;
+      steer?: boolean;
+      attachmentRefs?: InlineAttachmentRef[];
+    },
   ): Promise<{ ok: true } | { ok: false; error: string }> {
     this.sessionLogger.info(
       {
@@ -5244,13 +5260,15 @@ export class Session {
     const promptText = options?.spokenInput
       ? wrapSpokenInput(text, options.speakToolReady ?? true)
       : text;
-    const prompt = buildAgentPrompt(
-      promptText,
+    // Uploads with `role: "image"` become image blocks, as for a typed message.
+    await assertUploadedFilesExist(attachments);
+    const { prompt, uploadedImages } = await resolveAgentPrompt({
+      paseoHome: this.paseoHome,
+      text: promptText,
       images,
       attachments,
-      undefined,
-      await saveInlineImages(this.paseoHome, images, undefined),
-    );
+      attachmentRefs: options?.attachmentRefs,
+    });
 
     try {
       await sendPromptToAgent({
@@ -5259,6 +5277,7 @@ export class Session {
         agentStorage: this.agentStorage,
         agentId,
         prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
         messageId,
         runOptions,
         // Speech never replaces a run in progress: a spoken turn joins it, like a typed
@@ -6997,7 +7016,7 @@ export class Session {
       worktreeSlug,
       projectKind: (resolvedProjectRecord?.kind ?? "directory") === "git" ? "git" : "non_git",
       workspaceKind: workspace.kind,
-      name: resolveWorkspaceDisplayName(workspace),
+      name: this.resolveWorkspaceDescriptorName(workspace, { includeGitData: false }),
       title: workspace.title,
       pinnedAt: workspace.pinnedAt,
       ...(workspace.labels && workspace.labels.length > 0 ? { labels: workspace.labels } : {}),
@@ -7057,12 +7076,9 @@ export class Session {
       return base;
     }
 
-    const checkout = checkoutLiteFromGitSnapshot(workspace.cwd, snapshot.git);
-    const displayName = deriveWorkspaceDisplayName({ cwd: workspace.cwd, checkout });
-
     return {
       ...base,
-      name: resolveWorkspaceName({ title: workspace.title, derivedDisplayName: displayName }),
+      name: this.resolveWorkspaceDescriptorName(workspace, { includeGitData: true, snapshot }),
       diffStat: snapshot.git.diffStat ?? null,
       gitRuntime: this.buildWorkspaceGitRuntimePayload(snapshot) ?? undefined,
       githubRuntime: this.buildWorkspaceGitHubRuntimePayload(snapshot),
@@ -7124,6 +7140,27 @@ export class Session {
       },
       githubRuntime: null,
     };
+  }
+
+  private resolveWorkspaceDescriptorName(
+    workspace: PersistedWorkspaceRecord,
+    options: { includeGitData: boolean; snapshot?: WorkspaceGitRuntimeSnapshot | null },
+  ): string {
+    if (workspace.title != null) {
+      return workspace.title;
+    }
+    if (options.includeGitData && workspace.kind !== "directory") {
+      const snapshot =
+        options.snapshot !== undefined
+          ? options.snapshot
+          : this.workspaceRuntimeStore.get(workspace.cwd);
+      if (snapshot) {
+        const checkout = checkoutLiteFromGitSnapshot(workspace.cwd, snapshot.git);
+        const displayName = deriveWorkspaceDisplayName({ cwd: workspace.cwd, checkout });
+        return resolveWorkspaceName({ title: workspace.title, derivedDisplayName: displayName });
+      }
+    }
+    return resolveWorkspaceDisplayName(workspace);
   }
 
   private async buildWorkspaceDescriptor(input: {
@@ -9744,51 +9781,58 @@ export class Session {
         this.supportsTimelineItem(entry.item, source),
       );
 
-      this.emitForSource(
-        {
-          type: "fetch_agent_timeline_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId: msg.agentId,
-            agent: agentPayload,
-            direction,
-            projection,
-            epoch: selectedTimeline.timeline.epoch,
-            reset: fetchedControlTimeline.reset,
-            staleCursor: fetchedControlTimeline.staleCursor,
-            gap: fetchedControlTimeline.gap,
-            window: selectedTimeline.timeline.window,
-            startCursor,
-            endCursor,
-            hasOlder: selectedTimeline.hasOlder,
-            hasNewer: selectedTimeline.hasNewer,
-            ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
-            entries: entries.map((entry) => {
-              const payloadEntry = {
-                provider: snapshot.provider,
-                item: entry.item,
-                timestamp: entry.timestamp,
-                seqStart: entry.seqStart,
-                seqEnd: entry.seqEnd,
-                sourceSeqRanges: entry.sourceSeqRanges,
-                turnMetrics: entry.turnMetrics,
-                turnId: undefined as string | undefined,
-                collapsed: (
-                  source
-                    ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
-                    : this.supports(CLIENT_CAPS.reasoningMergeEnum)
-                )
-                  ? entry.collapsed
-                  : entry.collapsed.filter((value) => value !== "reasoning_merge"),
-              };
-              payloadEntry.turnId = entry.turnId;
-              return payloadEntry;
-            }),
-            error: null,
-          },
+      const response: SessionOutboundMessage = {
+        type: "fetch_agent_timeline_response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          agent: agentPayload,
+          direction,
+          projection,
+          epoch: selectedTimeline.timeline.epoch,
+          reset: fetchedControlTimeline.reset,
+          staleCursor: fetchedControlTimeline.staleCursor,
+          gap: fetchedControlTimeline.gap,
+          window: selectedTimeline.timeline.window,
+          startCursor,
+          endCursor,
+          hasOlder: selectedTimeline.hasOlder,
+          hasNewer: selectedTimeline.hasNewer,
+          ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
+          entries: entries.map((entry) => {
+            const payloadEntry = {
+              provider: snapshot.provider,
+              item: entry.item,
+              timestamp: entry.timestamp,
+              seqStart: entry.seqStart,
+              seqEnd: entry.seqEnd,
+              sourceSeqRanges: entry.sourceSeqRanges,
+              turnMetrics: entry.turnMetrics,
+              turnId: undefined as string | undefined,
+              collapsed: (
+                source
+                  ? this.supportsForSource(CLIENT_CAPS.reasoningMergeEnum, source)
+                  : this.supports(CLIENT_CAPS.reasoningMergeEnum)
+              )
+                ? entry.collapsed
+                : entry.collapsed.filter((value) => value !== "reasoning_merge"),
+            };
+            payloadEntry.turnId = entry.turnId;
+            return payloadEntry;
+          }),
+          error: null,
         },
-        source,
-      );
+      };
+      if (source && this.onMessageToSource) {
+        try {
+          await this.onMessageToSource(source, this.delivery.authorizeReply(response, source));
+        } catch (error) {
+          if (error instanceof Error && error.message === "Logical message too large") throw error;
+          return;
+        }
+      } else {
+        this.emit(response);
+      }
     } catch (error) {
       this.sessionLogger.error(
         { err: error, agentId: msg.agentId },
@@ -10739,7 +10783,7 @@ export class Session {
       const agentId = resolved.agentId;
 
       await assertUploadedFilesExist(msg.attachments);
-      const prompt = await resolveAgentPrompt({
+      const { prompt, uploadedImages } = await resolveAgentPrompt({
         paseoHome: this.paseoHome,
         text: msg.text,
         images: msg.images,
@@ -10770,6 +10814,7 @@ export class Session {
             recipientId: agentId,
             messageId: msg.messageId,
             prompt,
+            ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
             ...(msg.sourceAgentId
               ? {
                   source: {
@@ -10798,6 +10843,7 @@ export class Session {
           agentStorage: this.agentStorage,
           agentId,
           prompt,
+          ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           messageId: msg.messageId,
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
           sessionMode: msg.sessionMode,

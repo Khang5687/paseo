@@ -26,7 +26,7 @@ import {
   inheritWorkspaceBackground,
   resolveCreateAgentIntent,
 } from "./intent.js";
-import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
+import type { ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
 import { foldFeatureValues, type LegacyFeatureValues } from "../option-controls.js";
 
 /** How a workspace this creation makes inherits its creator's visibility. */
@@ -164,6 +164,7 @@ interface ResolvedCreateAgent {
   config: AgentSessionConfig;
   createOptions: CreateAgentOptions;
   prompt?: AgentPromptInput;
+  uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
   runOptions?: AgentRunOptions;
   promptFailure: CreateAgentPromptFailureMode;
@@ -255,7 +256,7 @@ async function resolveSessionCreateAgent(
     modeId: resolvedCreateConfig.modeId,
     providerOptions: resolvedCreateConfig.providerOptions,
   };
-  const prompt = await resolveAgentPrompt({
+  const { prompt, uploadedImages } = await resolveAgentPrompt({
     paseoHome: input.images?.length ? requirePaseoHome(dependencies) : dependencies.paseoHome,
     text: trimmedPrompt ?? "",
     images: input.images,
@@ -288,6 +289,7 @@ async function resolveSessionCreateAgent(
       background: input.background,
     },
     prompt: hasPromptContent ? prompt : undefined,
+    ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
     source: input.source,
     runOptions,
     // Registration commits creation. First-turn failures belong to the created agent.
@@ -475,6 +477,7 @@ async function sendInitialPrompt(
       agentId: snapshot.id,
       snapshot,
       prompt,
+      ...(resolved.uploadedImages ? { uploadedImages: resolved.uploadedImages } : {}),
       source: resolved.source,
       runOptions: resolved.runOptions,
       logger: resolved.promptLogger ?? dependencies.logger,

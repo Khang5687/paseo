@@ -174,6 +174,8 @@ export const ru: TranslationResources = {
     voice: {
       enableVoiceMode: "Включить голосовой режим",
       activeOnAnotherDevice: "Голос для этого чата включён на другом устройстве",
+      attachMediaPrompt: "Голос попросил фото или видео",
+      attachMediaChoose: "Выбрать",
       voiceMode: "Голосовой режим",
       unmuteVoiceMode: "Включить голосовой режим",
       muteVoiceMode: "Отключить голосовой режим",
@@ -527,6 +529,8 @@ export const ru: TranslationResources = {
       pillMany: "Фоновые задачи: {{count}}",
       scheduledOne: "Периодический сигнал · {{next}}",
       scheduledMany: "Периодические сигналы: {{count}} · {{next}}",
+      watchingOne: "Слежение",
+      watchingMany: "Слежений: {{count}}",
       nextRun: "следующий {{time}}",
       nextRunDue: "сейчас",
       waitingOn: "Ожидание: {{job}}",
@@ -2119,7 +2123,6 @@ export const ru: TranslationResources = {
     searchPlaceholder: "Поиск моделей...",
     openProviderSettings: "Открыть настройки {{provider}}",
     searchModelsAndProfilesPlaceholder: "Поиск моделей и профилей...",
-    shownOfTotal: "Показано {{shown}} из {{total}}",
     olderModels: "Старые модели ({{count}})",
     allModels: "Все модели ({{count}})",
     olderTag: "Старая",
@@ -2380,6 +2383,14 @@ export const ru: TranslationResources = {
       hearingAid: "{{name}} (слуховой аппарат)",
       toast: "Микрофон: {{name}}",
     },
+    listen: {
+      asleep: "Спит",
+      asleepLong: "Микрофон спит, пока агент работает",
+      replyWindow: "{{seconds}} с",
+      replyWindowLong: "Ваша очередь: {{seconds}} с",
+      waiting: "Нажмите, чтобы разбудить",
+      waitingLong: "Микрофон спит, пока вы его не разбудите",
+    },
   },
   rewind: {
     tooltip: "Вернуться к этому сообщению",
@@ -2542,6 +2553,13 @@ export const ru: TranslationResources = {
     uploadFailed: "Не удалось загрузить файлы",
     sendFailed: "Не удалось отправить ответы",
     withdrawn: "{{label}} снят",
+    heldLine: "{{labels}} отложены",
+    heldLineReason: "{{labels}} отложены: {{reason}}",
+    heldTag: "отложен",
+    heldPill_one: "{{count}} отложен",
+    heldPill_other: "Отложено: {{count}}",
+    heldPanelTitle: "Отложенные вопросы",
+    heldHeading: "Отложены, отвечать пока не нужно",
     jumpTo: "Перейти к {{label}}",
     notLoaded: "{{label}} нет в загруженном чате",
     copyAnswers: "Копировать ответы",
@@ -2552,6 +2570,8 @@ export const ru: TranslationResources = {
     subtitle: "Ждут вашего ответа · сначала старые",
     empty: "Вас ничего не ждёт.",
     waited: "ждёт {{time}}",
+    held: "Отложено: {{chat}} · {{count}}",
+    heldReason: "Отложено: {{chat}} · {{count}} · {{reason}}",
     openChat: "Открыть чат",
     answerInChat: "Вопрос в его ответе. Откройте чат, чтобы ответить.",
     summary: "Отвечено {{answered}} из {{total}} · пропущенные остаются",
@@ -3222,9 +3242,28 @@ export const ru: TranslationResources = {
           "Отправляет после короткой паузы. Скажите «cancel» сразу после сигнала, чтобы отменить.",
         sendModeOverHint:
           "Отправляет, когда вы заканчиваете словом «over». Скажите «cancel» сразу после сигнала, чтобы отменить.",
+        listenMode: "Микрофон",
+        listenModeAlways: "Всегда включён",
+        listenModeWake: "Слово активации",
+        listenModeAlwaysHint: "Слышит всё, что вы говорите, пока голос включён.",
+        listenModeWakeHint:
+          "Спит, пока агент работает, и слушает несколько секунд после его ответа. Нажмите на панель, чтобы разбудить его.",
+        replyWindow: "Слушать после ответа",
+        replyWindowHint: "Сколько микрофон остаётся открытым после того, как агент говорит.",
+        replyWindowOff: "Выкл.",
+        replyWindowSeconds: "{{seconds}} с",
         sendBeep: "Сигнал отправки",
         sendBeepHint:
           "Тихий сигнал перед отправкой сообщения. Если выключить, короткая пауза остаётся, и «cancel» всё равно работает.",
+        thinkingSound: "Звук ожидания",
+        thinkingSoundHint:
+          "Тихий звук, похожий на сердцебиение, который повторяется, пока агент работает, а вы ждёте в голосовом режиме. Если выключить, ожидание проходит в тишине.",
+        smartEnd: "Умное окончание речи",
+        smartEndHint:
+          "Завершает вашу реплику, когда вы звучите закончившим, а не после фиксированной тишины. Слово вроде «and» или «wait» в конце не даёт ей закончиться. Только в режиме автоотправки.",
+        wakeWord: "Слово активации: «Hey Jarvis»",
+        wakeWordHint:
+          "Скажите «Hey Jarvis», чтобы включить уснувший микрофон или остановить агента, пока он говорит. Слушает это устройство.",
         sideHelperModel: "Отвечает на «Paseo, …»",
         sideHelperModelHint:
           "Начните с «Paseo,», чтобы спросить о своих чатах. Эта модель отвечает вслух; в чат ничего не уходит.",
@@ -3245,9 +3284,19 @@ export const ru: TranslationResources = {
           "Для серверов, совместимых с OpenAI. Оставьте пустым, чтобы использовать OpenAI.",
       },
       elevenlabs: {
-        hint: "ElevenLabs берёт API-ключ из переменной ELEVENLABS_API_KEY на хосте. Если ElevenLabs недоступен, читает локальный голос.",
+        hint: "ElevenLabs берёт API-ключ из ELEVENLABS_API_KEY (или из OPENROUTER_API_KEY, чтобы работать через OpenRouter) в окружении хоста. Если ElevenLabs недоступен, читает локальный голос.",
         voiceId: "ID голоса",
         voiceIdPlaceholder: "Голос по умолчанию",
+        missingKeyHint: "Задайте ELEVENLABS_API_KEY или OPENROUTER_API_KEY в окружении хоста.",
+        route: {
+          direct: "Напрямую в ElevenLabs",
+          openrouter: "через OpenRouter",
+        },
+        routeHint: {
+          direct: "Используется ELEVENLABS_API_KEY с хоста.",
+          openrouter:
+            "Используется OPENROUTER_API_KEY с хоста. Задайте ELEVENLABS_API_KEY, чтобы обращаться к ElevenLabs напрямую.",
+        },
       },
       models: {
         loading: "Загрузка моделей...",
@@ -3594,6 +3643,13 @@ export const ru: TranslationResources = {
         codeSize: "Размер кода",
         codeSizeHint: "Используется для кода, диффов и вывода терминала",
         codeSizeAccessibility: "Размер шрифта кода",
+      },
+      highlight: {
+        title: "Акцент",
+        color: "Цвет акцента",
+        colorHint: "Для вопросов, счётчика «Ждут вас» и метки «Новое»",
+        purple: "Фиолетовый",
+        orange: "Оранжевый",
       },
       layout: {
         title: "Макет",

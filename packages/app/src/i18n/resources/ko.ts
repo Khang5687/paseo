@@ -173,6 +173,8 @@ export const ko: TranslationResources = {
     voice: {
       enableVoiceMode: "음성 모드 켜기",
       activeOnAnotherDevice: "이 채팅의 음성이 다른 기기에서 켜져 있습니다",
+      attachMediaPrompt: "음성이 사진 또는 동영상을 요청했습니다",
+      attachMediaChoose: "선택",
       voiceMode: "음성 모드",
       unmuteVoiceMode: "음성 모드 음소거 해제",
       muteVoiceMode: "음성 모드 음소거",
@@ -525,6 +527,8 @@ export const ko: TranslationResources = {
       pillMany: "백그라운드 작업 {{count}}개",
       scheduledOne: "하트비트 · {{next}}",
       scheduledMany: "하트비트 {{count}}개 · {{next}}",
+      watchingOne: "감시 중",
+      watchingMany: "감시 {{count}}개",
       nextRun: "다음 {{time}}",
       nextRunDue: "곧 실행",
       waitingOn: "대기 중: {{job}}",
@@ -2098,7 +2102,6 @@ export const ko: TranslationResources = {
     searchPlaceholder: "모델 검색...",
     openProviderSettings: "{{provider}} 설정 열기",
     searchModelsAndProfilesPlaceholder: "모델 및 프로필 검색...",
-    shownOfTotal: "{{total}}개 중 {{shown}}개 표시",
     olderModels: "이전 모델 ({{count}})",
     allModels: "모든 모델 ({{count}})",
     olderTag: "이전",
@@ -2353,6 +2356,14 @@ export const ko: TranslationResources = {
       hearingAid: "{{name}} (보청기)",
       toast: "마이크: {{name}}",
     },
+    listen: {
+      asleep: "절전 중",
+      asleepLong: "에이전트가 작업하는 동안 마이크가 절전 중입니다",
+      replyWindow: "{{seconds}}초",
+      replyWindowLong: "내 차례: {{seconds}}초",
+      waiting: "탭하여 깨우기",
+      waitingLong: "깨울 때까지 마이크가 절전 중입니다",
+    },
   },
   rewind: {
     tooltip: "이 메시지로 되감기",
@@ -2512,6 +2523,13 @@ export const ko: TranslationResources = {
     uploadFailed: "파일을 업로드하지 못했습니다",
     sendFailed: "답변을 보내지 못했습니다",
     withdrawn: "{{label}} 철회됨",
+    heldLine: "{{labels}} 보류 중",
+    heldLineReason: "{{labels}} 보류 중: {{reason}}",
+    heldTag: "보류 중",
+    heldPill_one: "보류 {{count}}개",
+    heldPill_other: "보류 {{count}}개",
+    heldPanelTitle: "보류 중인 질문",
+    heldHeading: "보류 중, 아직 답할 것 없음",
     jumpTo: "{{label}}(으)로 이동",
     notLoaded: "{{label}}이(가) 불러온 채팅에 없습니다",
     copyAnswers: "답변 복사",
@@ -2522,6 +2540,8 @@ export const ko: TranslationResources = {
     subtitle: "응답을 기다리는 중 · 오래된 순",
     empty: "기다리는 항목이 없습니다.",
     waited: "{{time}} 대기 중",
+    held: "보류 중: {{chat}} · {{count}}",
+    heldReason: "보류 중: {{chat}} · {{count}} · {{reason}}",
     openChat: "채팅 열기",
     answerInChat: "답변 안에서 묻고 있습니다. 채팅을 열어 답하세요.",
     summary: "{{total}}개 중 {{answered}}개 답변 · 건너뛴 질문은 남습니다",
@@ -3179,9 +3199,28 @@ export const ko: TranslationResources = {
         sendModeAutoHint: '잠시 멈추면 보냅니다. 삐 소리 직후 "cancel"이라고 말하면 취소됩니다.',
         sendModeOverHint:
           '"over"로 끝내면 보냅니다. 삐 소리 직후 "cancel"이라고 말하면 취소됩니다.',
+        listenMode: "마이크",
+        listenModeAlways: "항상 켜짐",
+        listenModeWake: "호출어",
+        listenModeAlwaysHint: "음성이 켜져 있는 동안 말하는 모든 것을 듣습니다.",
+        listenModeWakeHint:
+          "에이전트가 작업하는 동안 절전하고, 응답 후 몇 초 동안 듣습니다. 패널을 탭하면 깨어납니다.",
+        replyWindow: "응답 후 듣기",
+        replyWindowHint: "에이전트가 말한 뒤 마이크가 열려 있는 시간입니다.",
+        replyWindowOff: "끄기",
+        replyWindowSeconds: "{{seconds}}초",
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',
+        thinkingSound: "대기 소리",
+        thinkingSoundHint:
+          "음성 모드에서 에이전트가 작업하는 동안 반복해서 나는 작은 심장 박동 소리입니다. 끄면 기다리는 동안 조용합니다.",
+        smartEnd: "스마트 말 끝 감지",
+        smartEndHint:
+          '일정한 침묵이 아니라 말이 끝난 것처럼 들릴 때 차례를 끝냅니다. 끝에 "and"나 "wait" 같은 말이 있으면 계속 듣습니다. 자동 전송 모드에서만 작동합니다.',
+        wakeWord: '호출어: "Hey Jarvis"',
+        wakeWordHint:
+          '"Hey Jarvis"라고 말하면 잠든 마이크가 열리고, 말하는 중인 에이전트를 멈춥니다. 이 기기에서 듣습니다.',
         sideHelperModel: '"Paseo, …"에 답하기',
         sideHelperModelHint:
           '"Paseo,"로 시작하면 채팅에 대해 물어볼 수 있습니다. 이 모델이 소리 내어 답하고, 채팅에는 아무것도 보내지 않습니다.',
@@ -3201,9 +3240,19 @@ export const ko: TranslationResources = {
         baseUrlHint: "OpenAI 호환 서버용입니다. OpenAI를 사용하려면 비워 두세요.",
       },
       elevenlabs: {
-        hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
+        hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수(OpenRouter를 거치려면 OPENROUTER_API_KEY)에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
         voiceId: "음성 ID",
         voiceIdPlaceholder: "기본 음성",
+        missingKeyHint: "호스트 환경에 ELEVENLABS_API_KEY 또는 OPENROUTER_API_KEY를 설정하세요.",
+        route: {
+          direct: "ElevenLabs에 직접 연결",
+          openrouter: "OpenRouter 경유",
+        },
+        routeHint: {
+          direct: "호스트의 ELEVENLABS_API_KEY를 사용합니다.",
+          openrouter:
+            "호스트의 OPENROUTER_API_KEY를 사용합니다. ElevenLabs에 직접 연결하려면 ELEVENLABS_API_KEY를 설정하세요.",
+        },
       },
       models: {
         loading: "모델을 불러오는 중...",
@@ -3542,6 +3591,13 @@ export const ko: TranslationResources = {
         codeSize: "코드 크기",
         codeSizeHint: "코드, diff 및 터미널 출력에 사용됩니다",
         codeSizeAccessibility: "코드 글꼴 크기",
+      },
+      highlight: {
+        title: "강조",
+        color: "강조 색상",
+        colorHint: "질문, 응답 필요 개수, 새 항목 점에 사용됩니다",
+        purple: "보라",
+        orange: "주황",
       },
       layout: {
         title: "레이아웃",

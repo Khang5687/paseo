@@ -130,8 +130,8 @@ import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
-import { QuestionJumpContext } from "@/questions/withdrawn-line";
-import { findQuestionMessageId } from "@/questions/withdrawn-lines";
+import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
+import { findQuestionMessageId } from "@/questions/question-lines";
 import { jumpToQuestionMessage } from "@/questions/jump";
 
 function renderLiveAuxiliaryNode(input: {
@@ -1332,6 +1332,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
       [effectiveStreamItems, effectiveStreamHead],
     );
+    const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
     // A withdrawn question's gray line jumps to the question that replaced it.
     const jumpToQuestion = useStableEvent((label: string) => {
       const messageId = findQuestionMessageId(findItems, label);
@@ -1358,7 +1359,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
       >
-        <QuestionJumpContext.Provider value={jumpToQuestion}>
+        <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
           <ToolCallSheetProvider>
             <AssistantSelectionCopySurface style={stylesheet.container}>
               <MessageOuterSpacingProvider disableOuterSpacing>
@@ -1412,7 +1413,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               />
             </AssistantSelectionCopySurface>
           </ToolCallSheetProvider>
-        </QuestionJumpContext.Provider>
+        </ChatQuestionsProvider>
       </ChatNotesFindScope>
     );
   },

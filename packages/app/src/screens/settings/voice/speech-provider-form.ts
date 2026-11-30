@@ -4,7 +4,9 @@ import {
   buildSpeechSitePatch,
   resolveOpenAiModel,
   resolveOpenAiVoice,
+  resolveOpenRouterVoice,
   speechSiteFieldPath,
+  type ElevenLabsRoute,
   type SpeechModelKind,
   type SpeechProvider,
   type SpeechSite,
@@ -51,9 +53,11 @@ export interface SpeechProviderFormState {
   openAiModel: string;
   language: string;
   voice: string;
-  /** The ElevenLabs voice id; empty keeps the host's default voice. */
+  /** The ElevenLabs voice: an id on the direct route, a voice name on the OpenRouter route; empty keeps the host's default voice. */
   elevenLabsVoice: string;
-  /** The host is set to ElevenLabs but cannot find ELEVENLABS_API_KEY. */
+  /** Which key the host found for ElevenLabs; undefined until ElevenLabs is the saved provider. */
+  elevenLabsRoute: ElevenLabsRoute | undefined;
+  /** The host is set to ElevenLabs but has neither ELEVENLABS_API_KEY nor OPENROUTER_API_KEY. */
   elevenLabsKeyMissing: boolean;
   fields: Record<SpeechProviderField, SpeechProviderFieldSource>;
   saving: boolean;
@@ -102,7 +106,11 @@ export function openSpeechProviderForm(
   };
   const initialLanguage = site.language ?? "";
   const savedElevenLabs = site.provider === "elevenlabs" ? site : undefined;
-  const initialElevenLabsVoice = savedElevenLabs?.voice ?? "";
+  // The OpenRouter route picks from a list of voice names; the direct route takes a free voice id.
+  const initialElevenLabsVoice =
+    savedElevenLabs?.route === "openrouter"
+      ? resolveOpenRouterVoice(savedElevenLabs.voice)
+      : (savedElevenLabs?.voice ?? "");
   // The daemon reports env vars for the provider that is in effect, so they only describe the
   // provider-specific fields while that provider is selected. Language applies to either STT provider.
   const savedFields = buildFieldSources(siteId, envOverrides);
@@ -122,6 +130,7 @@ export function openSpeechProviderForm(
     apiKey: "",
     hasSavedApiKey: savedOpenAi?.hasApiKey ?? false,
     elevenLabsVoice: initialElevenLabsVoice,
+    elevenLabsRoute: savedElevenLabs?.route,
     elevenLabsKeyMissing: savedElevenLabs !== undefined && !savedElevenLabs.hasApiKey,
     ...initialOpenAi,
     language: initialLanguage,

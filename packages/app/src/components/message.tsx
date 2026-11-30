@@ -22,7 +22,8 @@ import {
 } from "@/components/attachment-pill";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { MarkdownBlockStack } from "@/components/markdown/block-stack";
-import { splitWithdrawnLines } from "@/questions/withdrawn-lines";
+import { splitQuestionLines } from "@/questions/question-lines";
+import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
 import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -1334,9 +1335,17 @@ export const AssistantMessage = memo(function AssistantMessage({
   // COMPAT(questionWithdraw): a host that does not close withdrawn questions shows ✖️ lines as
   // written, so the chat never says "withdrawn" while the question stays open.
   const withdrawSupported = useHostFeature(serverId, "questionWithdraw");
+  // COMPAT(questionHold): the same for ⏸️ lines on a host that does not hold questions.
+  const holdSupported = useHostFeature(serverId, "questionHold");
+  const heldLabels = useContext(HeldQuestionsContext);
   const segments = useMemo(
-    () => (withdrawSupported ? splitWithdrawnLines(revealedMessage, streaming) : null),
-    [revealedMessage, streaming, withdrawSupported],
+    () =>
+      splitQuestionLines(revealedMessage, streaming, {
+        withdraw: withdrawSupported,
+        hold: holdSupported,
+        heldLabels,
+      }),
+    [heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
@@ -1354,7 +1363,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       messageAt={timestamp}
     />
   );
-  const split = segments?.some((segment) => segment.kind === "withdrawn") ? segments : null;
+  const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;
   return (
     <View
       testID="assistant-message"
@@ -1364,16 +1373,28 @@ export const AssistantMessage = memo(function AssistantMessage({
     >
       {split ? (
         <MarkdownBlockStack>
-          {split.map((segment, index) =>
-            segment.kind === "markdown" ? (
-              renderMarkdown(segment.text, `markdown-${index}`)
-            ) : (
-              <WithdrawnQuestionLines
-                key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
-                questions={segment.questions}
-              />
-            ),
-          )}
+          {split.map((segment, index) => {
+            switch (segment.kind) {
+              case "markdown":
+                return renderMarkdown(segment.text, `markdown-${index}`);
+              case "withdrawn":
+                return (
+                  <WithdrawnQuestionLines
+                    key={`withdrawn-${segment.questions.map((question) => question.label).join("-")}`}
+                    questions={segment.questions}
+                  />
+                );
+              case "held":
+                return (
+                  <HeldQuestionLines
+                    key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
+                    holds={segment.holds}
+                  />
+                );
+              case "heldTag":
+                return <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />;
+            }
+          })}
         </MarkdownBlockStack>
       ) : (
         renderMarkdown(revealedMessage)

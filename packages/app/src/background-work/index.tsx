@@ -13,6 +13,7 @@ import {
 import type { MenuPageDefinition } from "@/components/ui/menu";
 import { LiveElapsed } from "@/components/message";
 import { Button } from "@/components/ui/button";
+import { openExternalUrl } from "@/utils/open-external-url";
 import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { createHostBackgroundWorkModel } from "./host";
@@ -102,23 +103,30 @@ export function BackgroundWorkTrack({
           : t("message.backgroundWork.scheduledMany", { count: tally.scheduled, next }),
     });
   }
+  if (tally.idle > 0) {
+    segments.push({
+      bucket: "done",
+      text:
+        tally.idle === 1
+          ? t("message.backgroundWork.watchingOne")
+          : t("message.backgroundWork.watchingMany", { count: tally.idle }),
+    });
+  }
   const ready = status === "ready";
-  // Running jobs open a details page; heartbeats say all they have on the row.
-  const pages: MenuPageDefinition[] = (items ?? [])
-    .filter((item) => !item.nextRunAt)
-    .map((item) => ({
-      id: detailsPageId(item),
-      title: backgroundWorkText(item, t(`message.backgroundWork.${kindKey(item.kind)}`)).title,
-      hoverIntent: false,
-      content: (
-        <BackgroundWorkDetails
-          item={item}
-          model={model}
-          ready={ready}
-          stopStatus={stops?.[item.stopToken ?? ""]?.status}
-        />
-      ),
-    }));
+  // Every live row opens its details; a row that is gone has nothing left to show.
+  const pages: MenuPageDefinition[] = (items ?? []).map((item) => ({
+    id: detailsPageId(item),
+    title: backgroundWorkText(item, t(`message.backgroundWork.${kindKey(item.kind)}`)).title,
+    hoverIntent: false,
+    content: (
+      <BackgroundWorkDetails
+        item={item}
+        model={model}
+        ready={ready}
+        stopStatus={stops?.[item.stopToken ?? ""]?.status}
+      />
+    ),
+  }));
   return (
     <>
       {summary.waitingOn ? (
@@ -164,7 +172,7 @@ export function BackgroundWorkTrack({
               model={model}
               live={live}
               ready={ready}
-              opensPage={live && !item.nextRunAt ? detailsPageId(item) : undefined}
+              opensPage={live ? detailsPageId(item) : undefined}
               stopStatus={stops?.[item.stopToken ?? ""]?.status}
             />
           );
@@ -356,11 +364,24 @@ function BackgroundWorkDetails({
   const copyOutput = useCallback(() => {
     void Clipboard.setStringAsync(output.join("\n")).then(() => setCopied(true));
   }, [output]);
+  const openLink = useCallback(() => {
+    if (item.url) void openExternalUrl(item.url);
+  }, [item.url]);
   return (
     <View testID="background-work-details">
       {item.description ? (
-        <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsWhy")}>
-          <Text style={styles.title}>{item.description}</Text>
+        <BackgroundWorkDetailsSection
+          label={t("message.backgroundWork.detailsWhy")}
+          onPress={item.url ? openLink : undefined}
+          accessibilityLabel={item.url ? item.description : undefined}
+        >
+          {item.url ? (
+            <Text style={styles.link} testID="background-work-details-link">
+              {item.description}
+            </Text>
+          ) : (
+            <Text style={styles.title}>{item.description}</Text>
+          )}
         </BackgroundWorkDetailsSection>
       ) : null}
       {item.command ? (
@@ -373,23 +394,31 @@ function BackgroundWorkDetails({
       <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsStarted")}>
         <Text style={styles.facts}>
           {startedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ·{" "}
-          {t("message.backgroundWork.detailsRunning")}{" "}
-          <LiveElapsed startedAt={startedAt} active style={styles.facts} />
+          {item.nextRunAt ? (
+            formatNextRunLabel(item.nextRunAt)
+          ) : (
+            <>
+              {t("message.backgroundWork.detailsRunning")}{" "}
+              <LiveElapsed startedAt={startedAt} active style={styles.facts} />
+            </>
+          )}
         </Text>
       </BackgroundWorkDetailsSection>
-      <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsOutput")}>
-        {output.length ? (
-          <Text
-            style={[styles.output, styles.outputBlock]}
-            selectable
-            testID="background-work-details-output"
-          >
-            {output.join("\n")}
-          </Text>
-        ) : (
-          <Text style={styles.facts}>{t("message.backgroundWork.detailsNoOutput")}</Text>
-        )}
-      </BackgroundWorkDetailsSection>
+      {item.nextRunAt ? null : (
+        <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsOutput")}>
+          {output.length ? (
+            <Text
+              style={[styles.output, styles.outputBlock]}
+              selectable
+              testID="background-work-details-output"
+            >
+              {output.join("\n")}
+            </Text>
+          ) : (
+            <Text style={styles.facts}>{t("message.backgroundWork.detailsNoOutput")}</Text>
+          )}
+        </BackgroundWorkDetailsSection>
+      )}
       <ComposerTrackRow>
         <View style={styles.actions}>
           <BackgroundWorkStopButton
@@ -417,9 +446,23 @@ function BackgroundWorkDetails({
   );
 }
 
-function BackgroundWorkDetailsSection({ label, children }: { label: string; children: ReactNode }) {
+function BackgroundWorkDetailsSection({
+  label,
+  onPress,
+  accessibilityLabel,
+  children,
+}: {
+  label: string;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  children: ReactNode;
+}) {
   return (
-    <ComposerTrackRow>
+    <ComposerTrackRow
+      onPress={onPress}
+      closeOnSelect={false}
+      accessibilityLabel={accessibilityLabel}
+    >
       <View style={styles.row}>
         <Text style={styles.sectionLabel}>{label}</Text>
         {children}
@@ -460,4 +503,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: theme.spacing[0.5],
   },
   actions: { flexDirection: "row", gap: theme.spacing[2] },
+  link: {
+    fontSize: theme.fontSize.base,
+    color: theme.colors.accent,
+    textDecorationLine: "underline",
+  },
 }));

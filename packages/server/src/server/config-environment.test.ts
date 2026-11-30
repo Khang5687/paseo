@@ -112,3 +112,31 @@ describe("configurationEnvironment ElevenLabs", () => {
     expect(result.ELEVENLABS_VOICE_ID).toBeUndefined();
   });
 });
+
+describe("configurationEnvironment OpenRouter", () => {
+  test("lets the key and base URL through to the speech config", () => {
+    const env = configurationEnvironment({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1",
+      SOMETHING_ELSE: "x",
+    });
+
+    expect(env).toMatchObject({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1",
+    });
+    expect("SOMETHING_ELSE" in env).toBe(false);
+  });
+
+  test("a managed launch drops the base URL but keeps the key", () => {
+    const result = daemonLaunchEnvironment({
+      env: { OPENROUTER_API_KEY: "or-key", OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1" },
+      home: "/home/user/.paseo",
+      mode: "managed",
+      platform: "linux",
+    });
+
+    expect(result.OPENROUTER_API_KEY).toBe("or-key");
+    expect(result.OPENROUTER_BASE_URL).toBeUndefined();
+  });
+});

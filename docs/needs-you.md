@@ -7,7 +7,7 @@ or the first chip in the phone's chip row. Route: `/needs-you`
 
 ## What waits
 
-A chat waits when its sidebar row is `needs_input`, the purple status: a pending permission or
+A chat waits when its sidebar row is `needs_input`, the signature-color status (purple by default): a pending permission or
 question box, open ❓ questions ([docs/questions.md](questions.md)), or a reply that asks
 something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot reads, through
 `deriveEffectiveWorkspaceStatus`, so the page and the dots never disagree.
@@ -17,6 +17,9 @@ something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot 
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
+- Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds
+  some gets one gray line at the bottom, "On hold: project › chat · 3 · reason", that opens the
+  chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.
@@ -37,7 +40,7 @@ Permission boxes answer on their own buttons, at once, as in the chat.
 
 ## The number
 
-The rail button and the phone chip carry a purple count, the color of a chat asking you. It counts
+The rail button and the phone chip carry a count in the signature color (purple by default), the color of a chat asking you. It counts
 waiting chats plus what plugins count (`addNeedsYouItem`, see
 [docs/plugins.md](plugins.md#contribute-needs-you-items)); the Tasks plugin adds late and
 due-today tasks. `useNeedsYouCount` selects a number from the session store, so streaming in

@@ -173,6 +173,8 @@ export const ar: TranslationResources = {
     voice: {
       enableVoiceMode: "تمكين الوضع الصوتي",
       activeOnAnotherDevice: "الصوت مفعّل لهذه المحادثة على جهاز آخر",
+      attachMediaPrompt: "طلب الصوت صورًا أو مقاطع فيديو",
+      attachMediaChoose: "اختيار",
       voiceMode: "وضع الصوت",
       unmuteVoiceMode: "إلغاء كتم وضع الصوت",
       muteVoiceMode: "وضع كتم الصوت",
@@ -523,6 +525,8 @@ export const ar: TranslationResources = {
       pillMany: "{{count}} مهمة في الخلفية",
       scheduledOne: "نبضة دورية · {{next}}",
       scheduledMany: "{{count}} نبضات دورية · {{next}}",
+      watchingOne: "مراقبة",
+      watchingMany: "{{count}} مراقبات",
       nextRun: "التالية {{time}}",
       nextRunDue: "مستحقة الآن",
       waitingOn: "في الانتظار: {{job}}",
@@ -2085,7 +2089,6 @@ export const ar: TranslationResources = {
     searchPlaceholder: "نماذج البحث...",
     openProviderSettings: "افتح إعدادات{{provider}}",
     searchModelsAndProfilesPlaceholder: "البحث في النماذج والملفات الشخصية...",
-    shownOfTotal: "{{shown}} معروضة من {{total}}",
     olderModels: "نماذج أقدم ({{count}})",
     allModels: "كل النماذج ({{count}})",
     olderTag: "أقدم",
@@ -2340,6 +2343,14 @@ export const ar: TranslationResources = {
       hearingAid: "{{name}} (سماعة طبية)",
       toast: "الميكروفون: {{name}}",
     },
+    listen: {
+      asleep: "نائم",
+      asleepLong: "الميكروفون نائم أثناء عمل الوكيل",
+      replyWindow: "{{seconds}} ث",
+      replyWindowLong: "دورك: {{seconds}} ث",
+      waiting: "اضغط للتنبيه",
+      waitingLong: "الميكروفون نائم حتى تنبّهه",
+    },
   },
   rewind: {
     tooltip: "الترجيع إلى هذه الرسالة",
@@ -2497,6 +2508,13 @@ export const ar: TranslationResources = {
     uploadFailed: "تعذّر رفع الملفات",
     sendFailed: "تعذّر إرسال الإجابات",
     withdrawn: "سُحب {{label}}",
+    heldLine: "{{labels}} مؤجلة",
+    heldLineReason: "{{labels}} مؤجلة: {{reason}}",
+    heldTag: "مؤجل",
+    heldPill_one: "{{count}} مؤجل",
+    heldPill_other: "{{count}} مؤجلة",
+    heldPanelTitle: "أسئلة مؤجلة",
+    heldHeading: "مؤجلة، لا شيء للإجابة بعد",
     jumpTo: "انتقل إلى {{label}}",
     notLoaded: "{{label}} ليس في المحادثة المحمّلة",
     copyAnswers: "نسخ الإجابات",
@@ -2507,6 +2525,8 @@ export const ar: TranslationResources = {
     subtitle: "بانتظارك · الأقدم أولاً",
     empty: "لا شيء بانتظارك.",
     waited: "ينتظر منذ {{time}}",
+    held: "مؤجل: {{chat}} · {{count}}",
+    heldReason: "مؤجل: {{chat}} · {{count}} · {{reason}}",
     openChat: "فتح المحادثة",
     answerInChat: "السؤال في رده. افتح المحادثة للإجابة.",
     summary: "تمت الإجابة عن {{answered}} من {{total}} · تبقى الأسئلة المتخطاة",
@@ -3198,9 +3218,28 @@ export const ar: TranslationResources = {
         sendModeAutoHint: 'يُرسل بعد توقف قصير. قل "cancel" بعد الصفارة مباشرة لإيقافه.',
         sendModeOverHint:
           'يُرسل عندما تنهي كلامك بكلمة "over". قل "cancel" بعد الصفارة مباشرة لإيقافه.',
+        listenMode: "الميكروفون",
+        listenModeAlways: "يعمل دائمًا",
+        listenModeWake: "كلمة التنبيه",
+        listenModeAlwaysHint: "يسمع كل ما تقوله ما دام الصوت يعمل.",
+        listenModeWakeHint:
+          "ينام أثناء عمل الوكيل ويستمع بضع ثوانٍ بعد رده. اضغط على اللوحة لتنبيهه.",
+        replyWindow: "الاستماع بعد الرد",
+        replyWindowHint: "المدة التي يبقى فيها الميكروفون مفتوحًا بعد أن يتكلم الوكيل.",
+        replyWindowOff: "إيقاف",
+        replyWindowSeconds: "{{seconds}} ث",
         sendBeep: "صفارة الإرسال",
         sendBeepHint:
           'نغمة هادئة قبل إرسال رسالتك. عند إيقافها تبقى فترة الانتظار القصيرة، فيظل قول "cancel" يعمل.',
+        thinkingSound: "صوت التفكير",
+        thinkingSoundHint:
+          "نغمة هادئة تشبه نبض القلب تتكرر أثناء عمل الوكيل وانتظارك في وضع الصوت. عند إيقافها يبقى الانتظار صامتًا.",
+        smartEnd: "إنهاء ذكي للكلام",
+        smartEndHint:
+          'ينهي دورك عندما يبدو أنك انتهيت، لا بعد صمت ثابت. كلمات مثل "and" أو "wait" في النهاية تُبقيه يستمع. يعمل في وضع الإرسال التلقائي فقط.',
+        wakeWord: 'كلمة التنبيه: "Hey Jarvis"',
+        wakeWordHint:
+          'قل "Hey Jarvis" لفتح الميكروفون النائم، أو لإيقاف الوكيل أثناء حديثه. يستمع على هذا الجهاز.',
         sideHelperModel: 'يجيب على "Paseo, …"',
         sideHelperModelHint:
           'ابدأ بـ "Paseo," لتسأل عن محادثاتك. يجيب هذا النموذج بصوت عالٍ ولا يُرسل شيء إلى المحادثة.',
@@ -3220,9 +3259,19 @@ export const ar: TranslationResources = {
         baseUrlHint: "للخوادم المتوافقة مع OpenAI. اتركه فارغًا لاستخدام OpenAI.",
       },
       elevenlabs: {
-        hint: "يقرأ ElevenLabs مفتاح API من متغير البيئة ELEVENLABS_API_KEY على المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",
+        hint: "يقرأ ElevenLabs مفتاح API من ELEVENLABS_API_KEY، أو من OPENROUTER_API_KEY للوصول إليه عبر OpenRouter، في بيئة المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",
         voiceId: "معرّف الصوت",
         voiceIdPlaceholder: "الصوت الافتراضي",
+        missingKeyHint: "عيّن ELEVENLABS_API_KEY أو OPENROUTER_API_KEY في بيئة المضيف.",
+        route: {
+          direct: "مباشرةً إلى ElevenLabs",
+          openrouter: "عبر OpenRouter",
+        },
+        routeHint: {
+          direct: "يستخدم ELEVENLABS_API_KEY من المضيف.",
+          openrouter:
+            "يستخدم OPENROUTER_API_KEY من المضيف. عيّن ELEVENLABS_API_KEY للاتصال بـ ElevenLabs مباشرةً.",
+        },
       },
       models: {
         loading: "جارٍ تحميل النماذج...",
@@ -3557,6 +3606,13 @@ export const ar: TranslationResources = {
         codeSize: "حجم الكود",
         codeSizeHint: "يُستخدم للكود والفروقات ومخرجات الطرفية",
         codeSizeAccessibility: "حجم خط الكود",
+      },
+      highlight: {
+        title: "التمييز",
+        color: "لون التمييز",
+        colorHint: "يُستخدم للأسئلة وعدّاد «بانتظارك» ونقطة «جديد»",
+        purple: "بنفسجي",
+        orange: "برتقالي",
       },
       layout: {
         title: "التخطيط",

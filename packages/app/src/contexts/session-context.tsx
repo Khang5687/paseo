@@ -56,6 +56,9 @@ import { applyCheckoutStatusUpdateFromEvent } from "@/git/checkout-status-cache"
 import { resyncProviderSubagents, useProviderSubagentStore } from "@/subagents/provider-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
+import { handleVoiceAttachMediaRequest } from "@/voice/voice-attach-media-request";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 // Re-export types from session-store and draft-store for backward compatibility
 export type { DraftInput } from "@/stores/draft-store";
@@ -149,6 +152,12 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     useHostFeature(serverId, "pluginNotifications") ||
     client.getLastServerInfoMessage()?.features?.pluginNotifications === true;
   const toast = useToast();
+  // "Hey Jarvis" settings live in the host's config; the detector runs on this device.
+  const supportsWakeWord = useWakeWordSupported(serverId);
+  const wakeWordConfig = useDaemonConfig(supportsWakeWord && voiceRuntime ? serverId : null).config
+    ?.features?.voiceMode;
+  const wakeWordEnabled = wakeWordConfig ? wakeWordConfig.wakeWord !== false : null;
+  const wakeWordThreshold = wakeWordConfig?.wakeWordThreshold;
 
   // Zustand store actions
   const setIsPlayingAudio = useSessionStore((state) => state.setIsPlayingAudio);
@@ -237,7 +246,14 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           await client.setVoiceMode(enabled, agentId, {
             navigation: features?.voiceNavigate === true,
             navigationHosts: features?.voiceNavigateHosts === true,
+            stopListening: features?.voiceStopListening === true,
             ...(features?.voiceNavigateHosts === true && arrival ? { arrival } : {}),
+            // COMPAT(voiceAttachMedia): added after v0.18.1, remove gate after 2027-12-01.
+            // Without it the host sends "attach a photo" to the agent as words.
+            attachMedia: features?.voiceAttachMedia === true,
+            // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
+            // Older hosts never sleep the mic, so there is nothing to show or wake.
+            micFlow: features?.voiceMicFlow === true,
           });
         } catch (error) {
           if (isVoiceActiveElsewhereError(error)) {
@@ -264,12 +280,30 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         }
         await client.abortRequest();
       },
+      wake: async (source) => {
+        if (!client) {
+          throw new Error(t("common.errors.daemonUnavailable"));
+        }
+        if (client.getLastServerInfoMessage()?.features?.voiceMicFlow !== true) return;
+        await client.wakeVoice(source);
+      },
       setAssistantAudioPlaying: (isPlaying) => {
         setIsPlayingAudio(serverId, isPlaying);
       },
     });
     return () => unregister?.();
   }, [client, serverId, setIsPlayingAudio, t, voiceRuntime]);
+
+  useEffect(() => {
+    if (!voiceRuntime) return;
+    voiceRuntime.setWakeWordSettings(
+      serverId,
+      supportsWakeWord && wakeWordEnabled !== null && wakeWordThreshold !== undefined
+        ? { enabled: wakeWordEnabled, threshold: wakeWordThreshold }
+        : null,
+    );
+    return () => voiceRuntime.setWakeWordSettings(serverId, null);
+  }, [serverId, supportsWakeWord, voiceRuntime, wakeWordEnabled, wakeWordThreshold]);
 
   useEffect(() => {
     voiceRuntime?.updateSessionConnection(serverId, isConnected);
@@ -629,6 +663,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       voiceRuntime?.onServerSpeechStateChanged(serverId, message.payload.isSpeaking);
     });
 
+    const unsubVoiceListenState = client.on("voice.listen_state", (message) => {
+      if (message.type !== "voice.listen_state") return;
+      voiceRuntime?.onListenStateChanged(serverId, message.payload);
+    });
+
     // A spoken "go to <project> <chat>": open that chat and move voice there, on this host or
     // on another one the app is connected to (`serverId`), which then says where voice is.
     const unsubVoiceNavigate = client.on("voice.navigate", (message) => {
@@ -641,10 +680,24 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       });
     });
 
+    // A spoken "stop listening": end voice exactly like the End voice button. The agent's run goes on.
+    const unsubVoiceStop = client.on("voice.stop", (message) => {
+      if (message.type !== "voice.stop" || !voiceRuntime) return;
+      voiceRuntime.stopVoice().catch((error) => {
+        toast.error(toErrorMessage(error));
+      });
+    });
+
     // The host with voice asks which of the app's other hosts has a spoken name or chat.
     const unsubVoiceFindChats = client.on("voice.navigate.find_chats.request", (message) => {
       if (message.type !== "voice.navigate.find_chats.request") return;
       client.answerVoiceFindChats(answerVoiceFindChatsRequest(serverId, message.payload));
+    });
+
+    // A spoken "attach a photo": open the picker, upload what was picked, answer the host.
+    const unsubVoiceAttachMedia = client.on("voice.attach_media.request", (message) => {
+      if (message.type !== "voice.attach_media.request") return;
+      void handleVoiceAttachMediaRequest({ client, toast, requestId: message.payload.requestId });
     });
 
     const unsubTerminalAttention = onFeed("terminal_attention_required", (message) => {
@@ -673,8 +726,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubActivity();
       unsubTranscription();
       unsubVoiceInputState();
+      unsubVoiceListenState();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
+      unsubVoiceAttachMedia();
+      unsubVoiceStop();
       unsubTerminalAttention();
     };
   }, [

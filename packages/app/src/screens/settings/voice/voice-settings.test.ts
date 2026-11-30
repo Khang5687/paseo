@@ -7,6 +7,7 @@ import {
   formatModelSize,
   getLocalModelState,
   summarizeSpeechSite,
+  resolveOpenRouterVoice,
   speechProvidersFor,
 } from "./voice-settings";
 
@@ -142,5 +143,36 @@ describe("voice settings with ElevenLabs", () => {
     expect(
       summarizeSpeechSite({ siteId: "voiceMode.tts", site, envOverrides: {}, localModels: [] }),
     ).toEqual({ kind: "elevenlabs", missingKey: true });
+  });
+
+  it("reads which key the host found, and ignores a route it does not know", () => {
+    const read = (route: string | undefined) =>
+      getSpeechSite(
+        {
+          dictation: { stt: { provider: "local" } },
+          voiceMode: {
+            stt: { provider: "local" },
+            tts: { provider: "elevenlabs", hasApiKey: true, route },
+          },
+        } as unknown as Parameters<typeof getSpeechSite>[0],
+        "voiceMode.tts",
+      );
+    expect(read("openrouter")).toMatchObject({ route: "openrouter" });
+    expect(read("direct")).toMatchObject({ route: "direct" });
+    expect(read("something-new")).toMatchObject({ route: undefined });
+    expect(
+      summarizeSpeechSite({
+        siteId: "voiceMode.tts",
+        site: read("openrouter"),
+        envOverrides: {},
+        localModels: [],
+      }),
+    ).toEqual({ kind: "elevenlabs", missingKey: false, route: "openrouter" });
+  });
+
+  it("matches a saved voice to an OpenRouter voice name, else Sarah", () => {
+    expect(resolveOpenRouterVoice("George")).toBe("george");
+    expect(resolveOpenRouterVoice("EXAVITQu4vr4xnSDxMaL")).toBe("sarah");
+    expect(resolveOpenRouterVoice(undefined)).toBe("sarah");
   });
 });

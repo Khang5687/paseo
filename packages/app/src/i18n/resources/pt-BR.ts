@@ -174,6 +174,8 @@ export const ptBR: TranslationResources = {
     voice: {
       enableVoiceMode: "Ativar modo de voz",
       activeOnAnotherDevice: "A voz está ativa para este chat em outro dispositivo",
+      attachMediaPrompt: "A voz pediu fotos ou vídeos",
+      attachMediaChoose: "Escolher",
       voiceMode: "Modo de voz",
       unmuteVoiceMode: "Ativar som do modo de voz",
       muteVoiceMode: "Silenciar modo de voz",
@@ -527,6 +529,8 @@ export const ptBR: TranslationResources = {
       pillMany: "{{count}} tarefas em segundo plano",
       scheduledOne: "Batimento · {{next}}",
       scheduledMany: "{{count}} batimentos · {{next}}",
+      watchingOne: "Monitorando",
+      watchingMany: "Monitorando {{count}}",
       nextRun: "próximo {{time}}",
       nextRunDue: "pendente agora",
       waitingOn: "Aguardando: {{job}}",
@@ -2119,7 +2123,6 @@ export const ptBR: TranslationResources = {
     searchPlaceholder: "Buscar modelos...",
     openProviderSettings: "Abrir configurações de {{provider}}",
     searchModelsAndProfilesPlaceholder: "Buscar modelos e perfis...",
-    shownOfTotal: "{{shown}} de {{total}} exibidos",
     olderModels: "Modelos anteriores ({{count}})",
     allModels: "Todos os modelos ({{count}})",
     olderTag: "Anterior",
@@ -2380,6 +2383,14 @@ export const ptBR: TranslationResources = {
       hearingAid: "{{name}} (aparelho auditivo)",
       toast: "Microfone: {{name}}",
     },
+    listen: {
+      asleep: "Dormindo",
+      asleepLong: "Microfone dormindo enquanto o agente trabalha",
+      replyWindow: "{{seconds}} s",
+      replyWindowLong: "Sua vez: {{seconds}} s",
+      waiting: "Toque para ativar",
+      waitingLong: "Microfone dormindo até você ativá-lo",
+    },
   },
   rewind: {
     tooltip: "Voltar para esta mensagem",
@@ -2541,6 +2552,13 @@ export const ptBR: TranslationResources = {
     uploadFailed: "Não foi possível enviar os arquivos",
     sendFailed: "Não foi possível enviar as respostas",
     withdrawn: "{{label}} retirada",
+    heldLine: "{{labels}} em espera",
+    heldLineReason: "{{labels}} em espera: {{reason}}",
+    heldTag: "em espera",
+    heldPill_one: "{{count}} em espera",
+    heldPill_other: "{{count}} em espera",
+    heldPanelTitle: "Perguntas em espera",
+    heldHeading: "Em espera, nada para responder ainda",
     jumpTo: "Ir para {{label}}",
     notLoaded: "{{label}} não está no chat carregado",
     copyAnswers: "Copiar respostas",
@@ -2551,6 +2569,8 @@ export const ptBR: TranslationResources = {
     subtitle: "Esperando por você · mais antigos primeiro",
     empty: "Nada está esperando por você.",
     waited: "esperando há {{time}}",
+    held: "Em espera: {{chat}} · {{count}}",
+    heldReason: "Em espera: {{chat}} · {{count}} · {{reason}}",
     openChat: "Abrir chat",
     answerInChat: "A pergunta está na resposta. Abra o chat para responder.",
     summary: "{{answered}} de {{total}} respondidas · as puladas continuam abertas",
@@ -3211,9 +3231,28 @@ export const ptBR: TranslationResources = {
           'Envia após uma pausa curta. Diga "cancel" logo após o bipe para impedir.',
         sendModeOverHint:
           'Envia quando você termina com "over". Diga "cancel" logo após o bipe para impedir.',
+        listenMode: "Microfone",
+        listenModeAlways: "Sempre ligado",
+        listenModeWake: "Palavra de ativação",
+        listenModeAlwaysHint: "Ouve tudo o que você diz enquanto a voz está ligada.",
+        listenModeWakeHint:
+          "Dorme enquanto o agente trabalha e escuta por alguns segundos depois que ele responde. Toque no painel para ativá-lo.",
+        replyWindow: "Ouvir após a resposta",
+        replyWindowHint: "Quanto tempo o microfone fica aberto depois que o agente fala.",
+        replyWindowOff: "Desligado",
+        replyWindowSeconds: "{{seconds}} s",
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        thinkingSound: "Som de espera",
+        thinkingSoundHint:
+          "Uma batida suave que se repete enquanto o agente trabalha e você espera no modo de voz. Desligado, a espera fica em silêncio.",
+        smartEnd: "Fim de fala inteligente",
+        smartEndHint:
+          'Encerra sua vez quando você parece ter terminado, não após um silêncio fixo. Uma palavra como "and" ou "wait" no fim o mantém ouvindo. Só no modo de envio automático.',
+        wakeWord: 'Palavra de ativação: "Hey Jarvis"',
+        wakeWordHint:
+          'Diga "Hey Jarvis" para abrir um microfone adormecido ou para parar o agente enquanto ele fala. A escuta acontece neste aparelho.',
         sideHelperModel: 'Responde a "Paseo, …"',
         sideHelperModelHint:
           'Comece com "Paseo," para perguntar sobre seus chats. Este modelo responde em voz alta; nada vai para o chat.',
@@ -3233,9 +3272,19 @@ export const ptBR: TranslationResources = {
         baseUrlHint: "Para servidores compatíveis com a OpenAI. Deixe vazio para usar a OpenAI.",
       },
       elevenlabs: {
-        hint: "O ElevenLabs lê a chave de API da variável ELEVENLABS_API_KEY do host. Se o ElevenLabs não puder ser alcançado, a voz local lê no lugar.",
+        hint: "O ElevenLabs lê a chave de API de ELEVENLABS_API_KEY, ou de OPENROUTER_API_KEY para alcançá-lo pelo OpenRouter, no ambiente do host. Se o ElevenLabs não puder ser alcançado, a voz local lê no lugar.",
         voiceId: "ID da voz",
         voiceIdPlaceholder: "Voz padrão",
+        missingKeyHint: "Defina ELEVENLABS_API_KEY ou OPENROUTER_API_KEY no ambiente do host.",
+        route: {
+          direct: "Direto para o ElevenLabs",
+          openrouter: "via OpenRouter",
+        },
+        routeHint: {
+          direct: "Usa ELEVENLABS_API_KEY do host.",
+          openrouter:
+            "Usa OPENROUTER_API_KEY do host. Defina ELEVENLABS_API_KEY para ir direto ao ElevenLabs.",
+        },
       },
       models: {
         loading: "Carregando modelos...",
@@ -3578,6 +3627,13 @@ export const ptBR: TranslationResources = {
         codeSize: "Tamanho do código",
         codeSizeHint: "Usado em código, diffs e saída do terminal",
         codeSizeAccessibility: "Tamanho da fonte de código",
+      },
+      highlight: {
+        title: "Destaque",
+        color: "Cor de destaque",
+        colorHint: "Usada nas perguntas, na contagem de Precisa de você e no ponto Novo",
+        purple: "Roxo",
+        orange: "Laranja",
       },
       layout: {
         title: "Layout",

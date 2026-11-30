@@ -1,4 +1,5 @@
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import type { SessionState } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
@@ -9,7 +10,7 @@ export type NeedsYouSessionInput = Pick<
   "workspaces" | "workspaceAgentActivity" | "threadAgents" | "agents" | "pendingPermissions"
 >;
 
-/** One agent's open ❓ questions inside a waiting chat. */
+/** One agent's open ❓ questions inside a waiting chat, without the ones it holds. */
 export interface NeedsYouQuestionGroup {
   agentId: string;
   questions: readonly AgentOpenQuestion[];
@@ -28,6 +29,18 @@ export interface NeedsYouChat {
   waitingSince: number | null;
   questionGroups: NeedsYouQuestionGroup[];
   permissions: PendingPermission[];
+}
+
+/** A chat whose agent holds questions for later: one gray line at the bottom of Needs you. */
+export interface HeldQuestionsChat {
+  key: string;
+  serverId: string;
+  workspaceId: string;
+  projectName: string;
+  title: string;
+  count: number;
+  /** The newest hold's reason; empty when the agent gave none. */
+  reason: string;
 }
 
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
@@ -78,7 +91,9 @@ export function listNeedsYouChats(
         title: workspace.title ?? workspace.name,
         waitingSince: workspace.statusEnteredAt?.getTime() ?? null,
         questionGroups: agentIds.flatMap((agentId) => {
-          const questions = session.agents.get(agentId)?.openQuestions ?? [];
+          const questions = (session.agents.get(agentId)?.openQuestions ?? []).filter(
+            (question) => !isQuestionHeld(question),
+          );
           return questions.length > 0 ? [{ agentId, questions }] : [];
         }),
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
@@ -88,6 +103,39 @@ export function listNeedsYouChats(
     }
   }
   return chats.sort(compareWaitingSince);
+}
+
+/**
+ * Every chat whose agents hold questions for later (owner decision Q244). Held questions are not
+ * cards and do not count, so a chat that only holds is not waiting; Needs you still names it in
+ * one gray line, so the questions coming back are not a surprise.
+ */
+export function listHeldQuestionChats(
+  sessions: Readonly<Record<string, NeedsYouSessionInput>>,
+): HeldQuestionsChat[] {
+  const chats: HeldQuestionsChat[] = [];
+  for (const [serverId, session] of Object.entries(sessions)) {
+    for (const [workspaceId, workspace] of session.workspaces) {
+      if (workspace.background || workspace.archivingAt) continue;
+      const held = (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) =>
+        (session.agents.get(agentId)?.openQuestions ?? []).filter(isQuestionHeld),
+      );
+      if (held.length === 0) continue;
+      const latest = held.reduce((newest, question) =>
+        (question.hold?.heldAt ?? "") > (newest.hold?.heldAt ?? "") ? question : newest,
+      );
+      chats.push({
+        key: `${serverId}:${workspaceId}`,
+        serverId,
+        workspaceId,
+        projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
+        title: workspace.title ?? workspace.name,
+        count: held.length,
+        reason: latest.hold?.reason ?? "",
+      });
+    }
+  }
+  return chats.sort((a, b) => a.key.localeCompare(b.key));
 }
 
 function compareWaitingSince(a: NeedsYouChat, b: NeedsYouChat): number {

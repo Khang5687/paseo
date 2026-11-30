@@ -563,10 +563,20 @@ Background work is what an agent keeps going outside its turn: provider shells a
 daemon watches, and heartbeats. The daemon keeps one list per agent
 (`packages/server/src/server/agent/background-work/`) and puts a summary on the agent payload;
 the app shows it as the Background pill above the composer (`packages/app/src/background-work/`).
-A running job row opens a details page: why the agent started it, the command, its run time, and
-its last 20 output lines, with Stop and Copy output. Providers that stream output send it as the
-item's `outputTail`. Output changes the list every second, so the session sends the agent payload
-again only when the summary changed (`forwardBackgroundWork` in `session.ts`).
+Every row opens a details page (a flyout beside the list on wide screens, a page of the sheet on
+compact ones): why the agent started it, the command, its run time, and its last 20 output lines,
+with Stop and Copy output. Providers that stream output send it as the item's `outputTail`. Output
+changes the list every second, so the session sends the agent payload again only when the summary
+changed (`forwardBackgroundWork` in `session.ts`).
+
+A daemon item can carry a `url`, the page it is about. A PR/MR watch (`subscribe_change_request`,
+`change-request-watches/`) publishes its link that way and, as its `outputTail`, the updates it has
+delivered to the agent so far (failed and passed checks, comments, reviews), newest last. A watch
+ends when its PR does, so the closing update never shows.
+It records them when the 30-second digest reaches the agent's queue; the list is held in memory, so
+a daemon restart starts it empty. The details page shows the link as the "Why" and no output
+until the first update. A heartbeat's page shows its next run in place of the run time and has no
+output section.
 
 Work that runs now and work that waits for a time look different. A shell counts as running and
 draws the running ring. A heartbeat is `countsAsRunning: false` and carries `nextRunAt`, so the
@@ -593,7 +603,7 @@ subagents and stay in the subagents track.
 
 ## The subagents track
 
-The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
+The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. The popover opens 6 px above the pill and starts with a small gray title row repeating the pill's text ("Subagents · 1 working"), so it reads as the pill's own list; the sheet shows the panel title in its header instead. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
 
 The rows combine two kinds of children:
 

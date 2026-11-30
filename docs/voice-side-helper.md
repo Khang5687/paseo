@@ -8,6 +8,7 @@ How "Paseo, which chats are waiting on me?" gets a spoken answer from a separate
 - The answer is spoken with `queueAnnouncement`, the same path as "Cancelled." and the arrival speech. It emits only `activity_log` type `assistant`, which the app shows nowhere but errors, so the chat gets no message.
 - `askSideHelper` returns a `SideHelperReply`: speech, a read-back to confirm, or "Which X chat?". `VoiceSession` keeps one `helperPending` step for the last two and runs the action through `VoiceSessionHost.runSideHelperAction`.
 - `askSideHelper` is built in `session.ts` from `createVoiceSideHelper` (`packages/server/src/server/session/voice/voice-side-helper.ts`). It reads chats through the daemon's own managers (`readVoiceChats`, the same directory navigation uses, plus agent snapshots), not through MCP. A host without it (old test hosts) treats "Paseo, ..." as plain talk.
+- Each chat line says `waiting on you: ...` only for unheld questions and pending boxes. Questions the agent put on hold go in `on hold, not waiting on you: 3 questions: after the demo page`, so "what waits on me?" names them as on hold ([docs/questions.md](questions.md#questions-on-hold)).
 - The host advertises `server_info.features.voiceSideHelper`; the app shows the model row only then. Detection itself needs no app flag: no old app sends the words differently.
 
 ## Detection

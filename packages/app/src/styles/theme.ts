@@ -1,7 +1,7 @@
 import { Platform, type ViewStyle } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { darkHighlightColors, lightHighlightColors } from "@getpaseo/highlight";
-import { deriveSurfaceStates } from "./derive-colors";
+import { deriveSurfaceStates, deriveTreeGuide } from "./derive-colors";
 
 export const baseColors = {
   // Base colors
@@ -109,6 +109,18 @@ export const baseColors = {
   },
 } as const;
 
+// The app's signature color: every mark that is purple today (asks-you status dots, the Needs
+// you count, the footer pill dot, the New main-agent dot, the composer feature highlight) paints
+// `theme.colors.signature`. Purple is the default; Settings > Appearance > Highlight color swaps
+// it for orange through `applyAppearance`. Orange is 600, not 500: 500 is 2.8:1 on white, 600
+// keeps 3.5:1 on light and 4.9:1 on dark.
+export const SIGNATURE_COLORS = {
+  purple: baseColors.purple[500],
+  orange: baseColors.orange[600],
+} as const;
+export type SignatureColorName = keyof typeof SIGNATURE_COLORS;
+export const DEFAULT_SIGNATURE_COLOR: SignatureColorName = "purple";
+
 // Diff colors — the +/- inside a diff view, where the color *is* the signal and has to
 // survive being scanned line by line, so it stays saturated. Light uses muted tones, dark
 // uses the brighter palette values.
@@ -209,6 +221,7 @@ const lightStatusDotColors = {
   statusDotDanger: "#f12e2f",
   statusDotWarning: "#b37824",
   statusDotRunning: "#268ae0",
+  signature: SIGNATURE_COLORS.purple as string,
 };
 
 const darkStatusDotColors = {
@@ -217,6 +230,7 @@ const darkStatusDotColors = {
   statusDotDanger: "#f7796d",
   statusDotWarning: "#db932e",
   statusDotRunning: "#5caaf6",
+  signature: SIGNATURE_COLORS.purple as string,
 };
 
 export interface LightThemeConfig {
@@ -276,6 +290,7 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
     foregroundSidebarHover: tint.foregroundSidebarHover ?? tint.foregroundExtraMuted,
     foregroundSidebarSelected: tint.foregroundSidebarSelected ?? tint.foregroundExtraMuted,
+    treeGuide: deriveTreeGuide(tint.surfaceSidebar, tint.foreground, "light"),
     surfaceWorkspace: tint.surface0,
     // Page backgrounds only (see docs/skins.md). An active skin turns them transparent and the
     // backdrop dims its art to a contrast-safe opacity instead, so nested page backgrounds never
@@ -410,6 +425,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surfaceSidebarSelected: tint.surfaceSidebarSelected ?? sidebarStates.selected,
     foregroundSidebarHover: tint.foregroundSidebarHover ?? tint.foregroundExtraMuted,
     foregroundSidebarSelected: tint.foregroundSidebarSelected ?? tint.foregroundExtraMuted,
+    treeGuide: deriveTreeGuide(tint.surfaceSidebar, foreground, "dark"),
     surfaceWorkspace: tint.surface1,
     // Page backgrounds only (see docs/skins.md). An active skin turns them transparent and the
     // backdrop dims its art to a contrast-safe opacity instead, so nested page backgrounds never
