@@ -2620,6 +2620,14 @@ export const en = {
     sendFailed: "Could not send to {{title}}",
     railLabel_one: "Needs you: {{count}} waiting",
     railLabel_other: "Needs you: {{count}} waiting",
+    todos: {
+      title: "Your to-dos · {{count}}",
+      done: "Done",
+      doneToast: "Done on all your devices · chat told",
+      gone: "That to-do is already gone",
+      doneFailed: "Could not mark it done",
+      runLabel: "Run {{command}}",
+    },
     peek: {
       sent: "✓ Sent “{{answer}}”. It is working again.",
       more_one: "{{count}} more waiting",

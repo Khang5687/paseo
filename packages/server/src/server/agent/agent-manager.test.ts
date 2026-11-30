@@ -7192,6 +7192,106 @@ test("open questions from replies stay through reading and close when a message 
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
 
+test("owner to-dos follow the newest Left to do and stay ticked off after Done", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-owner-todos-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `todo-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000146",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const todoTexts = () =>
+    (toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos ?? []).map((todo) => todo.text);
+  let sent = 0;
+  const send = (text: string) =>
+    manager.runAgent(snapshot.id, text, { clientMessageId: `owner-todos-${++sent}` });
+
+  replies.push(
+    [
+      "C19: deletes the leftover folder",
+      "```bash",
+      "rm -rf ~/tmp/old",
+      "```",
+      "",
+      "Left to do:",
+      "- **You:** pay the Maddisons invoice",
+      "- **You, from before:**",
+      "  - run C19",
+      "- **Me:** start the build",
+    ].join("\n"),
+  );
+  await send("plan it");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
+  const [invoice, command] = toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos ?? [];
+  expect(command?.commands?.[0]?.code).toBe("rm -rf ~/tmp/old");
+
+  // A reply without a Left to do section leaves the list as it was.
+  replies.push("Noted for the full report.");
+  await send("a note");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
+
+  expect(await manager.markOwnerTodoDone(snapshot.id, invoice!.id)).toMatchObject({
+    text: "pay the Maddisons invoice",
+  });
+  expect(await manager.markOwnerTodoDone(snapshot.id, invoice!.id)).toBeNull();
+  expect((await storage.get(snapshot.id))?.ownerTodos?.map((todo) => todo.text)).toEqual([
+    "run C19",
+  ]);
+
+  // The next reply still lists the paid invoice; it stays ticked off. The command it no longer
+  // repeats keeps its block from the earlier reply.
+  replies.push(
+    "Left to do:\n- **You:**\n  - Pay the Maddisons invoice.\n  - run C19\n  - test voice",
+  );
+  await send("done: pay the Maddisons invoice");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["run C19", "test voice"]);
+  expect(toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos?.[0]?.commands?.[0]?.code).toBe(
+    "rm -rf ~/tmp/old",
+  );
+
+  // The newest reply replaces the list.
+  replies.push("Left to do: nothing left.");
+  await send("ok");
+  await manager.flush();
+  expect(todoTexts()).toEqual([]);
+  expect((await storage.get(snapshot.id))?.ownerTodos).toBeUndefined();
+  expect((await storage.get(snapshot.id))?.ownerTodosDone).toEqual(["pay the maddisons invoice"]);
+});
+
 test("a reply's ✖️ lines withdraw its own open questions on every surface", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-withdraw-questions-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

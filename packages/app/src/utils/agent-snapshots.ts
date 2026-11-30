@@ -89,7 +89,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
     ...projectQueue(agent),
-    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
   };
 }
@@ -101,6 +101,16 @@ function projectQueue(
     ...(agent.queuedMessages ? { queuedMessages: agent.queuedMessages } : {}),
     ...(agent.queuePaused ? { queuePaused: agent.queuePaused } : {}),
     ...(agent.queuePauseReason ? { queuePauseReason: agent.queuePauseReason } : {}),
+  };
+}
+
+/** What the daemon reads out of the agent's replies: open ❓ questions and the owner's to-dos. */
+function projectReplyLists(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos"> {
+  return {
+    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
   };
 }
 
@@ -174,5 +184,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     metadata: snapshot.metadata,
     // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
     openQuestions: snapshot.openQuestions,
+    // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
+    ownerTodos: snapshot.ownerTodos,
   };
 }

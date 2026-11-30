@@ -2615,6 +2615,14 @@ export const ja: TranslationResources = {
     sendFailed: "{{title}} に送信できませんでした",
     railLabel_one: "あなた待ち: {{count}} 件",
     railLabel_other: "あなた待ち: {{count}} 件",
+    todos: {
+      title: "あなたのやること · {{count}}",
+      done: "完了",
+      doneToast: "すべての端末で完了 · チャットに通知しました",
+      gone: "そのやることはもうありません",
+      doneFailed: "完了にできませんでした",
+      runLabel: "{{command}} を実行",
+    },
     peek: {
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",
       more_one: "ほかに {{count}} 件待機中",

@@ -108,8 +108,10 @@ import {
 import { toSearchableMessage, type StoredAgentRecord, type AgentStorage } from "./agent-storage.js";
 import { replyAwaitsAnswer } from "./awaiting-answer.js";
 import { answerTextQuestions, applyReplyQuestions, setQuestionAnswer } from "./text-questions.js";
+import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
 import type {
   AgentOpenQuestion,
+  AgentOwnerTodo,
   AgentQuestionAnswer,
   AgentQueuedMessagePayload,
 } from "../messages.js";
@@ -683,6 +685,13 @@ interface ManagedAgentBase {
    * (see text-questions.ts). Persisted with the record; absent means none.
    */
   openQuestions?: AgentOpenQuestion[];
+  /**
+   * The owner's own to-dos from the `Left to do` section of the agent's newest reply that has one
+   * (see owner-todos.ts). Persisted with the record; absent means none.
+   */
+  ownerTodos?: AgentOwnerTodo[];
+  /** Normalized words of to-dos the owner ticked off, so a later reply cannot bring them back. */
+  ownerTodosDone?: string[];
   /** Plugin-owned data. Paseo persists and forwards it and never reads a key. */
   metadata: AgentMetadata;
 }
@@ -2051,6 +2060,8 @@ export class AgentManager {
       queuePaused?: boolean;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
+      ownerTodos?: AgentOwnerTodo[];
+      ownerTodosDone?: string[];
     },
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
@@ -2101,6 +2112,8 @@ export class AgentManager {
       queuePaused?: boolean;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
+      ownerTodos?: AgentOwnerTodo[];
+      ownerTodosDone?: string[];
     },
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
@@ -2175,6 +2188,8 @@ export class AgentManager {
             // Shown until the reopened session reports its own.
             sessionMetrics: record.sessionMetrics,
             openQuestions: record.openQuestions,
+            ownerTodos: record.ownerTodos,
+            ownerTodosDone: record.ownerTodosDone,
           }
         : {}),
       workspaceId,
@@ -2494,6 +2509,8 @@ export class AgentManager {
         queuePaused: existing.queuePaused,
         queuePauseReason: existing.queuePauseReason,
         openQuestions: existing.openQuestions,
+        ownerTodos: existing.ownerTodos,
+        ownerTodosDone: existing.ownerTodosDone,
         restoring: true,
       });
     } catch (error) {
@@ -2988,6 +3005,8 @@ export class AgentManager {
         queuePaused: record.queuePaused ?? false,
         queuePauseReason: record.queuePauseReason,
         openQuestions: record.openQuestions,
+        ownerTodos: record.ownerTodos,
+        ownerTodosDone: record.ownerTodosDone,
         background: record.background,
         labels: record.labels,
         metadata: record.metadata,
@@ -3667,6 +3686,42 @@ export class AgentManager {
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentState(nextRecord);
     return true;
+  }
+
+  /**
+   * Ticks off one of the owner's to-dos on every device. Returns the to-do, or null when it is no
+   * longer listed. Its words are remembered so a later reply that still lists it does not bring it
+   * back.
+   */
+  async markOwnerTodoDone(agentId: string, todoId: string): Promise<AgentOwnerTodo | null> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const marked = markTodoDone(
+        liveAgent.ownerTodos ?? [],
+        liveAgent.ownerTodosDone ?? [],
+        todoId,
+      );
+      if (!marked) return null;
+      liveAgent.ownerTodos = marked.todos.length > 0 ? marked.todos : undefined;
+      liveAgent.ownerTodosDone = marked.done;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return marked.todo;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return null;
+    const marked = markTodoDone(record.ownerTodos ?? [], record.ownerTodosDone ?? [], todoId);
+    if (!marked) return null;
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      ownerTodos: marked.todos.length > 0 ? marked.todos : undefined,
+      ownerTodosDone: marked.done,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return marked.todo;
   }
 
   /**
@@ -5441,6 +5496,8 @@ export class AgentManager {
       queuePaused?: boolean;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
+      ownerTodos?: AgentOwnerTodo[];
+      ownerTodosDone?: string[];
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
        * attention come from what was already recorded, and installing the session is not
@@ -5661,6 +5718,8 @@ export class AgentManager {
           queuePaused?: boolean;
           queuePauseReason?: string;
           openQuestions?: AgentOpenQuestion[];
+          ownerTodos?: AgentOwnerTodo[];
+          ownerTodosDone?: string[];
           launchEnv?: Record<string, string>;
         }
       | undefined;
@@ -5713,6 +5772,8 @@ export class AgentManager {
       queuePaused: options.queuePaused ?? false,
       queuePauseReason: options.queuePauseReason,
       openQuestions: options.openQuestions,
+      ownerTodos: options.ownerTodos,
+      ownerTodosDone: options.ownerTodosDone,
     } as ActiveManagedAgent;
   }
 
@@ -7082,6 +7143,7 @@ export class AgentManager {
     const finished = previousStatus === "running" && currentStatus === "idle";
     if (finished) {
       this.recordAskedQuestions(agent);
+      this.recordOwnerTodos(agent);
     }
 
     // Skip if already requires attention. An unread finish stays one unread signal, but its
@@ -7111,6 +7173,23 @@ export class AgentManager {
     if (!reply) return;
     const open = applyReplyQuestions(agent.openQuestions ?? [], reply, new Date().toISOString());
     agent.openQuestions = open.length > 0 ? open : undefined;
+  }
+
+  // The same reply, read the same way: a turn that ends without text keeps the list. A reply with
+  // a `Left to do` section replaces the owner's to-dos; one without it leaves them.
+  private recordOwnerTodos(agent: ManagedAgent): void {
+    if (!this.timelineStore.has(agent.id)) return;
+    const reply = this.timelineStore.getLastAssistantMessageSinceUserMessage(agent.id);
+    if (!reply) return;
+    const todos = applyReplyTodos({
+      previous: agent.ownerTodos,
+      done: agent.ownerTodosDone,
+      reply,
+      earlierReplies: () => this.timelineStore.iterateAssistantMessagesNewestFirst(agent.id),
+      now: new Date().toISOString(),
+    });
+    if (todos === null) return;
+    agent.ownerTodos = todos.length > 0 ? todos : undefined;
   }
 
   // A user message answers the open questions it names (see text-questions.ts). Messages other

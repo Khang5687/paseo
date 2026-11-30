@@ -176,6 +176,10 @@ export class InMemoryAgentTimelineStore {
     return this.requireState(agentId).projection.getLastAssistantMessageSinceUserMessage();
   }
 
+  iterateAssistantMessagesNewestFirst(agentId: string): Iterable<string> {
+    return this.requireState(agentId).projection.iterateAssistantMessagesNewestFirst();
+  }
+
   getFirstUserMessage(agentId: string): string | null {
     return this.requireState(agentId).projection.getFirstUserMessage();
   }

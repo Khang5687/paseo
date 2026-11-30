@@ -2902,6 +2902,25 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
+  /** Ticks off one owner to-do; the host sends the chat `done: <text>`. Needs `features.ownerTodos`. */
+  async markAgentTodoDone(
+    input: { agentId: string; todoId: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.done.response">({
+      requestId,
+      message: {
+        type: "agent.todo.done.request",
+        agentId: input.agentId,
+        todoId: input.todoId,
+      },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
   /** Saves the picks of a half-filled question box. Needs `features.questionBoxDrafts`. */
   async setAgentPermissionDraft(
     input: { agentId: string; permissionId: string; draft: AgentPermissionDraft },

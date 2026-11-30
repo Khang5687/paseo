@@ -2631,6 +2631,14 @@ export const ru: TranslationResources = {
     sendFailed: "Не удалось отправить в {{title}}",
     railLabel_one: "Ждут вас: {{count}}",
     railLabel_other: "Ждут вас: {{count}}",
+    todos: {
+      title: "Ваши дела · {{count}}",
+      done: "Готово",
+      doneToast: "Готово на всех устройствах · чат уведомлён",
+      gone: "Этого дела уже нет",
+      doneFailed: "Не удалось отметить как сделанное",
+      runLabel: "Запустить {{command}}",
+    },
     peek: {
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",
       more_one: "Ещё {{count}} ждёт",

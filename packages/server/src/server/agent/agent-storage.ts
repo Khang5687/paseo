@@ -10,6 +10,7 @@ import {
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentOpenQuestionSchema,
+  AgentOwnerTodoSchema,
   AgentQueuedMessagePayloadSchema,
   AgentStatusSchema,
 } from "../messages.js";
@@ -116,6 +117,9 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // daemon can replay a queued message without the client that queued it.
   queuedMessages: z.array(AgentQueuedMessagePayloadSchema).optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
+  ownerTodosDone: z.array(z.string()).optional(),
   // Stops the automatic drain; absent = not paused.
   queuePaused: z.boolean().optional(),
   // Why the daemon paused the queue after a failed send; absent = no reason.

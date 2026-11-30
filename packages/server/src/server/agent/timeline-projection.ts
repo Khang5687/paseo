@@ -578,6 +578,14 @@ export class TimelineProjection {
     return null;
   }
 
+  /** Every assistant message the timeline still holds, newest first. */
+  *iterateAssistantMessagesNewestFirst(): Generator<string> {
+    for (let index = this.rows.length - 1; index >= 0; index -= 1) {
+      const item = this.rows[index].item;
+      if (item.type === "assistant_message") yield item.text;
+    }
+  }
+
   getFirstUserMessage(): string | null {
     for (const row of this.rows) {
       if (row.item.type === "user_message") return row.item.text;

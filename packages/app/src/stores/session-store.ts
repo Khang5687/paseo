@@ -43,6 +43,7 @@ import type {
   ProjectPlacementPayload,
   AgentQueuedMessageSummaryPayload,
   AgentOpenQuestion,
+  AgentOwnerTodo,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -127,6 +128,8 @@ export interface Agent {
   queuePauseReason?: string | null;
   /** ❓ questions from the agent's replies that no user message has answered yet. */
   openQuestions?: AgentOpenQuestion[];
+  /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
+  ownerTodos?: AgentOwnerTodo[];
 }
 
 export interface WorkspaceDescriptor {

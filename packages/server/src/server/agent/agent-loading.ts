@@ -124,6 +124,8 @@ export async function ensureAgentLoaded(
           queuePaused: record.queuePaused ?? false,
           queuePauseReason: record.queuePauseReason,
           openQuestions: record.openQuestions,
+          ownerTodos: record.ownerTodos,
+          ownerTodosDone: record.ownerTodosDone,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,
       );

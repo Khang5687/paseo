@@ -2586,6 +2586,14 @@ export const ar: TranslationResources = {
     sendFailed: "تعذر الإرسال إلى {{title}}",
     railLabel_one: "بانتظارك: {{count}}",
     railLabel_other: "بانتظارك: {{count}}",
+    todos: {
+      title: "مهامك · {{count}}",
+      done: "تم",
+      doneToast: "تم على كل أجهزتك · أُبلغت المحادثة",
+      gone: "هذه المهمة لم تعد موجودة",
+      doneFailed: "تعذّر تعليمها كمنجزة",
+      runLabel: "تشغيل {{command}}",
+    },
     peek: {
       sent: "✓ أُرسل “{{answer}}”. عاد إلى العمل.",
       more_one: "{{count}} آخر بانتظارك",

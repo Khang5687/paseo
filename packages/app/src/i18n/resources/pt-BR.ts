@@ -2630,6 +2630,14 @@ export const ptBR: TranslationResources = {
     sendFailed: "Não foi possível enviar para {{title}}",
     railLabel_one: "Precisa de você: {{count}} esperando",
     railLabel_other: "Precisa de você: {{count}} esperando",
+    todos: {
+      title: "Suas tarefas · {{count}}",
+      done: "Feito",
+      doneToast: "Feito em todos os seus dispositivos · chat avisado",
+      gone: "Essa tarefa já não está mais lá",
+      doneFailed: "Não foi possível marcar como feita",
+      runLabel: "Executar {{command}}",
+    },
     peek: {
       sent: "✓ “{{answer}}” enviado. Voltou a trabalhar.",
       more_one: "Mais {{count}} esperando",

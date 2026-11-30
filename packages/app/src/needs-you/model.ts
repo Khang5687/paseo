@@ -1,5 +1,6 @@
-import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
+import { hostSupportsFeature } from "@/runtime/host-features";
 import type { SessionState } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
@@ -41,6 +42,58 @@ export interface HeldQuestionsChat {
   count: number;
   /** The newest hold's reason; empty when the agent gave none. */
   reason: string;
+}
+
+/** The parts of a host's session the to-do list reads. */
+export type OwnerTodoSessionInput = Pick<
+  SessionState,
+  "workspaces" | "threadAgents" | "agents" | "serverInfo"
+>;
+
+/** One of the owner's to-dos on Needs you, with the chat it came from. */
+export interface OwnerTodoRow {
+  key: string;
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+  projectName: string;
+  title: string;
+  /** The agent's folder: an untagged command runs there, as the chat's Run does. */
+  cwd: string;
+  todo: AgentOwnerTodo;
+}
+
+/**
+ * Every to-do the owner has in any chat, on every host (owner decision Q277), the one listed
+ * longest ago first. To-dos are not questions: they never make a chat wait or add to the count.
+ */
+export function listOwnerTodos(
+  sessions: Readonly<Record<string, OwnerTodoSessionInput>>,
+): OwnerTodoRow[] {
+  const rows: OwnerTodoRow[] = [];
+  for (const [serverId, session] of Object.entries(sessions)) {
+    if (!hostSupportsFeature(session.serverInfo, "ownerTodos")) continue;
+    for (const [workspaceId, workspace] of session.workspaces) {
+      if (workspace.background || workspace.archivingAt) continue;
+      for (const agentId of session.threadAgents.get(workspaceId)?.agentIds ?? []) {
+        const agent = session.agents.get(agentId);
+        for (const todo of agent?.ownerTodos ?? []) {
+          rows.push({
+            key: `${serverId}:${agentId}:${todo.id}`,
+            serverId,
+            workspaceId,
+            agentId,
+            projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
+            title: workspace.title ?? workspace.name,
+            cwd: agent?.cwd ?? workspace.workspaceDirectory,
+            todo,
+          });
+        }
+      }
+    }
+  }
+  // Stable: one reply's items keep the order the agent wrote them in.
+  return rows.sort((a, b) => a.todo.listedAt.localeCompare(b.todo.listedAt));
 }
 
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
