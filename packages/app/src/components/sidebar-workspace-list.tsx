@@ -105,6 +105,7 @@ import {
   ProjectSnoozeSubTrigger,
   useProjectSnoozeMenuPages,
 } from "@/components/sidebar/project-snooze-menu";
+import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
 import { useToast } from "@/contexts/toast-context";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
 import { getForgePresentation, normalizeForge } from "@/git/forge";
@@ -651,6 +652,7 @@ function ProjectMenuItems({
       />
       <ProjectOrderMenuItems surface={surface} projectViewKey={projectViewKey} />
       <ProjectSnoozeSubTrigger project={project} />
+      <ProjectSpendMuteItem project={project} />
       <ProjectMenuItem
         surface={surface}
         testID={`sidebar-project-menu-remove-${projectViewKey}`}

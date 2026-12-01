@@ -1,5 +1,5 @@
 import { router, usePathname } from "expo-router";
-import { CalendarClock, History, NotebookPen, Plus, Search } from "lucide-react-native";
+import { CalendarClock, History, NotebookPen, Plus, Search, Wallet } from "lucide-react-native";
 import {
   memo,
   useCallback,
@@ -41,6 +41,7 @@ import {
   buildNotesRoute,
   buildSchedulesRoute,
   buildSessionsRoute,
+  buildSpendRoute,
 } from "@/utils/host-routes";
 
 interface SidebarNavRowProps {
@@ -291,12 +292,33 @@ function SidebarNotesRow({ onBeforeNavigate }: SidebarNavRowProps) {
   );
 }
 
+function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildSpendRoute());
+  }, [onBeforeNavigate]);
+
+  return (
+    <SidebarHeaderRow
+      icon={Wallet}
+      label={t(builtinSidebarNavLabelKey("spend"))}
+      onPress={handlePress}
+      isActive={pathname === buildSpendRoute()}
+      testID="sidebar-spend"
+      variant="compact"
+    />
+  );
+}
+
 const BUILTIN_ROWS: Record<BuiltinSidebarNavId, ComponentType<SidebarNavRowProps>> = {
   "new-workspace": SidebarNewWorkspaceRow,
   history: SidebarHistoryRow,
   search: SidebarSearchRow,
   schedules: SidebarSchedulesRow,
   notes: SidebarNotesRow,
+  spend: SidebarSpendRow,
 };
 
 const styles = StyleSheet.create((theme) => ({

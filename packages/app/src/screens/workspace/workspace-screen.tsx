@@ -224,6 +224,7 @@ import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
 } from "@/screens/workspace/workspace-header-menu";
+import { useSpendMenuChat, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
 import { PluginHeaderButtons } from "@/plugins";
 import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
 import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
@@ -496,6 +497,7 @@ interface WorkspaceHeaderTitleBarProps {
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
+  activeChat: SpendMenuChat | null;
 }
 
 function WorkspaceHeaderTitleBar({
@@ -512,6 +514,7 @@ function WorkspaceHeaderTitleBar({
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
+  activeChat,
 }: WorkspaceHeaderTitleBarProps) {
   const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
   return (
@@ -541,6 +544,7 @@ function WorkspaceHeaderTitleBar({
             onCopyWorkspacePath={onCopyWorkspacePath}
             onCopyBranchName={onCopyBranchName}
             onOpenSetupTab={onOpenSetupTab}
+            activeChat={activeChat}
           />
         </View>
       )}
@@ -3248,6 +3252,7 @@ function WorkspaceScreenContent({
   });
 
   const agentTaskUrl = useAgentTaskUrl(normalizedServerId, activeTabDescriptor);
+  const activeSpendChat = useSpendMenuChat(normalizedServerId, activeTabDescriptor);
   const explorerControls = useWorkspaceExplorerControls({
     hasWorkspace: !!workspaceDirectory,
     compact: isMobile,
@@ -3379,6 +3384,7 @@ function WorkspaceScreenContent({
                 onCopyWorkspacePath={handleCopyWorkspacePath}
                 onCopyBranchName={handleCopyBranchName}
                 onOpenSetupTab={handleOpenSetupTab}
+                activeChat={activeSpendChat}
               />
             </>
           }
@@ -3386,6 +3392,7 @@ function WorkspaceScreenContent({
         />
       ) : null,
     [
+      activeSpendChat,
       canOpenImportSheet,
       currentBranchName,
       handleCopyBranchName,
@@ -3501,11 +3508,13 @@ function WorkspaceScreenContent({
             onCopyWorkspacePath={handleCopyWorkspacePath}
             onCopyBranchName={handleCopyBranchName}
             onOpenSetupTab={handleOpenSetupTab}
+            activeChat={activeSpendChat}
           />
         </CompactWorkspaceHeader>
       );
     },
     [
+      activeSpendChat,
       agentTaskUrl,
       renderWorkspaceTabSwitcher,
       explorerControls.inDesktopTitlebar,

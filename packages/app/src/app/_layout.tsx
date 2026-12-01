@@ -914,6 +914,7 @@ function AppWithSidebar({ children }: { children: ReactNode }) {
       pathname === "/schedules" ||
       pathname === "/notes" ||
       pathname === "/needs-you" ||
+      pathname === "/spend" ||
       pathname === "/saved" ||
       pathname === "/saved/file" ||
       routeHasKnownHost);
@@ -954,6 +955,7 @@ function RootStack() {
         <Stack.Screen name="schedules" />
         <Stack.Screen name="notes" />
         <Stack.Screen name="needs-you" />
+        <Stack.Screen name="spend" />
         <Stack.Screen name="saved/index" />
         <Stack.Screen name="saved/file" />
       </Stack.Protected>

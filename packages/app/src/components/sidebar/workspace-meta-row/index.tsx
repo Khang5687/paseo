@@ -81,6 +81,7 @@ export function WorkspaceMetaRow({
   nextRunAt = null,
   waitingOn = null,
   steps = null,
+  paused = false,
   labels = EMPTY_LABELS,
   waitingFor = null,
   workspace = null,
@@ -97,6 +98,8 @@ export function WorkspaceMetaRow({
   waitingOn?: string | null;
   /** How far the working chat is through its own to-do list. Previews have none. */
   steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). Previews have none. */
+  paused?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
   /** What a settled chat waits on, said in words on the line (phones; desktop uses a tooltip). */
   waitingFor?: WaitCounts | null;
@@ -115,6 +118,7 @@ export function WorkspaceMetaRow({
     nextRunAt,
     waitingOn,
     steps,
+    paused,
     labels,
     visible: rowItems,
     checksDisplay,
@@ -194,7 +198,21 @@ function MetaItemNode({
       </View>
     );
   }
+  if (item.kind === "paused") {
+    return <PausedItem />;
+  }
   return <ServiceItem summary={item.summary} />;
+}
+
+function PausedItem() {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-paused">
+      <Text style={styles.prText} numberOfLines={1}>
+        {t("spend.paused")}
+      </Text>
+    </View>
+  );
 }
 
 function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string }) {

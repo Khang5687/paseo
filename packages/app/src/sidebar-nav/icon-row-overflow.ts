@@ -12,8 +12,9 @@ const BUILTIN_KEEP_RANK: Record<string, number> = {
   history: 2,
   schedules: 3,
   notes: 4,
+  spend: 5,
 };
-const PLUGIN_KEEP_RANK = 5;
+const PLUGIN_KEEP_RANK = 6;
 
 export function sidebarNavItemKeepRank(item: SidebarNavItem<"header">): number {
   if (item.kind === "plugin") return PLUGIN_KEEP_RANK;

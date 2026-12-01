@@ -96,11 +96,12 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
 
 function projectQueue(
   agent: Agent,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason"> {
+): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"> {
   return {
     ...(agent.queuedMessages ? { queuedMessages: agent.queuedMessages } : {}),
     ...(agent.queuePaused ? { queuePaused: agent.queuePaused } : {}),
     ...(agent.queuePauseReason ? { queuePauseReason: agent.queuePauseReason } : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
   };
 }
 
@@ -189,5 +190,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     ownerTodos: snapshot.ownerTodos,
     // COMPAT(todoProgress): fork; absent on upstream daemons.
     todoProgress: snapshot.todoProgress,
+    // COMPAT(spend): fork; absent on daemons without `features.spend`.
+    pausedAt: snapshot.pausedAt,
   };
 }

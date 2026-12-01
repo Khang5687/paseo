@@ -682,6 +682,12 @@ interface ManagedAgentBase {
    */
   queuePauseReason?: string;
   /**
+   * Fork (docs/spend.md): when the owner paused the chat. While set, nothing but the owner's own
+   * message starts a turn: the queue does not drain, agent messages wait, and `startAgentRun`
+   * refuses. Persisted with the record; absent when not paused.
+   */
+  pausedAt?: string;
+  /**
    * ❓ questions from the agent's replies that no user message has answered yet, oldest first
    * (see text-questions.ts). Persisted with the record; absent means none.
    */
@@ -2061,6 +2067,7 @@ export class AgentManager {
       attention?: AttentionState;
       queuedMessages?: AgentQueuedMessagePayload[];
       queuePaused?: boolean;
+      pausedAt?: string;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
@@ -2113,6 +2120,7 @@ export class AgentManager {
       attention?: AttentionState;
       queuedMessages?: AgentQueuedMessagePayload[];
       queuePaused?: boolean;
+      pausedAt?: string;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
@@ -2510,6 +2518,7 @@ export class AgentManager {
         attention: preservedAttention,
         queuedMessages: existing.queuedMessages,
         queuePaused: existing.queuePaused,
+        pausedAt: existing.pausedAt,
         queuePauseReason: existing.queuePauseReason,
         openQuestions: existing.openQuestions,
         ownerTodos: existing.ownerTodos,
@@ -3006,6 +3015,7 @@ export class AgentManager {
         internal: record.internal,
         queuedMessages: record.queuedMessages ?? [],
         queuePaused: record.queuePaused ?? false,
+        pausedAt: record.pausedAt,
         queuePauseReason: record.queuePauseReason,
         openQuestions: record.openQuestions,
         ownerTodos: record.ownerTodos,
@@ -3371,6 +3381,38 @@ export class AgentManager {
       await this.persistSnapshot(agent);
       this.emitState(agent, { persist: false });
       return paused;
+    });
+  }
+
+  /**
+   * Pauses the chat after its current turn, or resumes it (docs/spend.md). The current turn is
+   * left alone. Works on a stored-only agent too, so a chat can be resumed before it loads.
+   * Returns false when nothing changed.
+   */
+  async setPaused(agentId: string, paused: boolean): Promise<boolean> {
+    return await this.runLifecycleMutation(agentId, async () => {
+      const pausedAt = paused ? new Date().toISOString() : undefined;
+      const agent = this.agents.get(agentId);
+      if (!agent) {
+        const registry = this.requireRegistry();
+        const record = await registry.get(agentId);
+        if (!record) throw new Error(`Agent not found: ${agentId}`);
+        if (Boolean(record.pausedAt) === paused) return false;
+        const { pausedAt: _previous, ...rest } = record;
+        const nextRecord: StoredAgentRecord = {
+          ...rest,
+          updatedAt: this.nextStoredUpdatedAt(record),
+          ...(pausedAt ? { pausedAt } : {}),
+        };
+        await registry.upsert(nextRecord);
+        this.dispatchStoredAgentState(nextRecord);
+        return true;
+      }
+      if (Boolean(agent.pausedAt) === paused) return false;
+      agent.pausedAt = pausedAt;
+      await this.persistSnapshot(agent);
+      this.emitState(agent, { persist: false });
+      return true;
     });
   }
 
@@ -5497,6 +5539,7 @@ export class AgentManager {
       attention?: AttentionState;
       queuedMessages?: AgentQueuedMessagePayload[];
       queuePaused?: boolean;
+      pausedAt?: string;
       queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
@@ -5719,6 +5762,7 @@ export class AgentManager {
           owner?: AgentOwner;
           queuedMessages?: AgentQueuedMessagePayload[];
           queuePaused?: boolean;
+          pausedAt?: string;
           queuePauseReason?: string;
           openQuestions?: AgentOpenQuestion[];
           ownerTodos?: AgentOwnerTodo[];
@@ -5773,6 +5817,7 @@ export class AgentManager {
       ...agentEntityData(options),
       queuedMessages: options.queuedMessages ?? [],
       queuePaused: options.queuePaused ?? false,
+      pausedAt: options.pausedAt,
       queuePauseReason: options.queuePauseReason,
       openQuestions: options.openQuestions,
       ownerTodos: options.ownerTodos,

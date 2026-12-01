@@ -15,6 +15,12 @@ export const AndroidImportance = { DEFAULT: 3 } as const;
 
 export const SchedulableTriggerInputTypes = { DATE: "date" } as const;
 
+export const DEFAULT_ACTION_IDENTIFIER = "expo.modules.notifications.actions.DEFAULT";
+
+export async function setNotificationCategoryAsync() {
+  return null;
+}
+
 export async function getPermissionsAsync() {
   return DENIED_NOTIFICATION_PERMISSION;
 }

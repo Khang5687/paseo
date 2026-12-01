@@ -119,6 +119,7 @@ export function toStoredAgentRecord(
     ...(agent.queuePaused && agent.queuePauseReason
       ? { queuePauseReason: agent.queuePauseReason }
       : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
   } satisfies StoredAgentRecord;
 }
 
@@ -367,14 +368,19 @@ export function buildStoredAgentPayload(
 }
 
 function projectStoredQueue(
-  record: Pick<StoredAgentRecord, "queuedMessages" | "queuePaused" | "queuePauseReason">,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason"> {
+  record: Pick<
+    StoredAgentRecord,
+    "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"
+  >,
+): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"> {
   return {
     queuedMessages: (record.queuedMessages ?? []).map(summarizeQueuedMessage),
     ...(record.queuePaused ? { queuePaused: true } : {}),
     ...(record.queuePaused && record.queuePauseReason
       ? { queuePauseReason: record.queuePauseReason }
       : {}),
+    // Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+    ...(record.pausedAt ? { pausedAt: record.pausedAt } : {}),
   };
 }
 

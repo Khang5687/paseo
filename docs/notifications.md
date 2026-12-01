@@ -97,6 +97,9 @@ cancelled. Web has no local reminders.
 
 Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
 
+The spend warning is the one push with action buttons, Open and Pause it, under the
+`spend_warning` category; the router pauses the chat, then opens it. See [spend.md](spend.md).
+
 ## Startup and verification
 
 Wait for the root navigator, host registry, remembered selection, and startup

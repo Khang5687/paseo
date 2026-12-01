@@ -21,6 +21,7 @@ import {
 } from "@getpaseo/protocol/messages";
 import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
 import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
+import type { SpendWarningConfig } from "@getpaseo/protocol/spend/schemas";
 import { mergeSpeechSettingsPatch, type SpeechSettingsOwner } from "./speech/speech-settings.js";
 
 export type { MutableDaemonConfig, MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
@@ -42,6 +43,7 @@ interface SupportedMutableConfigPatch {
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
   draftHistoryRetentionDays?: number;
+  spendWarning?: SpendWarningConfig;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   appendSystemPrompt?: string;
@@ -343,6 +345,7 @@ const RELOADABLE_PATHS = [
   "app.baseUrl",
   "agents.idleRuntimeCleanup",
   "agents.draftHistoryRetentionDays",
+  "agents.spendWarning",
   "agents.resumeOnStartup",
   "agents.resumePrompt",
   "agents.providers",
@@ -373,6 +376,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["app.baseUrl", "app.baseUrl"],
   ["agents.idleRuntimeCleanup", "idleRuntimeCleanup"],
   ["agents.draftHistoryRetentionDays", "draftHistoryRetentionDays"],
+  ["agents.spendWarning", "spendWarning"],
   ["agents.resumeOnStartup", "resumeOnStartup"],
   ["agents.resumePrompt", "resumePrompt"],
   ["agents.providers", "providers"],
@@ -481,6 +485,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       ? { enableTerminalAgentHooks: patch.enableTerminalAgentHooks }
       : {}),
     ...agentHousekeepingPatch(patch),
+    ...(patch.spendWarning !== undefined ? { spendWarning: patch.spendWarning } : {}),
     ...(patch.appendSystemPrompt !== undefined
       ? { appendSystemPrompt: patch.appendSystemPrompt }
       : {}),
@@ -1017,6 +1022,7 @@ function mergeMutableAgentPatch(
     patch.providers === undefined &&
     patch.metadataGeneration === undefined &&
     patch.featureDefaults === undefined &&
+    patch.spendWarning === undefined &&
     patch.skills === undefined &&
     !hasRestartRecoveryPatch(patch) &&
     Object.keys(housekeeping).length === 0 &&
@@ -1049,6 +1055,11 @@ function mergeMutableAgentPatch(
 
   if (patch.skills?.selection !== undefined) {
     next["skills"] = { selection: patch.skills.selection };
+  }
+
+  // A partial edit (only the amount) keeps the other spend warning fields on disk.
+  if (patch.spendWarning !== undefined) {
+    next["spendWarning"] = { ...persistedAgents?.spendWarning, ...patch.spendWarning };
   }
 
   Object.assign(next, restartRecoveryPatch(patch), housekeeping);

@@ -157,6 +157,11 @@ it through the `agent.queue.*` RPCs: `add`, `update`, `remove`, `move`, `clear`,
 `send_now`. `remove` returns the full entry so the caller can put it back in a composer. `move`
 clamps the target index to the end of the list.
 
+`pausedAt` on the record is a different pause: the whole chat, not only its queue. The chat finishes
+its turn and then starts nothing (no queue drain, no agent messages, no schedules, no restart
+resume) until the owner sends a message or taps Resume. It comes from the spend warning's Pause it
+button and the chat's ⋯ menu; see [spend.md](spend.md#pause).
+
 The app keeps a per-client mirror of the entries it queued itself, keyed by the daemon's id
 (`packages/app/src/composer/daemon-queue.ts`). The daemon holds the wire form, which cannot be turned
 back into forge, workspace-file, or plugin composer attachments; a same-client edit restores from the

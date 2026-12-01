@@ -266,6 +266,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             nextRunAt={workspace.nextRunAt}
             waitingOn={workspace.waitingOn}
             steps={workspace.steps}
+            paused={workspace.paused}
             labels={labels}
             waitingFor={waitingFor}
             workspace={workspace}

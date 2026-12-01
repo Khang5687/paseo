@@ -124,6 +124,9 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   queuePaused: z.boolean().optional(),
   // Why the daemon paused the queue after a failed send; absent = no reason.
   queuePauseReason: z.string().optional(),
+  // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
+  // theirs or Resume. Absent = not paused.
+  pausedAt: z.string().optional(),
   background: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   owner: AgentOwnerSchema.optional(),
