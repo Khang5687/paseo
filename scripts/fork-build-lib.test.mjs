@@ -8,6 +8,8 @@ import {
   ANDROID_MIN_FREE_GB,
   buildMessage,
   checkoutProblem,
+  dispatchFailureReason,
+  githubCheckOutcome,
   hashInputs,
   MIN_FREE_GB,
   planBuilds,
@@ -144,4 +146,121 @@ test("fork-sync exit codes pick no agent, a skip, a resolver agent, or a crash",
   const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
   assert.match(syncAgentPrompt({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
   assert.match(syncAgentPrompt({ ...input, code: 1 }), /commits on top of it/);
+});
+
+test("a dispatch GitHub refuses or cannot reach names its reason, and every reason falls back", () => {
+  assert.match(
+    dispatchFailureReason(
+      "HTTP 422: Actions has been disabled for this repository. (https://api.github.com/repos/o/r/actions/workflows/1/dispatches)",
+    ),
+    /Actions is turned off/,
+  );
+  assert.match(
+    dispatchFailureReason("could not find any workflows named fork-check.yml"),
+    /fork-check\.yml is not on origin main yet/,
+  );
+  assert.match(
+    dispatchFailureReason(
+      "HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/workflows/fork-check.yml)",
+    ),
+    /not on origin main yet/,
+  );
+  assert.match(
+    dispatchFailureReason(
+      'Post "https://api.github.com/x": dial tcp: lookup api.github.com: no such host',
+    ),
+    /GitHub is unreachable/,
+  );
+  assert.match(
+    dispatchFailureReason("fatal: unable to access 'https://github.com/o/r.git/'"),
+    /unreachable/,
+  );
+  assert.match(
+    dispatchFailureReason("HTTP 401: Bad credentials"),
+    /gh could not start it \(HTTP 401/,
+  );
+});
+
+const queueFeature = {
+  pr: 58,
+  title: "keep images on queued messages",
+  tests: ["packages/app/src/composer/daemon-queue.test.ts"],
+  e2e: [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/skins.spec.ts",
+  ],
+};
+const jobOf = (name, conclusion = "success") => ({ name, conclusion, url: `https://gh/${name}` });
+
+test("a green run passes; the report names the run and every job", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "https://gh/run/1",
+    head: "abc1234 Merge #58",
+    jobs: [jobOf("fast"), jobOf("e2e 1/8"), jobOf("e2e 2/8")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true }, static: [{ name: "lint", ok: true }] },
+      { files: { [queueFeature.e2e[0]]: true } },
+      { files: { [queueFeature.e2e[1]]: true } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, true);
+  assert.match(outcome.report, /Fork check: PASS \(GitHub Actions\)/);
+  assert.match(outcome.report, /1 of 1 features pass/);
+  assert.match(outcome.report, /Run: https:\/\/gh\/run\/1/);
+});
+
+test("a spec that failed in one shard names the fork PR that lists it", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "https://gh/run/2",
+    head: "abc1234 Merge #58",
+    jobs: [jobOf("fast"), jobOf("e2e 1/8"), jobOf("e2e 2/8", "failure")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true } },
+      { files: { [queueFeature.e2e[0]]: true } },
+      { files: { [queueFeature.e2e[1]]: false, "packages/app/e2e/browser/orphan.spec.ts": false } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /FAIL #58 keep images on queued messages: .*skins\.spec\.ts/);
+  assert.match(outcome.report, /e2e 2\/8 FAILURE \(https:\/\/gh\/e2e 2\/8\)/);
+  assert.match(outcome.report, /Failed files no fork PR lists: .*orphan\.spec\.ts/);
+});
+
+test("a failed or cancelled job fails the check even when no result file came back", () => {
+  for (const conclusion of ["failure", "cancelled", "timed_out", "skipped", null]) {
+    const outcome = githubCheckOutcome({
+      runUrl: "u",
+      head: "h",
+      jobs: [jobOf("fast"), jobOf("e2e 3/8", conclusion)],
+      results: [{ files: { [queueFeature.tests[0]]: true } }],
+      features: [queueFeature],
+    });
+    assert.equal(outcome.ok, false, String(conclusion));
+  }
+  assert.equal(
+    githubCheckOutcome({ runUrl: "u", head: "h", jobs: [], results: [], features: [] }).ok,
+    false,
+  );
+});
+
+test("a failed typecheck from the fast job is reported and fails the check", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "u",
+    head: "h",
+    jobs: [jobOf("fast")],
+    results: [
+      {
+        files: {},
+        static: [
+          { name: "typecheck", ok: false },
+          { name: "lint", ok: true },
+        ],
+      },
+    ],
+    features: [],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /typecheck FAILED/);
 });

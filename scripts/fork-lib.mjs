@@ -105,8 +105,12 @@ export function vitestFileResults(report, root, files) {
   return new Map(files.map((file) => [file, byFile.get(file) ?? false]));
 }
 
-/** Per-file status from a Playwright JSON report; a file passes only if every test in it passed. */
-export function playwrightFileResults(report, testDir, files) {
+/**
+ * Per-file status from a Playwright JSON report; a file passes only if every test in it passed.
+ * A file the report does not mention counts as failed, except with `partial` (one `--shard` of a
+ * larger run), where it is left out of the map: another shard runs it.
+ */
+export function playwrightFileResults(report, testDir, files, { partial = false } = {}) {
   const okByFile = new Map();
   const visit = (suite, file) => {
     const suiteFile = suite.file ?? file;
@@ -116,7 +120,13 @@ export function playwrightFileResults(report, testDir, files) {
     for (const child of suite.suites ?? []) visit(child, suiteFile);
   };
   for (const suite of report?.suites ?? []) visit(suite, suite.file);
-  return new Map(files.map((file) => [file, okByFile.get(path.relative(testDir, file)) ?? false]));
+  const result = new Map();
+  for (const file of files) {
+    const ok = okByFile.get(path.relative(testDir, file));
+    if (ok !== undefined) result.set(file, ok);
+    else if (!partial) result.set(file, false);
+  }
+  return result;
 }
 
 /** Feature verdicts from per-file results. A feature with no file in `results` was not run. */
