@@ -108,7 +108,20 @@ function launch() {
 async function runWorker() {
   const resultPath = path.join(workerDir, "result.json");
   const stdout = openSync(path.join(workerDir, "stdout.log"), "w");
-  const stderr = openSync(path.join(workerDir, "stderr.log"), "w");
+  const stderrPath = path.join(workerDir, "stderr.log");
+  const stderr = openSync(stderrPath, "w");
+  // The asking agent's chat shows the release as a job row with time left (docs/script-jobs.md).
+  const jobId = scriptJob([
+    "start",
+    "--name",
+    "Fork release",
+    "--agent",
+    notifyId,
+    "--log",
+    stderrPath,
+    "--pid",
+    String(process.pid),
+  ]);
   const exitCode = await new Promise((resolve) => {
     const child = spawn("node", [path.join(root, "scripts/fork-release.mjs"), ...releaseArgs], {
       cwd: root,
@@ -122,6 +135,13 @@ async function runWorker() {
   closeSync(stderr);
 
   const result = existsSync(resultPath) ? JSON.parse(readFileSync(resultPath, "utf8")) : null;
+  if (jobId) {
+    const ok = exitCode === 0 && Boolean(result?.url);
+    const line = ok
+      ? `published ${result.tag}`
+      : (result?.error ?? `exit ${exitCode}`).split("\n")[0];
+    scriptJob(["end", jobId, "--status", ok ? "ok" : "failed", "--summary", line]);
+  }
   const messagePath = path.join(workerDir, "message.md");
   writeFileSync(messagePath, releaseMessage({ result, exitCode, notifyId, logDir: workerDir }));
   const sent = spawnSync(
@@ -135,4 +155,20 @@ async function runWorker() {
   writeFileSync(path.join(workerDir, "send.log"), log);
   process.stderr.write(log);
   return sent.status === 0 ? 0 : 1;
+}
+
+/** `paseo job start|end`; never fails the release. Returns the job id from `start`, or null. */
+function scriptJob(args) {
+  const run = spawnSync(paseoCli(), ["job", ...args, "--json"], { encoding: "utf8" });
+  if (run.status !== 0) {
+    process.stderr.write(
+      `[fork-release-bg] paseo job ${args[0]}: exit ${run.status}\n${run.stderr}`,
+    );
+    return null;
+  }
+  try {
+    return JSON.parse(run.stdout).jobId ?? null;
+  } catch {
+    return null;
+  }
 }

@@ -25,9 +25,9 @@ paseo job end "$id" --status ok --summary "build OK"
 - A host without the feature (`server_info.features.scriptJobs`) exits with
   `DAEMON_UPDATE_REQUIRED`.
 
-Registering never fails the script: `scripts/fork-build-bg.mjs` calls the CLI through a helper
-that logs and carries on when the daemon cannot be reached. A fork release script adds the same two
-calls, `--name "Fork release"`, around its work.
+Registering never fails the script: `scripts/fork-build-bg.mjs` and `scripts/fork-release-bg.mjs`
+(`--name "Fork release"`) call the CLI through a helper that logs and carries on when the daemon
+cannot be reached.
 
 ## Time left
 
