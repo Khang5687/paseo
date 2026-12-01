@@ -15,7 +15,15 @@
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -118,6 +126,11 @@ const testFiles = active.flatMap((f) => f.tests).filter((f) => existsSync(path.j
 
 async function staticStep() {
   if (args["no-static"]) return;
+  // Expo writes the typed route list to this gitignored file whenever Metro starts, and nothing
+  // refreshes it before typecheck. A list from an older checkout lacks routes a PR adds, so
+  // `router.push("/spend")` failed to typecheck on a correct tree (2026-12-01 build). Without the
+  // file, routes are plain strings, the same as a clean CI checkout; the e2e Metro writes it again.
+  rmSync(path.join(root, "packages/app/.expo/types/router.d.ts"), { force: true });
   staticResults.push({
     name: "typecheck",
     ...(await run("typecheck", "npm", ["run", "typecheck"])),
