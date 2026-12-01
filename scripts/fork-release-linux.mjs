@@ -68,7 +68,13 @@ const added = spawnSync("git", ["worktree", "add", "--detach", tree, args.sha], 
 if (added.status !== 0) fail(`git worktree add ${args.sha} failed`);
 
 // The smoke launch needs a display; it stays off. Everything else is upstream's Linux job.
-const env = { ...process.env, PASEO_DESKTOP_SMOKE: "" };
+// Node's default heap here is about 2 GB, which the server's tsc build outgrows
+// (2026-12-01 release: "Reached heap limit ... JavaScript heap out of memory" at 2030 MB).
+const env = {
+  ...process.env,
+  PASEO_DESKTOP_SMOKE: "",
+  NODE_OPTIONS: [process.env.NODE_OPTIONS, "--max-old-space-size=6144"].filter(Boolean).join(" "),
+};
 step("npm ci", "heavy", ["node", "scripts/npm-retry.mjs", "ci"], { env });
 step(
   "build desktop",
