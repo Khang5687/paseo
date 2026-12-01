@@ -55,17 +55,23 @@ export function confirmArchive(input: ArchiveConfirmInput): Promise<boolean> {
  * Confirmation for archiving an agent by closing its tab. A running agent gets the stronger
  * warning because archiving stops it.
  */
-export function confirmArchiveAgentTab(
+export function buildArchiveAgentTabDialog(
   agent: { title?: string | null; status?: string | null } | null,
-): Promise<boolean> {
+): ConfirmDialogInput {
   if (agent?.status === "running") {
-    return confirmDialog({
+    return {
       title: i18n.t("workspace.tabs.confirmations.archiveRunningAgentTitle"),
       message: i18n.t("workspace.tabs.confirmations.archiveRunningAgentMessage"),
       confirmLabel: i18n.t("workspace.tabs.confirmations.archive"),
       cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
       destructive: true,
-    });
+    };
   }
-  return confirmArchive({ subject: "agent", name: agent?.title });
+  return buildArchiveConfirmDialog({ subject: "agent", name: agent?.title });
+}
+
+export function confirmArchiveAgentTab(
+  agent: { title?: string | null; status?: string | null } | null,
+): Promise<boolean> {
+  return confirmDialog(buildArchiveAgentTabDialog(agent));
 }

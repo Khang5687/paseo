@@ -191,14 +191,17 @@ function mentionedLabels(text: string): string[] {
  * the agent stops listing goes away, and an item the owner ticked off (`done`, normalized words)
  * stays away. Commands come from this reply first, then the earlier list, then older replies.
  */
-export function applyReplyTodos(input: {
+export async function applyReplyTodos(input: {
   previous: readonly AgentOwnerTodo[] | undefined;
   done: readonly string[] | undefined;
   reply: string | null | undefined;
-  /** Older assistant replies, newest first; read only for a command this reply does not give. */
-  earlierReplies: () => Iterable<string>;
+  /**
+   * Hands older assistant replies to `visit`, newest first, until it returns true. Called only
+   * for a command this reply does not give.
+   */
+  scanEarlierReplies: (visit: (reply: string) => boolean) => Promise<void>;
   now: string;
-}): AgentOwnerTodo[] | null {
+}): Promise<AgentOwnerTodo[] | null> {
   const texts = parseOwnerTodoTexts(input.reply);
   if (texts === null) return null;
   const done = new Set(input.done ?? []);
@@ -213,12 +216,12 @@ export function applyReplyTodos(input: {
     texts.flatMap((text) => mentionedLabels(text)).filter((label) => !known.has(label)),
   );
   if (missing.size > 0) {
-    for (const earlier of input.earlierReplies()) {
+    await input.scanEarlierReplies((earlier) => {
       for (const [label, command] of parseReplyCommands(earlier)) {
         if (missing.delete(label)) known.set(label, command);
       }
-      if (missing.size === 0) break;
-    }
+      return missing.size === 0;
+    });
   }
   const todos: AgentOwnerTodo[] = [];
   for (const text of texts) {
