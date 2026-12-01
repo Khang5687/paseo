@@ -19,6 +19,7 @@ function agent(input: {
   background?: boolean;
   nextRunAt?: string;
   waitingOn?: string;
+  pausedAt?: string;
 }): Agent {
   return {
     serverId: "host-a",
@@ -74,10 +75,42 @@ function agent(input: {
     ...(input.waitingOn !== undefined
       ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOn } } }
       : {}),
+    ...(input.pausedAt ? { pausedAt: input.pausedAt } : {}),
   };
 }
 
 describe("workspace agent activity index", () => {
+  it("marks a workspace paused when any of its root chats is paused, not only the latest", () => {
+    const index = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "paused",
+          agent({
+            id: "paused",
+            workspaceId: "workspace-a",
+            pausedAt: "2026-06-01T10:30:00.000Z",
+            updatedAt: "2026-06-01T10:00:00.000Z",
+          }),
+        ],
+        [
+          "newer",
+          agent({
+            id: "newer",
+            workspaceId: "workspace-a",
+            status: "running",
+            updatedAt: "2026-06-01T11:00:00.000Z",
+          }),
+        ],
+        [
+          "other",
+          agent({ id: "other", workspaceId: "workspace-b", updatedAt: "2026-06-01T11:00:00.000Z" }),
+        ],
+      ]),
+    );
+    expect(index.get("workspace-a")).toMatchObject({ agentId: "newer", paused: true });
+    expect(index.get("workspace-b")?.paused).toBeUndefined();
+  });
+
   it("uses turn liveness for running while preserving protocol lifecycle states", () => {
     const result = buildWorkspaceAgentActivityIndex(
       new Map([

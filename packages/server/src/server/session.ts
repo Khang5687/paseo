@@ -146,6 +146,8 @@ import type { ForkUpdatesService } from "./fork-updates/service.js";
 import { ForkUpdatesSession } from "./fork-updates/session.js";
 import type { ScriptJobs } from "./agent/script-jobs/index.js";
 import { ScriptJobsSession } from "./agent/script-jobs/session.js";
+import { SpendSession } from "./spend/session.js";
+import type { SpendTracker } from "./spend/tracker.js";
 
 import {
   AgentManager,
@@ -603,6 +605,8 @@ export interface SessionOptions {
   forkUpdates?: ForkUpdatesService;
   /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
   scriptJobs?: ScriptJobs;
+  /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
+  spendTracker?: SpendTracker;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -921,6 +925,31 @@ export class Session {
     );
   }
 
+  private createSpendSession(
+    options: SessionOptions,
+    tracker: SpendTracker | undefined,
+  ): SpendSession | null {
+    if (!tracker) return null;
+    return new SpendSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      tracker,
+      agentManager: options.agentManager,
+      agentStorage: options.agentStorage,
+      agentMessageQueue: options.agentMessageQueue,
+      workspaceRegistry: options.workspaceRegistry,
+      projectRegistry: options.projectRegistry,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+      logger: this.sessionLogger,
+    });
+  }
+
+  /** The owner's own message resumes a paused chat before it is sent (docs/spend.md). */
+  private async resumePausedForOwner(agentId: string): Promise<void> {
+    const live = this.agentManager.getAgent(agentId);
+    const pausedAt = live ? live.pausedAt : (await this.agentStorage.get(agentId))?.pausedAt;
+    if (pausedAt) await this.agentManager.setPaused(agentId, false);
+  }
+
   private createFileSendSession(fileSend: FileSendBundle | undefined): FileSendSession | null {
     if (!fileSend) return null;
     return new FileSendSession(
@@ -1044,6 +1073,7 @@ export class Session {
   private readonly fileSendSession: FileSendSession | null;
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly scriptJobsSession: ScriptJobsSession | null;
+  private readonly spendSession: SpendSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1119,6 +1149,7 @@ export class Session {
       fileSend,
       forkUpdates,
       scriptJobs,
+      spendTracker,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1209,6 +1240,7 @@ export class Session {
     this.fileSendSession = this.createFileSendSession(fileSend);
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
+    this.spendSession = this.createSpendSession(options, spendTracker);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -4078,7 +4110,8 @@ export class Session {
       this.fileSendSession?.dispatch(msg, source) ??
       this.fileCopiesSession?.dispatch(msg, source) ??
       this.forkUpdatesSession?.dispatch(msg, source) ??
-      this.scriptJobsSession?.dispatch(msg, source)
+      this.scriptJobsSession?.dispatch(msg, source) ??
+      this.spendSession?.dispatch(msg, source)
     );
   }
 
@@ -5410,6 +5443,7 @@ export class Session {
     });
 
     try {
+      await this.resumePausedForOwner(agentId);
       await sendPromptToAgent({
         agentMessages: this.agentMessages,
         agentManager: this.agentManager,
@@ -10669,6 +10703,7 @@ export class Session {
     }
     try {
       await assertUploadedFilesExist(msg.attachments);
+      await this.resumePausedForOwner(resolved.agentId);
       const message = await this.agentManager.addQueuedMessage(resolved.agentId, {
         text: msg.text,
         images: msg.images,
@@ -10939,6 +10974,7 @@ export class Session {
       return;
     }
     try {
+      await this.resumePausedForOwner(resolved.agentId);
       await this.agentMessageQueue.sendNow(
         resolved.agentId,
         msg.messageId,
@@ -11180,7 +11216,10 @@ export class Session {
       let deliveryStatus: "queued" | undefined;
       let queuedReceipt: { activeTurnBehavior: AgentMessageBehavior; guidance: string } | undefined;
       const send = async (beforeDispatch: () => Promise<void>) => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        if (!msg.sourceAgentId) {
+          await this.prepareAgentMessage(agentId, msg.text);
+          await this.resumePausedForOwner(agentId);
+        }
         if (msg.sourceAgentId || requested === "queue") {
           await beforeDispatch();
           const receipt = this.agentMessages.enqueue({

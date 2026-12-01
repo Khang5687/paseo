@@ -52,6 +52,11 @@ const MOCK_LOAD_TEST_INTERVAL_MS = 40;
 function getPositiveFeatureInteger(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
+/** `mockTurnCostUsd`: dollars each finished turn adds to the session's cost total; 0 when unset. */
+function getMockTurnCostUsd(config: AgentSessionConfig): number {
+  const value = config.providerOptions?.mockTurnCostUsd;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
 const ONE_PIXEL_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl4Kj8AAAAASUVORK5CYII=";
 
@@ -868,6 +873,9 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly rewindError: string | null;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
+  /** `mockTurnCostUsd`: dollars each finished turn adds to a running cost total (spend e2e). */
+  private readonly turnCostUsd: number;
+  private totalCostUsd = 0;
 
   constructor(options: {
     config: AgentSessionConfig;
@@ -913,6 +921,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.remainingSteerFailures = getPositiveFeatureInteger(
       options.config.providerOptions?.mockSteerAmbiguousFailures,
     );
+    this.turnCostUsd = getMockTurnCostUsd(options.config);
   }
 
   usageSession() {
@@ -1529,14 +1538,17 @@ export class MockLoadTestAgentSession implements AgentSession {
       messageId: turn.assistantMessageId,
     });
     this.activeTurn = null;
+    const cost = this.addTurnCost();
     this.emit({
       type: "turn_completed",
       provider: this.provider,
       turnId: turn.turnId,
+      ...(cost ? { usage: cost } : {}),
     });
     turn.resolve({
       sessionId: this.id,
       finalText,
+      ...(cost ? { usage: cost } : {}),
       timeline: [
         {
           type: "assistant_message",
@@ -1863,6 +1875,13 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.finishTurnWithText(turn, "Synthetic load test complete");
   }
 
+  /** The running cost total after this turn, when `mockTurnCostUsd` is set. */
+  private addTurnCost(): { totalCostUsd: number } | null {
+    if (this.turnCostUsd <= 0) return null;
+    this.totalCostUsd += this.turnCostUsd;
+    return { totalCostUsd: this.totalCostUsd };
+  }
+
   private finishTurnWithText(turn: ActiveTurn, finalText: string): void {
     this.activeTurn = null;
     const usage = {
@@ -1870,6 +1889,7 @@ export class MockLoadTestAgentSession implements AgentSession {
       outputTokens: turn.emittedTokens,
       contextWindowUsedTokens: turn.emittedTokens * 2,
       contextWindowMaxTokens: 128_000,
+      ...this.addTurnCost(),
     };
     this.emit({
       type: "turn_completed",

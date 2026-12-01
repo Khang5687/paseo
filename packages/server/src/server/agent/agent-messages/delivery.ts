@@ -111,6 +111,11 @@ interface Dependencies {
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
+  /**
+   * Fork (docs/spend.md): the owner paused the recipient. Nothing is released until it resumes;
+   * the recipient's next state change after the resume releases what waited.
+   */
+  isPaused?: (recipientId: string) => boolean;
   /** Notify when recipient state changes; admission still checks whether it is idle. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** Notify before a recipient's turn is stopped with no prompt replacing it. */
@@ -236,6 +241,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const isRunning = (recipientId: string): boolean =>
     Boolean(dependencies.isRunning?.(recipientId));
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
+  const isPaused = (recipientId: string): boolean => Boolean(dependencies.isPaused?.(recipientId));
 
   /** Tells whether a Stop has reached the recipient since this call. */
   function watchForStop(inbox: Inbox): () => boolean {
@@ -424,6 +430,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     ahead: Admitted[],
     stopped: () => boolean,
   ): Promise<void> {
+    if (isPaused(recipientId)) return;
     const urgent = ahead.filter(isUrgent);
     if (urgent.length) {
       // A command the provider runs beside the turn replaces nothing, so it takes nothing along.
@@ -472,6 +479,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.cancelTimer();
     inbox.cancelCap();
     inbox.phase = "waiting";
+    // A paused recipient polls nothing; its resume is a state change, which calls this again.
+    if (isPaused(recipientId)) return;
     const running = isRunning(recipientId);
     if (running) inbox.cancelTimer = schedule(QUIET_MS, () => attempt(recipientId));
     const nothingToOffer = !dependencies.tryRunOutOfBand || !inbox.messages.some(isOfferable);
@@ -603,7 +612,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
     hasPending(recipientId) {
       const inbox = inboxes.get(recipientId);
-      return inbox !== undefined && inbox.phase !== "held";
+      return inbox !== undefined && inbox.phase !== "held" && !isPaused(recipientId);
     },
     enqueue(message) {
       if (closed) throw new Error("Agent message delivery is closed");
@@ -677,7 +686,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       let unsubscribeCheckpoint: (() => void) | undefined;
       const checkpoint = new Promise<void>((resolve) => {
         const check = () => {
-          if (dependencies.hasPendingPermission?.(recipientId) || isHeld(recipientId)) resolve();
+          if (
+            dependencies.hasPendingPermission?.(recipientId) ||
+            isHeld(recipientId) ||
+            isPaused(recipientId)
+          )
+            resolve();
         };
         unsubscribeCheckpoint = dependencies.subscribe?.((agentId) => {
           if (agentId === recipientId) check();

@@ -637,6 +637,7 @@ export type ResolvedDaemonSettings = Pick<
   | "appBaseUrl"
   | "idleRuntimeCleanup"
   | "draftHistoryRetentionDays"
+  | "spendWarning"
   | "resumeOnStartup"
   | "resumePrompt"
   | "providerCatalogRefreshTimeoutMs"
@@ -886,6 +887,7 @@ function resolveAgentRuntimeConfig(agents: PersistedConfig["agents"]) {
     metadataGeneration: agents?.metadataGeneration,
     featureDefaults: agents?.featureDefaults,
     draftHistoryRetentionDays: agents?.draftHistoryRetentionDays,
+    spendWarning: agents?.spendWarning,
   };
 }
 

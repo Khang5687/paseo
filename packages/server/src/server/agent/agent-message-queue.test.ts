@@ -9,6 +9,7 @@ import { AgentManager, type ManagedAgent } from "./agent-manager.js";
 import { AgentMessageQueueDispatcher } from "./agent-message-queue.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { toAgentPayload } from "./agent-projections.js";
+import { AgentPausedError, sendPromptToAgent } from "./agent-prompt.js";
 import { AgentStorage } from "./agent-storage.js";
 import type {
   AgentClient,
@@ -756,4 +757,67 @@ test("a prompt the provider admitted is not requeued when its run start times ou
   expect(admitted).toHaveLength(1);
   expect(manager.getAgent(agentId)?.queuedMessages).toEqual([second]);
   lateStart.resolve({ turnId: "late-turn" });
+});
+
+test("a paused chat finishes its turn, then holds its queue and agent messages and refuses new turns until resumed", async () => {
+  const { agentId, session } = await createRunningAgent();
+  const queued = await manager.addQueuedMessage(agentId, { text: "queued by the owner" });
+  const messages = createTestAgentMessages({
+    agentManager: manager,
+    agentStorage: storage,
+    logger,
+  });
+
+  expect(await manager.setPaused(agentId, true)).toBe(true);
+  const pausedAt = manager.getAgent(agentId)?.pausedAt;
+  expect(pausedAt).toEqual(expect.any(String));
+  expect(toAgentPayload(manager.getAgent(agentId)!).pausedAt).toBe(pausedAt);
+  await storage.flush();
+  expect((await storage.get(agentId))?.pausedAt).toBe(pausedAt);
+
+  const receipt = messages.enqueue({
+    recipientId: agentId,
+    prompt: "from another agent",
+    source: { kind: "agent-message", agentId: "other-agent" },
+  });
+  void receipt.dispatched.catch(() => undefined);
+
+  // The current turn is left alone; nothing starts after it.
+  session.completeTurn(session.turns[0].turnId);
+  await waitForLifecycle(manager, agentId, "idle");
+  dispatcher.drainIfIdle(agentId);
+  // Runs in the agent's lifecycle lane, after any dispatch the idle state could have started.
+  expect(await manager.setPaused(agentId, true)).toBe(false);
+  // The test delivery schedules its attempts with setTimeout(0); let one run.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(session.turns).toHaveLength(1);
+  expect(manager.getAgent(agentId)?.queuedMessages).toEqual([queued]);
+  expect(messages.hasPending(agentId)).toBe(false);
+
+  await expect(
+    sendPromptToAgent({
+      agentMessages: messages,
+      agentManager: manager,
+      agentStorage: storage,
+      agentId,
+      prompt: "a schedule or another tool",
+      logger,
+    }),
+  ).rejects.toBeInstanceOf(AgentPausedError);
+  expect(session.turns).toHaveLength(1);
+
+  // Resume: what waited goes out again, one turn after the other (which first is a race between
+  // the queue and the agent-message inbox, both woken by the same state change).
+  const resumed = session.waitForNextTurn();
+  expect(await manager.setPaused(agentId, false)).toBe(true);
+  dispatcher.drainIfIdle(agentId);
+  const firstPrompt = promptText((await resumed).prompt);
+  expect(toAgentPayload(manager.getAgent(agentId)!)).not.toHaveProperty("pausedAt");
+
+  const next = session.waitForNextTurn();
+  session.completeTurn(session.turns[1].turnId);
+  const secondPrompt = promptText((await next).prompt);
+  expect([firstPrompt, secondPrompt].join("\n")).toContain("queued by the owner");
+  expect([firstPrompt, secondPrompt].join("\n")).toContain("from another agent");
+  await messages.close();
 });

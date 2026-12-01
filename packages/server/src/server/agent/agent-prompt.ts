@@ -34,6 +34,12 @@ export class AgentTurnBusyError extends Error {}
 /** The turn a steer targeted ended or changed before the provider took the steer. */
 export class AgentTurnChangedError extends Error {}
 
+/**
+ * Fork (docs/spend.md): the owner paused the chat. Only the owner's own message starts a turn on
+ * it, and that path resumes the chat before sending.
+ */
+export class AgentPausedError extends Error {}
+
 export interface StartAgentRunOptions {
   idleOnly?: boolean;
   /** Skip plugin-reload lifecycle checks when caller already holds the agent lifecycle lock. */
@@ -195,6 +201,7 @@ export async function startAgentRun(
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
+  throwIfPaused(agentManager, agentId);
   const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
   try {
     return await startAgentRunWithPluginRecovery(
@@ -208,6 +215,12 @@ export async function startAgentRun(
   } catch (error) {
     promptStart.end();
     throw error;
+  }
+}
+
+function throwIfPaused(agentManager: AgentRunController, agentId: string): void {
+  if (agentManager.getAgent(agentId)?.pausedAt) {
+    throw new AgentPausedError(`Agent ${agentId} is paused; the owner's next message resumes it`);
   }
 }
 

@@ -164,6 +164,13 @@ import {
   ScriptJobStartResponseSchema,
 } from "./script-jobs/schemas.js";
 import {
+  AgentPauseSetRequestSchema,
+  AgentPauseSetResponseSchema,
+  SpendGetReportRequestSchema,
+  SpendGetReportResponseSchema,
+  SpendWarningConfigSchema,
+} from "./spend/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -376,6 +383,8 @@ export const MutableDaemonConfigSchema = z
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
     // Persisted host-wide value, applied live by the daemon.
     idleRuntimeCleanup: z.boolean().optional(),
+    // COMPAT(spend): fork, gated on `features.spend`. The spend warning (docs/spend.md).
+    spendWarning: SpendWarningConfigSchema.optional(),
     // COMPAT(agentDraftSync): added in v0.14.0, keep optional while old daemons are supported.
     draftHistoryRetentionDays: z.number().int().positive().optional(),
     // COMPAT(restartRecovery): added in v0.14.0, keep optional for older hosts.
@@ -412,6 +421,7 @@ export const MutableDaemonConfigPatchSchema = z
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
+    spendWarning: SpendWarningConfigSchema.optional(),
     draftHistoryRetentionDays: z.number().int().positive().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
@@ -1278,6 +1288,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(queuePauseReason): added in v0.13.x, remove gate after 2027-10-27. Set only while
   // queuePaused, when the daemon paused the queue because it could not send the head entry.
   queuePauseReason: z.string().optional(),
+  // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
+  // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
+  pausedAt: z.string().optional(),
   // Private helper marker, retained for exact-ID snapshots and older wire messages.
   internal: z.boolean().optional(),
   // Background agent: hidden from default discovery, tabs, tracks and notifications.
@@ -4787,6 +4800,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ForkUpdatesStatusRequestSchema,
   ScriptJobStartRequestSchema,
   ScriptJobEndRequestSchema,
+  SpendGetReportRequestSchema,
+  AgentPauseSetRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5359,6 +5374,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
         // `paseo job start|end`); they show as background work of kind "script-job".
         scriptJobs: z.boolean().optional(),
+        // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
+        // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
+        spend: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -6716,6 +6734,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
       .object({
         title: z.string(),
         body: z.string(),
+        // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
+        // Pause it). Absent = a plain notification.
+        categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),
           workspaceId: z.string().optional(),
@@ -9609,6 +9630,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ForkUpdatesStatusResponseSchema,
   ScriptJobStartResponseSchema,
   ScriptJobEndResponseSchema,
+  SpendGetReportResponseSchema,
+  AgentPauseSetResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

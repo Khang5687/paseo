@@ -133,6 +133,8 @@ export interface Agent {
   ownerTodos?: AgentOwnerTodo[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
+  /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
+  pausedAt?: string;
 }
 
 export interface WorkspaceDescriptor {

@@ -67,6 +67,7 @@ import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";
 import { saveProjectStripOrder, useOpenReorderProjects } from "./project-order";
 import { ProjectSnoozeSubTrigger, useProjectSnoozeMenuPages } from "./project-snooze-menu";
+import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
 import { ReorderProjectsSheet } from "./reorder-projects-sheet";
 import { useSidebarRailOpenStore } from "@/stores/sidebar-rail-open-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
@@ -779,6 +780,7 @@ const RailProjectButton = memo(function RailProjectButton({
             </ContextMenuItem>
           )}
           <ProjectSnoozeSubTrigger project={project} />
+          <ProjectSpendMuteItem project={project} />
         </ContextMenuContent>
       </ContextMenu>
     </View>
@@ -1098,6 +1100,7 @@ const ProjectChip = memo(function ProjectChip({
           {t("sidebar.projectStrip.reorderProjects")}
         </ContextMenuItem>
         <ProjectSnoozeSubTrigger project={project} />
+        <ProjectSpendMuteItem project={project} />
       </ContextMenuContent>
     </ContextMenu>
   );

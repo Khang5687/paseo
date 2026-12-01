@@ -33,6 +33,11 @@ function navigateFromNotification(route: string): void {
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
   openAgent: (target) => navigateToAgent({ ...target, pin: true }),
+  pauseAgent: async ({ serverId, agentId }) => {
+    const client = getHostRuntimeStore().getClient(serverId);
+    if (!client) throw new Error(`No connection to ${serverId}`);
+    await client.setAgentPaused(agentId, true);
+  },
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
       serverId,

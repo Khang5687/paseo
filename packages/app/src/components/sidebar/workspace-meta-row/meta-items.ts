@@ -32,6 +32,7 @@ export type MetaRowItem =
   | { kind: "nextRun"; at: string }
   | { kind: "waiting"; title: string }
   | { kind: "steps"; completed: number; total: number }
+  | { kind: "paused" }
   | { kind: "labels"; labels: readonly WorkspaceLabelDefinition[] };
 
 /**
@@ -44,7 +45,13 @@ export type MetaRowItem =
  * The host is filtered upstream, where the badge map is built: a host that should show nothing
  * has no badge to hand down, so by the time a row sees one it is meant to be drawn.
  */
-export function selectMetaRowItems(input: {
+export function selectMetaRowItems(input: MetaRowInput): MetaRowItem[] {
+  const items = selectRowItems(input);
+  // Paused leads the line: it is why the chat sits still (docs/spend.md).
+  return input.paused ? [{ kind: "paused" }, ...items] : items;
+}
+
+interface MetaRowInput {
   currentBranch: string | null;
   projectName: string | null;
   hasHostBadge: boolean;
@@ -56,12 +63,16 @@ export function selectMetaRowItems(input: {
   waitingOn: string | null;
   /** How far the working chat is through its own to-do list. Status, not a preference. */
   steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). Status, not a preference. */
+  paused?: boolean;
   labels: readonly WorkspaceLabelDefinition[];
   visible: SidebarRowItems;
   checksDisplay: SidebarChecksDisplay;
   /** The jobs and subagents a settled chat waits on, when the row should say so in words. */
   waitingFor?: WaitCounts | null;
-}): MetaRowItem[] {
+}
+
+function selectRowItems(input: MetaRowInput): MetaRowItem[] {
   const {
     waitingFor = null,
     steps = null,

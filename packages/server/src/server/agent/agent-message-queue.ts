@@ -56,7 +56,8 @@ export class AgentMessageQueueDispatcher {
         if (agent.lifecycle !== "idle") return;
         if (agent.pendingPermissions.size > 0) return;
         if (agent.queuedMessages.length === 0) return;
-        if (agent.queuePaused) return;
+        // A paused chat (docs/spend.md) keeps its queue until the owner resumes it.
+        if (agent.queuePaused || agent.pausedAt) return;
         this.dispatch(agent.id, { reason: "idle" });
       },
       { replayState: false },
@@ -94,7 +95,7 @@ export class AgentMessageQueueDispatcher {
     if (agent.lifecycle !== "idle") return;
     if (agent.pendingPermissions.size > 0) return;
     if (agent.queuedMessages.length === 0) return;
-    if (agent.queuePaused) return;
+    if (agent.queuePaused || agent.pausedAt) return;
     this.dispatch(agentId, { reason: "idle" });
   }
 
@@ -107,7 +108,7 @@ export class AgentMessageQueueDispatcher {
   async drainStoredQueues(): Promise<void> {
     const records = await this.agentStorage.listActive();
     for (const record of records) {
-      if (record.archivedAt || record.internal || record.queuePaused) continue;
+      if (record.archivedAt || record.internal || record.queuePaused || record.pausedAt) continue;
       if (!record.queuedMessages?.length) continue;
       try {
         await ensureAgentLoaded(record.id, {

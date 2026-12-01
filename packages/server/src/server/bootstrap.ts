@@ -10,6 +10,7 @@ import {
 } from "./agent/finish-subscriptions/index.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { PluginRegistries } from "@getpaseo/protocol/plugin-registry";
+import type { SpendWarningConfig } from "@getpaseo/protocol/spend/schemas";
 import { describeHookWorkspace } from "./plugins/lifecycle/index.js";
 import express from "express";
 import { createServer as createHTTPServer, type IncomingMessage, type ServerResponse } from "http";
@@ -426,6 +427,8 @@ export interface PaseoDaemonConfig {
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
   idleRuntimeCleanup?: boolean;
   draftHistoryRetentionDays?: number;
+  /** Fork (docs/spend.md): the spend warning; unset fields take the defaults. */
+  spendWarning?: SpendWarningConfig;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   askAgent?: Partial<AskThreadSettings>;
@@ -593,6 +596,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
     draftHistoryRetentionDays: config.draftHistoryRetentionDays,
+    ...(config.spendWarning ? { spendWarning: config.spendWarning } : {}),
     resumeOnStartup: config.resumeOnStartup === true,
     resumePrompt: config.resumePrompt ?? "Resume working.",
     appendSystemPrompt: config.appendSystemPrompt ?? "",
@@ -1133,8 +1137,10 @@ async function assemblePaseoDaemon({
       enabled: daemonConfigStore.get().resumeOnStartup === true,
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
+    // A chat the owner paused (docs/spend.md) stays stopped across a restart.
     eligible: async (record) =>
-      !record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt,
+      !record.pausedAt &&
+      (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     dispatch: (agentId, prompt) => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return sendPromptToAgent({
