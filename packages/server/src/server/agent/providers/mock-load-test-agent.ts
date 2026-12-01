@@ -52,6 +52,11 @@ const MOCK_LOAD_TEST_INTERVAL_MS = 40;
 function getPositiveFeatureInteger(value: unknown): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 }
+/** `mockTurnCostUsd`: dollars each finished turn adds to the session's cost total; 0 when unset. */
+function getMockTurnCostUsd(config: AgentSessionConfig): number {
+  const value = config.providerOptions?.mockTurnCostUsd;
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+}
 const ONE_PIXEL_PNG_BASE64 =
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl4Kj8AAAAASUVORK5CYII=";
 
@@ -520,6 +525,15 @@ function parseAgentStreamStressPrompt(prompt: AgentPromptInput): AgentStreamStre
   };
 }
 
+/** A turn that lists its to-do steps and stays open until interrupted, for the "3 of 7 steps" UI. */
+function parseHeldTodoPrompt(prompt: AgentPromptInput): { total: number; done: number } | null {
+  const match = /hold a todo list of (\d+) steps with (\d+) done/i.exec(promptToText(prompt));
+  if (!match) return null;
+  const total = Math.min(Number(match[1]), 50);
+  const done = Math.min(Number(match[2]), total);
+  return total > 0 ? { total, done } : null;
+}
+
 function parseStructuredBranchNamePrompt(
   prompt: AgentPromptInput,
 ): { title: string; branch: string } | null {
@@ -859,6 +873,9 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly rewindError: string | null;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
+  /** `mockTurnCostUsd`: dollars each finished turn adds to a running cost total (spend e2e). */
+  private readonly turnCostUsd: number;
+  private totalCostUsd = 0;
 
   constructor(options: {
     config: AgentSessionConfig;
@@ -904,6 +921,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.remainingSteerFailures = getPositiveFeatureInteger(
       options.config.providerOptions?.mockSteerAmbiguousFailures,
     );
+    this.turnCostUsd = getMockTurnCostUsd(options.config);
   }
 
   usageSession() {
@@ -968,6 +986,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     const structuredBranchName = parseStructuredBranchNamePrompt(prompt);
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
+    const heldTodo = parseHeldTodoPrompt(prompt);
     const heldToolCallMs = parseHeldToolCallMs(prompt);
     const scheduleTurn = () => {
       if (shouldEmitTurnFailure(prompt)) {
@@ -993,6 +1012,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleBackgroundJobTurn(turn);
       } else if (questionPrompt) {
         this.scheduleQuestionPromptTurn(turn, questionPrompt);
+      } else if (heldTodo) {
+        this.scheduleHeldTodoTurn(turn, heldTodo);
       } else if (largePayload) {
         this.scheduleLargePayloadTurn(turn, largePayload);
       } else if (stress) {
@@ -1419,6 +1440,21 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private scheduleHeldTodoTurn(turn: ActiveTurn, todo: { total: number; done: number }): void {
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      this.emitTurnStarted(turn);
+      this.emitTimeline(turn.turnId, {
+        type: "todo",
+        items: Array.from({ length: todo.total }, (_, index) => ({
+          text: `Step ${index + 1}`,
+          completed: index < todo.done,
+        })),
+      });
+    }, 0);
+    turn.timer.unref?.();
+  }
+
   private schedulePlanApprovalTurn(turn: ActiveTurn): void {
     turn.timer = setTimeout(() => {
       this.emitPlanApprovalTurn(turn);
@@ -1502,14 +1538,17 @@ export class MockLoadTestAgentSession implements AgentSession {
       messageId: turn.assistantMessageId,
     });
     this.activeTurn = null;
+    const cost = this.addTurnCost();
     this.emit({
       type: "turn_completed",
       provider: this.provider,
       turnId: turn.turnId,
+      ...(cost ? { usage: cost } : {}),
     });
     turn.resolve({
       sessionId: this.id,
       finalText,
+      ...(cost ? { usage: cost } : {}),
       timeline: [
         {
           type: "assistant_message",
@@ -1836,6 +1875,13 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.finishTurnWithText(turn, "Synthetic load test complete");
   }
 
+  /** The running cost total after this turn, when `mockTurnCostUsd` is set. */
+  private addTurnCost(): { totalCostUsd: number } | null {
+    if (this.turnCostUsd <= 0) return null;
+    this.totalCostUsd += this.turnCostUsd;
+    return { totalCostUsd: this.totalCostUsd };
+  }
+
   private finishTurnWithText(turn: ActiveTurn, finalText: string): void {
     this.activeTurn = null;
     const usage = {
@@ -1843,6 +1889,7 @@ export class MockLoadTestAgentSession implements AgentSession {
       outputTokens: turn.emittedTokens,
       contextWindowUsedTokens: turn.emittedTokens * 2,
       contextWindowMaxTokens: 128_000,
+      ...this.addTurnCost(),
     };
     this.emit({
       type: "turn_completed",

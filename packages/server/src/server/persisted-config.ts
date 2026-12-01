@@ -21,6 +21,7 @@ import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { ProviderFeatureDefaultsSchema } from "@getpaseo/protocol/provider-config";
+import { SpendWarningConfigSchema } from "@getpaseo/protocol/spend/schemas";
 
 // config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
 // protocol are wire schemas there, which ignore unknown keys, so tighten them here.
@@ -471,6 +472,8 @@ export const PersistedConfigSchema = z
         providers: z.preprocess(normalizeAgentProviders, ProviderOverridesSchema).optional(),
         idleRuntimeCleanup: z.boolean().optional(),
         draftHistoryRetentionDays: z.number().int().positive().max(3650).optional(),
+        // Fork (docs/spend.md): one push when a chat spends fast. Defaults: on, $5 in 60 min.
+        spendWarning: SpendWarningConfigSchema.strict().optional(),
         resumeOnStartup: z.boolean().optional(),
         resumePrompt: z.string().optional(),
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),

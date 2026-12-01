@@ -44,6 +44,7 @@ import type {
   ProjectPlacementPayload,
   AgentQueuedMessageSummaryPayload,
   AgentOpenQuestion,
+  AgentOwnerTodo,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -128,6 +129,12 @@ export interface Agent {
   queuePauseReason?: string | null;
   /** ❓ questions from the agent's replies that no user message has answered yet. */
   openQuestions?: AgentOpenQuestion[];
+  /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
+  ownerTodos?: AgentOwnerTodo[];
+  /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
+  todoProgress?: { completed: number; total: number };
+  /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
+  pausedAt?: string;
 }
 
 export interface WorkspaceDescriptor {

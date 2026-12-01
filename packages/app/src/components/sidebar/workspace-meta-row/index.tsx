@@ -8,7 +8,7 @@ import {
   workspaceLabelKey,
   type WorkspaceLabelDefinition,
 } from "@getpaseo/protocol/workspace-labels";
-import { formatNextRunLabel, formatWaitingLabel } from "@/background-work";
+import { formatNextRunLabel, formatTodoSteps, formatWaitingLabel } from "@/background-work";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { HostBadge, HOST_BADGE_ICON_SIZE } from "@/hosts/host-badge";
 import { WorkspaceLabelChip, WORKSPACE_LABEL_CHIP_INSET } from "@/workspace-labels/chip";
@@ -80,6 +80,8 @@ export function WorkspaceMetaRow({
   serviceSummary,
   nextRunAt = null,
   waitingOn = null,
+  steps = null,
+  paused = false,
   labels = EMPTY_LABELS,
   waitingFor = null,
   workspace = null,
@@ -94,6 +96,10 @@ export function WorkspaceMetaRow({
   nextRunAt?: string | null;
   /** The job the working chat waits on ("" when unnamed). Previews have none. */
   waitingOn?: string | null;
+  /** How far the working chat is through its own to-do list. Previews have none. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). Previews have none. */
+  paused?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
   /** What a settled chat waits on, said in words on the line (phones; desktop uses a tooltip). */
   waitingFor?: WaitCounts | null;
@@ -111,6 +117,8 @@ export function WorkspaceMetaRow({
     serviceSummary,
     nextRunAt,
     waitingOn,
+    steps,
+    paused,
     labels,
     visible: rowItems,
     checksDisplay,
@@ -181,7 +189,30 @@ function MetaItemNode({
   if (item.kind === "waiting") {
     return <WaitingItem title={item.title} />;
   }
+  if (item.kind === "steps") {
+    return (
+      <View style={styles.waitingItem} testID="sidebar-workspace-steps">
+        <Text style={styles.prText} numberOfLines={1}>
+          {formatTodoSteps(item)}
+        </Text>
+      </View>
+    );
+  }
+  if (item.kind === "paused") {
+    return <PausedItem />;
+  }
   return <ServiceItem summary={item.summary} />;
+}
+
+function PausedItem() {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-paused">
+      <Text style={styles.prText} numberOfLines={1}>
+        {t("spend.paused")}
+      </Text>
+    </View>
+  );
 }
 
 function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string }) {

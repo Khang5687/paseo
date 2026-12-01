@@ -32,7 +32,8 @@ import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtim
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { formatCompactTimeAgo } from "@/utils/time";
 import type { HeldQuestionsChat, NeedsYouChat } from "./model";
-import { useHeldQuestionChats, useNeedsYouChats } from "./use-needs-you";
+import { OwnerTodosSection } from "./owner-todos";
+import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
 
 type AnswerFor = (
   serverId: string,
@@ -80,10 +81,11 @@ export function NeedsYouScreen(): ReactElement {
 function NeedsYouScreenContent(): ReactElement {
   const { t } = useTranslation();
   const chats = useNeedsYouChats();
+  const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
-  const empty = chats.length === 0 && pluginCount === 0;
+  const empty = chats.length === 0 && todos.length === 0 && pluginCount === 0;
 
   return (
     <View style={styles.container} testID="needs-you-screen">
@@ -99,6 +101,7 @@ function NeedsYouScreenContent(): ReactElement {
         {chats.map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
+        {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
         <PluginNeedsYouItems />
         <HeldQuestionLines />
       </ScrollView>

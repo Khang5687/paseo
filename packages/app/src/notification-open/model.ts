@@ -6,6 +6,10 @@ import type { NotificationOpenSource, NotificationTap } from "./source";
 
 export const WEB_NOTIFICATION_CLICK_EVENT = "paseo:web-notification-click";
 
+/** The push category of the spend warning, and its Pause it button (docs/spend.md). */
+export const SPEND_WARNING_CATEGORY = "spend_warning";
+export const SPEND_WARNING_PAUSE_ACTION = "pause";
+
 /** Where a tap opens when it names no note, or when its note cannot be opened. */
 export type NotificationPlaceTarget =
   | { kind: "agent"; serverId: string; agentId: string }
@@ -109,6 +113,8 @@ export function parseNotificationOpenTarget(data: unknown): NotificationOpenTarg
 interface NotificationOpenRouterDeps {
   source: NotificationOpenSource;
   openAgent: (target: { serverId: string; agentId: string }) => void;
+  /** Pause the chat after its turn: the spend warning's Pause it button. */
+  pauseAgent?: (target: { serverId: string; agentId: string }) => Promise<void>;
   openRoute: (route: string) => void;
   openTerminal: (target: Extract<NotificationOpenTarget, { kind: "terminal" }>) => void;
   /** Find the note a tap names; null when it is gone or its host cannot be reached. */
@@ -160,6 +166,12 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
       const update = { serverId: target.serverId, buildId: target.buildId };
       void deps.openForkUpdate?.(update).catch(() => {});
     } else if (target) {
+      if (tap.action === SPEND_WARNING_PAUSE_ACTION && target.kind === "agent") {
+        // Paused or not, the chat opens: its row and menu then say what happened.
+        await deps
+          .pauseAgent?.({ serverId: target.serverId, agentId: target.agentId })
+          .catch(() => {});
+      }
       const opened = openPlace(target);
       if (opened) await opened;
     }

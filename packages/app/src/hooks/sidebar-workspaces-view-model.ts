@@ -59,6 +59,10 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   nextRunAt: string | null;
   /** The job its working chat waits on ("" when unnamed); null when it is not waiting. */
   waitingOn: string | null;
+  /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). */
+  paused?: boolean;
   // The background jobs and subagents a settled chat waits on: the row reads running with an
   // hourglass. Null while the chat works, asks you, or has nothing running.
   waiting: WorkspaceWait | null;
@@ -190,9 +194,19 @@ export function createSidebarWorkspaceEntry(input: {
     archiveUnpushedCommitCount: input.workspace.gitRuntime?.aheadOfOrigin ?? null,
     scripts: input.workspace.scripts,
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),
+    ...activityFields(activity),
+    waiting: effectiveStatus.waiting,
+  };
+}
+
+function activityFields(
+  activity: WorkspaceAgentActivity | undefined,
+): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOn" | "steps" | "paused" | "isNew"> {
+  return {
     nextRunAt: activity?.nextRunAt ?? null,
     waitingOn: activity?.waitingOn ?? null,
-    waiting: effectiveStatus.waiting,
+    steps: activity?.steps ?? null,
+    paused: activity?.paused === true,
     isNew: activity?.hasUnseenAgent ?? false,
   };
 }
@@ -202,6 +216,8 @@ const EMPTY_WORKSPACE_LABELS: string[] = [];
 export interface ProjectStatusSession {
   workspaces: Map<string, WorkspaceDescriptor>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  /** Subagent workspace id -> its parent's workspace id; only the chat list reads it. */
+  workspaceParents?: ReadonlyMap<string, string>;
 }
 
 export interface ProjectStatusInput {
@@ -247,9 +263,14 @@ function forEachKnownProjectWorkspace(
 }
 
 interface ProjectWorkspaceStatus {
+  serverId: string;
+  workspace: WorkspaceDescriptor;
   status: SidebarStateBucket;
   /** Running, but the chat waits: on the job its turn is blocked on, or on its jobs and subagents. */
   waiting: boolean;
+  /** The background jobs and subagents a settled chat waits on. */
+  wait: WorkspaceWait | null;
+  activity: WorkspaceAgentActivity | undefined;
 }
 
 function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWorkspaceStatus[] {
@@ -261,11 +282,15 @@ function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWork
       pendingCreateAttempts: input.pendingCreateAttempts,
       workspaceAgentActivity: session.workspaceAgentActivity,
     });
-    const blockedOnJob =
-      (session.workspaceAgentActivity.get(workspace.id)?.waitingOn ?? null) !== null;
+    const activity = session.workspaceAgentActivity.get(workspace.id);
+    const blockedOnJob = (activity?.waitingOn ?? null) !== null;
     statuses.push({
+      serverId,
+      workspace,
       status: effective.status,
       waiting: effective.status === "running" && (blockedOnJob || effective.waiting !== null),
+      wait: effective.waiting,
+      activity,
     });
   });
   return statuses;
@@ -366,6 +391,25 @@ export function sameProjectStatusCounts(a: ProjectStatusCounts, b: ProjectStatus
   return PROJECT_STATUS_COUNT_KEYS.every((key) => a[key] === b[key]);
 }
 
+/** The dotted status a project status count tallies. */
+export type ProjectStatusKind = keyof ProjectStatusCounts;
+
+/** Which dot a workspace gets on the project strip; null for a done chat already opened. */
+function projectStatusKind(entry: ProjectWorkspaceStatus): ProjectStatusKind | null {
+  switch (entry.status) {
+    case "needs_input":
+      return "needsInput";
+    case "failed":
+      return "failed";
+    case "attention":
+      return "attention";
+    case "running":
+      return entry.waiting ? "waiting" : "running";
+    default:
+      return null;
+  }
+}
+
 export function countProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectStatusCounts {
   const counts: ProjectStatusCounts = {
     needsInput: 0,
@@ -374,14 +418,97 @@ export function countProjectWorkspaceStatuses(input: ProjectStatusInput): Projec
     running: 0,
     waiting: 0,
   };
-  for (const { status, waiting } of collectProjectWorkspaceStatuses(input)) {
-    if (status === "needs_input") counts.needsInput += 1;
-    else if (status === "failed") counts.failed += 1;
-    else if (status === "attention") counts.attention += 1;
-    else if (status === "running" && waiting) counts.waiting += 1;
-    else if (status === "running") counts.running += 1;
+  for (const entry of collectProjectWorkspaceStatuses(input)) {
+    const kind = projectStatusKind(entry);
+    if (kind) counts[kind] += 1;
   }
   return counts;
+}
+
+/** One chat behind a project's status dots: what the project menu and the rail peek list. */
+export interface ProjectStatusChat {
+  workspaceKey: string;
+  serverId: string;
+  workspaceId: string;
+  name: string;
+  kind: ProjectStatusKind;
+  /** "3 of 7 steps" while it works through its own to-do list. */
+  steps: { completed: number; total: number } | null;
+  /** The job its turn is blocked on ("" when unnamed); null when it is not blocked on one. */
+  waitingOn: string | null;
+  /** The background jobs and subagents a settled chat waits on. */
+  wait: WorkspaceWait | null;
+  /**
+   * Its row is not on screen in the sidebar list: folded under its parent chat's row, or its
+   * project row is collapsed.
+   */
+  hidden: boolean;
+}
+
+export interface ProjectStatusChatsInput extends ProjectStatusInput {
+  /** Threads whose subagent rows the user unfolded; every other thread folds them. */
+  expandedThreadKeys?: ReadonlySet<string>;
+  projectCollapsed?: boolean;
+}
+
+/**
+ * The chats behind a project's status dots, in dot order: asking you, failed, done, working,
+ * waiting. Built from the same pass as `countProjectWorkspaceStatuses`, so the list and the dots
+ * never disagree.
+ */
+export function listProjectStatusChats(input: ProjectStatusChatsInput): ProjectStatusChat[] {
+  const projectWorkspaceKeys = new Set(input.workspaces.map((entry) => entry.workspaceKey));
+  const chats: ProjectStatusChat[] = [];
+  for (const entry of collectProjectWorkspaceStatuses(input)) {
+    const kind = projectStatusKind(entry);
+    if (!kind) continue;
+    chats.push({
+      workspaceKey: `${entry.serverId}:${entry.workspace.id}`,
+      serverId: entry.serverId,
+      workspaceId: entry.workspace.id,
+      name: entry.workspace.name,
+      kind,
+      steps: kind === "running" ? (entry.activity?.steps ?? null) : null,
+      waitingOn: kind === "waiting" ? (entry.activity?.waitingOn ?? null) : null,
+      wait: kind === "waiting" ? entry.wait : null,
+      hidden:
+        input.projectCollapsed === true ||
+        isFoldedUnderThread({
+          serverId: entry.serverId,
+          workspaceId: entry.workspace.id,
+          parents: input.sessions[entry.serverId]?.workspaceParents,
+          projectWorkspaceKeys,
+          expandedThreadKeys: input.expandedThreadKeys,
+        }),
+    });
+  }
+  // Array sort is stable, so chats of one status keep the sidebar's order.
+  return chats.sort(
+    (a, b) => PROJECT_STATUS_COUNT_KEYS.indexOf(a.kind) - PROJECT_STATUS_COUNT_KEYS.indexOf(b.kind),
+  );
+}
+
+/**
+ * Whether the sidebar folds this workspace's row under a thread row: some parent up its chain is
+ * in the same project and not unfolded. The same rule as `createWorkspaceRowNester`.
+ */
+function isFoldedUnderThread(input: {
+  serverId: string;
+  workspaceId: string;
+  parents: ReadonlyMap<string, string> | undefined;
+  projectWorkspaceKeys: ReadonlySet<string>;
+  expandedThreadKeys: ReadonlySet<string> | undefined;
+}): boolean {
+  const seen = new Set<string>([input.workspaceId]);
+  let parentId = input.parents?.get(input.workspaceId);
+  while (parentId !== undefined && !seen.has(parentId)) {
+    const parentKey = `${input.serverId}:${parentId}`;
+    if (!input.projectWorkspaceKeys.has(parentKey)) return false;
+    if (!input.expandedThreadKeys?.has(parentKey)) return true;
+    seen.add(parentId);
+    parentId = input.parents?.get(parentId);
+  }
+  return false;
 }
 
 /** One bounded projection per sidebar; unchanged placements survive project reordering. */

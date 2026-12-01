@@ -5,8 +5,10 @@ import {
   countNeedsYouChats,
   listHeldQuestionChats,
   listNeedsYouChats,
+  listOwnerTodos,
   type HeldQuestionsChat,
   type NeedsYouChat,
+  type OwnerTodoRow,
 } from "./model";
 
 /** The rail's Needs you number: waiting chats on every host, plus what plugins count. */
@@ -25,4 +27,10 @@ export function useNeedsYouChats(): NeedsYouChat[] {
 export function useHeldQuestionChats(): HeldQuestionsChat[] {
   const sessions = useSessionStore((state) => state.sessions);
   return useMemo(() => listHeldQuestionChats(sessions), [sessions]);
+}
+
+/** The owner's to-dos from every chat; the page's "Your to-dos" part. */
+export function useOwnerTodos(): OwnerTodoRow[] {
+  const sessions = useSessionStore((state) => state.sessions);
+  return useMemo(() => listOwnerTodos(sessions), [sessions]);
 }

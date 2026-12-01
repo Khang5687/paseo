@@ -157,6 +157,11 @@ it through the `agent.queue.*` RPCs: `add`, `update`, `remove`, `move`, `clear`,
 `send_now`. `remove` returns the full entry so the caller can put it back in a composer. `move`
 clamps the target index to the end of the list.
 
+`pausedAt` on the record is a different pause: the whole chat, not only its queue. The chat finishes
+its turn and then starts nothing (no queue drain, no agent messages, no schedules, no restart
+resume) until the owner sends a message or taps Resume. It comes from the spend warning's Pause it
+button and the chat's ⋯ menu; see [spend.md](spend.md#pause).
+
 The app keeps a per-client mirror of the entries it queued itself, keyed by the daemon's id
 (`packages/app/src/composer/daemon-queue.ts`). The daemon holds the wire form, which cannot be turned
 back into forge, workspace-file, or plugin composer attachments; a same-client edit restores from the
@@ -595,6 +600,11 @@ and label, and the sidebar row shows an hourglass and "Waiting: <job>" in place 
 ring. The app reads `waitingOn` only while the turn is open; when the turn moves on, the ring comes
 back. The "why" on the details page is the tool call's `intent`, which OMP sends only when intent
 tracing is on; without it the page starts at the command.
+
+A script job is a long script an agent started outside its provider (a fork build), registered with
+`paseo job start`. It is a daemon item with a `job` field and gets its own pill with a progress bar
+instead of a row in the Background pill; a settled chat waits on it by name. See
+[script-jobs.md](script-jobs.md).
 
 OMP jobs come from its RPC events with no OMP change (`providers/omp/background-jobs.ts`). A
 `bash` or `eval` call with `async: true` ends with `details.async = {state: "running", jobId}`,

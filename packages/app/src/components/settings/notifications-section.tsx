@@ -22,6 +22,7 @@ import { useInstalledPlugins } from "@/plugins/registry";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
+import { SpendWarningSettingsSection } from "@/spend/spend-warning-settings";
 
 const EVENT_KEYS: readonly NotificationEventKey[] = [
   "agentPermission",
@@ -252,6 +253,8 @@ export function NotificationsSection() {
           ))}
         </View>
       </SettingsSection>
+
+      <SpendWarningSettingsSection />
 
       <SettingsSection
         title={t("settings.notifications.plugins.title")}

@@ -468,6 +468,19 @@ export class AgentTimeline {
   }
 
   /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. Queued
+   * like the other reads; `visit` must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.run(scope, () =>
+      this.backendFor(scope).scanAssistantMessagesNewestFirst(scope, visit),
+    );
+  }
+
+  /**
    * Opens a durable provider-switch intent. Refused while a rewind or another switch is open.
    */
   beginProviderSwitch(

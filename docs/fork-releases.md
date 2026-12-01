@@ -38,7 +38,7 @@ An agent runs it from the main checkout and ends its turn:
 npm run fork:release -- --notify "$PASEO_AGENT_ID"
 ```
 
-It starts a systemd user service `paseo-fork-release-<time>` (one at a time), logs to `~/.paseo-fork-build/release-bg-<time>/`, and sends the agent one message when it ends: the release link, or what failed and what is left. `npm run fork:release -- --dry-run` runs in the foreground, prints the tag, the files and the notes, and creates nothing.
+It starts a systemd user service `paseo-fork-release-<time>` (one at a time), logs to `~/.paseo-fork-build/release-bg-<time>/`, and sends the agent one message when it ends: the release link, or what failed and what is left. While it runs, the agent's chat shows it as a "Fork release" job pill with the time left ([script-jobs.md](script-jobs.md)). `npm run fork:release -- --dry-run` runs in the foreground, prints the tag, the files and the notes, and creates nothing.
 
 The steps:
 

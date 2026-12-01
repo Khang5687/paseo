@@ -113,10 +113,13 @@ export function toStoredAgentRecord(
     owner: agent.owner,
     queuedMessages: agent.queuedMessages,
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
+    ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...(agent.queuePaused ? { queuePaused: true } : {}),
     ...(agent.queuePaused && agent.queuePauseReason
       ? { queuePauseReason: agent.queuePauseReason }
       : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
   } satisfies StoredAgentRecord;
 }
 
@@ -173,6 +176,8 @@ export function toAgentPayload(
     archivedAt: options?.archivedAt ?? null,
     ...projectStoredQueue(agent),
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
+    ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
   };
@@ -354,6 +359,7 @@ export function buildStoredAgentPayload(
     labels: normalizeLabels(record.labels),
     ...projectStoredQueue(record),
     ...projectOpenQuestions(record.openQuestions),
+    ...projectOwnerTodos(record.ownerTodos),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     ...projectSessionMetrics(record.sessionMetrics),
@@ -362,14 +368,19 @@ export function buildStoredAgentPayload(
 }
 
 function projectStoredQueue(
-  record: Pick<StoredAgentRecord, "queuedMessages" | "queuePaused" | "queuePauseReason">,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason"> {
+  record: Pick<
+    StoredAgentRecord,
+    "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"
+  >,
+): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"> {
   return {
     queuedMessages: (record.queuedMessages ?? []).map(summarizeQueuedMessage),
     ...(record.queuePaused ? { queuePaused: true } : {}),
     ...(record.queuePaused && record.queuePauseReason
       ? { queuePauseReason: record.queuePauseReason }
       : {}),
+    // Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+    ...(record.pausedAt ? { pausedAt: record.pausedAt } : {}),
   };
 }
 
@@ -378,6 +389,12 @@ function projectOpenQuestions(
   questions: AgentSnapshotPayload["openQuestions"],
 ): Pick<AgentSnapshotPayload, "openQuestions"> {
   return questions?.length ? { openQuestions: questions } : {};
+}
+
+function projectOwnerTodos(
+  todos: AgentSnapshotPayload["ownerTodos"],
+): Pick<AgentSnapshotPayload, "ownerTodos"> {
+  return todos?.length ? { ownerTodos: todos } : {};
 }
 
 // Snapshots carry summaries only: image bytes stay in the record and are

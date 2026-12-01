@@ -33,6 +33,7 @@ import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
+import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -2936,6 +2937,89 @@ export class DaemonClientCore {
       throw new Error(response.error);
     }
     return response.accepted;
+  }
+
+  /** Ticks off one owner to-do; the host sends the chat `done: <text>`. Needs `features.ownerTodos`. */
+  async markAgentTodoDone(
+    input: { agentId: string; todoId: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.done.response">({
+      requestId,
+      message: {
+        type: "agent.todo.done.request",
+        agentId: input.agentId,
+        todoId: input.todoId,
+      },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
+  /** Shows a long script as a job on the agent's chat. Needs `features.scriptJobs`. */
+  async startScriptJob(
+    input: { agentId: string; name: string; logPath: string; pid?: number },
+    requestId?: string,
+  ): Promise<{ jobId: string; estimateMs: number | null }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.script_job.start.response">({
+        requestId,
+        message: { type: "agent.script_job.start.request", ...input },
+      });
+    if (response.error || !response.jobId) {
+      throw new Error(response.error ?? "The host did not start the job");
+    }
+    return { jobId: response.jobId, estimateMs: response.estimateMs };
+  }
+
+  /** Ends a script job; false when it had already ended. Needs `features.scriptJobs`. */
+  async endScriptJob(
+    input: { jobId: string; status: "ok" | "failed"; summary?: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.script_job.end.response">({
+        requestId,
+        message: { type: "agent.script_job.end.request", ...input },
+      });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
+  /** Each chat's spend today and this week (docs/spend.md). Needs `features.spend`. */
+  async getSpendReport(
+    input: { todayStartMs: number; weekStartMs: number },
+    requestId?: string,
+  ): Promise<{
+    chats: SpendChat[];
+    unknownToday: number;
+    unknownWeek: number;
+  }> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"spend.get_report.response">(
+      {
+        requestId,
+        message: { type: "spend.get_report.request", ...input },
+      },
+    );
+    if (response.error) throw new Error(response.error);
+    return {
+      chats: response.chats,
+      unknownToday: response.unknownToday,
+      unknownWeek: response.unknownWeek,
+    };
+  }
+
+  /** Pauses a chat after its turn, or resumes it (docs/spend.md). Needs `features.spend`. */
+  async setAgentPaused(agentId: string, paused: boolean, requestId?: string): Promise<void> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.pause.set.response">({
+      requestId,
+      message: { type: "agent.pause.set.request", agentId, paused },
+    });
+    if (response.error) throw new Error(response.error);
   }
 
   /** Saves the picks of a half-filled question box. Needs `features.questionBoxDrafts`. */

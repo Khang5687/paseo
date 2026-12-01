@@ -19,6 +19,7 @@ function agent(input: {
   background?: boolean;
   nextRunAt?: string;
   waitingOn?: string;
+  pausedAt?: string;
 }): Agent {
   return {
     serverId: "host-a",
@@ -74,10 +75,42 @@ function agent(input: {
     ...(input.waitingOn !== undefined
       ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOn } } }
       : {}),
+    ...(input.pausedAt ? { pausedAt: input.pausedAt } : {}),
   };
 }
 
 describe("workspace agent activity index", () => {
+  it("marks a workspace paused when any of its root chats is paused, not only the latest", () => {
+    const index = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "paused",
+          agent({
+            id: "paused",
+            workspaceId: "workspace-a",
+            pausedAt: "2026-06-01T10:30:00.000Z",
+            updatedAt: "2026-06-01T10:00:00.000Z",
+          }),
+        ],
+        [
+          "newer",
+          agent({
+            id: "newer",
+            workspaceId: "workspace-a",
+            status: "running",
+            updatedAt: "2026-06-01T11:00:00.000Z",
+          }),
+        ],
+        [
+          "other",
+          agent({ id: "other", workspaceId: "workspace-b", updatedAt: "2026-06-01T11:00:00.000Z" }),
+        ],
+      ]),
+    );
+    expect(index.get("workspace-a")).toMatchObject({ agentId: "newer", paused: true });
+    expect(index.get("workspace-b")?.paused).toBeUndefined();
+  });
+
   it("uses turn liveness for running while preserving protocol lifecycle states", () => {
     const result = buildWorkspaceAgentActivityIndex(
       new Map([
@@ -499,5 +532,23 @@ describe("workspace agent activity index", () => {
 
     expect(waiting("running")).toBe("fork build");
     expect(waiting("idle")).toBeNull();
+  });
+
+  it("names a settled chat's running script job, and stops once the job ends", () => {
+    const waiting = (running: boolean) => {
+      const root: Agent = {
+        ...agent({ id: "root", workspaceId: "workspace-a", updatedAt: "2026-06-01T10:00:00.000Z" }),
+        backgroundWork: {
+          count: 1,
+          ...(running ? {} : { runningCount: 0 }),
+          scriptJobs: [{ itemId: "daemon:script-job:job_1", title: "Fork build", running }],
+        },
+      };
+      return buildWorkspaceAgentActivityIndex(new Map([["root", root]])).get("workspace-a")
+        ?.waitingOn;
+    };
+
+    expect(waiting(true)).toBe("Fork build");
+    expect(waiting(false)).toBeNull();
   });
 });

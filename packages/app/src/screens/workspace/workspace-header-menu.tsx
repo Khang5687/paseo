@@ -43,6 +43,7 @@ import {
 } from "@/screens/workspace/scripts";
 import { usePluginWorkspaceMenu } from "@/plugins";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { ChatSpendMenuItems, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedArchive = withUnistyles(Archive);
@@ -99,6 +100,11 @@ export interface WorkspaceHeaderWorkspaceActions {
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
+}
+
+export interface WorkspaceHeaderMenuDesktopProps extends WorkspaceHeaderWorkspaceActions {
+  /** The chat in the active tab: its spend and Pause sit at the top of the menu. */
+  activeChat: SpendMenuChat | null;
 }
 
 function WorkspaceHeaderWorkspaceActionItems({
@@ -170,7 +176,10 @@ function workspaceHeaderMenuButtonStyle({
 /**
  * Wide layouts make tabs from the tab strip's `+` menu, so this one carries workspace actions only.
  */
-export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceActions) {
+export function WorkspaceHeaderMenuDesktop({
+  activeChat,
+  ...props
+}: WorkspaceHeaderMenuDesktopProps) {
   const { t } = useTranslation();
   return (
     <DropdownMenu>
@@ -182,7 +191,8 @@ export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceAction
       >
         <WorkspaceHeaderMenuTriggerIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" width={220} testID="workspace-header-menu">
+      <DropdownMenuContent align="start" width={260} testID="workspace-header-menu">
+        <ChatSpendMenuItems chat={activeChat} />
         <WorkspaceHeaderWorkspaceActionItems {...props} />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -220,7 +230,7 @@ function HeaderMenuProfileItem({
   );
 }
 
-export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderWorkspaceActions {
+export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDesktopProps {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
   normalizedServerId: string;
@@ -253,6 +263,7 @@ export function WorkspaceHeaderMenuMobile({
   onCreateBrowser,
   pane,
   onExitFocusMode,
+  activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const paneId = pane?.id;
@@ -316,6 +327,7 @@ export function WorkspaceHeaderMenuMobile({
         pages={pages}
         sheetTitle={t("workspace.header.actions.workspaceActions")}
       >
+        <ChatSpendMenuItems chat={activeChat} />
         {taskUrl ? (
           <DropdownMenuItem
             testID="workspace-header-open-task"

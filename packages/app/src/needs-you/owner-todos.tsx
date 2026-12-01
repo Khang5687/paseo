@@ -1,0 +1,264 @@
+import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { Text, View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
+import { Check, Play } from "lucide-react-native";
+import type { AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
+import { CodeRunCard } from "@/code-run/card";
+import { hashCode, shellFenceCommand } from "@/code-run/command";
+import { useCodeRunTarget } from "@/code-run/fence";
+import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
+import { useCodeRunStore } from "@/code-run/store";
+import { parseFenceInfo, targetServerId, type FenceRunRequest } from "@/code-run/target";
+import { Button } from "@/components/ui/button";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { useToast } from "@/contexts/toast-context";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
+import type { OwnerTodoRow } from "./model";
+
+/**
+ * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
+ * every chat, under the questions. Run opens the chat's Run card for a command the item names;
+ * Done ticks it off on every device and tells the chat. See docs/owner-todos.md.
+ */
+export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.section} testID="needs-you-todos">
+      <Text style={styles.header}>{t("needsYou.todos.title", { count: rows.length })}</Text>
+      {rows.map((row) => (
+        <OwnerTodoRowView key={row.key} row={row} />
+      ))}
+    </View>
+  );
+}
+
+interface RunnableCommand {
+  command: AgentOwnerTodoCommand;
+  /** What the Run card starts, as the chat's Run button reads the same block. */
+  shell: string;
+  /** The block's `host=`/`cwd=`; none runs where the chat runs. */
+  request: FenceRunRequest;
+}
+
+/** The commands Run can start: a shell block, as the chat's Run button needs. Inline ones are shell. */
+function runnableCommands(
+  commands: readonly AgentOwnerTodoCommand[] | undefined,
+): RunnableCommand[] {
+  return (commands ?? []).flatMap((command) => {
+    const info = parseFenceInfo(command.info || "bash", null);
+    const shell = shellFenceCommand(info.language, command.code);
+    return shell === null ? [] : [{ command, shell, request: info.request }];
+  });
+}
+
+function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const isCompact = useIsCompactFormFactor();
+  const client = useHostRuntimeClient(row.serverId);
+  const [running, setRunning] = useState<string | null>(null);
+  const [marking, setMarking] = useState(false);
+  const commands = useMemo(() => runnableCommands(row.todo.commands), [row.todo.commands]);
+  const { serverId, workspaceId, agentId } = row;
+
+  const handleOpen = useCallback(() => {
+    navigateToWorkspace({ serverId, workspaceId });
+  }, [serverId, workspaceId]);
+  const closeRun = useCallback(() => setRunning(null), []);
+
+  const handleDone = useCallback(() => {
+    if (!client) return;
+    setMarking(true);
+    client
+      .markAgentTodoDone({ agentId, todoId: row.todo.id })
+      .then((accepted) =>
+        accepted ? toast.show(t("needsYou.todos.doneToast")) : toast.show(t("needsYou.todos.gone")),
+      )
+      .catch(() => toast.error(t("needsYou.todos.doneFailed")))
+      .finally(() => setMarking(false));
+  }, [agentId, client, row.todo.id, t, toast]);
+
+  // A Run card stays open under its row; one with a run already started opens by itself.
+  const scope = useMemo<CodeRunScope>(
+    () => ({
+      serverId,
+      agentId,
+      workspaceId,
+      cwd: row.cwd,
+      messageKey: `todo:${row.todo.id}`,
+      openTerminal: (input) => {
+        // A run in the chat's own workspace lives in its terminal drawer: open the chat on it.
+        if (revealChatDrawerTerminal({ ...input, agentId })) {
+          navigateToWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
+          return;
+        }
+        navigateToWorkspace({
+          serverId: input.serverId,
+          workspaceId: input.workspaceId,
+          target: { kind: "terminal", terminalId: input.terminalId },
+        });
+      },
+    }),
+    [agentId, row.cwd, row.todo.id, serverId, workspaceId],
+  );
+
+  return (
+    <View style={styles.item} testID={`needs-you-todo-${row.todo.id}`}>
+      <View style={styles.row}>
+        <PressHighlight
+          accessibilityRole="button"
+          onPress={handleOpen}
+          style={styles.text}
+          highlightStyle={styles.textPressed}
+          testID={`needs-you-todo-open-${row.todo.id}`}
+        >
+          <Text style={styles.itemText} numberOfLines={isCompact ? 2 : 3}>
+            {row.todo.text}
+          </Text>
+          <Text style={styles.itemChat} numberOfLines={1}>
+            {`${row.projectName} › ${row.title}`}
+          </Text>
+        </PressHighlight>
+        <View style={styles.actions}>
+          {commands.map(({ command }) => (
+            <TodoRunButton
+              key={command.label}
+              todoId={row.todo.id}
+              label={command.label}
+              alone={commands.length === 1}
+              running={running === command.label}
+              onRun={setRunning}
+            />
+          ))}
+          <Button
+            variant="outline"
+            size="sm"
+            leftIcon={Check}
+            loading={marking}
+            disabled={!client}
+            onPress={handleDone}
+            testID={`needs-you-todo-done-${row.todo.id}`}
+          >
+            {t("needsYou.todos.done")}
+          </Button>
+        </View>
+      </View>
+      {commands.map((entry) => (
+        <TodoRunCard
+          key={entry.command.label}
+          scope={scope}
+          entry={entry}
+          open={running === entry.command.label}
+          onClose={closeRun}
+        />
+      ))}
+    </View>
+  );
+}
+
+function TodoRunButton({
+  todoId,
+  label,
+  alone,
+  running,
+  onRun,
+}: {
+  todoId: string;
+  label: string;
+  /** The item names one command: the button reads "Run"; with several, each reads its label. */
+  alone: boolean;
+  running: boolean;
+  onRun: (label: string) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handlePress = useCallback(() => onRun(label), [label, onRun]);
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      leftIcon={Play}
+      disabled={running}
+      onPress={handlePress}
+      accessibilityLabel={t("needsYou.todos.runLabel", { command: label })}
+      testID={`needs-you-todo-run-${todoId}-${label}`}
+    >
+      {alone ? t("codeRun.run") : label}
+    </Button>
+  );
+}
+
+function TodoRunCard({
+  scope,
+  entry,
+  open,
+  onClose,
+}: {
+  scope: CodeRunScope;
+  entry: RunnableCommand;
+  open: boolean;
+  onClose: () => void;
+}): ReactElement | null {
+  const target = useCodeRunTarget(scope, entry.request);
+  const runKey = codeRunKey(targetServerId(target) ?? "", scope, hashCode(entry.command.code));
+  const hasRun = useCodeRunStore(
+    (state) => state.records[runKey] !== undefined || state.live[runKey] !== undefined,
+  );
+  if (!open && !hasRun) return null;
+  return (
+    <CodeRunCard
+      runKey={runKey}
+      target={target}
+      openTerminal={scope.openTerminal}
+      command={entry.shell}
+      onClose={onClose}
+    />
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  section: {
+    gap: theme.spacing[2],
+  },
+  header: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.semibold,
+  },
+  item: {
+    gap: theme.spacing[2],
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
+  text: {
+    flex: 1,
+    minWidth: 0,
+    gap: theme.spacing[1],
+    paddingVertical: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    marginHorizontal: -theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+  },
+  textPressed: {
+    backgroundColor: theme.colors.surface2,
+  },
+  itemText: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+  },
+  itemChat: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  actions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[1],
+  },
+}));

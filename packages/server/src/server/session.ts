@@ -144,6 +144,10 @@ import { FileCopiesSession } from "./file-copies/session.js";
 import { FileSendSession, type FileSendBundle } from "./file-send/session.js";
 import type { ForkUpdatesService } from "./fork-updates/service.js";
 import { ForkUpdatesSession } from "./fork-updates/session.js";
+import type { ScriptJobs } from "./agent/script-jobs/index.js";
+import { ScriptJobsSession } from "./agent/script-jobs/session.js";
+import { SpendSession } from "./spend/session.js";
+import type { SpendTracker } from "./spend/tracker.js";
 
 import {
   AgentManager,
@@ -599,6 +603,10 @@ export interface SessionOptions {
   fileSend?: FileSendBundle;
   /** Fork-only: the fork update feed (docs/fork-updates.md). */
   forkUpdates?: ForkUpdatesService;
+  /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
+  scriptJobs?: ScriptJobs;
+  /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
+  spendTracker?: SpendTracker;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -907,6 +915,41 @@ export class Session {
     );
   }
 
+  private createScriptJobsSession(scriptJobs: ScriptJobs | undefined): ScriptJobsSession | null {
+    if (!scriptJobs) return null;
+    return new ScriptJobsSession(
+      (msg, source) => this.emitForSource(msg, source),
+      scriptJobs,
+      (identifier) => this.resolveAgentIdentifier(identifier),
+      this.sessionLogger,
+    );
+  }
+
+  private createSpendSession(
+    options: SessionOptions,
+    tracker: SpendTracker | undefined,
+  ): SpendSession | null {
+    if (!tracker) return null;
+    return new SpendSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      tracker,
+      agentManager: options.agentManager,
+      agentStorage: options.agentStorage,
+      agentMessageQueue: options.agentMessageQueue,
+      workspaceRegistry: options.workspaceRegistry,
+      projectRegistry: options.projectRegistry,
+      resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
+      logger: this.sessionLogger,
+    });
+  }
+
+  /** The owner's own message resumes a paused chat before it is sent (docs/spend.md). */
+  private async resumePausedForOwner(agentId: string): Promise<void> {
+    const live = this.agentManager.getAgent(agentId);
+    const pausedAt = live ? live.pausedAt : (await this.agentStorage.get(agentId))?.pausedAt;
+    if (pausedAt) await this.agentManager.setPaused(agentId, false);
+  }
+
   private createFileSendSession(fileSend: FileSendBundle | undefined): FileSendSession | null {
     if (!fileSend) return null;
     return new FileSendSession(
@@ -1029,6 +1072,8 @@ export class Session {
   private readonly fileSend: FileSendBundle | undefined;
   private readonly fileSendSession: FileSendSession | null;
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
+  private readonly scriptJobsSession: ScriptJobsSession | null;
+  private readonly spendSession: SpendSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1103,6 +1148,8 @@ export class Session {
       fileCopies,
       fileSend,
       forkUpdates,
+      scriptJobs,
+      spendTracker,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1192,6 +1239,8 @@ export class Session {
     this.fileSend = fileSend;
     this.fileSendSession = this.createFileSendSession(fileSend);
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
+    this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
+    this.spendSession = this.createSpendSession(options, spendTracker);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -3784,6 +3833,8 @@ export class Session {
         return this.handleAgentQueueSetPausedRequest(msg);
       case "agent.question.answer.set.request":
         return this.handleAgentQuestionAnswerSetRequest(msg);
+      case "agent.todo.done.request":
+        return this.handleAgentTodoDoneRequest(msg);
       case "agent.permission.draft.set.request":
         return this.handleAgentPermissionDraftSetRequest(msg);
       default:
@@ -4046,12 +4097,22 @@ export class Session {
         this.workspaceFilesSession.handleFileUploadRequest(msg, this.delivery);
         return undefined;
       default:
-        return (
-          this.fileSendSession?.dispatch(msg, source) ??
-          this.fileCopiesSession?.dispatch(msg, source) ??
-          this.forkUpdatesSession?.dispatch(msg, source)
-        );
+        return this.dispatchForkSessionMessage(msg, source);
     }
+  }
+
+  /** Fork-only session handlers, each answering only its own message types. */
+  private dispatchForkSessionMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    return (
+      this.fileSendSession?.dispatch(msg, source) ??
+      this.fileCopiesSession?.dispatch(msg, source) ??
+      this.forkUpdatesSession?.dispatch(msg, source) ??
+      this.scriptJobsSession?.dispatch(msg, source) ??
+      this.spendSession?.dispatch(msg, source)
+    );
   }
 
   private dispatchWorkspaceStateMessage(msg: SessionInboundMessage): Promise<void> | undefined {
@@ -5382,6 +5443,7 @@ export class Session {
     });
 
     try {
+      await this.resumePausedForOwner(agentId);
       await sendPromptToAgent({
         agentMessages: this.agentMessages,
         agentManager: this.agentManager,
@@ -10539,6 +10601,45 @@ export class Session {
     }
   }
 
+  // Done ticks the to-do off first, so every device drops it at once, then tells the chat
+  // `done: <text>` the way a queued user message goes: now when idle, after the turn when running.
+  private async handleAgentTodoDoneRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.todo.done.response",
+        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    try {
+      const todo = await this.agentManager.markOwnerTodoDone(agentId, msg.todoId);
+      if (!todo) {
+        respond(agentId, false, null);
+        return;
+      }
+      const text = `done: ${todo.text}`;
+      await this.prepareAgentMessage(agentId, text);
+      const receipt = this.agentMessages.enqueue({
+        recipientId: agentId,
+        prompt: text,
+        activeTurnBehavior: "queue",
+        clearPendingPermissions: false,
+      });
+      void receipt.dispatched.catch((error) => {
+        this.handleAgentRunError(agentId, error, "Failed to send to-do done message");
+      });
+      respond(agentId, true, null);
+    } catch (error) {
+      respond(agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   private async handleAgentPermissionDraftSetRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.permission.draft.set.request" }>,
   ): Promise<void> {
@@ -10602,6 +10703,7 @@ export class Session {
     }
     try {
       await assertUploadedFilesExist(msg.attachments);
+      await this.resumePausedForOwner(resolved.agentId);
       const message = await this.agentManager.addQueuedMessage(resolved.agentId, {
         text: msg.text,
         images: msg.images,
@@ -10872,6 +10974,7 @@ export class Session {
       return;
     }
     try {
+      await this.resumePausedForOwner(resolved.agentId);
       await this.agentMessageQueue.sendNow(
         resolved.agentId,
         msg.messageId,
@@ -11113,7 +11216,10 @@ export class Session {
       let deliveryStatus: "queued" | undefined;
       let queuedReceipt: { activeTurnBehavior: AgentMessageBehavior; guidance: string } | undefined;
       const send = async (beforeDispatch: () => Promise<void>) => {
-        if (!msg.sourceAgentId) await this.prepareAgentMessage(agentId, msg.text);
+        if (!msg.sourceAgentId) {
+          await this.prepareAgentMessage(agentId, msg.text);
+          await this.resumePausedForOwner(agentId);
+        }
         if (msg.sourceAgentId || requested === "queue") {
           await beforeDispatch();
           const receipt = this.agentMessages.enqueue({

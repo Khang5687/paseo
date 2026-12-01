@@ -158,6 +158,19 @@ import {
   ForkUpdatesStatusResponseSchema,
 } from "./fork-updates/schemas.js";
 import {
+  ScriptJobEndRequestSchema,
+  ScriptJobEndResponseSchema,
+  ScriptJobStartRequestSchema,
+  ScriptJobStartResponseSchema,
+} from "./script-jobs/schemas.js";
+import {
+  AgentPauseSetRequestSchema,
+  AgentPauseSetResponseSchema,
+  SpendGetReportRequestSchema,
+  SpendGetReportResponseSchema,
+  SpendWarningConfigSchema,
+} from "./spend/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -370,6 +383,8 @@ export const MutableDaemonConfigSchema = z
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
     // Persisted host-wide value, applied live by the daemon.
     idleRuntimeCleanup: z.boolean().optional(),
+    // COMPAT(spend): fork, gated on `features.spend`. The spend warning (docs/spend.md).
+    spendWarning: SpendWarningConfigSchema.optional(),
     // COMPAT(agentDraftSync): added in v0.14.0, keep optional while old daemons are supported.
     draftHistoryRetentionDays: z.number().int().positive().optional(),
     // COMPAT(restartRecovery): added in v0.14.0, keep optional for older hosts.
@@ -406,6 +421,7 @@ export const MutableDaemonConfigPatchSchema = z
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),
+    spendWarning: SpendWarningConfigSchema.optional(),
     draftHistoryRetentionDays: z.number().int().positive().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
@@ -1102,6 +1118,18 @@ export const AgentBackgroundWorkSummarySchema = z.object({
       title: z.string(),
     })
     .optional(),
+  // COMPAT(scriptJobs): fork, gated on `features.scriptJobs`. The agent's script jobs, running
+  // and recently ended, newest first (docs/script-jobs.md). Absent when none.
+  scriptJobs: z
+    .array(
+      z.object({
+        itemId: z.string(),
+        /** The name the script registered, "Fork build". */
+        title: z.string(),
+        running: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
@@ -1167,6 +1195,37 @@ export const AgentOpenQuestionSchema = z.object({
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
 
+/**
+ * A numbered command the agent gave the owner: a `C19: what it does` line with the command in a
+ * fenced block right under it (or inline in backticks).
+ */
+export const AgentOwnerTodoCommandSchema = z.object({
+  /** "C19". */
+  label: z.string(),
+  code: z.string(),
+  /** The fence's info string, `bash host=srv_x`; empty for an inline command. */
+  info: z.string(),
+});
+
+export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
+
+/**
+ * One thing the owner has to do, from the `Left to do` section of the agent's reply: an item
+ * under a bullet labelled `**You:**` (or `**You, from before:**`). Parsed by the daemon, see
+ * `server/agent/owner-todos.ts`. The newest reply replaces the list.
+ */
+export const AgentOwnerTodoSchema = z.object({
+  /** Stable for the same words across replies. */
+  id: z.string(),
+  text: z.string(),
+  /** The commands the item names (`run C19 and C20`), in the order it names them. */
+  commands: z.array(AgentOwnerTodoCommandSchema).optional(),
+  /** When a reply first listed it. */
+  listedAt: z.string(),
+});
+
+export type AgentOwnerTodo = z.infer<typeof AgentOwnerTodoSchema>;
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1209,6 +1268,17 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(openQuestions): added in v0.17.x (fork), remove gate after 2027-11-27. Questions from
   // the agent's replies that no user message has answered yet, oldest first. Absent when none.
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
+  // `Left to do` section of the agent's newest reply that has one. Absent when none.
+  ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // COMPAT(todoProgress): fork. Completed and total items of the agent's newest to-do list
+  // (its latest `todo` timeline item), for "3 of 7 steps". Absent when it has none.
+  todoProgress: z
+    .object({
+      completed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+    })
+    .optional(),
   archivedAt: z.string().nullable().optional(),
   providerUnavailable: z.boolean().optional(),
   // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02. Absent on older daemons.
@@ -1218,6 +1288,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(queuePauseReason): added in v0.13.x, remove gate after 2027-10-27. Set only while
   // queuePaused, when the daemon paused the queue because it could not send the head entry.
   queuePauseReason: z.string().optional(),
+  // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
+  // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
+  pausedAt: z.string().optional(),
   // Private helper marker, retained for exact-ID snapshots and older wire messages.
   internal: z.boolean().optional(),
   // Background agent: hidden from default discovery, tabs, tracks and notifications.
@@ -3806,6 +3879,15 @@ export const AgentQuestionAnswerSetRequestSchema = z.object({
   answer: AgentQuestionAnswerSchema,
 });
 
+// COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. Ticks off one owner to-do and sends
+// the chat `done: <text>`.
+export const AgentTodoDoneRequestSchema = z.object({
+  type: z.literal("agent.todo.done.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  todoId: z.string(),
+});
+
 // COMPAT(questionBoxDrafts): fork, gated on `features.questionBoxDrafts`.
 export const AgentPermissionDraftSetRequestSchema = z.object({
   type: z.literal("agent.permission.draft.set.request"),
@@ -4637,6 +4719,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueRemoveRequestSchema,
   AgentQueueUpdateRequestSchema,
   AgentQuestionAnswerSetRequestSchema,
+  AgentTodoDoneRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   AgentQueueSendNowRequestSchema,
   AgentQueueMoveRequestSchema,
@@ -4715,6 +4798,10 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileDevicesListRequestSchema,
   FileSendToDeviceRequestSchema,
   ForkUpdatesStatusRequestSchema,
+  ScriptJobStartRequestSchema,
+  ScriptJobEndRequestSchema,
+  SpendGetReportRequestSchema,
+  AgentPauseSetRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5281,6 +5368,15 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionWithdraw): fork. An agent's "✖️ Q630 → Q653" reply line withdraws its own
         // open question. Without it the app shows that line as plain text.
         questionWithdraw: z.boolean().optional(),
+        // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
+        // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
+        ownerTodos: z.boolean().optional(),
+        // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
+        // `paseo job start|end`); they show as background work of kind "script-job".
+        scriptJobs: z.boolean().optional(),
+        // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
+        // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
+        spend: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -6496,6 +6592,20 @@ export const AgentBackgroundWorkItemSchema = z.object({
   waitedOn: z.boolean().optional(),
   canStop: z.boolean().optional(),
   stopToken: z.string().optional(),
+  // COMPAT(scriptJobs): fork. Set on kind "script-job" items (docs/script-jobs.md).
+  job: z
+    .object({
+      /** Absolute path of the script's log on the host. `outputTail` is its last lines. */
+      logPath: z.string(),
+      /** Expected run time from earlier ok runs of the same name; absent when none is known. */
+      estimateMs: z.number().optional(),
+      /** "running", "ok" or "failed"; open so later states do not break old clients. */
+      status: z.string(),
+      endedAt: z.string().optional(),
+      /** The script's one-line summary of how it ended. */
+      summary: z.string().optional(),
+    })
+    .optional(),
 });
 
 export type AgentBackgroundWorkItemPayload = z.infer<typeof AgentBackgroundWorkItemSchema>;
@@ -6628,6 +6738,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
       .object({
         title: z.string(),
         body: z.string(),
+        // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
+        // Pause it). Absent = a plain notification.
+        categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),
           workspaceId: z.string().optional(),
@@ -6825,6 +6938,18 @@ export const AgentQuestionAnswerSetResponseSchema = z.object({
     agentId: z.string(),
     questionId: z.string(),
     // False when the question is no longer open or a newer answer already won.
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTodoDoneResponseSchema = z.object({
+  type: z.literal("agent.todo.done.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    todoId: z.string(),
+    // False when the to-do is no longer listed.
     accepted: z.boolean(),
     error: z.string().nullable(),
   }),
@@ -9326,6 +9451,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueRemoveResponseSchema,
   AgentQueueUpdateResponseSchema,
   AgentQuestionAnswerSetResponseSchema,
+  AgentTodoDoneResponseSchema,
   AgentPermissionDraftSetResponseSchema,
   AgentQueueSendNowResponseSchema,
   AgentQueueMoveResponseSchema,
@@ -9506,6 +9632,10 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FileSendToDeviceResponseSchema,
   FilesSentMessageSchema,
   ForkUpdatesStatusResponseSchema,
+  ScriptJobStartResponseSchema,
+  ScriptJobEndResponseSchema,
+  SpendGetReportResponseSchema,
+  AgentPauseSetResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
@@ -9974,6 +10104,7 @@ export type AgentQueueAddRequest = z.infer<typeof AgentQueueAddRequestSchema>;
 export type AgentQueueRemoveRequest = z.infer<typeof AgentQueueRemoveRequestSchema>;
 export type AgentQueueUpdateRequest = z.infer<typeof AgentQueueUpdateRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
+export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type AgentQueueSendNowRequest = z.infer<typeof AgentQueueSendNowRequestSchema>;
 export type AgentQueueMoveRequest = z.infer<typeof AgentQueueMoveRequestSchema>;

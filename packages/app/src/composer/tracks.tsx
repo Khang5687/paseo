@@ -133,6 +133,8 @@ export interface ComposerTrackPillSegment {
    * than working.
    */
   waiting?: boolean;
+  /** A small bar after the text, for work that knows how far along it is (a script job). */
+  progress?: ComposerTrackProgressProps;
 }
 
 export interface ComposerTrackPillProps {
@@ -151,6 +153,11 @@ export interface ComposerTrackPillProps {
   children: ReactNode;
   /** Pages a row can open in place of the list (`ComposerTrackRow` `opensPage`). */
   pages?: readonly MenuPageDefinition[];
+  /**
+   * Said after the title on wide screens in place of the segments' text, when they repeat it;
+   * null says the title alone (the panel body carries the status).
+   */
+  panelStatus?: string | null;
 }
 
 /**
@@ -175,21 +182,21 @@ const PANEL_OFFSET = 6;
 function ComposerTrackPanelTitle({
   title,
   segments,
+  status,
   testID,
 }: {
   title: string;
   segments: readonly ComposerTrackPillSegment[];
+  status?: string | null;
   testID: string;
 }): ReactElement | null {
   const { presentation } = useMenuContext("ComposerTrackPill");
   if (presentation === "sheet") {
     return null;
   }
-  return (
-    <MenuLabel testID={testID}>
-      {[title, ...segments.map((segment) => segment.text)].join(" · ")}
-    </MenuLabel>
-  );
+  let after = segments.map((segment) => segment.text);
+  if (status !== undefined) after = status === null ? [] : [status];
+  return <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
 }
 
 export function ComposerTrackPill({
@@ -199,6 +206,7 @@ export function ComposerTrackPill({
   accessibilityLabel,
   children,
   pages,
+  panelStatus,
 }: ComposerTrackPillProps): ReactElement {
   return (
     <MenuRoot compactMode="sheet">
@@ -222,6 +230,7 @@ export function ComposerTrackPill({
         <ComposerTrackPanelTitle
           title={panelTitle}
           segments={segments}
+          status={panelStatus}
           testID={`${testID}-panel-title`}
         />
         {children}
@@ -281,6 +290,7 @@ function ComposerTrackPillTrigger({
             <Text style={labelStyle} numberOfLines={1}>
               {segment.text}
             </Text>
+            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
           </View>
         ))}
       </View>
@@ -413,6 +423,46 @@ export function ComposerTrackRow({
       >
         {renderPressed}
       </Pressable>
+    </View>
+  );
+}
+
+export interface ComposerTrackProgressProps {
+  /** 0 to 1. */
+  fraction: number;
+  /** Past its expected end: the bar is full and striped instead of growing. */
+  striped?: boolean;
+  /** The panel's full-width bar instead of the pill's short one. */
+  wide?: boolean;
+  testID?: string;
+}
+
+const PROGRESS_STRIPES = 10;
+const STRIPED_DATASET = { striped: "true" } as const;
+const PLAIN_DATASET = { striped: "false" } as const;
+
+/** How far along a piece of work is, in the running blue. Shared by the pill and its panel. */
+export function ComposerTrackProgress({
+  fraction,
+  striped = false,
+  wide = false,
+  testID,
+}: ComposerTrackProgressProps): ReactElement {
+  const width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%` as const;
+  return (
+    <View
+      style={wide ? styles.progressWide : styles.progress}
+      testID={testID}
+      dataSet={striped ? STRIPED_DATASET : PLAIN_DATASET}
+    >
+      {striped ? (
+        Array.from({ length: PROGRESS_STRIPES }, (_, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed stripes that never reorder.
+          <View key={index} style={index % 2 === 0 ? styles.stripe : styles.stripeFaint} />
+        ))
+      ) : (
+        <View style={[styles.progressFill, { width }]} />
+      )}
     </View>
   );
 }
@@ -557,5 +607,27 @@ const styles = StyleSheet.create((theme) => {
     dotFailed: statusDot("failed"),
     dotAttention: statusDot("attention"),
     dotDone: statusDot("done"),
+    progress: {
+      flexDirection: "row",
+      width: 40,
+      height: 4,
+      borderRadius: theme.borderRadius.full,
+      overflow: "hidden",
+      backgroundColor: theme.colors.border,
+    },
+    progressWide: {
+      flexDirection: "row",
+      alignSelf: "stretch",
+      height: 6,
+      borderRadius: theme.borderRadius.full,
+      overflow: "hidden",
+      backgroundColor: theme.colors.border,
+    },
+    progressFill: {
+      height: "100%",
+      backgroundColor: theme.colors.statusDotRunning,
+    },
+    stripe: { flex: 1, backgroundColor: theme.colors.statusDotRunning },
+    stripeFaint: { flex: 1, backgroundColor: theme.colors.statusDotRunning, opacity: 0.35 },
   };
 });

@@ -8,6 +8,7 @@ import {
   NotebookPen,
   Plus,
   Search,
+  Wallet,
   type LucideIcon,
 } from "lucide-react-native";
 import type { ComponentType } from "react";
@@ -22,6 +23,7 @@ const BUILTIN_ICONS: Record<BuiltinSidebarItemId, LucideIcon> = {
   search: Search,
   schedules: CalendarClock,
   notes: NotebookPen,
+  spend: Wallet,
   usage: Gauge,
   saved: HardDriveDownload,
 };

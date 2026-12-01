@@ -14,6 +14,10 @@ export interface WorkspaceAgentActivity {
    * Null when the agent is not waiting.
    */
   waitingOn: string | null;
+  /** "3 of 7 steps" while the shown agent works through its own to-do list; null otherwise. */
+  steps?: { completed: number; total: number } | null;
+  /** A root agent here is paused after its turn (docs/spend.md): the row says "Paused". */
+  paused?: boolean;
   // Whether any root agent here is a new main agent the user has not opened yet. Any root agent,
   // not only the latest, so a second agent starting does not hide the first one's highlight.
   hasUnseenAgent: boolean;
@@ -49,10 +53,33 @@ function keepEarliest(
   }
 }
 
-/** Only an open turn can be blocked; idle background work alone keeps the running ring. */
-function waitingOnTitle(agent: Agent): string | null {
-  if (agent.turn.phase !== "open") return null;
-  return agent.backgroundWork?.waitingOn?.title ?? null;
+/**
+ * Only an open turn can be blocked on a provider job; idle background work alone keeps the
+ * running ring. A settled chat whose script job runs waits on that job by name
+ * (docs/script-jobs.md).
+ */
+function waitingOnTitle(agent: Agent, status: WorkspaceDescriptor["status"]): string | null {
+  if (agent.turn.phase === "open") return agent.backgroundWork?.waitingOn?.title ?? null;
+  if (status !== "running") return null;
+  return agent.backgroundWork?.scriptJobs?.find((job) => job.running)?.title ?? null;
+}
+
+function todoSteps(agent: Agent): WorkspaceAgentActivity["steps"] {
+  if (agent.status !== "running" || !agent.todoProgress) return undefined;
+  return { completed: agent.todoProgress.completed, total: agent.todoProgress.total };
+}
+
+function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivity): boolean {
+  return (
+    left.agentId === right.agentId &&
+    left.status === right.status &&
+    left.nextRunAt === right.nextRunAt &&
+    left.waitingOn === right.waitingOn &&
+    left.steps?.completed === right.steps?.completed &&
+    left.steps?.total === right.steps?.total &&
+    Boolean(left.paused) === Boolean(right.paused) &&
+    left.hasUnseenAgent === right.hasUnseenAgent
+  );
 }
 
 export function buildWorkspaceAgentActivityIndex(
@@ -63,6 +90,7 @@ export function buildWorkspaceAgentActivityIndex(
   const latestActivityAtByWorkspaceId = new Map<string, Date>();
   const nextRunAtByWorkspaceId = new Map<string, string>();
   const unseenWorkspaceIds = new Set<string>();
+  const pausedWorkspaceIds = new Set<string>();
 
   for (const agent of agents.values()) {
     if (!isWorkspaceActivityRoot(agent, agents)) continue;
@@ -70,6 +98,7 @@ export function buildWorkspaceAgentActivityIndex(
     if (isUnseenAgentLabels(agent.labels)) {
       unseenWorkspaceIds.add(agent.workspaceId);
     }
+    if (agent.pausedAt) pausedWorkspaceIds.add(agent.workspaceId);
     const enteredAt = agent.attentionTimestamp ?? agent.updatedAt;
     const latestActivityAt = latestActivityAtByWorkspaceId.get(agent.workspaceId);
     if (latestActivityAt && enteredAt <= latestActivityAt) {
@@ -89,7 +118,8 @@ export function buildWorkspaceAgentActivityIndex(
       status,
       enteredAt,
       nextRunAt: null,
-      waitingOn: waitingOnTitle(agent),
+      waitingOn: waitingOnTitle(agent, status),
+      steps: todoSteps(agent),
       hasUnseenAgent: false,
     });
   }
@@ -97,14 +127,9 @@ export function buildWorkspaceAgentActivityIndex(
   for (const [workspaceId, activity] of activityByWorkspaceId) {
     activity.nextRunAt = nextRunAtByWorkspaceId.get(workspaceId) ?? null;
     activity.hasUnseenAgent = unseenWorkspaceIds.has(workspaceId);
+    if (pausedWorkspaceIds.has(workspaceId)) activity.paused = true;
     const previousActivity = previous?.get(workspaceId);
-    if (
-      previousActivity?.agentId === activity.agentId &&
-      previousActivity.status === activity.status &&
-      previousActivity.nextRunAt === activity.nextRunAt &&
-      previousActivity.waitingOn === activity.waitingOn &&
-      previousActivity.hasUnseenAgent === activity.hasUnseenAgent
-    ) {
+    if (previousActivity && sameActivity(previousActivity, activity)) {
       activityByWorkspaceId.set(workspaceId, previousActivity);
     }
   }

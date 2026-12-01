@@ -146,7 +146,10 @@ export async function ensureAgentLoaded(
           queuedMessages: record.queuedMessages ?? [],
           queuePaused: record.queuePaused ?? false,
           queuePauseReason: record.queuePauseReason,
+          pausedAt: record.pausedAt,
           openQuestions: record.openQuestions,
+          ownerTodos: record.ownerTodos,
+          ownerTodosDone: record.ownerTodosDone,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,
       );

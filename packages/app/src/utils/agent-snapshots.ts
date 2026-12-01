@@ -89,18 +89,30 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
     ...projectQueue(agent),
-    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
   };
 }
 
 function projectQueue(
   agent: Agent,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason"> {
+): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"> {
   return {
     ...(agent.queuedMessages ? { queuedMessages: agent.queuedMessages } : {}),
     ...(agent.queuePaused ? { queuePaused: agent.queuePaused } : {}),
     ...(agent.queuePauseReason ? { queuePauseReason: agent.queuePauseReason } : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+  };
+}
+
+/** What the daemon reads out of the agent's replies and its to-do list. */
+function projectReplyLists(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "todoProgress"> {
+  return {
+    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
+    ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
   };
 }
 
@@ -174,5 +186,11 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     metadata: snapshot.metadata,
     // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
     openQuestions: snapshot.openQuestions,
+    // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
+    ownerTodos: snapshot.ownerTodos,
+    // COMPAT(todoProgress): fork; absent on upstream daemons.
+    todoProgress: snapshot.todoProgress,
+    // COMPAT(spend): fork; absent on daemons without `features.spend`.
+    pausedAt: snapshot.pausedAt,
   };
 }

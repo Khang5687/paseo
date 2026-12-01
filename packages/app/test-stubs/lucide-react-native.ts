@@ -121,6 +121,7 @@ export const TriangleAlert = StubIcon;
 export const Undo2 = StubIcon;
 export const Unlink = StubIcon;
 export const Upload = StubIcon;
+export const Wallet = StubIcon;
 export const Workflow = StubIcon;
 export const Wrench = StubIcon;
 export const X = StubIcon;

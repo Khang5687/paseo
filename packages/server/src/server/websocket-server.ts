@@ -9,6 +9,8 @@ import {
 } from "./agent/agent-messages/index.js";
 import type { AskAgentThreads } from "./agent/ask-agent.js";
 import {
+  AgentPausedError,
+  AgentTurnBusyError,
   sendPreparedPromptToAgent,
   waitForAgentRunStartWithTimeout,
 } from "./agent/agent-prompt.js";
@@ -159,6 +161,17 @@ import type { FileCopies } from "./file-copies/service.js";
 import { FileDeviceRegistry } from "./file-send/device-registry.js";
 import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js";
 import { ForkUpdatesService } from "./fork-updates/service.js";
+import {
+  createScriptJobs,
+  type ScriptJobEndedEvent,
+  type ScriptJobs,
+} from "./agent/script-jobs/index.js";
+import { SpendTracker, type SpendWarningEvent } from "./spend/tracker.js";
+import {
+  formatSpendWindow,
+  formatUsd,
+  resolveSpendWarningConfig,
+} from "@getpaseo/protocol/spend/schemas";
 import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
@@ -691,9 +704,11 @@ export class VoiceAssistantWebSocketServer {
   private readonly fileDevices: FileDeviceRegistry;
   readonly fileSend: FileSendService;
   private readonly forkUpdates: ForkUpdatesService;
+  private readonly scriptJobs: ScriptJobs;
   private readonly detachFileCopySender: () => void;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
+  private readonly spendTracker: SpendTracker;
   private readonly github: ForgeService;
   private readonly workspaceGitService: WorkspaceGitService;
   private readonly workspaceAutoName: WorkspaceAutoName;
@@ -882,6 +897,8 @@ export class VoiceAssistantWebSocketServer {
           },
           { replayState: false },
         ),
+      // Fork (docs/spend.md): a paused chat's agent messages wait for its resume.
+      isPaused: (agentId) => Boolean(agentManager.getAgent(agentId)?.pausedAt),
       onStop: (notify) => agentManager.onStop(notify),
       dispatch: async (batch) => {
         const dispatch = await sendPreparedPromptToAgent({
@@ -898,6 +915,11 @@ export class VoiceAssistantWebSocketServer {
           unarchive: batch.unarchive,
           runOptions: { clientMessageId: batch.messageIds[0] },
           logger: this.logger,
+        }).catch((error: unknown) => {
+          // A paused chat that was not loaded yet: hand the batch back; once loaded, `isPaused`
+          // holds it until the resume.
+          if (error instanceof AgentPausedError) throw new AgentTurnBusyError(error.message);
+          throw error;
         });
         if (dispatch.disposition === "turn_started")
           await waitForAgentRunStartWithTimeout(agentManager, batch.recipientId, dispatch.started);
@@ -1021,6 +1043,37 @@ export class VoiceAssistantWebSocketServer {
       logger: this.logger.child({ module: "fork-updates" }),
     });
     this.forkUpdates.start();
+    this.scriptJobs = createScriptJobs({
+      paseoHome,
+      logger: this.logger.child({ module: "script-jobs" }),
+      backgroundWork: this.agentManager,
+      agentExists: async (agentId) =>
+        Boolean(this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId))),
+      onEnded: (event) => {
+        void this.broadcastScriptJobEnded(event).catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to announce a script job's end");
+        });
+      },
+    });
+    void this.scriptJobs.start().catch((err) => {
+      this.logger.warn({ err }, "Failed to restore script jobs");
+    });
+    this.spendTracker = new SpendTracker({
+      paseoHome,
+      logger: this.logger.child({ module: "spend" }),
+      agents: this.agentManager,
+      getConfig: () => resolveSpendWarningConfig(this.daemonConfigStore.get().spendWarning),
+      projectIdForWorkspace: async (workspaceId) =>
+        (await this.workspaceRegistry.get(workspaceId))?.projectId ?? null,
+      onWarning: (event) => {
+        void this.broadcastSpendWarning(event).catch((err) => {
+          this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning");
+        });
+      },
+    });
+    void this.spendTracker.start().catch((err) => {
+      this.logger.warn({ err }, "Failed to start the spend tracker");
+    });
 
     this.notesService = this.wireFiredNotes(notesService);
     this.agentManager.setAgentAttentionCallback((params) => {
@@ -1390,6 +1443,8 @@ export class VoiceAssistantWebSocketServer {
     await this.agentMessages.close();
     this.detachFileCopySender();
     this.forkUpdates.stop();
+    await this.scriptJobs.close();
+    await this.spendTracker.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
     this.unsubscribeSpeechReadiness = null;
@@ -1932,6 +1987,8 @@ export class VoiceAssistantWebSocketServer {
       fileCopies: this.fileCopies,
       fileSend: { service: this.fileSend, registry: this.fileDevices },
       forkUpdates: this.forkUpdates,
+      scriptJobs: this.scriptJobs,
+      spendTracker: this.spendTracker,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2335,6 +2392,8 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(questionAnswered): fork, agents close questions the owner answered in plain words
         // with ✅ lines.
         questionAnswered: true,
+        // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
+        ownerTodos: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
         // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.
@@ -2343,6 +2402,10 @@ export class VoiceAssistantWebSocketServer {
         sendToDevice: true,
         // COMPAT(forkUpdates): fork-only, the fork update feed (docs/fork-updates.md).
         forkUpdates: true,
+        // COMPAT(scriptJobs): fork-only, jobs scripts register on agents (docs/script-jobs.md).
+        scriptJobs: true,
+        // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
+        spend: true,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
@@ -3478,6 +3541,130 @@ export class VoiceAssistantWebSocketServer {
       if (message.type === "session" && this.sessions.get(ws)?.session.delivery.isModern(ws))
         this.sessions.get(ws)!.session.publishToSource(ws, message.message);
       else this.sendToClient(ws, message);
+    }
+  }
+
+  // Fork-only (docs/script-jobs.md): one alert when a script job ends, opening its agent's chat.
+  // It rides agent_attention_required so the app's alert and push tap paths need nothing new.
+  private async broadcastScriptJobEnded(event: ScriptJobEndedEvent): Promise<void> {
+    const workspaceId =
+      this.agentManager.getAgent(event.agentId)?.workspaceId ??
+      (await this.agentStorage.get(event.agentId))?.workspaceId;
+    if (!workspaceId) return;
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      // An older app would take the event for the agent's own finish; only modern sources get it.
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "agent_attention_required")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "agent_attention_required")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const nowMs = Date.now();
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: { kind: "agent", id: event.agentId },
+      pushEligible: true,
+      nowMs,
+    });
+    const minutes = Math.max(1, Math.round(event.durationMs / 60_000));
+    const notification = {
+      title: `${event.name} finished: ${event.status}`,
+      body: [`${minutes} min`, event.summary].filter(Boolean).join(" · "),
+      data: {
+        serverId: this.serverId,
+        workspaceId,
+        agentId: event.agentId,
+        reason: "finished" as const,
+      },
+    };
+    const snoozed = await this.isWorkspaceProjectSnoozed(workspaceId, nowMs);
+    if (plan.shouldPush && !snoozed) {
+      void this.pushNotificationSender
+        .send(notification, { kind: "agent", reason: "finished" })
+        .catch((err) => {
+          this.logger.warn({ err, jobId: event.jobId }, "Failed to send push notification");
+        });
+    }
+    const timestamp = new Date(nowMs).toISOString();
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "agent_attention_required",
+        payload: {
+          agentId: event.agentId,
+          reason: "finished",
+          timestamp,
+          shouldNotify: !snoozed && plan.inAppRecipientIndex === index,
+          notification,
+        },
+      });
+    }
+  }
+
+  // Fork-only (docs/spend.md): the spend warning. One push per chat per window, with the actions
+  // Open and Pause it. It rides agent_attention_required like a script job's end, so an open app
+  // shows it through its usual alert path. Snoozed projects still get it; Mute is its off switch.
+  private async broadcastSpendWarning(event: SpendWarningEvent): Promise<void> {
+    const workspace = event.workspaceId
+      ? await this.workspaceRegistry.get(event.workspaceId)
+      : null;
+    const project = workspace ? await this.projectRegistry.get(workspace.projectId) : null;
+    const chat = event.title?.trim() || "A chat";
+    const window = formatSpendWindow(event.windowMinutes);
+    const notification = {
+      title: `${chat}: ${formatUsd(event.spentUsd)} in ${window}`,
+      body: [
+        project ? `${project.customName ?? project.displayName} › ${chat}` : chat,
+        event.perTurnUsd !== null ? `about ${formatUsd(event.perTurnUsd)} a turn` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      categoryId: "spend_warning",
+      data: {
+        serverId: this.serverId,
+        ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),
+        agentId: event.agentId,
+        reason: "finished" as const,
+      },
+    };
+    const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
+    for (const [ws, connection] of this.sessions) {
+      if (!connection.session.delivery.isModern(ws)) continue;
+      if (!connection.session.wantsSourceEvent(ws, "agent_attention_required")) continue;
+      if (!connection.session.wantsSourceNotification(ws, "agent_attention_required")) continue;
+      entries.push({
+        ws,
+        session: connection.session,
+        state: this.getClientActivityState(connection.session, ws),
+      });
+    }
+    const nowMs = Date.now();
+    const plan = computeNotificationPlan({
+      allStates: entries.map((entry) => entry.state),
+      focusTarget: { kind: "agent", id: event.agentId },
+      pushEligible: true,
+      nowMs,
+    });
+    if (plan.shouldPush) {
+      void this.pushNotificationSender.send(notification).catch((err) => {
+        this.logger.warn({ err, agentId: event.agentId }, "Failed to send the spend warning push");
+      });
+    }
+    const timestamp = new Date(nowMs).toISOString();
+    for (const [index, entry] of entries.entries()) {
+      entry.session.publishToSource(entry.ws, {
+        type: "agent_attention_required",
+        payload: {
+          agentId: event.agentId,
+          reason: "finished",
+          timestamp,
+          shouldNotify: plan.inAppRecipientIndex === index,
+          notification,
+        },
+      });
     }
   }
 
