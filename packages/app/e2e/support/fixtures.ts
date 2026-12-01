@@ -85,6 +85,9 @@ const daemonTest = metroTest.extend<
       const before = new Set(
         (await e2eWorkerClient.fetchWorkspaces()).entries.map((workspace) => workspace.projectId),
       );
+      const projectsBefore = new Set(
+        (await e2eWorkerClient.listProjects()).projects.map((project) => project.projectId),
+      );
 
       await provide();
 
@@ -94,6 +97,12 @@ const daemonTest = metroTest.extend<
         ),
       ].filter((projectId) => !before.has(projectId));
       for (const projectId of leaked) {
+        await e2eWorkerClient.removeProject(projectId).catch(() => undefined);
+      }
+      // A project the page itself opened (a hidden run workspace) has no visible workspace, yet it
+      // still shows in the next spec's sidebar. Remove it too; only a visible leak fails the test.
+      for (const { projectId } of (await e2eWorkerClient.listProjects()).projects) {
+        if (projectsBefore.has(projectId)) continue;
         await e2eWorkerClient.removeProject(projectId).catch(() => undefined);
       }
       if (leaked.length > 0) {
