@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { StreamItem } from "@/types/stream";
 import { findQuestionMessageId, splitQuestionLines } from "./question-lines";
 
-const WITHDRAW_ONLY = { withdraw: true, hold: false };
-const BOTH = { withdraw: true, hold: true };
+const WITHDRAW_ONLY = { withdraw: true, hold: false, answered: false };
+const BOTH = { withdraw: true, hold: true, answered: true };
 
 describe("splitQuestionLines", () => {
   it("turns ✖️ lines into withdrawn segments and keeps the Markdown around them", () => {
@@ -63,6 +63,25 @@ describe("splitQuestionLines", () => {
       },
     ]);
     // An older host keeps the question open and awaiting, so the line stays the agent's text.
+    expect(splitQuestionLines(reply, false, WITHDRAW_ONLY)).toEqual([
+      { kind: "markdown", text: reply },
+    ]);
+  });
+
+  it("turns ✅ lines into one answered list, without the agent's note, only when the host closes them", () => {
+    const reply = [
+      "Got it.",
+      "",
+      '✅ Q818 Q819: answered, you said "q828 yes"',
+      "✅ Q819 Q820: answered",
+      "- ✅ Q821: a bullet is prose",
+    ].join("\n");
+    expect(splitQuestionLines(reply, false, BOTH)).toEqual([
+      { kind: "markdown", text: "Got it." },
+      { kind: "answered", labels: ["Q818", "Q819", "Q820"] },
+      { kind: "markdown", text: "- ✅ Q821: a bullet is prose" },
+    ]);
+    // An older host keeps the question open, so the line stays the agent's text.
     expect(splitQuestionLines(reply, false, WITHDRAW_ONLY)).toEqual([
       { kind: "markdown", text: reply },
     ]);

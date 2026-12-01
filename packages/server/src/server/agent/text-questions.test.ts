@@ -154,6 +154,40 @@ describe("applyReplyQuestions", () => {
   });
 });
 
+describe("✅ answered lines", () => {
+  const open = parseTextQuestions(
+    ["❓ **Q1** - **A**: a?", "❓ **Q2** - **B**: b?", "❓ **Q3** - **C**: c?"].join("\n"),
+    AT,
+  );
+
+  it("closes every labelled question it names and ignores an unknown label", () => {
+    const reply = ['✅ Q1 Q3: answered, you said "the first and third"', "✅ Q9: never asked"].join(
+      "\n",
+    );
+    expect(applyReplyQuestions(open, reply, LATER).map((question) => question.id)).toEqual(["Q2"]);
+  });
+
+  it("keeps a question the same reply asks again", () => {
+    const reply = ["✅ Q2: answered", "❓ **Q2** - **B**: b, reworded?"].join("\n");
+    const next = applyReplyQuestions(open, reply, LATER);
+    expect(next.map((question) => question.id)).toEqual(["Q1", "Q3", "Q2"]);
+    expect(next.at(-1)?.askedAt).toBe(LATER);
+  });
+
+  it("closes a held question too", () => {
+    const held = applyReplyQuestions(open, "⏸️ Q1 Q2: after the demo", AT);
+    expect(held.every((question) => question.id === "Q3" || question.hold)).toBe(true);
+    expect(applyReplyQuestions(held, "✅ Q1: answered", LATER).map((q) => q.id)).toEqual([
+      "Q2",
+      "Q3",
+    ]);
+  });
+
+  it("leaves a ✅ in prose or a bullet alone", () => {
+    expect(applyReplyQuestions(open, "- ✅ Q1 done\nTests ✅ Q2 pass", LATER)).toEqual(open);
+  });
+});
+
 describe("questions on hold", () => {
   const open = parseTextQuestions(
     ["❓ **Q742** - **How you land**: dim?", "❓ **Q743** - **The way back**: back?"].join("\n"),

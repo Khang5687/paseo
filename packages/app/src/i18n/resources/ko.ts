@@ -2607,6 +2607,8 @@ export const ko: TranslationResources = {
     uploadFailed: "파일을 업로드하지 못했습니다",
     sendFailed: "답변을 보내지 못했습니다",
     withdrawn: "{{label}} 철회됨",
+    answered_one: "{{labels}} 답변됨",
+    answered_other: "{{labels}} 답변됨",
     heldLine: "{{labels}} 보류 중",
     heldLineReason: "{{labels}} 보류 중: {{reason}}",
     heldTag: "보류 중",

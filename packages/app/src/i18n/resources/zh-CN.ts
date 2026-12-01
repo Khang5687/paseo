@@ -2567,6 +2567,8 @@ export const zhCN: TranslationResources = {
     uploadFailed: "无法上传文件",
     sendFailed: "无法发送回答",
     withdrawn: "{{label}} 已撤回",
+    answered_one: "{{labels}} 已回答",
+    answered_other: "{{labels}} 已回答",
     heldLine: "{{labels}} 已搁置",
     heldLineReason: "{{labels}} 已搁置：{{reason}}",
     heldTag: "已搁置",

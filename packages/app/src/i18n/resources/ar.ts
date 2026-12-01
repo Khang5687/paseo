@@ -2592,6 +2592,8 @@ export const ar: TranslationResources = {
     uploadFailed: "تعذّر رفع الملفات",
     sendFailed: "تعذّر إرسال الإجابات",
     withdrawn: "سُحب {{label}}",
+    answered_one: "{{labels}} تمت الإجابة",
+    answered_other: "{{labels}} تمت الإجابة عنها",
     heldLine: "{{labels}} مؤجلة",
     heldLineReason: "{{labels}} مؤجلة: {{reason}}",
     heldTag: "مؤجل",

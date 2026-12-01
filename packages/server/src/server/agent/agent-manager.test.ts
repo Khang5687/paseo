@@ -8046,6 +8046,105 @@ test("a reply's ⏸️ line holds its own open questions until it asks them agai
   expect(bucket()).toBe("needs_input");
 });
 
+test("a ✅ line in the reply right after the owner's words closes the questions they answered", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-answered-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `answered-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000139",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const payload = () => toAgentPayload(manager.getAgent(snapshot.id)!);
+  const openIds = () => (payload().openQuestions ?? []).map((q) => q.id);
+  const bucket = () => {
+    const agent = payload();
+    return deriveAgentStateBucket({
+      status: agent.status,
+      requiresAttention: agent.requiresAttention,
+      attentionReason: agent.attentionReason ?? null,
+      awaitingAnswer: agent.awaitingAnswer,
+      openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    });
+  };
+  let sent = 0;
+  const turn = async (text: string, reply: string) => {
+    replies.push(reply);
+    await manager.runAgent(snapshot.id, text, { clientMessageId: `answered-${++sent}` });
+    await manager.flush();
+    await manager.clearAgentAttention(snapshot.id);
+  };
+
+  await turn(
+    "plan it",
+    [
+      "❓ **Q818** - **Icons**: round?",
+      "❓ **Q819** - **Order**: newest first?",
+      "❓ **Q820** - **Port**: 6769?",
+      "❓ **Q821** - **Host**: Omen?",
+    ].join("\n"),
+  );
+  await turn("Q821 yes", "Noted.\n\n⏸️ Q820: after the demo");
+  expect(openIds()).toEqual(["Q818", "Q819", "Q820"]);
+
+  // The owner's words name no label, so the user message closes nothing. The reply right after
+  // them closes Q818 and the held Q820 with ✅; Q999 was never asked; Q819 stays open.
+  await turn(
+    "the round one, and the demo is fine, port too",
+    [
+      "Got it.",
+      "",
+      '✅ Q818 Q820: answered, you said "the round one, port too"',
+      "✅ Q999: never asked",
+    ].join("\n"),
+  );
+  expect(openIds()).toEqual(["Q819"]);
+  expect(bucket()).toBe("needs_input");
+  expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual(["Q819"]);
+
+  // A label the same reply asks again stays open.
+  await turn(
+    "newest first",
+    ["✅ Q819: answered", "", "❓ **Q819** - **Order**: and oldest last?"].join("\n"),
+  );
+  expect(openIds()).toEqual(["Q819"]);
+
+  await turn("the oldest last one is fine too", "✅ Q819: answered");
+  expect(openIds()).toEqual([]);
+  expect(bucket()).toBe("done");
+  expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
+});
+
 test("archiveSnapshot clears persisted attention and normalizes running status", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archive-attention-"));
   const storagePath = join(workdir, "agents");

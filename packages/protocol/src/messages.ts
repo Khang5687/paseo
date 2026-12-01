@@ -5380,6 +5380,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
+        // COMPAT(questionAnswered): fork. An agent's "✅ Q818: answered" reply line closes its own
+        // open questions the owner answered in plain words. Without it the app shows that line as
+        // plain text.
+        questionAnswered: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),

@@ -2658,6 +2658,8 @@ export const fr: TranslationResources = {
     uploadFailed: "Impossible d’envoyer les fichiers",
     sendFailed: "Impossible d’envoyer les réponses",
     withdrawn: "{{label}} retirée",
+    answered_one: "{{labels}} répondue",
+    answered_other: "{{labels}} répondues",
     heldLine: "{{labels}} en attente",
     heldLineReason: "{{labels}} en attente : {{reason}}",
     heldTag: "en attente",
