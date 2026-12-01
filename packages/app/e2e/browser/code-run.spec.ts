@@ -281,7 +281,9 @@ test("runs a host= fence in a hidden workspace and opens its terminal", async ({
     });
     await page.screenshot({ path: test.info().outputPath("code-run-host-terminal.png") });
   } finally {
-    for (const entry of await hiddenWorkspaces()) await agent.client.archiveWorkspace(entry.id);
+    // Removing the project, not only archiving the workspace: the page opened that project, so
+    // no seed client owns it, and left behind it crowds the next spec's sidebar on this worker.
+    for (const entry of await hiddenWorkspaces()) await agent.client.removeProject(entry.projectId);
     await agent.cleanup();
     await rm(folder, { recursive: true, force: true });
   }
