@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { featureVerdicts } from "./fork-lib.mjs";
 
 // Below this, no build starts (CLAUDE.md "Build it" step 1).
 export const MIN_FREE_GB = 8;
@@ -264,4 +265,100 @@ export function syncAgentPrompt({ code, why, reportPath, checkout, worktree }) {
     "Run fork scripts as `SHELL=/bin/bash env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY mise exec -- node scripts/<name>.mjs`. Watch a long job with one async watcher and end the turn; never repeat waits.",
     "Never restart the 6767 daemon, never pass --now, never install the Mac app, never push to main by hand. Do not contact the owner. Your final reply is the result: what conflicted or broke, how you resolved it, and whether main was pushed.",
   ].join("\n");
+}
+
+// The GitHub Actions workflow that runs the fork check split across machines (CLAUDE.md "Build it").
+export const GITHUB_CHECK_WORKFLOW = "fork-check.yml";
+
+/**
+ * Why a dispatch of the GitHub check did not start one, in words for the build summary. `stderr`
+ * is what `gh workflow run` (or `git push`) printed; the HTTP status is in it. Every one of these
+ * makes fork-build run the local check instead.
+ */
+export function dispatchFailureReason(stderr) {
+  const text = stderr.trim();
+  const firstLine = text.split("\n")[0] ?? "";
+  if (/actions (has been|is|are) disabled|disabled for this repo/i.test(text)) {
+    return "GitHub Actions is turned off for the repo";
+  }
+  if (/HTTP 404|workflow \S+ not found|could not find any workflows/i.test(text)) {
+    return `${GITHUB_CHECK_WORKFLOW} is not on origin main yet`;
+  }
+  if (
+    /could not resolve host|connection (refused|reset)|timed? ?out|dial tcp|network is unreachable|unable to access|early eof/i.test(
+      text,
+    )
+  ) {
+    return `GitHub is unreachable (${firstLine})`;
+  }
+  return `gh could not start it (${firstLine || "no message"})`;
+}
+
+/** Folds every job's `fork-check --results` JSON into one per-file pass map plus the step lists. */
+function mergeCheckResults(results) {
+  const files = new Map();
+  const staticFailures = [];
+  const listErrors = [];
+  const flaky = [];
+  for (const result of results) {
+    for (const [file, passed] of Object.entries(result.files ?? {})) {
+      files.set(file, (files.get(file) ?? true) && passed);
+    }
+    for (const step of result.static ?? []) if (!step.ok) staticFailures.push(step.name);
+    listErrors.push(...(result.listErrors ?? []));
+    flaky.push(...(result.flaky ?? []));
+  }
+  return { files, staticFailures, listErrors, flaky };
+}
+
+/**
+ * Reads a finished GitHub check run. `jobs` is `[{ name, conclusion, url }]` from `gh run view`;
+ * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
+ * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
+ * in the report shape fork-check prints, so the summary reads the same as a local check.
+ */
+export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
+  const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);
+  const verdicts = featureVerdicts(features, files);
+  const failing = verdicts.filter((verdict) => verdict.status === "fail");
+  const mapped = new Set(failing.flatMap((verdict) => verdict.failed));
+  const unmapped = [...files].filter(([file, passed]) => !passed && !mapped.has(file));
+  const failedJobs = jobs.filter((job) => job.conclusion !== "success");
+  const ok =
+    jobs.length > 0 &&
+    failedJobs.length === 0 &&
+    failing.length === 0 &&
+    listErrors.length === 0 &&
+    staticFailures.length === 0;
+  const passing = verdicts.filter((verdict) => verdict.status === "pass").length;
+  const lines = [
+    `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
+    "",
+    `Commit ${head}. ${passing} of ${verdicts.length} features pass (unit + e2e).`,
+    "",
+    `Run: ${runUrl}`,
+    `- ${jobs
+      .map((job) =>
+        job.conclusion === "success"
+          ? `${job.name} passed`
+          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()} (${job.url})`,
+      )
+      .join(", ")}`,
+  ];
+  if (staticFailures.length > 0) lines.push(`- ${staticFailures.join(", ")} FAILED`);
+  for (const error of listErrors) lines.push(`- Feature list: ${error}`);
+  for (const verdict of failing) {
+    lines.push(`- FAIL #${verdict.pr} ${verdict.title}: ${verdict.failed.join(", ")}`);
+  }
+  if (unmapped.length > 0) {
+    lines.push(`- Failed files no fork PR lists: ${unmapped.map(([file]) => file).join(", ")}`);
+  }
+  const notRun = verdicts.filter((verdict) => verdict.status === "not-run");
+  if (notRun.length > 0) lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
+  const untested = verdicts.filter((verdict) => verdict.status === "untested");
+  if (untested.length > 0) {
+    lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
+  }
+  if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
+  return { ok, report: `${lines.join("\n")}\n` };
 }

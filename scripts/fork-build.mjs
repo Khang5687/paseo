@@ -5,7 +5,8 @@
 //   node scripts/fork-build.mjs --pr 81 --pr 83   sync upstream, merge those PRs in that order,
 //                                                 check once, push, then build everything
 //   node scripts/fork-build.mjs                   no PRs: sync and build what main has
-//   --no-e2e       check without the Playwright specs
+//   --no-e2e       check without the Playwright specs (always local)
+//   --no-github    check here instead of on GitHub Actions
 //   --no-android   skip the APK
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
 //
@@ -15,9 +16,12 @@
 //    build goes on without the sync.
 // 3. Merge each PR with `git merge --no-ff origin/<branch> -m "Merge #N: <title>"`. Drafts, closed
 //    PRs and conflicting ones are skipped and listed.
-// 4. fork-prepare (install/build only what changed), then ONE fork-check (e2e included) on the
-//    merged result. Main is pushed only when it passes; when it fails nothing is pushed and the
-//    merges stay on local main for inspection.
+// 4. The check on the merged result: typecheck, lint, unit tests and e2e specs run on GitHub Actions
+//    (fork-check-github.mjs, .github/workflows/fork-check.yml: the merged commit goes to a throwaway
+//    branch fork-check/<time>, deleted afterwards) while fork-prepare runs here. Actions off, the
+//    workflow missing from main, GitHub unreachable or the run too slow fall back to the local
+//    `fork-check --e2e`, and the summary says so. Main is pushed only when it passes; when it fails
+//    nothing is pushed and the merges stay on local main for inspection.
 // 5. Desktop build (fork-update.sh --build-only), remote daemon builds and the APK
 //    (fork-android-apk.mjs) at the same time; the APK waits for the desktop build when the disk
 //    cannot hold both. Nothing is installed and no daemon is restarted. On Linux the desktop build
@@ -44,7 +48,10 @@ import {
   gitRoot,
   MIN_FREE_GB,
   planBuilds,
+  GITHUB_CHECK_WORKFLOW,
 } from "./fork-build-lib.mjs";
+import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
+import { loadFeatures } from "./fork-lib.mjs";
 import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
 
 const { values: args } = parseArgs({
@@ -52,6 +59,7 @@ const { values: args } = parseArgs({
     pr: { type: "string", multiple: true, default: [] },
     "no-e2e": { type: "boolean", default: false },
     "no-android": { type: "boolean", default: false },
+    "no-github": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -240,29 +248,70 @@ for (const pr of prs) {
 if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
 for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
-// 4. One check, then push.
+// 4. One check, then push. The e2e check runs on GitHub Actions (fork-check.yml, 8 shards) while
+// fork-prepare runs here for the builds in step 5; any reason it cannot run there falls back to the
+// local fork-check, as before. --no-e2e and --no-github check locally.
 const changed = synced || last !== null;
 const checkReport = path.join(logDir, "fork-check.md");
+const useGithub = !args["no-e2e"] && !args["no-github"];
 if (dryRun) {
   step("prepare", "node", ["scripts/fork-prepare.mjs", "--dry-run"]);
-  timer.record("fork-check", 0, `would run${args["no-e2e"] ? " (no e2e)" : " with e2e"}`);
+  let plan = "would run locally (no e2e)";
+  if (!args["no-e2e"]) {
+    plan = useGithub
+      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, 8 e2e shards), delete the branch; local fork-check --e2e if GitHub cannot run it`
+      : "would run locally with e2e (--no-github)";
+  }
+  timer.record("fork-check", 0, plan);
+  summary.push(`- Check: ${plan}.`);
 } else if (!changed) {
   timer.record("fork-check", 0, "skipped: main unchanged since it was pushed");
   summary.push(
     `- Check: skipped, nothing merged; main ${startSha} was checked when it was pushed.`,
   );
 } else {
+  const mergedSha = git(["rev-parse", "HEAD"]).out;
+  const githubStart = useGithub
+    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log })
+    : null;
+  // The throwaway branch and a running check never outlive this process, whatever finish() does.
+  if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);
   if (step("prepare", "node", ["scripts/fork-prepare.mjs"]) !== 0) {
     summary.push("- Stopped: fork-prepare failed (see above). Nothing pushed.");
     finish(1);
   }
-  const checkArgs = ["scripts/fork-check.mjs", "--report", checkReport];
-  // A failed unit check already means nothing is pushed; the e2e run would only add time.
-  if (!args["no-e2e"]) checkArgs.push("--e2e", "--bail");
-  const status = step("fork-check", "node", checkArgs);
-  const report = existsSync(checkReport)
-    ? readFileSync(checkReport, "utf8").trim()
-    : `fork-check crashed (exit ${status}).`;
+
+  let status = null;
+  let report = null;
+  let fallbackReason = githubStart?.kind === "fallback" ? githubStart.reason : null;
+  if (githubStart?.kind === "started") {
+    const waitStart = Date.now();
+    const result = await waitGithubCheck(githubStart.handle, {
+      features: loadFeatures(root),
+      logDir,
+      head: git(["log", "-1", "--format=%h %s"]).out,
+    });
+    timer.record("fork-check (GitHub)", (Date.now() - waitStart) / 1000, result.runUrl ?? "");
+    if (result.kind === "done") {
+      status = result.ok ? 0 : 1;
+      report = result.report.trim();
+    } else {
+      fallbackReason = result.reason;
+    }
+  }
+  if (status === null) {
+    if (fallbackReason !== null) {
+      log(`GitHub check not used: ${fallbackReason}; running the check here`);
+      summary.push(`- Check: GitHub Actions not used (${fallbackReason}); ran the local check.`);
+    }
+    const checkArgs = ["scripts/fork-check.mjs", "--report", checkReport];
+    // A failed unit check already means nothing is pushed; the e2e run would only add time.
+    if (!args["no-e2e"]) checkArgs.push("--e2e", "--bail");
+    status = step("fork-check", "node", checkArgs);
+    report = existsSync(checkReport)
+      ? readFileSync(checkReport, "utf8").trim()
+      : `fork-check crashed (exit ${status}).`;
+  }
   summary.push("", report, "");
   if (status !== 0) {
     summary.push(

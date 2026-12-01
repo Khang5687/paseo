@@ -12,6 +12,10 @@
 //   node scripts/fork-check.mjs --pr 55 --pr 58  only those features' tests
 //   node scripts/fork-check.mjs --no-static      skip typecheck and lint
 //   node scripts/fork-check.mjs --report <file>  also write the Markdown report there
+//   node scripts/fork-check.mjs --results <file> also write per-file pass/fail as JSON (the GitHub
+//                                                jobs upload it; fork-build merges them)
+//   node scripts/fork-check.mjs --shard 3/8      only the e2e specs of slice 3 of 8: no typecheck,
+//                                                lint, unit tests or feature-list check
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
@@ -47,8 +51,19 @@ const { values: args } = parseArgs({
     bail: { type: "boolean", default: false },
     pr: { type: "string", multiple: true, default: [] },
     report: { type: "string" },
+    results: { type: "string" },
+    shard: { type: "string" },
   },
 });
+// `--shard i/n` runs only that slice of the e2e specs: Playwright's own sharding, so the slices
+// are whole files weighted the way Playwright weighs them. It implies --e2e and skips everything else.
+const shard = args.shard !== undefined;
+if (shard) {
+  if (!/^[1-9]\d*\/[1-9]\d*$/.test(args.shard)) {
+    throw new Error(`--shard must look like 3/8, got "${args.shard}"`);
+  }
+  args.e2e = true;
+}
 
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
 const logDir = path.join(os.tmpdir(), `fork-check-${Date.now()}`);
@@ -111,10 +126,12 @@ const mergedPrs = (() => {
   }
   return selected ? [] : mergedForkPrs(log.stdout);
 })();
-const listErrors = validateFeatures(features, {
-  exists: (file) => existsSync(path.join(root, file)),
-  mergedPrs,
-});
+const listErrors = shard
+  ? []
+  : validateFeatures(features, {
+      exists: (file) => existsSync(path.join(root, file)),
+      mergedPrs,
+    });
 
 const staticResults = [];
 const results = new Map();
@@ -231,7 +248,7 @@ async function e2eStep({ reserveGb }) {
   const { workers, why } = chooseE2eWorkers(reserveGb);
   progress(`e2e: ${workers} Playwright worker${workers === 1 ? "" : "s"} (${why})`);
   const jsonPath = path.join(logDir, "e2e.json");
-  await run(
+  const e2e = await run(
     "e2e",
     "npx",
     [
@@ -239,6 +256,7 @@ async function e2eStep({ reserveGb }) {
       "test",
       "--project=browser",
       "--retries=1",
+      ...(shard ? [`--shard=${args.shard}`] : []),
       // list streams each spec to the log as it finishes; json is what the verdicts read.
       "--reporter=list,json",
       ...specs.map((spec) => path.relative("packages/app", spec)),
@@ -249,9 +267,14 @@ async function e2eStep({ reserveGb }) {
     },
   );
   const report = readJson(jsonPath);
-  for (const [file, ok] of playwrightFileResults(report, "packages/app/e2e/browser", specs)) {
-    results.set(file, ok);
+  for (const [file, passed] of playwrightFileResults(report, "packages/app/e2e/browser", specs, {
+    partial: shard,
+  })) {
+    results.set(file, passed);
   }
+  // A shard only sees its own files, so a crashed Playwright run (no report, or a non-zero exit
+  // with no failing spec to show for it) would otherwise leave nothing to fail on.
+  if (shard && !e2e.ok) shardProblems.push(`E2E shard ${args.shard}: Playwright exited non-zero.`);
 }
 
 // The e2e step is the long one and starts its own Metro and daemon, so it runs beside the unit
@@ -259,21 +282,26 @@ async function e2eStep({ reserveGb }) {
 // a busy machine it ran past its 2 minute warmup while typecheck was still going. --bail keeps
 // the old order: e2e only after everything else passes.
 let e2eSkipped = false;
-await staticStep();
-if (args.e2e && !args.bail) {
-  await Promise.all([unitStep(), e2eStep({ reserveGb: PARALLEL_RESERVE_GB })]);
+const shardProblems = [];
+if (shard) {
+  await e2eStep({ reserveGb: 0 });
 } else {
-  await unitStep();
-  if (args.e2e) {
-    const failedBeforeE2e =
-      listErrors.length > 0 ||
-      staticResults.some((r) => !r.ok) ||
-      [...results.values()].some((ok) => !ok);
-    if (failedBeforeE2e) {
-      e2eSkipped = true;
-      progress("e2e: skipped (--bail; static or unit checks already failed)");
-    } else {
-      await e2eStep({ reserveGb: 0 });
+  await staticStep();
+  if (args.e2e && !args.bail) {
+    await Promise.all([unitStep(), e2eStep({ reserveGb: PARALLEL_RESERVE_GB })]);
+  } else {
+    await unitStep();
+    if (args.e2e) {
+      const failedBeforeE2e =
+        listErrors.length > 0 ||
+        staticResults.some((r) => !r.ok) ||
+        [...results.values()].some((ok) => !ok);
+      if (failedBeforeE2e) {
+        e2eSkipped = true;
+        progress("e2e: skipped (--bail; static or unit checks already failed)");
+      } else {
+        await e2eStep({ reserveGb: 0 });
+      }
     }
   }
 }
@@ -282,7 +310,11 @@ const verdicts = featureVerdicts(features, results);
 const failing = verdicts.filter((v) => v.status === "fail");
 const notRun = verdicts.filter((v) => v.status === "not-run");
 const staticFailures = staticResults.filter((r) => !r.ok);
-const ok = listErrors.length === 0 && staticFailures.length === 0 && failing.length === 0;
+const ok =
+  listErrors.length === 0 &&
+  staticFailures.length === 0 &&
+  failing.length === 0 &&
+  shardProblems.length === 0;
 const passing = verdicts.filter((v) => v.status === "pass").length;
 const head = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8" });
 let scope = " (unit only; e2e not run)";
@@ -292,7 +324,9 @@ else if (args.e2e) scope = " (unit + e2e)";
 const lines = [
   `## Fork check: ${ok ? "PASS" : "FAIL"}`,
   "",
-  `Commit ${head.stdout.trim()}. ${passing} of ${verdicts.length} features pass${scope}.`,
+  shard
+    ? `Commit ${head.stdout.trim()}. E2E shard ${args.shard}: ${results.size} spec files ran.`
+    : `Commit ${head.stdout.trim()}. ${passing} of ${verdicts.length} features pass${scope}.`,
   "",
 ];
 if (staticResults.length > 0) {
@@ -301,18 +335,28 @@ if (staticResults.length > 0) {
   );
 }
 for (const error of listErrors) lines.push(`- Feature list: ${error}`);
+for (const problem of shardProblems) lines.push(`- ${problem}`);
 for (const verdict of failing) {
   lines.push(`- FAIL #${verdict.pr} ${verdict.title}: ${verdict.failed.join(", ")}`);
 }
-if (notRun.length > 0) {
+if (notRun.length > 0 && !shard) {
   lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
 }
 const untested = verdicts.filter((v) => v.status === "untested").map((v) => `#${v.pr}`);
-if (untested.length > 0) lines.push(`- No tests by design: ${untested.join(" ")}`);
+if (untested.length > 0 && !shard) lines.push(`- No tests by design: ${untested.join(" ")}`);
 if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
 lines.push("", `Logs: ${logDir}`);
 
 const report = `${lines.join("\n")}\n`;
 process.stdout.write(report);
 if (args.report) writeFileSync(args.report, report);
+// What fork-build merges from every GitHub job to name the failing fork PRs (fork-check.yml).
+if (args.results) {
+  const files = Object.fromEntries(results);
+  const staticOutcome = staticResults.map(({ name, ok: passed }) => ({ name, ok: passed }));
+  writeFileSync(
+    args.results,
+    `${JSON.stringify({ ok, shard: args.shard ?? null, static: staticOutcome, listErrors, files, flaky })}\n`,
+  );
+}
 process.exit(ok ? 0 : 1);
