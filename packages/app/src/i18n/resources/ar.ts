@@ -1449,6 +1449,12 @@ export const ar: TranslationResources = {
       recentWorkspaces: "مساحات العمل الأخيرة",
       nextWaiting: "التالي بانتظارك · {{count}}",
       quietMore: "المزيد · هادئة: {{count}}",
+      chatAsking: "يسألك",
+      chatFailed: "فشل",
+      chatDone: "انتهى",
+      chatWorking: "يعمل",
+      chatWaiting: "ينتظر",
+      chatHidden: "مخفي",
     },
     navButtons: {
       title: "الأزرار المعروضة",

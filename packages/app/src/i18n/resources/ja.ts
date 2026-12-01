@@ -1464,6 +1464,12 @@ export const ja: TranslationResources = {
       recentWorkspaces: "最近のワークスペース",
       nextWaiting: "次の待機中 · {{count}}",
       quietMore: "その他 · 静かな {{count}} 件",
+      chatAsking: "あなたに質問中",
+      chatFailed: "失敗",
+      chatDone: "完了",
+      chatWorking: "作業中",
+      chatWaiting: "待機中",
+      chatHidden: "非表示",
     },
     navButtons: {
       title: "表示するボタン",

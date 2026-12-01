@@ -13,6 +13,7 @@ import {
   createSidebarWorkspacePlacementSelector,
   createSidebarWorkspaceEntry,
   countProjectWorkspaceStatuses,
+  listProjectStatusChats,
   deriveProjectActivity,
   deriveProjectStatus,
   deriveSidebarLoadingState,
@@ -1140,6 +1141,141 @@ describe("countProjectWorkspaceStatuses", () => {
         },
       }),
     ).toEqual({ needsInput: 2, failed: 1, attention: 1, running: 1, waiting: 1 });
+  });
+});
+
+describe("listProjectStatusChats", () => {
+  // Placed in sidebar order, which mixes the statuses on purpose.
+  const input: ProjectStatusInput = {
+    workspaces: [
+      workspacePlacement({ workspaceId: "waiting-job" }),
+      workspacePlacement({ workspaceId: "working" }),
+      workspacePlacement({ workspaceId: "done-opened" }),
+      workspacePlacement({ workspaceId: "asking" }),
+      workspacePlacement({ workspaceId: "waiting-subagents" }),
+      workspacePlacement({ workspaceId: "failed" }),
+      workspacePlacement({ workspaceId: "done-unseen" }),
+      workspacePlacement({ workspaceId: "asking-2" }),
+      workspacePlacement({ serverId: "other", workspaceId: "remote-working" }),
+    ],
+    sessions: {
+      srv: sessionWith({
+        workspaces: [
+          projectWorkspace("waiting-job", "done"),
+          projectWorkspace("working", "done"),
+          projectWorkspace("done-opened", "done"),
+          projectWorkspace("asking", "needs_input"),
+          {
+            ...projectWorkspace("waiting-subagents", "done"),
+            waiting: { backgroundTaskCount: 0, subagentCount: 5 },
+          },
+          projectWorkspace("failed", "failed"),
+          projectWorkspace("done-unseen", "attention"),
+          projectWorkspace("asking-2", "needs_input"),
+        ],
+        agents: [
+          agent({
+            id: "a-job",
+            workspaceId: "waiting-job",
+            status: "running",
+            waitingOn: "Fork build",
+          }),
+          {
+            ...agent({ id: "a-working", workspaceId: "working", status: "running" }),
+            todoProgress: { completed: 3, total: 7 },
+          },
+        ],
+      }),
+      other: sessionWith({ workspaces: [projectWorkspace("remote-working", "running")] }),
+    },
+  };
+
+  it("lists one chat per dot, most urgent first, sidebar order within a status", () => {
+    const chats = listProjectStatusChats(input);
+    expect(chats.map((chat) => [chat.kind, chat.workspaceKey])).toEqual([
+      ["needsInput", "srv:asking"],
+      ["needsInput", "srv:asking-2"],
+      ["failed", "srv:failed"],
+      ["attention", "srv:done-unseen"],
+      ["running", "srv:working"],
+      ["running", "other:remote-working"],
+      ["waiting", "srv:waiting-job"],
+      ["waiting", "srv:waiting-subagents"],
+    ]);
+  });
+
+  it("has as many chats of each status as the dots count", () => {
+    const counts = countProjectWorkspaceStatuses(input);
+    const chats = listProjectStatusChats(input);
+    for (const kind of ["needsInput", "failed", "attention", "running", "waiting"] as const) {
+      expect(chats.filter((chat) => chat.kind === kind)).toHaveLength(counts[kind]);
+    }
+  });
+
+  it("carries what a working or waiting chat is doing", () => {
+    const byKey = new Map(listProjectStatusChats(input).map((chat) => [chat.workspaceKey, chat]));
+    expect(byKey.get("srv:working")?.steps).toEqual({ completed: 3, total: 7 });
+    expect(byKey.get("srv:waiting-job")).toMatchObject({ waitingOn: "Fork build", steps: null });
+    expect(byKey.get("srv:waiting-subagents")).toMatchObject({
+      waitingOn: null,
+      wait: { backgroundTaskCount: 0, subagentCount: 5 },
+    });
+  });
+
+  describe("hidden", () => {
+    // thread <- child <- grandchild, and a chat whose parent lives in another project.
+    const threadInput = (extra: {
+      expandedThreadKeys?: ReadonlySet<string>;
+      projectCollapsed?: boolean;
+    }) => ({
+      workspaces: [
+        workspacePlacement({ workspaceId: "thread" }),
+        workspacePlacement({ workspaceId: "child" }),
+        workspacePlacement({ workspaceId: "grandchild" }),
+        workspacePlacement({ workspaceId: "orphan" }),
+      ],
+      sessions: {
+        srv: {
+          ...sessionWith({
+            workspaces: [
+              projectWorkspace("thread", "needs_input"),
+              projectWorkspace("child", "running"),
+              projectWorkspace("grandchild", "failed"),
+              projectWorkspace("orphan", "attention"),
+            ],
+          }),
+          workspaceParents: new Map([
+            ["child", "thread"],
+            ["grandchild", "child"],
+            ["orphan", "elsewhere"],
+          ]),
+        },
+      },
+      ...extra,
+    });
+    const hiddenKeys = (extra: Parameters<typeof threadInput>[0]) =>
+      listProjectStatusChats(threadInput(extra))
+        .filter((chat) => chat.hidden)
+        .map((chat) => chat.workspaceId)
+        .sort();
+
+    it("tags subagent chats folded under their thread's row", () => {
+      expect(hiddenKeys({})).toEqual(["child", "grandchild"]);
+    });
+
+    it("shows a chat once every thread above it is unfolded", () => {
+      expect(hiddenKeys({ expandedThreadKeys: new Set(["srv:thread"]) })).toEqual(["grandchild"]);
+      expect(hiddenKeys({ expandedThreadKeys: new Set(["srv:thread", "srv:child"]) })).toEqual([]);
+    });
+
+    it("tags every chat while the project row is collapsed", () => {
+      expect(hiddenKeys({ projectCollapsed: true })).toEqual([
+        "child",
+        "grandchild",
+        "orphan",
+        "thread",
+      ]);
+    });
   });
 });
 

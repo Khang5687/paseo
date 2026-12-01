@@ -1479,6 +1479,12 @@ export const fr: TranslationResources = {
       recentWorkspaces: "Espaces de travail récents",
       nextWaiting: "Suivant en attente · {{count}}",
       quietMore: "Plus · {{count}} au calme",
+      chatAsking: "Vous demande",
+      chatFailed: "Échec",
+      chatDone: "Terminé",
+      chatWorking: "En cours",
+      chatWaiting: "En attente",
+      chatHidden: "masqué",
     },
     navButtons: {
       title: "Boutons affichés",

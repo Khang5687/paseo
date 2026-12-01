@@ -1440,6 +1440,12 @@ export const zhCN: TranslationResources = {
       recentWorkspaces: "最近的 workspace",
       nextWaiting: "下一个等待中 · {{count}}",
       quietMore: "更多 · {{count}} 个安静项目",
+      chatAsking: "在问你",
+      chatFailed: "失败",
+      chatDone: "已完成",
+      chatWorking: "工作中",
+      chatWaiting: "等待中",
+      chatHidden: "已隐藏",
     },
     navButtons: {
       title: "显示的按钮",

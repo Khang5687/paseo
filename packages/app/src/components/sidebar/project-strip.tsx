@@ -77,6 +77,7 @@ import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-disp
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
+  hasProjectStatusChats,
   listProjectEndMoves,
   listProjectStripMoves,
   moveProjectStripEntry,
@@ -84,6 +85,7 @@ import {
   projectStripShortcutNumber,
   shouldShowProjectStrip,
 } from "./project-strip-model";
+import { ProjectStatusChatsCard, ProjectStatusChatsMenuItems } from "./project-status-chats";
 
 const RAIL_WIDTH = 52;
 /** The open rail: room for a project name beside its icon, over the sidebar's own column. */
@@ -292,11 +294,13 @@ function RailTooltip({
 }
 
 /**
- * A rail project's hover: its waiting question when one waits (peek, owner decision Q94), else
- * the name tooltip. The peek is a hover card, so the pointer can cross onto it to answer.
+ * A rail project's hover: the chats behind its status dots (owner decision Q281), with its waiting
+ * question under them when one waits (peek, owner decision Q94); with neither, the name tooltip.
+ * The card is a hover card, so the pointer can cross onto it to open a chat or answer.
  */
 function RailPeek({
   project,
+  hasChats,
   waiting,
   open,
   label,
@@ -305,6 +309,7 @@ function RailPeek({
   children,
 }: {
   project: SidebarProjectEntry;
+  hasChats: boolean;
   waiting: boolean;
   open: boolean;
   label: string;
@@ -314,7 +319,7 @@ function RailPeek({
 }) {
   // A peek that is sending or showing "Sent" stays up after the project stops waiting.
   const [held, setHeld] = useState(false);
-  if (!waiting && !held) {
+  if (!hasChats && !waiting && !held) {
     return (
       <RailTooltip show={!open} label={label} subtext={subtext} chord={chord}>
         {children}
@@ -325,11 +330,20 @@ function RailPeek({
     <HoverCard>
       <HoverCardTrigger>{children}</HoverCardTrigger>
       <HoverCardContent placement="right" alignment="start" offset={8}>
-        <ProjectPeek
-          hosts={project.hosts}
-          onHoldChange={setHeld}
-          testID={`sidebar-project-rail-peek-${project.viewKey}`}
+        <ProjectStatusChatsCard
+          project={project}
+          chord={chord}
+          testID={`sidebar-project-rail-chats-${project.viewKey}`}
         />
+        {waiting || held ? (
+          <View style={styles.railPeekDivider}>
+            <ProjectPeek
+              hosts={project.hosts}
+              onHoldChange={setHeld}
+              testID={`sidebar-project-rail-peek-${project.viewKey}`}
+            />
+          </View>
+        ) : null}
       </HoverCardContent>
     </HoverCard>
   );
@@ -709,6 +723,7 @@ const RailProjectButton = memo(function RailProjectButton({
           >
             <RailPeek
               project={project}
+              hasChats={hasProjectStatusChats(statusCounts)}
               waiting={statusCounts.needsInput > 0}
               open={open}
               label={project.projectName}
@@ -743,10 +758,11 @@ const RailProjectButton = memo(function RailProjectButton({
         </ContextMenuTrigger>
         <ContextMenuContent
           align="start"
-          width={220}
+          width={260}
           pages={menuPages}
           testID={`sidebar-project-rail-menu-${project.viewKey}`}
         >
+          <ProjectStatusChatsMenuItems project={project} testIDPrefix="sidebar-project-rail-chat" />
           {moves.map((move) => (
             <ProjectMoveItem
               key={move}
@@ -1005,6 +1021,7 @@ const ProjectChip = memo(function ProjectChip({
   const { t } = useTranslation();
   const showOnlyProject = useSidebarViewStore((state) => state.showOnlyProject);
   const openReorder = useOpenReorderProjects();
+  const closeSidebar = usePanelStore((state) => state.showMobileAgent);
   const statusCounts = useSidebarProjectStatusCounts(project.workspaces);
   const statusLabel = useProjectStatusLabel(statusCounts);
   // A peek that is sending or showing "Sent" stays up after the project stops waiting.
@@ -1027,7 +1044,9 @@ const ProjectChip = memo(function ProjectChip({
         }
         aria-selected={selected}
         highlightStyle={styles.chipPressed}
-        enabled={moves.length > 0 || menuPages.length > 0 || waiting}
+        enabled={
+          moves.length > 0 || menuPages.length > 0 || waiting || hasProjectStatusChats(statusCounts)
+        }
         onPress={handlePress}
         style={[styles.chip, selected ? styles.chipSelected : null]}
         testID={`sidebar-project-chip-item-${project.viewKey}`}
@@ -1053,6 +1072,11 @@ const ProjectChip = memo(function ProjectChip({
         pages={menuPages}
         testID={`sidebar-project-chip-menu-${project.viewKey}`}
       >
+        <ProjectStatusChatsMenuItems
+          project={project}
+          onOpen={closeSidebar}
+          testIDPrefix="sidebar-project-chip-chat"
+        />
         {/* Hold a waiting project's chip to answer its question without leaving the chat. */}
         {waiting ? (
           <ProjectPeek
@@ -1290,6 +1314,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  // The waiting question under the chat list in the rail's hover card.
+  railPeekDivider: {
+    borderTopWidth: theme.borderWidth[1],
+    borderTopColor: theme.colors.borderAccent,
   },
   tooltipRow: {
     flexDirection: "row",
