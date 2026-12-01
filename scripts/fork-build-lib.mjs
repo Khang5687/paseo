@@ -294,13 +294,8 @@ export function dispatchFailureReason(stderr) {
   return `gh could not start it (${firstLine || "no message"})`;
 }
 
-/**
- * Reads a finished GitHub check run. `jobs` is `[{ name, conclusion, url }]` from `gh run view`;
- * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
- * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
- * in the report shape fork-check prints, so the summary reads the same as a local check.
- */
-export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
+/** Folds every job's `fork-check --results` JSON into one per-file pass map plus the step lists. */
+function mergeCheckResults(results) {
   const files = new Map();
   const staticFailures = [];
   const listErrors = [];
@@ -313,6 +308,17 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
     listErrors.push(...(result.listErrors ?? []));
     flaky.push(...(result.flaky ?? []));
   }
+  return { files, staticFailures, listErrors, flaky };
+}
+
+/**
+ * Reads a finished GitHub check run. `jobs` is `[{ name, conclusion, url }]` from `gh run view`;
+ * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
+ * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
+ * in the report shape fork-check prints, so the summary reads the same as a local check.
+ */
+export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
+  const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);
   const verdicts = featureVerdicts(features, files);
   const failing = verdicts.filter((verdict) => verdict.status === "fail");
   const mapped = new Set(failing.flatMap((verdict) => verdict.failed));
