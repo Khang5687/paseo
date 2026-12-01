@@ -75,7 +75,7 @@ export async function forkAgent(input: ForkAgentInput): Promise<ForkAgentResult>
     agentStorage: input.agentStorage,
     logger: input.logger,
   });
-  const timeline = input.agentManager.fetchTimeline(input.agentId, {
+  const timeline = await input.agentManager.fetchTimeline(input.agentId, {
     direction: "tail",
     limit: 0,
   });
@@ -106,7 +106,6 @@ export async function forkAgent(input: ForkAgentInput): Promise<ForkAgentResult>
     cutBeforeMessageId: cut.cutBeforeMessageId,
     title,
   });
-  await input.agentManager.hydrateTimelineFromProvider(forked.agent.id);
 
   const wontFit =
     forked.contextWindowUsedTokens !== undefined &&

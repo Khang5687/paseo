@@ -425,8 +425,8 @@ export const OmpAgentSessionEventSchema = z.discriminatedUnion("type", [
       // reminder, queued steer, IRC) as non-terminal: the same run goes on.
       isTerminal: z.boolean().optional(),
       // A non-terminal end that only background work will resume (an `async`
-      // bash or eval job still running). The run itself is over; the job's
-      // result starts a new run when it arrives.
+      // bash or eval job still running, or a subagent). The run itself is over; the
+      // job's result starts a new run when it arrives.
       awaitingAsyncWork: z.boolean().optional(),
     })
     .passthrough(),
@@ -542,6 +542,8 @@ const OmpExtensionUiRequestSchema = z
     message: z.string().optional(),
     options: z.array(z.string()).optional(),
     optionDetails: z.unknown().optional(),
+    statusKey: z.string().optional(),
+    statusText: z.string().optional(),
     placeholder: z.string().optional(),
     prefill: z.string().optional(),
     url: z.string().optional(),

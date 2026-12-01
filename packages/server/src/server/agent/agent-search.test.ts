@@ -31,7 +31,7 @@ function source(
   return {
     manager: {
       listAgents: () => live.map((entry) => entry.agent),
-      getSearchableMessages: (agentId) => {
+      getSearchableMessages: async (agentId) => {
         const entry = live.find((candidate) => candidate.agent.id === agentId);
         return entry?.messages
           ? { firstUserMessage: entry.messages.firstUserMessage, lastAssistantMessage: null }
