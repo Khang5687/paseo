@@ -191,6 +191,17 @@ export interface SeedDaemonClient {
   listAgentBackgroundWork(
     agentId: string,
   ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;
+  startScriptJob(input: {
+    agentId: string;
+    name: string;
+    logPath: string;
+    pid?: number;
+  }): Promise<{ jobId: string; estimateMs: number | null }>;
+  endScriptJob(input: {
+    jobId: string;
+    status: "ok" | "failed";
+    summary?: string;
+  }): Promise<boolean>;
   waitForFinish(
     agentId: string,
     timeout?: number,

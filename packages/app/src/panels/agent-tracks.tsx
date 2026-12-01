@@ -1,7 +1,12 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
 import { memo, useCallback, useMemo, type ReactElement } from "react";
-import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "@/background-work";
+import {
+  BackgroundWorkTrack,
+  createHostBackgroundWorkModel,
+  formatTodoSteps,
+} from "@/background-work";
+import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { WorkspaceDiffStatPill } from "@/composer/diff-stat-pill";
 import { AgentTaskList } from "@/composer/task-list";
 import { ComposerTrackBar } from "@/composer/tracks";
@@ -76,14 +81,33 @@ export const AgentTracks = memo(function AgentTracks({
         nextRunAt: summary?.nextRunAt,
         waitingOnItemId: summary?.waitingOn?.itemId,
         waitingOnTitle: summary?.waitingOn?.title,
+        // A string, so a new array with the same jobs does not re-render the track.
+        scriptJobsKey: summary?.scriptJobs ? JSON.stringify(summary.scriptJobs) : undefined,
       };
     }),
   );
   const backgroundWork = useMemo(() => {
-    const { waitingOnItemId, waitingOnTitle, ...summary } = backgroundWorkFields;
+    const { waitingOnItemId, waitingOnTitle, scriptJobsKey, ...rest } = backgroundWorkFields;
+    const summary: AgentBackgroundWorkSummary = scriptJobsKey
+      ? { ...rest, scriptJobs: JSON.parse(scriptJobsKey) }
+      : rest;
     if (waitingOnItemId === undefined) return summary;
     return { ...summary, waitingOn: { itemId: waitingOnItemId, title: waitingOnTitle ?? "" } };
   }, [backgroundWorkFields]);
+  // "3 of 7 steps" while the agent works through its own to-do list (docs/script-jobs.md).
+  const todoProgress = useSessionStore(
+    useShallow((state) => {
+      const agent = state.sessions[serverId]?.agents.get(agentId);
+      return {
+        completed: agent?.status === "running" ? agent.todoProgress?.completed : undefined,
+        total: agent?.status === "running" ? agent.todoProgress?.total : undefined,
+      };
+    }),
+  );
+  const steps =
+    todoProgress.completed !== undefined && todoProgress.total !== undefined
+      ? formatTodoSteps({ completed: todoProgress.completed, total: todoProgress.total })
+      : undefined;
   const backgroundModel = useMemo(
     () => createHostBackgroundWorkModel(serverId, agentId),
     [serverId, agentId],
@@ -165,7 +189,12 @@ export const AgentTracks = memo(function AgentTracks({
   return (
     <ComposerTrackBar>
       <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
-      <BackgroundWorkTrack model={backgroundModel} summary={backgroundWork} waits={waits} />
+      <BackgroundWorkTrack
+        model={backgroundModel}
+        summary={backgroundWork}
+        waits={waits}
+        steps={steps}
+      />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <AgentTaskList tasks={tasks} />
       <SubagentsTrack

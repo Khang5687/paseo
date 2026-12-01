@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
+import type {
+  AgentBackgroundWorkItemPayload,
+  AgentBackgroundWorkSummary,
+} from "@getpaseo/protocol/messages";
+
+/** A registered script's state on its item (see script-jobs/). */
+export type AgentBackgroundWorkJob = NonNullable<AgentBackgroundWorkItemPayload["job"]>;
 
 export interface AgentBackgroundWorkInput {
   id: string;
@@ -22,11 +28,12 @@ export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
   /** Listed, not running; see `countsAsRunning`. */
   idle?: boolean;
   stopToken?: string;
+  job?: AgentBackgroundWorkJob;
 }
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "heartbeat" | "change-request-watch";
+  namespace: "heartbeat" | "change-request-watch" | "script-job";
   id: string;
 }
 
@@ -40,6 +47,9 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   /** What the work delivered so far, oldest first, at most 20. */
   outputTail?: string[];
   countsAsRunning?: boolean;
+  /** False for work the daemon cannot stop itself; absent means it can. */
+  canStop?: boolean;
+  job?: AgentBackgroundWorkJob;
   stop: () => Promise<void>;
 }
 
@@ -119,6 +129,8 @@ export class AgentBackgroundWorkStore {
       url,
       outputTail,
       countsAsRunning = true,
+      canStop = true,
+      job,
       stop,
     } = input;
     const id = daemonItemId(input);
@@ -133,8 +145,8 @@ export class AgentBackgroundWorkStore {
       startedAt,
       ...(nextRunAt ? { nextRunAt } : {}),
       ...(countsAsRunning ? {} : { idle: true }),
-      canStop: true,
-      stopToken: previous?.item.stopToken ?? randomUUID(),
+      ...(canStop ? { canStop: true, stopToken: previous?.item.stopToken ?? randomUUID() } : {}),
+      ...(job ? { job } : {}),
     };
     items.set(id, { item, countsAsRunning, stop });
     this.daemonItems.set(agentId, items);
@@ -193,6 +205,8 @@ export class AgentBackgroundWorkStore {
     if (nextRunAt) summary.nextRunAt = nextRunAt;
     const waitingOn = waitingOnSummary(items);
     if (waitingOn) summary.waitingOn = waitingOn;
+    const scriptJobs = scriptJobsSummary(daemonItems);
+    if (scriptJobs.length > 0) summary.scriptJobs = scriptJobs;
     return summary;
   }
 
@@ -209,6 +223,25 @@ function waitingOnSummary(
   const waited = items?.find((item) => item.waitedOn);
   if (!waited) return undefined;
   return { itemId: waited.id, title: waited.description ?? waited.command ?? "" };
+}
+
+/** Script jobs, newest first: the sidebar and the chat name the newest running one. */
+function scriptJobsSummary(
+  daemonItems: ReadonlyMap<string, DaemonBackgroundWork> | undefined,
+): NonNullable<AgentBackgroundWorkSummary["scriptJobs"]> {
+  const jobs: { itemId: string; title: string; running: boolean; startedAt: number }[] = [];
+  for (const { item } of daemonItems?.values() ?? []) {
+    if (!item.job) continue;
+    jobs.push({
+      itemId: item.id,
+      title: item.description ?? "",
+      running: item.job.status === "running",
+      startedAt: Date.parse(item.startedAt),
+    });
+  }
+  return jobs
+    .sort((left, right) => right.startedAt - left.startedAt)
+    .map(({ itemId, title, running }) => ({ itemId, title, running }));
 }
 
 function sameItems(
@@ -230,9 +263,26 @@ function sameItems(
         item.startedAt === other.startedAt &&
         item.nextRunAt === other.nextRunAt &&
         item.waitedOn === other.waitedOn &&
+        item.idle === other.idle &&
+        sameJob(item.job, other.job) &&
         sameLines(item.outputTail, other.outputTail)
       );
     })
+  );
+}
+
+function sameJob(
+  left: AgentBackgroundWorkJob | undefined,
+  right: AgentBackgroundWorkJob | undefined,
+) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.logPath === right.logPath &&
+    left.estimateMs === right.estimateMs &&
+    left.status === right.status &&
+    left.endedAt === right.endedAt &&
+    left.summary === right.summary
   );
 }
 

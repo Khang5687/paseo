@@ -268,6 +268,9 @@ const INBOUND_PERMISSION = {
   "files.send_to_device.request": "workspace.write",
   // Fork-only. Writes: a phone's push token is kept for update pushes.
   "fork.updates.status.request": "workspace.write",
+  // Fork-only. Scripts register their long jobs on an agent (docs/script-jobs.md).
+  "agent.script_job.start.request": "workspace.write",
+  "agent.script_job.end.request": "workspace.write",
   "workspace.label.assignment.set.request": "workspace.manage",
   "workspace.label.delete.inspect.request": "workspace.read",
   "workspace.label.delete.request": "workspace.manage",
@@ -587,6 +590,8 @@ const OUTBOUND_PERMISSION = {
   "files.send_to_device.response": "workspace.write",
   "files.sent": "workspace.read",
   "fork.updates.status.response": "workspace.write",
+  "agent.script_job.start.response": "workspace.write",
+  "agent.script_job.end.response": "workspace.write",
   "workspace.label.assignment.set.response": "workspace.manage",
   "workspace.label.delete.inspect.response": "workspace.read",
   "workspace.label.delete.response": "workspace.manage",

@@ -500,4 +500,22 @@ describe("workspace agent activity index", () => {
     expect(waiting("running")).toBe("fork build");
     expect(waiting("idle")).toBeNull();
   });
+
+  it("names a settled chat's running script job, and stops once the job ends", () => {
+    const waiting = (running: boolean) => {
+      const root: Agent = {
+        ...agent({ id: "root", workspaceId: "workspace-a", updatedAt: "2026-06-01T10:00:00.000Z" }),
+        backgroundWork: {
+          count: 1,
+          ...(running ? {} : { runningCount: 0 }),
+          scriptJobs: [{ itemId: "daemon:script-job:job_1", title: "Fork build", running }],
+        },
+      };
+      return buildWorkspaceAgentActivityIndex(new Map([["root", root]])).get("workspace-a")
+        ?.waitingOn;
+    };
+
+    expect(waiting(true)).toBe("Fork build");
+    expect(waiting(false)).toBeNull();
+  });
 });

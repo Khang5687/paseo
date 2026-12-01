@@ -31,6 +31,7 @@ export type MetaRowItem =
   | { kind: "services"; summary: WorkspaceServiceSummary }
   | { kind: "nextRun"; at: string }
   | { kind: "waiting"; title: string }
+  | { kind: "steps"; completed: number; total: number }
   | { kind: "labels"; labels: readonly WorkspaceLabelDefinition[] };
 
 /**
@@ -53,6 +54,8 @@ export function selectMetaRowItems(input: {
   nextRunAt: string | null;
   /** The job the working chat waits on; "" when unnamed. Not a preference either. */
   waitingOn: string | null;
+  /** How far the working chat is through its own to-do list. Status, not a preference. */
+  steps?: { completed: number; total: number } | null;
   labels: readonly WorkspaceLabelDefinition[];
   visible: SidebarRowItems;
   checksDisplay: SidebarChecksDisplay;
@@ -61,6 +64,7 @@ export function selectMetaRowItems(input: {
 }): MetaRowItem[] {
   const {
     waitingFor = null,
+    steps = null,
     currentBranch,
     projectName,
     hasHostBadge,
@@ -78,6 +82,9 @@ export function selectMetaRowItems(input: {
     items.push({ kind: "waiting", title: waitingOn });
   } else if (waitingFor !== null) {
     items.push({ kind: "waitingFor", wait: waitingFor });
+  }
+  if (steps !== null) {
+    items.push({ kind: "steps", completed: steps.completed, total: steps.total });
   }
   if (currentBranch && visible.branch) {
     items.push({ kind: "branch", name: currentBranch });

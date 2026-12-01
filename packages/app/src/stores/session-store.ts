@@ -131,6 +131,8 @@ export interface Agent {
   openQuestions?: AgentOpenQuestion[];
   /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
   ownerTodos?: AgentOwnerTodo[];
+  /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
+  todoProgress?: { completed: number; total: number };
 }
 
 export interface WorkspaceDescriptor {

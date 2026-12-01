@@ -2957,6 +2957,38 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
+  /** Shows a long script as a job on the agent's chat. Needs `features.scriptJobs`. */
+  async startScriptJob(
+    input: { agentId: string; name: string; logPath: string; pid?: number },
+    requestId?: string,
+  ): Promise<{ jobId: string; estimateMs: number | null }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.script_job.start.response">({
+        requestId,
+        message: { type: "agent.script_job.start.request", ...input },
+      });
+    if (response.error || !response.jobId) {
+      throw new Error(response.error ?? "The host did not start the job");
+    }
+    return { jobId: response.jobId, estimateMs: response.estimateMs };
+  }
+
+  /** Ends a script job; false when it had already ended. Needs `features.scriptJobs`. */
+  async endScriptJob(
+    input: { jobId: string; status: "ok" | "failed"; summary?: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.script_job.end.response">({
+        requestId,
+        message: { type: "agent.script_job.end.request", ...input },
+      });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
   /** Saves the picks of a half-filled question box. Needs `features.questionBoxDrafts`. */
   async setAgentPermissionDraft(
     input: { agentId: string; permissionId: string; draft: AgentPermissionDraft },

@@ -158,6 +158,12 @@ import {
   ForkUpdatesStatusResponseSchema,
 } from "./fork-updates/schemas.js";
 import {
+  ScriptJobEndRequestSchema,
+  ScriptJobEndResponseSchema,
+  ScriptJobStartRequestSchema,
+  ScriptJobStartResponseSchema,
+} from "./script-jobs/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -1102,6 +1108,18 @@ export const AgentBackgroundWorkSummarySchema = z.object({
       title: z.string(),
     })
     .optional(),
+  // COMPAT(scriptJobs): fork, gated on `features.scriptJobs`. The agent's script jobs, running
+  // and recently ended, newest first (docs/script-jobs.md). Absent when none.
+  scriptJobs: z
+    .array(
+      z.object({
+        itemId: z.string(),
+        /** The name the script registered, "Fork build". */
+        title: z.string(),
+        running: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
@@ -1243,6 +1261,14 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
   // `Left to do` section of the agent's newest reply that has one. Absent when none.
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // COMPAT(todoProgress): fork. Completed and total items of the agent's newest to-do list
+  // (its latest `todo` timeline item), for "3 of 7 steps". Absent when it has none.
+  todoProgress: z
+    .object({
+      completed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+    })
+    .optional(),
   archivedAt: z.string().nullable().optional(),
   providerUnavailable: z.boolean().optional(),
   // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02. Absent on older daemons.
@@ -4759,6 +4785,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileDevicesListRequestSchema,
   FileSendToDeviceRequestSchema,
   ForkUpdatesStatusRequestSchema,
+  ScriptJobStartRequestSchema,
+  ScriptJobEndRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5328,6 +5356,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
         // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
         ownerTodos: z.boolean().optional(),
+        // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
+        // `paseo job start|end`); they show as background work of kind "script-job".
+        scriptJobs: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -6539,6 +6570,20 @@ export const AgentBackgroundWorkItemSchema = z.object({
   waitedOn: z.boolean().optional(),
   canStop: z.boolean().optional(),
   stopToken: z.string().optional(),
+  // COMPAT(scriptJobs): fork. Set on kind "script-job" items (docs/script-jobs.md).
+  job: z
+    .object({
+      /** Absolute path of the script's log on the host. `outputTail` is its last lines. */
+      logPath: z.string(),
+      /** Expected run time from earlier ok runs of the same name; absent when none is known. */
+      estimateMs: z.number().optional(),
+      /** "running", "ok" or "failed"; open so later states do not break old clients. */
+      status: z.string(),
+      endedAt: z.string().optional(),
+      /** The script's one-line summary of how it ended. */
+      summary: z.string().optional(),
+    })
+    .optional(),
 });
 
 export type AgentBackgroundWorkItemPayload = z.infer<typeof AgentBackgroundWorkItemSchema>;
@@ -9562,6 +9607,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FileSendToDeviceResponseSchema,
   FilesSentMessageSchema,
   ForkUpdatesStatusResponseSchema,
+  ScriptJobStartResponseSchema,
+  ScriptJobEndResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

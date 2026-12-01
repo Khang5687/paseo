@@ -144,6 +144,8 @@ import { FileCopiesSession } from "./file-copies/session.js";
 import { FileSendSession, type FileSendBundle } from "./file-send/session.js";
 import type { ForkUpdatesService } from "./fork-updates/service.js";
 import { ForkUpdatesSession } from "./fork-updates/session.js";
+import type { ScriptJobs } from "./agent/script-jobs/index.js";
+import { ScriptJobsSession } from "./agent/script-jobs/session.js";
 
 import {
   AgentManager,
@@ -599,6 +601,8 @@ export interface SessionOptions {
   fileSend?: FileSendBundle;
   /** Fork-only: the fork update feed (docs/fork-updates.md). */
   forkUpdates?: ForkUpdatesService;
+  /** Fork-only: jobs scripts register on agents (docs/script-jobs.md). */
+  scriptJobs?: ScriptJobs;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -907,6 +911,16 @@ export class Session {
     );
   }
 
+  private createScriptJobsSession(scriptJobs: ScriptJobs | undefined): ScriptJobsSession | null {
+    if (!scriptJobs) return null;
+    return new ScriptJobsSession(
+      (msg, source) => this.emitForSource(msg, source),
+      scriptJobs,
+      (identifier) => this.resolveAgentIdentifier(identifier),
+      this.sessionLogger,
+    );
+  }
+
   private createFileSendSession(fileSend: FileSendBundle | undefined): FileSendSession | null {
     if (!fileSend) return null;
     return new FileSendSession(
@@ -1029,6 +1043,7 @@ export class Session {
   private readonly fileSend: FileSendBundle | undefined;
   private readonly fileSendSession: FileSendSession | null;
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
+  private readonly scriptJobsSession: ScriptJobsSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1103,6 +1118,7 @@ export class Session {
       fileCopies,
       fileSend,
       forkUpdates,
+      scriptJobs,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1192,6 +1208,7 @@ export class Session {
     this.fileSend = fileSend;
     this.fileSendSession = this.createFileSendSession(fileSend);
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
+    this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -4048,12 +4065,21 @@ export class Session {
         this.workspaceFilesSession.handleFileUploadRequest(msg, this.delivery);
         return undefined;
       default:
-        return (
-          this.fileSendSession?.dispatch(msg, source) ??
-          this.fileCopiesSession?.dispatch(msg, source) ??
-          this.forkUpdatesSession?.dispatch(msg, source)
-        );
+        return this.dispatchForkSessionMessage(msg, source);
     }
+  }
+
+  /** Fork-only session handlers, each answering only its own message types. */
+  private dispatchForkSessionMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    return (
+      this.fileSendSession?.dispatch(msg, source) ??
+      this.fileCopiesSession?.dispatch(msg, source) ??
+      this.forkUpdatesSession?.dispatch(msg, source) ??
+      this.scriptJobsSession?.dispatch(msg, source)
+    );
   }
 
   private dispatchWorkspaceStateMessage(msg: SessionInboundMessage): Promise<void> | undefined {

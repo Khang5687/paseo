@@ -34,6 +34,7 @@ import {
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
+import { todoProgressOf, type TodoProgress } from "./todo-progress.js";
 import type {
   ProviderFeatureDefaults,
   ProviderPaseoToolsPolicy,
@@ -819,6 +820,8 @@ interface ManagedAgentBase {
   ownerTodos?: AgentOwnerTodo[];
   /** Normalized words of to-dos the owner ticked off, so a later reply cannot bring them back. */
   ownerTodosDone?: string[];
+  /** "3 of 7 steps" from the newest `todo` timeline item. Memory only; absent when none. */
+  todoProgress?: TodoProgress;
   /** Plugin-owned data. Paseo persists and forwards it and never reads a key. */
   metadata: AgentMetadata;
 }
@@ -8166,6 +8169,9 @@ export class AgentManager {
       retirementCount: commit.retirementCount,
       timestamp: commit.row.timestamp,
     });
+    if (event.type === "timeline" && event.item.type === "todo") {
+      this.recordTodoProgress(agentId, todoProgressOf(event.item.items));
+    }
   }
 
   /** Only the live session marks a child running; any report that ends or removes it unmarks it. */
@@ -8391,6 +8397,15 @@ export class AgentManager {
       parts.push(diagnostic);
     }
     return parts.join("\n\n");
+  }
+
+  private recordTodoProgress(agentId: string, progress: TodoProgress | undefined): void {
+    const agent = this.agents.get(agentId);
+    if (!agent) return;
+    const previous = agent.todoProgress;
+    if (previous?.completed === progress?.completed && previous?.total === progress?.total) return;
+    agent.todoProgress = progress;
+    this.emitState(agent, { persist: false });
   }
 
   private emitState(agent: ManagedAgent, options?: { persist?: boolean }): void {

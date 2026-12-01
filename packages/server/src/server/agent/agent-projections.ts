@@ -176,6 +176,7 @@ export function toAgentPayload(
     ...projectStoredQueue(agent),
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
+    ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
   };
