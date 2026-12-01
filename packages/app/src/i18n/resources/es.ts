@@ -2635,6 +2635,8 @@ export const es: TranslationResources = {
     uploadFailed: "No se pudieron subir los archivos",
     sendFailed: "No se pudieron enviar las respuestas",
     withdrawn: "{{label}} retirada",
+    answered_one: "{{labels}} respondida",
+    answered_other: "{{labels}} respondidas",
     heldLine: "{{labels}} en espera",
     heldLineReason: "{{labels}} en espera: {{reason}}",
     heldTag: "en espera",

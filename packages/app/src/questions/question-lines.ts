@@ -1,3 +1,4 @@
+import { parseAnsweredLine, type QuestionAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseHoldLine, type QuestionHoldLine } from "@getpaseo/protocol/question-hold";
 import { parseWithdrawLine, type WithdrawnQuestion } from "@getpaseo/protocol/question-withdraw";
 import type { StreamItem } from "@/types/stream";
@@ -6,6 +7,7 @@ export type ReplySegment =
   | { kind: "markdown"; text: string }
   | { kind: "withdrawn"; questions: WithdrawnQuestion[] }
   | { kind: "held"; holds: QuestionHoldLine[] }
+  | { kind: "answered"; labels: string[] }
   | { kind: "heldTag"; label: string };
 
 /** Which question lines the host acts on, so the chat never shows a state the host lacks. */
@@ -14,6 +16,8 @@ export interface QuestionLineOptions {
   withdraw: boolean;
   /** `features.questionHold`: ⏸️ lines become gray "on hold" lines. */
   hold: boolean;
+  /** `features.questionAnswered`: ✅ lines become gray "answered" lines. */
+  answered: boolean;
   /** Labels the agent has on hold now: the ❓ lines that ask them get an "on hold" tag. */
   heldLabels?: ReadonlySet<string> | null;
 }
@@ -25,13 +29,14 @@ function mayHaveQuestionLines(text: string, options: QuestionLineOptions): boole
   return (
     (options.withdraw && text.includes("\u2716")) ||
     (options.hold && text.includes("\u23F8")) ||
+    (options.answered && text.includes("\u2705")) ||
     ((options.heldLabels?.size ?? 0) > 0 && text.includes("❓"))
   );
 }
 
 /**
  * Splits a reply into Markdown and the question lines the chat shows its own way: ✖️ lines as
- * small gray "Q630 withdrawn → Q653" lines, ⏸️ lines as "Q742 · Q743 on hold: reason" lines, and
+ * small gray "Q630 withdrawn → Q653" lines, ⏸️ lines as "Q742 · Q743 on hold: reason" lines, ✅ lines as "Q818 answered" lines, and
  * an "on hold" tag before each ❓ line whose question is held now. A line inside a code fence
  * stays code. While the reply streams, its last line may still be growing ("✖️ Q6"), so it stays
  * Markdown until the next line starts. Returns one Markdown segment when nothing applies.
@@ -73,6 +78,7 @@ export function splitQuestionLines(
 type QuestionLine =
   | { kind: "withdrawn"; question: WithdrawnQuestion }
   | { kind: "held"; hold: QuestionHoldLine }
+  | { kind: "answered"; line: QuestionAnsweredLine }
   | { kind: "heldTag"; label: string };
 
 function parseQuestionLine(line: string, options: QuestionLineOptions): QuestionLine | null {
@@ -80,11 +86,13 @@ function parseQuestionLine(line: string, options: QuestionLineOptions): Question
   if (withdrawn) return { kind: "withdrawn", question: withdrawn };
   const hold = options.hold ? parseHoldLine(line) : null;
   if (hold) return { kind: "held", hold };
+  const answered = options.answered ? parseAnsweredLine(line) : null;
+  if (answered) return { kind: "answered", line: answered };
   const label = options.heldLabels ? ASKED_LABEL.exec(line)?.[1].toUpperCase() : undefined;
   return label && options.heldLabels?.has(label) ? { kind: "heldTag", label } : null;
 }
 
-/** Consecutive withdraw or hold lines share one group, so they render as one list. */
+/** Consecutive withdraw, hold or answered lines share one group, so they render as one list. */
 function addQuestionLine(segments: ReplySegment[], line: QuestionLine): void {
   const last = segments.at(-1);
   if (line.kind === "withdrawn") {
@@ -97,6 +105,11 @@ function addQuestionLine(segments: ReplySegment[], line: QuestionLine): void {
   } else if (line.kind === "held") {
     if (last?.kind === "held") last.holds.push(line.hold);
     else segments.push({ kind: "held", holds: [line.hold] });
+  } else if (line.kind === "answered") {
+    // The agent's note is not shown, so consecutive lines are one list of labels.
+    const labels = line.line.labels;
+    if (last?.kind !== "answered") segments.push({ kind: "answered", labels: [...labels] });
+    else last.labels.push(...labels.filter((label) => !last.labels.includes(label)));
   } else {
     segments.push(line);
   }

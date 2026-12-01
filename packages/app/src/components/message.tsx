@@ -24,6 +24,7 @@ import {
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { MarkdownBlockStack } from "@/components/markdown/block-stack";
 import { splitQuestionLines } from "@/questions/question-lines";
+import { AnsweredQuestionLine } from "@/questions/answered-line";
 import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
 import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
 import { useHostFeature } from "@/runtime/host-features";
@@ -1293,15 +1294,18 @@ export const AssistantMessage = memo(function AssistantMessage({
   const withdrawSupported = useHostFeature(serverId, "questionWithdraw");
   // COMPAT(questionHold): the same for ⏸️ lines on a host that does not hold questions.
   const holdSupported = useHostFeature(serverId, "questionHold");
+  // COMPAT(questionAnswered): the same for ✅ lines on a host that does not close answered questions.
+  const answeredSupported = useHostFeature(serverId, "questionAnswered");
   const heldLabels = useContext(HeldQuestionsContext);
   const segments = useMemo(
     () =>
       splitQuestionLines(revealedMessage, streaming, {
         withdraw: withdrawSupported,
         hold: holdSupported,
+        answered: answeredSupported,
         heldLabels,
       }),
-    [heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
+    [answeredSupported, heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
@@ -1345,6 +1349,13 @@ export const AssistantMessage = memo(function AssistantMessage({
                   <HeldQuestionLines
                     key={`held-${segment.holds.map((hold) => hold.labels.join("-")).join("_")}`}
                     holds={segment.holds}
+                  />
+                );
+              case "answered":
+                return (
+                  <AnsweredQuestionLine
+                    key={`answered-${segment.labels.join("-")}`}
+                    labels={segment.labels}
                   />
                 );
               case "heldTag":

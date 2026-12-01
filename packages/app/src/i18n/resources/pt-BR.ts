@@ -2616,6 +2616,8 @@ export const ptBR: TranslationResources = {
     uploadFailed: "Não foi possível enviar os arquivos",
     sendFailed: "Não foi possível enviar as respostas",
     withdrawn: "{{label}} retirada",
+    answered_one: "{{labels}} respondida",
+    answered_other: "{{labels}} respondidas",
     heldLine: "{{labels}} em espera",
     heldLineReason: "{{labels}} em espera: {{reason}}",
     heldTag: "em espera",

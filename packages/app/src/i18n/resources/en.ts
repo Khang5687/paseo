@@ -2606,6 +2606,8 @@ export const en = {
     uploadFailed: "Could not upload the files",
     sendFailed: "Could not send the answers",
     withdrawn: "{{label}} withdrawn",
+    answered_one: "{{labels}} answered",
+    answered_other: "{{labels}} answered",
     heldLine: "{{labels}} on hold",
     heldLineReason: "{{labels}} on hold: {{reason}}",
     heldTag: "on hold",

@@ -2601,6 +2601,8 @@ export const ja: TranslationResources = {
     uploadFailed: "ファイルをアップロードできませんでした",
     sendFailed: "回答を送信できませんでした",
     withdrawn: "{{label}} は取り下げ",
+    answered_one: "{{labels}} は回答済み",
+    answered_other: "{{labels}} は回答済み",
     heldLine: "{{labels}} は保留中",
     heldLineReason: "{{labels}} は保留中: {{reason}}",
     heldTag: "保留中",

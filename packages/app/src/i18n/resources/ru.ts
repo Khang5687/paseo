@@ -2617,6 +2617,8 @@ export const ru: TranslationResources = {
     uploadFailed: "Не удалось загрузить файлы",
     sendFailed: "Не удалось отправить ответы",
     withdrawn: "{{label}} снят",
+    answered_one: "{{labels}} отвечен",
+    answered_other: "{{labels}} отвечены",
     heldLine: "{{labels}} отложены",
     heldLineReason: "{{labels}} отложены: {{reason}}",
     heldTag: "отложен",
