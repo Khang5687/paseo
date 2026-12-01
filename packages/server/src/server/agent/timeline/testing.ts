@@ -207,4 +207,10 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   firstUserMessage(scope: TimelineScope): Promise<string | null> {
     return this.defer(() => this.inner.firstUserMessage(scope));
   }
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.defer(() => this.inner.scanAssistantMessagesNewestFirst(scope, visit));
+  }
 }

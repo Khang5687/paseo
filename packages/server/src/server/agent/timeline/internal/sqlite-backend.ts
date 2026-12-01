@@ -533,6 +533,19 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     return latest?.item_type === "assistant_message" ? this.lastAssistantMessage(scope) : null;
   }
 
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      for (const record of sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'assistant_message' ORDER BY seq_start DESC",
+        id,
+      )) {
+        if (visit(itemText(withText(sql, id, parseRow(record)).item))) return;
+      }
+    });
+  }
+
   firstUserMessage(scope: TimelineScope): string | null {
     return this.database.read((sql) => {
       const { id } = requireScope(sql, scope);

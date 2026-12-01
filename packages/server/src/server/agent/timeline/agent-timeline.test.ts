@@ -64,6 +64,29 @@ describe.each(
     expect(published).toEqual([1, 2, 3]);
   });
 
+  it("hands assistant messages to a scan newest first and stops when told", async () => {
+    const timeline = createTimeline();
+    await timeline.create(root("a"), { epoch: "e" });
+    await timeline.append(root("a"), [
+      { item: { type: "assistant_message", text: "first" }, turnId: "t1" },
+      { item: { type: "user_message", text: "prompt" } },
+      { item: { type: "assistant_message", text: "second" }, turnId: "t2" },
+      { item: { type: "assistant_message", text: "third" }, turnId: "t3" },
+    ]);
+    const seen: string[] = [];
+    await timeline.scanAssistantMessagesNewestFirst(root("a"), (text) => {
+      seen.push(text);
+      return text === "second";
+    });
+    expect(seen).toEqual(["third", "second"]);
+    const all: string[] = [];
+    await timeline.scanAssistantMessagesNewestFirst(root("a"), (text) => {
+      all.push(text);
+      return false;
+    });
+    expect(all).toEqual(["third", "second", "first"]);
+  });
+
   it("keeps the provider that wrote each row, and a merged row the one it started with", async () => {
     const timeline = createTimeline();
     await timeline.create(root("a"), { epoch: "e" });

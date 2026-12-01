@@ -2664,6 +2664,14 @@ export const es: TranslationResources = {
     sendFailed: "No se pudo enviar a {{title}}",
     railLabel_one: "Te necesita: {{count}} esperando",
     railLabel_other: "Te necesita: {{count}} esperando",
+    todos: {
+      title: "Tus pendientes · {{count}}",
+      done: "Hecho",
+      doneToast: "Hecho en todos tus dispositivos · chat avisado",
+      gone: "Ese pendiente ya no está",
+      doneFailed: "No se pudo marcar como hecho",
+      runLabel: "Ejecutar {{command}}",
+    },
     peek: {
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",
       more_one: "{{count}} más esperando",

@@ -3784,6 +3784,8 @@ export class Session {
         return this.handleAgentQueueSetPausedRequest(msg);
       case "agent.question.answer.set.request":
         return this.handleAgentQuestionAnswerSetRequest(msg);
+      case "agent.todo.done.request":
+        return this.handleAgentTodoDoneRequest(msg);
       case "agent.permission.draft.set.request":
         return this.handleAgentPermissionDraftSetRequest(msg);
       default:
@@ -10536,6 +10538,45 @@ export class Session {
       respond(resolved.agentId, accepted, null);
     } catch (error) {
       respond(resolved.agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  // Done ticks the to-do off first, so every device drops it at once, then tells the chat
+  // `done: <text>` the way a queued user message goes: now when idle, after the turn when running.
+  private async handleAgentTodoDoneRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.todo.done.response",
+        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    try {
+      const todo = await this.agentManager.markOwnerTodoDone(agentId, msg.todoId);
+      if (!todo) {
+        respond(agentId, false, null);
+        return;
+      }
+      const text = `done: ${todo.text}`;
+      await this.prepareAgentMessage(agentId, text);
+      const receipt = this.agentMessages.enqueue({
+        recipientId: agentId,
+        prompt: text,
+        activeTurnBehavior: "queue",
+        clearPendingPermissions: false,
+      });
+      void receipt.dispatched.catch((error) => {
+        this.handleAgentRunError(agentId, error, "Failed to send to-do done message");
+      });
+      respond(agentId, true, null);
+    } catch (error) {
+      respond(agentId, false, error instanceof Error ? error.message : String(error));
     }
   }
 

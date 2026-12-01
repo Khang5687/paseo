@@ -2616,6 +2616,14 @@ export const ko: TranslationResources = {
     sendFailed: "{{title}}에 보내지 못했습니다",
     railLabel_one: "응답 필요: {{count}}개 대기",
     railLabel_other: "응답 필요: {{count}}개 대기",
+    todos: {
+      title: "할 일 · {{count}}",
+      done: "완료",
+      doneToast: "모든 기기에서 완료 · 채팅에 알림",
+      gone: "이미 없는 할 일입니다",
+      doneFailed: "완료로 표시하지 못했습니다",
+      runLabel: "{{command}} 실행",
+    },
     peek: {
       sent: "✓ “{{answer}}” 보냄. 다시 작업 중입니다.",
       more_one: "{{count}}개 더 기다리는 중",

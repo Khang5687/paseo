@@ -2667,6 +2667,14 @@ export const fr: TranslationResources = {
     sendFailed: "Impossible d’envoyer à {{title}}",
     railLabel_one: "Vous attend : {{count}}",
     railLabel_other: "Vous attend : {{count}}",
+    todos: {
+      title: "Vos tâches · {{count}}",
+      done: "Fait",
+      doneToast: "Fait sur tous vos appareils · discussion prévenue",
+      gone: "Cette tâche n’est plus là",
+      doneFailed: "Impossible de la marquer comme faite",
+      runLabel: "Exécuter {{command}}",
+    },
     peek: {
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",
       more_one: "{{count}} autre en attente",

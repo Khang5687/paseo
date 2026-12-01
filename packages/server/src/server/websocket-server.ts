@@ -2332,6 +2332,8 @@ export class VoiceAssistantWebSocketServer {
         questionWithdraw: true,
         // COMPAT(questionHold): fork, agents put their own open questions on hold with ⏸️ lines.
         questionHold: true,
+        // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
+        ownerTodos: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
         // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.

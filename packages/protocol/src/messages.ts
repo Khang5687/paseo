@@ -1167,6 +1167,37 @@ export const AgentOpenQuestionSchema = z.object({
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
 
+/**
+ * A numbered command the agent gave the owner: a `C19: what it does` line with the command in a
+ * fenced block right under it (or inline in backticks).
+ */
+export const AgentOwnerTodoCommandSchema = z.object({
+  /** "C19". */
+  label: z.string(),
+  code: z.string(),
+  /** The fence's info string, `bash host=srv_x`; empty for an inline command. */
+  info: z.string(),
+});
+
+export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
+
+/**
+ * One thing the owner has to do, from the `Left to do` section of the agent's reply: an item
+ * under a bullet labelled `**You:**` (or `**You, from before:**`). Parsed by the daemon, see
+ * `server/agent/owner-todos.ts`. The newest reply replaces the list.
+ */
+export const AgentOwnerTodoSchema = z.object({
+  /** Stable for the same words across replies. */
+  id: z.string(),
+  text: z.string(),
+  /** The commands the item names (`run C19 and C20`), in the order it names them. */
+  commands: z.array(AgentOwnerTodoCommandSchema).optional(),
+  /** When a reply first listed it. */
+  listedAt: z.string(),
+});
+
+export type AgentOwnerTodo = z.infer<typeof AgentOwnerTodoSchema>;
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1209,6 +1240,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(openQuestions): added in v0.17.x (fork), remove gate after 2027-11-27. Questions from
   // the agent's replies that no user message has answered yet, oldest first. Absent when none.
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
+  // `Left to do` section of the agent's newest reply that has one. Absent when none.
+  ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   archivedAt: z.string().nullable().optional(),
   providerUnavailable: z.boolean().optional(),
   // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02. Absent on older daemons.
@@ -3806,6 +3840,15 @@ export const AgentQuestionAnswerSetRequestSchema = z.object({
   answer: AgentQuestionAnswerSchema,
 });
 
+// COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. Ticks off one owner to-do and sends
+// the chat `done: <text>`.
+export const AgentTodoDoneRequestSchema = z.object({
+  type: z.literal("agent.todo.done.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  todoId: z.string(),
+});
+
 // COMPAT(questionBoxDrafts): fork, gated on `features.questionBoxDrafts`.
 export const AgentPermissionDraftSetRequestSchema = z.object({
   type: z.literal("agent.permission.draft.set.request"),
@@ -4637,6 +4680,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueRemoveRequestSchema,
   AgentQueueUpdateRequestSchema,
   AgentQuestionAnswerSetRequestSchema,
+  AgentTodoDoneRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   AgentQueueSendNowRequestSchema,
   AgentQueueMoveRequestSchema,
@@ -5281,6 +5325,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(questionWithdraw): fork. An agent's "✖️ Q630 → Q653" reply line withdraws its own
         // open question. Without it the app shows that line as plain text.
         questionWithdraw: z.boolean().optional(),
+        // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
+        // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
+        ownerTodos: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -6821,6 +6868,18 @@ export const AgentQuestionAnswerSetResponseSchema = z.object({
     agentId: z.string(),
     questionId: z.string(),
     // False when the question is no longer open or a newer answer already won.
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTodoDoneResponseSchema = z.object({
+  type: z.literal("agent.todo.done.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    todoId: z.string(),
+    // False when the to-do is no longer listed.
     accepted: z.boolean(),
     error: z.string().nullable(),
   }),
@@ -9322,6 +9381,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueRemoveResponseSchema,
   AgentQueueUpdateResponseSchema,
   AgentQuestionAnswerSetResponseSchema,
+  AgentTodoDoneResponseSchema,
   AgentPermissionDraftSetResponseSchema,
   AgentQueueSendNowResponseSchema,
   AgentQueueMoveResponseSchema,
@@ -9970,6 +10030,7 @@ export type AgentQueueAddRequest = z.infer<typeof AgentQueueAddRequestSchema>;
 export type AgentQueueRemoveRequest = z.infer<typeof AgentQueueRemoveRequestSchema>;
 export type AgentQueueUpdateRequest = z.infer<typeof AgentQueueUpdateRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
+export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type AgentQueueSendNowRequest = z.infer<typeof AgentQueueSendNowRequestSchema>;
 export type AgentQueueMoveRequest = z.infer<typeof AgentQueueMoveRequestSchema>;

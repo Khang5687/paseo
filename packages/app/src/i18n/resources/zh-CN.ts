@@ -2576,6 +2576,14 @@ export const zhCN: TranslationResources = {
     sendFailed: "无法发送到 {{title}}",
     railLabel_one: "等你处理：{{count}} 项",
     railLabel_other: "等你处理：{{count}} 项",
+    todos: {
+      title: "你的待办 · {{count}}",
+      done: "完成",
+      doneToast: "已在所有设备上完成 · 已告知对话",
+      gone: "这条待办已不在了",
+      doneFailed: "无法标记为完成",
+      runLabel: "运行 {{command}}",
+    },
     peek: {
       sent: "✓ 已发送“{{answer}}”。它已重新开始工作。",
       more_one: "还有 {{count}} 个在等待",

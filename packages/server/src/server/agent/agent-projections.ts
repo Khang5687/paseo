@@ -113,6 +113,8 @@ export function toStoredAgentRecord(
     owner: agent.owner,
     queuedMessages: agent.queuedMessages,
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
+    ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...(agent.queuePaused ? { queuePaused: true } : {}),
     ...(agent.queuePaused && agent.queuePauseReason
       ? { queuePauseReason: agent.queuePauseReason }
@@ -173,6 +175,7 @@ export function toAgentPayload(
     archivedAt: options?.archivedAt ?? null,
     ...projectStoredQueue(agent),
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectOwnerTodos(agent.ownerTodos),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
   };
@@ -354,6 +357,7 @@ export function buildStoredAgentPayload(
     labels: normalizeLabels(record.labels),
     ...projectStoredQueue(record),
     ...projectOpenQuestions(record.openQuestions),
+    ...projectOwnerTodos(record.ownerTodos),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     ...projectSessionMetrics(record.sessionMetrics),
@@ -378,6 +382,12 @@ function projectOpenQuestions(
   questions: AgentSnapshotPayload["openQuestions"],
 ): Pick<AgentSnapshotPayload, "openQuestions"> {
   return questions?.length ? { openQuestions: questions } : {};
+}
+
+function projectOwnerTodos(
+  todos: AgentSnapshotPayload["ownerTodos"],
+): Pick<AgentSnapshotPayload, "ownerTodos"> {
+  return todos?.length ? { ownerTodos: todos } : {};
 }
 
 // Snapshots carry summaries only: image bytes stay in the record and are

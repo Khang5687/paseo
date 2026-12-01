@@ -1,12 +1,14 @@
 import { describe, expect, test } from "vitest";
-import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import {
   countNeedsYouChats,
   listHeldQuestionChats,
   listNeedsYouChats,
+  listOwnerTodos,
   type NeedsYouSessionInput,
+  type OwnerTodoSessionInput,
 } from "./model";
 
 function workspace(
@@ -175,5 +177,72 @@ describe("Needs you", () => {
       ["Chat mixed", 1, ""],
       ["Going to the verses", 3, "after the demo page"],
     ]);
+  });
+
+  test("your to-dos come from every chat on hosts that track them, the oldest listed first", () => {
+    function todo(id: string, listedAt: string): AgentOwnerTodo {
+      return { id, text: `Do ${id}`, listedAt };
+    }
+    function host(
+      features: { ownerTodos?: boolean },
+      chats: Array<{ workspace: WorkspaceDescriptor; agentId: string; todos: AgentOwnerTodo[] }>,
+    ): NeedsYouSessionInput & OwnerTodoSessionInput {
+      const agents = new Map<string, Agent>();
+      const threadAgents = new Map<string, { agentIds: string[]; children: Agent[] }>();
+      for (const chat of chats) {
+        agents.set(chat.agentId, {
+          id: chat.agentId,
+          cwd: `/agents/${chat.agentId}`,
+          ownerTodos: chat.todos,
+        } as Agent);
+        threadAgents.set(chat.workspace.id, { agentIds: [chat.agentId], children: [] });
+      }
+      return {
+        workspaces: new Map(chats.map((chat) => [chat.workspace.id, chat.workspace])),
+        workspaceAgentActivity: new Map(),
+        threadAgents,
+        agents,
+        pendingPermissions: new Map(),
+        serverInfo: { serverId: "s", hostname: null, version: null, features },
+      };
+    }
+    const sessions = {
+      omen: host({ ownerTodos: true }, [
+        {
+          workspace: workspace("bible", "done", null, { projectCustomName: "Bible" }),
+          agentId: "a1",
+          todos: [todo("t-late", "2026-01-02T00:00:00Z"), todo("t-late2", "2026-01-02T00:00:00Z")],
+        },
+        {
+          workspace: workspace("hidden", "done", null, { background: true }),
+          agentId: "a2",
+          todos: [todo("t-hidden", "2026-01-01T00:00:00Z")],
+        },
+      ]),
+      mac: host({ ownerTodos: true }, [
+        {
+          workspace: workspace("paseo", "running", null),
+          agentId: "a3",
+          todos: [todo("t-early", "2026-01-01T00:00:00Z")],
+        },
+      ]),
+      old: host({}, [
+        {
+          workspace: workspace("stock", "done", null),
+          agentId: "a4",
+          todos: [todo("t-old", "2026-01-01T00:00:00Z")],
+        },
+      ]),
+    };
+
+    const rows = listOwnerTodos(sessions);
+    expect(rows.map((row) => [row.todo.id, row.projectName, row.title, row.cwd])).toEqual([
+      ["t-early", "Repo", "Chat paseo", "/agents/a3"],
+      ["t-late", "Bible", "Chat bible", "/agents/a1"],
+      ["t-late2", "Bible", "Chat bible", "/agents/a1"],
+    ]);
+    // To-dos never make a chat wait or add to the purple count.
+    expect(listNeedsYouChats(sessions)).toEqual([]);
+    expect(countNeedsYouChats(sessions)).toBe(0);
   });
 });
