@@ -104,6 +104,25 @@ if [[ $fetch == 1 && -z $build_host ]]; then
   exit 2
 fi
 
+# One fetch or install at a time. Two runs share $fetch_dir, and one run's cleanup deleted it under
+# the other ("scp: open local .../paseo-fork-fetch/build.json: No such file or directory"), e.g.
+# the Restart button and a terminal run at once. mkdir is atomic; macOS has no flock.
+lock_dir="${TMPDIR:-/tmp}/paseo-fork-update.lock"
+remove_fetch=0
+if [[ $fetch == 1 || $install == 1 ]]; then
+  if ! mkdir "$lock_dir" 2>/dev/null; then
+    holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
+    if [[ -n $holder ]] && kill -0 "$holder" 2>/dev/null; then
+      echo "Another fork-update.sh is already running (pid $holder). Let it finish; it installs the same build." >&2
+      exit 1
+    fi
+    rm -rf "$lock_dir"
+    mkdir "$lock_dir"
+  fi
+  echo $$ >"$lock_dir/pid"
+  trap 'rm -rf "$lock_dir"; if [[ $remove_fetch == 1 ]]; then rm -rf "$fetch_dir"; fi' EXIT
+fi
+
 if [[ $sync == 1 ]]; then
   if [[ "$(git branch --show-current)" != "main" ]]; then
     echo "Check out fork main first (git checkout main)." >&2
@@ -256,7 +275,7 @@ fetch_build() {
 
 if [[ $fetch == 1 ]]; then
   # Keep a fetched app only for --fetch-only; an install copies it in and deletes it.
-  if [[ $install == 1 ]]; then trap 'rm -rf "$fetch_dir"' EXIT; fi
+  if [[ $install == 1 ]]; then remove_fetch=1; fi
   fetch_build
 fi
 
