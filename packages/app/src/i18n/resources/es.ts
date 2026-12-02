@@ -2586,6 +2586,7 @@ export const es: TranslationResources = {
       waitingWifiTitle: "Actualización lista, esperando Wi-Fi",
       downloadingTitle: "Descargando actualización",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "Descargando actualización…",
       downloadFailedTitle: "La actualización no se descargó",
       macReady: "{{summary}}. Los agentes siguen funcionando; solo se reinicia esta ventana.",
       installingTitle: "Reiniciando la ventana…",

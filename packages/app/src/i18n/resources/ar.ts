@@ -2523,6 +2523,7 @@ export const ar: TranslationResources = {
       waitingWifiTitle: "التحديث جاهز، بانتظار Wi-Fi",
       downloadingTitle: "جارٍ تنزيل التحديث",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "جارٍ تنزيل التحديث…",
       downloadFailedTitle: "لم يكتمل تنزيل التحديث",
       macReady: "{{summary}}. تستمر الوكلاء في العمل؛ تُعاد هذه النافذة فقط.",
       installingTitle: "جارٍ إعادة تشغيل النافذة…",

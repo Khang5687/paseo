@@ -2538,6 +2538,7 @@ export const ko: TranslationResources = {
       waitingWifiTitle: "업데이트 준비됨, Wi-Fi 기다리는 중",
       downloadingTitle: "업데이트 다운로드 중",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "업데이트 다운로드 중…",
       downloadFailedTitle: "업데이트를 다운로드하지 못했습니다",
       macReady: "{{summary}}. 에이전트는 계속 실행되고 이 창만 다시 시작됩니다.",
       installingTitle: "창을 다시 시작하는 중…",

@@ -2568,6 +2568,7 @@ export const ru: TranslationResources = {
       waitingWifiTitle: "Обновление готово, ждём Wi-Fi",
       downloadingTitle: "Загрузка обновления",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "Загрузка обновления…",
       downloadFailedTitle: "Обновление не загрузилось",
       macReady: "{{summary}}. Агенты продолжают работать; перезапустится только это окно.",
       installingTitle: "Перезапуск окна…",

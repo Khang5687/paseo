@@ -594,10 +594,16 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
         },
       );
     },
-    // Fork-only (docs/fork-updates.md): which fork build this app is, and its Restart button.
+    // Fork-only (docs/fork-updates.md): which fork build this app is, its Restart button, and
+    // the background download that makes Restart quick.
     get_fork_build: () => (app.isPackaged ? readForkBuild(process.resourcesPath) : null),
     install_fork_update: () => getForkUpdater().install(),
     get_fork_update_state: () => getForkUpdater().state(),
+    prefetch_fork_update: (args) =>
+      typeof args?.buildId === "string" && args.buildId
+        ? getForkUpdater().prefetch(args.buildId)
+        : getForkUpdater().prefetchState(),
+    get_fork_prefetch_state: () => getForkUpdater().prefetchState(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),
     uninstall_cli: () => uninstallCli(),

@@ -2589,6 +2589,7 @@ export const fr: TranslationResources = {
       waitingWifiTitle: "Mise à jour prête, en attente du Wi-Fi",
       downloadingTitle: "Téléchargement de la mise à jour",
       downloading: "{{summary}} · {{percent}} %",
+      macDownloadingTitle: "Téléchargement de la mise à jour…",
       downloadFailedTitle: "La mise à jour n'a pas été téléchargée",
       macReady: "{{summary}}. Les agents continuent ; seule cette fenêtre redémarre.",
       installingTitle: "Redémarrage de la fenêtre…",

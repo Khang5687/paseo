@@ -20,8 +20,13 @@
 #   scripts/fork-update.sh --build-only  build and smoke-launch the Mac app only: no remote builds,
 #                                        never installs (scripts/fork-build.mjs runs this). On
 #                                        Linux: build the Mac app tarball (scripts/fork-mac-app.mjs)
-#   scripts/fork-update.sh --install     install the last build only (build host: fetch the newest
-#                                        build of fork main, smoke it, install it)
+#   scripts/fork-update.sh --install     install the last build only (build host: install the
+#                                        newest build of fork main; the ready copy --prefetch left
+#                                        when it is that build, else fetch it and smoke it first)
+#   scripts/fork-update.sh --prefetch    fetch, check and smoke the build host's newest build of
+#                                        fork main and keep it as the ready copy for --install;
+#                                        moves the checkout to fork main as --install does. The
+#                                        Paseo window runs it in the background
 #   scripts/fork-update.sh --fetch-only  fetch, check and smoke the build host's newest build;
 #                                        never installs and never changes the checkout
 #   scripts/fork-update.sh --restart-now switch the Mac daemon to the installed build now, without
@@ -58,21 +63,26 @@ if [[ "$(uname -s)" == "Linux" && "${1:-}" != "--build-only" ]]; then
   exit 2
 fi
 
-# The Paseo window's Restart button (docs/fork-updates.md) runs $PASEO_HOME/fork-daemon/update to
-# install the newest build. It comes back to this checkout with this run's PATH, since an app
-# opened from the Dock has a bare one.
+# The Paseo window runs $PASEO_HOME/fork-daemon/prefetch in the background when the feed has a
+# newer Mac build, and $PASEO_HOME/fork-daemon/update when the owner taps Restart
+# (docs/fork-updates.md). Both come back to this checkout with this run's PATH, since an app
+# opened from the Dock has a bare one. They are two files, not one taking a flag: an update
+# launcher an older script wrote ignores flags and would install.
 if [[ "$(uname -s)" == "Darwin" ]]; then
   updater_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon"
   mkdir -p "$updater_dir"
-  {
-    echo '#!/usr/bin/env bash'
-    echo "# Written by $PWD/scripts/fork-update.sh. The Paseo window's Restart button runs it."
-    printf 'export PATH=%q\n' "$PATH"
-    printf 'cd %q || exit 1\n' "$PWD"
-    echo 'exec scripts/fork-update.sh --install'
-  } >"$updater_dir/.update.partial"
-  chmod +x "$updater_dir/.update.partial"
-  mv "$updater_dir/.update.partial" "$updater_dir/update"
+  for launcher in update:--install prefetch:--prefetch; do
+    name="${launcher%%:*}" flag="${launcher#*:}"
+    {
+      echo '#!/usr/bin/env bash'
+      echo "# Written by $PWD/scripts/fork-update.sh. The Paseo window runs it."
+      printf 'export PATH=%q\n' "$PATH"
+      printf 'cd %q || exit 1\n' "$PWD"
+      echo "exec scripts/fork-update.sh $flag"
+    } >"$updater_dir/.$name.partial"
+    chmod +x "$updater_dir/.$name.partial"
+    mv "$updater_dir/.$name.partial" "$updater_dir/$name"
+  done
 fi
 
 build_host=""
@@ -85,14 +95,16 @@ build=1
 remotes=1
 install=1
 fetch=0
+prefetch=0
 case "${1:-}" in
   "") ;;
   --no-sync) sync=0 ;;
   --build-only) sync=0 remotes=0 install=0 ;;
   --install) sync=0 build=0 ;;
+  --prefetch) sync=0 build=0 install=0 fetch=1 prefetch=1 ;;
   --fetch-only) sync=0 build=0 install=0 fetch=1 ;;
   --restart-now) exec scripts/fork-daemon.sh swap --now ;;
-  *) echo "usage: $0 [--no-sync | --build-only | --install | --fetch-only | --restart-now]" >&2; exit 2 ;;
+  *) echo "usage: $0 [--no-sync | --build-only | --install | --prefetch | --fetch-only | --restart-now]" >&2; exit 2 ;;
 esac
 
 # The default mode and --install take the build host's build in place of building here.
@@ -106,20 +118,30 @@ fi
 
 # One fetch or install at a time. Two runs share $fetch_dir, and one run's cleanup deleted it under
 # the other ("scp: open local .../paseo-fork-fetch/build.json: No such file or directory"), e.g.
-# the Restart button and a terminal run at once. mkdir is atomic; macOS has no flock.
+# the Restart button and a terminal run at once. mkdir is atomic; macOS has no flock. An install
+# that finds the background --prefetch running waits for it, then installs what it fetched.
 lock_dir="${TMPDIR:-/tmp}/paseo-fork-update.lock"
 remove_fetch=0
 if [[ $fetch == 1 || $install == 1 ]]; then
-  if ! mkdir "$lock_dir" 2>/dev/null; then
+  waiting=0
+  until mkdir "$lock_dir" 2>/dev/null; do
     holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
-    if [[ -n $holder ]] && kill -0 "$holder" 2>/dev/null; then
-      echo "Another fork-update.sh is already running (pid $holder). Let it finish; it installs the same build." >&2
-      exit 1
+    holder_mode="$(cat "$lock_dir/mode" 2>/dev/null || true)"
+    if [[ -z $holder ]] || ! kill -0 "$holder" 2>/dev/null; then
+      rm -rf "$lock_dir"
+      continue
     fi
-    rm -rf "$lock_dir"
-    mkdir "$lock_dir"
-  fi
+    if [[ $install == 1 && $holder_mode == --prefetch ]]; then
+      [[ $waiting == 1 ]] || echo "Waiting for the background download (pid $holder) to finish." >&2
+      waiting=1
+      sleep 2
+      continue
+    fi
+    echo "Another fork-update.sh ${holder_mode:-(default mode)} is already running (pid $holder). Let it finish." >&2
+    exit 1
+  done
   echo $$ >"$lock_dir/pid"
+  echo "${1:-}" >"$lock_dir/mode"
   trap 'rm -rf "$lock_dir"; if [[ $remove_fetch == 1 ]]; then rm -rf "$fetch_dir"; fi' EXIT
 fi
 
@@ -204,29 +226,27 @@ check_signature() {
 
 json_field() { node -p 'require(process.argv[1])[process.argv[2]]' "$1" "$2"; }
 
-# Fetches the build host's newest Mac app (for --install: the newest one built from pushed fork
-# main without uncommitted changes) into $fetch_dir, checks its sha256 and signature, and runs the
-# packaged smoke launch on it. Sets built_app and build_label.
-fetch_dir="${TMPDIR:-/tmp}/paseo-fork-fetch"
-fetch_build() {
-  local builds meta="" candidate sha short dirty
+# The build host's newest Mac app: for --install and --prefetch the newest one built from pushed
+# fork main without uncommitted changes, for --fetch-only the newest of all. Sets meta (its record
+# on the build host), sha and short, and leaves the record in $lock_dir/build.json.
+pick_build() {
+  local builds candidate dirty
+  meta=""
   builds="$(ssh "$build_host" 'ls -1 ~/.paseo-fork-build/*/Paseo-mac-arm64.json 2>/dev/null | sort -r' </dev/null)"
   [[ -n $builds ]] || {
     echo "No Mac app build on $build_host yet; run node scripts/fork-build.mjs there." >&2
     return 1
   }
-  rm -rf "$fetch_dir"
-  mkdir -p "$fetch_dir"
   git fetch --quiet origin
   for candidate in $builds; do
-    scp -q "$build_host:$candidate" "$fetch_dir/build.json"
-    sha="$(json_field "$fetch_dir/build.json" sha)"
-    dirty="$(json_field "$fetch_dir/build.json" dirty)"
+    scp -q "$build_host:$candidate" "$lock_dir/build.json"
+    sha="$(json_field "$lock_dir/build.json" sha)"
+    dirty="$(json_field "$lock_dir/build.json" dirty)"
     if [[ $dirty == false ]] && git merge-base --is-ancestor "$sha" origin/main 2>/dev/null; then
       meta="$candidate"
       break
     fi
-    if [[ $install == 0 ]]; then
+    if [[ $install == 0 && $prefetch == 0 ]]; then
       echo "Warning: $candidate is not a build of pushed fork main; --fetch-only checks it anyway." >&2
       meta="$candidate"
       break
@@ -238,16 +258,29 @@ fetch_build() {
     return 1
   }
   short="${sha:0:9}"
+}
+
+# Moves the checkout to fork main, as the default mode's sync always did: the smoke launch drives
+# the app with the checkout's client and plugin list, and the install runs the checkout's scripts.
+update_checkout() {
+  if [[ "$(git branch --show-current)" != "main" || -n "$(git status --porcelain)" ]]; then
+    echo "Check out fork main with a clean tree first; the smoke launch runs from it." >&2
+    return 1
+  fi
+  git merge --ff-only --quiet origin/main
+}
+
+# Downloads the picked build into $fetch_dir, checks its sha256 and signature, and runs the
+# packaged smoke launch on it. Sets built_app and build_label.
+fetch_dir="${TMPDIR:-/tmp}/paseo-fork-fetch"
+fetch_build() {
+  rm -rf "$fetch_dir"
+  mkdir -p "$fetch_dir"
+  cp "$lock_dir/build.json" "$fetch_dir/build.json"
   echo "Fetching $build_host:$meta (main $short, version $(json_field "$fetch_dir/build.json" version), built $(json_field "$fetch_dir/build.json" builtAt))."
 
-  # The smoke launch drives the app with this checkout's client and plugin list, so for an
-  # install the checkout moves to fork main first (as the default mode's sync always did).
-  if [[ $install == 1 ]]; then
-    if [[ "$(git branch --show-current)" != "main" || -n "$(git status --porcelain)" ]]; then
-      echo "Check out fork main with a clean tree first; the smoke launch runs from it." >&2
-      return 1
-    fi
-    git merge --ff-only --quiet origin/main
+  if [[ $install == 1 || $prefetch == 1 ]]; then
+    update_checkout
     timed "prepare" node scripts/fork-prepare.mjs
   elif [[ "$(git rev-parse HEAD)" != "$sha" ]]; then
     echo "Note: this checkout is at $(git rev-parse --short HEAD), the build at $short; the smoke runs from this checkout." >&2
@@ -273,10 +306,54 @@ fetch_build() {
   )
 }
 
+# The ready copy: a build --prefetch fetched and smoke-tested, kept until --install takes it or a
+# newer build replaces it. ready.json is written last, so a half-done fetch is never ready; the
+# window reads it to switch its card from "Downloading update…" to Restart.
+prefetch_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon/prefetched"
+ready_matches() {
+  [[ -f $prefetch_dir/ready.json && -d $prefetch_dir/Paseo.app ]] &&
+    [[ "$(json_field "$prefetch_dir/ready.json" meta)" == "$meta" ]]
+}
+
+used_ready=0
 if [[ $fetch == 1 ]]; then
-  # Keep a fetched app only for --fetch-only; an install copies it in and deletes it.
-  if [[ $install == 1 ]]; then remove_fetch=1; fi
-  fetch_build
+  pick_build
+  if [[ $prefetch == 1 ]]; then
+    if ready_matches; then
+      echo "Build $short is already fetched and smoke-tested in $prefetch_dir."
+      exit 0
+    fi
+    # At most one ready copy: a newer build replaces the old one, and a failed fetch leaves none.
+    rm -rf "$prefetch_dir"
+    fetch_dir="$prefetch_dir"
+    remove_fetch=1
+    fetch_build
+    node -e '
+      const [file, meta, sha, builtAt, app] = process.argv.slice(1);
+      const id = require("node:path").basename(require("node:path").dirname(meta));
+      const ready = { meta, id, sha, builtAt, app };
+      require("node:fs").writeFileSync(file, `${JSON.stringify(ready, null, 2)}\n`);
+    ' "$prefetch_dir/.ready.partial" "$meta" "$sha" "$(json_field "$fetch_dir/build.json" builtAt)" "$built_app"
+    mv "$prefetch_dir/.ready.partial" "$prefetch_dir/ready.json"
+    remove_fetch=0
+    echo "Fetched and smoke-tested build $short; Restart installs it from $prefetch_dir."
+    exit 0
+  fi
+  if [[ $install == 1 ]] && ready_matches; then
+    update_checkout
+    built_app="$prefetch_dir/Paseo.app"
+    build_label="$short"
+    used_ready=1
+    echo "Installing build $short, fetched and smoke-tested in the background."
+  else
+    # Keep a fetched app only for --fetch-only; an install copies it in and deletes it, and any
+    # ready copy is of an older build.
+    if [[ $install == 1 ]]; then
+      remove_fetch=1
+      rm -rf "$prefetch_dir"
+    fi
+    fetch_build
+  fi
 fi
 
 if [[ $install == 0 ]]; then
@@ -349,6 +426,8 @@ if [[ -d $INSTALL_PATH ]]; then
   mv "$INSTALL_PATH" "$backup_path"
 fi
 ditto "$built_app" "$INSTALL_PATH"
+# The ready copy is in; free its space.
+if [[ $used_ready == 1 ]]; then rm -rf "$prefetch_dir"; fi
 echo "Installed $(defaults read "$INSTALL_PATH/Contents/Info" CFBundleShortVersionString) at $INSTALL_PATH from $build_label."
 if [[ $reopen == 1 ]]; then open "$INSTALL_PATH"; fi
 echo "Previous app kept at $backup_path. To roll back the window: quit Paseo, then"

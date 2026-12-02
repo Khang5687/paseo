@@ -2567,6 +2567,7 @@ export const ptBR: TranslationResources = {
       waitingWifiTitle: "Atualização pronta, aguardando Wi-Fi",
       downloadingTitle: "Baixando atualização",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "Baixando atualização…",
       downloadFailedTitle: "A atualização não foi baixada",
       macReady: "{{summary}}. Os agentes continuam rodando; só esta janela reinicia.",
       installingTitle: "Reiniciando a janela…",

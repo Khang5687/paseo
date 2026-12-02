@@ -12,6 +12,7 @@ import {
   type ForkUpdateDownload,
   type ForkUpdateInstall,
   type ForkUpdatePlatform,
+  type ForkUpdatePrefetch,
 } from "./model";
 import { openForkWhatsNew, startForkUpdate, syncPhoneDownload, useForkUpdatesStore } from "./store";
 
@@ -28,6 +29,7 @@ export function ForkUpdateAboutRows() {
   const status = useForkUpdatesStore((state) => state.source?.status ?? null);
   const download = useForkUpdatesStore((state) => state.download);
   const install = useForkUpdatesStore((state) => state.install);
+  const prefetch = useForkUpdatesStore((state) => state.prefetch);
   if (!own) return null;
 
   return (
@@ -58,7 +60,7 @@ export function ForkUpdateAboutRows() {
             <View style={settingsStyles.rowContent}>
               <Text style={settingsStyles.rowTitle}>{t("forkUpdates.about.update")}</Text>
               <Text style={settingsStyles.rowHint}>
-                {updateHint(t, own.platform, status.updateAvailable, download, install)}
+                {updateHint(t, own.platform, status.updateAvailable, download, install, prefetch)}
               </Text>
             </View>
             <UpdateButton
@@ -93,11 +95,16 @@ function updateHint(
   updateAvailable: boolean,
   download: ForkUpdateDownload,
   install: ForkUpdateInstall,
+  prefetch: ForkUpdatePrefetch,
 ): string {
   if (!updateAvailable) return t("forkUpdates.about.updateCurrent");
   if (platform === "mac") {
     if (install.kind === "running") return t("forkUpdates.card.installingTitle");
     if (install.kind === "failed") return install.message;
+    // Restart stays on here while it downloads: it waits for the download, then installs.
+    if (prefetch.kind === "downloading") return t("forkUpdates.card.macDownloadingTitle");
+    if (prefetch.kind === "failed") return prefetch.message;
+    if (prefetch.kind === "ready") return t("forkUpdates.about.updateReady");
     return t("forkUpdates.about.updateAvailable");
   }
   switch (download.kind) {

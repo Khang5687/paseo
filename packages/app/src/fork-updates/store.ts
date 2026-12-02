@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { installSavedPackage } from "@/downloads/install-package";
 import { isOnUnmeteredNetwork } from "@/offline-files/network";
@@ -8,12 +9,15 @@ import { getPushToken } from "@/push-notifications";
 import { useSessionStore } from "@/stores/session-store";
 import { withTransferProgress } from "@/stores/download-store";
 import {
+  nextMacStep,
   nextPhoneStep,
   pickForkUpdateSource,
+  type DesktopForkPrefetch,
   type ForkBuildIdentity,
   type ForkUpdateDownload,
   type ForkUpdateInstall,
   type ForkUpdatePlatform,
+  type ForkUpdatePrefetch,
   type ForkUpdateSource,
 } from "./model";
 import { readOwnForkBuild } from "./own-build";
@@ -26,6 +30,7 @@ interface ForkUpdatesState {
   source: ForkUpdateSource | null;
   download: ForkUpdateDownload;
   install: ForkUpdateInstall;
+  prefetch: ForkUpdatePrefetch;
   whatsNewOpen: boolean;
 }
 
@@ -34,6 +39,7 @@ export const useForkUpdatesStore = create<ForkUpdatesState>()(() => ({
   source: null,
   download: { kind: "none" },
   install: { kind: "idle" },
+  prefetch: { kind: "none" },
   whatsNewOpen: false,
 }));
 
@@ -72,6 +78,7 @@ export async function refreshForkUpdates(): Promise<void> {
   const source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
   set({ source });
   if (own.platform === "android") await syncPhoneDownload({ asked: false });
+  if (own.platform === "mac") await syncMacPrefetch({ retry: false });
 }
 
 /**
@@ -200,6 +207,74 @@ async function restartForForkUpdate(): Promise<void> {
       install: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
     });
   }
+}
+
+const PREFETCH_POLL_MS = 5_000;
+let prefetchPolling = false;
+
+/**
+ * Keeps the Mac's ready copy of the newest build: starts the background download (fork-update.sh
+ * --prefetch) once per build, or again on Retry, and follows it until it ends.
+ */
+export async function syncMacPrefetch(input: { retry: boolean }): Promise<void> {
+  const status = get().source?.status;
+  if (!status) {
+    set({ prefetch: { kind: "none" } });
+    return;
+  }
+  try {
+    set({ prefetch: await checkMacPrefetch(status, input.retry) });
+    if (get().prefetch.kind === "downloading") void followMacPrefetch();
+  } catch (error) {
+    set({
+      prefetch: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
+    });
+  }
+}
+
+/** Asks the desktop app how the download goes, and starts it when the feed's newest needs one. */
+async function checkMacPrefetch(
+  status: ForkUpdatesStatus,
+  retry: boolean,
+): Promise<ForkUpdatePrefetch> {
+  let desktop = await invokeDesktopCommand<DesktopForkPrefetch>("get_fork_prefetch_state");
+  let step = nextMacStep({ status, desktop, retry });
+  if (step.start && status.newest) {
+    desktop = await invokeDesktopCommand<DesktopForkPrefetch>("prefetch_fork_update", {
+      buildId: status.newest.id,
+    });
+    step = nextMacStep({ status, desktop, retry: false });
+  }
+  return step.prefetch;
+}
+
+async function followMacPrefetch(): Promise<void> {
+  if (prefetchPolling) return;
+  prefetchPolling = true;
+  try {
+    while (get().prefetch.kind === "downloading") {
+      await new Promise((resolve) => setTimeout(resolve, PREFETCH_POLL_MS));
+      const status = get().source?.status;
+      if (!status) return;
+      // A download of an older build that ends starts the newest one.
+      set({ prefetch: await checkMacPrefetch(status, false) });
+    }
+  } catch (error) {
+    set({
+      prefetch: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
+    });
+  } finally {
+    prefetchPolling = false;
+  }
+}
+
+/** Try again after a failed download: the phone's APK, or the Mac's background download. */
+export async function retryForkDownload(): Promise<void> {
+  if (get().own?.platform === "mac") {
+    await syncMacPrefetch({ retry: true });
+    return;
+  }
+  await syncPhoneDownload({ asked: true });
 }
 
 export function openForkWhatsNew(): void {

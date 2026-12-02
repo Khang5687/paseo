@@ -2498,6 +2498,7 @@ export const zhCN: TranslationResources = {
       waitingWifiTitle: "更新已就绪，正在等待 Wi-Fi",
       downloadingTitle: "正在下载更新",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "正在下载更新…",
       downloadFailedTitle: "更新未能下载",
       macReady: "{{summary}}。智能体继续运行，只重启此窗口。",
       installingTitle: "正在重启窗口…",
