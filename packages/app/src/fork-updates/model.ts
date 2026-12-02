@@ -36,6 +36,61 @@ export type ForkUpdateInstall =
   | { kind: "running" }
   | { kind: "failed"; message: string };
 
+/**
+ * The Mac's copy of the newest build, fetched and smoke-tested in the background so Restart only
+ * swaps the app. `none`: no update, or no background download on this Mac yet (Restart then
+ * fetches and tests it itself).
+ */
+export type ForkUpdatePrefetch =
+  | { kind: "none" }
+  | { kind: "downloading" }
+  | { kind: "ready" }
+  | { kind: "failed"; message: string };
+
+/** What the desktop app says about its background download (packages/desktop fork-update.ts). */
+export interface DesktopForkPrefetch {
+  run:
+    | { status: "unavailable" | "idle" }
+    | { status: "running" | "done"; buildId: string }
+    | { status: "failed"; buildId: string; message: string };
+  ready: { sha: string } | null;
+}
+
+/**
+ * The Mac's next step for an update it has not installed. The ready copy counts when it is the
+ * newest build or a later one (a later build that changed nothing the Mac ships is the one
+ * Restart installs). Otherwise it downloads, once per build: a failed download waits for Retry.
+ */
+export function nextMacStep(input: {
+  status: ForkUpdatesStatus;
+  desktop: DesktopForkPrefetch;
+  retry: boolean;
+}): { prefetch: ForkUpdatePrefetch; start: boolean } {
+  const { status, desktop } = input;
+  const newest = status.newest;
+  if (!status.updateAvailable || !newest) return { prefetch: { kind: "none" }, start: false };
+  const run = desktop.run;
+  const doneForNewest = run.status === "done" && run.buildId === newest.id;
+  if (doneForNewest || readyCovers(status, newest.id, desktop.ready?.sha ?? null)) {
+    return { prefetch: { kind: "ready" }, start: false };
+  }
+  if (run.status === "unavailable") return { prefetch: { kind: "none" }, start: false };
+  if (run.status === "running") return { prefetch: { kind: "downloading" }, start: false };
+  if (run.status === "failed" && run.buildId === newest.id && !input.retry) {
+    return { prefetch: { kind: "failed", message: run.message }, start: false };
+  }
+  return { prefetch: { kind: "downloading" }, start: true };
+}
+
+function readyCovers(status: ForkUpdatesStatus, newestId: string, readySha: string | null) {
+  if (readySha === null) return false;
+  if (status.newest?.sha === readySha) return true;
+  // Builds are newest first.
+  const readyIndex = status.builds.findIndex((build) => build.sha === readySha);
+  const newestIndex = status.builds.findIndex((build) => build.id === newestId);
+  return readyIndex !== -1 && newestIndex !== -1 && readyIndex <= newestIndex;
+}
+
 /** The host to update from: the first one whose daemon has a feed (the build host). */
 export function pickForkUpdateSource(
   answers: readonly ForkUpdateSource[],
@@ -109,6 +164,8 @@ export type ForkUpdateCard =
   | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; message: string; actions: ForkUpdateCardAction[] }
+  | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
+  | { kind: "macDownloadFailed"; message: string; actions: ForkUpdateCardAction[] }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
   | { kind: "installing"; actions: ForkUpdateCardAction[] }
   | { kind: "installFailed"; message: string; actions: ForkUpdateCardAction[] };
@@ -122,6 +179,7 @@ export function describeForkUpdateCard(input: {
   updateAvailable: boolean;
   download: ForkUpdateDownload;
   install: ForkUpdateInstall;
+  prefetch: ForkUpdatePrefetch;
 }): ForkUpdateCard | null {
   if (!input.updateAvailable) return null;
   if (input.platform === "mac") {
@@ -133,7 +191,20 @@ export function describeForkUpdateCard(input: {
         actions: ["whatsNew", "restart"],
       };
     }
-    return { kind: "macReady", actions: ["whatsNew", "restart"] };
+    switch (input.prefetch.kind) {
+      case "downloading":
+        return { kind: "macDownloading", actions: ["whatsNew"] };
+      case "failed":
+        // Restart still works: it fetches and tests the build itself.
+        return {
+          kind: "macDownloadFailed",
+          message: input.prefetch.message,
+          actions: ["retry", "restart"],
+        };
+      case "ready":
+      case "none":
+        return { kind: "macReady", actions: ["whatsNew", "restart"] };
+    }
   }
   switch (input.download.kind) {
     case "ready":

@@ -4,8 +4,11 @@ import {
   describeForkBuilds,
   describeForkUpdateCard,
   formatForkBuildLabel,
+  nextMacStep,
   nextPhoneStep,
   pickForkUpdateSource,
+  type DesktopForkPrefetch,
+  type ForkUpdatePrefetch,
 } from "./model";
 
 function status(overrides: Partial<ForkUpdatesStatus>): ForkUpdatesStatus {
@@ -52,6 +55,7 @@ describe("fork update card", () => {
         updateAvailable: false,
         download: { kind: "ready" },
         install: { kind: "idle" },
+        prefetch: { kind: "none" },
       }),
     ).toBeNull();
   });
@@ -63,6 +67,7 @@ describe("fork update card", () => {
         updateAvailable: true,
         download,
         install: { kind: "idle" },
+        prefetch: { kind: "none" },
       });
     expect(card({ kind: "ready" })).toEqual({
       kind: "phoneReady",
@@ -81,6 +86,7 @@ describe("fork update card", () => {
         updateAvailable: true,
         download: { kind: "none" },
         install,
+        prefetch: { kind: "none" },
       });
     expect(card({ kind: "idle" })?.actions).toEqual(["whatsNew", "restart"]);
     expect(card({ kind: "running" })).toEqual({ kind: "installing", actions: [] });
@@ -89,6 +95,88 @@ describe("fork update card", () => {
       message: "dirty tree",
       actions: ["whatsNew", "restart"],
     });
+  });
+
+  it("says Downloading on the Mac until its copy is ready, and keeps Restart when it fails", () => {
+    const card = (prefetch: ForkUpdatePrefetch) =>
+      describeForkUpdateCard({
+        platform: "mac",
+        updateAvailable: true,
+        download: { kind: "none" },
+        install: { kind: "idle" },
+        prefetch,
+      });
+    expect(card({ kind: "downloading" })).toEqual({
+      kind: "macDownloading",
+      actions: ["whatsNew"],
+    });
+    expect(card({ kind: "ready" })?.actions).toEqual(["whatsNew", "restart"]);
+    expect(card({ kind: "failed", message: "ssh: timed out" })).toEqual({
+      kind: "macDownloadFailed",
+      message: "ssh: timed out",
+      actions: ["retry", "restart"],
+    });
+  });
+});
+
+describe("Mac background download step", () => {
+  // b3 is the newest Mac build; b4 changed only tests, so the Mac app it built is the same.
+  const builds = [
+    { id: "b4", sha: "s4", builtAt: "2026-11-30T04:00:00Z", changes: [] },
+    { id: "b3", sha: "s3", builtAt: "2026-11-30T03:00:00Z", changes: [] },
+    { id: "b2", sha: "s2", builtAt: "2026-11-30T02:00:00Z", changes: [] },
+  ];
+  const newest = { id: "b3", sha: "s3", builtAt: builds[1].builtAt, path: null, bytes: null };
+  const behind = status({ builds, newest, updateAvailable: true });
+  const step = (desktop: DesktopForkPrefetch, retry = false) =>
+    nextMacStep({ status: behind, desktop, retry });
+
+  it("starts the download once for a new build and follows it", () => {
+    expect(step({ run: { status: "idle" }, ready: null })).toEqual({
+      prefetch: { kind: "downloading" },
+      start: true,
+    });
+    expect(step({ run: { status: "running", buildId: "b3" }, ready: null })).toEqual({
+      prefetch: { kind: "downloading" },
+      start: false,
+    });
+  });
+
+  it("is ready with a copy of the newest build or a later one, not an older one", () => {
+    const idle = { status: "idle" } as const;
+    expect(step({ run: idle, ready: { sha: "s3" } }).prefetch).toEqual({ kind: "ready" });
+    expect(step({ run: idle, ready: { sha: "s4" } }).prefetch).toEqual({ kind: "ready" });
+    expect(step({ run: idle, ready: { sha: "s2" } })).toEqual({
+      prefetch: { kind: "downloading" },
+      start: true,
+    });
+  });
+
+  it("waits for Retry after a failed download of this build, and retries an older build's", () => {
+    const failed = (buildId: string): DesktopForkPrefetch => ({
+      run: { status: "failed", buildId, message: "Download is corrupt" },
+      ready: null,
+    });
+    expect(step(failed("b3"))).toEqual({
+      prefetch: { kind: "failed", message: "Download is corrupt" },
+      start: false,
+    });
+    expect(step(failed("b3"), true).start).toBe(true);
+    expect(step(failed("b2")).start).toBe(true);
+  });
+
+  it("leaves Restart to do it all on a Mac without the download launcher, or with no update", () => {
+    expect(step({ run: { status: "unavailable" }, ready: null })).toEqual({
+      prefetch: { kind: "none" },
+      start: false,
+    });
+    expect(
+      nextMacStep({
+        status: status({ builds, newest, updateAvailable: false }),
+        desktop: { run: { status: "idle" }, ready: null },
+        retry: false,
+      }),
+    ).toEqual({ prefetch: { kind: "none" }, start: false });
   });
 });
 

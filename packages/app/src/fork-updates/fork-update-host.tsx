@@ -19,6 +19,7 @@ import {
   loadOwnForkBuild,
   openForkWhatsNew,
   refreshForkUpdates,
+  retryForkDownload,
   startForkUpdate,
   syncPhoneDownload,
   useForkUpdatesStore,
@@ -116,14 +117,21 @@ function useForkUpdateCallout() {
   );
   const download = useForkUpdatesStore((state) => state.download);
   const install = useForkUpdatesStore((state) => state.install);
+  const prefetch = useForkUpdatesStore((state) => state.prefetch);
   const summary = useForkBuildSummary();
 
   const card = useMemo(
     () =>
       own
-        ? describeForkUpdateCard({ platform: own.platform, updateAvailable, download, install })
+        ? describeForkUpdateCard({
+            platform: own.platform,
+            updateAvailable,
+            download,
+            install,
+            prefetch,
+          })
         : null,
-    [download, install, own, updateAvailable],
+    [download, install, own, prefetch, updateAvailable],
   );
 
   useEffect(() => {
@@ -133,7 +141,11 @@ function useForkUpdateCallout() {
       priority: CALLOUT_PRIORITY,
       dismissible: false,
       variant:
-        card.kind === "downloadFailed" || card.kind === "installFailed" ? "error" : "default",
+        card.kind === "downloadFailed" ||
+        card.kind === "macDownloadFailed" ||
+        card.kind === "installFailed"
+          ? "error"
+          : "default",
       title: cardTitle(card, t),
       description: cardDescription(card, summary ?? "", t),
       actions: card.actions.map((action, index) => cardAction(action, index, t)),
@@ -151,7 +163,10 @@ function cardTitle(card: ForkUpdateCard, t: TFunction): string {
       return t("forkUpdates.card.waitingWifiTitle");
     case "downloading":
       return t("forkUpdates.card.downloadingTitle");
+    case "macDownloading":
+      return t("forkUpdates.card.macDownloadingTitle");
     case "downloadFailed":
+    case "macDownloadFailed":
       return t("forkUpdates.card.downloadFailedTitle");
     case "installing":
       return t("forkUpdates.card.installingTitle");
@@ -171,9 +186,11 @@ function cardDescription(card: ForkUpdateCard, summary: string, t: TFunction): s
     case "installing":
       return t("forkUpdates.card.installing");
     case "downloadFailed":
+    case "macDownloadFailed":
     case "installFailed":
       return `${summary}\n${card.message}`;
     case "waitingWifi":
+    case "macDownloading":
       return summary;
   }
 }
@@ -208,14 +225,18 @@ function cardAction(
         testID: "fork-update-restart",
       };
     case "downloadNow":
-    case "retry":
       return {
-        label: t(
-          action === "retry" ? "forkUpdates.actions.retry" : "forkUpdates.actions.downloadNow",
-        ),
+        label: t("forkUpdates.actions.downloadNow"),
         onPress: () => void syncPhoneDownload({ asked: true }),
         variant,
-        testID: `fork-update-${action === "retry" ? "retry" : "download-now"}`,
+        testID: "fork-update-download-now",
+      };
+    case "retry":
+      return {
+        label: t("forkUpdates.actions.retry"),
+        onPress: () => void retryForkDownload(),
+        variant,
+        testID: "fork-update-retry",
       };
   }
 }

@@ -2557,6 +2557,7 @@ export const en = {
       waitingWifiTitle: "Update ready, waiting for Wi-Fi",
       downloadingTitle: "Downloading update",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "Downloading update…",
       downloadFailedTitle: "Update did not download",
       macReady: "{{summary}}. Agents keep running; only this window restarts.",
       installingTitle: "Restarting the window…",

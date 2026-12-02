@@ -2551,6 +2551,7 @@ export const ja: TranslationResources = {
       waitingWifiTitle: "アップデートの準備完了、Wi-Fi を待っています",
       downloadingTitle: "アップデートをダウンロード中",
       downloading: "{{summary}} · {{percent}}%",
+      macDownloadingTitle: "アップデートをダウンロード中…",
       downloadFailedTitle: "アップデートをダウンロードできませんでした",
       macReady: "{{summary}}。エージェントは動き続けます。再起動するのはこのウィンドウだけです。",
       installingTitle: "ウィンドウを再起動しています…",
