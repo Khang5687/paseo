@@ -737,8 +737,8 @@ test("a prompt the provider admitted is not requeued when its run start times ou
     session.completeTurn(session.turns[0].turnId);
     await vi.waitFor(() => expect(admitted).toHaveLength(1));
     expect(manager.getAgent(agentId)?.queuedMessages).toEqual([second]);
-    // Past the dispatcher's 60s run-start bound.
-    await vi.advanceTimersByTimeAsync(61_000);
+    // Past the 120s run-start bound.
+    await vi.advanceTimersByTimeAsync(121_000);
   } finally {
     vi.useRealTimers();
   }
@@ -775,9 +775,9 @@ test("a paused chat finishes its turn, then holds its queue and agent messages a
   await storage.flush();
   expect((await storage.get(agentId))?.pausedAt).toBe(pausedAt);
 
-  const receipt = messages.enqueue({
+  const receipt = await messages.enqueue({
     recipientId: agentId,
-    prompt: "from another agent",
+    text: "from another agent",
     source: { kind: "agent-message", agentId: "other-agent" },
   });
   void receipt.dispatched.catch(() => undefined);

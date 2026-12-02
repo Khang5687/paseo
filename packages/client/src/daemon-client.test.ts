@@ -1745,7 +1745,7 @@ test("defaults session RPC waiters to sixty seconds", async () => {
 });
 
 test.each([
-  ["without pictures", [], 60_000],
+  ["without pictures", [], 150_000],
   // 1.25 MB of picture data takes 10 s at 1 Mbit/s.
   [
     "with pictures",
@@ -1753,10 +1753,10 @@ test.each([
       { data: "a".repeat(500_000), mimeType: "image/jpeg" },
       { data: "b".repeat(750_000), mimeType: "image/jpeg" },
     ],
-    70_000,
+    160_000,
   ],
 ] as const)(
-  "gives a message %s the default deadline plus its bytes at 1 Mbit/s",
+  "gives a message %s the send deadline plus its bytes at 1 Mbit/s",
   async (_label, images, deadlineMs) => {
     useHeartbeatClock();
     const mock = createMockTransport();

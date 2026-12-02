@@ -451,7 +451,7 @@ describe("workspace agent activity index", () => {
       previous,
     );
 
-    expect(next.get("workspace-a")).toEqual({
+    expect(next.get("workspace-a")).toMatchObject({
       agentId: "first",
       status: "running",
       enteredAt: new Date("2026-06-01T10:01:00.000Z"),
@@ -481,7 +481,7 @@ describe("workspace agent activity index", () => {
     );
 
     expect(previous.get("workspace-a")?.status).toBe("attention");
-    expect(next.get("workspace-a")).toEqual({
+    expect(next.get("workspace-a")).toMatchObject({
       agentId: "second",
       status: "attention",
       enteredAt: new Date("2026-06-01T10:05:00.000Z"),

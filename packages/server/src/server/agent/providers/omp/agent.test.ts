@@ -52,10 +52,9 @@ test("exposes the OMP Fast setting before the first prompt", async () => {
   const config = { provider: "omp", cwd: process.cwd(), model: "openai-codex/gpt-5.6-sol" };
 
   const draft = await client.listControls(config);
-  expect(draft).toEqual({
-    controls: [{ type: "toggle", key: "fast_mode", label: "Fast", icon: "zap" }],
-    options: { fast_mode: false },
-  });
+  expect(draft.controls[0]).toEqual({ type: "toggle", key: "fast_mode", label: "Fast", icon: "zap" });
+  expect(draft.controls.map((control) => control.key)).toEqual(["fast_mode", "output_style"]);
+  expect(draft.options).toEqual({ fast_mode: false });
   expect(runtime.recordedLaunches[0]).toMatchObject({ model: config.model, noSession: true });
   expect(runtime.latestSession().prompts).toEqual([]);
   expect(runtime.latestSession().closed).toBe(true);
@@ -80,10 +79,9 @@ test("keeps the draft Fast control hidden when OMP does not report Fast state", 
   });
   const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
 
-  await expect(client.listControls({ provider: "omp", cwd: process.cwd() })).resolves.toEqual({
-    controls: [],
-    options: {},
-  });
+  const draft = await client.listControls({ provider: "omp", cwd: process.cwd() });
+  expect(draft.controls.map((control) => control.key)).toEqual(["output_style"]);
+  expect(draft.options).toEqual({});
   expect(runtime.latestSession().closed).toBe(true);
 });
 
