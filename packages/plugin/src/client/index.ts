@@ -27,6 +27,7 @@ export type {
   PluginNeedsYouItemProps,
   PluginNeedsYouItemContribution,
   PluginIcon,
+  PluginProviderIconProps,
   PluginPanelLocation,
   PluginOpenPanelOptions,
   PluginWorkspacePanelProps,

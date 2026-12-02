@@ -166,6 +166,12 @@ export function AttachmentLabel({ icon, title, subtitle }: AttachmentLabelProps)
   );
 }
 
+/** Holds a thumbnail's space while its image loads. */
+export function AttachmentThumbnailPlaceholder() {
+  const isTile = useAttachmentPillSize() === "tile";
+  return <View style={isTile ? styles.tileThumbnailPlaceholder : styles.thumbnailPlaceholder} />;
+}
+
 /** Square image preview pill body. `badge` (e.g. "#1") names the image's inline token. */
 export function AttachmentThumbnail({
   metadata,
@@ -181,7 +187,7 @@ export function AttachmentThumbnail({
   const body = source ? (
     <Image source={source} style={isTile ? styles.tileThumbnail : styles.thumbnail} />
   ) : (
-    <View style={isTile ? styles.tileThumbnailPlaceholder : styles.thumbnailPlaceholder} />
+    <AttachmentThumbnailPlaceholder />
   );
   if (!badge) return body;
   return (

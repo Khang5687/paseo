@@ -76,11 +76,24 @@ function textPattern(forgeReferencePattern?: string): RegExp {
   return pattern;
 }
 
-// External Markdown links only what its author wrote as an https URL.
-const EXTERNAL_LINKS = {
-  text: new RegExp(BARE_URL.replace("https?", "https"), "g"),
-  inlineCode: /^https:\/\/[^\s<>]+$/,
-};
+// External/https-only Markdown links only what its author wrote as an https URL,
+// plus optional forge shorthand when the caller enables it.
+const HTTPS_BARE_URL = BARE_URL.replace("https?", "https");
+const HTTPS_TEXT_PATTERN = new RegExp(HTTPS_BARE_URL, "g");
+const HTTPS_INLINE_CODE_PATTERN = /^https:\/\/[^\s<>]+$/;
+const httpsTextPatternsByForgeReference = new Map<string, RegExp>();
+
+function httpsTextPattern(forgeReferencePattern?: string): RegExp {
+  if (!forgeReferencePattern) return HTTPS_TEXT_PATTERN;
+  let pattern = httpsTextPatternsByForgeReference.get(forgeReferencePattern);
+  if (!pattern) {
+    pattern = new RegExp(String.raw`(?:${HTTPS_BARE_URL}|${forgeReferencePattern})`, "g");
+    httpsTextPatternsByForgeReference.set(forgeReferencePattern, pattern);
+  }
+  return pattern;
+}
+
+export type MarkdownDestinations = "host" | "https";
 
 function linkMetadata(inlineCodePaths: ReadonlySet<string>, forgeReferencePattern?: string) {
   // The engine accepts regexes on both platforms. Classify complete code spans
@@ -223,11 +236,12 @@ export function prepareMarkdownSource(
     /** Regex source for forge references such as `#12`; see `@/git/forge-shorthand`. */
     forgeReferencePattern?: string;
     /**
-     * Author-controlled Markdown from outside this host, such as a plugin README. It follows the
-     * registry's overview contract: only absolute https links and images, and nothing is
-     * recognized as a file, forge reference or command.
+     * Allowed link and image destinations:
+     * - `"host"` (default): host/workspace file links, host images, and web URLs.
+     * - `"https"`: absolute `https://` links and images only (the registry overview contract);
+     *   nothing is recognized as a local file path.
      */
-    external?: boolean;
+    destinations?: MarkdownDestinations;
   } = {},
 ) {
   source = normalizeMarkdownHtml(source);
@@ -238,14 +252,20 @@ export function prepareMarkdownSource(
       extensions: [gfmTable()],
       mdastExtensions: [gfmTableFromMarkdown()],
     }));
-  const external = options.external === true;
-  // External Markdown names no files; a path fence may still add paths below, so build last.
-  const inlineCodePaths = external
+  const httpsOnly = options.destinations === "https";
+  // HTTPS-only Markdown names no files; a path fence may still add paths below, so build last.
+  const inlineCodePaths = httpsOnly
     ? new Set<string>()
     : collectInlineCodePaths(source, workspaceRoot, options.commandNames);
   const metadata = () =>
-    external
-      ? { linkRecognition: EXTERNAL_LINKS, linkSource: markdownLinkSource }
+    httpsOnly
+      ? {
+          linkRecognition: {
+            text: httpsTextPattern(options.forgeReferencePattern),
+            inlineCode: HTTPS_INLINE_CODE_PATTERN,
+          },
+          linkSource: markdownLinkSource,
+        }
       : linkMetadata(inlineCodePaths, options.forgeReferencePattern);
   const edits: { start: number; end: number; text: string }[] = [];
   if (
@@ -258,8 +278,8 @@ export function prepareMarkdownSource(
     !/^[\t >]*[^\t >\r\n][^\r\n]*(?:\r\n|\r|\n)[^\r\n]+(?:\r\n|\r|\n)(?=[\t >:|-]*\|)[\t >|]*:?-[-\t :|]*$/m.test(
       source,
     ) &&
-    !mayLinkIntoWorkspace(source, workspaceRoot) &&
-    !(external && /\]|<[a-z]+:/i.test(source))
+    !(!httpsOnly && mayLinkIntoWorkspace(source, workspaceRoot)) &&
+    !(httpsOnly && /\]|<[a-z]+:/i.test(source))
   ) {
     return { images, ...metadata(), render: () => source };
   }
@@ -278,7 +298,7 @@ export function prepareMarkdownSource(
   ) {
     const target = node.type === "image" ? node : definitions.get(node.identifier);
     if (
-      (external && !pluginOverviewUrl(target?.url)) ||
+      (httpsOnly && !pluginOverviewUrl(target?.url)) ||
       (target &&
         options.supportsSvg === false &&
         /(?:\.svg(?:[?#]|$)|^data:image\/svg\+xml)/i.test(target.url))
@@ -335,10 +355,10 @@ export function prepareMarkdownSource(
     }
   }
   // A fence that holds nothing but file paths is a list of files, not code. It renders as
-  // inline code, one path per line, so each path gets the link and its menu. External Markdown
+  // inline code, one path per line, so each path gets the link and its menu. HTTPS-only Markdown
   // names no files, so its fences stay code.
   function rewritePathFence(start: number, end: number, value: string) {
-    if (external) return;
+    if (httpsOnly) return;
     const raw = source.slice(start, end);
     const marker = /^(`{3,}|~{3,})/.exec(raw)?.[1];
     // Inside a quote every fence line carries the `>` markers.
@@ -381,7 +401,7 @@ export function prepareMarkdownSource(
       text: paths.map(toInlineCode).join(`\n${continuation}`) + after,
     });
   }
-  // An external link to anything but an https URL keeps its label and loses the brackets and
+  // An HTTPS-only link to anything but an https URL keeps its label and loses the brackets and
   // destination around it, so edits inside the label still apply.
   function dropUnsafeDestination(node: Nodes, start: number, end: number) {
     if (node.type !== "link" && node.type !== "linkReference") return;
@@ -419,8 +439,9 @@ export function prepareMarkdownSource(
       }
       if (node.type === "paragraph") splitStandaloneImages(node, start, end);
       separateTableFromParagraph(node, previous, start);
-      if (external) dropUnsafeDestination(node, start, end);
-      if (node.type === "link") {
+      if (httpsOnly) {
+        dropUnsafeDestination(node, start, end);
+      } else if (node.type === "link") {
         const title = workspaceHoverTitle(node, source.slice(start, end), workspaceRoot);
         if (title !== null)
           edits.push({ start: end - 1, end: end - 1, text: ` ${JSON.stringify(title)}` });

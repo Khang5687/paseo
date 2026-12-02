@@ -1,4 +1,4 @@
 import { createContext } from "react";
 
-/** True while the Markdown above a fence is still arriving, so the fence may be incomplete. */
+/** Shared streaming state for Markdown sub-renderers (pending links, fences, Mermaid diagrams). */
 export const MarkdownStreamingContext = createContext(false);
