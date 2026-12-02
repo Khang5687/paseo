@@ -36,6 +36,8 @@ The sidebar card reads "Update ready · Build <date> · N changes. Agents keep r
 
 Restart runs `$PASEO_HOME/fork-daemon/update` detached (`packages/desktop/src/features/fork-update.ts`). `scripts/fork-update.sh` writes that launcher on every Mac run; it runs `fork-update.sh --install` from the owner's checkout. That script does the real work: fetch, smoke launch, install, window restart, daemon switch when idle. A run that works quits the window and opens the new one. A run that stops early (checkout off `main` or dirty, something else running from the bundle, the first-install "bundle" case) leaves the window up, and the card shows the end of `$PASEO_HOME/fork-daemon/update.log`.
 
+Only one fetch or install runs at a time (lock `$TMPDIR/paseo-fork-update.lock`): Restart and a terminal run share the fetch folder, and one run's cleanup used to delete it under the other. A second run says which pid holds the lock and exits; a lock left by a dead run is taken over.
+
 ## Settings › About
 
 Fork builds add four rows under App version: This device, Newest build ("N changes since yours"), Update (the same button as the card), and Fork builds (every build the feed keeps, with its PRs, the update's builds marked New). The row is not called "What's new" because About already has Paseo's own release-notes row by that name; the card's button keeps "What's new".
