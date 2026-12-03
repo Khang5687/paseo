@@ -161,6 +161,8 @@ function cardTitle(card: ForkUpdateCard, t: TFunction): string {
       return t("forkUpdates.card.readyTitle");
     case "waitingWifi":
       return t("forkUpdates.card.waitingWifiTitle");
+    case "waitingTap":
+      return t("forkUpdates.card.waitingTapTitle");
     case "downloading":
       return t("forkUpdates.card.downloadingTitle");
     case "macDownloading":
@@ -190,6 +192,7 @@ function cardDescription(card: ForkUpdateCard, summary: string, t: TFunction): s
     case "installFailed":
       return `${summary}\n${card.message}`;
     case "waitingWifi":
+    case "waitingTap":
     case "macDownloading":
       return summary;
   }

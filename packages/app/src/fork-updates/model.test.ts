@@ -33,7 +33,14 @@ describe("fork update source", () => {
 });
 
 describe("phone download step", () => {
-  const base = { savedBytes: null, expectedBytes: 100, onUnmeteredNetwork: false, asked: false };
+  const base = {
+    savedBytes: null,
+    expectedBytes: 100,
+    onUnmeteredNetwork: false,
+    asked: false,
+    autoDownload: true,
+    failedBefore: false,
+  };
 
   it("waits for Wi-Fi on mobile data until the owner asks", () => {
     expect(nextPhoneStep(base)).toBe("waitWifi");
@@ -44,6 +51,20 @@ describe("phone download step", () => {
   it("is ready only with a whole copy", () => {
     expect(nextPhoneStep({ ...base, savedBytes: 100 })).toBe("ready");
     expect(nextPhoneStep({ ...base, savedBytes: 40, onUnmeteredNetwork: true })).toBe("download");
+  });
+
+  it("with automatic downloads off, downloads only on a tap, even on Wi-Fi", () => {
+    const off = { ...base, autoDownload: false, onUnmeteredNetwork: true };
+    expect(nextPhoneStep(off)).toBe("waitTap");
+    expect(nextPhoneStep({ ...off, asked: true })).toBe("download");
+    expect(nextPhoneStep({ ...off, savedBytes: 100 })).toBe("ready");
+  });
+
+  it("keeps a failed download failed until a tap, in both modes", () => {
+    const failed = { ...base, failedBefore: true, onUnmeteredNetwork: true };
+    expect(nextPhoneStep(failed)).toBe("keepFailed");
+    expect(nextPhoneStep({ ...failed, autoDownload: false })).toBe("keepFailed");
+    expect(nextPhoneStep({ ...failed, asked: true })).toBe("download");
   });
 });
 
@@ -76,6 +97,15 @@ describe("fork update card", () => {
     expect(card({ kind: "waitingWifi" })).toEqual({
       kind: "waitingWifi",
       actions: ["whatsNew", "downloadNow"],
+    });
+    expect(card({ kind: "waitingTap" })).toEqual({
+      kind: "waitingTap",
+      actions: ["whatsNew", "downloadNow"],
+    });
+    expect(card({ kind: "failed", path: "/a.apk", message: "Disconnected" })).toEqual({
+      kind: "downloadFailed",
+      message: "Disconnected",
+      actions: ["whatsNew", "retry"],
     });
   });
 
@@ -128,8 +158,8 @@ describe("Mac background download step", () => {
   ];
   const newest = { id: "b3", sha: "s3", builtAt: builds[1].builtAt, path: null, bytes: null };
   const behind = status({ builds, newest, updateAvailable: true });
-  const step = (desktop: DesktopForkPrefetch, retry = false) =>
-    nextMacStep({ status: behind, desktop, retry });
+  const step = (desktop: DesktopForkPrefetch, retry = false, autoDownload = true) =>
+    nextMacStep({ status: behind, desktop, retry, autoDownload });
 
   it("starts the download once for a new build and follows it", () => {
     expect(step({ run: { status: "idle" }, ready: null })).toEqual({
@@ -175,8 +205,21 @@ describe("Mac background download step", () => {
         status: status({ builds, newest, updateAvailable: false }),
         desktop: { run: { status: "idle" }, ready: null },
         retry: false,
+        autoDownload: true,
       }),
     ).toEqual({ prefetch: { kind: "none" }, start: false });
+  });
+
+  it("with automatic downloads off, starts only on Retry and still shows a ready copy", () => {
+    const idle = { status: "idle" } as const;
+    expect(step({ run: idle, ready: null }, false, false)).toEqual({
+      prefetch: { kind: "none" },
+      start: false,
+    });
+    expect(step({ run: idle, ready: null }, true, false).start).toBe(true);
+    expect(step({ run: idle, ready: { sha: "s3" } }, false, false).prefetch).toEqual({
+      kind: "ready",
+    });
   });
 });
 

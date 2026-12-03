@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { getAppSettings } from "@/hooks/use-settings";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { installSavedPackage } from "@/downloads/install-package";
@@ -82,8 +83,9 @@ export async function refreshForkUpdates(): Promise<void> {
 }
 
 /**
- * Keeps the phone's copy of the newest APK: downloads it on Wi-Fi by itself, or on any network
- * when `asked`, and removes copies of builds it no longer needs.
+ * Keeps the phone's copy of the newest APK and removes copies of builds it no longer needs. When
+ * `asked` (a tap) it downloads on any network. By itself it downloads only with automatic
+ * downloads on, only on Wi-Fi, and never again after this build's download failed.
  */
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
   const source = get().source;
@@ -93,7 +95,8 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
     set({ download: { kind: "none" } });
     return;
   }
-  if (get().download.kind === "downloading") return;
+  const previous = get().download;
+  if (previous.kind === "downloading") return;
   const apkPath = newest.path;
   const saved = await getOfflineFile(source.serverId, apkPath);
   const step = nextPhoneStep({
@@ -101,13 +104,16 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
     expectedBytes: newest.bytes,
     onUnmeteredNetwork: await isOnUnmeteredNetwork().catch(() => false),
     asked: input.asked,
+    autoDownload: await readAutoDownload(),
+    failedBefore: previous.kind === "failed" && previous.path === apkPath,
   });
+  if (step === "keepFailed") return;
   if (step === "ready") {
     set({ download: { kind: "ready" } });
     return;
   }
-  if (step === "waitWifi") {
-    set({ download: { kind: "waitingWifi" } });
+  if (step === "waitWifi" || step === "waitTap") {
+    set({ download: { kind: step === "waitWifi" ? "waitingWifi" : "waitingTap" } });
     return;
   }
   set({ download: { kind: "downloading", percent: 0 } });
@@ -131,18 +137,25 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
         save,
       )
     : await save();
-  set({ download: downloadAfterSave(result) });
+  set({ download: downloadAfterSave(result, apkPath) });
 }
 
-function downloadAfterSave(result: OfflineSaveResult): ForkUpdateDownload {
+/** The Settings switch "Download updates automatically"; off until the owner turns it on. */
+async function readAutoDownload(): Promise<boolean> {
+  return getAppSettings()
+    .then((settings) => settings.forkUpdatesAutoDownload)
+    .catch(() => false);
+}
+
+function downloadAfterSave(result: OfflineSaveResult, path: string): ForkUpdateDownload {
   switch (result.status) {
     case "saved":
     case "fresh":
       return { kind: "ready" };
     case "tooLarge":
-      return { kind: "failed", message: `Larger than ${result.maxFileMb} MB` };
+      return { kind: "failed", path, message: `Larger than ${result.maxFileMb} MB` };
     case "failed":
-      return { kind: "failed", message: result.error };
+      return { kind: "failed", path, message: result.error };
   }
 }
 
@@ -175,7 +188,11 @@ export async function startForkUpdate(): Promise<void> {
   }
   await installSavedPackage(file).catch((error: unknown) => {
     set({
-      download: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
+      download: {
+        kind: "failed",
+        path,
+        message: error instanceof Error ? error.message : String(error),
+      },
     });
   });
 }
@@ -214,7 +231,8 @@ let prefetchPolling = false;
 
 /**
  * Keeps the Mac's ready copy of the newest build: starts the background download (fork-update.sh
- * --prefetch) once per build, or again on Retry, and follows it until it ends.
+ * --prefetch) once per build when automatic downloads are on, or on Retry, and follows it until
+ * it ends. Off, Restart fetches and tests the build itself.
  */
 export async function syncMacPrefetch(input: { retry: boolean }): Promise<void> {
   const status = get().source?.status;
@@ -237,13 +255,14 @@ async function checkMacPrefetch(
   status: ForkUpdatesStatus,
   retry: boolean,
 ): Promise<ForkUpdatePrefetch> {
+  const autoDownload = await readAutoDownload();
   let desktop = await invokeDesktopCommand<DesktopForkPrefetch>("get_fork_prefetch_state");
-  let step = nextMacStep({ status, desktop, retry });
+  let step = nextMacStep({ status, desktop, retry, autoDownload });
   if (step.start && status.newest) {
     desktop = await invokeDesktopCommand<DesktopForkPrefetch>("prefetch_fork_update", {
       buildId: status.newest.id,
     });
-    step = nextMacStep({ status, desktop, retry: false });
+    step = nextMacStep({ status, desktop, retry: false, autoDownload });
   }
   return step.prefetch;
 }
@@ -275,6 +294,13 @@ export async function retryForkDownload(): Promise<void> {
     return;
   }
   await syncPhoneDownload({ asked: true });
+}
+
+/** The automatic-download switch changed: start, or stop waiting for Wi-Fi, without a refresh. */
+export async function applyForkAutoDownload(): Promise<void> {
+  const platform = get().own?.platform;
+  if (platform === "mac") await syncMacPrefetch({ retry: false });
+  if (platform === "android") await syncPhoneDownload({ asked: false });
 }
 
 export function openForkWhatsNew(): void {
