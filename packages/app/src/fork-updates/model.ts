@@ -22,13 +22,14 @@ export interface ForkUpdateSource {
   status: ForkUpdatesStatus;
 }
 
-/** The phone's copy of the newest APK. */
+/** The phone's copy of the newest APK. `path` is the APK whose download failed. */
 export type ForkUpdateDownload =
   | { kind: "none" }
   | { kind: "waitingWifi" }
+  | { kind: "waitingTap" }
   | { kind: "downloading"; percent: number }
   | { kind: "ready" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; path: string; message: string };
 
 /** The Mac's Restart: the install script runs, then the window restarts. */
 export type ForkUpdateInstall =
@@ -60,11 +61,13 @@ export interface DesktopForkPrefetch {
  * The Mac's next step for an update it has not installed. The ready copy counts when it is the
  * newest build or a later one (a later build that changed nothing the Mac ships is the one
  * Restart installs). Otherwise it downloads, once per build: a failed download waits for Retry.
+ * With automatic downloads off it starts only on Retry; Restart then fetches the build itself.
  */
 export function nextMacStep(input: {
   status: ForkUpdatesStatus;
   desktop: DesktopForkPrefetch;
   retry: boolean;
+  autoDownload: boolean;
 }): { prefetch: ForkUpdatePrefetch; start: boolean } {
   const { status, desktop } = input;
   const newest = status.newest;
@@ -79,6 +82,7 @@ export function nextMacStep(input: {
   if (run.status === "failed" && run.buildId === newest.id && !input.retry) {
     return { prefetch: { kind: "failed", message: run.message }, start: false };
   }
+  if (!input.retry && !input.autoDownload) return { prefetch: { kind: "none" }, start: false };
   return { prefetch: { kind: "downloading" }, start: true };
 }
 
@@ -100,18 +104,24 @@ export function pickForkUpdateSource(
 
 /**
  * The phone's next step for an update it has not installed. A saved copy of the right size is
- * ready. Without one it downloads on Wi-Fi by itself, or when the owner asked; on mobile data it
- * waits.
+ * ready. A tap (`asked`) downloads on any network. Without one: a failed download of this build
+ * stays failed; with automatic downloads off it waits for a tap; on it downloads on Wi-Fi and
+ * waits on mobile data.
  */
 export function nextPhoneStep(input: {
   savedBytes: number | null;
   expectedBytes: number | null;
   onUnmeteredNetwork: boolean;
   asked: boolean;
-}): "ready" | "download" | "waitWifi" {
+  autoDownload: boolean;
+  /** This build's download failed and nobody tapped since. */
+  failedBefore: boolean;
+}): "ready" | "download" | "waitWifi" | "waitTap" | "keepFailed" {
   if (input.savedBytes !== null && input.savedBytes === input.expectedBytes) return "ready";
-  if (input.asked || input.onUnmeteredNetwork) return "download";
-  return "waitWifi";
+  if (input.asked) return "download";
+  if (input.failedBefore) return "keepFailed";
+  if (!input.autoDownload) return "waitTap";
+  return input.onUnmeteredNetwork ? "download" : "waitWifi";
 }
 
 /** "Nov 30 · 08:56", in this device's time zone; the build list and the push say it the same. */
@@ -162,6 +172,7 @@ export type ForkUpdateCardAction = "whatsNew" | "update" | "downloadNow" | "rest
 export type ForkUpdateCard =
   | { kind: "phoneReady"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
+  | { kind: "waitingTap"; actions: ForkUpdateCardAction[] }
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; message: string; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
@@ -211,6 +222,8 @@ export function describeForkUpdateCard(input: {
       return { kind: "phoneReady", actions: ["whatsNew", "update"] };
     case "waitingWifi":
       return { kind: "waitingWifi", actions: ["whatsNew", "downloadNow"] };
+    case "waitingTap":
+      return { kind: "waitingTap", actions: ["whatsNew", "downloadNow"] };
     case "downloading":
       return { kind: "downloading", percent: input.download.percent, actions: ["whatsNew"] };
     case "failed":

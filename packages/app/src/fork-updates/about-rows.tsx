@@ -1,9 +1,12 @@
 import { ChevronRight } from "lucide-react-native";
+import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { SettingsSwitch } from "@/components/settings";
 import { Button } from "@/components/ui/button";
+import { useAppSettings } from "@/hooks/use-settings";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
@@ -14,7 +17,13 @@ import {
   type ForkUpdatePlatform,
   type ForkUpdatePrefetch,
 } from "./model";
-import { openForkWhatsNew, startForkUpdate, syncPhoneDownload, useForkUpdatesStore } from "./store";
+import {
+  applyForkAutoDownload,
+  openForkWhatsNew,
+  startForkUpdate,
+  syncPhoneDownload,
+  useForkUpdatesStore,
+} from "./store";
 
 const ThemedChevron = withUnistyles(ChevronRight);
 const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -85,7 +94,34 @@ export function ForkUpdateAboutRows() {
           </PressHighlight>
         </>
       ) : null}
+      <AutoDownloadRow platform={own.platform} />
     </>
+  );
+}
+
+/** "Download updates automatically": off, nothing downloads until a tap (docs/fork-updates.md). */
+function AutoDownloadRow({ platform }: { platform: ForkUpdatePlatform }) {
+  const { t } = useTranslation();
+  const { settings, isLoading, updateSettings } = useAppSettings();
+  const change = useCallback(
+    (forkUpdatesAutoDownload: boolean) =>
+      void updateSettings({ forkUpdatesAutoDownload }).then(applyForkAutoDownload),
+    [updateSettings],
+  );
+  return (
+    <View style={settingsStyles.rowBorder}>
+      <SettingsSwitch
+        label={t("forkUpdates.about.autoDownload")}
+        hint={
+          platform === "mac"
+            ? t("forkUpdates.about.autoDownloadHintMac")
+            : t("forkUpdates.about.autoDownloadHint")
+        }
+        value={isLoading ? null : settings.forkUpdatesAutoDownload}
+        onValueChange={change}
+        testID="fork-about-auto-download"
+      />
+    </View>
   );
 }
 
@@ -112,6 +148,8 @@ function updateHint(
       return t("forkUpdates.about.updateReady");
     case "waitingWifi":
       return t("forkUpdates.about.updateWaitingWifi");
+    case "waitingTap":
+      return t("forkUpdates.about.updateWaitingTap");
     case "downloading":
       return t("forkUpdates.about.updateDownloading", { percent: download.percent });
     case "failed":
@@ -144,7 +182,7 @@ function UpdateButton(props: {
     );
   }
   const kind = props.download.kind;
-  if (kind === "waitingWifi" || kind === "failed") {
+  if (kind === "waitingWifi" || kind === "waitingTap" || kind === "failed") {
     return (
       <Button variant="outline" onPress={downloadNow} testID="fork-about-download-now">
         {t("forkUpdates.actions.downloadNow")}
