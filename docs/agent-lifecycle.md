@@ -190,8 +190,9 @@ the message and holds the queue; the reason is in the daemon log.
 
 The queue is saved in `$PASEO_HOME/paseo.db` ([data model](data-model.md#agent-message-queues)),
 and a message is saved before its receipt is sent. Inline images are first saved as uploads, so the
-queue holds references. An empty message is refused, and a recipient holds at most 100
-messages.
+queue holds references. The labels that tie them to the text (`[Image #1]: <path>`) live in daemon
+memory only: a message still queued across a restart is sent with its images but without those
+labels. An empty message is refused, and a recipient holds at most 100 messages.
 
 A message is marked `dispatching` before the provider can receive it and removed when the provider
 admits it. A dispatch that is not admitted returns the message to its place. A refused turn start
@@ -208,6 +209,11 @@ change-request watches, and ingress start. A held queue stays held. Other queues
 resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
 `dispatching`, so the daemon looks for it in the recipient's history: a message found there is
 removed, and one not found, or whose history cannot be read, is sent again.
+
+On its first start the fork's daemon moves each agent's old `queuedMessages` (from the agent's JSON
+record, written by the fork's retired queue) into this queue, in order. A paused old queue arrives
+held. Imported messages keep their images but not their inline labels
+(`packages/server/src/server/agent/fork-queue-import.ts`).
 
 A client that retries a queued message with the same `messageId` is acknowledged again at once. The
 completed send receipt is written after dispatch, and a different request under that `messageId`
@@ -621,6 +627,18 @@ row names the target.
 
 A row the host is `dispatching` takes no command. A held queue shows a paused notice. The notice
 does not name Stop, because a refused turn start holds the queue too.
+
+A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
+
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
+  path). The host hands the seqs in use out again in the new order, so a later Send now still
+  takes everything above the row. A `dispatching` row cannot move.
+- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+  prompt you send still releases it; Resume releases it without one and saves that, so a restart
+  does not hold it again.
+- **Clear** in the header asks first, then withdraws every row the host has not started sending.
+- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
+  app-only.
 
 A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
 Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running
