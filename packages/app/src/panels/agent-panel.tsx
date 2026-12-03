@@ -3,7 +3,7 @@ import { useNativeSplashHold } from "@/native-splash";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { LoadingState } from "@/components/ui/loading-state";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { DaemonClient, DaemonHelloRejection } from "@getpaseo/client/internal/daemon-client";
 import { isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
 import type { TFunction } from "i18next";
 import { SquarePen } from "lucide-react-native";
@@ -91,10 +91,12 @@ import { PaneSubtitle } from "@/panels/pane-subtitle";
 import { definePanel } from "@/panels/panel-registry";
 import { RenderProfile } from "@/utils/render-profiler";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
+import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
 import {
   type HostRuntimeConnectionStatus,
   useHostRuntimeClient,
   useHostRuntimeConnectionStatus,
+  useHostRuntimeHelloRejection,
   useHostRuntimeIsConnected,
   useHostRuntimeLastError,
   useHosts,
@@ -484,6 +486,7 @@ function AgentPanelContent({
   const runtimeIsConnected = useHostRuntimeIsConnected(runtimeServerId);
   const runtimeConnectionStatus = useHostRuntimeConnectionStatus(runtimeServerId);
   const runtimeLastError = useHostRuntimeLastError(runtimeServerId);
+  const runtimeHelloRejection = useHostRuntimeHelloRejection(runtimeServerId);
   const hasCachedAgent = useSessionStore((state) => {
     if (!resolvedServerId || !resolvedAgentId) return false;
     const session = state.sessions[resolvedServerId];
@@ -508,9 +511,11 @@ function AgentPanelContent({
   if (target.kind === "agent" && (!resolvedServerId || (!runtimeClient && !hasCachedAgent))) {
     return (
       <AgentSessionUnavailableState
+        serverId={resolvedServerId ?? null}
         serverLabel={serverLabel}
         connectionStatus={connectionStatus}
         lastError={lastConnectionError}
+        helloRejection={runtimeHelloRejection}
         isUnknownDaemon={isUnknownDaemon}
         t={t}
       />
@@ -525,6 +530,7 @@ function AgentPanelContent({
       isPaneFocused={isPaneFocused}
       client={runtimeClient}
       isConnected={runtimeIsConnected}
+      isConnectionRefused={runtimeHelloRejection !== null}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
     />
   );
@@ -537,6 +543,7 @@ function AgentPanelBody({
   isPaneFocused,
   client,
   isConnected,
+  isConnectionRefused,
   onOpenWorkspaceFile,
 }: {
   serverId: string;
@@ -545,6 +552,7 @@ function AgentPanelBody({
   isPaneFocused: boolean;
   client: ReturnType<typeof useHostRuntimeClient>;
   isConnected: boolean;
+  isConnectionRefused: boolean;
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
 }) {
   const { t } = useTranslation();
@@ -676,6 +684,7 @@ function AgentPanelBody({
       isPaneFocused={isPaneFocused}
       client={client}
       isConnected={isConnected}
+      isConnectionRefused={isConnectionRefused}
       onOpenWorkspaceFile={onOpenWorkspaceFile}
     />
   );
@@ -728,6 +737,7 @@ function ChatAgentContent({
   isPaneFocused,
   client,
   isConnected,
+  isConnectionRefused,
   onOpenWorkspaceFile,
 }: {
   serverId: string;
@@ -736,6 +746,7 @@ function ChatAgentContent({
   isPaneFocused: boolean;
   client: ReturnType<typeof useHostRuntimeClient>;
   isConnected: boolean;
+  isConnectionRefused: boolean;
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
 }) {
   const { t } = useTranslation();
@@ -897,6 +908,7 @@ function ChatAgentContent({
       isArchived: agentState.archivedAt !== null,
       missingAgentState,
       isConnected,
+      isConnectionRefused,
       isArchivingCurrentAgent,
       isHistorySyncing,
       needsAuthoritativeSync,
@@ -1978,15 +1990,19 @@ function ActiveAgentComposer({
 }
 
 function AgentSessionUnavailableState({
+  serverId,
   serverLabel,
   connectionStatus,
   lastError,
+  helloRejection,
   isUnknownDaemon = false,
   t,
 }: {
+  serverId: string | null;
   serverLabel: string;
   connectionStatus: HostRuntimeConnectionStatus;
   lastError: string | null;
+  helloRejection: DaemonHelloRejection | null;
   isUnknownDaemon?: boolean;
   t: TFunction;
 }) {
@@ -1998,6 +2014,21 @@ function AgentSessionUnavailableState({
             {t("agentPanel.unavailable.unknownHost", { serverLabel })}
           </Text>
           <Text style={styles.statusText}>{t("agentPanel.unavailable.addHost")}</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (helloRejection && serverId) {
+    return (
+      <View style={styles.container}>
+        <View style={styles.centerState}>
+          <HostRefusalAlert
+            serverId={serverId}
+            hostName={serverLabel}
+            rejection={helloRejection}
+            testID="agent-panel-refusal-alert"
+          />
         </View>
       </View>
     );
