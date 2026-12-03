@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type {
   AgentAttachment,
+  InlineAttachmentRef,
   QueuedProviderSwitch,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
@@ -41,6 +42,8 @@ interface Message {
   text: string;
   /** Uploaded images are references, read when the message is dispatched. */
   attachments?: readonly AgentAttachment[];
+  /** Fork: inline labels on `attachments`. Kept in memory only: a restart drops them. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   sessionMode?: string;
   /** The recipient moves to this provider before the message runs there, alone. */
   providerSwitch?: QueuedProviderSwitch;
@@ -83,6 +86,8 @@ interface Admitted extends QueuedContent {
   reject(error: unknown): void;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
+  /** Fork: inline labels on `attachments`, replayed at dispatch. Not saved in the store. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
 }
 /** A queued message with the provider prompt it becomes. */
 interface Ready {
@@ -141,6 +146,8 @@ interface DirectPrompt {
   attachments?: readonly AgentAttachment[];
   /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
   resolveAttachments?: () => Promise<AgentAttachment[]>;
+  /** Fork: inline labels on the queued attachments if it is queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
   messageId?: string;
@@ -687,6 +694,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           paseoHome: dependencies.paseoHome,
           text: message.text,
           attachments: message.attachments,
+          attachmentRefs: message.attachmentRefs ? [...message.attachmentRefs] : undefined,
         });
         ready.push({ message, resolved });
       } catch (error) {
@@ -1249,6 +1257,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     );
     item.beforeDispatch = message.beforeDispatch;
     item.onDispatch = message.onDispatch;
+    item.attachmentRefs = message.attachmentRefs;
     // Admit into memory first so a lazy attachment resolver still preserves exact queue order.
     if (item.state === "queued") admit(item, insertBeforeId);
     item.saved = save(item, insertBeforeId, resolveAttachments);
@@ -1271,6 +1280,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         source: direct.source,
         text,
         attachments,
+        attachmentRefs: direct.attachmentRefs,
         sessionMode: direct.sessionMode,
         providerSwitch: direct.providerSwitch,
         unarchive: direct.unarchive,

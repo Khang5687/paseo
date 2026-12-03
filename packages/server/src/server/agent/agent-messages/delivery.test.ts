@@ -312,15 +312,20 @@ test("batches retain each sender's attachment context and image order", async ()
   clock.advance(2000);
   await Promise.all([first.dispatched, second.dispatched]);
   await delivery.close();
+  // Fork: each image is named with the path it was saved under (prompt-attachments).
   expect(prompt).toEqual([
     {
       type: "text",
-      text: 'First\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" length="5"/>',
+      text: expect.stringMatching(
+        /^First\n\n\[Image #1\]: \/\S+\/image-2\.png\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" length="\d+"\/>$/,
+      ),
     },
     firstImage,
     {
       type: "text",
-      text: 'Second\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" length="66"/>',
+      text: expect.stringMatching(
+        /^Second\n\n\[Image #1\]: \/\S+\/image\.png\n\nGitHub Issue #42: Context\nhttps:\/\/example\.com\/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" length="\d+"\/>$/,
+      ),
     },
     secondImage,
   ]);
@@ -331,6 +336,79 @@ test("batches retain each sender's attachment context and image order", async ()
         .join("\n"),
     )?.map((message) => message.source?.agentId),
   ).toEqual(["one", "two"]);
+});
+
+test("a queued message keeps its inline attachment labels when it is dispatched", async () => {
+  let prompt: AgentPromptInput = "";
+  const clock = createClock();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      prompt = request.prompt;
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const file = {
+    type: "uploaded_file" as const,
+    id: "upload-1",
+    fileName: "notes.md",
+    mimeType: "text/markdown",
+    size: 12,
+    path: "/uploads/notes.md",
+  };
+  const queued = await delivery.enqueue({
+    recipientId: "agent",
+    messageId: "labelled",
+    text: "Summarize [File #1]",
+    attachments: [file],
+    attachmentRefs: [{ label: "File #1", attachmentIndex: 0 }],
+  });
+  clock.advance(2000);
+  await queued.dispatched;
+  await delivery.close();
+  expect(prompt).toEqual([
+    { type: "text", text: "Summarize [File #1]", placeholders: ["[File #1]"] },
+    { type: "text", mimeType: "text/plain", text: "[File #1]: /uploads/notes.md" },
+  ]);
+});
+
+// Fork (docs/spend.md): a paused chat starts nothing until the owner resumes it.
+test("a paused chat keeps its queue until it is resumed", async () => {
+  const clock = createClock();
+  let paused = true;
+  const listeners = new Set<(recipientId: string) => void>();
+  const sent: string[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isPaused: () => paused,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispatch: async (request) => {
+      sent.push(...request.messageIds);
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const queued = await delivery.enqueue({ recipientId: "chat", messageId: "next", text: "Next" });
+  clock.advance(10_000);
+  await Promise.resolve();
+  expect(sent).toEqual([]);
+  expect(delivery.hasPending("chat")).toBe(false);
+
+  paused = false;
+  for (const listener of listeners) listener("chat");
+  await queued.dispatched;
+  await delivery.close();
+  expect(sent).toEqual(["next"]);
 });
 
 test("runtime safety sees queued messages until provider dispatch settles", async () => {

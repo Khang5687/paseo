@@ -11160,6 +11160,26 @@ export class Session {
     return [...images, ...(msg.attachments ?? [])];
   }
 
+  /**
+   * Fork: the request's inline labels re-pointed at `queuedAttachments`, where the pasted images
+   * come first as uploaded files and the attachments follow.
+   */
+  private queuedAttachmentRefs(
+    msg: Pick<
+      Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+      "images" | "attachmentRefs"
+    >,
+  ) {
+    const imageCount = msg.images?.length ?? 0;
+    return msg.attachmentRefs?.map((ref) => {
+      if (ref.imageIndex !== undefined)
+        return { label: ref.label, attachmentIndex: ref.imageIndex };
+      if (ref.attachmentIndex !== undefined)
+        return { label: ref.label, attachmentIndex: ref.attachmentIndex + imageCount };
+      return ref;
+    });
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11228,6 +11248,7 @@ export class Session {
           fingerprint,
           text: msg.text,
           attachments: await this.queuedAttachments(msg),
+          attachmentRefs: this.queuedAttachmentRefs(msg),
           ...(msg.sourceAgentId
             ? {
                 source: {
@@ -11260,6 +11281,7 @@ export class Session {
           prompt,
           text: msg.text,
           attachments: msg.images?.length ? undefined : msg.attachments,
+          attachmentRefs: this.queuedAttachmentRefs(msg),
           ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           messageId: msg.messageId,

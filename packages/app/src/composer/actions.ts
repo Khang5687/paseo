@@ -450,7 +450,14 @@ export async function enqueueComposerAgentMessage(
       input.onProviderSwitchQueued?.();
       return;
     }
-    await input.client.sendAgentMessage(input.agentId, text, queued);
+    await input.client.sendAgentMessage(input.agentId, text, {
+      ...queued,
+      attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+        uploadedCount: imagePayload.attachments?.length ?? 0,
+        imageCount: wirePayload.images.length,
+        attachmentOffset: wirePayload.attachments.length,
+      }),
+    });
     optimistic?.commit();
   } catch (error) {
     optimistic?.rollback();
