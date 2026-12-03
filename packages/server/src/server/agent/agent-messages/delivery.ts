@@ -25,6 +25,7 @@ import { findSubmitted } from "./internal/submitted.js";
 import type {
   AgentMessageQueueStore,
   EnqueueStoreInput,
+  MoveStoreResult,
   PersistedQueuedMessage,
   QueuedMessageUrgency,
   WithdrawStoreResult,
@@ -238,6 +239,8 @@ export interface AgentMessageDelivery {
   dispatchOf(recipientId: string, messageId: string): Promise<unknown> | undefined;
   /** Take one message back, unless a dispatch already has it. */
   withdraw(recipientId: string, messageId: string): Promise<WithdrawStoreResult>;
+  /** Fork: put a queued message at `toIndex` of the line, unless a dispatch already has it. */
+  move(recipientId: string, messageId: string, toIndex: number): Promise<MoveStoreResult["status"]>;
   /** Release a message now, with everything queued before it. */
   promote(
     recipientId: string,
@@ -684,11 +687,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     await removed;
   }
 
+  /** Fork: the messages in their current place in line, which a move can change after admission. */
+  function inLineOrder(recipientId: string, messages: readonly Admitted[]): Admitted[] {
+    const line = inboxes.get(recipientId)?.messages ?? [];
+    const place = (message: Admitted): number => {
+      const index = line.indexOf(message);
+      return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return [...messages].sort((left, right) => place(left) - place(right));
+  }
+
   /** The saved messages of a batch that are still queued, as the prompts they become. */
   async function prepare(recipientId: string, batch: Admitted[]): Promise<Ready[]> {
     await Promise.allSettled(batch.map((message) => message.saved));
     const ready: Ready[] = [];
-    for (const message of batch.filter(isQueued)) {
+    for (const message of inLineOrder(recipientId, batch.filter(isQueued))) {
       try {
         const resolved = await resolveAgentPrompt({
           paseoHome: dependencies.paseoHome,
@@ -863,10 +876,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   async function advance(
     recipientId: string,
     inbox: Inbox,
-    ahead: Admitted[],
+    admitted: Admitted[],
     stopped: () => boolean,
   ): Promise<void> {
-    await Promise.allSettled(ahead.map((message) => message.saved));
+    await Promise.allSettled(admitted.map((message) => message.saved));
+    const ahead = inLineOrder(recipientId, admitted);
     if (stopped()) return;
     if (isPaused(recipientId)) return;
     const urgent = ahead.filter(isUrgent);
@@ -1415,6 +1429,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       if (result.status === "not_found" && message?.state === "claimed")
         return { status: "already_dispatching" };
       return result;
+    },
+    async move(recipientId, messageId, toIndex) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      const inbox = inboxes.get(recipientId);
+      const message = inbox?.messages.find((entry) => entry.id === messageId);
+      // The provider admitted it and the store may already have let it go.
+      if (message && !isQueued(message)) return "already_dispatching";
+      const result = await store.move(recipientId, messageId, toIndex);
+      if (result.status !== "moved") return result.status;
+      const place = new Map(result.items.map((record, index) => [record.id, index]));
+      // Messages still being saved are the newest; they stay at the back in arrival order.
+      const at = (entry: Admitted): number => place.get(entry.id) ?? Number.MAX_SAFE_INTEGER;
+      inboxes.get(recipientId)?.messages.sort((left, right) => at(left) - at(right));
+      changed(recipientId);
+      return "moved";
     },
     async promote(recipientId, messageId, urgency) {
       if (closed) throw new Error("Agent message delivery is closed");

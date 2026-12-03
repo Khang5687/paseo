@@ -193,6 +193,7 @@ export interface SeedDaemonClient {
     text: string,
     options?: { sourceAgentId?: string; activeTurnBehavior?: "interrupt" | "steer" | "queue" },
   ): Promise<void>;
+  listAgentQueue(agentId: string): Promise<import("@getpaseo/client").PaseoAgentQueueState>;
   listAgentBackgroundWork(
     agentId: string,
   ): Promise<import("@getpaseo/client").PaseoAgentBackgroundWorkItem[]>;

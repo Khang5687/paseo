@@ -178,6 +178,36 @@ test("promotes a row with the chosen send behavior", async () => {
   ]);
 });
 
+// Fork: drag to reorder.
+test("optimistic move shows the row in its new place and keeps it there once the host agrees", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b", "c"));
+
+  daemon.holdCommands();
+  const pending = model.move("c", 0);
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(model.getSnapshot().busy).toEqual(new Set(["c"]));
+
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: true });
+  await daemon.settle();
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(daemon.commands()).toMatchObject([
+    { type: "agent.queue.move.request", agentId: "agent", messageId: "c", toIndex: 0 },
+  ]);
+});
+
+test("a refused move puts the row back", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b"));
+
+  daemon.holdCommands();
+  const pending = model.move("b", 0);
+  expect(rowIds()).toEqual(["b", "a"]);
+  await daemon.publish("agent", queueOf("a"));
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: false, reason: "not_found" });
+  expect(rowIds()).toEqual(["a"]);
+});
+
 test("rejects a command and releases the row while the host is disconnected", async () => {
   const { daemon, model, rowIds } = await observeQueue();
   await daemon.disconnect();

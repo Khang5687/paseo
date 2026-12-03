@@ -6,13 +6,19 @@ import {
   type AgentMessageQueueStore,
   type EnqueueStoreInput,
   type EnqueueStoreResult,
+  type MoveStoreResult,
   type PersistedQueuedMessage,
   type PromoteStoreResult,
   type QueuedMessageState,
   type QueuedMessageUrgency,
   type WithdrawStoreResult,
 } from "../store.js";
-import { assertValidRecipientId, cloneQueuedMessage, sortQueuedMessages } from "./queue-state.js";
+import {
+  assertValidRecipientId,
+  cloneQueuedMessage,
+  planMove,
+  sortQueuedMessages,
+} from "./queue-state.js";
 
 /**
  * Tables of the agent message queue store.
@@ -470,6 +476,41 @@ export function createSqliteAgentMessageQueueStore(
           encodeText(id),
         );
         return { status: "withdrawn", item: deserializeRow(candidate) };
+      });
+    },
+
+    async move(recipientId: string, id: string, toIndex: number): Promise<MoveStoreResult> {
+      assertValidRecipientId(recipientId);
+      return database.write((sql) => {
+        const rows = sql
+          .all<QueueItemRow>(
+            `SELECT ${ITEM_COLUMNS} FROM agent_message_queue_items WHERE recipient_id = ? ORDER BY seq ASC`,
+            recipientId,
+          )
+          .map(deserializeRow);
+        const result = planMove(rows, id, toIndex);
+        if (result.status !== "moved") return result;
+        const before = new Map(rows.map((row) => [row.id, row.seq]));
+        const changed = result.items.filter((item) => before.get(item.id) !== item.seq);
+        // UNIQUE (recipient_id, seq): park the changed rows above every seq in use, then settle.
+        const parkAt = Math.max(...rows.map((row) => row.seq)) + 1;
+        changed.forEach((item, index) => {
+          sql.run(
+            "UPDATE agent_message_queue_items SET seq = ? WHERE recipient_id = ? AND id_json = ?",
+            parkAt + index,
+            recipientId,
+            encodeText(item.id),
+          );
+        });
+        for (const item of changed) {
+          sql.run(
+            "UPDATE agent_message_queue_items SET seq = ? WHERE recipient_id = ? AND id_json = ?",
+            item.seq,
+            recipientId,
+            encodeText(item.id),
+          );
+        }
+        return result;
       });
     },
 

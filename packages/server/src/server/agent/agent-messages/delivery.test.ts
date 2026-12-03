@@ -411,6 +411,35 @@ test("a paused chat keeps its queue until it is resumed", async () => {
   expect(sent).toEqual(["next"]);
 });
 
+// Fork: drag to reorder.
+test("a moved message is sent in its new place, and a dispatching one cannot move", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "c", source, text: "C" });
+  expect(await delivery.move("chat", "c", 0)).toBe("moved");
+  expect(await delivery.move("chat", "missing", 0)).toBe("not_found");
+  expect((await delivery.list("chat")).items.map((item) => item.id)).toEqual(["c", "a", "b"]);
+  clock.advance(2000);
+  await first.dispatched;
+  expect(sent).toEqual(["c,a,b"]);
+  expect(await delivery.move("chat", "a", 0)).not.toBe("moved");
+  await delivery.close();
+});
+
 test("runtime safety sees queued messages until provider dispatch settles", async () => {
   const clock = createClock();
   let release!: () => void;

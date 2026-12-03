@@ -3739,6 +3739,8 @@ export class Session {
         return this.handleAgentQueueWithdrawRequest(msg);
       case "agent.queue.promote.request":
         return this.handleAgentQueuePromoteRequest(msg);
+      case "agent.queue.move.request":
+        return this.handleAgentQueueMoveRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request": {
@@ -10523,6 +10525,38 @@ export class Session {
           agentId: msg.agentId,
           messageId: msg.messageId,
           promoted: false,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner moved a queued message to a new place in line. */
+  private async handleAgentQueueMoveRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.move.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const outcome = await this.agentMessages.move(msg.agentId, msg.messageId, msg.toIndex);
+      if (outcome === "moved") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: outcome === "moved",
+          reason: outcome === "moved" ? null : outcome,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: false,
           reason: null,
           error: error instanceof Error ? error.message : String(error),
         },

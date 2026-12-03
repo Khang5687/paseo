@@ -635,6 +635,44 @@ describe.each(adapters)("AgentMessageQueueStore contract ($name)", (adapter) => 
     expect((await store.listByRecipient("agent-1")).map((item) => item.id)).toEqual(["m1"]);
   });
 
+  // Fork: drag to reorder.
+  test("move reorders the queue on the seqs it had, and refuses a dispatching message", async () => {
+    const { store } = await adapter.create();
+
+    expect(await store.move("agent-1", "missing", 0)).toEqual({ status: "not_found" });
+    for (const id of ["m1", "m2", "m3", "m4"]) await store.enqueue(makeInput({ id }));
+    await store.markDispatching("agent-1", ["m1"], "2026-11-30T07:05:00.000Z");
+    expect(await store.move("agent-1", "m1", 3)).toEqual({ status: "already_dispatching" });
+
+    const moved = await store.move("agent-1", "m4", 1);
+    expect(moved.status).toBe("moved");
+    const listed = await store.listByRecipient("agent-1");
+    expect(listed.map((item) => [item.id, item.seq])).toEqual([
+      ["m1", 1],
+      ["m4", 2],
+      ["m2", 3],
+      ["m3", 4],
+    ]);
+    if (moved.status === "moved") expect(moved.items).toEqual(listed);
+
+    // An index past either end lands on that end; later messages still go to the back.
+    await store.move("agent-1", "m4", 99);
+    await store.enqueue(makeInput({ id: "m5" }));
+    expect((await store.listByRecipient("agent-1")).map((item) => item.id)).toEqual([
+      "m1",
+      "m2",
+      "m3",
+      "m4",
+      "m5",
+    ]);
+    // A promote takes everything now ahead of its target.
+    await store.move("agent-1", "m5", 0);
+    const promoted = await store.promote("agent-1", "m5", "steer");
+    expect(promoted.status === "promoted" && promoted.promoted.map((item) => item.id)).toEqual([
+      "m5",
+    ]);
+  });
+
   test("remove and clearRecipient delete items regardless of state without affecting other recipients", async () => {
     const { store } = await adapter.create();
 

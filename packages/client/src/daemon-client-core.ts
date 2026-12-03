@@ -1300,6 +1300,10 @@ export type AgentQueuePromotePayload = CorrelatedResponsePayload<"agent.queue.pr
 export type AgentQueuePromoteResult =
   | { promoted: true }
   | { promoted: false; reason: "not_found" | "already_dispatching" };
+/** Fork: the answer to a queue move. */
+export type AgentQueueControlResult =
+  | { done: true }
+  | { done: false; reason: "not_found" | "already_dispatching" };
 
 type PluginCatalogResponseEntry =
   CorrelatedResponsePayload<"plugin.catalog.get.response">["plugins"][number];
@@ -5253,6 +5257,31 @@ export class DaemonClientCore {
     // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
     if (this.lastServerInfoMessage?.features?.agentMessageQueue !== true) {
       throw new Error("Update the host to view or manage an agent's message queue.");
+    }
+  }
+
+  /** Fork: puts a queued message at `toIndex` of the line. */
+  async moveAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    toIndex: number,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueueControlResult> {
+    this.assertAgentQueueControlsSupported();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.move.response">({
+      requestId: options.requestId,
+      timeout: options.timeout,
+      message: { type: "agent.queue.move.request", agentId, messageId, toIndex },
+    });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.success) return { done: true };
+    return { done: false, reason: payload.reason ?? "not_found" };
+  }
+
+  private assertAgentQueueControlsSupported(): void {
+    // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+    if (this.lastServerInfoMessage?.features?.agentQueueControls !== true) {
+      throw new Error("Update the host to reorder, clear, or pause an agent's message queue.");
     }
   }
 

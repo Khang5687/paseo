@@ -4,10 +4,14 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
 import {
+  ArrowDown,
   ArrowRightLeft,
   ArrowUp,
+  ArrowUpToLine,
   Bot,
   GitPullRequest,
+  GripVertical,
+  MoreVertical,
   Paperclip,
   Pause,
   Pencil,
@@ -15,13 +19,27 @@ import {
 } from "lucide-react-native";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { useAgentQueue } from "@/agent-queue";
+import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
+import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { Button } from "@/components/ui/button";
-import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  extraMutedIconColorMapping,
+  mutedIconColorMapping,
+} from "@/components/ui/icon-button-chrome";
+import type { MenuTriggerState } from "@/components/ui/menu";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import type { SendBehavior } from "@/composer/input/state";
 import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
+import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
 import {
@@ -32,19 +50,27 @@ import {
 } from "./actions";
 import { presentQueue, type QueueRowView } from "./view";
 
+const ThemedArrowDown = withUnistyles(ArrowDown);
 const ThemedArrowRightLeft = withUnistyles(ArrowRightLeft);
 const ThemedArrowUp = withUnistyles(ArrowUp);
+const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
 const ThemedBot = withUnistyles(Bot);
 const ThemedGitPullRequest = withUnistyles(GitPullRequest);
+const ThemedGripVertical = withUnistyles(GripVertical);
+const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedPause = withUnistyles(Pause);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedX = withUnistyles(X);
+const moveToTopIcon = <ThemedArrowUpToLine size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
+const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
+const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 
 /** A few rows and the top of the next, so a longer queue reads as scrollable. */
 const QUEUE_MAX_HEIGHT = 240;
 /** Keep ~2 rows readable on phones without crowding the conversation or composer. */
 const QUEUE_MAX_HEIGHT_COMPACT = 140;
+const DRAG_GRIP_SIZE = 14;
 
 interface ComposerQueueTrackProps {
   serverId: string;
@@ -70,6 +96,8 @@ export function ComposerQueueTrack({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const { model, queue } = useAgentQueue(serverId, agentId);
+  // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+  const canControl = useHostFeature(serverId, "agentQueueControls");
   const titles = useSessionStore(useShallow(selectSenderTitles(queue.items, serverId)));
   const view = useMemo(
     () =>
@@ -104,9 +132,42 @@ export function ComposerQueueTrack({
     },
     [model, sendBehavior, onError],
   );
+  const handleMove = useCallback(
+    (messageId: string, toIndex: number) => {
+      model.move(messageId, toIndex).catch(onError);
+    },
+    [model, onError],
+  );
+  const handleDragEnd = useCallback(
+    (rows: QueueRowView[], movedId: string) => {
+      const toIndex = rows.findIndex((row) => row.id === movedId);
+      if (toIndex !== -1) handleMove(movedId, toIndex);
+    },
+    [handleMove],
+  );
+
+  const rowCount = view.rows.length;
+  const renderDraggableRow = useCallback(
+    ({ item, index }: DraggableRenderItemInfo<QueueRowView>) => (
+      // Cells stay contiguous (the gap lives inside them) so native drag offsets match the
+      // measured cell heights.
+      <View style={index < rowCount - 1 ? styles.cellGap : undefined}>
+        <QueueRow
+          row={item}
+          index={index}
+          count={rowCount}
+          onEdit={handleEdit}
+          onCancel={handleCancel}
+          onSendNow={handleSendNow}
+          onMove={handleMove}
+        />
+      </View>
+    ),
+    [handleCancel, handleEdit, handleMove, handleSendNow, rowCount],
+  );
 
   const failedToLoad = queue.status === "error";
-  if (view.rows.length === 0 && !failedToLoad) return null;
+  if (rowCount === 0 && !failedToLoad) return null;
 
   return (
     <View style={styles.track}>
@@ -129,21 +190,43 @@ export function ComposerQueueTrack({
       {/* The frame sizes the list: a style on this ScrollView is dropped on web. */}
       <View style={[styles.rowsFrame, isCompact && styles.rowsFrameCompact]}>
         <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
-          <View style={styles.rows} role="list" aria-label={t("composer.queue.title")}>
-            {view.rows.map((row) => (
-              <QueueRow
-                key={row.id}
-                row={row}
-                onEdit={handleEdit}
-                onCancel={handleCancel}
-                onSendNow={handleSendNow}
+          {canControl ? (
+            <View role="list" aria-label={t("composer.queue.title")}>
+              <DraggableList
+                data={view.rows}
+                keyExtractor={rowKey}
+                renderItem={renderDraggableRow}
+                onDragEnd={handleDragEnd}
+                extraData={rowCount}
+                scrollEnabled={false}
+                useDragHandle
+                testID="composer-queue-list"
               />
-            ))}
-          </View>
+            </View>
+          ) : (
+            <View style={styles.rows} role="list" aria-label={t("composer.queue.title")}>
+              {view.rows.map((row) => (
+                <QueueRow
+                  key={row.id}
+                  row={row}
+                  index={null}
+                  count={rowCount}
+                  onEdit={handleEdit}
+                  onCancel={handleCancel}
+                  onSendNow={handleSendNow}
+                  onMove={handleMove}
+                />
+              ))}
+            </View>
+          )}
         </ScrollView>
       </View>
     </View>
   );
+}
+
+function rowKey(row: QueueRowView): string {
+  return row.id;
 }
 
 /** An icon beside text that truncates keeps its size; the text gives up the width. */
@@ -167,14 +250,21 @@ function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: strin
 
 function QueueRow({
   row,
+  index,
+  count,
   onEdit,
   onCancel,
   onSendNow,
+  onMove,
 }: {
   row: QueueRowView;
+  /** Where the row sits in a queue the host can reorder. Null when it cannot. */
+  index: number | null;
+  count: number;
   onEdit: (messageId: string) => void;
   onCancel: (messageId: string) => void;
   onSendNow: (messageId: string) => void;
+  onMove: (messageId: string, toIndex: number) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -185,6 +275,15 @@ function QueueRow({
 
   return (
     <View style={styles.row} role="listitem">
+      {index !== null ? (
+        <DraggableListHandle
+          accessibilityLabel={t("composer.queue.reorder")}
+          style={styles.dragHandle}
+          testID={`composer-queue-drag-${row.id}`}
+        >
+          <ThemedGripVertical size={DRAG_GRIP_SIZE} uniProps={extraMutedIconColorMapping} />
+        </DraggableListHandle>
+      ) : null}
       <View style={styles.body}>
         {row.label ? (
           <View style={styles.meta}>
@@ -225,6 +324,9 @@ function QueueRow({
         ) : null}
       </View>
       <View style={styles.actions}>
+        {index !== null && count > 1 ? (
+          <MoveMenu row={row} index={index} count={count} iconSize={iconSize} onMove={onMove} />
+        ) : null}
         {row.canEdit ? (
           <ToolbarButton
             label={t("composer.queue.edit")}
@@ -257,6 +359,60 @@ function QueueRow({
       </View>
     </View>
   );
+}
+
+/** The touch path to reordering: a drag needs a hold, these need one tap. */
+function MoveMenu({
+  row,
+  index,
+  count,
+  iconSize,
+  onMove,
+}: {
+  row: QueueRowView;
+  index: number;
+  count: number;
+  iconSize: number;
+  onMove: (messageId: string, toIndex: number) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleMoveToTop = useCallback(() => onMove(row.id, 0), [onMove, row.id]);
+  const handleMoveUp = useCallback(() => onMove(row.id, index - 1), [index, onMove, row.id]);
+  const handleMoveDown = useCallback(() => onMove(row.id, index + 1), [index, onMove, row.id]);
+  const label = t("composer.queue.actions");
+  return (
+    <DropdownMenu compactMode="sheet">
+      <DropdownMenuTrigger
+        hitSlop={4}
+        style={menuTriggerStyle}
+        disabled={row.disabled}
+        accessibilityRole={isWeb ? undefined : "button"}
+        accessibilityLabel={label}
+        testID={`composer-queue-menu-${row.id}`}
+      >
+        <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" width={200} sheetTitle={label}>
+        <DropdownMenuItem leading={moveToTopIcon} disabled={index === 0} onSelect={handleMoveToTop}>
+          {t("composer.queue.moveToTop")}
+        </DropdownMenuItem>
+        <DropdownMenuItem leading={moveUpIcon} disabled={index === 0} onSelect={handleMoveUp}>
+          {t("composer.queue.moveUp")}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          leading={moveDownIcon}
+          disabled={index === count - 1}
+          onSelect={handleMoveDown}
+        >
+          {t("composer.queue.moveDown")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function menuTriggerStyle({ hovered, pressed, open }: MenuTriggerState) {
+  return [styles.menuTrigger, (hovered || pressed || open) && styles.menuTriggerActive];
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -292,6 +448,9 @@ const styles = StyleSheet.create((theme) => ({
   rows: {
     gap: theme.spacing[2],
   },
+  cellGap: {
+    paddingBottom: theme.spacing[2],
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -303,6 +462,16 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.lg,
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
+  },
+  // The grip hangs in the row's leading padding, so the text keeps the composer's rail.
+  dragHandle: {
+    position: "absolute",
+    left: 0,
+    width: COMPOSER_PADDING_HORIZONTAL,
+    top: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
   },
   body: {
     flex: 1,
@@ -330,5 +499,15 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
+  },
+  menuTrigger: {
+    width: 32,
+    height: 32,
+    borderRadius: theme.borderRadius.full,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuTriggerActive: {
+    backgroundColor: theme.colors.surface2,
   },
 }));

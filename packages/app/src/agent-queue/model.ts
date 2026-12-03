@@ -7,10 +7,14 @@ import {
   hostRuntimeSyncHost,
   type SyncClient,
 } from "@/sync";
-import { optimisticPromoteAgentQueueItem, optimisticRemoveAgentQueueItem } from "./overlays";
+import {
+  optimisticMoveAgentQueueItem,
+  optimisticPromoteAgentQueueItem,
+  optimisticRemoveAgentQueueItem,
+} from "./overlays";
 
 type AgentQueueClient = SyncClient &
-  Pick<DaemonClient, "withdrawAgentQueueItem" | "promoteAgentQueueItem">;
+  Pick<DaemonClient, "withdrawAgentQueueItem" | "promoteAgentQueueItem" | "moveAgentQueueItem">;
 
 export interface AgentQueueSnapshot {
   status: SyncStatus;
@@ -135,6 +139,20 @@ export function createAgentQueueModel({
         try {
           const result = await client.promoteAgentQueueItem(agentId, messageId, activeTurnBehavior);
           if (result.promoted) overlay.commit();
+          else overlay.rollback();
+          return result;
+        } catch (error) {
+          overlay.rollback();
+          throw error;
+        }
+      }),
+    /** Fork: puts the row at `toIndex` of the queue. */
+    move: (messageId: string, toIndex: number) =>
+      command(messageId, async (client) => {
+        const overlay = optimisticMoveAgentQueueItem(client, agentId, messageId, toIndex);
+        try {
+          const result = await client.moveAgentQueueItem(agentId, messageId, toIndex);
+          if (result.done) overlay.commit();
           else overlay.rollback();
           return result;
         } catch (error) {

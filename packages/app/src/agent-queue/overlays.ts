@@ -87,3 +87,30 @@ export function optimisticPromoteAgentQueueItem(
     },
   });
 }
+
+/** Fork: shows a moved row in its new place until the host's order puts it there. */
+export function optimisticMoveAgentQueueItem(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  messageId: string,
+  toIndex: number,
+): SyncOptimisticHandle {
+  const landed = (items: readonly PaseoAgentQueueItem[]): boolean =>
+    items.findIndex((item) => item.id === messageId) === Math.min(toIndex, items.length - 1);
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || !state.byId.has(messageId) || landed(state.items)) return state;
+      // The rows keep the seqs in use, handed out in the new order, as the host does.
+      const seqs = state.items.map((item) => item.seq);
+      const ids = state.items.map((item) => item.id).filter((id) => id !== messageId);
+      ids.splice(Math.min(toIndex, ids.length), 0, messageId);
+      const byId = new Map(state.byId);
+      ids.forEach((id, index) => {
+        const item = state.byId.get(id);
+        if (item) byId.set(id, { ...item, seq: seqs[index]! });
+      });
+      return buildQueueState(byId, state.meta);
+    },
+    settled: (authoritative) => !authoritative.byId.has(messageId) || landed(authoritative.items),
+  });
+}
