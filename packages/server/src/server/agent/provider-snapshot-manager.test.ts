@@ -63,8 +63,6 @@ const CLOSED_PARENT: ManagedAgent = {
   finalizedForegroundTurnIds: new Set(),
   unsubscribeSession: null,
   labels: {},
-  queuedMessages: [],
-  queuePaused: false,
   lifecycle: "closed",
   session: null,
   activeForegroundTurnId: null,

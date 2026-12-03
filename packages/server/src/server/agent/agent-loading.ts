@@ -143,9 +143,6 @@ export async function ensureAgentLoaded(
         {
           ...extractTimestamps(record),
           attention: extractAttention(record),
-          queuedMessages: record.queuedMessages ?? [],
-          queuePaused: record.queuePaused ?? false,
-          queuePauseReason: record.queuePauseReason,
           pausedAt: record.pausedAt,
           openQuestions: record.openQuestions,
           ownerTodos: record.ownerTodos,

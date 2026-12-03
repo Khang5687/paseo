@@ -580,8 +580,6 @@ function createManagedAgent(overrides: Partial<ManagedAgent> = {}): ManagedAgent
     availableModes: [],
     features: [],
     pendingPermissions: new Map(),
-    queuedMessages: [],
-    queuePaused: false,
     persistence: null,
     labels: {},
     metadata: {},

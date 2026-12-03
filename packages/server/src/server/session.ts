@@ -34,7 +34,6 @@ import type {
   CreationSnapshot,
   AgentCreateRequest,
 } from "@getpaseo/protocol/messages";
-import type { AgentMessageQueueDispatcher } from "./agent/agent-message-queue.js";
 import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
 import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
 import { assertUploadedFilesExist, writeUploadedImage } from "./file-upload/index.js";
@@ -195,11 +194,7 @@ import {
   unarchiveAgentCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
-import {
-  buildStoredAgentPayload,
-  summarizeQueuedMessage,
-  toAgentPayload,
-} from "./agent/agent-projections.js";
+import { buildStoredAgentPayload, toAgentPayload } from "./agent/agent-projections.js";
 import {
   assertPluginTimelineDataSize,
   assertPluginTimelineKind,
@@ -606,7 +601,6 @@ export interface SessionOptions {
   agentManager: AgentManager;
   agentStorage: AgentStorage;
   messageReceipts: Pick<MessageReceipts, "send" | "accept">;
-  agentMessageQueue: Pick<AgentMessageQueueDispatcher, "sendNow" | "drainIfIdle">;
   agentMessages: AgentMessageDelivery;
   askThreads?: AskAgentThreads;
   agentQueue?: AgentQueueBackend;
@@ -956,7 +950,6 @@ export class Session {
       tracker,
       agentManager: options.agentManager,
       agentStorage: options.agentStorage,
-      agentMessageQueue: options.agentMessageQueue,
       workspaceRegistry: options.workspaceRegistry,
       projectRegistry: options.projectRegistry,
       resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
@@ -1134,7 +1127,6 @@ export class Session {
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
   private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
-  private readonly agentMessageQueue: Pick<AgentMessageQueueDispatcher, "sendNow" | "drainIfIdle">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly askThreads: AskAgentThreads | undefined;
   private readonly agentQueue: AgentQueueBackend;
@@ -1236,7 +1228,6 @@ export class Session {
     this.pushNotifications = pushNotifications;
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
-    this.agentMessageQueue = options.agentMessageQueue;
     this.agentMessages = options.agentMessages;
     this.askThreads = options.askThreads;
     this.ownsAgentQueue = !options.agentQueue;
@@ -1443,6 +1434,11 @@ export class Session {
     this.agentConfigSession = new AgentConfigSession({
       host: {
         emit: (msg) => this.emit(msg),
+        runAfterAgentUpdates: (agentId, action) =>
+          this.agentUpdates.runAfterUpdates(agentId, () => {
+            if (this.isCleanedUp) return;
+            action();
+          }),
       },
       operations: {
         ensureLoaded: async (agentId, mutationOptions) => {
@@ -3251,7 +3247,8 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
-      this.dispatchAgentTimelineMessage(msg, source)
+      this.dispatchAgentTimelineMessage(msg, source) ??
+      this.dispatchAgentQueueControlMessage(msg)
     );
   }
 
@@ -3718,6 +3715,20 @@ export class Session {
     }
   }
 
+  /** Fork: reorder, clear, and pause the queue (`agentQueueControls`). */
+  private dispatchAgentQueueControlMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.queue.move.request":
+        return this.handleAgentQueueMoveRequest(msg);
+      case "agent.queue.clear.request":
+        return this.handleAgentQueueClearRequest(msg);
+      case "agent.queue.set_paused.request":
+        return this.handleAgentQueueSetPausedRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3860,20 +3871,6 @@ export class Session {
 
   private dispatchAgentQueueMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
-      case "agent.queue.add.request":
-        return this.handleAgentQueueAddRequest(msg);
-      case "agent.queue.remove.request":
-        return this.handleAgentQueueRemoveRequest(msg);
-      case "agent.queue.update.request":
-        return this.handleAgentQueueUpdateRequest(msg);
-      case "agent.queue.send_now.request":
-        return this.handleAgentQueueSendNowRequest(msg);
-      case "agent.queue.move.request":
-        return this.handleAgentQueueMoveRequest(msg);
-      case "agent.queue.clear.request":
-        return this.handleAgentQueueClearRequest(msg);
-      case "agent.queue.set_paused.request":
-        return this.handleAgentQueueSetPausedRequest(msg);
       case "agent.question.answer.set.request":
         return this.handleAgentQuestionAnswerSetRequest(msg);
       case "agent.todo.done.request":
@@ -10548,6 +10545,92 @@ export class Session {
     }
   }
 
+  /** Fork: the owner moved a queued message to a new place in line. */
+  private async handleAgentQueueMoveRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.move.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const outcome = await this.agentMessages.move(msg.agentId, msg.messageId, msg.toIndex);
+      if (outcome === "moved") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: outcome === "moved",
+          reason: outcome === "moved" ? null : outcome,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.move.response",
+        payload: {
+          ...reply,
+          success: false,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner dropped every queued message for an agent. */
+  private async handleAgentQueueClearRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.clear.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const removedCount = await this.agentMessages.clear(msg.agentId);
+      if (removedCount > 0) await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: { ...reply, removedCount, success: true, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: {
+          ...reply,
+          removedCount: 0,
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner paused or resumed an agent's queue. */
+  private async handleAgentQueueSetPausedRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.set_paused.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const paused = await this.agentMessages.setHeld(msg.agentId, msg.paused);
+      await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: { ...reply, paused, success: paused === msg.paused, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: {
+          ...reply,
+          paused: !msg.paused,
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private async readAgentBackgroundWork(agentId: string): Promise<AgentBackgroundWorkItem[]> {
     const target = await this.resolveVisibleAgent(agentId);
     if ("error" in target) throw new Error(target.error);
@@ -10930,343 +11013,6 @@ export class Session {
     respond(resolved.agentId, accepted, null);
   }
 
-  private async resolveQueueAgent(
-    agentIdentifier: string,
-  ): Promise<{ ok: true; agentId: string } | { ok: false; error: string }> {
-    const resolved = await this.resolveAgentIdentifier(agentIdentifier);
-    if (!resolved.ok) return resolved;
-    try {
-      await ensureAgentLoaded(resolved.agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-      });
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-    return resolved;
-  }
-
-  private async handleAgentQueueAddRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.add.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await assertUploadedFilesExist(msg.attachments);
-      await this.resumePausedForOwner(resolved.agentId);
-      const message = await this.agentManager.addQueuedMessage(resolved.agentId, {
-        text: msg.text,
-        images: msg.images,
-        attachments: msg.attachments,
-        attachmentRefs: msg.attachmentRefs,
-      });
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: summarizeQueuedMessage(message),
-          success: true,
-          error: null,
-        },
-      });
-      // The client queues against a running agent, but the turn may have ended
-      // between its decision and this request.
-      this.agentMessageQueue.drainIfIdle(resolved.agentId);
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueRemoveRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.remove.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const message = await this.agentManager.removeQueuedMessage(resolved.agentId, msg.messageId);
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueUpdateRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.update.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const message = await this.agentManager.updateQueuedMessage(
-        resolved.agentId,
-        msg.messageId,
-        msg.text,
-      );
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: summarizeQueuedMessage(message),
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueMoveRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.move.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await this.agentManager.moveQueuedMessage(resolved.agentId, msg.messageId, msg.toIndex);
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueClearRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.clear.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          removedCount: 0,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const removedCount = await this.agentManager.clearQueuedMessages(resolved.agentId);
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          removedCount,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          removedCount: 0,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueSetPausedRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.set_paused.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          paused: false,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const paused = await this.agentManager.setQueuePaused(resolved.agentId, msg.paused);
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          paused,
-          success: true,
-          error: null,
-        },
-      });
-      // Resuming an idle agent drains the head now rather than at its next idle.
-      if (!paused) {
-        this.agentMessageQueue.drainIfIdle(resolved.agentId);
-      }
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          paused: this.agentManager.getAgent(resolved.agentId)?.queuePaused ?? false,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueSendNowRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.send_now.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await this.resumePausedForOwner(resolved.agentId);
-      await this.agentMessageQueue.sendNow(
-        resolved.agentId,
-        msg.messageId,
-        msg.activeTurnBehavior ?? "steer",
-      );
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      if (this.delivery.requestSignal.aborted) return;
-      this.handleAgentRunError(resolved.agentId, error, "Failed to send queued message");
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
   /** An agent sender's message waits for the running turn to end unless it asks otherwise. */
   private agentSenderBehavior(
     requested: AgentActiveTurnBehavior | undefined,
@@ -11515,6 +11261,26 @@ export class Session {
     return [...images, ...(msg.attachments ?? [])];
   }
 
+  /**
+   * Fork: the request's inline labels re-pointed at `queuedAttachments`, where the pasted images
+   * come first as uploaded files and the attachments follow.
+   */
+  private queuedAttachmentRefs(
+    msg: Pick<
+      Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+      "images" | "attachmentRefs"
+    >,
+  ) {
+    const imageCount = msg.images?.length ?? 0;
+    return msg.attachmentRefs?.map((ref) => {
+      if (ref.imageIndex !== undefined)
+        return { label: ref.label, attachmentIndex: ref.imageIndex };
+      if (ref.attachmentIndex !== undefined)
+        return { label: ref.label, attachmentIndex: ref.attachmentIndex + imageCount };
+      return ref;
+    });
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11583,6 +11349,7 @@ export class Session {
           fingerprint,
           text: msg.text,
           attachments: await this.queuedAttachments(msg),
+          attachmentRefs: this.queuedAttachmentRefs(msg),
           ...(msg.sourceAgentId
             ? {
                 source: {
@@ -11615,6 +11382,7 @@ export class Session {
           prompt,
           text: msg.text,
           attachments: msg.images?.length ? undefined : msg.attachments,
+          attachmentRefs: this.queuedAttachmentRefs(msg),
           ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           messageId: msg.messageId,

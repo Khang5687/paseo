@@ -4,6 +4,7 @@ import {
   attachComposerTestImage,
   cancelAgent,
   composerLocator,
+  configureComposerQueueSend,
   expectAttachmentPill,
   expectComposerDraft,
   expectComposerVisible,
@@ -27,6 +28,7 @@ import {
   scrollQueueFrom,
   seedAgentWithOpenTurn,
   sendQueuedMessageNow,
+  showAllQueuedRows,
 } from "../support/helpers/composer-queue";
 import { openAgentRoute } from "../support/helpers/mock-agent";
 
@@ -97,6 +99,27 @@ test.describe("Composer queue", () => {
 
       await expectDeliveredOnce(page, prompt);
       await expect(queuePausedNotice(page)).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("Send now with the queue send behavior steers instead of interrupting", async ({ page }) => {
+    const prompt = "Fold this into the running turn.";
+    await configureComposerQueueSend(page);
+    const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-steer-", title: "Queue steer" });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await queueMessage(page, prompt);
+
+      await sendQueuedMessageNow(page, prompt);
+
+      await expectDeliveredOnce(page, prompt);
+      // Steering keeps the open turn, so its plan approval is still waiting. An interrupt
+      // would have replaced the turn and dropped it.
+      const fetched = await agent.client.fetchAgent({ agentId: agent.agentId });
+      expect(fetched?.agent.pendingPermissions).toHaveLength(1);
     } finally {
       await agent.cleanup();
     }
@@ -205,6 +228,7 @@ test.describe("Composer queue", () => {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       await queueThroughHost(agent, texts);
+      await showAllQueuedRows(page);
       await expect(queuedRows(page)).toHaveCount(20);
 
       for (const viewport of [
@@ -217,6 +241,7 @@ test.describe("Composer queue", () => {
           await page.setViewportSize(viewport);
           await expect(queuedRow(page, first)).toBeVisible();
           await expectComposerOnScreen(page);
+          await showAllQueuedRows(page);
 
           await scrollQueueFrom(page, first, 5000);
           // Scrolled to the end, a fractional frame height can clip a sub-pixel of the row.
@@ -291,6 +316,7 @@ test.describe("Composer queue", () => {
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await queueMessage(page, withImage);
       await queueThroughHost(agent, remaining);
+      await showAllQueuedRows(page);
       await expect(queuedRows(page)).toHaveCount(5);
 
       await page.setViewportSize({ width: 390, height: 500 });

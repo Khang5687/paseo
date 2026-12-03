@@ -121,73 +121,13 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
-### Queued messages
+### Paused chats
 
-The daemon owns the queue. Each agent record carries `queuedMessages` in the encoded wire form (text,
-base64 images, agent attachments), so the daemon can replay an entry without the client that queued
-it and the queue survives a restart. `AgentMessageQueueDispatcher`
-(`packages/server/src/server/agent/agent-message-queue.ts`) pops the head on every transition to
-`idle` and sends it through the same path as `send_agent_message`, one entry per turn. Adding while
-the agent is already idle dispatches immediately. `send_now` pops a specific entry and sends it into
-the active turn with the caller's steer/interrupt behavior.
-
-An entry is never dropped. The pop is persisted before the send, so a send that throws before the
-provider admitted the prompt (load failure, refused steer, provider error) puts the same entry, id
-and bytes included, back at the head in one write. After an automatic drain the daemon also pauses
-the queue with the error as `queuePauseReason`, writes a `[System Error]` row to the timeline, and
-flags the agent with `error` attention: nobody may be watching, and retrying on every idle would
-loop. A failed `send_now` only restores the entry; its caller already gets the error. Once
-`sendPromptToAgent` returns, the prompt belongs to the provider: a run-start wait that times out or
-fails is treated as sent, because requeueing would deliver it twice (a rejected start already shows
-as a rejected message in the timeline).
-
-A queue must drain without a client. After start, the daemon loads every non-archived stored agent
-whose queue is non-empty and not paused, one at a time and in the background, and drains it. Idle
-runtime cleanup does not unload an agent whose queue would drain, since unloading strands it until
-something loads the agent again; a paused queue does not pin the runtime.
-
-`queuePaused` on the record stops the automatic drain and survives a restart; `send_now` still
-works while paused, and resuming drains the head if the agent is idle. Pausing or resuming clears
-`queuePauseReason`; the reason only exists for a pause the daemon made.
-
-Snapshots carry summaries only (`id`, `text`, counts, `createdAt`) plus `queuePaused` and
-`queuePauseReason` when set; the
-bytes stay on the record. Every client renders the same list from its agent subscription and edits
-it through the `agent.queue.*` RPCs: `add`, `update`, `remove`, `move`, `clear`, `set_paused`,
-`send_now`. `remove` returns the full entry so the caller can put it back in a composer. `move`
-clamps the target index to the end of the list.
-
-`pausedAt` on the record is a different pause: the whole chat, not only its queue. The chat finishes
-its turn and then starts nothing (no queue drain, no agent messages, no schedules, no restart
-resume) until the owner sends a message or taps Resume. It comes from the spend warning's Pause it
-button and the chat's ⋯ menu; see [spend.md](spend.md#pause).
-
-The app keeps a per-client mirror of the entries it queued itself, keyed by the daemon's id
-(`packages/app/src/composer/daemon-queue.ts`). The daemon holds the wire form, which cannot be turned
-back into forge, workspace-file, or plugin composer attachments; a same-client edit restores from the
-mirror instead. Cross-client edits restore text, images, and uploaded files and drop the rest.
-
-The mirror is also the only thing that keeps queued images on this client. Attachment cleanup
-deletes image bytes no draft, mirror entry, or timeline row references, and the composer clears its
-draft before the `add` RPC answers, so `queueMessageOnDaemon` retains the images until its mirror
-entry exists. The daemon never echoes images on user messages, so a dispatched entry's row shows
-images only if this client hands its copy over. The queue snapshot drops the entry before that row
-arrives: the mirror keeps it until a timeline row with the entry id appears, then hands its images to
-that row. An entry with no row after `DISPATCH_ECHO_WAIT_MS` was removed on another client and is
-dropped.
-
-The composer shows a reorder before the daemon confirms it. The optimistic order holds only while the
-daemon still lists the order it was applied over, not until the RPC resolves: the `move` response and
-the snapshot that carries the new order can arrive in either order, and unrelated agent updates
-resend an unchanged queue. Once the daemon lists any other order, the optimistic one is dropped for
-good. A failed `move` reverts and toasts. On phones the row menu is the reorder path; the drag handle
-(long press on native) is a shortcut.
-
-Hosts without `features.messageQueue` fall back to the client-local queue the app shipped before
-(`// COMPAT(messageQueue)` marks both branches). Hosts without `features.messageQueueControls` lack
-`move`, `clear`, and `set_paused`; the app hides those controls (`// COMPAT(messageQueueControls)`).
-Older hosts never send `queuePauseReason`, so the queue header shows a reason only when one arrives
-and needs no feature gate (`// COMPAT(queuePauseReason)`).
+`pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
+nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
+a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
+see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+and [The queue track](#the-queue-track).
 
 ## Relationships
 
@@ -250,8 +190,9 @@ the message and holds the queue; the reason is in the daemon log.
 
 The queue is saved in `$PASEO_HOME/paseo.db` ([data model](data-model.md#agent-message-queues)),
 and a message is saved before its receipt is sent. Inline images are first saved as uploads, so the
-queue holds references. An empty message is refused, and a recipient holds at most 100
-messages.
+queue holds references. The labels that tie them to the text (`[Image #1]: <path>`) live in daemon
+memory only: a message still queued across a restart is sent with its images but without those
+labels. An empty message is refused, and a recipient holds at most 100 messages.
 
 A message is marked `dispatching` before the provider can receive it and removed when the provider
 admits it. A dispatch that is not admitted returns the message to its place. A refused turn start
@@ -268,6 +209,11 @@ change-request watches, and ingress start. A held queue stays held. Other queues
 resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
 `dispatching`, so the daemon looks for it in the recipient's history: a message found there is
 removed, and one not found, or whose history cannot be read, is sent again.
+
+On its first start the fork's daemon moves each agent's old `queuedMessages` (from the agent's JSON
+record, written by the fork's retired queue) into this queue, in order. A paused old queue arrives
+held. Imported messages keep their images but not their inline labels
+(`packages/server/src/server/agent/fork-queue-import.ts`).
 
 A client that retries a queued message with the same `messageId` is acknowledged again at once. The
 completed send receipt is written after dispatch, and a different request under that `messageId`
@@ -667,7 +613,7 @@ the message is queued, so any device can open a row's attachments.
 
 Rows take these commands:
 
-- **Send now** promotes the row with your send behavior setting: `steer`, otherwise `interrupt`.
+- **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
 - **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
   draft with its text and attachments, and stages the row's provider switch again. If the host
   already started sending the row, the draft stays as it is.
@@ -681,6 +627,18 @@ row names the target.
 
 A row the host is `dispatching` takes no command. A held queue shows a paused notice. The notice
 does not name Stop, because a refused turn start holds the queue too.
+
+A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
+
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
+  path). The host hands the seqs in use out again in the new order, so a later Send now still
+  takes everything above the row. A `dispatching` row cannot move.
+- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+  prompt you send still releases it; Resume releases it without one and saves that, so a restart
+  does not hold it again.
+- **Clear** in the header asks first, then withdraws every row the host has not started sending.
+- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
+  app-only.
 
 A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
 Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running

@@ -4,7 +4,7 @@
   "tests": [
     "packages/server/src/server/spend/ledger.test.ts",
     "packages/server/src/server/spend/tracker.test.ts",
-    "packages/server/src/server/agent/agent-message-queue.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
     "packages/app/src/spend/model.test.ts",
     "packages/app/src/notification-open/model.test.ts",
     "packages/app/src/utils/workspace-agent-activity.test.ts"

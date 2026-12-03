@@ -1,6 +1,7 @@
 {
   "pr": 58,
   "title": "fix(queue): keep images on queued messages",
+  "retired": "upstream #11424 (6fffbb8c1) keeps images on queued messages as uploaded files; the fork queue was removed when fork main took upstream's queue",
   "tests": ["packages/app/src/composer/daemon-queue.test.ts"],
   "e2e": ["packages/app/e2e/browser/queue-controls.spec.ts"]
 }

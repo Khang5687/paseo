@@ -7,7 +7,11 @@ import type { DirectSendResult } from "./agent-messages/delivery.js";
 import type { Logger } from "pino";
 
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
-import type { ActiveTurnBehavior, AgentAttachment } from "@getpaseo/protocol/messages";
+import type {
+  ActiveTurnBehavior,
+  AgentAttachment,
+  InlineAttachmentRef,
+} from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
 import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from "./agent-manager.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
@@ -361,6 +365,8 @@ export interface SendDirectPromptParams extends SendPromptToAgentParams {
   attachments?: readonly AgentAttachment[];
   /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
   resolveAttachments?: () => Promise<AgentAttachment[]>;
+  /** Fork: inline labels on `attachments` (or what `resolveAttachments` returns) if queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
@@ -481,6 +487,7 @@ export async function sendPromptToAgent(
     text,
     attachments,
     resolveAttachments,
+    attachmentRefs,
     fingerprint,
     resumesTurn,
     ...send
@@ -492,6 +499,7 @@ export async function sendPromptToAgent(
       text,
       attachments,
       resolveAttachments,
+      attachmentRefs,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
       messageId,

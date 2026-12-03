@@ -23,8 +23,8 @@ function agentReasons(agent) {
   if (permissions > 0) {
     reasons.push(`agent ${name} waits on ${permissions} permission request(s)`);
   }
-  const queued = agent.queuedMessages?.length ?? 0;
-  if (queued > 0 && !agent.queuePaused && agent.status === "idle" && permissions === 0) {
+  const queued = agent.queue?.count ?? 0;
+  if (queued > 0 && !agent.queue?.held && agent.status === "idle" && permissions === 0) {
     reasons.push(`agent ${name} has ${queued} queued message(s) about to send`);
   }
   return reasons;
@@ -32,8 +32,8 @@ function agentReasons(agent) {
 
 /**
  * What keeps the daemon busy. Empty means a restart interrupts nothing: agents waiting for a
- * person (finished, attention, error) are idle, and so is a paused queue. A queue that is not
- * paused drains into an idle agent on its own, so it counts as work about to start.
+ * person (finished, attention, error) are idle, and so is a held queue. A queue that is not
+ * held drains into an idle agent on its own, so it counts as work about to start.
  */
 export function busyReasons({ agents, workspaces, schedules }) {
   const reasons = agents.flatMap(agentReasons);
@@ -100,10 +100,23 @@ async function loadState({ modules, home }) {
       const { schedule } = await client.scheduleInspect({ id: summary.id });
       if (schedule) schedules.push(schedule);
     }
-    return { agents: agentEntries.map((entry) => entry.agent), workspaces, schedules };
+    const agents = await Promise.all(
+      agentEntries.map(async ({ agent }) =>
+        Object.assign(agent, { queue: await readQueue(client, agent) }),
+      ),
+    );
+    return { agents, workspaces, schedules };
   } finally {
     await client.close();
   }
+}
+
+/** Only an idle agent's queue is about to drain; hosts without the daemon queue have none. */
+async function readQueue(client, agent) {
+  if (agent.status !== "idle") return undefined;
+  if (client.getLastServerInfoMessage()?.features?.agentMessageQueue !== true) return undefined;
+  const { held, items } = await client.listAgentQueue(agent.id);
+  return { held, count: items.filter((item) => item.state === "queued").length };
 }
 
 function parseArgs(argv) {

@@ -71,6 +71,7 @@ import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { NoteComposerHost } from "@/notes/composer/note-composer-host";
+import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import {
   canDesktopAppSidebarShare,
@@ -583,6 +584,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <FileLinkChooserSheet />
         <HostConfirmationSheet />
         <NoteComposerHost />
+        <PluginExecutionApprovalSheet />
         <ProviderSettingsHost />
         <WorkspaceSetupDialog />
         <KeyboardShortcutsDialog />

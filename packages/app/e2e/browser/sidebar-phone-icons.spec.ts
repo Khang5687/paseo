@@ -7,7 +7,11 @@ import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
-import { BOTS_PLUGIN_ID, installSidebarPlugins } from "../support/helpers/plugin-sidebar-items";
+import {
+  approveSidebarPluginsInUi,
+  BOTS_PLUGIN_ID,
+  installSidebarPlugins,
+} from "../support/helpers/plugin-sidebar-items";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const SCRATCH_DIR = path.resolve(__dirname, "../../../../.scratch");
@@ -175,6 +179,7 @@ for (const viewport of [PHONE, NARROW_PHONE]) {
 
     test("keeps one row and moves the rest into More, which presses them", async ({ page }) => {
       await gotoAppShell(page);
+      await approveSidebarPluginsInUi(page);
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
       await waitForSidebarHydration(page);
       const iconRow = page.getByTestId("sidebar-nav-icon-row");

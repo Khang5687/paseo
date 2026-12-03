@@ -52,7 +52,12 @@ test("exposes the OMP Fast setting before the first prompt", async () => {
   const config = { provider: "omp", cwd: process.cwd(), model: "openai-codex/gpt-5.6-sol" };
 
   const draft = await client.listControls(config);
-  expect(draft.controls[0]).toEqual({ type: "toggle", key: "fast_mode", label: "Fast", icon: "zap" });
+  expect(draft.controls[0]).toEqual({
+    type: "toggle",
+    key: "fast_mode",
+    label: "Fast",
+    icon: "zap",
+  });
   expect(draft.controls.map((control) => control.key)).toEqual(["fast_mode", "output_style"]);
   expect(draft.options).toEqual({ fast_mode: false });
   expect(runtime.recordedLaunches[0]).toMatchObject({ model: config.model, noSession: true });

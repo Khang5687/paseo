@@ -6,12 +6,12 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
 import {
+  AgentAttachmentSchema,
   AgentFeatureSchema,
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentOpenQuestionSchema,
   AgentOwnerTodoSchema,
-  AgentQueuedMessagePayloadSchema,
   AgentStatusSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
@@ -113,17 +113,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   attentionTimestamp: z.string().nullable().optional(),
   awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
-  // Daemon-owned message queue. Full payloads (image bytes, attachments) so the
-  // daemon can replay a queued message without the client that queued it.
-  queuedMessages: z.array(AgentQueuedMessagePayloadSchema).optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
   ownerTodosDone: z.array(z.string()).optional(),
-  // Stops the automatic drain; absent = not paused.
-  queuePaused: z.boolean().optional(),
-  // Why the daemon paused the queue after a failed send; absent = no reason.
-  queuePauseReason: z.string().optional(),
   // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused.
   pausedAt: z.string().optional(),
@@ -175,6 +168,32 @@ function foldLegacyRecordFields(record: RawStoredAgentRecord): StoredAgentRecord
 const STORED_AGENT_SCHEMA = RAW_STORED_AGENT_SCHEMA.transform(foldLegacyRecordFields);
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
+}
+
+// COMPAT(forkQueueImport): added with the move to upstream's message queue, remove after
+// 2027-06-01. Fork daemons kept each chat's queue on its agent record; the daemon reads it once at
+// startup, moves it into the message queue (importForkQueuedMessages) and rewrites the record.
+const FORK_QUEUED_MESSAGE_SCHEMA = z.object({
+  id: z.string(),
+  text: z.string(),
+  createdAt: z.string(),
+  images: z.array(z.object({ data: z.string(), mimeType: z.string() })),
+  attachments: z.array(AgentAttachmentSchema),
+});
+const FORK_QUEUE_SCHEMA = z.object({
+  queuedMessages: z.array(FORK_QUEUED_MESSAGE_SCHEMA).optional(),
+  queuePaused: z.boolean().optional(),
+});
+export type ForkQueuedMessage = z.infer<typeof FORK_QUEUED_MESSAGE_SCHEMA>;
+export interface ForkQueue {
+  messages: ForkQueuedMessage[];
+  paused: boolean;
+}
+
+function readForkQueue(value: unknown): ForkQueue | null {
+  const parsed = FORK_QUEUE_SCHEMA.safeParse(value);
+  if (!parsed.success || !parsed.data.queuedMessages?.length) return null;
+  return { messages: parsed.data.queuedMessages, paused: parsed.data.queuePaused === true };
 }
 
 const SEARCHABLE_MESSAGE_MAX_CHARS = 2000;
@@ -290,6 +309,8 @@ export class AgentStorage {
   private readonly activeIds = new Set<string>();
   private readonly promptTimeByAgent = new Map<string, string>();
   private readonly promptTimes = new Map<string, string>();
+  // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
+  private readonly forkQueues = new Map<string, ForkQueue>();
   private loaded = false;
   private baseDir: string;
   private loadPromise: Promise<void> | null = null;
@@ -628,6 +649,19 @@ export class AgentStorage {
     await Promise.allSettled(writes);
   }
 
+  /** COMPAT(forkQueueImport): queues fork daemons left on agent records, by agent id. */
+  async listForkQueues(): Promise<ReadonlyMap<string, ForkQueue>> {
+    await this.load();
+    return new Map(this.forkQueues);
+  }
+
+  /** COMPAT(forkQueueImport): rewrites the record without the queue fields, once imported. */
+  async dropForkQueue(agentId: string): Promise<void> {
+    await this.load();
+    if (!this.forkQueues.delete(agentId)) return;
+    await this.queueRecordMutation(agentId, (existing) => existing);
+  }
+
   private async load(): Promise<void> {
     if (this.loaded) {
       return;
@@ -645,6 +679,7 @@ export class AgentStorage {
     this.pathById.clear();
     this.pathsById.clear();
     this.daemonAgentIdsByExecution.clear();
+    this.forkQueues.clear();
     this.daemonExecutionKeysByAgentId.clear();
 
     try {
@@ -713,8 +748,11 @@ export class AgentStorage {
   private async readRecordFile(filePath: string): Promise<StoredAgentRecord | null> {
     try {
       const content = await fs.readFile(filePath, "utf8");
-      const parsed = JSON.parse(content);
-      return parseStoredAgentRecord(parsed);
+      const parsed: unknown = JSON.parse(content);
+      const record = parseStoredAgentRecord(parsed);
+      const forkQueue = readForkQueue(parsed);
+      if (forkQueue) this.forkQueues.set(record.id, forkQueue);
+      return record;
     } catch (error) {
       this.logger.error({ err: error, filePath }, "Skipping invalid agent record");
       return null;

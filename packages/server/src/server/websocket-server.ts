@@ -40,7 +40,6 @@ import {
 import type { CreationSnapshot } from "@getpaseo/protocol/messages";
 import { CreationService } from "./creation/index.js";
 import { MessageReceipts } from "./message-receipts/index.js";
-import { AgentMessageQueueDispatcher } from "./agent/agent-message-queue.js";
 import { SidebarSyncStore } from "./sidebar-sync/index.js";
 import { WebSocket, WebSocketServer } from "ws";
 import type { IncomingMessage, Server as HTTPServer } from "http";
@@ -715,7 +714,6 @@ export class VoiceAssistantWebSocketServer {
   private readonly agentManager: AgentManager;
   private readonly agentStorage: AgentStorage;
   private readonly messageReceipts: MessageReceipts;
-  private readonly agentMessageQueue: AgentMessageQueueDispatcher;
   private readonly sidebarSync: SidebarSyncStore;
   readonly agentMessages: AgentMessageDelivery;
   private readonly askThreads: AskAgentThreads | undefined;
@@ -1004,14 +1002,6 @@ export class VoiceAssistantWebSocketServer {
         this.logger.error({ err, agentId }, "Failed to emit agent queue update"),
     });
     this.messageReceipts = new MessageReceipts(join(paseoHome, "agent-requests"));
-    this.agentMessageQueue = new AgentMessageQueueDispatcher({
-      agentManager,
-      agentStorage,
-      agentMessages: this.agentMessages,
-      logger: this.logger.child({ module: "agent-message-queue" }),
-      paseoHome,
-    });
-    this.agentMessageQueue.attach();
     this.sidebarSync = new SidebarSyncStore(join(paseoHome, "sidebar-sync.json"));
     this.creationService = new CreationService(
       join(paseoHome, "creations"),
@@ -1502,14 +1492,8 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
-  /** See `AgentMessageQueueDispatcher.drainStoredQueues`. Daemon start only. */
-  public drainStoredAgentQueues(): Promise<void> {
-    return this.agentMessageQueue.drainStoredQueues();
-  }
-
   public async close(): Promise<void> {
     this.prepareForShutdown();
-    this.agentMessageQueue.detach();
     this.networkTunnel.close();
     this.agentQueue.close();
     this.connectedClientsNotifier.close();
@@ -2070,7 +2054,6 @@ export class VoiceAssistantWebSocketServer {
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       messageReceipts: this.messageReceipts,
-      agentMessageQueue: this.agentMessageQueue,
       sidebarSync: this.sidebarSync,
       agentMessages: this.agentMessages,
       askThreads: this.askThreads,
@@ -2819,6 +2802,8 @@ export class VoiceAssistantWebSocketServer {
         nonAgentMessageQueue: true,
         // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         agentMessageQueue: true,
+        // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+        agentQueueControls: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
@@ -2838,10 +2823,6 @@ export class VoiceAssistantWebSocketServer {
         agentProfiles: true,
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: true,
-        // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02.
-        messageQueue: true,
-        // COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-        messageQueueControls: true,
         // COMPAT(providerDisabledModels): added in v0.11.2, remove gate after 2027-04-08.
         providerDisabledModels: true,
         // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.

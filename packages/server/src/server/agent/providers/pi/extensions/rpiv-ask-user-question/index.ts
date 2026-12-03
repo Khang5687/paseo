@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AgentMetadata, AgentPermissionRequest } from "../../../../agent-sdk-types.js";
 import { readQuestionAnswerList } from "../../../../question-answers.js";
 import type { PiExtension, PiExtensionDialog, PiExtensionUiResponse } from "../contract.js";
+import { resolveAllowedExtensionUiAnswer } from "../../extension-ui-answer.js";
 
 const Params = z
   .object({
@@ -178,8 +179,35 @@ export const rpivAskUserQuestion: PiExtension = {
       },
       respondToPermission(request, response) {
         if (!active || request.id !== `${PERMISSION_PREFIX}${active.callId}`) return undefined;
-        active.input = response.behavior === "allow" ? (response.updatedInput ?? null) : null;
-        active.cancelled = !active.input;
+        if (response.behavior === "deny") {
+          active.input = null;
+          active.cancelled = true;
+        } else {
+          const input: AgentMetadata = response.updatedInput ?? {};
+          if (active.questions.length === 1) {
+            const [question] = active.questions;
+            const answerList = answerFor(input, question);
+            const chosen = resolveAllowedExtensionUiAnswer(request, response, {
+              answer: answerList ? answerList.join(", ") : null,
+              labels: question.options.map((option) => option.label),
+              answerHeader: question.header,
+            });
+            active.input = answerList ? input : { answers: { [question.header]: chosen } };
+          } else {
+            const missing = active.questions.find(
+              (question) => answerFor(input, question) === null,
+            );
+            if (missing) {
+              resolveAllowedExtensionUiAnswer(request, response, {
+                answer: null,
+                labels: [],
+                answerHeader: missing.header,
+              });
+            }
+            active.input = input;
+          }
+          active.cancelled = false;
+        }
         const deferred = active.deferred;
         active.deferred = null;
         return {

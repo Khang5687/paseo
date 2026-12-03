@@ -175,10 +175,7 @@ import type {
   AgentSkillSelection,
   AgentSkillsStatus,
   AgentSkillsSaveResult,
-  AgentQueuedMessagePayload,
-  AgentQueuedMessageSummaryPayload,
   AgentQuestionAnswer,
-  AgentAttachment,
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
   VoiceAttachMediaResponsePayload,
@@ -275,6 +272,8 @@ const PROJECT_GITHUB_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
+  /** Import into a fresh workspace for `cwd` instead of the workspace already open there. */
+  newWorkspace?: boolean;
   labels?: Record<string, string>;
 }
 
@@ -1301,6 +1300,10 @@ export type AgentQueuePromotePayload = CorrelatedResponsePayload<"agent.queue.pr
 export type AgentQueuePromoteResult =
   | { promoted: true }
   | { promoted: false; reason: "not_found" | "already_dispatching" };
+/** Fork: the answer to a queue move. */
+export type AgentQueueControlResult =
+  | { done: true }
+  | { done: false; reason: "not_found" | "already_dispatching" };
 
 type PluginCatalogResponseEntry =
   CorrelatedResponsePayload<"plugin.catalog.get.response">["plugins"][number];
@@ -2955,74 +2958,6 @@ export class DaemonClientCore {
     }
   }
 
-  // Agent message queue (daemon-owned). Gate on `serverInfo.features.messageQueue`.
-
-  async addQueuedAgentMessage(
-    input: {
-      agentId: string;
-      text: string;
-      images?: AgentQueuedMessagePayload["images"];
-      attachments?: AgentAttachment[];
-      attachmentRefs?: AgentQueuedMessagePayload["attachmentRefs"];
-    },
-    requestId?: string,
-  ): Promise<AgentQueuedMessageSummaryPayload> {
-    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.add.response">({
-      requestId,
-      message: {
-        type: "agent.queue.add.request",
-        agentId: input.agentId,
-        text: input.text,
-        images: input.images,
-        attachments: input.attachments,
-        attachmentRefs: input.attachmentRefs,
-      },
-    });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to queue agent message");
-    }
-    return response.message;
-  }
-
-  async removeQueuedAgentMessage(
-    input: { agentId: string; messageId: string },
-    requestId?: string,
-  ): Promise<AgentQueuedMessagePayload> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.remove.response">({
-        requestId,
-        message: {
-          type: "agent.queue.remove.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-        },
-      });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to remove queued agent message");
-    }
-    return response.message;
-  }
-
-  async updateQueuedAgentMessage(
-    input: { agentId: string; messageId: string; text: string },
-    requestId?: string,
-  ): Promise<AgentQueuedMessageSummaryPayload> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.update.response">({
-        requestId,
-        message: {
-          type: "agent.queue.update.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          text: input.text,
-        },
-      });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to update queued agent message");
-    }
-    return response.message;
-  }
-
   /** Saves a half-written answer to an open question. Needs `features.questionAnswers`. */
   async setAgentQuestionAnswer(
     input: { agentId: string; questionId: string; answer: AgentQuestionAnswer },
@@ -3146,81 +3081,6 @@ export class DaemonClientCore {
       throw new Error(response.error);
     }
     return response.accepted;
-  }
-
-  async sendQueuedAgentMessageNow(
-    input: { agentId: string; messageId: string; activeTurnBehavior?: ActiveTurnBehavior },
-    requestId?: string,
-  ): Promise<void> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.send_now.response">({
-        requestId,
-        message: {
-          type: "agent.queue.send_now.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          activeTurnBehavior: input.activeTurnBehavior,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to send queued agent message");
-    }
-  }
-
-  // Queue controls. Gate on `serverInfo.features.messageQueueControls`.
-
-  async moveQueuedAgentMessage(
-    input: { agentId: string; messageId: string; toIndex: number },
-    requestId?: string,
-  ): Promise<void> {
-    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.move.response">(
-      {
-        requestId,
-        message: {
-          type: "agent.queue.move.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          toIndex: input.toIndex,
-        },
-      },
-    );
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to move queued agent message");
-    }
-  }
-
-  async clearQueuedAgentMessages(input: { agentId: string }, requestId?: string): Promise<number> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.clear.response">({
-        requestId,
-        message: {
-          type: "agent.queue.clear.request",
-          agentId: input.agentId,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to clear queued agent messages");
-    }
-    return response.removedCount;
-  }
-
-  async setAgentQueuePaused(
-    input: { agentId: string; paused: boolean },
-    requestId?: string,
-  ): Promise<boolean> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.set_paused.response">({
-        requestId,
-        message: {
-          type: "agent.queue.set_paused.request",
-          agentId: input.agentId,
-          paused: input.paused,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to set agent queue paused state");
-    }
-    return response.paused;
   }
 
   sendHeartbeat(params: {
@@ -5069,6 +4929,7 @@ export class DaemonClientCore {
         : { provider: input.provider, sessionId: input.sessionId }),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.newWorkspace ? { newWorkspace: true } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
     });
 
@@ -5396,6 +5257,65 @@ export class DaemonClientCore {
     // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
     if (this.lastServerInfoMessage?.features?.agentMessageQueue !== true) {
       throw new Error("Update the host to view or manage an agent's message queue.");
+    }
+  }
+
+  /** Fork: puts a queued message at `toIndex` of the line. */
+  async moveAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    toIndex: number,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueueControlResult> {
+    this.assertAgentQueueControlsSupported();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.move.response">({
+      requestId: options.requestId,
+      timeout: options.timeout,
+      message: { type: "agent.queue.move.request", agentId, messageId, toIndex },
+    });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.success) return { done: true };
+    return { done: false, reason: payload.reason ?? "not_found" };
+  }
+
+  /** Fork: drops every queued message a dispatch does not have yet. Returns how many. */
+  async clearAgentQueue(
+    agentId: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<number> {
+    this.assertAgentQueueControlsSupported();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.clear.response">(
+      {
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.clear.request", agentId },
+      },
+    );
+    if (payload.error) throw new Error(payload.error);
+    return payload.removedCount;
+  }
+
+  /** Fork: pauses or resumes the queue. Returns whether it is paused now. */
+  async setAgentQueuePaused(
+    agentId: string,
+    paused: boolean,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<boolean> {
+    this.assertAgentQueueControlsSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.set_paused.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.set_paused.request", agentId, paused },
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.paused;
+  }
+
+  private assertAgentQueueControlsSupported(): void {
+    // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+    if (this.lastServerInfoMessage?.features?.agentQueueControls !== true) {
+      throw new Error("Update the host to reorder, clear, or pause an agent's message queue.");
     }
   }
 

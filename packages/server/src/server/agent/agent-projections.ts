@@ -1,8 +1,6 @@
 import { isSameOrDescendantPath } from "../path-utils.js";
 import type {
   AgentListItemPayload,
-  AgentQueuedMessagePayload,
-  AgentQueuedMessageSummaryPayload,
   AgentSnapshotPayload,
   RecentProviderSessionDescriptorPayload,
 } from "../messages.js";
@@ -111,14 +109,9 @@ export function toStoredAgentRecord(
     internal: options?.internal,
     ...(agent.background ? { background: true } : {}),
     owner: agent.owner,
-    queuedMessages: agent.queuedMessages,
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
-    ...(agent.queuePaused ? { queuePaused: true } : {}),
-    ...(agent.queuePaused && agent.queuePauseReason
-      ? { queuePauseReason: agent.queuePauseReason }
-      : {}),
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
   } satisfies StoredAgentRecord;
 }
@@ -174,7 +167,7 @@ export function toAgentPayload(
     labels: agent.labels,
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
-    ...projectStoredQueue(agent),
+    ...projectChatPause(agent),
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
@@ -357,7 +350,7 @@ export function buildStoredAgentPayload(
     archivedAt: record.archivedAt ?? null,
     ...visibilityFlags(record),
     labels: normalizeLabels(record.labels),
-    ...projectStoredQueue(record),
+    ...projectChatPause(record),
     ...projectOpenQuestions(record.openQuestions),
     ...projectOwnerTodos(record.ownerTodos),
     metadata: record.metadata,
@@ -367,21 +360,11 @@ export function buildStoredAgentPayload(
   };
 }
 
-function projectStoredQueue(
-  record: Pick<
-    StoredAgentRecord,
-    "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"
-  >,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason" | "pausedAt"> {
-  return {
-    queuedMessages: (record.queuedMessages ?? []).map(summarizeQueuedMessage),
-    ...(record.queuePaused ? { queuePaused: true } : {}),
-    ...(record.queuePaused && record.queuePauseReason
-      ? { queuePauseReason: record.queuePauseReason }
-      : {}),
-    // Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
-    ...(record.pausedAt ? { pausedAt: record.pausedAt } : {}),
-  };
+// Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+function projectChatPause(
+  record: Pick<StoredAgentRecord, "pausedAt">,
+): Pick<AgentSnapshotPayload, "pausedAt"> {
+  return record.pausedAt ? { pausedAt: record.pausedAt } : {};
 }
 
 // An agent with nothing open carries no field, so old records and snapshots stay unchanged.
@@ -395,20 +378,6 @@ function projectOwnerTodos(
   todos: AgentSnapshotPayload["ownerTodos"],
 ): Pick<AgentSnapshotPayload, "ownerTodos"> {
   return todos?.length ? { ownerTodos: todos } : {};
-}
-
-// Snapshots carry summaries only: image bytes stay in the record and are
-// replayed by the daemon on dispatch.
-export function summarizeQueuedMessage(
-  message: AgentQueuedMessagePayload,
-): AgentQueuedMessageSummaryPayload {
-  return {
-    id: message.id,
-    text: message.text,
-    imageCount: message.images.length,
-    attachmentCount: message.attachments.length,
-    createdAt: message.createdAt,
-  };
 }
 
 export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListItemPayload {

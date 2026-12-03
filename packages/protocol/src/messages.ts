@@ -1089,25 +1089,6 @@ const AgentActiveTurnPayloadSchema = z.object({
   startedAt: z.string().nullable(),
 });
 
-/**
- * Queue entry as pushed on every agent snapshot. Image bytes and structured
- * attachments stay off the snapshot: images are large and attachments are a
- * discriminated union an older client could fail to parse. Both come back in
- * full from `agent.queue.remove.response` when a client pulls an entry into
- * its composer for editing.
- */
-export const AgentQueuedMessageSummaryPayloadSchema = z.object({
-  id: z.string(),
-  text: z.string(),
-  imageCount: z.number().int().nonnegative(),
-  attachmentCount: z.number().int().nonnegative(),
-  createdAt: z.string(),
-});
-
-export type AgentQueuedMessageSummaryPayload = z.infer<
-  typeof AgentQueuedMessageSummaryPayloadSchema
->;
-
 export const AgentBackgroundWorkSummarySchema = z.object({
   count: z.number().int().nonnegative(),
   /** Defaults to the total count when omitted. */
@@ -1285,13 +1266,6 @@ export const AgentSnapshotPayloadSchema = z.object({
     .optional(),
   archivedAt: z.string().nullable().optional(),
   providerUnavailable: z.boolean().optional(),
-  // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02. Absent on older daemons.
-  queuedMessages: z.array(AgentQueuedMessageSummaryPayloadSchema).optional(),
-  // COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24. Absent = not paused.
-  queuePaused: z.boolean().optional(),
-  // COMPAT(queuePauseReason): added in v0.13.x, remove gate after 2027-10-27. Set only while
-  // queuePaused, when the daemon paused the queue because it could not send the head entry.
-  queuePauseReason: z.string().optional(),
   // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
   // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
   pausedAt: z.string().optional(),
@@ -2559,6 +2533,9 @@ export const ImportAgentRequestMessageSchema = z.object({
   providerHandleId: z.string().optional(),
   cwd: z.string().optional(),
   workspaceId: z.string().optional(),
+  // Import into a fresh workspace for `cwd` instead of the workspace already open there.
+  // Daemons that predate this field ignore it and reuse that workspace.
+  newWorkspace: z.boolean().optional(),
   labels: z.record(z.string(), z.string()).optional(),
   requestId: z.string(),
 });
@@ -2716,6 +2693,32 @@ export const AgentQueuePromoteRequestMessageSchema = z.object({
   messageId: z.string(),
   activeTurnBehavior: ActiveTurnBehaviorSchema,
   requestId: z.string(),
+});
+
+// COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+// Fork: the owner moves a queued message to a new place in line. Same name and shape as the
+// retired fork queue's move.
+export const AgentQueueMoveRequestMessageSchema = z.object({
+  type: z.literal("agent.queue.move.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  messageId: z.string(),
+  toIndex: z.number().int().nonnegative(),
+});
+
+// Fork: the owner drops every queued message for an agent.
+export const AgentQueueClearRequestMessageSchema = z.object({
+  type: z.literal("agent.queue.clear.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+});
+
+// Fork: the owner pauses or resumes an agent's queue. Paused is the hold a Stop leaves.
+export const AgentQueueSetPausedRequestMessageSchema = z.object({
+  type: z.literal("agent.queue.set_paused.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  paused: z.boolean(),
 });
 
 export const ProviderSubagentTimelineRequestMessageSchema = z.object({
@@ -3917,42 +3920,6 @@ export const WorkspaceMarkUnreadRequestSchema = z.object({
   requestId: z.string(),
 });
 
-// ============================================================================
-// Agent message queue (daemon-owned)
-// ============================================================================
-
-// Full queued message as the daemon stores it. Snapshots carry the summary
-// (counts instead of bytes); the daemon replays the full payload on dispatch.
-export const AgentQueuedMessagePayloadSchema = z.object({
-  id: z.string(),
-  text: z.string(),
-  createdAt: z.string(),
-  images: z.array(ImageAttachmentSchema),
-  attachments: z.array(AgentAttachmentSchema),
-  // Inline `[Image #N]`/`[File #N]` labels, replayed on dispatch like `send_agent_message`'s.
-  // Absent on entries queued by clients or daemons predating queued refs.
-  attachmentRefs: z.array(InlineAttachmentRefSchema).optional(),
-});
-
-export type AgentQueuedMessagePayload = z.infer<typeof AgentQueuedMessagePayloadSchema>;
-
-export const AgentQueueAddRequestSchema = z.object({
-  type: z.literal("agent.queue.add.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  text: z.string(),
-  images: z.array(ImageAttachmentSchema).optional(),
-  attachments: z.array(AgentAttachmentSchema).optional(),
-  attachmentRefs: z.array(InlineAttachmentRefSchema).optional(),
-});
-
-export const AgentQueueRemoveRequestSchema = z.object({
-  type: z.literal("agent.queue.remove.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  messageId: z.string(),
-});
-
 // COMPAT(questionAnswers): fork, gated on `features.questionAnswers`.
 export const AgentQuestionAnswerSetRequestSchema = z.object({
   type: z.literal("agent.question.answer.set.request"),
@@ -3978,46 +3945,6 @@ export const AgentPermissionDraftSetRequestSchema = z.object({
   agentId: z.string(),
   permissionId: z.string(),
   draft: AgentPermissionDraftSchema,
-});
-
-export const AgentQueueUpdateRequestSchema = z.object({
-  type: z.literal("agent.queue.update.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  messageId: z.string(),
-  text: z.string(),
-});
-
-export const AgentQueueSendNowRequestSchema = z.object({
-  type: z.literal("agent.queue.send_now.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  messageId: z.string(),
-  activeTurnBehavior: ActiveTurnBehaviorSchema.optional(),
-});
-
-// COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-export const AgentQueueMoveRequestSchema = z.object({
-  type: z.literal("agent.queue.move.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  messageId: z.string(),
-  toIndex: z.number().int().nonnegative(),
-});
-
-// COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-export const AgentQueueClearRequestSchema = z.object({
-  type: z.literal("agent.queue.clear.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-});
-
-// COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-export const AgentQueueSetPausedRequestSchema = z.object({
-  type: z.literal("agent.queue.set_paused.request"),
-  requestId: z.string(),
-  agentId: z.string(),
-  paused: z.boolean(),
 });
 
 // Highlighted diff token schema
@@ -4744,6 +4671,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueSyncRequestMessageSchema,
   AgentQueueWithdrawRequestMessageSchema,
   AgentQueuePromoteRequestMessageSchema,
+  AgentQueueMoveRequestMessageSchema,
+  AgentQueueClearRequestMessageSchema,
+  AgentQueueSetPausedRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
@@ -4817,16 +4747,9 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CreationSubscribeRequestSchema,
   WorkspaceClearAttentionRequestSchema,
   WorkspaceMarkUnreadRequestSchema,
-  AgentQueueAddRequestSchema,
-  AgentQueueRemoveRequestSchema,
-  AgentQueueUpdateRequestSchema,
   AgentQuestionAnswerSetRequestSchema,
   AgentTodoDoneRequestSchema,
   AgentPermissionDraftSetRequestSchema,
-  AgentQueueSendNowRequestSchema,
-  AgentQueueMoveRequestSchema,
-  AgentQueueClearRequestSchema,
-  AgentQueueSetPausedRequestSchema,
   FileExplorerRequestSchema,
   FileSubscribeRequestSchema,
   DirectorySubscribeRequestSchema,
@@ -5509,6 +5432,9 @@ export const ServerInfoStatusPayloadSchema = z
         nonAgentMessageQueue: z.boolean().optional(),
         // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
         agentMessageQueue: z.boolean().optional(),
+        // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+        // Fork: daemon supports agent.queue.move/clear/set_paused on upstream's queue.
+        agentQueueControls: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
@@ -5531,12 +5457,6 @@ export const ServerInfoStatusPayloadSchema = z
         agentProfiles: z.boolean().optional(),
         // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
         agentConfigApply: z.boolean().optional(),
-        // COMPAT(messageQueue): added in v0.10.0, remove gate after 2027-10-02 once daemon floor >= v0.10.0.
-        // Daemon owns the per-agent message queue (agent.queue.* RPCs, queuedMessages on snapshots).
-        messageQueue: z.boolean().optional(),
-        // COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-        // Daemon supports agent.queue.move/clear/set_paused and queuePaused on snapshots.
-        messageQueueControls: z.boolean().optional(),
         // COMPAT(providerDisabledModels): added in v0.11.2, remove gate after 2027-04-08.
         // Daemon honors agents.providers.<id>.disabledModels and sends snapshot disabledModels.
         providerDisabledModels: z.boolean().optional(),
@@ -6799,6 +6719,39 @@ export const AgentQueuePromoteResponseMessageSchema = z.object({
   }),
 });
 
+export const AgentQueueMoveResponseMessageSchema = z.object({
+  type: z.literal("agent.queue.move.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    success: z.boolean(),
+    reason: AgentQueueMissReasonSchema.nullable().optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentQueueClearResponseMessageSchema = z.object({
+  type: z.literal("agent.queue.clear.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    removedCount: z.number().int().nonnegative(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentQueueSetPausedResponseMessageSchema = z.object({
+  type: z.literal("agent.queue.set_paused.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    paused: z.boolean(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ProviderSubagentTimelineResponseMessageSchema = z.object({
   type: z.literal("agent.provider_subagents.timeline.get.response"),
   payload: z.object({
@@ -7066,29 +7019,6 @@ export const WorkspaceMarkUnreadResponseSchema = z.object({
   }),
 });
 
-export const AgentQueueAddResponseSchema = z.object({
-  type: z.literal("agent.queue.add.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    message: AgentQueuedMessageSummaryPayloadSchema.nullable(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueRemoveResponseSchema = z.object({
-  type: z.literal("agent.queue.remove.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    /** The removed entry in full, so the caller can restore it into a composer. */
-    message: AgentQueuedMessagePayloadSchema.nullable(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
 export const AgentQuestionAnswerSetResponseSchema = z.object({
   type: z.literal("agent.question.answer.set.response"),
   payload: z.object({
@@ -7121,59 +7051,6 @@ export const AgentPermissionDraftSetResponseSchema = z.object({
     permissionId: z.string(),
     // False when the box is no longer pending or a newer draft already won.
     accepted: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueUpdateResponseSchema = z.object({
-  type: z.literal("agent.queue.update.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    message: AgentQueuedMessageSummaryPayloadSchema.nullable(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueSendNowResponseSchema = z.object({
-  type: z.literal("agent.queue.send_now.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueMoveResponseSchema = z.object({
-  type: z.literal("agent.queue.move.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueClearResponseSchema = z.object({
-  type: z.literal("agent.queue.clear.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    removedCount: z.number(),
-    success: z.boolean(),
-    error: z.string().nullable(),
-  }),
-});
-
-export const AgentQueueSetPausedResponseSchema = z.object({
-  type: z.literal("agent.queue.set_paused.response"),
-  payload: z.object({
-    requestId: z.string(),
-    agentId: z.string(),
-    paused: z.boolean(),
-    success: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -9628,6 +9505,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueSyncResponseMessageSchema,
   AgentQueueWithdrawResponseMessageSchema,
   AgentQueuePromoteResponseMessageSchema,
+  AgentQueueMoveResponseMessageSchema,
+  AgentQueueClearResponseMessageSchema,
+  AgentQueueSetPausedResponseMessageSchema,
   AgentQueueUpdateMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,
@@ -9643,16 +9523,9 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CreationSubscribeResponseSchema,
   WorkspaceClearAttentionResponseSchema,
   WorkspaceMarkUnreadResponseSchema,
-  AgentQueueAddResponseSchema,
-  AgentQueueRemoveResponseSchema,
-  AgentQueueUpdateResponseSchema,
   AgentQuestionAnswerSetResponseSchema,
   AgentTodoDoneResponseSchema,
   AgentPermissionDraftSetResponseSchema,
-  AgentQueueSendNowResponseSchema,
-  AgentQueueMoveResponseSchema,
-  AgentQueueClearResponseSchema,
-  AgentQueueSetPausedResponseSchema,
   SendAgentMessageResponseMessageSchema,
   AgentProviderSwitchResponseMessageSchema,
   SetVoiceModeResponseMessageSchema,
@@ -10302,23 +10175,9 @@ export type ProjectGithubCloneProtocol = z.infer<typeof ProjectGithubCloneProtoc
 export type ArchiveWorkspaceRequest = z.infer<typeof ArchiveWorkspaceRequestSchema>;
 export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttentionRequestSchema>;
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
-export type AgentQueueAddRequest = z.infer<typeof AgentQueueAddRequestSchema>;
-export type AgentQueueRemoveRequest = z.infer<typeof AgentQueueRemoveRequestSchema>;
-export type AgentQueueUpdateRequest = z.infer<typeof AgentQueueUpdateRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
 export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
-export type AgentQueueSendNowRequest = z.infer<typeof AgentQueueSendNowRequestSchema>;
-export type AgentQueueMoveRequest = z.infer<typeof AgentQueueMoveRequestSchema>;
-export type AgentQueueClearRequest = z.infer<typeof AgentQueueClearRequestSchema>;
-export type AgentQueueSetPausedRequest = z.infer<typeof AgentQueueSetPausedRequestSchema>;
-export type AgentQueueAddResponse = z.infer<typeof AgentQueueAddResponseSchema>;
-export type AgentQueueRemoveResponse = z.infer<typeof AgentQueueRemoveResponseSchema>;
-export type AgentQueueUpdateResponse = z.infer<typeof AgentQueueUpdateResponseSchema>;
-export type AgentQueueSendNowResponse = z.infer<typeof AgentQueueSendNowResponseSchema>;
-export type AgentQueueMoveResponse = z.infer<typeof AgentQueueMoveResponseSchema>;
-export type AgentQueueClearResponse = z.infer<typeof AgentQueueClearResponseSchema>;
-export type AgentQueueSetPausedResponse = z.infer<typeof AgentQueueSetPausedResponseSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;
 export type FileExplorerResponse = z.infer<typeof FileExplorerResponseSchema>;
 export type FileVersion = z.infer<typeof FileVersionSchema>;

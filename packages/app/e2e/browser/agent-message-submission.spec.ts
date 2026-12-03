@@ -433,7 +433,7 @@ async function expectInterruptedTurnOrderAfterReconnect(
     await submitMessage(page, prompt);
     const promptRow = page.getByTestId("user-message").filter({ hasText: prompt });
     await expect(promptRow).toBeVisible();
-    await gate.waitForServerMessage("agent.queue.send_now.response");
+    await gate.waitForServerMessage("send_agent_message_response");
     await gate.drop();
     await agent.client.waitForFinish(agent.agentId, 30_000);
     gate.setAgentStreamSuppressed(false);

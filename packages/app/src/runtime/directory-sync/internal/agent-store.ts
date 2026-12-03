@@ -98,12 +98,11 @@ export class AgentStoreProjection {
 
   applyDelta(delta: AgentDirectoryDelta): {
     agentId: string;
-    stoppedRunning: boolean;
     agent?: Agent;
   } {
     if (delta.kind === "remove") {
       this.removeFromDirectory(delta.agentId);
-      return { agentId: delta.agentId, stoppedRunning: false };
+      return { agentId: delta.agentId };
     }
     const normalized = normalizeAgentSnapshot(delta.agent, this.serverId);
     const session = useSessionStore.getState().sessions[this.serverId];
@@ -129,7 +128,6 @@ export class AgentStoreProjection {
     useSessionStore.getState().setAgentLastActivity(accepted.id, accepted.lastActivityAt);
     return {
       agentId: accepted.id,
-      stoppedRunning: previous?.turn.phase === "open" && accepted.turn.phase === "idle",
       agent: accepted,
     };
   }
@@ -198,7 +196,6 @@ export class AgentStoreProjection {
       next.delete(agentId);
       return next;
     });
-    store.setQueuedMessages(this.serverId, removeKey);
     store.setInitializingAgents(this.serverId, removeKey);
     store.setPendingPermissions(this.serverId, (current) => {
       const next = new Map(current);

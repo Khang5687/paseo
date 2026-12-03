@@ -13,7 +13,6 @@ import {
   WorkspaceSetupSnapshotSchema,
   WorkspaceSetupProgressMessageSchema,
   AgentTimelineEntryPayloadSchema,
-  SessionInboundMessageSchema,
   CheckoutStatusResponseSchema,
   BranchSuggestionsRequestSchema,
   WorkspaceBaseBranchSetRequestSchema,
@@ -587,8 +586,8 @@ test("blocked setup preserves the legacy failed shape and optional provenance", 
   );
 });
 
-describe("agent message queue", () => {
-  test("snapshots without queuedMessages still parse, and old clients ignore the new field", () => {
+describe("fork message queue retirement", () => {
+  test("a snapshot from an older fork daemon with its queue fields still parses", () => {
     const base = {
       id: "agent-1",
       provider: "codex",
@@ -617,8 +616,8 @@ describe("agent message queue", () => {
       labels: {},
     };
     expect(AgentSnapshotPayloadSchema.parse(base)).toMatchObject(base);
-
-    const withQueue = {
+    // Fork daemons before the move to upstream's queue sent these on every snapshot.
+    const fromOldForkDaemon = {
       ...base,
       queuedMessages: [
         {
@@ -629,47 +628,10 @@ describe("agent message queue", () => {
           createdAt: "2026-10-02T00:00:01.000Z",
         },
       ],
+      queuePaused: true,
+      queuePauseReason: "provider refused",
     };
-    expect(AgentSnapshotPayloadSchema.parse(withQueue)).toMatchObject(withQueue);
-    // The pre-queue snapshot shape (copied from v0.9) must still accept the new payload.
-    const LegacyAgentSnapshotSchema = AgentSnapshotPayloadSchema.omit({ queuedMessages: true });
-    expect(LegacyAgentSnapshotSchema.parse(withQueue)).not.toHaveProperty("queuedMessages");
-  });
-
-  test("queue RPC request/response pairs round-trip", () => {
-    const add = {
-      type: "agent.queue.add.request",
-      requestId: "r1",
-      agentId: "agent-1",
-      text: "queued text",
-      attachments: [{ type: "text", mimeType: "text/plain", title: "note", text: "context" }],
-    };
-    expect(SessionInboundMessageSchema.parse(add)).toEqual(add);
-    const remove = {
-      type: "agent.queue.remove.response",
-      payload: {
-        requestId: "r2",
-        agentId: "agent-1",
-        message: {
-          id: "q-1",
-          text: "queued text",
-          createdAt: "2026-10-02T00:00:01.000Z",
-          images: [],
-          attachments: [{ type: "text", mimeType: "text/plain", title: "note", text: "context" }],
-        },
-        success: true,
-        error: null,
-      },
-    };
-    expect(SessionOutboundMessageSchema.parse(remove)).toEqual(remove);
-    const sendNow = {
-      type: "agent.queue.send_now.request",
-      requestId: "r3",
-      agentId: "agent-1",
-      messageId: "q-1",
-      activeTurnBehavior: "steer",
-    };
-    expect(SessionInboundMessageSchema.parse(sendNow)).toEqual(sendNow);
+    expect(AgentSnapshotPayloadSchema.parse(fromOldForkDaemon)).toMatchObject(base);
   });
 });
 
