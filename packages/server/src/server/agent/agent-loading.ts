@@ -150,6 +150,7 @@ export async function ensureAgentLoaded(
           openQuestions: record.openQuestions,
           ownerTodos: record.ownerTodos,
           ownerTodosDone: record.ownerTodosDone,
+          approveProjectResources: !record.archivedAt,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,
       );

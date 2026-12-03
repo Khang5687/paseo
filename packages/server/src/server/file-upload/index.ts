@@ -1,10 +1,10 @@
 import { constants } from "node:fs";
-import { appendFile, open, realpath, stat } from "node:fs/promises";
+import { appendFile, open, realpath, stat, writeFile } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
-import type { UploadedImage } from "@getpaseo/protocol/messages";
+import type { UploadedFileAttachment, UploadedImage } from "@getpaseo/protocol/messages";
 import { FILE_COPY_UPLOAD_NAME } from "../file-copies/uploads.js";
 import type { AgentAttachment, FileUploadRequest, FileUploadResponse } from "../messages.js";
 import {
@@ -80,6 +80,28 @@ export async function readUploadedImageFile(input: {
   } finally {
     await handle.close();
   }
+}
+
+/** Saves an image a client sent inline, so records can name the file instead of its bytes. */
+export async function writeUploadedImage(input: {
+  paseoHome: string;
+  data: string;
+  mimeType: string;
+}): Promise<UploadedFileAttachment & { role: "image" }> {
+  const bytes = Buffer.from(input.data, "base64");
+  const subtype = input.mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "bin";
+  const fileName = `image.${subtype}`;
+  const file = await createUploadFile(input.paseoHome, fileName);
+  await writeFile(file.path, bytes);
+  return {
+    type: "uploaded_file",
+    role: "image",
+    id: file.id,
+    fileName,
+    mimeType: input.mimeType,
+    size: bytes.byteLength,
+    path: file.path,
+  };
 }
 
 interface FileUploadStoreOptions {

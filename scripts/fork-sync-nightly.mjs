@@ -5,22 +5,22 @@
 //
 //   node scripts/fork-sync-nightly.mjs               run fork-sync --apply-if-green once
 //   node scripts/fork-sync-nightly.mjs --dry-run     rehearse: fork-sync --no-check (merge and report,
-//                                                    never pushes), and print the agent it would start
+//                                                    never pushes), and print the message it would send
 //   node scripts/fork-sync-nightly.mjs install       write the timer and service units and enable the timer
 //   node scripts/fork-sync-nightly.mjs uninstall     disable and remove them
 //   --checkout <path>   (install) the main checkout the timer runs in (default: this repo's main checkout)
-//   --assume-exit <n>   skip fork-sync and act as if it exited n (tests the agent step; pair with --dry-run)
+//   --assume-exit <n>   skip fork-sync and act as if it exited n (tests the message step; pair with --dry-run)
 //
 // What happens after fork-sync, by its exit code: 0 (level with upstream, or merged and pushed
-// green) nothing more; 3 (another fork-sync runs) skip; 1 (checks failed) or 2 (conflicts) start
-// ONE omp Sonnet 5.5 agent labelled topic=paseo-upstream-sync that resolves it, unless one is
-// already running. The agent is a plain `paseo run`, so it outlives this process.
+// green) nothing more; 3 (another fork-sync runs) skip; 1 (checks failed) or 2 (conflicts) send
+// ONE message to the Paseo manager (the live agent labelled topic=paseo-manager), once until the
+// outcome changes. It never starts an agent: the manager resolves it or asks the owner.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { paseoCli, syncAgentPrompt, syncOutcome } from "./fork-build-lib.mjs";
+import { paseoCli, syncManagerMessage, syncOutcome } from "./fork-build-lib.mjs";
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
@@ -44,6 +44,8 @@ const commonDir = path.resolve(
 const mainCheckout = path.dirname(commonDir);
 const syncWorktree = path.join(path.dirname(mainCheckout), "paseo-sync");
 const reportPath = path.join(os.homedir(), ".paseo-fork-sync", "last-report.md");
+// The exit code the manager was last told about; cleared when the sync ends green.
+const notifiedPath = path.join(os.homedir(), ".paseo-fork-sync", "last-notified");
 
 const unitDir = path.join(os.homedir(), ".config/systemd/user");
 const SERVICE = "paseo-fork-sync.service";
@@ -61,8 +63,7 @@ else {
 function run() {
   // Test terminals run the owner's rc files, and a .bashrc that attaches to tmux over SSH would
   // type the tests' input into the live session; fork scripts also expect a bash SHELL. The
-  // resolver agent must start as a top-level agent, not in the workspace of whoever ran this by
-  // hand, so the caller's agent variables go too (the timer has none).
+  // caller's agent variables go too, so a hand run behaves like the timer (which has none).
   const dropped = new Set(["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]);
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -87,57 +88,53 @@ function run() {
   }
   const outcome = syncOutcome(code);
   log(`fork-sync exit ${code}: ${outcome.note}`);
+  if (outcome.kind === "done") rmSync(notifiedPath, { force: true });
   if (outcome.kind === "done" || outcome.kind === "skip") return 0;
   if (outcome.kind === "crash") return code;
 
-  const prompt = syncAgentPrompt({
+  const message = syncManagerMessage({
     code,
     why: outcome.note,
     reportPath,
     checkout: mainCheckout,
     worktree: syncWorktree,
   });
-  const cli = paseoCli();
-  const title = `Upstream sync ${new Date().toISOString().slice(0, 10)}`;
-  const runArgs = [
-    "run",
-    "--no-wait",
-    "--provider",
-    "omp/anthropic/claude-sonnet-5-5",
-    "--thinking",
-    "medium",
-    "--title",
-    title,
-    "--label",
-    "topic=paseo-upstream-sync",
-    "--label",
-    "role=helper",
-    "--label",
-    "started-by=fork-sync-timer",
-    "--cwd",
-    syncWorktree,
-    prompt,
-  ];
   if (args["dry-run"]) {
-    log(`dry run: would start an agent: ${cli} ${JSON.stringify(runArgs.slice(0, -1))}\n${prompt}`);
+    log(`dry run: would send the Paseo manager:\n${message}`);
     return 0;
   }
-  if (resolverRunning(cli, env)) {
-    log("an upstream-sync agent is already running; not starting another");
+  const told = existsSync(notifiedPath) ? readFileSync(notifiedPath, "utf8").trim() : "";
+  if (told === String(code)) {
+    log("the Paseo manager already knows about this outcome; not sending again");
     return 0;
   }
-  const started = spawnSync(cli, runArgs, { env, encoding: "utf8" });
-  log(`paseo run exit ${started.status}\n${started.stdout}${started.stderr}`);
-  return started.status === 0 ? 0 : 1;
+  const cli = paseoCli();
+  const manager = findManager(cli, env);
+  if (!manager) {
+    log(
+      "no live agent labelled topic=paseo-manager; the build summaries still say the sync failed",
+    );
+    return 1;
+  }
+  const messageFile = path.join(os.homedir(), ".paseo-fork-sync", "manager-message.md");
+  writeFileSync(messageFile, message);
+  const sent = spawnSync(cli, ["send", manager, "--prompt-file", messageFile, "--no-wait"], {
+    env,
+    encoding: "utf8",
+  });
+  log(`send to ${manager}: exit ${sent.status}\n${sent.stdout}${sent.stderr}`);
+  if (sent.status !== 0) return 1;
+  writeFileSync(notifiedPath, `${code}\n`);
+  return 0;
 }
 
-function resolverRunning(cli, env) {
-  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-upstream-sync", "--json"], {
+function findManager(cli, env) {
+  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-manager", "--json"], {
     env,
     encoding: "utf8",
   });
   if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
-  return JSON.parse(listed.stdout).some((agent) => agent.status === "running");
+  return JSON.parse(listed.stdout).find((agent) => agent.status !== "closed")?.id ?? null;
 }
 
 function install() {
