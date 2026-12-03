@@ -126,6 +126,7 @@ import {
 } from "./agent/timeline/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "./database/index.js";
 import { AgentStorage } from "./agent/agent-storage.js";
+import { importForkQueuedMessages } from "./agent/fork-queue-import.js";
 import { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
 import { createAgentMcpServer } from "./agent/mcp-server.js";
@@ -1125,6 +1126,12 @@ async function assemblePaseoDaemon({
     agentStorage,
   );
   await agentStorage.initialize();
+  await importForkQueuedMessages({
+    storage: agentStorage,
+    store: agentMessageQueueStore,
+    paseoHome: config.paseoHome,
+    logger,
+  });
   const agentDrafts = new AgentDraftService({
     storage: agentStorage,
     paseoHome: config.paseoHome,
