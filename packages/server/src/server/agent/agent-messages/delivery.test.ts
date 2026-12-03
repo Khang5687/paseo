@@ -2,7 +2,7 @@ import { AgentTurnBusyError, AgentTurnChangedError } from "../agent-prompt.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
 import { writeUploadedImage } from "../../file-upload/index.js";
 import {
   createAgentMessageDelivery,
@@ -437,6 +437,79 @@ test("a moved message is sent in its new place, and a dispatching one cannot mov
   await first.dispatched;
   expect(sent).toEqual(["c,a,b"]);
   expect(await delivery.move("chat", "a", 0)).not.toBe("moved");
+  await delivery.close();
+});
+
+// Fork: clear the queue.
+test("clear takes back every queued message but not one a dispatch has", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  let release!: () => void;
+  const inFlight = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      await inFlight;
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  clock.advance(2000);
+  await vi.waitFor(() => expect(sent).toEqual(["a"]));
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "c", source, text: "C" });
+
+  expect(await delivery.clear("chat")).toBe(2);
+  expect((await delivery.list("chat")).items.map((item) => item.id)).not.toContain("b");
+  release();
+  await first.dispatched;
+  clock.advance(2000);
+  expect(sent).toEqual(["a"]);
+  await delivery.close();
+});
+
+// Fork: pause and resume.
+test("a paused queue waits until it is resumed, and stays released after a restart", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  const store = createMemoryAgentMessageQueueStore();
+  const delivery = createAgentMessageDelivery({
+    store,
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+
+  expect(await delivery.setHeld("chat", true)).toBe(true);
+  expect((await delivery.list("chat")).held).toBe(true);
+  clock.advance(10_000);
+  expect(sent).toEqual([]);
+  await vi.waitFor(async () =>
+    expect((await store.listByRecipient("chat")).every((item) => item.held)).toBe(true),
+  );
+
+  expect(await delivery.setHeld("chat", false)).toBe(false);
+  expect((await delivery.list("chat")).held).toBe(false);
+  expect((await store.listByRecipient("chat")).some((item) => item.held)).toBe(false);
+  clock.advance(2000);
+  await first.dispatched;
+  expect(sent).toEqual(["a,b"]);
   await delivery.close();
 });
 

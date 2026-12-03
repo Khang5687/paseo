@@ -8,13 +8,22 @@ import {
   type SyncClient,
 } from "@/sync";
 import {
+  optimisticClearAgentQueue,
   optimisticMoveAgentQueueItem,
   optimisticPromoteAgentQueueItem,
   optimisticRemoveAgentQueueItem,
+  optimisticSetAgentQueuePaused,
 } from "./overlays";
 
 type AgentQueueClient = SyncClient &
-  Pick<DaemonClient, "withdrawAgentQueueItem" | "promoteAgentQueueItem" | "moveAgentQueueItem">;
+  Pick<
+    DaemonClient,
+    | "withdrawAgentQueueItem"
+    | "promoteAgentQueueItem"
+    | "moveAgentQueueItem"
+    | "clearAgentQueue"
+    | "setAgentQueuePaused"
+  >;
 
 export interface AgentQueueSnapshot {
   status: SyncStatus;
@@ -160,6 +169,38 @@ export function createAgentQueueModel({
           throw error;
         }
       }),
+    /** Fork: drops every row a dispatch does not have yet. Returns how many the host removed. */
+    clear: async (): Promise<number> => {
+      const client = connected();
+      const ids = new Set(
+        getSnapshot()
+          .items.filter((item) => item.state !== "dispatching")
+          .map((item) => item.id),
+      );
+      const overlay = optimisticClearAgentQueue(client, agentId, ids);
+      try {
+        const removed = await client.clearAgentQueue(agentId);
+        overlay.commit();
+        return removed;
+      } catch (error) {
+        overlay.rollback();
+        throw error;
+      }
+    },
+    /** Fork: pauses or resumes the queue. Returns whether the host has it paused now. */
+    setPaused: async (paused: boolean): Promise<boolean> => {
+      const client = connected();
+      const overlay = optimisticSetAgentQueuePaused(client, agentId, paused);
+      try {
+        const result = await client.setAgentQueuePaused(agentId, paused);
+        if (result === paused) overlay.commit();
+        else overlay.rollback();
+        return result;
+      } catch (error) {
+        overlay.rollback();
+        throw error;
+      }
+    },
   };
 }
 

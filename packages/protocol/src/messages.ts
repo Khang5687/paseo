@@ -2706,6 +2706,21 @@ export const AgentQueueMoveRequestMessageSchema = z.object({
   toIndex: z.number().int().nonnegative(),
 });
 
+// Fork: the owner drops every queued message for an agent.
+export const AgentQueueClearRequestMessageSchema = z.object({
+  type: z.literal("agent.queue.clear.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+});
+
+// Fork: the owner pauses or resumes an agent's queue. Paused is the hold a Stop leaves.
+export const AgentQueueSetPausedRequestMessageSchema = z.object({
+  type: z.literal("agent.queue.set_paused.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  paused: z.boolean(),
+});
+
 export const ProviderSubagentTimelineRequestMessageSchema = z.object({
   type: z.literal("agent.provider_subagents.timeline.get.request"),
   parentAgentId: z.string(),
@@ -4657,6 +4672,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueWithdrawRequestMessageSchema,
   AgentQueuePromoteRequestMessageSchema,
   AgentQueueMoveRequestMessageSchema,
+  AgentQueueClearRequestMessageSchema,
+  AgentQueueSetPausedRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
@@ -6709,6 +6726,28 @@ export const AgentQueueMoveResponseMessageSchema = z.object({
     agentId: z.string(),
     success: z.boolean(),
     reason: AgentQueueMissReasonSchema.nullable().optional(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentQueueClearResponseMessageSchema = z.object({
+  type: z.literal("agent.queue.clear.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    removedCount: z.number().int().nonnegative(),
+    success: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentQueueSetPausedResponseMessageSchema = z.object({
+  type: z.literal("agent.queue.set_paused.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    paused: z.boolean(),
+    success: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -9467,6 +9506,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQueueWithdrawResponseMessageSchema,
   AgentQueuePromoteResponseMessageSchema,
   AgentQueueMoveResponseMessageSchema,
+  AgentQueueClearResponseMessageSchema,
+  AgentQueueSetPausedResponseMessageSchema,
   AgentQueueUpdateMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,

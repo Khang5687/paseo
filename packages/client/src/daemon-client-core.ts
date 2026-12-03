@@ -5278,6 +5278,40 @@ export class DaemonClientCore {
     return { done: false, reason: payload.reason ?? "not_found" };
   }
 
+  /** Fork: drops every queued message a dispatch does not have yet. Returns how many. */
+  async clearAgentQueue(
+    agentId: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<number> {
+    this.assertAgentQueueControlsSupported();
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.clear.response">(
+      {
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.clear.request", agentId },
+      },
+    );
+    if (payload.error) throw new Error(payload.error);
+    return payload.removedCount;
+  }
+
+  /** Fork: pauses or resumes the queue. Returns whether it is paused now. */
+  async setAgentQueuePaused(
+    agentId: string,
+    paused: boolean,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<boolean> {
+    this.assertAgentQueueControlsSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.set_paused.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.set_paused.request", agentId, paused },
+      });
+    if (payload.error) throw new Error(payload.error);
+    return payload.paused;
+  }
+
   private assertAgentQueueControlsSupported(): void {
     // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
     if (this.lastServerInfoMessage?.features?.agentQueueControls !== true) {

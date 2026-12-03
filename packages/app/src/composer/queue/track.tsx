@@ -11,10 +11,12 @@ import {
   Bot,
   GitPullRequest,
   GripVertical,
+  ListX,
   MoreVertical,
   Paperclip,
   Pause,
   Pencil,
+  Play,
   X,
 } from "lucide-react-native";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
@@ -42,6 +44,7 @@ import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
 import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   cancelQueuedMessage,
   editQueuedMessage,
@@ -57,10 +60,12 @@ const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
 const ThemedBot = withUnistyles(Bot);
 const ThemedGitPullRequest = withUnistyles(GitPullRequest);
 const ThemedGripVertical = withUnistyles(GripVertical);
+const ThemedListX = withUnistyles(ListX);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedPause = withUnistyles(Pause);
 const ThemedPencil = withUnistyles(Pencil);
+const ThemedPlay = withUnistyles(Play);
 const ThemedX = withUnistyles(X);
 const moveToTopIcon = <ThemedArrowUpToLine size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
@@ -95,6 +100,7 @@ export function ComposerQueueTrack({
 }: ComposerQueueTrackProps): ReactElement | null {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
+  const iconSize = paneContentToolbarIconSize(isCompact);
   const { model, queue } = useAgentQueue(serverId, agentId);
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   const canControl = useHostFeature(serverId, "agentQueueControls");
@@ -145,6 +151,20 @@ export function ComposerQueueTrack({
     },
     [handleMove],
   );
+  const handleTogglePaused = useCallback(() => {
+    model.setPaused(!queue.held).catch(onError);
+  }, [model, onError, queue.held]);
+  const handleClear = useCallback(() => {
+    void (async () => {
+      const confirmed = await confirmDialog({
+        title: t("composer.queue.clearTitle"),
+        message: t("composer.queue.clearMessage"),
+        confirmLabel: t("composer.queue.clearConfirm"),
+        destructive: true,
+      });
+      if (confirmed) await model.clear();
+    })().catch(onError);
+  }, [model, onError, t]);
 
   const rowCount = view.rows.length;
   const renderDraggableRow = useCallback(
@@ -177,6 +197,35 @@ export function ComposerQueueTrack({
           <Button variant="ghost" size="sm" onPress={model.retry}>
             {t("composer.queue.retry")}
           </Button>
+        </View>
+      ) : null}
+      {canControl && rowCount > 0 ? (
+        <View style={styles.status}>
+          <Text style={[styles.muted, styles.header]} numberOfLines={1}>
+            {t("composer.queue.header", { count: rowCount })}
+          </Text>
+          <ToolbarButton
+            label={queue.held ? t("composer.queue.resume") : t("composer.queue.pause")}
+            tooltipSide="top"
+            compact={isCompact}
+            onPress={handleTogglePaused}
+            testID="composer-queue-pause-toggle"
+          >
+            {queue.held ? (
+              <ThemedPlay size={iconSize} uniProps={mutedIconColorMapping} />
+            ) : (
+              <ThemedPause size={iconSize} uniProps={mutedIconColorMapping} />
+            )}
+          </ToolbarButton>
+          <ToolbarButton
+            label={t("composer.queue.clear")}
+            tooltipSide="top"
+            compact={isCompact}
+            onPress={handleClear}
+            testID="composer-queue-clear"
+          >
+            <ThemedListX size={iconSize} uniProps={mutedIconColorMapping} />
+          </ToolbarButton>
         </View>
       ) : null}
       {view.notice ? (
@@ -432,6 +481,10 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: COMPOSER_PADDING_HORIZONTAL,
     borderLeftWidth: theme.borderWidth[1],
     borderColor: "transparent",
+  },
+  header: {
+    flex: 1,
+    minWidth: 0,
   },
   muted: {
     color: theme.colors.foregroundMuted,

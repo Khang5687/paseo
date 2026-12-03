@@ -241,6 +241,13 @@ export interface AgentMessageDelivery {
   withdraw(recipientId: string, messageId: string): Promise<WithdrawStoreResult>;
   /** Fork: put a queued message at `toIndex` of the line, unless a dispatch already has it. */
   move(recipientId: string, messageId: string, toIndex: number): Promise<MoveStoreResult["status"]>;
+  /** Fork: take back every queued message a dispatch does not have yet. Returns how many. */
+  clear(recipientId: string): Promise<number>;
+  /**
+   * Fork: pause or resume the queue. Pausing is the hold a Stop leaves; the next prompt still
+   * releases it. Returns whether the queue is held now.
+   */
+  setHeld(recipientId: string, held: boolean): Promise<boolean>;
   /** Release a message now, with everything queued before it. */
   promote(
     recipientId: string,
@@ -1307,6 +1314,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     );
   }
 
+  async function withdraw(recipientId: string, messageId: string): Promise<WithdrawStoreResult> {
+    const result = await store.withdraw(recipientId, messageId);
+    const message = inboxes.get(recipientId)?.messages.find((entry) => entry.id === messageId);
+    if (result.status === "withdrawn") {
+      if (message) withdrawFromInbox(message);
+      holdIfNothingReopensIt(recipientId);
+      changed(recipientId);
+      await announceWithdrawn(recipientId, messageId);
+    }
+    // The provider admitted it and the store already let it go.
+    if (result.status === "not_found" && message?.state === "claimed")
+      return { status: "already_dispatching" };
+    return result;
+  }
+
   return {
     async start({ waitForResume } = {}) {
       const queues = new Map<string, PersistedQueuedMessage[]>();
@@ -1416,19 +1438,34 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       return inboxes.get(recipientId)?.messages.find((message) => message.id === messageId)?.receipt
         .dispatched;
     },
-    async withdraw(recipientId, messageId) {
-      const result = await store.withdraw(recipientId, messageId);
-      const message = inboxes.get(recipientId)?.messages.find((entry) => entry.id === messageId);
-      if (result.status === "withdrawn") {
-        if (message) withdrawFromInbox(message);
-        holdIfNothingReopensIt(recipientId);
-        changed(recipientId);
-        await announceWithdrawn(recipientId, messageId);
+    withdraw,
+    async clear(recipientId) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      let removed = 0;
+      for (const item of await store.listByRecipient(recipientId)) {
+        if ((await withdraw(recipientId, item.id)).status === "withdrawn") removed++;
       }
-      // The provider admitted it and the store already let it go.
-      if (result.status === "not_found" && message?.state === "claimed")
-        return { status: "already_dispatching" };
-      return result;
+      return removed;
+    },
+    async setHeld(recipientId, held) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      const inbox = inboxes.get(recipientId);
+      if (!inbox || inbox.messages.length === 0) return isHeld(recipientId);
+      if (held) {
+        if (inbox.phase !== "held") {
+          hold(recipientId, inbox);
+          changed(recipientId);
+        }
+        return true;
+      }
+      if (inbox.phase !== "held") return false;
+      for (const message of inbox.messages) message.held = false;
+      inbox.phase = "waiting";
+      // Saved so a restart does not hold the queue again.
+      await store.releaseHeld(recipientId);
+      changed(recipientId);
+      attempt(recipientId);
+      return false;
     },
     async move(recipientId, messageId, toIndex) {
       if (closed) throw new Error("Agent message delivery is closed");

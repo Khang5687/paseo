@@ -673,6 +673,20 @@ describe.each(adapters)("AgentMessageQueueStore contract ($name)", (adapter) => 
     ]);
   });
 
+  // Fork: pause and resume.
+  test("releaseHeld undoes markHeld for one recipient only", async () => {
+    const { store } = await adapter.create();
+
+    await store.enqueue(makeInput({ id: "a1", recipientId: "agent-1" }));
+    await store.enqueue(makeInput({ id: "b1", recipientId: "agent-2" }));
+    await store.markHeld("agent-1");
+    await store.markHeld("agent-2");
+    await store.releaseHeld("agent-1");
+
+    expect((await store.listByRecipient("agent-1")).map((item) => item.held)).toEqual([false]);
+    expect((await store.listByRecipient("agent-2")).map((item) => item.held)).toEqual([true]);
+  });
+
   test("remove and clearRecipient delete items regardless of state without affecting other recipients", async () => {
     const { store } = await adapter.create();
 

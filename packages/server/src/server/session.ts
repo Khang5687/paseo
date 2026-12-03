@@ -3247,7 +3247,8 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
-      this.dispatchAgentTimelineMessage(msg, source)
+      this.dispatchAgentTimelineMessage(msg, source) ??
+      this.dispatchAgentQueueControlMessage(msg)
     );
   }
 
@@ -3714,6 +3715,20 @@ export class Session {
     }
   }
 
+  /** Fork: reorder, clear, and pause the queue (`agentQueueControls`). */
+  private dispatchAgentQueueControlMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.queue.move.request":
+        return this.handleAgentQueueMoveRequest(msg);
+      case "agent.queue.clear.request":
+        return this.handleAgentQueueClearRequest(msg);
+      case "agent.queue.set_paused.request":
+        return this.handleAgentQueueSetPausedRequest(msg);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3739,8 +3754,6 @@ export class Session {
         return this.handleAgentQueueWithdrawRequest(msg);
       case "agent.queue.promote.request":
         return this.handleAgentQueuePromoteRequest(msg);
-      case "agent.queue.move.request":
-        return this.handleAgentQueueMoveRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request": {
@@ -10558,6 +10571,60 @@ export class Session {
           ...reply,
           success: false,
           reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner dropped every queued message for an agent. */
+  private async handleAgentQueueClearRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.clear.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const removedCount = await this.agentMessages.clear(msg.agentId);
+      if (removedCount > 0) await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: { ...reply, removedCount, success: true, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.clear.response",
+        payload: {
+          ...reply,
+          removedCount: 0,
+          success: false,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /** Fork: the owner paused or resumed an agent's queue. */
+  private async handleAgentQueueSetPausedRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.set_paused.request" }>,
+  ): Promise<void> {
+    const reply = { requestId: msg.requestId, agentId: msg.agentId };
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const paused = await this.agentMessages.setHeld(msg.agentId, msg.paused);
+      await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: { ...reply, paused, success: paused === msg.paused, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.set_paused.response",
+        payload: {
+          ...reply,
+          paused: !msg.paused,
+          success: false,
           error: error instanceof Error ? error.message : String(error),
         },
       });

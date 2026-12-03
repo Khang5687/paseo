@@ -323,6 +323,22 @@ export function markHeldInQueue(
   };
 }
 
+export function releaseHeldInQueue(current: RecipientQueueState): TransitionOutcome<void> {
+  if (!current.items.some((item) => item.held)) {
+    return { nextState: current, changed: false, result: undefined };
+  }
+  const nextItems = current.items.map((item) => {
+    const copy = cloneQueuedMessage(item);
+    copy.held = false;
+    return copy;
+  });
+  return {
+    nextState: { nextSeq: current.nextSeq, items: nextItems },
+    changed: true,
+    result: undefined,
+  };
+}
+
 export function promoteInQueue(
   current: RecipientQueueState,
   targetId: string,
