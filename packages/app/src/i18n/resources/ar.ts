@@ -2635,6 +2635,7 @@ export const ar: TranslationResources = {
     changes_one: "{{count}} تغيير",
     changes_other: "{{count}} تغييرات",
     summary: "بناء {{build}} · {{changes}}",
+    downloadTooLarge: "أكبر من {{size}} ميغابايت",
     card: {
       readyTitle: "التحديث جاهز",
       phoneReady: "{{summary}} · تم التنزيل",
@@ -2644,6 +2645,7 @@ export const ar: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "جارٍ تنزيل التحديث…",
       downloadFailedTitle: "لم يكتمل تنزيل التحديث",
+      downloadFailed: "فشل التنزيل. اضغط «حاول مجددًا».",
       macReady: "{{summary}}. تستمر الوكلاء في العمل؛ تُعاد هذه النافذة فقط.",
       installingTitle: "جارٍ إعادة تشغيل النافذة…",
       installing: "يستمر وكلاؤك في العمل.",
@@ -2675,6 +2677,7 @@ export const ar: TranslationResources = {
       updateWaitingWifi: "بانتظار Wi-Fi",
       updateWaitingTap: "ينتظر حتى تضغط نزّل الآن",
       updateDownloading: "جارٍ التنزيل، {{percent}}%",
+      updateDownloadFailed: "فشل التنزيل. اضغط «نزّل الآن».",
       updateAvailable: "جاهز للتثبيت",
       updateCurrent: "تشغّل أحدث بناء",
       upToDate: "محدّث",

@@ -1,4 +1,5 @@
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
+import type { OfflineSaveResult } from "@/offline-files/saver";
 
 // Fork-only (Khang5687/paseo): the fork update feed in the app. The build host's daemon says
 // which fork build is newest; this decides what the card and Settings › About show and what the
@@ -22,6 +23,12 @@ export interface ForkUpdateSource {
   status: ForkUpdatesStatus;
 }
 
+/**
+ * Why the phone's download failed. The raw error goes to the console only: on a phone it is a long
+ * `ENOENT … /path` line that tells the owner nothing he can act on.
+ */
+export type ForkDownloadFailure = { kind: "error" } | { kind: "tooLarge"; maxFileMb: number };
+
 /** The phone's copy of the newest APK. `path` is the APK whose download failed. */
 export type ForkUpdateDownload =
   | { kind: "none" }
@@ -29,7 +36,23 @@ export type ForkUpdateDownload =
   | { kind: "waitingTap" }
   | { kind: "downloading"; percent: number }
   | { kind: "ready" }
-  | { kind: "failed"; path: string; message: string };
+  | { kind: "failed"; path: string; failure: ForkDownloadFailure };
+
+/** The phone's copy after a download of `path` ended. */
+export function phoneDownloadAfterSave(
+  result: OfflineSaveResult,
+  path: string,
+): ForkUpdateDownload {
+  switch (result.status) {
+    case "saved":
+    case "fresh":
+      return { kind: "ready" };
+    case "tooLarge":
+      return { kind: "failed", path, failure: { kind: "tooLarge", maxFileMb: result.maxFileMb } };
+    case "failed":
+      return { kind: "failed", path, failure: { kind: "error" } };
+  }
+}
 
 /** The Mac's Restart: the install script runs, then the window restarts. */
 export type ForkUpdateInstall =
@@ -174,7 +197,7 @@ export type ForkUpdateCard =
   | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingTap"; actions: ForkUpdateCardAction[] }
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
-  | { kind: "downloadFailed"; message: string; actions: ForkUpdateCardAction[] }
+  | { kind: "downloadFailed"; failure: ForkDownloadFailure; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloadFailed"; message: string; actions: ForkUpdateCardAction[] }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
@@ -229,7 +252,7 @@ export function describeForkUpdateCard(input: {
     case "failed":
       return {
         kind: "downloadFailed",
-        message: input.download.message,
+        failure: input.download.failure,
         actions: ["whatsNew", "retry"],
       };
     case "none":

@@ -12,7 +12,7 @@ import {
 import { openAgentRoute } from "../support/helpers/mock-agent";
 
 // Fork: reorder, pause/resume, clear and collapse on upstream's daemon queue, at phone width
-// and by tapping only.
+// and by tapping only; then the drag grip's hover rule at desktop width.
 
 async function hostQueue(agent: AgentWithOpenTurn): Promise<{ held: boolean; texts: string[] }> {
   const { held, items } = await agent.client.listAgentQueue(agent.agentId);
@@ -96,6 +96,10 @@ test.describe("Queue controls on a phone", () => {
         await expectShownOrder(page, ["First", "Second"]);
       });
 
+      await test.step("the drag grip shows without hover", async () => {
+        await expect(dragGrip(page, await messageIdOf(agent, "First"))).toHaveCSS("opacity", "1");
+      });
+
       await test.step("the row menu moves a message to the top and back down", async () => {
         await chooseRowAction(page, agent, "Second", "Move to top");
         await expectShownOrder(page, ["Second", "First"]);
@@ -140,3 +144,38 @@ test.describe("Queue controls on a phone", () => {
     }
   });
 });
+
+test.describe("Queue drag grip on a desktop", () => {
+  test.use({ viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+
+  test("shows the grip only while the pointer is over its row", async ({ page }) => {
+    const agent = await seedAgentWithOpenTurn({
+      repoPrefix: "queue-grip-",
+      title: "Queue grip",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await queueThroughHost(agent, ["First", "Second"]);
+      const first = dragGrip(page, await messageIdOf(agent, "First"));
+      const second = dragGrip(page, await messageIdOf(agent, "Second"));
+
+      await page.mouse.move(0, 0);
+      await expect(first).toHaveCSS("opacity", "0");
+      await expect(second).toHaveCSS("opacity", "0");
+
+      await queuedRow(page, "First").hover();
+      await expect(first).toHaveCSS("opacity", "1");
+      await expect(second).toHaveCSS("opacity", "0");
+
+      await page.mouse.move(0, 0);
+      await expect(first).toHaveCSS("opacity", "0");
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
+
+function dragGrip(page: Page, messageId: string) {
+  return page.getByTestId(`composer-queue-drag-${messageId}`);
+}

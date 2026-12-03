@@ -6,6 +6,7 @@ import {
   formatForkBuildLabel,
   nextMacStep,
   nextPhoneStep,
+  phoneDownloadAfterSave,
   pickForkUpdateSource,
   type DesktopForkPrefetch,
   type ForkUpdatePrefetch,
@@ -102,10 +103,21 @@ describe("fork update card", () => {
       kind: "waitingTap",
       actions: ["whatsNew", "downloadNow"],
     });
-    expect(card({ kind: "failed", path: "/a.apk", message: "Disconnected" })).toEqual({
+    expect(card({ kind: "failed", path: "/a.apk", failure: { kind: "error" } })).toEqual({
       kind: "downloadFailed",
-      message: "Disconnected",
+      failure: { kind: "error" },
       actions: ["whatsNew", "retry"],
+    });
+  });
+
+  it("keeps the raw download error off the phone's screen, and the size limit on it", () => {
+    const raw = "ENOENT: no such file or directory, open '/home/k/.paseo-fork-build/x/app.apk'";
+    const failed = phoneDownloadAfterSave({ status: "failed", error: raw }, "/x/app.apk");
+    expect(failed).toEqual({ kind: "failed", path: "/x/app.apk", failure: { kind: "error" } });
+    expect(phoneDownloadAfterSave({ status: "tooLarge", maxFileMb: 150 }, "/x/app.apk")).toEqual({
+      kind: "failed",
+      path: "/x/app.apk",
+      failure: { kind: "tooLarge", maxFileMb: 150 },
     });
   });
 

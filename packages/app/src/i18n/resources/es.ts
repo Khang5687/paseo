@@ -2698,6 +2698,7 @@ export const es: TranslationResources = {
     changes_one: "{{count}} cambio",
     changes_other: "{{count}} cambios",
     summary: "Compilación {{build}} · {{changes}}",
+    downloadTooLarge: "Más de {{size}} MB",
     card: {
       readyTitle: "Actualización lista",
       phoneReady: "{{summary}} · descargada",
@@ -2707,6 +2708,7 @@ export const es: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Descargando actualización…",
       downloadFailedTitle: "La actualización no se descargó",
+      downloadFailed: "La descarga falló. Toca Reintentar.",
       macReady: "{{summary}}. Los agentes siguen funcionando; solo se reinicia esta ventana.",
       installingTitle: "Reiniciando la ventana…",
       installing: "Tus agentes siguen funcionando.",
@@ -2738,6 +2740,7 @@ export const es: TranslationResources = {
       updateWaitingWifi: "Esperando Wi-Fi",
       updateWaitingTap: "Espera a que toques Descargar ahora",
       updateDownloading: "Descargando, {{percent}}%",
+      updateDownloadFailed: "La descarga falló. Toca Descargar ahora.",
       updateAvailable: "Lista para instalar",
       updateCurrent: "Usas la compilación más reciente",
       upToDate: "Al día",

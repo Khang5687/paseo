@@ -2669,6 +2669,7 @@ export const en = {
     changes_one: "{{count}} change",
     changes_other: "{{count}} changes",
     summary: "Build {{build}} · {{changes}}",
+    downloadTooLarge: "Larger than {{size}} MB",
     card: {
       readyTitle: "Update ready",
       phoneReady: "{{summary}} · downloaded",
@@ -2678,6 +2679,7 @@ export const en = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Downloading update…",
       downloadFailedTitle: "Update did not download",
+      downloadFailed: "Download failed. Tap Try again.",
       macReady: "{{summary}}. Agents keep running; only this window restarts.",
       installingTitle: "Restarting the window…",
       installing: "Your agents keep running.",
@@ -2709,6 +2711,7 @@ export const en = {
       updateWaitingWifi: "Waiting for Wi-Fi",
       updateWaitingTap: "Waits until you tap Download now",
       updateDownloading: "Downloading, {{percent}}%",
+      updateDownloadFailed: "Download failed. Tap Download now.",
       updateAvailable: "Ready to install",
       updateCurrent: "You run the newest build",
       upToDate: "Up to date",

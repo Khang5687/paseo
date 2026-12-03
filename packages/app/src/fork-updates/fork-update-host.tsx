@@ -187,7 +187,13 @@ function cardDescription(card: ForkUpdateCard, summary: string, t: TFunction): s
       return t("forkUpdates.card.downloading", { summary, percent: card.percent });
     case "installing":
       return t("forkUpdates.card.installing");
-    case "downloadFailed":
+    case "downloadFailed": {
+      const reason =
+        card.failure.kind === "tooLarge"
+          ? t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb })
+          : t("forkUpdates.card.downloadFailed");
+      return `${summary}\n${reason}`;
+    }
     case "macDownloadFailed":
     case "installFailed":
       return `${summary}\n${card.message}`;
