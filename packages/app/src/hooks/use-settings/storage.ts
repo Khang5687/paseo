@@ -143,6 +143,11 @@ export interface AppSettings {
   offlineFilesMaxTotalMb: number;
   offlineFilesMaxFileMb: number;
   /**
+   * Fork builds only (docs/fork-updates.md): download a new fork build in the background. Off,
+   * nothing downloads until the owner taps Download now, Try again, or Restart.
+   */
+  forkUpdatesAutoDownload: boolean;
+  /**
    * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
    * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
    * Android folder below. A browser decides for itself and ignores this.
@@ -215,6 +220,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   offlineFilesRetentionDays: OFFLINE_FILE_LIMITS.retentionDays.default,
   offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
   offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
+  forkUpdatesAutoDownload: false,
   downloadAskWhere: true,
   downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
@@ -360,6 +366,7 @@ const StoredAppSettingsSchema = z
     offlineFilesRetentionDays: offlineFileLimit("retentionDays"),
     offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
     offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
+    forkUpdatesAutoDownload: z.boolean().catch(false),
     downloadAskWhere: z.boolean().catch(true),
     downloadFolderUri: z.string().nullable().catch(null),
     notifications: z

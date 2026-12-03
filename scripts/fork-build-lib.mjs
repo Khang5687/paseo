@@ -241,29 +241,31 @@ export function buildMessage({ result, exitCode, summary, notifyId, prs, logDir 
 }
 
 /**
- * What the nightly sync does with fork-sync's exit code (see its header): 0 and 3 need no agent,
- * 1 (checks failed) and 2 (conflicts) start one resolver, anything else is a crash.
+ * What the nightly sync does with fork-sync's exit code (see its header): 0 and 3 need nobody,
+ * 1 (checks failed) and 2 (conflicts) tell the Paseo manager, anything else is a crash.
  */
 export function syncOutcome(code) {
   if (code === 0) return { kind: "done", note: "main is level with upstream or merged cleanly" };
   if (code === 3) return { kind: "skip", note: "another fork-sync is running" };
-  if (code === 1) return { kind: "agent", note: "the checks failed on the merged tree" };
-  if (code === 2) return { kind: "agent", note: "the merge conflicts" };
+  if (code === 1) return { kind: "notify", note: "the checks failed on the merged tree" };
+  if (code === 2) return { kind: "notify", note: "the merge conflicts" };
   return { kind: "crash", note: `fork-sync exited ${code}` };
 }
 
-/** The brief the nightly sync gives its resolver agent. */
-export function syncAgentPrompt({ code, why, reportPath, checkout, worktree }) {
+/**
+ * The one message the nightly sync sends the Paseo manager. The timer never starts an agent
+ * itself: a top-level agent per night became a new sidebar chat the owner never asked for, and
+ * resolvers made product calls (which queue to keep) that are the owner's.
+ */
+export function syncManagerMessage({ code, why, reportPath, checkout, worktree }) {
   return [
     `The nightly upstream sync did not finish green: ${why} (fork-sync exit ${code}).`,
     `Report: ${reportPath}`,
     "",
-    `Resolve it per CLAUDE.md "Syncing with upstream" in ${checkout}/CLAUDE.md. Use absolute paths and edit only in the sync worktree ${worktree}, never in ${checkout}.`,
     code === 2
-      ? `Conflicts: the nightly run aborted its merge, so redo it with \`node scripts/fork-sync.mjs --apply\` from ${checkout} (it leaves the conflicts in the worktree), resolve them, commit, then \`node scripts/fork-sync.mjs --apply --resume\`.`
-      : `Checks failed: the merge is committed in the worktree. Fix what upstream broke as commits on top of it, then \`node scripts/fork-sync.mjs --apply --resume\` from ${checkout}.`,
-    "Run fork scripts as `SHELL=/bin/bash env -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY mise exec -- node scripts/<name>.mjs`. Watch a long job with one async watcher and end the turn; never repeat waits.",
-    "Never restart the 6767 daemon, never pass --now, never install the Mac app, never push to main by hand. Do not contact the owner. Your final reply is the result: what conflicted or broke, how you resolved it, and whether main was pushed.",
+      ? `Conflicts: the run aborted its merge. To resolve, redo it with \`node scripts/fork-sync.mjs --apply\` from ${checkout} (it leaves the conflicts in ${worktree}), resolve, commit, then \`node scripts/fork-sync.mjs --apply --resume\`.`
+      : `Checks failed: the merge is committed in ${worktree}. Fix what upstream broke as commits on top of it, then \`node scripts/fork-sync.mjs --apply --resume\` from ${checkout}.`,
+    `Per CLAUDE.md "Syncing with upstream": resolve it yourself or with a subagent in your own workspace, and ask the owner when a conflict needs a product call. This message comes once until the outcome changes.`,
   ].join("\n");
 }
 

@@ -13,7 +13,7 @@ import {
   hashInputs,
   MIN_FREE_GB,
   planBuilds,
-  syncAgentPrompt,
+  syncManagerMessage,
   syncOutcome,
 } from "./fork-build-lib.mjs";
 
@@ -137,15 +137,15 @@ test("a green build says so; skipped PRs and failed checks name the PRs and the 
   assert.doesNotMatch(dry, /pushed main/);
 });
 
-test("fork-sync exit codes pick no agent, a skip, a resolver agent, or a crash", () => {
+test("fork-sync exit codes pick nobody, a skip, a message to the manager, or a crash", () => {
   assert.equal(syncOutcome(0).kind, "done");
   assert.equal(syncOutcome(3).kind, "skip");
-  assert.equal(syncOutcome(1).kind, "agent");
-  assert.equal(syncOutcome(2).kind, "agent");
+  assert.equal(syncOutcome(1).kind, "notify");
+  assert.equal(syncOutcome(2).kind, "notify");
   assert.equal(syncOutcome(137).kind, "crash");
   const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
-  assert.match(syncAgentPrompt({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
-  assert.match(syncAgentPrompt({ ...input, code: 1 }), /commits on top of it/);
+  assert.match(syncManagerMessage({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
+  assert.match(syncManagerMessage({ ...input, code: 1 }), /commits on top of it/);
 });
 
 test("a dispatch GitHub refuses or cannot reach names its reason, and every reason falls back", () => {
