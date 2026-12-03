@@ -82,6 +82,7 @@ function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivit
   );
 }
 
+// oxlint-disable-next-line complexity
 export function buildWorkspaceAgentActivityIndex(
   agents: ReadonlyMap<string, Agent>,
   previous?: ReadonlyMap<string, WorkspaceAgentActivity>,
@@ -129,9 +130,22 @@ export function buildWorkspaceAgentActivityIndex(
     activity.hasUnseenAgent = unseenWorkspaceIds.has(workspaceId);
     if (pausedWorkspaceIds.has(workspaceId)) activity.paused = true;
     const previousActivity = previous?.get(workspaceId);
-    if (previousActivity && sameActivity(previousActivity, activity)) {
+    if (!previousActivity || previousActivity.status !== activity.status) continue;
+    // A working agent bumps `updatedAt` on every usage update, so with two of them in one
+    // workspace the latest one alternates. Only an attention event is a new entry time; an
+    // `updatedAt` bump keeps the time the workspace entered this status.
+    const keepsEnteredAt =
+      previousActivity.agentId === activity.agentId ||
+      !agents.get(activity.agentId)?.attentionTimestamp;
+    if (!keepsEnteredAt) continue;
+    if (sameActivity(previousActivity, activity)) {
       activityByWorkspaceId.set(workspaceId, previousActivity);
+      continue;
     }
+    activityByWorkspaceId.set(workspaceId, {
+      ...activity,
+      enteredAt: previousActivity.enteredAt,
+    });
   }
 
   if (previous && areWorkspaceAgentActivityIndexesIdentical(previous, activityByWorkspaceId)) {

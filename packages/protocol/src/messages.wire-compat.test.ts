@@ -13,7 +13,6 @@ import {
   WorkspaceSetupSnapshotSchema,
   WorkspaceSetupProgressMessageSchema,
   AgentTimelineEntryPayloadSchema,
-  SessionInboundMessageSchema,
   CheckoutStatusResponseSchema,
   BranchSuggestionsRequestSchema,
   WorkspaceBaseBranchSetRequestSchema,
@@ -587,8 +586,8 @@ test("blocked setup preserves the legacy failed shape and optional provenance", 
   );
 });
 
-describe("agent message queue", () => {
-  test("snapshots without queuedMessages still parse, and old clients ignore the new field", () => {
+describe("fork message queue retirement", () => {
+  test("a snapshot from an older fork daemon with its queue fields still parses", () => {
     const base = {
       id: "agent-1",
       provider: "codex",
@@ -617,8 +616,8 @@ describe("agent message queue", () => {
       labels: {},
     };
     expect(AgentSnapshotPayloadSchema.parse(base)).toMatchObject(base);
-
-    const withQueue = {
+    // Fork daemons before the move to upstream's queue sent these on every snapshot.
+    const fromOldForkDaemon = {
       ...base,
       queuedMessages: [
         {
@@ -629,47 +628,10 @@ describe("agent message queue", () => {
           createdAt: "2026-10-02T00:00:01.000Z",
         },
       ],
+      queuePaused: true,
+      queuePauseReason: "provider refused",
     };
-    expect(AgentSnapshotPayloadSchema.parse(withQueue)).toMatchObject(withQueue);
-    // The pre-queue snapshot shape (copied from v0.9) must still accept the new payload.
-    const LegacyAgentSnapshotSchema = AgentSnapshotPayloadSchema.omit({ queuedMessages: true });
-    expect(LegacyAgentSnapshotSchema.parse(withQueue)).not.toHaveProperty("queuedMessages");
-  });
-
-  test("queue RPC request/response pairs round-trip", () => {
-    const add = {
-      type: "agent.queue.add.request",
-      requestId: "r1",
-      agentId: "agent-1",
-      text: "queued text",
-      attachments: [{ type: "text", mimeType: "text/plain", title: "note", text: "context" }],
-    };
-    expect(SessionInboundMessageSchema.parse(add)).toEqual(add);
-    const remove = {
-      type: "agent.queue.remove.response",
-      payload: {
-        requestId: "r2",
-        agentId: "agent-1",
-        message: {
-          id: "q-1",
-          text: "queued text",
-          createdAt: "2026-10-02T00:00:01.000Z",
-          images: [],
-          attachments: [{ type: "text", mimeType: "text/plain", title: "note", text: "context" }],
-        },
-        success: true,
-        error: null,
-      },
-    };
-    expect(SessionOutboundMessageSchema.parse(remove)).toEqual(remove);
-    const sendNow = {
-      type: "agent.queue.send_now.request",
-      requestId: "r3",
-      agentId: "agent-1",
-      messageId: "q-1",
-      activeTurnBehavior: "steer",
-    };
-    expect(SessionInboundMessageSchema.parse(sendNow)).toEqual(sendNow);
+    expect(AgentSnapshotPayloadSchema.parse(fromOldForkDaemon)).toMatchObject(base);
   });
 });
 
@@ -718,6 +680,29 @@ test("usage login errors are additive and older reports still parse", () => {
   expect(SessionOutboundMessageSchema.parse(oldMessage)).toEqual(oldMessage);
   expect(SessionOutboundMessageSchema.parse(newMessage)).toEqual(newMessage);
   expect(legacy.parse(newMessage)).toEqual(oldMessage);
+
+  // A failure's retry time is additive: older clients still see the failure and its text.
+  const rateLimited = {
+    status: "error",
+    error: "Rate limited by Claude. Try again in 5m.",
+    retryAt: "2026-10-05T00:05:00.000Z",
+  };
+  const retryMessage = {
+    ...oldMessage,
+    payload: {
+      ...oldMessage.payload,
+      report: {
+        ...entry,
+        report: rateLimited,
+        loginErrors: [{ harness: "Claude", report: rateLimited }],
+      },
+    },
+  };
+  expect(SessionOutboundMessageSchema.parse(retryMessage)).toEqual(retryMessage);
+  expect(legacy.parse(retryMessage).payload.report.report).toEqual({
+    status: "error",
+    error: rateLimited.error,
+  });
 });
 
 test("usage subscription metadata is optional, nullable-unknown and strictly typed", () => {
@@ -987,6 +972,30 @@ describe("provider metrics", () => {
         turnMetrics: [{ label: "Cache", value: "82%", tone: "sparkly" }],
       }).success,
     ).toBe(false);
+  });
+
+  test("send_agent_message_response accepts messageId while older apps ignore it", () => {
+    const withMessageId = {
+      type: "send_agent_message_response",
+      payload: {
+        requestId: "req-1",
+        agentId: "agent-1",
+        accepted: true,
+        deliveryStatus: "queued" as const,
+        messageId: "msg-1",
+        error: null,
+      },
+    };
+    expect(SessionOutboundMessageSchema.parse(withMessageId)).toEqual(withMessageId);
+
+    const legacyPayload = z.object({
+      requestId: z.string(),
+      agentId: z.string(),
+      accepted: z.boolean(),
+      deliveryStatus: z.literal("queued").optional(),
+      error: z.string().nullable(),
+    });
+    expect(legacyPayload.parse(withMessageId.payload)).not.toHaveProperty("messageId");
   });
 });
 

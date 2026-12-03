@@ -5,7 +5,11 @@ import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import { AgentDirectory, type BackgroundVisibility } from "./agent/directory.js";
 import { ConnectedHostSession } from "./connected-hosts/index.js";
-import { TunnelSession, type TunnelManager } from "./tunnels/index.js";
+import {
+  closeWorkspaceServiceTunnels,
+  TunnelSession,
+  type TunnelManager,
+} from "./tunnels/index.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
 import {
   createWorkspaceBaseBranchService,
@@ -30,8 +34,9 @@ import type {
   CreationSnapshot,
   AgentCreateRequest,
 } from "@getpaseo/protocol/messages";
-import type { MessageReceipts } from "./message-receipts/index.js";
-import type { AgentMessageQueueDispatcher } from "./agent/agent-message-queue.js";
+import { fingerprintRequest, type MessageReceipts } from "./message-receipts/index.js";
+import { startProviderSwitchTurn } from "./agent/provider-switch-turn.js";
+import { assertUploadedFilesExist, writeUploadedImage } from "./file-upload/index.js";
 import {
   isDaemonBackgroundWorkItem,
   type AgentBackgroundWorkItem,
@@ -39,6 +44,12 @@ import {
 import equal from "fast-deep-equal";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
 import { SessionDelivery, type OwnedSubscription } from "./session/owned-subscriptions/index.js";
+import {
+  createAgentQueueBackend,
+  toQueuedAgentMessagePayload,
+  type AgentQueueBackend,
+} from "./session/agent-queue-source.js";
+import { handleSyncRequest } from "./sync/index.js";
 import { legacyWireEpoch, readLegacyWireCursor } from "./session/legacy-rewind-epoch/index.js";
 import { v4 as uuidv4 } from "uuid";
 import { lstat, mkdir, mkdtemp, rename, rm, stat } from "node:fs/promises";
@@ -48,10 +59,12 @@ import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-ca
 import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-reference";
 import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
 import {
+  AgentQueueCollection,
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
   type AgentAttachment,
   type FirstAgentContext,
+  type QueuedProviderSwitch,
   type SessionInboundMessage,
   type SessionOutboundMessage,
   type ScriptStatusUpdateMessage,
@@ -59,6 +72,8 @@ import {
   type WorkspaceScriptListRequest,
   type WorkspaceScriptStartRequest,
   type WorkspaceScriptStopRequest,
+  type WorkspaceScriptTunnelCloseRequest,
+  type WorkspaceScriptTunnelOpenRequest,
   type CloseItemsRequest,
   type DirectorySuggestionsRequest,
   type ProjectPlacementPayload,
@@ -95,7 +110,6 @@ import {
 } from "./agent/agent-loading.js";
 import {
   sendPromptToAgent,
-  startAgentRun,
   waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
 } from "./agent/agent-prompt.js";
@@ -180,11 +194,7 @@ import {
   unarchiveAgentCommand,
   updateAgentCommand,
 } from "./agent/lifecycle-command.js";
-import {
-  buildStoredAgentPayload,
-  summarizeQueuedMessage,
-  toAgentPayload,
-} from "./agent/agent-projections.js";
+import { buildStoredAgentPayload, toAgentPayload } from "./agent/agent-projections.js";
 import {
   assertPluginTimelineDataSize,
   assertPluginTimelineKind,
@@ -193,8 +203,11 @@ import { parsePluginClientId } from "./plugins/plugin-session-identity.js";
 import { buildAgentForkContextAttachment } from "./agent/activity-curator.js";
 import type { AskAgentThreads } from "./agent/ask-agent.js";
 import { forkAgent } from "./agent/fork-agent.js";
-import { buildAgentPrompt, resolveAgentPrompt } from "./agent/prompt-attachments.js";
-import { assertUploadedFilesExist } from "./file-upload/index.js";
+import {
+  buildAgentPrompt,
+  resolveAgentPrompt,
+  type ResolvedAgentPrompt,
+} from "./agent/prompt-attachments.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
   getAgentStreamEventTurnId,
@@ -212,6 +225,7 @@ import {
   normalizeImportAgentRequest,
 } from "./agent/import-sessions.js";
 import { listProjectSuggestions, ProjectSuggestionsRequestError } from "./project-suggestions.js";
+import { DaemonStateGuard } from "./daemon-state-guard.js";
 import {
   checkoutLiteFromGitSnapshot,
   checkoutFromPersistedWorkspacePlacement,
@@ -277,7 +291,6 @@ import {
   archiveWorkspaceContents,
   unarchiveWorkspaceAgents,
 } from "./workspace-archive-service.js";
-import type { ServiceProxySubsystem } from "./service-proxy.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
 import {
   createGitMutationService,
@@ -587,10 +600,10 @@ export interface SessionOptions {
   worktreesRoot?: string;
   agentManager: AgentManager;
   agentStorage: AgentStorage;
-  messageReceipts: Pick<MessageReceipts, "send">;
-  agentMessageQueue: Pick<AgentMessageQueueDispatcher, "sendNow" | "drainIfIdle">;
+  messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   agentMessages: AgentMessageDelivery;
   askThreads?: AskAgentThreads;
+  agentQueue?: AgentQueueBackend;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
   workspaceRegistry: WorkspaceRegistry;
@@ -690,7 +703,6 @@ export interface SessionOptions {
   providerSnapshotManager: ProviderSnapshotManager;
   hubExecutionAgents?: HubExecutionAgents;
   hubRelationships?: HubRelationshipManagement;
-  serviceProxy?: ServiceProxySubsystem;
   scriptRuntimeStore?: WorkspaceScriptRuntimeStore;
   workspaceSetupObservation?: WorkspaceSetupObservation;
   workspaceSetupRuntime?: WorkspaceSetupRuntime;
@@ -703,8 +715,7 @@ export interface SessionOptions {
   ) => void;
   getDaemonTcpPort?: () => number | null;
   getDaemonTcpHost?: () => string | null;
-  serviceProxyPublicBaseUrl?: string | null;
-  resolveScriptHealth?: (hostname: string) => ScriptHealthState | null;
+  resolveScriptHealth?: (workspaceId: string, scriptName: string) => ScriptHealthState | null;
   voice?: VoiceSessionOptions["voice"];
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -723,6 +734,10 @@ export interface SessionOptions {
   daemonRuntimeConfig?: DaemonRuntimeConfig;
   getSourceLocalEndpoint?: (source: object) => string | undefined;
   getWebSocketRuntimeMetrics?: () => DaemonWebSocketRuntimeDiagnosticSnapshot | null;
+  listConnectedClients?: (options?: {
+    includeInternal?: boolean;
+  }) => import("@getpaseo/protocol/messages").DaemonClientsSnapshot;
+  observeConnectedClients?: (listener: () => void) => () => void;
 }
 
 export type SessionLifecycleIntent =
@@ -935,7 +950,6 @@ export class Session {
       tracker,
       agentManager: options.agentManager,
       agentStorage: options.agentStorage,
-      agentMessageQueue: options.agentMessageQueue,
       workspaceRegistry: options.workspaceRegistry,
       projectRegistry: options.projectRegistry,
       resolveAgentId: (identifier) => this.resolveAgentIdentifier(identifier),
@@ -1009,6 +1023,7 @@ export class Session {
   private readonly paseoHome: string;
   private readonly projectIcons: ProjectIconReader;
   private readonly worktreesRoot: string | undefined;
+  private readonly daemonState: DaemonStateGuard;
   private readonly rewindInitiators = new Map<string, object | undefined>();
   /** The background work summary each agent payload last carried, to skip output-only updates. */
   private readonly forwardedBackgroundWorkSummaries = new Map<string, string>();
@@ -1081,12 +1096,13 @@ export class Session {
   >();
   private readonly terminalManager: TerminalManager | null;
   private readonly providerSnapshotManager: ProviderSnapshotManager;
-  private readonly serviceProxy: ServiceProxySubsystem | null;
+  private readonly tunnelManager: TunnelManager | null;
   private readonly scriptRuntimeStore: WorkspaceScriptRuntimeStore | null;
   private readonly getDaemonTcpPort: (() => number | null) | null;
   private readonly getDaemonTcpHost: (() => string | null) | null;
-  private readonly serviceProxyPublicBaseUrl: string | null;
-  private readonly resolveScriptHealth: ((hostname: string) => ScriptHealthState | null) | null;
+  private readonly resolveScriptHealth:
+    | ((workspaceId: string, scriptName: string) => ScriptHealthState | null)
+    | null;
   private readonly terminalController: TerminalSessionController;
   private inflightRequests = 0;
   private peakInflightRequests = 0;
@@ -1110,10 +1126,11 @@ export class Session {
   private readonly getSourceLocalEndpoint?: (source: object) => string | undefined;
   private readonly hubExecutionController: HubExecutionController | null;
   private readonly workspaceScripts: WorkspaceScriptsService;
-  private readonly messageReceipts: Pick<MessageReceipts, "send">;
-  private readonly agentMessageQueue: Pick<AgentMessageQueueDispatcher, "sendNow" | "drainIfIdle">;
+  private readonly messageReceipts: Pick<MessageReceipts, "send" | "accept">;
   private readonly agentMessages: AgentMessageDelivery;
   private readonly askThreads: AskAgentThreads | undefined;
+  private readonly agentQueue: AgentQueueBackend;
+  private readonly ownsAgentQueue: boolean;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1168,7 +1185,7 @@ export class Session {
       speechModels,
       terminalManager,
       providerSnapshotManager,
-      serviceProxy,
+      tunnelManager,
       scriptRuntimeStore,
       workspaceSetupObservation,
       workspaceSetupRuntime,
@@ -1176,7 +1193,6 @@ export class Session {
       onBranchChanged,
       getDaemonTcpPort,
       getDaemonTcpHost,
-      serviceProxyPublicBaseUrl,
       resolveScriptHealth,
       voice,
       voiceBridge,
@@ -1212,12 +1228,20 @@ export class Session {
     this.pushNotifications = pushNotifications;
     this.paseoHome = paseoHome;
     this.messageReceipts = options.messageReceipts;
-    this.agentMessageQueue = options.agentMessageQueue;
     this.agentMessages = options.agentMessages;
     this.askThreads = options.askThreads;
+    this.ownsAgentQueue = !options.agentQueue;
+    this.agentQueue = this.resolveAgentQueue(options);
     this.creationService = options.creationService;
     this.projectIcons = new ProjectIconReader(paseoHome);
     this.worktreesRoot = worktreesRoot;
+    this.daemonState = new DaemonStateGuard({
+      paseoHome,
+      worktreesRoot,
+      canAccessDaemonState: () =>
+        this.authorization.allowsPermission("daemon.manage") &&
+        this.authorization.allowsPermission("access.manage"),
+    });
     this.pluginRuntime = pluginRuntime;
     this.orchestrationSkills = orchestrationSkills;
     this.sessionLogger = logger.child({
@@ -1233,6 +1257,7 @@ export class Session {
       },
       downloadTokenStore,
       paseoHome,
+      daemonState: this.daemonState,
       logger: this.sessionLogger,
     });
     this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
@@ -1409,6 +1434,11 @@ export class Session {
     this.agentConfigSession = new AgentConfigSession({
       host: {
         emit: (msg) => this.emit(msg),
+        runAfterAgentUpdates: (agentId, action) =>
+          this.agentUpdates.runAfterUpdates(agentId, () => {
+            if (this.isCleanedUp) return;
+            action();
+          }),
       },
       operations: {
         ensureLoaded: async (agentId, mutationOptions) => {
@@ -1454,6 +1484,8 @@ export class Session {
       daemonVersion,
       daemonRuntimeConfig,
       getWebSocketRuntimeMetrics,
+      listConnectedClients: options.listConnectedClients,
+      observeConnectedClients: options.observeConnectedClients,
       getObservationMetrics: () => ({
         Registrations: this.delivery.registrationCount,
         "Source registrations": this.delivery.sourceRegistrationCount(),
@@ -1575,7 +1607,7 @@ export class Session {
       logger: this.sessionLogger,
     });
     this.providerSnapshotManager = providerSnapshotManager;
-    this.serviceProxy = serviceProxy ?? null;
+    this.tunnelManager = tunnelManager ?? null;
     this.scriptRuntimeStore = scriptRuntimeStore ?? null;
     this.workspaceSetupObservation = workspaceSetupObservation ?? new WorkspaceSetupObservation();
     this.unsubscribeSetupObservation = this.workspaceSetupObservation.subscribe(
@@ -1593,18 +1625,14 @@ export class Session {
     this.workspaceSetupRuntime = resolveWorkspaceSetupRuntime(workspaceSetupRuntime);
     this.getDaemonTcpPort = getDaemonTcpPort ?? null;
     this.getDaemonTcpHost = getDaemonTcpHost ?? null;
-    this.serviceProxyPublicBaseUrl = serviceProxyPublicBaseUrl ?? null;
     this.resolveScriptHealth = resolveScriptHealth ?? null;
     this.workspaceScripts = createWorkspaceScriptsService({
-      serviceProxy: this.serviceProxy,
       scriptRuntimeStore: this.scriptRuntimeStore,
       terminalManager: this.terminalManager,
+      tunnelManager: this.tunnelManager,
       workspaceRegistry: this.workspaceRegistry,
-      projectRegistry: this.projectRegistry,
       workspaceRuntimeStore: this.workspaceRuntimeStore,
-      getDaemonTcpPort: this.getDaemonTcpPort,
       getDaemonTcpHost: this.getDaemonTcpHost,
-      serviceProxyPublicBaseUrl: this.serviceProxyPublicBaseUrl,
       resolveScriptHealth: this.resolveScriptHealth,
       logger: this.sessionLogger,
       emit: (message) => this.emit(message),
@@ -2710,31 +2738,36 @@ export class Session {
           "agent.session.forward_stream",
         );
 
-        this.forwardAgentStream(event, serializedEvent);
-
         // An internal agent streams only to clients subscribed to it by id;
         // session-wide prompts would surface it everywhere.
         const internal = this.agentManager.getAgent(event.agentId)?.internal === true;
-        if (event.event.type === "permission_requested" && !internal) {
-          this.emit({
-            type: "agent_permission_request",
-            payload: {
-              agentId: event.agentId,
-              request: event.event.request,
-            },
-          });
-        } else if (event.event.type === "permission_resolved") {
-          this.voiceSessions.handlePermissionResolved(event.agentId, event.event.requestId);
-          // A provider event is not the outcome of whichever request is currently running.
-          this.emitSubscribedEvent({
-            type: "agent_permission_resolved",
-            payload: {
-              agentId: event.agentId,
-              requestId: event.event.requestId,
-              resolution: event.event.resolution,
-            },
-          });
-        }
+        const streamEventWithTimestamp =
+          event.timestamp !== undefined ? event : { ...event, timestamp: new Date().toISOString() };
+        this.agentUpdates.runAfterUpdates(event.agentId, () => {
+          if (this.isCleanedUp) return;
+          this.forwardAgentStream(streamEventWithTimestamp, serializedEvent);
+
+          if (event.event.type === "permission_requested" && !internal) {
+            this.emit({
+              type: "agent_permission_request",
+              payload: {
+                agentId: event.agentId,
+                request: event.event.request,
+              },
+            });
+          } else if (event.event.type === "permission_resolved") {
+            this.voiceSessions.handlePermissionResolved(event.agentId, event.event.requestId);
+            // A provider event is not the outcome of whichever request is currently running.
+            this.emitSubscribedEvent({
+              type: "agent_permission_resolved",
+              payload: {
+                agentId: event.agentId,
+                requestId: event.event.requestId,
+                resolution: event.event.resolution,
+              },
+            });
+          }
+        });
 
         // Title updates may be applied asynchronously after agent creation.
       },
@@ -2753,7 +2786,7 @@ export class Session {
   }
 
   private async forwardBackgroundWork(agentId: string): Promise<void> {
-    const target = await this.resolveBackgroundWorkAgent(agentId);
+    const target = await this.resolveVisibleAgent(agentId);
     if ("error" in target) return;
     const { agent, record } = target;
     // The inventory may have changed while resolving a dormant agent.
@@ -3700,6 +3733,12 @@ export class Session {
         return this.handleAgentBackgroundWorkListRequest(msg);
       case "agent.background_work.stop.request":
         return this.handleAgentBackgroundWorkStopRequest(msg);
+      case "agent.queue.sync.request":
+        return this.handleAgentQueueSyncRequest(msg, source);
+      case "agent.queue.withdraw.request":
+        return this.handleAgentQueueWithdrawRequest(msg);
+      case "agent.queue.promote.request":
+        return this.handleAgentQueuePromoteRequest(msg);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request": {
@@ -3817,20 +3856,6 @@ export class Session {
 
   private dispatchAgentQueueMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     switch (msg.type) {
-      case "agent.queue.add.request":
-        return this.handleAgentQueueAddRequest(msg);
-      case "agent.queue.remove.request":
-        return this.handleAgentQueueRemoveRequest(msg);
-      case "agent.queue.update.request":
-        return this.handleAgentQueueUpdateRequest(msg);
-      case "agent.queue.send_now.request":
-        return this.handleAgentQueueSendNowRequest(msg);
-      case "agent.queue.move.request":
-        return this.handleAgentQueueMoveRequest(msg);
-      case "agent.queue.clear.request":
-        return this.handleAgentQueueClearRequest(msg);
-      case "agent.queue.set_paused.request":
-        return this.handleAgentQueueSetPausedRequest(msg);
       case "agent.question.answer.set.request":
         return this.handleAgentQuestionAnswerSetRequest(msg);
       case "agent.todo.done.request":
@@ -3900,6 +3925,8 @@ export class Session {
           msg,
           source && this.getSourceLocalEndpoint?.(source),
         );
+      case "daemon.clients.list.request":
+        return this.daemonSession.handleListClientsRequest(msg, this.delivery);
       case "daemon.get_pairing_offer.request":
         return this.daemonSession.handleGetPairingOfferRequest(msg);
       case "daemon.config.reload.request":
@@ -4177,6 +4204,10 @@ export class Session {
         return this.handleWorkspaceScriptStartRequest(msg);
       case "workspace.script.stop.request":
         return this.handleWorkspaceScriptStopRequest(msg);
+      case "workspace.script.tunnel.open.request":
+        return this.handleWorkspaceScriptTunnelOpenRequest(msg);
+      case "workspace.script.tunnel.close.request":
+        return this.handleWorkspaceScriptTunnelCloseRequest(msg);
       default:
         return this.terminalController.dispatch(msg, this.delivery);
     }
@@ -5440,6 +5471,7 @@ export class Session {
       images,
       attachments,
       attachmentRefs: options?.attachmentRefs,
+      logger: this.sessionLogger,
     });
 
     try {
@@ -5634,6 +5666,15 @@ export class Session {
         throw new Error("Session is not authorized to create an agent");
       }
       const agentInput = request.agent;
+      const preResolvedAgentPrompt = agentInput
+        ? await resolveAgentPrompt({
+            paseoHome: this.paseoHome,
+            text: agentInput.initialPrompt?.trim() ?? "",
+            images: agentInput.images,
+            attachments: agentInput.attachments,
+            logger: this.sessionLogger,
+          })
+        : undefined;
       const creation = await this.creationService.create(
         {
           kind: "workspace",
@@ -5690,6 +5731,7 @@ export class Session {
                   },
                   id,
                   onReady,
+                  preResolvedAgentPrompt,
                 );
               }
             : undefined,
@@ -5802,6 +5844,7 @@ export class Session {
     msg: CreateAgentRequestMessage,
     agentId?: string,
     onAgentReady?: (agent: AgentSnapshotPayload) => Promise<void>,
+    preResolvedPrompt?: ResolvedAgentPrompt,
   ): Promise<CreatedAgent> {
     const {
       config,
@@ -5833,6 +5876,17 @@ export class Session {
       }
       this.validatePublicAgentWorkspaceIntent(msg);
       const trimmedPrompt = initialPrompt?.trim();
+      // Reject attachments before provisioning a workspace or worktree.
+      const resolvedPrompt =
+        preResolvedPrompt ??
+        (await resolveAgentPrompt({
+          paseoHome: this.paseoHome,
+          text: trimmedPrompt ?? "",
+          images,
+          attachments,
+          attachmentRefs,
+          logger: this.sessionLogger,
+        }));
       const { provisionalTitle } = resolveCreateAgentTitles({
         configTitle: config.title,
         initialPrompt: trimmedPrompt,
@@ -5887,7 +5941,7 @@ export class Session {
           outputSchema,
           images,
           attachments,
-          attachmentRefs,
+          resolvedPrompt,
           labels: resolvedIntent.intent.labels,
           metadata: msg.metadata,
           env,
@@ -6017,7 +6071,12 @@ export class Session {
           handle,
           effectiveOverrides,
           undefined,
-          { workspaceId: matched?.record.workspaceId },
+          {
+            workspaceId: matched?.record.workspaceId,
+            internal: matched?.record.internal,
+            approveProjectResources: true,
+          },
+          { purpose: "interactive" },
         );
       } catch (error) {
         if (matched?.didUnarchive && matched.originalArchivedAt) {
@@ -6544,9 +6603,11 @@ export class Session {
 
     try {
       const existing = this.agentManager.getAgent(agentId);
-      const stored = existing ? null : await this.agentStorage.get(agentId);
+      // Check the record even when loaded: a timeline read loads an archived agent for history,
+      // and listing its commands would start the provider process.
+      const stored = await this.agentStorage.get(agentId);
       const agent =
-        existing || (stored && !stored.archivedAt)
+        !stored?.archivedAt && (existing || stored)
           ? await ensureAgentLoaded(agentId, {
               agentManager: this.agentManager,
               agentStorage: this.agentStorage,
@@ -6680,8 +6741,9 @@ export class Session {
       // show a consent prompt, and each blocked call holds a libuv threadpool thread.
       const excludedDiscoveryPaths =
         !searchesWorkspace && process.platform === "darwin" ? [join(homeRoot, "Library")] : [];
-      const entries = await searchDirectoryEntries({
-        root: workspaceCwd ? expandTilde(workspaceCwd) : homeRoot,
+      const searchRoot = workspaceCwd ? expandTilde(workspaceCwd) : homeRoot;
+      const foundEntries = await searchDirectoryEntries({
+        root: searchRoot,
         query,
         pathFormat: searchesWorkspace ? "relative" : "absolute",
         pathQueryPolicy: searchesWorkspace ? "slashes" : "rooted",
@@ -6699,6 +6761,10 @@ export class Session {
         matchMode,
         limit,
       });
+      const entries = foundEntries.filter(
+        (entry) =>
+          !this.daemonState.reachesDaemonState({ cwd: searchRoot, relativePath: entry.path }),
+      );
       const directories = entries
         .filter((entry) => entry.kind === "directory")
         .map((entry) => entry.path);
@@ -6862,6 +6928,14 @@ export class Session {
       return { ok: true, agentId: trimmed };
     }
 
+    // A complete agent ID names one agent. When none has it, no prefix or
+    // title answers for it, so a command never acts on a different agent.
+    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
+      const record = await this.agentStorage.get(trimmed);
+      if (record && !record.internal) return { ok: true, agentId: trimmed };
+      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+    }
+
     // Explicit identifier resolution admits archived agents by ID prefix.
     const stored = await this.agentStorage.listAll();
     const storedRecords = stored.filter((record) => !record.internal);
@@ -6875,12 +6949,6 @@ export class Session {
 
     if (knownIds.has(trimmed)) {
       return { ok: true, agentId: trimmed };
-    }
-
-    // A complete agent ID names one agent. When none has it, no prefix or
-    // title answers for it, so a command never acts on a different agent.
-    if (FULL_AGENT_ID_PATTERN.test(trimmed)) {
-      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
     }
 
     const prefixMatches = Array.from(knownIds).filter((id) => id.startsWith(trimmed));
@@ -7782,6 +7850,7 @@ export class Session {
 
   private async teardownArchivedWorkspace(workspaceId: string): Promise<void> {
     this.workspaceGitObserver.removeForWorkspaceId(workspaceId);
+    await closeWorkspaceServiceTunnels(this.tunnelManager, workspaceId);
     this.scriptRuntimeStore?.removeForWorkspace(workspaceId);
     releaseWorkspaceServicePortPlan(workspaceId);
   }
@@ -9423,6 +9492,64 @@ export class Session {
     }
   }
 
+  private async handleWorkspaceScriptTunnelOpenRequest(
+    request: WorkspaceScriptTunnelOpenRequest,
+  ): Promise<void> {
+    try {
+      const script = await this.workspaceScripts.openTunnel(request);
+      this.emit({
+        type: "workspace.script.tunnel.open.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          scriptName: request.scriptName,
+          script,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.script.tunnel.open.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          scriptName: request.scriptName,
+          script: null,
+          error: error instanceof Error ? error.message : "Failed to open tunnel",
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceScriptTunnelCloseRequest(
+    request: WorkspaceScriptTunnelCloseRequest,
+  ): Promise<void> {
+    try {
+      const script = await this.workspaceScripts.closeTunnel(request);
+      this.emit({
+        type: "workspace.script.tunnel.close.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          scriptName: request.scriptName,
+          script,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.script.tunnel.close.response",
+        payload: {
+          requestId: request.requestId,
+          workspaceId: request.workspaceId,
+          scriptName: request.scriptName,
+          script: null,
+          error: error instanceof Error ? error.message : "Failed to stop tunnel",
+        },
+      });
+    }
+  }
+
   // COMPAT(desktopEditorBridge): added in v0.1.88, remove after 2026-12-03 once old clients no longer call daemon editor RPCs.
   private async handleLegacyListAvailableEditorsRequest(
     request: Extract<SessionInboundMessage, { type: "list_available_editors_request" }>,
@@ -9495,11 +9622,9 @@ export class Session {
         emit: (message) => this.emit(message),
         sessionLogger: this.sessionLogger,
         terminalManager: this.terminalManager,
-        serviceProxy: this.serviceProxy,
         scriptRuntimeStore: this.scriptRuntimeStore,
         getDaemonTcpPort: this.getDaemonTcpPort,
         getDaemonTcpHost: this.getDaemonTcpHost,
-        serviceProxyPublicBaseUrl: this.serviceProxyPublicBaseUrl,
         onScriptsChanged: (workspaceId, workspaceDirectory) => {
           this.workspaceScripts.emitStatusUpdate(workspaceId, workspaceDirectory);
         },
@@ -9550,11 +9675,9 @@ export class Session {
         emit: (message) => this.emit(message),
         sessionLogger: this.sessionLogger,
         terminalManager: this.terminalManager,
-        serviceProxy: this.serviceProxy,
         scriptRuntimeStore: this.scriptRuntimeStore,
         getDaemonTcpPort: this.getDaemonTcpPort,
         getDaemonTcpHost: this.getDaemonTcpHost,
-        serviceProxyPublicBaseUrl: this.serviceProxyPublicBaseUrl,
         onScriptsChanged: (workspaceId, workspaceDirectory) =>
           this.workspaceScripts.emitStatusUpdate(workspaceId, workspaceDirectory),
       },
@@ -10237,7 +10360,7 @@ export class Session {
   ): Promise<void> {
     let error: string | null = null;
     try {
-      const target = await this.resolveBackgroundWorkAgent(msg.agentId);
+      const target = await this.resolveVisibleAgent(msg.agentId);
       if ("error" in target) throw new Error(target.error);
       await this.agentManager.stopAgentBackgroundWork({
         agentId: msg.agentId,
@@ -10285,8 +10408,130 @@ export class Session {
     }
   }
 
+  private resolveAgentQueue(options: SessionOptions): AgentQueueBackend {
+    if (options.agentQueue) return options.agentQueue;
+    return createAgentQueueBackend({
+      agentMessages: this.agentMessages,
+      onError: (error, { agentId }) =>
+        this.sessionLogger.error({ err: error, agentId }, "Failed to emit agent queue update"),
+    });
+  }
+
+  private handleAgentQueueSyncRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.sync.request" }>,
+    source?: object,
+  ): Promise<void> {
+    return handleSyncRequest({
+      resource: AgentQueueCollection,
+      backend: this.agentQueue,
+      delivery: this.delivery,
+      emitForSource: (message, target) => this.emitForSource(message, target),
+      request: msg,
+      sourceSocket: source,
+      authorize: async ({ agentId }) => {
+        const target = await this.resolveVisibleAgent(agentId);
+        if ("error" in target) throw new Error(target.error);
+      },
+    });
+  }
+
+  private async handleAgentQueueWithdrawRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.withdraw.request" }>,
+  ): Promise<void> {
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const result = await this.agentMessages.withdraw(msg.agentId, msg.messageId);
+      if (result.status === "withdrawn") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.withdraw.response",
+        payload:
+          result.status === "withdrawn"
+            ? {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                withdrawn: true,
+                item: toQueuedAgentMessagePayload(result.item),
+                reason: null,
+                error: null,
+              }
+            : {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                withdrawn: false,
+                item: null,
+                reason: result.status,
+                error: null,
+              },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.withdraw.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          messageId: msg.messageId,
+          withdrawn: false,
+          item: null,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleAgentQueuePromoteRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.queue.promote.request" }>,
+  ): Promise<void> {
+    try {
+      const target = await this.resolveVisibleAgent(msg.agentId);
+      if ("error" in target) throw new Error(target.error);
+      const outcome = await this.agentMessages.promote(
+        msg.agentId,
+        msg.messageId,
+        msg.activeTurnBehavior,
+      );
+      if (outcome === "promoted") await this.agentQueue.flush({ agentId: msg.agentId });
+      this.emit({
+        type: "agent.queue.promote.response",
+        payload:
+          outcome === "promoted"
+            ? {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                promoted: true,
+                reason: null,
+                error: null,
+              }
+            : {
+                requestId: msg.requestId,
+                agentId: msg.agentId,
+                messageId: msg.messageId,
+                promoted: false,
+                reason: outcome,
+                error: null,
+              },
+      });
+    } catch (error) {
+      this.emit({
+        type: "agent.queue.promote.response",
+        payload: {
+          requestId: msg.requestId,
+          agentId: msg.agentId,
+          messageId: msg.messageId,
+          promoted: false,
+          reason: null,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private async readAgentBackgroundWork(agentId: string): Promise<AgentBackgroundWorkItem[]> {
-    const target = await this.resolveBackgroundWorkAgent(agentId);
+    const target = await this.resolveVisibleAgent(agentId);
     if ("error" in target) throw new Error(target.error);
     if (!this.agentManager.getAgentBackgroundWorkSummary(agentId)) {
       throw new Error("Background work inventory is unavailable");
@@ -10294,7 +10539,7 @@ export class Session {
     return this.projectBackgroundWorkItems(this.agentManager.listAgentBackgroundWork(agentId));
   }
 
-  private async resolveBackgroundWorkAgent(
+  private async resolveVisibleAgent(
     agentId: string,
   ): Promise<{ agent: ManagedAgent | null; record: StoredAgentRecord | null } | { error: string }> {
     const record = await this.agentStorage.get(agentId);
@@ -10625,9 +10870,9 @@ export class Session {
       }
       const text = `done: ${todo.text}`;
       await this.prepareAgentMessage(agentId, text);
-      const receipt = this.agentMessages.enqueue({
+      const receipt = await this.agentMessages.enqueue({
         recipientId: agentId,
-        prompt: text,
+        text,
         activeTurnBehavior: "queue",
         clearPendingPermissions: false,
       });
@@ -10665,343 +10910,6 @@ export class Session {
       msg.draft,
     );
     respond(resolved.agentId, accepted, null);
-  }
-
-  private async resolveQueueAgent(
-    agentIdentifier: string,
-  ): Promise<{ ok: true; agentId: string } | { ok: false; error: string }> {
-    const resolved = await this.resolveAgentIdentifier(agentIdentifier);
-    if (!resolved.ok) return resolved;
-    try {
-      await ensureAgentLoaded(resolved.agentId, {
-        agentManager: this.agentManager,
-        agentStorage: this.agentStorage,
-        logger: this.sessionLogger,
-      });
-    } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
-    }
-    return resolved;
-  }
-
-  private async handleAgentQueueAddRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.add.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await assertUploadedFilesExist(msg.attachments);
-      await this.resumePausedForOwner(resolved.agentId);
-      const message = await this.agentManager.addQueuedMessage(resolved.agentId, {
-        text: msg.text,
-        images: msg.images,
-        attachments: msg.attachments,
-        attachmentRefs: msg.attachmentRefs,
-      });
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: summarizeQueuedMessage(message),
-          success: true,
-          error: null,
-        },
-      });
-      // The client queues against a running agent, but the turn may have ended
-      // between its decision and this request.
-      this.agentMessageQueue.drainIfIdle(resolved.agentId);
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.add.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueRemoveRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.remove.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const message = await this.agentManager.removeQueuedMessage(resolved.agentId, msg.messageId);
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.remove.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueUpdateRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.update.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          message: null,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const message = await this.agentManager.updateQueuedMessage(
-        resolved.agentId,
-        msg.messageId,
-        msg.text,
-      );
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: summarizeQueuedMessage(message),
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.update.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          message: null,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueMoveRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.move.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await this.agentManager.moveQueuedMessage(resolved.agentId, msg.messageId, msg.toIndex);
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.move.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueClearRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.clear.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          removedCount: 0,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const removedCount = await this.agentManager.clearQueuedMessages(resolved.agentId);
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          removedCount,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.clear.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          removedCount: 0,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueSetPausedRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.set_paused.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          paused: false,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      const paused = await this.agentManager.setQueuePaused(resolved.agentId, msg.paused);
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          paused,
-          success: true,
-          error: null,
-        },
-      });
-      // Resuming an idle agent drains the head now rather than at its next idle.
-      if (!paused) {
-        this.agentMessageQueue.drainIfIdle(resolved.agentId);
-      }
-    } catch (error) {
-      this.emit({
-        type: "agent.queue.set_paused.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          paused: this.agentManager.getAgent(resolved.agentId)?.queuePaused ?? false,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
-  }
-
-  private async handleAgentQueueSendNowRequest(
-    msg: Extract<SessionInboundMessage, { type: "agent.queue.send_now.request" }>,
-  ): Promise<void> {
-    const resolved = await this.resolveQueueAgent(msg.agentId);
-    if (!resolved.ok) {
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: msg.agentId,
-          success: false,
-          error: resolved.error,
-        },
-      });
-      return;
-    }
-    try {
-      await this.resumePausedForOwner(resolved.agentId);
-      await this.agentMessageQueue.sendNow(
-        resolved.agentId,
-        msg.messageId,
-        msg.activeTurnBehavior ?? "steer",
-      );
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: true,
-          error: null,
-        },
-      });
-    } catch (error) {
-      if (this.delivery.requestSignal.aborted) return;
-      this.handleAgentRunError(resolved.agentId, error, "Failed to send queued message");
-      this.emit({
-        type: "agent.queue.send_now.response",
-        payload: {
-          requestId: msg.requestId,
-          agentId: resolved.agentId,
-          success: false,
-          error: error instanceof Error ? error.message : String(error),
-        },
-      });
-    }
   }
 
   /** An agent sender's message waits for the running turn to end unless it asks otherwise. */
@@ -11044,54 +10952,97 @@ export class Session {
         text: msg.text,
         images: msg.images,
         attachments: msg.attachments,
+        logger: this.sessionLogger,
       });
-      const send = async (beforeDispatch: () => Promise<void>) => {
-        const admitted: {
-          dispatch: Awaited<ReturnType<typeof startAgentRun>> | null;
-        } = { dispatch: null };
-        const switched = await this.agentManager.switchAgentProvider(agentId, {
-          toProvider: msg.provider,
-          model: msg.model,
-          modeId: msg.modeId,
-          thinkingOptionId: msg.thinkingOptionId,
-          providerOptions: msg.providerOptions,
-          prompt,
-          messageId: msg.messageId,
-          admitFirstTurn: async (result, switchReservationToken) => {
-            try {
-              await beforeDispatch();
-              admitted.dispatch = await startAgentRun(
-                this.agentManager,
-                agentId,
-                result.handoffPrompt,
-                this.sessionLogger,
-                {
-                  idleOnly: true,
-                  skipPluginReload: true,
-                  switchReservationToken,
-                  runOptions: {
-                    clientMessageId: msg.messageId,
-                    ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
-                  },
-                },
-              );
-            } catch (startError) {
-              const liveAgent = this.agentManager.getAgent(agentId) ?? result.agent;
-              throw new AgentProviderSwitchStartError(liveAgent, startError);
-            }
+      const providerSwitch: QueuedProviderSwitch = {
+        provider: msg.provider,
+        model: msg.model,
+        modeId: msg.modeId,
+        thinkingOptionId: msg.thinkingOptionId,
+        providerOptions: msg.providerOptions,
+      };
+      const request = {
+        kind: "provider_switch",
+        provider: msg.provider,
+        model: msg.model ?? null,
+        modeId: msg.modeId ?? null,
+        thinkingOptionId: msg.thinkingOptionId ?? null,
+        providerOptions: msg.providerOptions ?? null,
+        prompt,
+        ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
+      };
+      if (msg.activeTurnBehavior === "queue") {
+        await this.queueProviderSwitch(agentId, msg, providerSwitch, request);
+        await this.agentQueue.flush({ agentId });
+        const queuedAgent = await this.getAgentPayloadById(agentId);
+        this.emitForSource(
+          {
+            type: "agent.provider.switch.response",
+            payload: {
+              requestId: msg.requestId,
+              agentId,
+              accepted: true,
+              deliveryStatus: "queued",
+              messageId: msg.messageId,
+              ...(queuedAgent ? { agent: queuedAgent } : {}),
+              error: null,
+            },
           },
-        });
+          source,
+        );
+        return;
+      }
+      let switchQueued = false;
+      const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        // The switch takes its place in the agent's message order, so a message sent while the
+        // target opens runs after it, on the target.
+        const switched = await this.agentMessages.sendDirect(
+          {
+            recipientId: agentId,
+            prompt,
+            text: msg.text,
+            attachments: msg.images?.length ? undefined : msg.attachments,
+            ...(msg.images?.length
+              ? { resolveAttachments: () => this.queuedAttachments(msg) }
+              : {}),
+            uploadedImages,
+            messageId: msg.messageId,
+            sessionMode: providerSwitch.modeId ?? undefined,
+            providerSwitch,
+            fingerprint: fingerprintRequest(request),
+          },
+          (joined) =>
+            startProviderSwitchTurn({
+              agentManager: this.agentManager,
+              logger: this.sessionLogger,
+              agentId,
+              providerSwitch,
+              prompt: joined.prompt,
+              uploadedImages: joined.uploadedImages,
+              messageId: msg.messageId,
+              beforeDispatch,
+            }),
+        );
+        if (switched.disposition === "queued") {
+          switchQueued = true;
+          void switched.receipt.dispatched.catch((error) => {
+            if (error instanceof Error && error.name === "AbortError") return;
+            this.handleAgentRunError(agentId, error, "Failed to dispatch queued provider switch");
+          });
+          await this.agentQueue.flush({ agentId });
+          return "queued";
+        }
         const stored = await this.agentStorage.get(agentId);
         if (stored && !stored.title && !stored.lastUserMessageAt) {
           const { provisionalTitle } = resolveCreateAgentTitles({ initialPrompt: msg.text });
           if (provisionalTitle) await this.agentManager.setTitle(agentId, provisionalTitle);
         }
-        if (admitted.dispatch?.disposition === "turn_started") {
+        if (switched.disposition === "turn_started") {
           try {
             await waitForAgentRunStartWithTimeout(
               this.agentManager,
               agentId,
-              admitted.dispatch.started,
+              switched.started,
               this.delivery.requestSignal,
             );
           } catch (startError) {
@@ -11101,21 +11052,7 @@ export class Session {
         }
       };
 
-      await this.messageReceipts.send({
-        agentId,
-        messageId: msg.messageId,
-        request: {
-          kind: "provider_switch",
-          provider: msg.provider,
-          model: msg.model ?? null,
-          modeId: msg.modeId ?? null,
-          thinkingOptionId: msg.thinkingOptionId ?? null,
-          providerOptions: msg.providerOptions ?? null,
-          prompt,
-          ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
-        },
-        send,
-      });
+      await this.messageReceipts.send({ agentId, messageId: msg.messageId, request, send });
 
       const agentPayload = await this.getAgentPayloadById(agentId);
       this.emitForSource(
@@ -11125,6 +11062,12 @@ export class Session {
             requestId: msg.requestId,
             agentId,
             accepted: true,
+            ...(switchQueued
+              ? {
+                  deliveryStatus: "queued" as const,
+                  messageId: msg.messageId,
+                }
+              : {}),
             ...(agentPayload ? { agent: agentPayload } : {}),
             error: null,
           },
@@ -11171,6 +11114,52 @@ export class Session {
     }
   }
 
+  /** Save a switch in the agent's message queue, to run once the running turn ends. */
+  private async queueProviderSwitch(
+    agentId: string,
+    msg: Extract<SessionInboundMessage, { type: "agent.provider.switch.request" }>,
+    providerSwitch: QueuedProviderSwitch,
+    request: Record<string, unknown>,
+  ): Promise<void> {
+    await this.messageReceipts.accept({
+      agentId,
+      messageId: msg.messageId,
+      request,
+      admit: async () => {
+        await this.prepareAgentMessage(agentId, msg.text);
+        const receipt = await this.agentMessages.enqueue({
+          recipientId: agentId,
+          messageId: msg.messageId,
+          fingerprint: fingerprintRequest(request),
+          text: msg.text,
+          attachments: await this.queuedAttachments(msg),
+          providerSwitch,
+          activeTurnBehavior: "queue",
+          clearPendingPermissions: false,
+        });
+        void receipt.dispatched.catch((error) => {
+          if (error instanceof Error && error.name === "AbortError") return;
+          this.handleAgentRunError(agentId, error, "Failed to dispatch queued provider switch");
+        });
+      },
+    });
+  }
+
+  /** What a queued message saves: images a client sent inline become uploaded files. */
+  private async queuedAttachments(
+    msg: Pick<
+      Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+      "images" | "attachments"
+    >,
+  ): Promise<AgentAttachment[]> {
+    const images = await Promise.all(
+      (msg.images ?? []).map((image) =>
+        writeUploadedImage({ paseoHome: this.paseoHome, ...image }),
+      ),
+    );
+    return [...images, ...(msg.attachments ?? [])];
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -11198,6 +11187,7 @@ export class Session {
         images: msg.images,
         attachments: msg.attachments,
         attachmentRefs: msg.attachmentRefs,
+        logger: this.sessionLogger,
       });
       this.sessionLogger.trace(
         {
@@ -11208,61 +11198,87 @@ export class Session {
         },
         "agent.session.send_agent_message",
       );
-      let queued!: () => void;
-      const admitted = new Promise<void>((acceptAdmission) => {
-        queued = acceptAdmission;
-      });
       const requested = msg.activeTurnBehavior;
-      let deliveryStatus: "queued" | undefined;
-      let queuedReceipt: { activeTurnBehavior: AgentMessageBehavior; guidance: string } | undefined;
-      const send = async (beforeDispatch: () => Promise<void>) => {
-        if (!msg.sourceAgentId) {
-          await this.prepareAgentMessage(agentId, msg.text);
-          await this.resumePausedForOwner(agentId);
-        }
-        if (msg.sourceAgentId || requested === "queue") {
-          await beforeDispatch();
-          const receipt = this.agentMessages.enqueue({
-            recipientId: agentId,
-            messageId: msg.messageId,
-            prompt,
-            ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
-            ...(msg.sourceAgentId
-              ? {
-                  source: {
-                    kind: "agent-message" as const,
-                    agentId: msg.sourceAgentId,
-                    serverId: msg.sourceAgentServerId,
-                    title: !msg.sourceAgentServerId
-                      ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
-                      : undefined,
-                  },
-                }
-              : {}),
-            activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
-            sessionMode: msg.sessionMode,
-            clearPendingPermissions: false,
-          });
-          deliveryStatus = "queued";
-          queuedReceipt = receipt;
-          queued();
-          await receipt.dispatched;
-          return;
-        }
+      // The caller's input, not the resolved prompt: saving pasted images names each copy
+      // by a counter, so a retry's prompt differs from the first one's.
+      const request = {
+        text: msg.text,
+        images: msg.images,
+        attachments: msg.attachments,
+        attachmentRefs: msg.attachmentRefs,
+        sourceAgentId: msg.sourceAgentId,
+        sourceAgentServerId: msg.sourceAgentServerId,
+        sessionMode: msg.sessionMode,
+        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+      };
+      const fingerprint = msg.messageId ? fingerprintRequest(request) : undefined;
+      let queuedReceipt:
+        | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
+        | undefined;
+      const prepareOwnerMessage = async () => {
+        if (msg.sourceAgentId) return;
+        await this.prepareAgentMessage(agentId, msg.text);
+        await this.resumePausedForOwner(agentId);
+      };
+      const enqueue = async () => {
+        await prepareOwnerMessage();
+        const receipt = await this.agentMessages.enqueue({
+          recipientId: agentId,
+          messageId: msg.messageId,
+          fingerprint,
+          text: msg.text,
+          attachments: await this.queuedAttachments(msg),
+          ...(msg.sourceAgentId
+            ? {
+                source: {
+                  kind: "agent-message" as const,
+                  agentId: msg.sourceAgentId,
+                  serverId: msg.sourceAgentServerId,
+                  title: !msg.sourceAgentServerId
+                    ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
+                    : undefined,
+                },
+              }
+            : {}),
+          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          sessionMode: msg.sessionMode,
+          clearPendingPermissions: false,
+        });
+        queuedReceipt = receipt;
+        void receipt.dispatched.catch((error) => {
+          if (error instanceof Error && error.name === "AbortError") return;
+          this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
+        });
+      };
+      const send = async (beforeDispatch: () => Promise<void>): Promise<"queued" | void> => {
+        await prepareOwnerMessage();
         const result = await sendPromptToAgent({
           agentMessages: this.agentMessages,
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
           agentId,
           prompt,
+          text: msg.text,
+          attachments: msg.images?.length ? undefined : msg.attachments,
+          ...(msg.images?.length ? { resolveAttachments: () => this.queuedAttachments(msg) } : {}),
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
           messageId: msg.messageId,
+          fingerprint,
           activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: true,
           beforeDispatch,
           logger: this.sessionLogger,
         });
+        if (result.disposition === "queued") {
+          queuedReceipt = result.receipt;
+          void result.receipt.dispatched.catch((error) => {
+            if (error instanceof Error && error.name === "AbortError") return;
+            this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
+          });
+          await this.agentQueue.flush({ agentId });
+          return "queued";
+        }
         if (result.disposition === "turn_started") {
           await waitForAgentRunStartWithTimeout(
             this.agentManager,
@@ -11272,32 +11288,22 @@ export class Session {
           );
         }
       };
-      const sent = msg.messageId
-        ? this.messageReceipts.send({
+      if (msg.sourceAgentId || requested === "queue") {
+        // The queue owns the message until it is delivered, so a retry is answered at once.
+        if (msg.messageId)
+          await this.messageReceipts.accept({
             agentId,
             messageId: msg.messageId,
-            // The caller's input, not the resolved prompt: saving pasted images names each copy
-            // by a counter, so a retry's prompt differs from the first one's.
-            request: {
-              text: msg.text,
-              images: msg.images,
-              attachments: msg.attachments,
-              attachmentRefs: msg.attachmentRefs,
-              sourceAgentId: msg.sourceAgentId,
-              sourceAgentServerId: msg.sourceAgentServerId,
-              sessionMode: msg.sessionMode,
-              activeTurnBehavior:
-                msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
-            },
-            send,
-          })
-        : send(async () => {});
-      void sent.catch((error) => {
-        if (deliveryStatus === "queued") {
-          this.handleAgentRunError(agentId, error, "Failed to dispatch queued agent message");
-        }
-      });
-      await Promise.race([sent, admitted]);
+            request,
+            admit: enqueue,
+          });
+        else await enqueue();
+        await this.agentQueue.flush({ agentId });
+      } else if (msg.messageId) {
+        await this.messageReceipts.send({ agentId, messageId: msg.messageId, request, send });
+      } else {
+        await send(async () => {});
+      }
 
       this.emit({
         type: "send_agent_message_response",
@@ -11305,9 +11311,10 @@ export class Session {
           requestId: msg.requestId,
           agentId,
           accepted: true,
-          ...(deliveryStatus ? { deliveryStatus } : {}),
           ...(queuedReceipt
             ? {
+                deliveryStatus: "queued" as const,
+                messageId: queuedReceipt.messageId,
                 activeTurnBehavior: queuedReceipt.activeTurnBehavior,
                 guidance: queuedReceipt.guidance,
               }
@@ -11672,6 +11679,9 @@ export class Session {
     if (this.unsubscribeAgentEvents) {
       this.unsubscribeAgentEvents();
       this.unsubscribeAgentEvents = null;
+    }
+    if (this.ownsAgentQueue) {
+      this.agentQueue.close();
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;

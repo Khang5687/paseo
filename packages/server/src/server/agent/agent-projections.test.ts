@@ -98,8 +98,6 @@ function createManagedAgent(overrides: ManagedAgentOverrides = {}): ManagedAgent
     lastError: lastErrorValue,
     lastUserMessageAt: now,
     attention: { requiresAttention: false },
-    queuedMessages: [],
-    queuePaused: false,
   };
 
   return {

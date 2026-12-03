@@ -8,7 +8,8 @@ import type { AgentToolResult } from "@getpaseo/plugin/server";
 import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
-import { lastAssistantMessageText, TimelineProjection } from "./timeline-projection.js";
+import { TimelineProjection } from "./timeline-projection.js";
+import { lastAssistantMessageText } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
@@ -109,12 +110,7 @@ import {
 import { replyAwaitsAnswer } from "./awaiting-answer.js";
 import { answerTextQuestions, applyReplyQuestions, setQuestionAnswer } from "./text-questions.js";
 import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
-import type {
-  AgentOpenQuestion,
-  AgentOwnerTodo,
-  AgentQuestionAnswer,
-  AgentQueuedMessagePayload,
-} from "../messages.js";
+import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
 import {
   buildUnattendedHubPermissionDenyResponse,
   isUnattendedHubExecutionAgent,
@@ -295,6 +291,14 @@ export class AgentProviderSwitchStartError extends Error {
   }
 }
 
+/** A provider switch named the provider the agent is already on. */
+export class AgentAlreadyOnProviderError extends Error {
+  constructor(agentId: string, provider: AgentProvider) {
+    super(`Agent ${agentId} is already using provider '${provider}'`);
+    this.name = "AgentAlreadyOnProviderError";
+  }
+}
+
 export interface SwitchAgentProviderInput {
   toProvider: AgentProvider;
   model?: string | null;
@@ -303,6 +307,11 @@ export interface SwitchAgentProviderInput {
   providerOptions?: ProviderOptions | null;
   prompt: AgentPromptInput;
   messageId: string;
+  /**
+   * Cut a running turn for the switch instead of rejecting it. The cut is not a Stop. A target
+   * that is disabled or unavailable leaves the turn running.
+   */
+  interruptRunning?: boolean;
   /**
    * Optional hook invoked while the switch still holds exclusive admission on `agentId`,
    * after the target session is registered. Callers pass `switchReservationToken` into
@@ -323,7 +332,7 @@ export interface SwitchAgentProviderResult {
   context: ProviderSwitchContextSummary;
 }
 
-type RunCancellationCause = "reload" | "replace" | "rewind" | "stop";
+type RunCancellationCause = "reload" | "replace" | "rewind" | "stop" | "switch";
 
 export class AgentRunCancellationError extends Error {
   constructor(agentId: string, action: RunCancellationCause) {
@@ -371,6 +380,12 @@ interface ResumeAgentOptions {
   owner?: AgentOwner;
   background?: boolean;
   attention?: AttentionState;
+  pausedAt?: string;
+  openQuestions?: AgentOpenQuestion[];
+  ownerTodos?: AgentOwnerTodo[];
+  ownerTodosDone?: string[];
+  internal?: boolean;
+  approveProjectResources?: boolean;
 }
 
 interface PluginToolCall {
@@ -552,6 +567,11 @@ export type AgentAttentionCallback = (params: {
 
 export type AgentArchivedCallback = (agentId: string) => Promise<void> | void;
 
+interface LifecycleMutationTail {
+  settled: Promise<void>;
+  archive?: { requestedArchivedAt?: string; result: Promise<{ archivedAt: string }> };
+}
+
 export interface ProviderAvailability {
   provider: AgentProvider;
   available: boolean;
@@ -584,6 +604,8 @@ type ProviderEnabledMap = Partial<Record<AgentProvider, ProviderEnabledFlag>>;
 type ProviderClientMap = Partial<Record<AgentProvider, AgentClient>>;
 
 export interface CreateAgentOptions {
+  /** Runtime-only intent from an interactive user-session boundary. */
+  approveProjectResources?: boolean;
   labels?: Record<string, string>;
   metadata?: AgentMetadata;
   initialPrompt?: string;
@@ -618,6 +640,8 @@ export interface AgentManagerOptions {
   hasActiveVoiceTools?: (agentId: string) => boolean;
   resolvePaseoToolPolicy?: (provider: AgentProvider) => ProviderPaseoToolsPolicy | undefined;
   resolveFeatureDefaults?: (provider: AgentProvider) => ProviderFeatureDefaults | undefined;
+  /** Resolve project-resource trust by opaque workspace ID. Missing/error is untrusted. */
+  resolveWorkspaceProjectResourceApproval?: (workspaceId: string, cwd: string) => Promise<boolean>;
   appendSystemPrompt?: string;
   agentStreamCoalesceWindowMs?: number;
   rescueTimeouts?: AgentManagerRescueTimeouts;
@@ -793,22 +817,6 @@ interface ManagedAgentBase {
    */
   labels: Record<string, string>;
   /**
-   * Daemon-owned message queue, head first. Dispatched one at a time when the
-   * agent goes idle (see agent-message-queue.ts). Persisted with the record.
-   */
-  queuedMessages: AgentQueuedMessagePayload[];
-  /**
-   * Stops the automatic drain while true; send-now still dispatches. Persisted
-   * with the record so a pause survives a daemon restart.
-   */
-  queuePaused: boolean;
-  /**
-   * Why the daemon paused the queue itself: a queued message it could not
-   * send. Absent when the queue runs or the user paused it; cleared whenever
-   * the user pauses or resumes.
-   */
-  queuePauseReason?: string;
-  /**
    * Fork (docs/spend.md): when the owner paused the chat. While set, nothing but the owner's own
    * message starts a turn: the queue does not drain, agent messages wait, and `startAgentRun`
    * refuses. Persisted with the record; absent when not paused.
@@ -923,6 +931,19 @@ function attachManagedTurnIdentity(
     default:
       return { event, turnId: undefined };
   }
+}
+
+function streamEventRecordsActivity({
+  event,
+  lifecycle,
+}: {
+  event: AgentStreamEvent;
+  lifecycle: ActiveManagedAgent["lifecycle"];
+}): boolean {
+  // A reopened runtime can announce its thread and replay its token count without a turn.
+  return (
+    event.type !== "thread_started" && (event.type !== "usage_updated" || lifecycle === "running")
+  );
 }
 
 function limitAgentStreamEventContent(event: AgentStreamEvent): AgentStreamEvent {
@@ -1242,6 +1263,7 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     owner: storedRecord.owner,
     background: storedRecord.background,
     attention: extractAttention(storedRecord),
+    approveProjectResources: !storedRecord.archivedAt,
   };
 }
 
@@ -1374,7 +1396,7 @@ export class AgentManager {
     string,
     { token: string; promise: Promise<void>; resolve: () => void; onRelease?: () => void }
   >();
-  private readonly lifecycleMutationTails = new Map<string, Promise<void>>();
+  private readonly lifecycleMutationTails = new Map<string, LifecycleMutationTail>();
   private readonly draftCommandListings = new Map<string, Promise<AgentSlashCommand[]>>();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly pendingSubmittedPrompts = new Map<
@@ -1402,6 +1424,9 @@ export class AgentManager {
   private logger: Logger;
   private readonly rescueTimeouts: Required<AgentManagerRescueTimeouts>;
   private readonly beforeSteerUnavailableFallback?: AgentManagerOptions["beforeSteerUnavailableFallback"];
+  private readonly resolveWorkspaceProjectResourceApproval:
+    | AgentManagerOptions["resolveWorkspaceProjectResourceApproval"]
+    | undefined;
   private acceptingAgentRegistrations = true;
 
   constructor(options: AgentManagerOptions) {
@@ -1418,6 +1443,7 @@ export class AgentManager {
     this.configurePaseoTools(options);
     this.resolvePaseoToolPolicy = options.resolvePaseoToolPolicy ?? (() => undefined);
     this.resolveFeatureDefaults = options.resolveFeatureDefaults;
+    this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
     this.rescueTimeouts = {
@@ -2050,7 +2076,7 @@ export class AgentManager {
 
   async waitForAgentClose(agentId: string): Promise<void> {
     // Loading during reload must wait for the replacement, not resume another writer.
-    await this.lifecycleMutationTails.get(agentId);
+    await this.lifecycleMutationTails.get(agentId)?.settled;
     await this.inFlightAgentCloses?.get(agentId)?.catch(() => undefined);
   }
 
@@ -2232,6 +2258,7 @@ export class AgentManager {
           config,
           resolvedAgentId,
           {
+            approveProjectResources: !record.archivedAt,
             labels: record.labels,
             metadata: record.metadata,
             workspaceId: record.workspaceId,
@@ -2317,6 +2344,8 @@ export class AgentManager {
         background: options.background,
         labels: options.labels ?? {},
         metadata: options.metadata ?? {},
+        approveProjectResources: options.approveProjectResources === true,
+        internal: storedConfig.internal === true,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2359,24 +2388,7 @@ export class AgentManager {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     agentId?: string,
-    options?: {
-      createdAt?: Date;
-      updatedAt?: Date;
-      lastUserMessageAt?: Date | null;
-      labels?: Record<string, string>;
-      metadata?: AgentMetadata;
-      workspaceId?: string;
-      owner?: AgentOwner;
-      background?: boolean;
-      attention?: AttentionState;
-      queuedMessages?: AgentQueuedMessagePayload[];
-      queuePaused?: boolean;
-      pausedAt?: string;
-      queuePauseReason?: string;
-      openQuestions?: AgentOpenQuestion[];
-      ownerTodos?: AgentOwnerTodo[];
-      ownerTodosDone?: string[];
-    },
+    options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(
@@ -2412,24 +2424,7 @@ export class AgentManager {
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
     agentId?: string,
-    options?: {
-      createdAt?: Date;
-      updatedAt?: Date;
-      lastUserMessageAt?: Date | null;
-      labels?: Record<string, string>;
-      metadata?: AgentMetadata;
-      workspaceId?: string;
-      owner?: AgentOwner;
-      background?: boolean;
-      attention?: AttentionState;
-      queuedMessages?: AgentQueuedMessagePayload[];
-      queuePaused?: boolean;
-      pausedAt?: string;
-      queuePauseReason?: string;
-      openQuestions?: AgentOpenQuestion[];
-      ownerTodos?: AgentOwnerTodo[];
-      ownerTodosDone?: string[];
-    },
+    options?: ResumeAgentOptions,
     resumeOptions?: AgentResumeSessionOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
@@ -2479,6 +2474,8 @@ export class AgentManager {
         title: record?.title ?? mergedConfig.title ?? null,
         background: options?.background,
         ...agentEntityData(record ?? options),
+        approveProjectResources: options?.approveProjectResources === true,
+        internal: (record ?? options)?.internal,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2631,6 +2628,7 @@ export class AgentManager {
         purpose: "interactive",
         workspaceId: input.workspaceId,
         labels: input.labels ?? {},
+        approveProjectResources: true,
       },
     );
     const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -2801,6 +2799,14 @@ export class AgentManager {
     }
   }
 
+  /** Cut a running turn for a switch, once the target is known to be usable. */
+  private async interruptRunForSwitch(agentId: string, toProvider: AgentProvider): Promise<void> {
+    if (!this.hasInFlightRun(agentId)) return;
+    this.requireEnabledProvider(toProvider);
+    await this.requireAvailableClient({ provider: toProvider });
+    await this.cancelAgentRunBefore(agentId, "switch");
+  }
+
   private async ensureSourceAgentReadyForSwitch(
     agentId: string,
     scope: TimelineScope,
@@ -2917,6 +2923,7 @@ export class AgentManager {
       toResumeConfigFromStored(storedRecord),
       agentId,
       {
+        approveProjectResources: !storedRecord.archivedAt,
         labels: storedRecord.labels,
         metadata: storedRecord.metadata,
         workspaceId: storedRecord.workspaceId,
@@ -3060,6 +3067,7 @@ export class AgentManager {
 
     const scope: TimelineScope = { agentId };
     const storedRecord = this.registry ? await this.registry.get(agentId) : null;
+    if (input.interruptRunning) await this.interruptRunForSwitch(agentId, input.toProvider);
     const existingLive = await this.ensureSourceAgentReadyForSwitch(agentId, scope, storedRecord);
     const source = await this.extractSwitchSourceContext(agentId, existingLive, storedRecord);
     if (input.toProvider === source.fromProvider) {
@@ -3075,7 +3083,7 @@ export class AgentManager {
       if (resumed) {
         return resumed;
       }
-      throw new Error(`Agent ${agentId} is already using provider '${input.toProvider}'`);
+      throw new AgentAlreadyOnProviderError(agentId, input.toProvider);
     }
 
     this.requireEnabledProvider(input.toProvider);
@@ -3113,6 +3121,8 @@ export class AgentManager {
           background: source.background,
           labels: source.labels,
           metadata: source.metadata,
+          approveProjectResources: true,
+          internal: source.internal,
         },
       );
       const providerLaunchConfig = this.resolveProviderLaunchConfig(launchConfig, launchContext);
@@ -3329,6 +3339,8 @@ export class AgentManager {
         background: existing.background,
         labels: existing.labels,
         metadata: existing.metadata,
+        approveProjectResources: !existing.internal,
+        internal: existing.internal === true,
       },
     );
     const providerLaunchConfig = this.resolveReloadLaunchConfig(
@@ -3377,10 +3389,7 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         attention: preservedAttention,
-        queuedMessages: existing.queuedMessages,
-        queuePaused: existing.queuePaused,
         pausedAt: existing.pausedAt,
-        queuePauseReason: existing.queuePauseReason,
         openQuestions: existing.openQuestions,
         ownerTodos: existing.ownerTodos,
         ownerTodosDone: existing.ownerTodosDone,
@@ -3630,9 +3639,6 @@ export class AgentManager {
       !agent.pendingReplacement &&
       agent.pendingPermissions.size === 0 &&
       agent.inFlightPermissionResponses.size === 0 &&
-      // A queue that will drain is pending work: unloading would strand it until
-      // something loads the agent again. A paused queue waits for a person.
-      (agent.queuePaused || agent.queuedMessages.length === 0) &&
       (this.collectingRuntimes.has(agent.id) || !this.lifecycleMutationTails.has(agent.id)) &&
       !this.foregroundMutationTails.has(agent.id) &&
       !this.replacementMutationTails.has(agent.id) &&
@@ -3735,14 +3741,67 @@ export class AgentManager {
   }
 
   async archiveAgent(agentId: string, archivedAt?: string): Promise<{ archivedAt: string }> {
-    return this.runLifecycleMutation(agentId, () => this.archiveAgentUnlocked(agentId, archivedAt));
+    return this.runAgentArchive(agentId, archivedAt, () =>
+      this.archiveAgentUnlocked(agentId, archivedAt),
+    );
+  }
+
+  async archiveAgentForClient(agentId: string): Promise<{ archivedAt: string }> {
+    return this.runAgentArchive(agentId, undefined, async () => {
+      if (this.getAgent(agentId)) {
+        if (this.hasInFlightRun(agentId)) await this.cancelAgentRun(agentId);
+        await this.clearAgentAttentionUnlocked(agentId).catch(() => undefined);
+      }
+      return this.archiveAgentUnlocked(agentId);
+    });
+  }
+
+  private async runAgentArchive(
+    agentId: string,
+    requestedArchivedAt: string | undefined,
+    archive: () => Promise<{ archivedAt: string }>,
+  ): Promise<{ archivedAt: string }> {
+    const current = this.lifecycleMutationTails.get(agentId)?.archive;
+    if (current && current.requestedArchivedAt === requestedArchivedAt) return current.result;
+
+    // Only consecutive archives share a result. The timestamp is visible before
+    // the child cascade finishes, so duplicates must also wait for that outcome.
+    const { result, tail } = this.enqueueLifecycleMutation(agentId, archive);
+    tail.archive = { requestedArchivedAt, result };
+    return result;
   }
 
   private async archiveAgentUnlocked(
     agentId: string,
     requestedArchivedAt?: string,
   ): Promise<{ archivedAt: string }> {
-    const agent = this.requireAgent(agentId);
+    const agent = this.agents.get(agentId);
+    if (!agent) {
+      // A concurrent archive or runtime close may have retired or unloaded the live entry
+      // while this call waited behind it in the agent's lifecycle lane.
+      const retiredInternal = this.getRetiredInternalAgent(agentId);
+      if (retiredInternal) {
+        return { archivedAt: retiredInternal.record.archivedAt };
+      }
+      if (this.registry) {
+        const stored = await this.registry.get(agentId);
+        if (stored) {
+          if (stored.archivedAt) {
+            return { archivedAt: stored.archivedAt };
+          }
+          const archived = await this.archiveSnapshotUnlocked(
+            agentId,
+            requestedArchivedAt ?? new Date().toISOString(),
+          );
+          if (!archived.archivedAt) {
+            throw new Error(`Agent missing archivedAt after archive: ${agentId}`);
+          }
+          return { archivedAt: archived.archivedAt };
+        }
+      }
+      validateAgentId(agentId, "archiveAgent");
+      throw new Error(`Unknown agent '${agentId}'`);
+    }
     if (agent.internal) {
       // Nothing about an internal agent is on disk, and archiving must not put
       // it there. Its final snapshot is kept in memory for a while (see
@@ -3937,10 +3996,7 @@ export class AgentManager {
         lastError: record.lastError ?? undefined,
         attention,
         internal: record.internal,
-        queuedMessages: record.queuedMessages ?? [],
-        queuePaused: record.queuePaused ?? false,
         pausedAt: record.pausedAt,
-        queuePauseReason: record.queuePauseReason,
         openQuestions: record.openQuestions,
         ownerTodos: record.ownerTodos,
         ownerTodosDone: record.ownerTodosDone,
@@ -4252,113 +4308,6 @@ export class AgentManager {
     });
   }
 
-  // ---------------------------------------------------------------------------
-  // Daemon-owned message queue. Dispatch policy lives in agent-message-queue.ts;
-  // these only mutate, persist, and broadcast the list.
-  // ---------------------------------------------------------------------------
-
-  async addQueuedMessage(
-    agentId: string,
-    input: {
-      text: string;
-      images?: AgentQueuedMessagePayload["images"];
-      attachments?: AgentQueuedMessagePayload["attachments"];
-      attachmentRefs?: AgentQueuedMessagePayload["attachmentRefs"];
-    },
-  ): Promise<AgentQueuedMessagePayload> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      const message: AgentQueuedMessagePayload = {
-        id: randomUUID(),
-        text: input.text,
-        images: input.images ?? [],
-        attachments: input.attachments ?? [],
-        ...(input.attachmentRefs?.length ? { attachmentRefs: input.attachmentRefs } : {}),
-        createdAt: new Date().toISOString(),
-      };
-      await this.writeQueuedMessages(agent, [...agent.queuedMessages, message]);
-      return message;
-    });
-  }
-
-  async updateQueuedMessage(
-    agentId: string,
-    messageId: string,
-    text: string,
-  ): Promise<AgentQueuedMessagePayload> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      const existing = agent.queuedMessages.find((item) => item.id === messageId);
-      if (!existing) {
-        throw new Error(`Queued message '${messageId}' not found on agent '${agent.id}'`);
-      }
-      const updated = { ...existing, text };
-      await this.writeQueuedMessages(
-        agent,
-        agent.queuedMessages.map((item) => (item.id === messageId ? updated : item)),
-      );
-      return updated;
-    });
-  }
-
-  async removeQueuedMessage(
-    agentId: string,
-    messageId: string,
-  ): Promise<AgentQueuedMessagePayload> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      const existing = agent.queuedMessages.find((item) => item.id === messageId);
-      if (!existing) {
-        throw new Error(`Queued message '${messageId}' not found on agent '${agent.id}'`);
-      }
-      await this.writeQueuedMessages(
-        agent,
-        agent.queuedMessages.filter((item) => item.id !== messageId),
-      );
-      return existing;
-    });
-  }
-
-  /** Moves an entry to `toIndex`, clamped to the end of the remaining list. */
-  async moveQueuedMessage(agentId: string, messageId: string, toIndex: number): Promise<void> {
-    await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      const existing = agent.queuedMessages.find((item) => item.id === messageId);
-      if (!existing) {
-        throw new Error(`Queued message '${messageId}' not found on agent '${agent.id}'`);
-      }
-      const next = agent.queuedMessages.filter((item) => item.id !== messageId);
-      next.splice(Math.min(toIndex, next.length), 0, existing);
-      await this.writeQueuedMessages(agent, next);
-    });
-  }
-
-  /** Empties the queue and returns how many entries were removed. */
-  async clearQueuedMessages(agentId: string): Promise<number> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      const removedCount = agent.queuedMessages.length;
-      await this.writeQueuedMessages(agent, []);
-      return removedCount;
-    });
-  }
-
-  /**
-   * Pauses or resumes the automatic drain. Either way the user has acted on the
-   * queue, so a daemon-set pause reason is cleared. The caller drains the head
-   * after a resume (see `AgentMessageQueueDispatcher.drainIfIdle`).
-   */
-  async setQueuePaused(agentId: string, paused: boolean): Promise<boolean> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.requireAgent(agentId);
-      agent.queuePaused = paused;
-      agent.queuePauseReason = undefined;
-      await this.persistSnapshot(agent);
-      this.emitState(agent, { persist: false });
-      return paused;
-    });
-  }
-
   /**
    * Pauses the chat after its current turn, or resumes it (docs/spend.md). The current turn is
    * left alone. Works on a stored-only agent too, so a chat can be resumed before it loads.
@@ -4389,112 +4338,6 @@ export class AgentManager {
       this.emitState(agent, { persist: false });
       return true;
     });
-  }
-
-  /**
-   * Puts an entry taken by `takeQueuedMessage` back at the head, in one
-   * persisted write, after a dispatch the provider never admitted. With
-   * `pauseReason` the drain also pauses (so a persistent failure cannot loop
-   * on every idle), the failure lands in the timeline, and the agent is flagged
-   * for attention, since nobody may be watching when an automatic drain fails.
-   * Works on a stored-only agent too: the runtime can be gone by the time the
-   * send fails.
-   */
-  async requeueQueuedMessage(
-    agentId: string,
-    message: AgentQueuedMessagePayload,
-    options?: { pauseReason?: string },
-  ): Promise<void> {
-    await this.runLifecycleMutation(agentId, async () => {
-      const pauseReason = options?.pauseReason;
-      const agent = this.agents.get(agentId);
-      if (!agent) {
-        const registry = this.requireRegistry();
-        const record = await registry.get(agentId);
-        if (!record) throw new Error(`Agent not found: ${agentId}`);
-        const updatedAt = this.nextStoredUpdatedAt(record);
-        const flag =
-          pauseReason !== undefined && !record.internal && record.attentionReason !== "error";
-        const nextRecord: StoredAgentRecord = {
-          ...record,
-          updatedAt,
-          queuedMessages: [
-            message,
-            ...(record.queuedMessages ?? []).filter((item) => item.id !== message.id),
-          ],
-          ...(pauseReason !== undefined
-            ? { queuePaused: true, queuePauseReason: pauseReason }
-            : {}),
-          ...(flag
-            ? {
-                requiresAttention: true,
-                attentionReason: "error" as const,
-                attentionTimestamp: updatedAt,
-              }
-            : {}),
-        };
-        await registry.upsert(nextRecord);
-        this.dispatchStoredAgentState(nextRecord);
-        return;
-      }
-      if (pauseReason !== undefined) {
-        agent.queuePaused = true;
-        agent.queuePauseReason = pauseReason;
-        await this.appendSystemErrorTimelineMessage(
-          agent,
-          agent.provider,
-          `Couldn't send a queued message, so the queue is paused: ${pauseReason}`,
-        );
-        // An unread "finished" from the turn that just ended is outranked: the
-        // agent now needs someone to look at the queue.
-        const alreadyFlagged =
-          agent.attention.requiresAttention && agent.attention.attentionReason === "error";
-        if (!agent.internal && !alreadyFlagged) {
-          agent.attention = {
-            requiresAttention: true,
-            attentionReason: "error",
-            attentionTimestamp: new Date(),
-          };
-          this.broadcastAgentAttention(agent, "error");
-        }
-      }
-      await this.writeQueuedMessages(agent, [
-        message,
-        ...agent.queuedMessages.filter((item) => item.id !== message.id),
-      ]);
-    });
-  }
-
-  /**
-   * Pops a queued message (the head when `messageId` is omitted) and returns it
-   * for dispatch. Returns null when nothing matches.
-   */
-  async takeQueuedMessage(
-    agentId: string,
-    messageId?: string,
-  ): Promise<AgentQueuedMessagePayload | null> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const agent = this.agents.get(agentId);
-      if (!agent) return null;
-      const target = messageId
-        ? agent.queuedMessages.find((item) => item.id === messageId)
-        : agent.queuedMessages[0];
-      if (!target) return null;
-      await this.writeQueuedMessages(
-        agent,
-        agent.queuedMessages.filter((item) => item.id !== target.id),
-      );
-      return target;
-    });
-  }
-
-  private async writeQueuedMessages(
-    agent: LiveManagedAgent,
-    next: AgentQueuedMessagePayload[],
-  ): Promise<void> {
-    agent.queuedMessages = next;
-    await this.persistSnapshot(agent);
-    this.emitState(agent, { persist: false });
   }
 
   /** Applies a plugin-metadata patch (null removes a key) and returns the stored result. */
@@ -4949,25 +4792,35 @@ export class AgentManager {
       return;
     }
 
-    await this.writeStoredMetadata(agentId, updates);
+    const record = await this.writeStoredMetadata(agentId, updates);
+    if (!record.internal) this.dispatchStoredAgentState(record);
   }
 
   private async runLifecycleMutation<T>(agentId: string, mutation: () => Promise<T>): Promise<T> {
+    return this.enqueueLifecycleMutation(agentId, mutation).result;
+  }
+
+  private enqueueLifecycleMutation<T>(
+    agentId: string,
+    mutation: () => Promise<T>,
+  ): { result: Promise<T>; tail: LifecycleMutationTail } {
     // Parent cascade classifies a child inside the same lane used by open-tab
     // label writes, so a received ownership update cannot be overtaken.
-    const previous = this.lifecycleMutationTails.get(agentId) ?? Promise.resolve();
-    const result = previous.catch(() => undefined).then(mutation);
-    const tail = result.then(
-      () => undefined,
-      () => undefined,
-    );
+    const previous = this.lifecycleMutationTails.get(agentId)?.settled ?? Promise.resolve();
+    const result = previous.then(mutation);
+    const tail: LifecycleMutationTail = {
+      settled: result.then(
+        () => undefined,
+        () => undefined,
+      ),
+    };
     this.lifecycleMutationTails.set(agentId, tail);
-    void tail.finally(() => {
+    void tail.settled.finally(() => {
       if (this.lifecycleMutationTails.get(agentId) === tail) {
         this.lifecycleMutationTails.delete(agentId);
       }
     });
-    return result;
+    return { result, tail };
   }
 
   async runAgent(
@@ -6167,7 +6020,10 @@ export class AgentManager {
     return { status: "settled" };
   }
 
-  private async cancelAgentRunBefore(agentId: string, action: "reload" | "rewind"): Promise<void> {
+  private async cancelAgentRunBefore(
+    agentId: string,
+    action: "reload" | "rewind" | "switch",
+  ): Promise<void> {
     const result = await this.cancelRun(agentId, action);
     if (result.status === "refused") {
       throw new AgentRunCancellationError(agentId, action);
@@ -6821,10 +6677,7 @@ export class AgentManager {
       sessionMetrics?: AgentMetric[];
       lastError?: string;
       attention?: AttentionState;
-      queuedMessages?: AgentQueuedMessagePayload[];
-      queuePaused?: boolean;
       pausedAt?: string;
-      queuePauseReason?: string;
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
@@ -7153,10 +7006,7 @@ export class AgentManager {
           persistence?: AgentPersistenceHandle;
           workspaceId?: string;
           owner?: AgentOwner;
-          queuedMessages?: AgentQueuedMessagePayload[];
-          queuePaused?: boolean;
           pausedAt?: string;
-          queuePauseReason?: string;
           openQuestions?: AgentOpenQuestion[];
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
@@ -7206,10 +7056,7 @@ export class AgentManager {
       internal: config.internal ?? false,
       background: params.background,
       ...agentEntityData(options),
-      queuedMessages: options.queuedMessages ?? [],
-      queuePaused: options.queuePaused ?? false,
       pausedAt: options.pausedAt,
-      queuePauseReason: options.queuePauseReason,
       openQuestions: options.openQuestions,
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,
@@ -7591,9 +7438,10 @@ export class AgentManager {
       return false;
     }
 
-    // Only update timestamp for live events, not history replay
     if (!options?.fromHistory) {
-      this.touchUpdatedAt(agent);
+      if (streamEventRecordsActivity({ event, lifecycle: agent.lifecycle })) {
+        this.touchUpdatedAt(agent);
+      }
       if (this.agentStreamCoalescer.handle(agent.id, event)) {
         this.traceCoalescerBuffered(agent, event, eventTurnId);
         return false;
@@ -8990,6 +8838,8 @@ export class AgentManager {
       background?: boolean;
       labels?: Record<string, string>;
       metadata?: AgentMetadata;
+      approveProjectResources?: boolean;
+      internal?: boolean;
     },
   ): Promise<AgentLaunchContext> {
     let appendSystemPrompt: string[] | undefined;
@@ -9034,7 +8884,29 @@ export class AgentManager {
       },
     };
     await this.attachLaunchPaseoTools(context, agentId, client, paseoToolPolicy);
+    await this.attachProjectResourceApproval(context, cwd, opening);
     return context;
+  }
+
+  private async attachProjectResourceApproval(
+    context: AgentLaunchContext,
+    cwd: string,
+    opening?: {
+      purpose: PluginSessionOpenRequest["purpose"];
+      workspaceId?: string | null;
+      approveProjectResources?: boolean;
+      internal?: boolean;
+    },
+  ): Promise<void> {
+    if (
+      opening?.purpose === "interactive" &&
+      opening.approveProjectResources === true &&
+      opening.internal !== true &&
+      opening.workspaceId &&
+      (await this.resolveWorkspaceProjectResourceApproval?.(opening.workspaceId, cwd))
+    ) {
+      context.approveProjectResources = true;
+    }
   }
 
   private async attachLaunchPaseoTools(

@@ -107,8 +107,6 @@ function makeManagedAgent(args: {
     unsubscribeSession: null,
     internal: false,
     labels: {},
-    queuedMessages: [],
-    queuePaused: false,
     lifecycle: "closed",
     session: null,
     activeForegroundTurnId: null,
@@ -619,6 +617,39 @@ test("normalizeImportAgentRequest accepts new and legacy import handle shapes", 
     provider: "codex",
     providerHandleId: "thread-2",
   });
+});
+
+test("normalizeImportAgentRequest carries a request for a new workspace", () => {
+  expect(
+    normalizeImportAgentRequest({
+      type: "import_agent_request",
+      requestId: "new-workspace",
+      providerId: "codex",
+      providerHandleId: "thread-1",
+      cwd: "/tmp/repo",
+      newWorkspace: true,
+    }),
+  ).toEqual({
+    requestId: "new-workspace",
+    provider: "codex",
+    providerHandleId: "thread-1",
+    cwd: "/tmp/repo",
+    newWorkspace: true,
+  });
+});
+
+test("normalizeImportAgentRequest rejects a request for both an existing and a new workspace", () => {
+  expect(
+    normalizeImportAgentRequest({
+      type: "import_agent_request",
+      requestId: "conflicting-placement",
+      providerId: "codex",
+      providerHandleId: "thread-1",
+      cwd: "/tmp/repo",
+      workspaceId: "wks_0000000000000001",
+      newWorkspace: true,
+    }),
+  ).toEqual({ error: "Import targets either workspaceId or a new workspace, not both" });
 });
 
 function makeStoredProviderSession(input: {

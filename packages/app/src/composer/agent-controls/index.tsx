@@ -31,6 +31,11 @@ import {
   useStagedProviderSwitch,
   useStagedProviderSwitchStore,
 } from "@/composer/provider-switch";
+import {
+  setLiveAgentModel,
+  setLiveAgentOptions,
+  setLiveAgentThinkingOption,
+} from "@/composer/agent-mutations";
 import { resolveProviderDefinition } from "@/utils/provider-definitions";
 import { mergeProviderPreferences, useFormPreferences } from "@/hooks/use-form-preferences";
 import {
@@ -376,8 +381,6 @@ type AgentControlsSlice = {
   controls: AgentOptionControl[] | undefined;
   runtimeThinkingOptionId: string | null;
   thinkingOptionId: string | null | undefined;
-  lastUsage: unknown;
-  metadata: Record<string, JsonValue> | undefined;
 } | null;
 
 function selectAgentControlsSlice(
@@ -398,8 +401,6 @@ function selectAgentControlsSlice(
     controls: currentAgent.controls,
     runtimeThinkingOptionId: currentAgent.runtimeInfo?.thinkingOptionId ?? null,
     thinkingOptionId: currentAgent.thinkingOptionId,
-    lastUsage: currentAgent.lastUsage,
-    metadata: currentAgent.metadata,
   };
 }
 
@@ -1302,29 +1303,35 @@ export const AgentControls = memo(function AgentControls({
   );
 
   const applyLiveModel = useCallback(
-    async (modelId: string) => {
+    (modelId: string) => {
       if (!client || !agentProvider) {
         return;
       }
-      try {
-        await client.setAgentModel(agentId, modelId, { expectedProvider: agentProvider });
-        await updatePreferences((current) =>
+      const persistModel = () =>
+        updatePreferences((current) =>
           mergeProviderPreferences({
             preferences: current,
             provider: agentProvider,
             updates: { model: modelId },
           }),
         );
-      } catch (error) {
-        console.warn("[AgentControls] setAgentModel or persist preference failed", error);
-        toast.error(toErrorMessage(error));
-      }
+      void setLiveAgentModel({
+        serverId,
+        agentId,
+        modelId,
+        expectedProvider: agentProvider,
+      })
+        .then((applied) => (applied ? persistModel() : undefined))
+        .catch((error) => {
+          console.warn("[AgentControls] setAgentModel or persist preference failed", error);
+          toast.error(toErrorMessage(error));
+        });
     },
-    [agentId, agentProvider, client, toast, updatePreferences],
+    [agentId, agentProvider, client, serverId, toast, updatePreferences],
   );
 
   const handleSelectModel = useCallback(
-    async (modelId: string) => {
+    (modelId: string) => {
       if (activeStagedSwitch) {
         const nextModel = models?.find((candidate) => candidate.id === modelId);
         const preferredThinking =
@@ -1343,7 +1350,7 @@ export const AgentControls = memo(function AgentControls({
         }));
         return;
       }
-      await applyLiveModel(modelId);
+      applyLiveModel(modelId);
     },
     [
       activeStagedSwitch,
@@ -1362,7 +1369,7 @@ export const AgentControls = memo(function AgentControls({
         clearStagedProviderSwitch(serverId, agentId);
         const liveModelId = agent?.runtimeModelId ?? agent?.model ?? null;
         if (modelId && modelId !== liveModelId) {
-          void applyLiveModel(modelId);
+          applyLiveModel(modelId);
         }
         return;
       }
@@ -1397,7 +1404,7 @@ export const AgentControls = memo(function AgentControls({
         handleSelectProviderAndModel(provider, modelId);
         return;
       }
-      void handleSelectModel(modelId);
+      handleSelectModel(modelId);
     },
     [handleSelectModel, handleSelectProviderAndModel, supportsProviderSwitching],
   );
@@ -1501,8 +1508,12 @@ export const AgentControls = memo(function AgentControls({
           console.warn("[AgentControls] persist thinking preference failed", error);
         });
       }
-      void client
-        .setAgentThinkingOption(agentId, thinkingOptionId, { expectedProvider: agentProvider })
+      void setLiveAgentThinkingOption({
+        serverId,
+        agentId,
+        thinkingOptionId,
+        expectedProvider: agentProvider,
+      })
         .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentThinkingOption failed", error);
@@ -1547,8 +1558,13 @@ export const AgentControls = memo(function AgentControls({
       ).catch((error) => {
         console.warn("[AgentControls] persist option preference failed", error);
       });
-      void client
-        .setAgentOptions(agentId, { [key]: value }, { expectedProvider: agentProvider })
+      void setLiveAgentOptions({
+        serverId,
+        agentId,
+        patch: { [key]: value },
+        expectedProvider: agentProvider,
+      })
+        .then((notice) => showProviderNoticeToast(toast, notice))
         .catch((error) => {
           console.warn("[AgentControls] setAgentOptions failed", error);
           toast.error(toErrorMessage(error));

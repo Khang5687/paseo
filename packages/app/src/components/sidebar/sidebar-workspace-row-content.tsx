@@ -12,6 +12,7 @@ import {
   PencilLine,
 } from "lucide-react-native";
 import { bySizing } from "@/components/ui/control-geometry";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
@@ -65,12 +66,15 @@ const waitingColorMapping = (theme: Theme) => ({
 const checkedIconMapping = (theme: Theme) => ({
   color: theme.colors.accentForeground,
 });
+const foregroundMutedColorMapping = (theme: Theme) => ({
+  color: theme.colors.foregroundMuted,
+});
 
 const ThemedCheck = withUnistyles(Check);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
 const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedPencilLine = withUnistyles(PencilLine);
-const foregroundMutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 
 // The copy-agent-id button leads the overlay's actions; the scrim widens by its pointer box and
 // the gap after it.
@@ -82,6 +86,7 @@ export function SidebarWorkspaceRowFrame({
   isDragging = false,
   isEditingTitle = false,
   isSelectionMode = false,
+  showArchiveIndicator = false,
   children,
 }: {
   workspace: SidebarWorkspaceEntry;
@@ -90,6 +95,7 @@ export function SidebarWorkspaceRowFrame({
   isEditingTitle?: boolean;
   /** Hover cards would cover neighbouring rows while the user clicks through a selection. */
   isSelectionMode?: boolean;
+  showArchiveIndicator?: boolean;
   children: (input: {
     isHovered: boolean;
     contextMenuOpen: boolean;
@@ -117,7 +123,7 @@ export function SidebarWorkspaceRowFrame({
       workspace={workspace}
       prHint={workspace.prHint}
       isDragging={isDragging}
-      disabled={contextMenuOpen || isEditingTitle || isSelectionMode}
+      disabled={contextMenuOpen || isEditingTitle || isSelectionMode || showArchiveIndicator}
     >
       {children({
         isHovered: isHovered && !contextMenuOpen && !isDragging && !isEditingTitle,
@@ -129,6 +135,7 @@ export function SidebarWorkspaceRowFrame({
   );
 }
 
+// oxlint-disable-next-line complexity
 export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
   workspace,
   hostBadge,
@@ -139,6 +146,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   isHovered,
   isLoading,
   isCreating = false,
+  showArchiveIndicator = false,
   isSelectionMode = false,
   isBulkSelected = false,
   shortcutNumber = null,
@@ -159,6 +167,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   isHovered: boolean;
   isLoading: boolean;
   isCreating?: boolean;
+  /** Dims the row's status, title, and metadata while keeping the trailing spinner crisp. */
+  showArchiveIndicator?: boolean;
   isSelectionMode?: boolean;
   isBulkSelected?: boolean;
   shortcutNumber?: number | null;
@@ -190,8 +200,17 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
       (isHovered || isBulkSelected) && styles.workspaceBranchTextHovered,
       isCreating && styles.workspaceBranchTextCreating,
       isNew && styles.workspaceBranchTextNew,
+      showArchiveIndicator && styles.workspaceBranchTextArchiving,
     ],
-    [isHovered, isBulkSelected, isCreating, isNew],
+    [isHovered, isBulkSelected, isCreating, isNew, showArchiveIndicator],
+  );
+  const leadingWrapperStyle = useMemo(
+    () => [styles.leadingVisualWrapper, showArchiveIndicator && styles.archivingDimmed],
+    [showArchiveIndicator],
+  );
+  const metaWrapperStyle = useMemo(
+    () => (showArchiveIndicator ? styles.archivingDimmed : undefined),
+    [showArchiveIndicator],
   );
 
   let leadingVisual: ReactNode;
@@ -230,7 +249,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   return (
     <View style={styles.workspaceRowContent}>
       <View style={styles.workspaceRowMain}>
-        {leadingVisual}
+        <View style={leadingWrapperStyle}>{leadingVisual}</View>
         <View style={styles.workspaceContentColumn}>
           <View style={styles.workspaceTitleRow}>
             {titleEditor ? (
@@ -256,21 +275,23 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               {children}
             </View>
           </View>
-          <WorkspaceMetaRow
-            backdrop={backdrop}
-            currentBranch={workspace.currentBranch}
-            projectName={leadingProjectName}
-            hostBadge={hostBadge ?? null}
-            prHint={workspace.prHint}
-            serviceSummary={serviceSummary}
-            nextRunAt={workspace.nextRunAt}
-            waitingOn={workspace.waitingOn}
-            steps={workspace.steps}
-            paused={workspace.paused}
-            labels={labels}
-            waitingFor={waitingFor}
-            workspace={workspace}
-          />
+          <View style={metaWrapperStyle}>
+            <WorkspaceMetaRow
+              backdrop={backdrop}
+              currentBranch={workspace.currentBranch}
+              projectName={leadingProjectName}
+              hostBadge={hostBadge ?? null}
+              prHint={workspace.prHint}
+              serviceSummary={serviceSummary}
+              nextRunAt={workspace.nextRunAt}
+              waitingOn={workspace.waitingOn}
+              steps={workspace.steps}
+              paused={workspace.paused}
+              labels={labels}
+              waitingFor={waitingFor}
+              workspace={workspace}
+            />
+          </View>
         </View>
       </View>
       {!isSelectionMode && showShortcutBadge && shortcutNumber !== null ? (
@@ -585,6 +606,7 @@ export type SidebarWorkspaceTrailingSlotReservation = "none" | "content" | "acti
  * blinking out. Touch has no hover, so its permanent kebab still hides the content outright
  * rather than scrimming an unhovered row whose background doesn't match the gradient.
  */
+// oxlint-disable-next-line complexity
 export function resolveTrailingActionVisibility({
   workspace,
   trailing,
@@ -593,6 +615,7 @@ export function resolveTrailingActionVisibility({
   isTouchPlatform,
   showShortcut,
   isSelectionMode = false,
+  showArchiveIndicator = false,
 }: {
   workspace: SidebarWorkspaceEntry;
   trailing: SidebarWorkspaceTrailing;
@@ -601,35 +624,54 @@ export function resolveTrailingActionVisibility({
   isTouchPlatform: boolean;
   showShortcut: boolean;
   isSelectionMode?: boolean;
+  showArchiveIndicator?: boolean;
 }): {
   trailingPresentation: SidebarWorkspaceTrailingPresentation;
   showKebab: boolean;
   showArchiveButton: boolean;
+  showArchivingSpinner: boolean;
   showScrim: boolean;
   renderSlot: boolean;
   reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation;
 } {
   const hasTrailing = hasSidebarWorkspaceTrailing({ workspace, trailing });
   const allowRowActions = hasArchiveAction && !isSelectionMode;
-  const showKebab = Boolean(allowRowActions && (isHovered || isTouchPlatform)) && !showShortcut;
-  // Touch permanently replaces the stats with the menu. Only temporary shortcut hints
-  // conceal content while retaining its width, so desktop rows do not shift.
+  // Touch permanently replaces the stats with the menu. Only temporary shortcut hints and the
+  // archiving spinner conceal content while retaining its width, so desktop rows do not shift.
   const hasContent = hasTrailing && !(allowRowActions && isTouchPlatform);
-  let trailingPresentation: SidebarWorkspaceTrailingPresentation = "absent";
-  if (hasContent) trailingPresentation = showShortcut ? "hidden" : "visible";
   // The slot only holds width for something that permanently sits in it. Trailing content
   // does; the archive button and kebab only do on touch, where there is no hover for them to
   // appear on and so no scrim to let them overlay the title. Everywhere else the width goes
-  // back to the title and the actions fade in over its tail.
+  // back to the title and the actions fade in over its tail. Kept across archiving so the
+  // title column never changes width.
   let reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation = "none";
   if (hasContent) reserveSlotWidth = "content";
   if (allowRowActions && isTouchPlatform) reserveSlotWidth = "actions";
+
+  if (showArchiveIndicator) {
+    return {
+      trailingPresentation: hasContent ? "hidden" : "absent",
+      showKebab: false,
+      showArchiveButton: false,
+      showArchivingSpinner: true,
+      // On a pointer row without trailing content, scrim the title tail behind the spinner
+      // using the row's current backdrop so the title never reflows.
+      showScrim: !hasContent && !isTouchPlatform,
+      renderSlot: true,
+      reserveSlotWidth,
+    };
+  }
+
+  const showKebab = Boolean(allowRowActions && (isHovered || isTouchPlatform)) && !showShortcut;
+  let trailingPresentation: SidebarWorkspaceTrailingPresentation = "absent";
+  if (hasContent) trailingPresentation = showShortcut ? "hidden" : "visible";
   return {
     trailingPresentation,
     showKebab,
     // One-click archive is a pointer affordance: on touch it would sit a few pixels from the
     // kebab and turn a miss into an archive.
     showArchiveButton: showKebab && isHovered && !isTouchPlatform,
+    showArchivingSpinner: false,
     // The scrim paints the row's own hover background, so it can only be drawn on a hovered
     // row — over an unhovered one the gradient fades to the wrong color. That is also why
     // touch, which shows the kebab without ever hovering, never gets one.
@@ -676,6 +718,7 @@ export function SidebarWorkspaceTrailingActionOverlay({
   serverId,
   workspaceId,
   onArchiveButtonPress,
+  showArchiveIndicator = false,
   children,
 }: {
   visible: boolean;
@@ -693,9 +736,37 @@ export function SidebarWorkspaceTrailingActionOverlay({
    * the scrim widens to cover it rather than the slot reserving its width.
    */
   onArchiveButtonPress?: () => void;
+  /** Replaces hover actions with a neutral spinner in the same trailing slot. */
+  showArchiveIndicator?: boolean;
   children: ReactNode;
 }) {
   const isCompact = useIsCompactFormFactor();
+  const { t } = useTranslation();
+  if (showArchiveIndicator) {
+    return (
+      <>
+        {scrimBackdrop ? (
+          <TrailingActionScrim
+            backdrop={scrimBackdrop}
+            width={SCRIM_WIDTH}
+            testID="sidebar-workspace-trailing-scrim"
+          />
+        ) : null}
+        <View
+          style={sidebarWorkspaceRowStyles.trailingActionOverlay}
+          testID="workspace-archive-pending-indicator"
+        >
+          <View style={styles.archivingSpinnerSlot}>
+            <ThemedLoadingSpinner
+              size={14}
+              uniProps={foregroundMutedColorMapping}
+              accessibilityLabel={t("sidebar.workspace.actions.archiving")}
+            />
+          </View>
+        </View>
+      </>
+    );
+  }
   if (!visible || !children) return null;
   const showCopyAgentId = serverId !== undefined && workspaceId !== undefined && !isCompact;
   return (
@@ -743,6 +814,18 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "flex-start",
     gap: theme.spacing[2],
     width: "100%",
+  },
+  leadingVisualWrapper: {
+    flexShrink: 0,
+  },
+  archivingDimmed: {
+    opacity: 0.55,
+  },
+  archivingSpinnerSlot: {
+    width: 18,
+    height: TITLE_LINE_HEIGHT,
+    alignItems: "center",
+    justifyContent: "center",
   },
   workspaceContentColumn: {
     flex: 1,
@@ -859,6 +942,9 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: theme.borderRadius.full,
     // The signature color (purple by default, orange by setting), not the green accent.
     backgroundColor: theme.colors.signature,
+  },
+  workspaceBranchTextArchiving: {
+    opacity: 0.45,
   },
   statusDotNeedsInput: {
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,

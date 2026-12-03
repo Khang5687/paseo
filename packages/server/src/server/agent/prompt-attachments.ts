@@ -6,9 +6,12 @@ import type {
   UploadedImage,
 } from "@getpaseo/protocol/messages";
 import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import type { Logger } from "pino";
 import { readUploadedImageFile } from "../file-upload/index.js";
 import { saveInlineImages } from "./prompt-image-files.js";
 import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-types.js";
+import { sniffRasterMimeType } from "./image-dimensions.js";
+import { preprocessImages } from "./preprocess-image.js";
 
 const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
 
@@ -149,6 +152,7 @@ export async function resolveAgentPrompt(input: {
   attachments?: AgentAttachment[];
   attachmentRefs?: InlineAttachmentRef[];
   imagePaths?: readonly string[];
+  logger?: Logger;
 }): Promise<ResolvedAgentPrompt> {
   const inlineImages = input.images ?? [];
   const resolvedImages: Array<{ data: string; mimeType: string }> = [...inlineImages];
@@ -188,13 +192,19 @@ export async function resolveAgentPrompt(input: {
       path: attachment.path,
     };
     const file = await readUploadedImageFile({ paseoHome: input.paseoHome, uploadedImage });
+    const storedMimeType = sniffRasterMimeType(file.bytes) ?? attachment.mimeType;
     imageIndexByAttachment.set(originalIndex, resolvedImages.length);
     imagePaths[resolvedImages.length] = file.resolvedPath;
     resolvedImages.push({
       data: file.bytes.toString("base64"),
-      mimeType: attachment.mimeType,
+      mimeType: storedMimeType,
     });
-    uploadedImages.push({ ...uploadedImage, size: file.size, path: file.resolvedPath });
+    uploadedImages.push({
+      ...uploadedImage,
+      mimeType: storedMimeType,
+      size: file.size,
+      path: file.resolvedPath,
+    });
   }
 
   const attachmentRefs = input.attachmentRefs?.flatMap((ref): InlineAttachmentRef[] => {
@@ -205,10 +215,15 @@ export async function resolveAgentPrompt(input: {
     return attachmentIndex === undefined ? [] : [{ label: ref.label, attachmentIndex }];
   });
 
+  const processedImages =
+    resolvedImages.length > 0
+      ? ((await preprocessImages({ images: resolvedImages, logger: input.logger })) ?? [])
+      : [];
+
   return {
     prompt: buildAgentPrompt(
       input.text,
-      resolvedImages,
+      processedImages,
       remainingAttachments,
       attachmentRefs,
       imagePaths.length > 0 ? imagePaths : undefined,

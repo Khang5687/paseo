@@ -16,6 +16,7 @@ import {
 } from "@getpaseo/protocol/binary-frames/host-route";
 import { messageTooLargeError } from "./daemon-client-transport-utils.js";
 import type { HostAdd, HostUpdate, HostDirectory } from "@getpaseo/protocol/hosts";
+import type { DaemonClientsSnapshot, HelloClientInfo } from "@getpaseo/protocol/daemon-clients";
 import type { PluginListingDetail, PluginListingIndex } from "@getpaseo/protocol/plugin-registry";
 import { legacyUsageIcon } from "./legacy-usage-icons.js";
 import { subscribeTimeline, type TimelineMessage } from "./timeline-subscription/index.js";
@@ -27,7 +28,18 @@ import {
   type TimelineSubscription,
 } from "./connection/index.js";
 import { CreationClient } from "./creation/index.js";
-import type { CreationSnapshot } from "@getpaseo/protocol/messages";
+import type { CreationSnapshot, QueuedAgentMessagePayload } from "@getpaseo/protocol/messages";
+import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
+import {
+  type CollectionState,
+  SyncedStoreRegistry,
+  type SyncBackoff,
+  type SyncPersistence,
+  type SyncRequestOptions,
+  type SyncResponse,
+  SyncRpcError,
+  type SyncStore,
+} from "./sync/index.js";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { z } from "zod";
 import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/protocol/messages";
@@ -163,10 +175,7 @@ import type {
   AgentSkillSelection,
   AgentSkillsStatus,
   AgentSkillsSaveResult,
-  AgentQueuedMessagePayload,
-  AgentQueuedMessageSummaryPayload,
   AgentQuestionAnswer,
-  AgentAttachment,
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
   VoiceAttachMediaResponsePayload,
@@ -263,6 +272,8 @@ const PROJECT_GITHUB_CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 interface ImportAgentInputBase {
   cwd?: string;
   workspaceId?: string;
+  /** Import into a fresh workspace for `cwd` instead of the workspace already open there. */
+  newWorkspace?: boolean;
   labels?: Record<string, string>;
 }
 
@@ -474,6 +485,8 @@ export interface DaemonClientConfig {
   createPluginClientBundleStore?: (serverId: string) => PluginClientBundleStore;
   clientType?: "mobile" | "browser" | "cli" | "mcp" | "hub";
   appVersion?: string;
+  clientInfo?: HelloClientInfo;
+  hostLink?: boolean;
   runtimeGeneration?: number | null;
   password?: string;
   localCredential?: () => string | undefined | Promise<string | undefined>;
@@ -512,6 +525,10 @@ export interface DaemonClientConfig {
    * channel would not, and it costs both processes a wakeup per client every 10 s.
    */
   livenessHeartbeat?: boolean;
+  /** Keeps synced resource state between subscriptions. Defaults to 64 entries in memory. */
+  syncPersistence?: SyncPersistence;
+  /** Retry delays after a synced resource fails. Defaults to 1 s doubling up to 30 s. */
+  syncBackoff?: Partial<SyncBackoff>;
 }
 
 export interface DaemonClientTrace {
@@ -525,6 +542,7 @@ export interface AgentMessageReceipt {
   deliveryStatus?: "queued";
   activeTurnBehavior?: AgentActiveTurnBehavior;
   guidance?: string;
+  messageId?: string;
 }
 
 export interface SendMessageOptions {
@@ -552,6 +570,14 @@ export interface SwitchAgentProviderOptions {
   messageId?: string;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentProviderSwitchRequest["attachments"];
+  /** Wait in the host's message queue and switch after the running turn ends. */
+  activeTurnBehavior?: "queue";
+}
+
+export interface SwitchAgentProviderResult {
+  agent?: AgentSnapshotPayload;
+  /** Set when the host queued the switch instead of running it. */
+  deliveryStatus?: "queued";
 }
 
 export class AgentProviderSwitchError extends Error {
@@ -1260,6 +1286,20 @@ type CorrelatedResponsePayload<TType extends CorrelatedResponseType> =
 export type AgentBackgroundWorkListPayload =
   CorrelatedResponsePayload<"agent.background_work.list.response">;
 export type AgentBackgroundWorkItem = AgentBackgroundWorkListPayload["items"][number];
+export type AgentQueueItem = QueuedAgentMessagePayload;
+export interface AgentQueueListResult {
+  held: boolean;
+  items: AgentQueueItem[];
+}
+export type AgentQueueStore = SyncStore<CollectionState<AgentQueueItem, { held: boolean }>>;
+export type AgentQueueWithdrawPayload = CorrelatedResponsePayload<"agent.queue.withdraw.response">;
+export type AgentQueueWithdrawResult =
+  | { withdrawn: true; item: AgentQueueItem }
+  | { withdrawn: false; reason: "not_found" | "already_dispatching" };
+export type AgentQueuePromotePayload = CorrelatedResponsePayload<"agent.queue.promote.response">;
+export type AgentQueuePromoteResult =
+  | { promoted: true }
+  | { promoted: false; reason: "not_found" | "already_dispatching" };
 
 type PluginCatalogResponseEntry =
   CorrelatedResponsePayload<"plugin.catalog.get.response">["plugins"][number];
@@ -1346,14 +1386,19 @@ const DEFAULT_RECONNECT_BASE_DELAY_MS = 1500;
 const DEFAULT_RECONNECT_MAX_DELAY_MS = 30000;
 const FOREGROUND_STALE_CONNECT_MS = 3_000;
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
+// Allow the daemon's 120-second run-start wait to finish and return its result.
+const SEND_AGENT_MESSAGE_TIMEOUT_MS = 150_000;
 // The answer to a message with pictures cannot arrive before its last byte does, which takes
-// minutes on a slow link. Such sends get the default deadline plus the time their bytes need at
+// minutes on a slow link. Such sends get their base deadline plus the time their bytes need at
 // 1 Mbit/s (125 bytes per ms); a dead link is still caught by the liveness check.
 const SLOW_LINK_BYTES_PER_MS = 125;
 
-function sendDeadlineMs(images: ReadonlyArray<{ data: string }> | undefined): number {
+function sendDeadlineMs(
+  images: ReadonlyArray<{ data: string }> | undefined,
+  baseMs = DEFAULT_SESSION_RPC_TIMEOUT_MS,
+): number {
   const bytes = images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
-  return DEFAULT_SESSION_RPC_TIMEOUT_MS + Math.ceil(bytes / SLOW_LINK_BYTES_PER_MS);
+  return baseMs + Math.ceil(bytes / SLOW_LINK_BYTES_PER_MS);
 }
 
 // The daemon allows 90s per provider; retain its result through the delivery margin.
@@ -1683,6 +1728,14 @@ export class DaemonClientCore {
     },
     failed: (error) => this.logger.error({ err: error }, "Subscription failed"),
   });
+  private readonly syncStores: SyncedStoreRegistry;
+  /**
+   * A synced resource partition. Collections fold themselves; streams take a reducer. The store is
+   * inert until subscribed and shares one host subscription with every store of the same key.
+   */
+  readonly sync: SyncedStoreRegistry["store"];
+  /** The current state of a synced resource partition, without keeping a subscription. */
+  readonly readSync: SyncedStoreRegistry["read"];
   private transport: DaemonTransport | null = null;
   private chunkedTransport: ChunkedTransport | null = null;
   private helloAuth: HelloAuth;
@@ -1760,6 +1813,23 @@ export class DaemonClientCore {
 
   constructor(private config: DaemonClientConfig) {
     this.codec = config.protocolCodec ?? leanProtocolCodec;
+    this.syncStores = new SyncedStoreRegistry({
+      host: {
+        // Synced resources are generic over their message names; their wire schemas validate them.
+        request: (message, responseType, options) =>
+          this.sendCorrelatedSessionRequest({
+            requestId: options?.requestId,
+            timeout: options?.timeout,
+            message: message as unknown as SessionInboundMessage,
+            responseType: responseType as CorrelatedResponseType,
+          }) as unknown as Promise<SyncResponse>,
+        observe: (request) => this.observeSync(request),
+      },
+      persistence: config.syncPersistence,
+      backoff: config.syncBackoff,
+    });
+    this.sync = this.syncStores.store.bind(this.syncStores);
+    this.readSync = this.syncStores.read.bind(this.syncStores);
     this.logger = config.logger ?? consoleLogger;
     this.relaySecurityFloorValue = config.e2ee?.minimumMode;
     this.logConnectionPath = isRelayClientWebSocketUrl(this.config.url) ? "relay" : "direct";
@@ -2075,6 +2145,7 @@ export class DaemonClientCore {
     this.providerSnapshotUpdates.clear();
     this.clearWaiters(new Error("Daemon client closed"));
     await this.diffStreams.close();
+    this.syncStores.clear();
     await this.owned.close();
     this.creations.close();
     this.rejectPendingSendQueue(new Error("Daemon client closed"));
@@ -2193,6 +2264,39 @@ export class DaemonClientCore {
       });
       if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
       const snapshot = { ...result.directory, subscriptionId: result.subscriptionId };
+      accept(snapshot);
+      return snapshot;
+    });
+  }
+  async listConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): Promise<DaemonClientsSnapshot> {
+    const result = await this.sendCorrelatedSessionRequest({
+      message: {
+        type: "daemon.clients.list.request",
+        ...(options?.includeInternal ? { includeInternal: true } : {}),
+      },
+      responseType: "daemon.clients.list.response",
+    });
+    return { sessions: result.sessions };
+  }
+  observeConnectedClients(options?: {
+    includeInternal?: boolean;
+  }): OwnedSubscription<DaemonClientsSnapshot> {
+    return this.owned.observe(async (accept) => {
+      const result = await this.sendCorrelatedSessionRequest({
+        message: {
+          type: "daemon.clients.list.request",
+          observe: true,
+          ...(options?.includeInternal ? { includeInternal: true } : {}),
+        },
+        responseType: "daemon.clients.list.response",
+      });
+      if (!result.subscriptionId) throw new Error("Host omitted subscription identity");
+      const snapshot = {
+        sessions: result.sessions,
+        subscriptionId: result.subscriptionId,
+      };
       accept(snapshot);
       return snapshot;
     });
@@ -2850,74 +2954,6 @@ export class DaemonClientCore {
     }
   }
 
-  // Agent message queue (daemon-owned). Gate on `serverInfo.features.messageQueue`.
-
-  async addQueuedAgentMessage(
-    input: {
-      agentId: string;
-      text: string;
-      images?: AgentQueuedMessagePayload["images"];
-      attachments?: AgentAttachment[];
-      attachmentRefs?: AgentQueuedMessagePayload["attachmentRefs"];
-    },
-    requestId?: string,
-  ): Promise<AgentQueuedMessageSummaryPayload> {
-    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.add.response">({
-      requestId,
-      message: {
-        type: "agent.queue.add.request",
-        agentId: input.agentId,
-        text: input.text,
-        images: input.images,
-        attachments: input.attachments,
-        attachmentRefs: input.attachmentRefs,
-      },
-    });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to queue agent message");
-    }
-    return response.message;
-  }
-
-  async removeQueuedAgentMessage(
-    input: { agentId: string; messageId: string },
-    requestId?: string,
-  ): Promise<AgentQueuedMessagePayload> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.remove.response">({
-        requestId,
-        message: {
-          type: "agent.queue.remove.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-        },
-      });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to remove queued agent message");
-    }
-    return response.message;
-  }
-
-  async updateQueuedAgentMessage(
-    input: { agentId: string; messageId: string; text: string },
-    requestId?: string,
-  ): Promise<AgentQueuedMessageSummaryPayload> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.update.response">({
-        requestId,
-        message: {
-          type: "agent.queue.update.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          text: input.text,
-        },
-      });
-    if (!response.success || !response.message) {
-      throw new Error(response.error ?? "Failed to update queued agent message");
-    }
-    return response.message;
-  }
-
   /** Saves a half-written answer to an open question. Needs `features.questionAnswers`. */
   async setAgentQuestionAnswer(
     input: { agentId: string; questionId: string; answer: AgentQuestionAnswer },
@@ -3041,81 +3077,6 @@ export class DaemonClientCore {
       throw new Error(response.error);
     }
     return response.accepted;
-  }
-
-  async sendQueuedAgentMessageNow(
-    input: { agentId: string; messageId: string; activeTurnBehavior?: ActiveTurnBehavior },
-    requestId?: string,
-  ): Promise<void> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.send_now.response">({
-        requestId,
-        message: {
-          type: "agent.queue.send_now.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          activeTurnBehavior: input.activeTurnBehavior,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to send queued agent message");
-    }
-  }
-
-  // Queue controls. Gate on `serverInfo.features.messageQueueControls`.
-
-  async moveQueuedAgentMessage(
-    input: { agentId: string; messageId: string; toIndex: number },
-    requestId?: string,
-  ): Promise<void> {
-    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.move.response">(
-      {
-        requestId,
-        message: {
-          type: "agent.queue.move.request",
-          agentId: input.agentId,
-          messageId: input.messageId,
-          toIndex: input.toIndex,
-        },
-      },
-    );
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to move queued agent message");
-    }
-  }
-
-  async clearQueuedAgentMessages(input: { agentId: string }, requestId?: string): Promise<number> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.clear.response">({
-        requestId,
-        message: {
-          type: "agent.queue.clear.request",
-          agentId: input.agentId,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to clear queued agent messages");
-    }
-    return response.removedCount;
-  }
-
-  async setAgentQueuePaused(
-    input: { agentId: string; paused: boolean },
-    requestId?: string,
-  ): Promise<boolean> {
-    const response =
-      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.set_paused.response">({
-        requestId,
-        message: {
-          type: "agent.queue.set_paused.request",
-          agentId: input.agentId,
-          paused: input.paused,
-        },
-      });
-    if (!response.success) {
-      throw new Error(response.error ?? "Failed to set agent queue paused state");
-    }
-    return response.paused;
   }
 
   sendHeartbeat(params: {
@@ -4201,6 +4162,47 @@ export class DaemonClientCore {
     });
   }
 
+  private requireWorkspaceScriptTunnels(): void {
+    if (!this.isConnected) {
+      throw this.unavailableError();
+    }
+    // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
+    if (this.getLastServerInfoMessage()?.features?.workspaceScriptTunnels !== true) {
+      throw Object.assign(new Error("Update the daemon to open tunnels for workspace services"), {
+        code: "unsupported_capability",
+      });
+    }
+  }
+
+  async openWorkspaceScriptTunnel(
+    input: { workspaceId: string; scriptName: string; providerId: string },
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.open.response" }>["payload"]
+  > {
+    this.requireWorkspaceScriptTunnels();
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      timeout: 35_000,
+      message: { type: "workspace.script.tunnel.open.request", ...input },
+      responseType: "workspace.script.tunnel.open.response",
+    });
+  }
+
+  async closeWorkspaceScriptTunnel(
+    input: { workspaceId: string; scriptName: string },
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "workspace.script.tunnel.close.response" }>["payload"]
+  > {
+    this.requireWorkspaceScriptTunnels();
+    return this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "workspace.script.tunnel.close.request", ...input },
+      responseType: "workspace.script.tunnel.close.response",
+    });
+  }
+
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
@@ -4923,6 +4925,7 @@ export class DaemonClientCore {
         : { provider: input.provider, sessionId: input.sessionId }),
       ...(input.cwd ? { cwd: input.cwd } : {}),
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
+      ...(input.newWorkspace ? { newWorkspace: true } : {}),
       ...(input.labels && Object.keys(input.labels).length > 0 ? { labels: input.labels } : {}),
     });
 
@@ -5155,6 +5158,101 @@ export class DaemonClientCore {
     // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
     if (this.lastServerInfoMessage?.features?.agentBackgroundWork !== true) {
       throw new Error("Update the host to see an agent's background work.");
+    }
+  }
+
+  async listAgentQueue(
+    agentId: string,
+    options: SyncRequestOptions = {},
+  ): Promise<AgentQueueListResult> {
+    this.assertAgentMessageQueueSupported();
+    const { items, meta } = await this.readSync(AgentQueueCollection, { agentId }, options);
+    return { held: meta.held, items: [...items] };
+  }
+
+  /** The agent's queue, kept current while subscribed. */
+  agentQueue(agentId: string): AgentQueueStore {
+    this.assertAgentMessageQueueSupported();
+    return this.sync(AgentQueueCollection, { agentId });
+  }
+
+  // A failed subscription request that is not a host answer means the connection is unusable.
+  private observeSync<T extends { subscriptionId: string }>(
+    request: (accept: (value: T) => void) => Promise<T>,
+  ): OwnedSubscription<T> {
+    let resetSource = false;
+    return this.owned.observe(
+      async (accept) => {
+        resetSource = false;
+        try {
+          return await request(accept);
+        } catch (error) {
+          resetSource =
+            !(error instanceof DaemonRpcError) &&
+            !(error instanceof SyncRpcError) &&
+            this.isConnected;
+          throw error;
+        }
+      },
+      undefined,
+      () => {
+        if (resetSource) {
+          this.disposeTransport(1001, "Subscription request failed");
+          this.scheduleReconnect({ reason: "Subscription request failed" });
+        }
+      },
+    );
+  }
+
+  async withdrawAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueueWithdrawResult> {
+    this.assertAgentMessageQueueSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.withdraw.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: { type: "agent.queue.withdraw.request", agentId, messageId },
+      });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.withdrawn) {
+      if (!payload.item) throw new Error("Missing withdrawn queue item.");
+      return { withdrawn: true, item: payload.item };
+    }
+    if (!payload.reason) throw new Error("Missing queue withdraw failure reason.");
+    return { withdrawn: false, reason: payload.reason };
+  }
+
+  async promoteAgentQueueItem(
+    agentId: string,
+    messageId: string,
+    activeTurnBehavior: ActiveTurnBehavior,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<AgentQueuePromoteResult> {
+    this.assertAgentMessageQueueSupported();
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.promote.response">({
+        requestId: options.requestId,
+        timeout: options.timeout,
+        message: {
+          type: "agent.queue.promote.request",
+          agentId,
+          messageId,
+          activeTurnBehavior,
+        },
+      });
+    if (payload.error) throw new Error(payload.error);
+    if (payload.promoted) return { promoted: true };
+    if (!payload.reason) throw new Error("Missing queue promote failure reason.");
+    return { promoted: false, reason: payload.reason };
+  }
+
+  private assertAgentMessageQueueSupported(): void {
+    // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+    if (this.lastServerInfoMessage?.features?.agentMessageQueue !== true) {
+      throw new Error("Update the host to view or manage an agent's message queue.");
     }
   }
 
@@ -5413,7 +5511,7 @@ export class DaemonClientCore {
       requestId,
       message,
       options: { skipQueue: true },
-      timeout: sendDeadlineMs(options.images),
+      timeout: sendDeadlineMs(options.images, SEND_AGENT_MESSAGE_TIMEOUT_MS),
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {
           return null;
@@ -5431,16 +5529,19 @@ export class DaemonClientCore {
       ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
       ...(payload.activeTurnBehavior ? { activeTurnBehavior: payload.activeTurnBehavior } : {}),
       ...(payload.guidance ? { guidance: payload.guidance } : {}),
+      ...(payload.messageId ? { messageId: payload.messageId } : {}),
     };
   }
 
   async switchAgentProvider(
     agentId: string,
     options: SwitchAgentProviderOptions,
-  ): Promise<{ agent?: AgentSnapshotPayload }> {
+  ): Promise<SwitchAgentProviderResult> {
     if (this.lastServerInfoMessage?.features?.providerSwitching !== true) {
       throw new Error("Update the Paseo host to switch providers in an existing chat.");
     }
+    // An older host drops the field and switches right away, so require the queue.
+    if (options.activeTurnBehavior === "queue") this.assertAgentMessageQueueSupported();
     const requestId = this.createRequestId();
     const messageId = options.messageId ?? crypto.randomUUID();
     const message = this.codec.parseInbound({
@@ -5460,6 +5561,7 @@ export class DaemonClientCore {
       messageId,
       images: options.images,
       attachments: options.attachments,
+      ...(options.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
     });
     const payload: AgentProviderSwitchResponseMessage["payload"] = await this.sendRequest({
       requestId,
@@ -5481,7 +5583,10 @@ export class DaemonClientCore {
         payload.agent,
       );
     }
-    return payload.agent ? { agent: payload.agent } : {};
+    return {
+      ...(payload.agent ? { agent: payload.agent } : {}),
+      ...(payload.deliveryStatus ? { deliveryStatus: payload.deliveryStatus } : {}),
+    };
   }
 
   /** The behavior to put on the wire for this host. */
@@ -7374,6 +7479,30 @@ export class DaemonClientCore {
     });
   }
 
+  private requireTunnelProviders(): void {
+    if (!this.isConnected) {
+      throw this.unavailableError();
+    }
+    // COMPAT(tunnelProviders): added in v0.18.0, remove gate after 2027-06-01.
+    if (this.getLastServerInfoMessage()?.features?.tunnelProviders !== true) {
+      throw Object.assign(new Error("Update the daemon to use tunnel providers"), {
+        code: "unsupported_capability",
+      });
+    }
+  }
+
+  async listTunnelProviders(
+    requestId?: string,
+  ): Promise<
+    Extract<SessionOutboundMessage, { type: "tunnel.providers.list.response" }>["payload"]
+  > {
+    this.requireTunnelProviders();
+    return this.sendNamespacedCorrelatedSessionRequest<"tunnel.providers.list.response">({
+      requestId,
+      message: { type: "tunnel.providers.list.request" },
+    });
+  }
+
   async requestProjectIcon(
     cwd: string,
     requestId?: string,
@@ -8942,6 +9071,8 @@ export class DaemonClientCore {
         ...(auth ? { auth } : {}),
         capabilities: this.getEffectiveClientCapabilities(),
         ...(this.config.appVersion ? { appVersion: this.config.appVersion } : {}),
+        ...(this.config.clientInfo ? { clientInfo: this.config.clientInfo } : {}),
+        ...(this.config.hostLink ? { hostLink: true } : {}),
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to send hello message";
@@ -8958,6 +9089,7 @@ export class DaemonClientCore {
     this.chunkedTransport?.close();
     this.chunkedTransport = null;
     this.owned.disconnected();
+    this.syncStores.disconnected();
     this.diffStreams.disconnected();
     this.providerSnapshotUpdates.clear();
     this.stopLivenessHeartbeat();
@@ -9454,6 +9586,7 @@ export class DaemonClientCore {
     }
 
     this.owned.disconnected();
+    this.syncStores.disconnected();
     this.diffStreams.disconnected();
     this.providerSnapshotUpdates.clear();
 
@@ -9635,6 +9768,7 @@ export class DaemonClientCore {
           this.startLivenessHeartbeat();
           this.diffStreams.connected(serverInfo.features?.diffSubscription === true);
           this.owned.restore(serverInfo, this.getEffectiveClientCapabilities());
+          this.syncStores.connected();
           this.creations.reconnect();
           this.flushPendingSendQueue();
           this.resolveConnect();

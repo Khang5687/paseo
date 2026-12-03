@@ -17,9 +17,11 @@ import {
   getStagedProviderSwitch,
   isStagedProviderSwitchInFlight,
   settleCommittedProviderSwitch,
+  settleStagedProviderSwitch,
   useFailedStartupSettings,
   useIsStagedProviderSwitchInFlight,
   useStagedProviderSwitch,
+  useStagedProviderSwitchStore,
 } from "@/composer/provider-switch";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
@@ -104,18 +106,15 @@ import { focusWithRetries } from "@/utils/web-focus";
 import {
   cancelComposerAgent,
   dispatchComposerAgentMessage,
-  editQueuedComposerMessage,
+  enqueueComposerAgentMessage,
   findForgeItemByOption,
   isAttachmentSelectedForForgeItem,
   openComposerAttachment,
   pickAndPersistImages,
-  queueComposerMessage,
   removeComposerAttachmentAtIndex,
-  sendQueuedComposerMessageNow,
   toggleForgeAttachmentFromPicker,
   uploadFileAttachments,
   type AttachmentPersister,
-  type QueueWriter,
 } from "@/composer/actions";
 import {
   inlineRefLabels,
@@ -125,22 +124,6 @@ import {
   reconcileInlineRefEdit,
   removeInlineRefs,
 } from "@/composer/attachments/inline-refs";
-import {
-  applyOptimisticQueueOrder,
-  clearQueueOnDaemon,
-  createOptimisticQueueOrder,
-  deleteQueuedMessageOnDaemon,
-  isOptimisticQueueOrderCurrent,
-  moveQueueEntry,
-  reconcileLocalMirror,
-  queueMessageOnDaemon,
-  restoreQueuedMessageFromDaemon,
-  sendQueuedMessageNowOnDaemon,
-  type OptimisticQueueOrder,
-  type QueueMove,
-} from "@/composer/daemon-queue";
-import { encodeImages } from "@/utils/encode-images";
-import { QueueTrack, type QueueControls, type QueuedMessage } from "@/composer/queue-track";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -159,7 +142,6 @@ import {
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
-import { useHostFeature } from "@/runtime/host-features";
 import {
   deleteAttachments,
   persistAttachmentFromBlob,
@@ -175,10 +157,7 @@ import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispat
 import type { MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
-import {
-  createMessageSubmissionWriter,
-  handoffCreatedAgentMessageSubmission,
-} from "@/composer/submission/writer";
+import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { ComposerKeyboardScopeProvider, useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { usePaneHost } from "@/panels/pane-context";
 import { OverlayDismissalScope, useDismissOverlays } from "@/components/ui/overlay-dismissal";
@@ -196,7 +175,7 @@ import type {
   WorkspaceFileComposerAttachment,
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
-import type { SelectedFile } from "@/attachments/selected-file";
+import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
 import {
   applySendOriginalToImages,
   resolveComposerAttachmentSubmitFormat,
@@ -206,6 +185,12 @@ import type { ComposerFocusOptions } from "@/composer/model";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { insertAtSelection } from "@/composer/insert-text";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
+import { forgeItemKey } from "@/composer/attachments/forge-item-key";
+import { RestoredAttachmentPill } from "@/composer/attachments/restored-pill";
+import type { RestoredQueuedMessage } from "@/composer/queue/actions";
+import { ComposerQueueTrack } from "@/composer/queue/track";
+import { ComposerInputCap } from "@/composer/dock";
+import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
 import { AttachmentTray, resolveAttachmentTrayLayout } from "@/composer/attachments/tray";
@@ -530,6 +515,22 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
       onOpen,
       onRemove,
     });
+  }
+  if (attachment.kind === "agent_attachment") {
+    const wire = attachment.attachment;
+    return (
+      <RestoredAttachmentPill
+        key={wire.type === "uploaded_file" ? wire.id : `${wire.type}:${index}`}
+        serverId={args.serverId}
+        attachment={attachment}
+        index={index}
+        disabled={disabled}
+        onOpen={onOpen}
+        onRemove={onRemove}
+        openImageLabel={labels.openImage}
+        removeImageLabel={labels.removeImage}
+      />
+    );
   }
   if (attachment.kind === "plugin_resource") {
     return (
@@ -980,6 +981,7 @@ interface ComposerProps {
   onForgeChangeRequestDetected?: () => void;
   onForgeChangeRequestAutoAttach?: (item: ForgeSearchItem) => void;
   cwd: string;
+  getDraftRevision: () => number;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   /** When true, auto-focuses the text input on web. */
   autoFocus?: boolean;
@@ -1024,7 +1026,6 @@ interface ComposerProps {
   error?: string | null;
 }
 
-const EMPTY_ARRAY: readonly QueuedMessage[] = [];
 const StableMessageInput = memo(MessageInput);
 
 interface ComposerAutocompleteHandle {
@@ -1310,6 +1311,7 @@ function ComposerContentImpl({
   onForgeChangeRequestDetected,
   onForgeChangeRequestAutoAttach,
   cwd,
+  getDraftRevision,
   clearDraft,
   autoFocus = false,
   autoFocusKey,
@@ -1368,6 +1370,10 @@ function ComposerContentImpl({
   const stagedProviderLabel = stagedSwitch
     ? resolveProviderLabel(stagedSwitch.provider, providerSnapshotEntries)
     : null;
+  const providerLabel = useCallback(
+    (provider: string) => resolveProviderLabel(provider, providerSnapshotEntries),
+    [providerSnapshotEntries],
+  );
 
   useEffect(() => {
     if (
@@ -1383,7 +1389,6 @@ function ComposerContentImpl({
   const handleCancelStagedSwitch = useCallback(() => {
     clearStagedProviderSwitch(serverId, agentId);
     setSendError(null);
-    useSessionStore.getState().setQueuedSendError(serverId, agentId, null);
   }, [agentId, serverId]);
 
   const handleRetryFailedStartupSettings = useCallback(() => {
@@ -1395,60 +1400,6 @@ function ComposerContentImpl({
     setSendError(null);
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "discard");
   }, [agentId, serverId]);
-
-  // COMPAT(messageQueue): added in v0.10.0, remove the client-local branch after
-  // 2027-10-02 once the daemon floor >= v0.10.0.
-  const hostOwnsQueue = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.messageQueue === true,
-  );
-  // COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-  const hostHasQueueControls = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.messageQueueControls === true,
-  );
-  const isQueuePaused = useSessionStore(
-    (state) => state.sessions[serverId]?.agents.get(agentId)?.queuePaused === true,
-  );
-  const queuePauseReason = useSessionStore(
-    (state) => state.sessions[serverId]?.agents.get(agentId)?.queuePauseReason ?? null,
-  );
-  const daemonQueuedMessages = useSessionStore(
-    (state) => state.sessions[serverId]?.agents.get(agentId)?.queuedMessages,
-  );
-  const localQueuedMessages = useSessionStore((state) =>
-    state.sessions[serverId]?.queuedMessages?.get(agentId),
-  );
-  const queuedSendError = useSessionStore(
-    (state) => state.sessions[serverId]?.queuedSendErrors?.get(agentId) ?? null,
-  );
-  // Entries whose send-now RPC is in flight. The row has already moved into
-  // the timeline as a submission; hide it here until the daemon's snapshot
-  // drops it, or the RPC fails and it belongs in the queue again.
-  const [sendingQueuedMessageIds, setSendingQueuedMessageIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [optimisticQueueOrder, setOptimisticQueueOrder] = useState<OptimisticQueueOrder | null>(
-    null,
-  );
-  const daemonQueue = daemonQueuedMessages ?? EMPTY_ARRAY;
-  // A reorder is spent once the daemon lists any other order. Dropping it here
-  // keeps a later return to the same order from reviving it.
-  if (optimisticQueueOrder && !isOptimisticQueueOrderCurrent(daemonQueue, optimisticQueueOrder)) {
-    setOptimisticQueueOrder(null);
-  }
-  const queuedMessages: readonly QueuedMessage[] = useMemo(() => {
-    if (!hostOwnsQueue) return localQueuedMessages ?? EMPTY_ARRAY;
-    const orderedQueue = applyOptimisticQueueOrder(daemonQueue, optimisticQueueOrder);
-    if (sendingQueuedMessageIds.size === 0) return orderedQueue;
-    return orderedQueue.filter((item) => !sendingQueuedMessageIds.has(item.id));
-  }, [
-    daemonQueue,
-    hostOwnsQueue,
-    localQueuedMessages,
-    optimisticQueueOrder,
-    sendingQueuedMessageIds,
-  ]);
-
-  const setQueuedMessages = useSessionStore((state) => state.setQueuedMessages);
 
   const isCompactFormFactor = useIsCompactFormFactor();
   const isCompactLayout = resolveCompactLayout(isCompactLayoutOverride, isCompactFormFactor);
@@ -1467,7 +1418,6 @@ function ComposerContentImpl({
     removeAttachment,
     openAttachment,
     beginSubmit,
-    clearSentAttachments,
     completeSubmit,
     resetSuppression,
   } = composerWorkspaceAttachment.useBinding({
@@ -1887,7 +1837,6 @@ function ComposerContentImpl({
       const pendingSwitch = canSwitch ? getStagedProviderSwitch(serverId, targetAgentId) : null;
       const stagedProviderSwitch =
         pendingSwitch && pendingSwitch.provider !== liveProvider ? pendingSwitch : null;
-      useSessionStore.getState().setQueuedSendError(serverId, targetAgentId, null);
       if (stagedProviderSwitch) {
         beginStagedProviderSwitch(serverId, targetAgentId);
       }
@@ -1922,6 +1871,11 @@ function ComposerContentImpl({
               if (!settled.applied) {
                 setSendError(settled.errorMessage);
               }
+            }
+          },
+          onProviderSwitchQueued: () => {
+            if (stagedProviderSwitch) {
+              settleStagedProviderSwitch(serverId, targetAgentId, stagedProviderSwitch);
             }
           },
           activeTurnBehavior,
@@ -1963,118 +1917,42 @@ function ComposerContentImpl({
     }
     return false;
   });
+  // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
   const activeSendBehavior = resolveActiveSendBehavior(
     appSettings.sendBehavior,
     hasPendingPermission,
+    supportsQueue,
   );
   const activeAlternateSendBehavior = resolveActiveSendBehavior(
     appSettings.alternateSendBehavior,
     hasPendingPermission,
+    supportsQueue,
   );
   const hasAgent = agentState.status !== null;
 
-  const queueWriter = useMemo<QueueWriter>(
-    () => ({
-      read: (id) => useSessionStore.getState().sessions[serverId]?.queuedMessages?.get(id) ?? [],
-      write: (updater) => setQueuedMessages(serverId, updater),
-    }),
-    [serverId, setQueuedMessages],
-  );
-
-  // The daemon list is authoritative. Entries it dropped stay in the mirror until their
-  // dispatched row reaches the timeline, which gets this client's copy of their images.
-  // A store subscription, not a render dependency: the timeline changes on every stream tick.
-  useEffect(() => {
-    if (!hostOwnsQueue) return undefined;
-    const attachmentSubmitFormat = resolveComposerAttachmentSubmitFormat({
-      supportsForgeAttachments: supportsForgeSearch,
-    });
-    const reconcile = () => {
-      const session = useSessionStore.getState().sessions[serverId];
-      const hostQueue = session?.agents.get(agentId)?.queuedMessages;
-      if (!session || !hostQueue) return;
-      reconcileLocalMirror({
-        localMirror: queueWriter,
-        agentId,
-        daemonQueue: hostQueue,
-        readTimeline: () => [
-          ...(session.agentStreamTail.get(agentId) ?? []),
-          ...(session.agentStreamHead.get(agentId) ?? []),
-        ],
-        attachmentSubmitFormat,
-        handoff: (message) => handoffCreatedAgentMessageSubmission(serverId, agentId, message),
-        nowMs: Date.now(),
-      });
-    };
-    reconcile();
-    return useSessionStore.subscribe(reconcile);
-  }, [agentId, hostOwnsQueue, queueWriter, serverId, supportsForgeSearch]);
-
-  const queueMessage = useCallback(
-    (queuedMessage: string, queuedAttachments: ComposerAttachment[]) => {
-      if (hostOwnsQueue) {
-        if (!client) {
-          setSendError(t("workspace.terminal.hostDisconnected"));
-          return;
-        }
-        // Queue before clearing: clearing drops the draft's reference to the images, and
-        // queueMessageOnDaemon retains them until its mirror entry holds them.
-        const queued = queueMessageOnDaemon({
-          client,
-          agentId,
-          text: queuedMessage,
-          attachments: queuedAttachments,
-          attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
-            supportsForgeAttachments: supportsForgeSearch,
-          }),
-          encodeImages,
-          localMirror: queueWriter,
-        });
-        // Optimistic: clear the composer now, restore it if the host rejects.
-        replaceUserInput("");
-        setSelectedAttachments([]);
-        resetSuppression();
-        void queued
-          .then(() => {
-            clearSentAttachments(queuedAttachments);
-            return undefined;
-          })
-          .catch((error: unknown) => {
-            replaceUserInput(queuedMessage);
-            setSelectedAttachments(
-              composerWorkspaceAttachment.userAttachmentsOnly(queuedAttachments),
-            );
-            setSendError(
-              error instanceof Error ? error.message : t("composer.errors.failedToSend"),
-            );
-          });
-        return;
+  const enqueueMessage = useCallback(
+    async (text: string, queuedAttachments: ComposerAttachment[]) => {
+      if (!client) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const result = queueComposerMessage({
-        agentId,
-        text: queuedMessage,
+      const targetAgentId = agentIdRef.current;
+      await enqueueComposerAgentMessage({
+        client,
+        agentId: targetAgentId,
+        text,
         attachments: queuedAttachments,
-        queue: queueWriter,
+        attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+          supportsForgeAttachments: supportsForgeSearch,
+        }),
+        stagedProviderSwitch: stagedSwitch,
+        // The host owns the switch now. A choice made since then stays staged.
+        onProviderSwitchQueued: () => {
+          if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
+        },
       });
-      if (!result.queued) return;
-
-      replaceUserInput("");
-      setSelectedAttachments([]);
-      resetSuppression();
-      clearSentAttachments(queuedAttachments);
     },
-    [
-      agentId,
-      client,
-      clearSentAttachments,
-      hostOwnsQueue,
-      queueWriter,
-      resetSuppression,
-      setSelectedAttachments,
-      replaceUserInput,
-      supportsForgeSearch,
-      t,
-    ],
+    [client, serverId, stagedSwitch, supportsForgeSearch, t],
   );
 
   const sendMessageWithContent = useCallback(
@@ -2091,12 +1969,15 @@ function ComposerContentImpl({
         allowEmptySubmit,
         forceSend: stagedSwitch && isAgentRunning ? false : forceSend,
         submitBehavior,
-        isAgentRunning,
+        isAgentRunning: isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
         // transport is disconnected, because the parent decides the failure mode.
         canSubmit: Boolean(sendAgentMessageRef.current || onSubmitMessageRef.current),
-        queueMessage: ({ message: queuedText, attachments: queuedAttachments }) => {
-          queueMessage(queuedText, queuedAttachments);
+        queueMessage: async ({ message: queuedText, attachments: queuedAttachments }) => {
+          if (submitBehavior !== "preserve-and-lock") {
+            beginSubmit(queuedAttachments);
+          }
+          await enqueueMessage(queuedText, queuedAttachments);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
@@ -2105,6 +1986,7 @@ function ComposerContentImpl({
           await submitMessage(submitText, submitAttachments, activeTurnBehavior);
         },
         clearDraft,
+        getDraftRevision,
         setUserInput: replaceUserInput,
         setAttachments: (nextAttachments) => {
           setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
@@ -2132,9 +2014,11 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      enqueueMessage,
+      getDraftRevision,
       hasExternalContent,
       isAgentRunning,
-      queueMessage,
+      supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
       stagedSwitch,
@@ -2285,6 +2169,13 @@ function ComposerContentImpl({
     [addFiles, client, t],
   );
 
+  const handlePasteFiles = useCallback(
+    (files: File[]) => {
+      void uploadSelectedFiles(files.map(selectedFileFromWebFile));
+    },
+    [uploadSelectedFiles],
+  );
+
   const handlePickFile = useCallback(async () => {
     if (!client) {
       toastErrorRef.current(t("composer.errors.daemonClientDisconnected"));
@@ -2414,209 +2305,26 @@ function ComposerContentImpl({
     });
   }, [agentId, hasAgent, isConnected, serverId, voice]);
 
-  const handleEditQueuedMessage = useCallback(
-    (id: string) => {
-      if (hostOwnsQueue) {
-        if (!client) {
-          setSendError(t("workspace.terminal.hostDisconnected"));
-          return;
-        }
-        void restoreQueuedMessageFromDaemon({
-          client,
-          agentId,
-          messageId: id,
-          localMirror: queueWriter,
-          persister: composerImageAttachmentPersister,
-        })
-          .then((result) => {
-            replaceUserInput(result.text);
-            setSelectedAttachments(
-              composerWorkspaceAttachment.userAttachmentsOnly(result.attachments),
-            );
-            return undefined;
-          })
-          .catch((error: unknown) => {
-            setSendError(
-              error instanceof Error ? error.message : t("composer.errors.failedToSend"),
-            );
-          });
-        return;
+  const handleRestoreQueuedMessage = useCallback(
+    (message: RestoredQueuedMessage) => {
+      replaceUserInput(message.text);
+      setSelectedAttachments(message.attachments);
+      if (message.providerSwitch) {
+        useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
       }
-      const result = editQueuedComposerMessage({
-        agentId,
-        messageId: id,
-        queue: queueWriter,
-      });
-      if (!result) return;
-      useSessionStore.getState().setQueuedSendError(serverId, agentId, null);
-      replaceUserInput(result.text);
-      setSelectedAttachments(result.attachments);
+      focusInput();
     },
-    [
-      agentId,
-      client,
-      hostOwnsQueue,
-      queueWriter,
-      replaceUserInput,
-      serverId,
-      setSelectedAttachments,
-      t,
-    ],
+    [agentId, focusInput, replaceUserInput, serverId, setSelectedAttachments],
   );
-
-  const handleSendQueuedNow = useCallback(
-    async (id: string) => {
-      if (hostOwnsQueue) {
-        if (!client) {
-          setSendError(t("workspace.terminal.hostDisconnected"));
-          return;
-        }
-        const activeTurnBehavior = sendNowBehavior;
-        setSendingQueuedMessageIds((prev) => new Set(prev).add(id));
-        try {
-          await sendQueuedMessageNowOnDaemon({
-            client,
-            agentId,
-            messageId: id,
-            activeTurnBehavior,
-            activeTurnId:
-              activeTurnBehavior === "steer"
-                ? (selectAgentTurnPresentation(
-                    useSessionStore.getState().sessions[serverId],
-                    agentId,
-                  ).turnId ?? undefined)
-                : undefined,
-            localMirror: queueWriter,
-            summary: daemonQueuedMessages?.find((item) => item.id === id) ?? null,
-            attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
-              supportsForgeAttachments: supportsForgeSearch,
-            }),
-            submission: createMessageSubmissionWriter(serverId),
-          });
-          onAttentionPromptSend?.();
-        } catch (error) {
-          setSendError(error instanceof Error ? error.message : t("composer.errors.failedToSend"));
-        } finally {
-          setSendingQueuedMessageIds((prev) => {
-            const next = new Set(prev);
-            next.delete(id);
-            return next;
-          });
-        }
-        return;
-      }
-      if (!sendAgentMessageRef.current && !onSubmitMessageRef.current) return;
-      useSessionStore.getState().setQueuedSendError(serverId, agentId, null);
-      // Reuse the regular send path; server-side send atomically interrupts any active run.
-      const result = await sendQueuedComposerMessageNow({
-        agentId,
-        messageId: id,
-        queue: queueWriter,
-        submitMessage: ({ text, attachments: queuedAttachments }) =>
-          submitMessage(text, queuedAttachments),
-        failedToSendMessage: t("composer.errors.failedToSend"),
-      });
-      if (result.status === "failed") {
-        setSendError(result.errorMessage);
-      }
-    },
-    [
-      agentId,
-      sendNowBehavior,
-      client,
-      daemonQueuedMessages,
-      hostOwnsQueue,
-      onAttentionPromptSend,
-      queueWriter,
-      serverId,
-      submitMessage,
-      supportsForgeSearch,
-      t,
-    ],
-  );
-
-  const toastQueueError = useCallback(
+  const handleQueuedMessageAlreadySending = useCallback(() => {
+    toastErrorRef.current(t("composer.queue.alreadySending"));
+  }, [t]);
+  const handleQueueError = useCallback(
     (error: unknown) => {
-      toastErrorRef.current(
-        error instanceof Error ? error.message : t("composer.attachments.queueUpdateFailed"),
-      );
+      setSendError(resolveErrorMessage(error) ?? t("composer.errors.failedToSend"));
     },
     [t],
   );
-
-  const handleMoveQueuedMessage = useCallback(
-    (move: QueueMove) => {
-      if (!client) {
-        toastErrorRef.current(t("workspace.terminal.hostDisconnected"));
-        return;
-      }
-      const order = createOptimisticQueueOrder(daemonQueue, moveQueueEntry(queuedMessages, move));
-      setOptimisticQueueOrder(order);
-      void client
-        .moveQueuedAgentMessage({ agentId, messageId: move.messageId, toIndex: move.toIndex })
-        .catch((error: unknown) => {
-          setOptimisticQueueOrder((current) => (current === order ? null : current));
-          toastQueueError(error);
-        });
-    },
-    [agentId, client, daemonQueue, queuedMessages, t, toastQueueError],
-  );
-
-  const handleDeleteQueuedMessage = useCallback(
-    (id: string) => {
-      if (!client) {
-        toastErrorRef.current(t("workspace.terminal.hostDisconnected"));
-        return;
-      }
-      void deleteQueuedMessageOnDaemon({
-        client,
-        agentId,
-        messageId: id,
-        localMirror: queueWriter,
-      }).catch(toastQueueError);
-    },
-    [agentId, client, queueWriter, t, toastQueueError],
-  );
-
-  const handleSetQueuePaused = useCallback(
-    (paused: boolean) => {
-      if (!client) {
-        toastErrorRef.current(t("workspace.terminal.hostDisconnected"));
-        return;
-      }
-      void client.setAgentQueuePaused({ agentId, paused }).catch(toastQueueError);
-    },
-    [agentId, client, t, toastQueueError],
-  );
-
-  const handleClearQueue = useCallback(() => {
-    if (!client) {
-      toastErrorRef.current(t("workspace.terminal.hostDisconnected"));
-      return;
-    }
-    void clearQueueOnDaemon({ client, agentId, localMirror: queueWriter }).catch(toastQueueError);
-  }, [agentId, client, queueWriter, t, toastQueueError]);
-
-  const queueControls = useMemo<QueueControls | null>(() => {
-    if (!hostOwnsQueue || !hostHasQueueControls) return null;
-    return {
-      paused: isQueuePaused,
-      pauseReason: isQueuePaused ? queuePauseReason : null,
-      onMove: handleMoveQueuedMessage,
-      onDelete: handleDeleteQueuedMessage,
-      onSetPaused: handleSetQueuePaused,
-      onClear: handleClearQueue,
-    };
-  }, [
-    handleClearQueue,
-    handleDeleteQueuedMessage,
-    handleMoveQueuedMessage,
-    handleSetQueuePaused,
-    hostHasQueueControls,
-    hostOwnsQueue,
-    isQueuePaused,
-    queuePauseReason,
-  ]);
 
   const handleQueue = useCallback(
     (payload: MessagePayload) => {
@@ -2637,16 +2345,16 @@ function ComposerContentImpl({
         runPluginClientSlashCommand(pluginSlashCommand, outgoingAttachments.length > 0);
         return;
       }
-      queueMessage(payload.text, outgoingAttachments);
+      void sendMessageWithContent(payload.text, outgoingAttachments);
     },
     [
       attachments,
       buildOutgoingAttachments,
       pluginClientSlashCommands,
       supportsAgentFork,
-      queueMessage,
       runClientSlashCommand,
       runPluginClientSlashCommand,
+      sendMessageWithContent,
     ],
   );
 
@@ -2763,14 +2471,7 @@ function ComposerContentImpl({
   );
 
   const hasGithubAttachment = useMemo(
-    () =>
-      selectedAttachments.some(
-        (attachment) =>
-          attachment.kind === "forge_change_request" ||
-          attachment.kind === "forge_issue" ||
-          attachment.kind === "github_pr" ||
-          attachment.kind === "github_issue",
-      ),
+    () => selectedAttachments.some((attachment) => forgeItemKey(attachment) !== null),
     [selectedAttachments],
   );
   // Composer stays mounted for each focused agent, so avoid a forge CLI call
@@ -3029,18 +2730,6 @@ function ComposerContentImpl({
     ],
   );
 
-  const queueList = useMemo(
-    () => (
-      <QueueTrack
-        queuedMessages={queuedMessages}
-        onEdit={handleEditQueuedMessage}
-        onSendNow={handleSendQueuedNow}
-        controls={queueControls}
-      />
-    ),
-    [handleEditQueuedMessage, handleSendQueuedNow, queueControls, queuedMessages],
-  );
-
   const autocompleteConfiguration = useMemo(
     () => ({
       setUserInput: replaceUserInput,
@@ -3083,8 +2772,7 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const displayError =
-    externalError || sendError || failedStartupSettings?.errorMessage || queuedSendError;
+  const displayError = externalError || sendError || failedStartupSettings?.errorMessage;
   const sendErrorNode = useMemo(
     () =>
       displayError ? (
@@ -3155,6 +2843,63 @@ function ComposerContentImpl({
     t,
   ]);
 
+  const messageInputNode = (
+    <RenderProfile id="MessageInput">
+      <StableMessageInput
+        ref={messageInputRef}
+        editingSession={editingSession}
+        submissionError={sendErrorNode}
+        value={textSource.getSnapshot()}
+        onChangeText={setUserInput}
+        reconcileTextEdit={reconcileTextEdit}
+        onSubmit={handleSubmit}
+        hasExternalContent={hasExternalContent}
+        allowEmptySubmit={allowEmptySubmit}
+        submitButtonAccessibilityLabel={submitButtonAccessibilityLabel}
+        submitButtonTestID={submitButtonTestID}
+        submitIcon={submitIcon}
+        isSubmitDisabled={isSubmitDisabled}
+        isSubmitLoading={isSubmitLoadingVisible}
+        preserveHeightOnSubmit={submitBehavior === "preserve-and-lock"}
+        attachments={selectedAttachments}
+        cwd={cwd}
+        attachmentMenuItems={attachmentMenuItems}
+        onAttachButtonRef={handleAttachButtonRef}
+        onAddImages={addImages}
+        onPasteFiles={handlePasteFiles}
+        onPasteImages={handleNativePasteImages}
+        client={client}
+        isReadyForDictation={isDictationReady}
+        placeholder={messagePlaceholder}
+        autoFocus={messageInputAutoFocus}
+        autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
+        disabled={isSubmitLoading}
+        leftContent={leftContent}
+        beforeVoiceContent={beforeVoiceContent}
+        voiceModeContent={voiceModeContent}
+        activeActionContent={activeActionContent}
+        voiceServerId={serverId}
+        voiceAgentId={agentId}
+        isAgentRunning={isAgentRunning}
+        defaultSendBehavior={activeSendBehavior}
+        alternateSendBehavior={activeAlternateSendBehavior}
+        sendShortcut={appSettings.sendShortcut}
+        onQueue={supportsQueue ? handleQueue : undefined}
+        onSubmitLoadingPress={submitLoadingPressHandler}
+        onKeyPress={handleCommandKeyPress}
+        onSelectionChange={handleSelectionChange}
+        onFocusChange={handleFocusChange}
+        onHeightChange={onComposerHeightChange}
+        inputWrapperStyle={inputWrapperStyle}
+        attachmentSlot={attachmentTray}
+        inputMode={inputMode}
+        readOnly={readOnly}
+        textReplacement={textReplacement}
+        submitLabel={submitLabel}
+      />
+    </RenderProfile>
+  );
+
   return (
     <>
       <ComposerKeyboardRegistration
@@ -3180,103 +2925,63 @@ function ComposerContentImpl({
         >
           <View style={inputAreaContentStyle}>
             {isFullscreen ? null : topAccessory}
-            {isFullscreen ? null : queueList}
+            {!isFullscreen && hasAgent && supportsQueue ? (
+              <ComposerQueueTrack
+                serverId={serverId}
+                agentId={agentId}
+                sendBehavior={appSettings.sendBehavior}
+                providerLabel={providerLabel}
+                onRestore={handleRestoreQueuedMessage}
+                onAlreadySending={handleQueuedMessageAlreadySending}
+                onError={handleQueueError}
+              />
+            ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
 
-            <ComposerAutocompleteBinding
-              text={textSource}
-              cursor={cursor}
-              recall={recall}
-              inputRef={messageInputRef}
-              anchorStyle={messageInputContainerStyle}
-              show={mode.showAutocomplete && !isFullscreen && !isComposerLocked}
-              ref={autocompleteRef}
-              configuration={autocompleteConfiguration}
-            >
-              <ComposerForgeBinding
+            <ComposerInputCap fullscreen={isFullscreen}>
+              <ComposerAutocompleteBinding
                 text={textSource}
-                configuration={forgeConfiguration}
-                ref={forgeAutoAttachRef}
-                onResolvingChange={setIsForgeResolving}
-              />
-
-              {/* MessageInput handles everything: text, dictation, attachments, all buttons */}
-              <RenderProfile id="MessageInput">
-                <StableMessageInput
-                  ref={messageInputRef}
-                  editingSession={editingSession}
-                  submissionError={sendErrorNode}
-                  value={textSource.getSnapshot()}
-                  onChangeText={setUserInput}
-                  reconcileTextEdit={reconcileTextEdit}
-                  onSubmit={handleSubmit}
-                  hasExternalContent={hasExternalContent}
-                  allowEmptySubmit={allowEmptySubmit}
-                  submitButtonAccessibilityLabel={submitButtonAccessibilityLabel}
-                  submitButtonTestID={submitButtonTestID}
-                  submitIcon={submitIcon}
-                  isSubmitDisabled={isSubmitDisabled}
-                  isSubmitLoading={isSubmitLoadingVisible}
-                  preserveHeightOnSubmit={submitBehavior === "preserve-and-lock"}
-                  attachments={selectedAttachments}
-                  cwd={cwd}
-                  attachmentMenuItems={attachmentMenuItems}
-                  onAttachButtonRef={handleAttachButtonRef}
-                  onAddImages={addImages}
-                  onPasteImages={handleNativePasteImages}
-                  client={client}
-                  isReadyForDictation={isDictationReady}
-                  placeholder={messagePlaceholder}
-                  autoFocus={messageInputAutoFocus}
-                  autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
-                  disabled={isSubmitLoading}
-                  leftContent={leftContent}
-                  beforeVoiceContent={beforeVoiceContent}
-                  voiceModeContent={voiceModeContent}
-                  activeActionContent={activeActionContent}
-                  voiceServerId={serverId}
-                  voiceAgentId={agentId}
-                  isAgentRunning={isAgentRunning}
-                  defaultSendBehavior={activeSendBehavior}
-                  alternateSendBehavior={activeAlternateSendBehavior}
-                  sendShortcut={appSettings.sendShortcut}
-                  onQueue={handleQueue}
-                  onSubmitLoadingPress={submitLoadingPressHandler}
-                  onKeyPress={handleCommandKeyPress}
-                  onSelectionChange={handleSelectionChange}
-                  onFocusChange={handleFocusChange}
-                  onHeightChange={onComposerHeightChange}
-                  inputWrapperStyle={inputWrapperStyle}
-                  attachmentSlot={attachmentTray}
-                  inputMode={inputMode}
-                  readOnly={readOnly}
-                  textReplacement={textReplacement}
-                  submitLabel={submitLabel}
+                cursor={cursor}
+                recall={recall}
+                inputRef={messageInputRef}
+                anchorStyle={messageInputContainerStyle}
+                show={mode.showAutocomplete && !isFullscreen && !isComposerLocked}
+                ref={autocompleteRef}
+                configuration={autocompleteConfiguration}
+              >
+                <ComposerForgeBinding
+                  text={textSource}
+                  configuration={forgeConfiguration}
+                  ref={forgeAutoAttachRef}
+                  onResolvingChange={setIsForgeResolving}
                 />
-              </RenderProfile>
-              <Combobox
-                options={githubSearchOptions}
-                value=""
-                onSelect={noop}
-                keepOpenOnSelect
-                searchable
-                searchPlaceholder={t("composer.github.searchPlaceholder", {
-                  context: forgePresentation.changeRequestContext,
-                })}
-                title={t("composer.github.title", {
-                  context: forgePresentation.changeRequestContext,
-                })}
-                open={isGithubPickerOpen}
-                onOpenChange={handleGithubPickerOpenChange}
-                onSearchQueryChange={setGithubSearchQuery}
-                desktopPlacement="top-start"
-                anchorRef={attachButtonRef}
-                emptyText={githubEmptyText}
-                renderOption={renderGithubPickerOption}
-              />
-              {pluginAttachments.picker}
-            </ComposerAutocompleteBinding>
+
+                {/* MessageInput handles everything: text, dictation, attachments, all buttons */}
+                {messageInputNode}
+                <Combobox
+                  options={githubSearchOptions}
+                  value=""
+                  onSelect={noop}
+                  keepOpenOnSelect
+                  searchable
+                  searchPlaceholder={t("composer.github.searchPlaceholder", {
+                    context: forgePresentation.changeRequestContext,
+                  })}
+                  title={t("composer.github.title", {
+                    context: forgePresentation.changeRequestContext,
+                  })}
+                  open={isGithubPickerOpen}
+                  onOpenChange={handleGithubPickerOpenChange}
+                  onSearchQueryChange={setGithubSearchQuery}
+                  desktopPlacement="top-start"
+                  anchorRef={attachButtonRef}
+                  emptyText={githubEmptyText}
+                  renderOption={renderGithubPickerOption}
+                />
+                {pluginAttachments.picker}
+              </ComposerAutocompleteBinding>
+            </ComposerInputCap>
           </View>
         </View>
       </View>

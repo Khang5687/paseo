@@ -4,7 +4,6 @@ import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import type { AgentManager } from "../agent/agent-manager.js";
 import type { AgentStorage } from "../agent/agent-storage.js";
-import type { AgentMessageQueueDispatcher } from "../agent/agent-message-queue.js";
 import type { ProjectRegistry, WorkspaceRegistry } from "../workspace-registry.js";
 import type { SpendTracker } from "./tracker.js";
 
@@ -16,7 +15,6 @@ export interface SpendSessionDependencies {
   tracker: SpendTracker;
   agentManager: Pick<AgentManager, "getAgent" | "setPaused">;
   agentStorage: Pick<AgentStorage, "get">;
-  agentMessageQueue: Pick<AgentMessageQueueDispatcher, "drainIfIdle">;
   workspaceRegistry: Pick<WorkspaceRegistry, "get">;
   projectRegistry: Pick<ProjectRegistry, "get">;
   resolveAgentId: (
@@ -114,8 +112,7 @@ export class SpendSession {
     }
     try {
       await this.deps.agentManager.setPaused(resolved.agentId, msg.paused);
-      // A resume sends what waited: the queue's head now, agent messages on the state change.
-      if (!msg.paused) this.deps.agentMessageQueue.drainIfIdle(resolved.agentId);
+      // A resume sends what waited: the delivery queue retries on the agent state change.
       respond(resolved.agentId, null);
     } catch (error) {
       this.deps.logger.warn({ err: error, agentId: resolved.agentId }, "Pause failed");

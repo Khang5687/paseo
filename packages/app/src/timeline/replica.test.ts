@@ -86,7 +86,6 @@ function createOwner(
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
-    drainQueuedAgentMessage: () => undefined,
     liveScope: "opened",
     applyTurnLiveness,
     ports: {
@@ -237,7 +236,6 @@ describe("viewed timeline persistence", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
-      drainQueuedAgentMessage: () => undefined,
       liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
@@ -1737,7 +1735,6 @@ describe("create handoff lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
-      drainQueuedAgentMessage: () => undefined,
       liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
@@ -1909,7 +1906,6 @@ describe("a chat that was empty when it went offline", () => {
       replica,
       liveScope: "opened",
       replaceDemandedAgentIds: () => undefined,
-      drainQueuedAgentMessage: () => undefined,
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => true,
@@ -2321,11 +2317,7 @@ describe("archived timeline lifetime", () => {
     },
   ) {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
-    const directory = new AgentDirectoryReplica(
-      SERVER_ID,
-      () => undefined,
-      () => undefined,
-    );
+    const directory = new AgentDirectoryReplica(SERVER_ID, () => undefined);
     const workspaces = new WorkspaceDirectoryReplica(SERVER_ID);
     workspaces.commitSnapshot(
       {
@@ -2347,7 +2339,6 @@ describe("archived timeline lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
-      drainQueuedAgentMessage: () => undefined,
       liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {

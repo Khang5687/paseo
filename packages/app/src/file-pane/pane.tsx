@@ -17,9 +17,8 @@ import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostCopy } from "@/offline-files/host-copy";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
-import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { usePublishPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
-import { useSessionStore } from "@/stores/session-store";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { formatFileSize } from "@/utils/format-file-size";
 import { OfflineCopyBar } from "@/offline-files/copy-bar";
@@ -45,7 +44,8 @@ export function FilePane({
   navigationRevision: number;
 }) {
   const { t } = useTranslation();
-  const connected = useSessionStore((state) => Boolean(state.sessions[serverId]?.client));
+  const connectionStatus = useHostRuntimeConnectionStatus(serverId);
+  const isHostUnavailable = connectionStatus === "offline" || connectionStatus === "error";
   const root = workspaceRoot.trim();
   const path = location.path.trim();
   const target = useMemo(
@@ -72,7 +72,7 @@ export function FilePane({
   const { offlineCopy, hostCopy } = useOfflineStandIn({
     serverId,
     absolutePath,
-    connected,
+    connected: !isHostUnavailable,
     hasTarget: target !== null,
   });
   const { settings } = useAppSettings();
@@ -113,7 +113,13 @@ export function FilePane({
         {t("offlineFiles.tooLarge", { size: settings.offlineFilesMaxFileMb })}
       </Text>
     );
-  } else if (!connected && !offlineCopy && target && hostCopy !== "loading") {
+  } else if (
+    isHostUnavailable &&
+    snapshot.status !== "ready" &&
+    !offlineCopy &&
+    target &&
+    hostCopy !== "loading"
+  ) {
     body = <Text style={styles.errorText}>{t("workspace.terminal.hostDisconnected")}</Text>;
   } else if (!handle || snapshot.status === "loading" || hostCopy === "loading") {
     return (

@@ -11,7 +11,6 @@ import {
   AgentOptionControlSchema,
   AgentOpenQuestionSchema,
   AgentOwnerTodoSchema,
-  AgentQueuedMessagePayloadSchema,
   AgentStatusSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
@@ -113,17 +112,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   attentionTimestamp: z.string().nullable().optional(),
   awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
-  // Daemon-owned message queue. Full payloads (image bytes, attachments) so the
-  // daemon can replay a queued message without the client that queued it.
-  queuedMessages: z.array(AgentQueuedMessagePayloadSchema).optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
   ownerTodosDone: z.array(z.string()).optional(),
-  // Stops the automatic drain; absent = not paused.
-  queuePaused: z.boolean().optional(),
-  // Why the daemon paused the queue after a failed send; absent = no reason.
-  queuePauseReason: z.string().optional(),
   // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused.
   pausedAt: z.string().optional(),

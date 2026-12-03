@@ -81,8 +81,8 @@ Everything above is gated on `server_info.features.spend`. Older hosts: the Spen
 ## Check route
 
 Unit tests: `packages/server/src/server/spend/ledger.test.ts` (deltas, resets, rollup, prune),
-`tracker.test.ts` (window, one push per window, mute, restart), the paused case in
-`agent/agent-message-queue.test.ts`, and `packages/app/src/spend/model.test.ts`.
+`tracker.test.ts` (window, one push per window, mute, restart), the paused chat case in
+`agent/agent-messages/delivery.test.ts`, and `packages/app/src/spend/model.test.ts`.
 
 End to end: `packages/app/e2e/browser/spend.spec.ts` creates mock chats with `mockTurnCostUsd` set,
 so each turn reports $2.50 more, then checks the Spend page (Today, This week, drill into a project,
