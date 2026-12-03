@@ -1924,9 +1924,11 @@ function ComposerContentImpl({
     hasPendingPermission,
     supportsQueue,
   );
+  // The alternate send is a deliberate choice, so a pending permission does not turn its queue
+  // into an interrupt: the host holds the message until the turn ends, as upstream's Mod+Enter does.
   const activeAlternateSendBehavior = resolveActiveSendBehavior(
     appSettings.alternateSendBehavior,
-    hasPendingPermission,
+    false,
     supportsQueue,
   );
   const hasAgent = agentState.status !== null;

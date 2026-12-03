@@ -500,9 +500,13 @@ export async function sendComposerWithButton(page: Page): Promise<void> {
 export async function queueComposerWithButton(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Queue message", exact: true }).click();
 }
+/** Send and Mod+Enter both queue, so Mod+Enter still queues as on a host's default settings. */
 export async function configureComposerQueueSend(page: Page): Promise<void> {
   await page.addInitScript(() =>
-    localStorage.setItem("@paseo:app-settings", JSON.stringify({ sendBehavior: "queue" })),
+    localStorage.setItem(
+      "@paseo:app-settings",
+      JSON.stringify({ sendBehavior: "queue", alternateSendBehavior: "queue" }),
+    ),
   );
 }
 
