@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -76,6 +76,9 @@ const QUEUE_MAX_HEIGHT = 240;
 /** Keep ~2 rows readable on phones without crowding the conversation or composer. */
 const QUEUE_MAX_HEIGHT_COMPACT = 140;
 const DRAG_GRIP_SIZE = 14;
+/** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
+const COLLAPSE_PAST_ROWS = 3;
+const COLLAPSED_ROWS = 2;
 
 interface ComposerQueueTrackProps {
   serverId: string;
@@ -166,12 +169,21 @@ export function ComposerQueueTrack({
     })().catch(onError);
   }, [model, onError, t]);
 
+  const [expanded, setExpanded] = useState(false);
+  const handleToggleExpanded = useCallback(() => setExpanded((current) => !current), []);
   const rowCount = view.rows.length;
+  const collapsible = rowCount > COLLAPSE_PAST_ROWS;
+  // The shown rows are a prefix, so their indexes are queue indexes.
+  const shownRows = useMemo(
+    () => (collapsible && !expanded ? view.rows.slice(0, COLLAPSED_ROWS) : view.rows),
+    [collapsible, expanded, view.rows],
+  );
+  const shownCount = shownRows.length;
   const renderDraggableRow = useCallback(
     ({ item, index }: DraggableRenderItemInfo<QueueRowView>) => (
       // Cells stay contiguous (the gap lives inside them) so native drag offsets match the
       // measured cell heights.
-      <View style={index < rowCount - 1 ? styles.cellGap : undefined}>
+      <View style={index < shownCount - 1 ? styles.cellGap : undefined}>
         <QueueRow
           row={item}
           index={index}
@@ -183,7 +195,7 @@ export function ComposerQueueTrack({
         />
       </View>
     ),
-    [handleCancel, handleEdit, handleMove, handleSendNow, rowCount],
+    [handleCancel, handleEdit, handleMove, handleSendNow, rowCount, shownCount],
   );
 
   const failedToLoad = queue.status === "error";
@@ -242,11 +254,11 @@ export function ComposerQueueTrack({
           {canControl ? (
             <View role="list" aria-label={t("composer.queue.title")}>
               <DraggableList
-                data={view.rows}
+                data={shownRows}
                 keyExtractor={rowKey}
                 renderItem={renderDraggableRow}
                 onDragEnd={handleDragEnd}
-                extraData={rowCount}
+                extraData={shownCount}
                 scrollEnabled={false}
                 useDragHandle
                 testID="composer-queue-list"
@@ -254,7 +266,7 @@ export function ComposerQueueTrack({
             </View>
           ) : (
             <View style={styles.rows} role="list" aria-label={t("composer.queue.title")}>
-              {view.rows.map((row) => (
+              {shownRows.map((row) => (
                 <QueueRow
                   key={row.id}
                   row={row}
@@ -270,6 +282,20 @@ export function ComposerQueueTrack({
           )}
         </ScrollView>
       </View>
+      {collapsible ? (
+        <View style={styles.status}>
+          <Button
+            variant="ghost"
+            size="sm"
+            onPress={handleToggleExpanded}
+            testID="composer-queue-collapse-toggle"
+          >
+            {expanded
+              ? t("composer.queue.showLess")
+              : t("composer.queue.showMore", { count: rowCount - COLLAPSED_ROWS })}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }
