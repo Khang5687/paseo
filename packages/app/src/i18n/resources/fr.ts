@@ -2701,6 +2701,7 @@ export const fr: TranslationResources = {
     changes_one: "{{count}} changement",
     changes_other: "{{count}} changements",
     summary: "Build {{build}} · {{changes}}",
+    downloadTooLarge: "Plus de {{size}} Mo",
     card: {
       readyTitle: "Mise à jour prête",
       phoneReady: "{{summary}} · téléchargée",
@@ -2710,6 +2711,7 @@ export const fr: TranslationResources = {
       downloading: "{{summary}} · {{percent}} %",
       macDownloadingTitle: "Téléchargement de la mise à jour…",
       downloadFailedTitle: "La mise à jour n'a pas été téléchargée",
+      downloadFailed: "Échec du téléchargement. Touchez Réessayer.",
       macReady: "{{summary}}. Les agents continuent ; seule cette fenêtre redémarre.",
       installingTitle: "Redémarrage de la fenêtre…",
       installing: "Vos agents continuent de tourner.",
@@ -2741,6 +2743,7 @@ export const fr: TranslationResources = {
       updateWaitingWifi: "En attente du Wi-Fi",
       updateWaitingTap: "Attend que vous touchiez Télécharger",
       updateDownloading: "Téléchargement, {{percent}} %",
+      updateDownloadFailed: "Échec du téléchargement. Touchez Télécharger.",
       updateAvailable: "Prête à installer",
       updateCurrent: "Vous utilisez le dernier build",
       upToDate: "À jour",

@@ -2663,6 +2663,7 @@ export const ja: TranslationResources = {
     changes_one: "{{count}} 件の変更",
     changes_other: "{{count}} 件の変更",
     summary: "ビルド {{build}} · {{changes}}",
+    downloadTooLarge: "{{size}} MB を超えています",
     card: {
       readyTitle: "アップデートの準備完了",
       phoneReady: "{{summary}} · ダウンロード済み",
@@ -2672,6 +2673,7 @@ export const ja: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "アップデートをダウンロード中…",
       downloadFailedTitle: "アップデートをダウンロードできませんでした",
+      downloadFailed: "ダウンロードに失敗しました。「再試行」をタップしてください。",
       macReady: "{{summary}}。エージェントは動き続けます。再起動するのはこのウィンドウだけです。",
       installingTitle: "ウィンドウを再起動しています…",
       installing: "エージェントは動き続けます。",
@@ -2703,6 +2705,8 @@ export const ja: TranslationResources = {
       updateWaitingWifi: "Wi-Fi を待っています",
       updateWaitingTap: "「今すぐダウンロード」をタップするまで待機",
       updateDownloading: "ダウンロード中、{{percent}}%",
+      updateDownloadFailed:
+        "ダウンロードに失敗しました。「今すぐダウンロード」をタップしてください。",
       updateAvailable: "インストールできます",
       updateCurrent: "最新ビルドを使っています",
       upToDate: "最新です",

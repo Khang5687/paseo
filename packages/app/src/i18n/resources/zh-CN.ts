@@ -2609,6 +2609,7 @@ export const zhCN: TranslationResources = {
     changes_one: "{{count}} 项更改",
     changes_other: "{{count}} 项更改",
     summary: "构建 {{build}} · {{changes}}",
+    downloadTooLarge: "超过 {{size}} MB",
     card: {
       readyTitle: "更新已就绪",
       phoneReady: "{{summary}} · 已下载",
@@ -2618,6 +2619,7 @@ export const zhCN: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "正在下载更新…",
       downloadFailedTitle: "更新未能下载",
+      downloadFailed: "下载失败。点按「重试」。",
       macReady: "{{summary}}。智能体继续运行，只重启此窗口。",
       installingTitle: "正在重启窗口…",
       installing: "你的智能体继续运行。",
@@ -2649,6 +2651,7 @@ export const zhCN: TranslationResources = {
       updateWaitingWifi: "正在等待 Wi-Fi",
       updateWaitingTap: "等你点「立即下载」",
       updateDownloading: "正在下载，{{percent}}%",
+      updateDownloadFailed: "下载失败。点按「立即下载」。",
       updateAvailable: "可以安装",
       updateCurrent: "你使用的是最新构建",
       upToDate: "已是最新",

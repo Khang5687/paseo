@@ -2680,6 +2680,7 @@ export const ru: TranslationResources = {
     changes_one: "{{count}} изменение",
     changes_other: "изменений: {{count}}",
     summary: "Сборка {{build}} · {{changes}}",
+    downloadTooLarge: "Больше {{size}} МБ",
     card: {
       readyTitle: "Обновление готово",
       phoneReady: "{{summary}} · загружено",
@@ -2689,6 +2690,7 @@ export const ru: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Загрузка обновления…",
       downloadFailedTitle: "Обновление не загрузилось",
+      downloadFailed: "Загрузка не удалась. Нажмите «Повторить».",
       macReady: "{{summary}}. Агенты продолжают работать; перезапустится только это окно.",
       installingTitle: "Перезапуск окна…",
       installing: "Ваши агенты продолжают работать.",
@@ -2720,6 +2722,7 @@ export const ru: TranslationResources = {
       updateWaitingWifi: "Ждём Wi-Fi",
       updateWaitingTap: "Ждёт, пока вы нажмёте «Загрузить сейчас»",
       updateDownloading: "Загрузка, {{percent}}%",
+      updateDownloadFailed: "Загрузка не удалась. Нажмите «Загрузить сейчас».",
       updateAvailable: "Готово к установке",
       updateCurrent: "У вас новейшая сборка",
       upToDate: "Обновлено",

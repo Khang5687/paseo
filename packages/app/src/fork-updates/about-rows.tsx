@@ -153,7 +153,9 @@ function updateHint(
     case "downloading":
       return t("forkUpdates.about.updateDownloading", { percent: download.percent });
     case "failed":
-      return download.message;
+      return download.failure.kind === "tooLarge"
+        ? t("forkUpdates.downloadTooLarge", { size: download.failure.maxFileMb })
+        : t("forkUpdates.about.updateDownloadFailed");
     case "none":
       return t("forkUpdates.about.updateAvailable");
   }

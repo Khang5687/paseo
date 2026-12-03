@@ -2650,6 +2650,7 @@ export const ko: TranslationResources = {
     changes_one: "변경 {{count}}개",
     changes_other: "변경 {{count}}개",
     summary: "빌드 {{build}} · {{changes}}",
+    downloadTooLarge: "{{size}}MB보다 큽니다",
     card: {
       readyTitle: "업데이트 준비됨",
       phoneReady: "{{summary}} · 다운로드됨",
@@ -2659,6 +2660,7 @@ export const ko: TranslationResources = {
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "업데이트 다운로드 중…",
       downloadFailedTitle: "업데이트를 다운로드하지 못했습니다",
+      downloadFailed: "다운로드에 실패했습니다. 다시 시도를 탭하세요.",
       macReady: "{{summary}}. 에이전트는 계속 실행되고 이 창만 다시 시작됩니다.",
       installingTitle: "창을 다시 시작하는 중…",
       installing: "에이전트는 계속 실행됩니다.",
@@ -2690,6 +2692,7 @@ export const ko: TranslationResources = {
       updateWaitingWifi: "Wi-Fi 기다리는 중",
       updateWaitingTap: "지금 다운로드를 누를 때까지 대기",
       updateDownloading: "다운로드 중, {{percent}}%",
+      updateDownloadFailed: "다운로드에 실패했습니다. 지금 다운로드를 탭하세요.",
       updateAvailable: "설치 준비됨",
       updateCurrent: "최신 빌드를 실행 중입니다",
       upToDate: "최신 상태",

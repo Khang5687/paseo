@@ -12,6 +12,7 @@ import { withTransferProgress } from "@/stores/download-store";
 import {
   nextMacStep,
   nextPhoneStep,
+  phoneDownloadAfterSave,
   pickForkUpdateSource,
   type DesktopForkPrefetch,
   type ForkBuildIdentity,
@@ -137,7 +138,13 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
         save,
       )
     : await save();
-  set({ download: downloadAfterSave(result, apkPath) });
+  finishPhoneDownload(result, apkPath);
+}
+
+/** Only the console gets the raw error; the card and the Update row say "Download failed". */
+function finishPhoneDownload(result: OfflineSaveResult, path: string): void {
+  if (result.status === "failed") console.warn("[fork-updates] APK download failed", result.error);
+  set({ download: phoneDownloadAfterSave(result, path) });
 }
 
 /** The Settings switch "Download updates automatically"; off until the owner turns it on. */
@@ -145,18 +152,6 @@ async function readAutoDownload(): Promise<boolean> {
   return getAppSettings()
     .then((settings) => settings.forkUpdatesAutoDownload)
     .catch(() => false);
-}
-
-function downloadAfterSave(result: OfflineSaveResult, path: string): ForkUpdateDownload {
-  switch (result.status) {
-    case "saved":
-    case "fresh":
-      return { kind: "ready" };
-    case "tooLarge":
-      return { kind: "failed", path, message: `Larger than ${result.maxFileMb} MB` };
-    case "failed":
-      return { kind: "failed", path, message: result.error };
-  }
 }
 
 async function removeStaleApks(keepPath: string | null): Promise<void> {
@@ -187,13 +182,8 @@ export async function startForkUpdate(): Promise<void> {
     return;
   }
   await installSavedPackage(file).catch((error: unknown) => {
-    set({
-      download: {
-        kind: "failed",
-        path,
-        message: error instanceof Error ? error.message : String(error),
-      },
-    });
+    console.warn("[fork-updates] APK install did not start", error);
+    set({ download: { kind: "failed", path, failure: { kind: "error" } } });
   });
 }
 

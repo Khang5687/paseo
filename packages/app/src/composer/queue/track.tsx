@@ -38,7 +38,7 @@ import type { MenuTriggerState } from "@/components/ui/menu";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import type { SendBehavior } from "@/composer/input/state";
 import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
 import { useHostFeature } from "@/runtime/host-features";
@@ -76,6 +76,15 @@ const QUEUE_MAX_HEIGHT = 240;
 /** Keep ~2 rows readable on phones without crowding the conversation or composer. */
 const QUEUE_MAX_HEIGHT_COMPACT = 140;
 const DRAG_GRIP_SIZE = 14;
+const DRAG_HANDLE_SLOT = {
+  position: "absolute",
+  left: 0,
+  width: COMPOSER_PADDING_HORIZONTAL,
+  top: 0,
+  bottom: 0,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
 /** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
 const COLLAPSE_PAST_ROWS = 3;
 const COLLAPSED_ROWS = 2;
@@ -180,7 +189,7 @@ export function ComposerQueueTrack({
   );
   const shownCount = shownRows.length;
   const renderDraggableRow = useCallback(
-    ({ item, index }: DraggableRenderItemInfo<QueueRowView>) => (
+    ({ item, index, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
       // Cells stay contiguous (the gap lives inside them) so native drag offsets match the
       // measured cell heights.
       <View style={index < shownCount - 1 ? styles.cellGap : undefined}>
@@ -188,6 +197,7 @@ export function ComposerQueueTrack({
           row={item}
           index={index}
           count={rowCount}
+          dragging={isActive}
           onEdit={handleEdit}
           onCancel={handleCancel}
           onSendNow={handleSendNow}
@@ -272,6 +282,7 @@ export function ComposerQueueTrack({
                   row={row}
                   index={null}
                   count={rowCount}
+                  dragging={false}
                   onEdit={handleEdit}
                   onCancel={handleCancel}
                   onSendNow={handleSendNow}
@@ -323,10 +334,15 @@ function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: strin
   };
 }
 
+/**
+ * One queued message inside its hover target. The drag grip shows while the pointer is over the
+ * row, keyboard focus is inside it, or the row is dragged, and always where there is no hover.
+ */
 function QueueRow({
   row,
   index,
   count,
+  dragging,
   onEdit,
   onCancel,
   onSendNow,
@@ -336,6 +352,7 @@ function QueueRow({
   /** Where the row sits in a queue the host can reorder. Null when it cannot. */
   index: number | null;
   count: number;
+  dragging: boolean;
   onEdit: (messageId: string) => void;
   onCancel: (messageId: string) => void;
   onSendNow: (messageId: string) => void;
@@ -347,90 +364,106 @@ function QueueRow({
   const handleEdit = useCallback(() => onEdit(row.id), [onEdit, row.id]);
   const handleCancel = useCallback(() => onCancel(row.id), [onCancel, row.id]);
   const handleSendNow = useCallback(() => onSendNow(row.id), [onSendNow, row.id]);
+  const [isHovered, setIsHovered] = useState(false);
+  const handlePointerEnter = useCallback(() => setIsHovered(true), []);
+  const handlePointerLeave = useCallback(() => setIsHovered(false), []);
+  // Focus events bubble from the row's controls, so tabbing onto the grip reveals it.
+  const [hasFocus, setHasFocus] = useState(false);
+  const handleFocus = useCallback(() => setHasFocus(true), []);
+  const handleBlur = useCallback(() => setHasFocus(false), []);
+  const gripVisible = isHovered || hasFocus || dragging || isNative || isCompact;
 
   return (
-    <View style={styles.row} role="listitem">
-      {index !== null ? (
-        <DraggableListHandle
-          accessibilityLabel={t("composer.queue.reorder")}
-          style={styles.dragHandle}
-          testID={`composer-queue-drag-${row.id}`}
-        >
-          <ThemedGripVertical size={DRAG_GRIP_SIZE} uniProps={extraMutedIconColorMapping} />
-        </DraggableListHandle>
-      ) : null}
-      <View style={styles.body}>
-        {row.label ? (
-          <View style={styles.meta}>
-            <LineIcon>
-              {row.icon === "change_request" ? (
-                <ThemedGitPullRequest size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-              ) : (
-                <ThemedBot size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-              )}
-            </LineIcon>
-            <Text style={styles.metaText} numberOfLines={1}>
-              {row.label}
+    <View
+      style={styles.hoverTarget}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+      onFocus={handleFocus}
+      onBlur={handleBlur}
+    >
+      <View style={styles.row} role="listitem">
+        {index !== null ? (
+          <DraggableListHandle
+            accessibilityLabel={t("composer.queue.reorder")}
+            style={gripVisible ? styles.dragHandle : styles.dragHandleHidden}
+            testID={`composer-queue-drag-${row.id}`}
+          >
+            <ThemedGripVertical size={DRAG_GRIP_SIZE} uniProps={extraMutedIconColorMapping} />
+          </DraggableListHandle>
+        ) : null}
+        <View style={styles.body}>
+          {row.label ? (
+            <View style={styles.meta}>
+              <LineIcon>
+                {row.icon === "change_request" ? (
+                  <ThemedGitPullRequest size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+                ) : (
+                  <ThemedBot size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+                )}
+              </LineIcon>
+              <Text style={styles.metaText} numberOfLines={1}>
+                {row.label}
+              </Text>
+            </View>
+          ) : null}
+          {row.preview ? (
+            <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
+              {row.preview}
             </Text>
-          </View>
-        ) : null}
-        {row.preview ? (
-          <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
-            {row.preview}
-          </Text>
-        ) : null}
-        {row.attachmentLabel ? (
-          <View style={styles.meta}>
-            <LineIcon>
-              <ThemedPaperclip size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            </LineIcon>
-            <Text style={styles.metaText}>{row.attachmentLabel}</Text>
-          </View>
-        ) : null}
-        {row.switchLabel ? (
-          <View style={styles.meta}>
-            <LineIcon>
-              <ThemedArrowRightLeft size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-            </LineIcon>
-            <Text style={styles.metaText} numberOfLines={1}>
-              {row.switchLabel}
-            </Text>
-          </View>
-        ) : null}
-      </View>
-      <View style={styles.actions}>
-        {index !== null && count > 1 ? (
-          <MoveMenu row={row} index={index} count={count} iconSize={iconSize} onMove={onMove} />
-        ) : null}
-        {row.canEdit ? (
+          ) : null}
+          {row.attachmentLabel ? (
+            <View style={styles.meta}>
+              <LineIcon>
+                <ThemedPaperclip size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+              </LineIcon>
+              <Text style={styles.metaText}>{row.attachmentLabel}</Text>
+            </View>
+          ) : null}
+          {row.switchLabel ? (
+            <View style={styles.meta}>
+              <LineIcon>
+                <ThemedArrowRightLeft size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+              </LineIcon>
+              <Text style={styles.metaText} numberOfLines={1}>
+                {row.switchLabel}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+        <View style={styles.actions}>
+          {index !== null && count > 1 ? (
+            <MoveMenu row={row} index={index} count={count} iconSize={iconSize} onMove={onMove} />
+          ) : null}
+          {row.canEdit ? (
+            <ToolbarButton
+              label={t("composer.queue.edit")}
+              tooltipSide="top"
+              compact={isCompact}
+              disabled={row.disabled}
+              onPress={handleEdit}
+            >
+              <ThemedPencil size={iconSize} uniProps={mutedIconColorMapping} />
+            </ToolbarButton>
+          ) : null}
           <ToolbarButton
-            label={t("composer.queue.edit")}
+            label={t("composer.queue.sendNow")}
             tooltipSide="top"
             compact={isCompact}
             disabled={row.disabled}
-            onPress={handleEdit}
+            onPress={handleSendNow}
           >
-            <ThemedPencil size={iconSize} uniProps={mutedIconColorMapping} />
+            <ThemedArrowUp size={iconSize} uniProps={mutedIconColorMapping} />
           </ToolbarButton>
-        ) : null}
-        <ToolbarButton
-          label={t("composer.queue.sendNow")}
-          tooltipSide="top"
-          compact={isCompact}
-          disabled={row.disabled}
-          onPress={handleSendNow}
-        >
-          <ThemedArrowUp size={iconSize} uniProps={mutedIconColorMapping} />
-        </ToolbarButton>
-        <ToolbarButton
-          label={t("composer.queue.cancel")}
-          tooltipSide="top"
-          compact={isCompact}
-          disabled={row.disabled}
-          onPress={handleCancel}
-        >
-          <ThemedX size={iconSize} uniProps={mutedIconColorMapping} />
-        </ToolbarButton>
+          <ToolbarButton
+            label={t("composer.queue.cancel")}
+            tooltipSide="top"
+            compact={isCompact}
+            disabled={row.disabled}
+            onPress={handleCancel}
+          >
+            <ThemedX size={iconSize} uniProps={mutedIconColorMapping} />
+          </ToolbarButton>
+        </View>
       </View>
     </View>
   );
@@ -530,6 +563,9 @@ const styles = StyleSheet.create((theme) => ({
   cellGap: {
     paddingBottom: theme.spacing[2],
   },
+  hoverTarget: {
+    position: "relative",
+  },
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -542,16 +578,10 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
   },
-  // The grip hangs in the row's leading padding, so the text keeps the composer's rail.
-  dragHandle: {
-    position: "absolute",
-    left: 0,
-    width: COMPOSER_PADDING_HORIZONTAL,
-    top: 0,
-    bottom: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  // The grip hangs in the row's leading padding, so the text keeps the composer's rail and
+  // revealing it on hover moves nothing.
+  dragHandle: DRAG_HANDLE_SLOT,
+  dragHandleHidden: { ...DRAG_HANDLE_SLOT, opacity: 0 },
   body: {
     flex: 1,
     minWidth: 0,
