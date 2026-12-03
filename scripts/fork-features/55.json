@@ -6,5 +6,8 @@
     "packages/server/src/server/agent/agent-messages/internal/store-contract.test.ts",
     "packages/app/src/agent-queue/model.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/queue-controls.spec.ts"]
+  "e2e": [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/composer-queue.spec.ts"
+  ]
 }
