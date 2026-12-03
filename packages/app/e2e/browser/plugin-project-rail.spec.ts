@@ -5,6 +5,7 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
@@ -71,6 +72,7 @@ test("plugin rail buttons open their screen, badges show on the rail and the pho
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await gotoAppShell(page);
+    await approveClientPluginsInUi(page, [PLUGIN_ID]);
 
     await test.step("the rail shows each plugin button once, with its badge", async () => {
       const button = page.getByTestId(RAIL_BUTTON);
