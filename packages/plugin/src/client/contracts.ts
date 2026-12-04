@@ -74,6 +74,16 @@ interface PluginNavigableHostProps extends PluginHostProps {
       readonly workspaceId: string;
       readonly serverId?: string;
     }) => void;
+    /**
+     * Opens a new chat draft in a workspace with `text` in its composer. No agent exists until
+     * the user presses Send; the agent it creates then gets `labels`. Undefined on older apps.
+     */
+    readonly openAgentDraft?: (input: {
+      readonly workspaceId: string;
+      readonly serverId?: string;
+      readonly text?: string;
+      readonly labels?: Readonly<Record<string, string>>;
+    }) => void;
   };
 }
 

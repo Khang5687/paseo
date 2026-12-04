@@ -924,6 +924,16 @@ The overflow sheet's content portals to the app root, away from the composer. Pa
 `useComposerSheetBridge()` as the sheet's `contextBridge`, or `useComposer()` returns nothing and
 the sheet draws no plugin rows.
 
+## Open a chat draft
+
+`navigation.openAgentDraft` (`plugins/host-navigation-model.ts`) opens the same draft tab as New
+agent. The public contract is the [chat drafts reference](../public-docs/plugins/reference.md#chat-drafts).
+It writes the text into the draft store under the new draft's key before it opens the tab, so the
+composer's first render shows it. The labels ride on the draft tab target
+(`{ kind: "draft", draftId, labels }`), not on draft metadata: the tab target is saved with the
+workspace layout and draft metadata is not, so a reload between open and Send keeps the labels.
+`WorkspaceDraftComposer` sends them on `createAgent`.
+
 ## Contribute New workspace items
 
 `addNewWorkspaceItem` mounts a plugin component on the New workspace screen. The public contract
