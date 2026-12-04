@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fork-only (Khang5687/paseo); never upstreamed.
-// Packages the fork's macOS desktop app (arm64) on Linux, ad-hoc signs it, and writes it as a
-// tarball the Mac installs with `scripts/fork-update.sh --install`. See "Build it" in CLAUDE.md.
+// Packages the fork's macOS desktop app (arm64) on Linux, signs it, and writes it as a tarball
+// the Mac installs with `scripts/fork-update.sh --install`. See "Build it" in CLAUDE.md.
 // Run it through `scripts/fork-update.sh --build-only` on Linux, which first runs the shared
 // steps (fork-prepare, expo export, desktop build:main) this script packages.
 //
@@ -20,9 +20,11 @@
 // - esbuild's postinstall copied the Linux binary into esbuild/bin; the Mac one goes back.
 // - The Linux copies ride along into app.asar.unpacked (~90 MB) and are pruned. Any ELF or PE
 //   file left in the bundle fails the build: it would be a native the Mac cannot load.
-// - electron-builder cannot sign on Linux; rcodesign signs ad-hoc, which is what the Mac build
-//   does too (hardened runtime off, see fork-update.sh). `rcodesign verify` refuses bundles, so
-//   the Mac checks the signature with codesign before installing.
+// - electron-builder cannot sign on Linux; rcodesign signs with the fork's own certificate
+//   (scripts/fork-mac-signing.mjs), so macOS keeps the app's permissions across updates, or
+//   ad-hoc on a host without it. Hardened runtime stays off (see fork-update.sh).
+//   `rcodesign verify` refuses bundles, so the Mac checks the signature with codesign before
+//   installing.
 // - tar, never zip: zip on Linux breaks the frameworks' Versions/Current symlinks.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -31,6 +33,7 @@ import {
   createReadStream,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
@@ -45,6 +48,14 @@ import os from "node:os";
 import path from "node:path";
 import { createTimer, gitRoot } from "./fork-build-lib.mjs";
 import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
+import {
+  bundleString,
+  certificateHashes,
+  compileRequirement,
+  signArgs,
+  signingDir,
+  signingIdentity,
+} from "./fork-mac-signing.mjs";
 
 const log = (message) => process.stderr.write(`[fork-mac-app] ${message}\n`);
 const fail = (message) => {
@@ -276,7 +287,11 @@ writeFileSync(
   })}\n`,
 );
 
-// 4. Ad-hoc sign.
+// 4. Sign with the fork's certificate, or ad-hoc on a host that has none. The app and each helper
+//    app get `identifier "<their id>" and certificate leaf = H"<cert>"` as their designated
+//    requirement, which macOS keys permissions on: what Apple's codesign writes for a self-signed
+//    identity. rcodesign alone would write `certificate root = H"<cert>"` (the same certificate
+//    here), which frameworks and loose binaries keep.
 const rcodesignTarball = await cached(
   RCODESIGN.url,
   path.basename(decodeURIComponent(RCODESIGN.url)),
@@ -285,7 +300,58 @@ const rcodesignTarball = await cached(
 );
 const rcodesign = path.join(cache, RCODESIGN.dir, "rcodesign");
 if (!existsSync(rcodesign)) run("unpack rcodesign", "tar", ["xzf", rcodesignTarball, "-C", cache]);
-run("rcodesign sign", rcodesign, ["sign", app]);
+let identity;
+try {
+  identity = signingIdentity(signingDir());
+} catch (error) {
+  fail(`signing certificate: ${error.message}`);
+}
+const signed = [];
+const requirementDir = mkdtempSync(path.join(os.tmpdir(), "paseo-fork-mac-requirements-"));
+if (identity) {
+  const { sha1, sha256 } = certificateHashes(readFileSync(identity.cert, "utf8"));
+  log(`signing with the fork certificate, sha256 ${sha256}`);
+  const frameworks = path.join(app, "Contents", "Frameworks");
+  const bundles = [
+    "",
+    ...readdirSync(frameworks)
+      .filter((name) => name.endsWith(".app"))
+      .map((name) => path.join("Contents", "Frameworks", name)),
+  ];
+  for (const [index, scope] of bundles.entries()) {
+    const plist = readFileSync(path.join(app, scope, "Contents", "Info.plist"), "utf8");
+    const identifier = bundleString(plist, "CFBundleIdentifier");
+    const file = path.join(requirementDir, `${index}.req`);
+    writeFileSync(file, compileRequirement(identifier, sha1));
+    signed.push({
+      scope,
+      file,
+      executable: path.join(
+        app,
+        scope,
+        "Contents",
+        "MacOS",
+        bundleString(plist, "CFBundleExecutable"),
+      ),
+      // How `rcodesign print-signature-info` prints it.
+      expect: `(identifier "${identifier}") and (certificate leaf = H"${sha1}")`,
+    });
+  }
+} else {
+  log(
+    `WARNING: no signing certificate in ${signingDir()}; signing ad-hoc, so every Mac asks for its permissions again after this update (node scripts/fork-mac-signing.mjs init)`,
+  );
+}
+run("rcodesign sign", rcodesign, signArgs(app, identity, signed));
+rmSync(requirementDir, { recursive: true, force: true });
+// rcodesign takes a scoped setting for a path it never signs without a word; check each
+// executable carries its requirement.
+for (const { executable, expect } of signed) {
+  const info = spawnSync(rcodesign, ["print-signature-info", executable], { encoding: "utf8" });
+  if (info.status !== 0 || !info.stdout.includes(`designated(3): 0: ${expect};`)) {
+    fail(`${path.relative(app, executable)} is not signed with ${expect}`);
+  }
+}
 
 // 5. Tarball, then the JSON that marks it complete.
 mkdirSync(outDir, { recursive: true });
