@@ -253,6 +253,15 @@ export function syncOutcome(code) {
 }
 
 /**
+ * The Paseo manager's id from `paseo ls -g --label topic=paseo-manager --json`, or null. A manager
+ * the daemon has not loaded since it went idle lists as "closed", and `paseo send` still reaches it
+ * (the daemon loads a stored agent before it delivers), so only an archived agent is passed over.
+ */
+export function pickManager(agents) {
+  return agents.find((agent) => !agent.archivedAt)?.id ?? null;
+}
+
+/**
  * The one message the nightly sync sends the Paseo manager. The timer never starts an agent
  * itself: a top-level agent per night became a new sidebar chat the owner never asked for, and
  * resolvers made product calls (which queue to keep) that are the owner's.

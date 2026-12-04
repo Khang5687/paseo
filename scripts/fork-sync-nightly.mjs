@@ -13,14 +13,14 @@
 //
 // What happens after fork-sync, by its exit code: 0 (level with upstream, or merged and pushed
 // green) nothing more; 3 (another fork-sync runs) skip; 1 (checks failed) or 2 (conflicts) send
-// ONE message to the Paseo manager (the live agent labelled topic=paseo-manager), once until the
-// outcome changes. It never starts an agent: the manager resolves it or asks the owner.
+// ONE message to the Paseo manager (the unarchived agent labelled topic=paseo-manager), once
+// until the outcome changes. It never starts an agent: the manager resolves it or asks the owner.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { paseoCli, syncManagerMessage, syncOutcome } from "./fork-build-lib.mjs";
+import { paseoCli, pickManager, syncManagerMessage, syncOutcome } from "./fork-build-lib.mjs";
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
@@ -112,7 +112,7 @@ function run() {
   const manager = findManager(cli, env);
   if (!manager) {
     log(
-      "no live agent labelled topic=paseo-manager; the build summaries still say the sync failed",
+      "no unarchived agent labelled topic=paseo-manager; the build summaries still say the sync failed",
     );
     return 1;
   }
@@ -134,7 +134,7 @@ function findManager(cli, env) {
     encoding: "utf8",
   });
   if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
-  return JSON.parse(listed.stdout).find((agent) => agent.status !== "closed")?.id ?? null;
+  return pickManager(JSON.parse(listed.stdout));
 }
 
 function install() {
