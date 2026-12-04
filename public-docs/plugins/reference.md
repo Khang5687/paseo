@@ -432,6 +432,37 @@ Use the [settings API](#settings-screens) for typed host-scoped persistence acro
 Use `openSettings` and `openScreen` for your own registered contributions, and the
 [workspace layout](#workspace-layout) handle to open panels.
 
+### Chat drafts
+
+`navigation.openAgentDraft({ workspaceId, serverId?, text?, labels? }): void` opens a new chat
+tab in the workspace with `text` in its composer, the same draft the user gets from New agent. No
+agent exists until the user presses Send. The agent Send creates gets `labels`, so your plugin can
+find the chat later with an agent label filter. The user can edit the text, pick a provider, or
+close the tab; closing it creates nothing.
+
+```tsx
+const openAgentDraft = navigation?.openAgentDraft;
+if (!openAgentDraft) return null; // An app older than this API: hide the action.
+
+<Pressable
+  accessibilityRole="button"
+  onPress={() => openAgentDraft({ workspaceId, text: task.title, labels: { task: task.key } })}
+>
+  <Text>Work on this with an agent</Text>
+</Pressable>;
+```
+
+| Option                           | Required | Behavior / default                                                |
+| -------------------------------- | -------- | ----------------------------------------------------------------- |
+| `workspaceId: string`            | Yes      | Workspace already present in the target host's app workspace list |
+| `serverId: string`               | No       | Defaults to the surface or panel's selected host                  |
+| `text: string`                   | No       | Composer text; empty by default                                   |
+| `labels: Record<string, string>` | No       | Labels on the created agent; keys must be non-empty               |
+
+It throws `Workspace is unavailable on the requested host.` for an unknown workspace and
+`Labels must have non-empty keys and string values.` for bad labels, both before anything opens.
+The draft keeps its labels across an app reload.
+
 ### Server runtime
 
 Paseo provides `@getpaseo/plugin`, `@getpaseo/plugin/server`,
@@ -1171,14 +1202,14 @@ export default function contribute(client: PluginClientContext) {
 
 `PluginScreenProps` contains:
 
-| Field        | Meaning                                                                                                                                                                                                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `theme`      | Typed `PluginTheme` color tokens for the active Paseo theme.                                                                                                                                                                                                                                                                      |
-| `host`       | Selected host `id` and display `label`.                                                                                                                                                                                                                                                                                           |
-| `layout`     | `compact` and the `ios`, `android`, or `web` platform.                                                                                                                                                                                                                                                                            |
-| `params`     | The params the screen was opened with, as string keys and values. `{}` when none.                                                                                                                                                                                                                                                 |
-| `openScreen` | Opens one of this plugin's screens on the screen's host: `{ screenId, params? }`. Unknown screen IDs throw. Requires a Paseo app newer than 0.19.1; set [`requirements.app`](#requirements) or check `typeof openScreen === "function"` on older apps.                                                                            |
-| `navigation` | Optional client navigation. `openAgent({ agentId, serverId? })` and `openWorkspace({ workspaceId, serverId? })` open targets on `serverId`, or on the selected host when omitted. `openBrowser({ url, workspaceId, serverId? })` is available only on Electron; see [links and browsers](#external-links-and-workspace-browsers). |
+| Field        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`      | Typed `PluginTheme` color tokens for the active Paseo theme.                                                                                                                                                                                                                                                                                                                                                                                            |
+| `host`       | Selected host `id` and display `label`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `layout`     | `compact` and the `ios`, `android`, or `web` platform.                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `params`     | The params the screen was opened with, as string keys and values. `{}` when none.                                                                                                                                                                                                                                                                                                                                                                       |
+| `openScreen` | Opens one of this plugin's screens on the screen's host: `{ screenId, params? }`. Unknown screen IDs throw. Requires a Paseo app newer than 0.19.1; set [`requirements.app`](#requirements) or check `typeof openScreen === "function"` on older apps.                                                                                                                                                                                                  |
+| `navigation` | Optional client navigation. `openAgent({ agentId, serverId? })` and `openWorkspace({ workspaceId, serverId? })` open targets on `serverId`, or on the selected host when omitted. `openAgentDraft({ workspaceId, serverId?, text?, labels? })` opens a new chat draft; see [chat drafts](#chat-drafts). `openBrowser({ url, workspaceId, serverId? })` is available only on Electron; see [links and browsers](#external-links-and-workspace-browsers). |
 
 If `navigation?.supportsFocusHost` is true, pass `focusHost: true` to `openAgent` or `openWorkspace`.
 Paseo selects only the destination host in the workspace sidebar, clears the project and label
