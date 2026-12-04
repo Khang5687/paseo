@@ -3048,6 +3048,7 @@ export const ptBR: TranslationResources = {
           ko: "Coreano",
           ptBR: "Português brasileiro",
           ru: "Russo",
+          vi: "Vietnamita",
           zhCN: "Chinês simplificado",
         },
       },
