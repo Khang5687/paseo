@@ -14,7 +14,7 @@ import path from "node:path";
 import { randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import { pathToFileURL } from "node:url";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   app,
@@ -165,6 +165,7 @@ log.info("[desktop] app startup", {
 interface AttachedBrowserInput {
   partition: string;
   browserId: string;
+  serverId: string;
   workspaceId: string;
   webContentsId: number;
 }
@@ -181,6 +182,9 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   if (typeof record.browserId !== "string" || record.browserId.trim().length === 0) {
     return null;
   }
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
@@ -194,6 +198,7 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
   return {
     partition,
     browserId: record.browserId.trim(),
+    serverId: record.serverId.trim(),
     workspaceId: record.workspaceId.trim(),
     webContentsId: record.webContentsId,
   };
@@ -201,16 +206,23 @@ function readAttachedBrowserInput(input: unknown): AttachedBrowserInput | null {
 
 function readActiveBrowserInput(
   input: unknown,
-): { workspaceId: string; browserId: string | null } | null {
+): { serverId: string; workspaceId: string; browserId: string | null } | null {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     return null;
   }
   const record = input as Record<string, unknown>;
+  if (typeof record.serverId !== "string" || record.serverId.trim().length === 0) {
+    return null;
+  }
   if (typeof record.workspaceId !== "string" || record.workspaceId.trim().length === 0) {
     return null;
   }
   const browserId = typeof record.browserId === "string" ? record.browserId.trim() : null;
-  return { workspaceId: record.workspaceId.trim(), browserId: browserId || null };
+  return {
+    serverId: record.serverId.trim(),
+    workspaceId: record.workspaceId.trim(),
+    browserId: browserId || null,
+  };
 }
 
 const browserKeyboard = new BrowserKeyboard(getPaseoBrowserWebviewRegistry());
@@ -376,6 +388,8 @@ if (process.platform === "linux") {
   });
 }
 
+const externalUrlOpener = createExternalUrlOpener({ open: shell.openExternal });
+
 let pendingOpenProjectPath = parseOpenProjectPathFromArgv({
   argv: process.argv,
   isDefaultApp: process.defaultApp,
@@ -443,6 +457,7 @@ ipcMain.handle("paseo:browser:remove-profile", async (_event, input: unknown) =>
     await listBrowserPartitionDirectories(userData),
     { slug, hostPartitions: browserProxy.manager.listKnownPartitions() },
   );
+  browserProxy.manager.releaseProfile(slug);
   const openGuests = listPaseoBrowserProfileGuests({
     profileSessions,
     webContents: webContents.getAllWebContents(),
@@ -786,11 +801,30 @@ function getWorkAreasPrimaryFirst(): Electron.Rectangle[] {
   return [primary, ...others].map((display) => display.workArea);
 }
 
+function resolveDesktopOsVersion(): string | undefined {
+  if (process.platform === "linux") {
+    try {
+      const content = readFileSync("/etc/os-release", "utf8");
+      const match = content.match(/^PRETTY_NAME=(?:"([^"\n]+)"|'([^'\n]+)'|([^\n]+))$/m);
+      const prettyName = (match?.[1] ?? match?.[2] ?? match?.[3] ?? "").trim();
+      if (prettyName) {
+        return prettyName.slice(0, 48);
+      }
+    } catch {
+      // Fall through to Electron's process.getSystemVersion() when /etc/os-release is unavailable.
+    }
+  }
+  const systemVersion =
+    typeof process.getSystemVersion === "function" ? process.getSystemVersion().trim() : "";
+  return systemVersion ? systemVersion.slice(0, 48) : undefined;
+}
+
 const browserHostComputerName =
   hostname()
     .replace(/\.local$/i, "")
     .trim()
     .slice(0, 120) || "Desktop";
+const desktopOsVersion = resolveDesktopOsVersion();
 const browserHostSessionCode = randomBytes(3).toString("hex").toUpperCase();
 let browserHostWindowNumber = 0;
 
@@ -833,6 +867,8 @@ async function createWindow(
       preload: getPreloadPath(),
       additionalArguments: [
         windowChromeModeArgument(DESKTOP_WINDOW_CHROME_MODE),
+        `--paseo-device-name=${browserHostComputerName}`,
+        ...(desktopOsVersion ? [`--paseo-os-version=${desktopOsVersion}`] : []),
         `--paseo-browser-host-label=${browserHostLabel}`,
         `--paseo-browser-host-instance-id=${randomUUID()}`,
       ],
@@ -873,6 +909,11 @@ async function createWindow(
   }
   setupDefaultContextMenu(mainWindow);
   setupDragDropPrevention(mainWindow);
+  mainWindow.webContents.setWindowOpenHandler((details) =>
+    externalUrlOpener.handleWindowOpen(details, (error) => {
+      log.warn("[window] failed to open external link", error);
+    }),
+  );
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
     if (
       !isPaseoBrowserWebviewAttach({
@@ -1133,8 +1174,7 @@ async function bootstrap(): Promise<void> {
   registerDialogHandlers();
   registerFileSaveHandlers();
   registerNotificationHandlers();
-  const openExternalUrl = createExternalUrlOpener({ open: shell.openExternal });
-  ipcMain.handle("paseo:opener:openUrl", (_event, value: unknown) => openExternalUrl(value));
+  ipcMain.handle("paseo:opener:openUrl", (_event, value: unknown) => externalUrlOpener.open(value));
   registerEditorTargetHandlers();
   registerBrowserAutomationIpc();
   browserProxy.registerIpc();

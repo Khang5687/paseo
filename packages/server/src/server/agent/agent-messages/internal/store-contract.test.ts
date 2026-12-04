@@ -562,6 +562,19 @@ describe.each(adapters)("AgentMessageQueueStore contract ($name)", (adapter) => 
         state: "queued",
       }),
     ]);
+
+    await store.clearHeld("agent-1");
+    expect(
+      (await store.listByRecipient("agent-1")).map((item) => ({
+        id: item.id,
+        held: item.held,
+        urgency: item.urgency,
+        state: item.state,
+      })),
+    ).toEqual([
+      { id: "m1", held: false, urgency: null, state: "dispatching" },
+      { id: "m2", held: false, urgency: null, state: "queued" },
+    ]);
   });
 
   test("promote promotes FIFO prefix 0..k, clears held, and reports not_found / already_dispatching", async () => {
@@ -674,14 +687,14 @@ describe.each(adapters)("AgentMessageQueueStore contract ($name)", (adapter) => 
   });
 
   // Fork: pause and resume.
-  test("releaseHeld undoes markHeld for one recipient only", async () => {
+  test("clearHeld undoes markHeld for one recipient only", async () => {
     const { store } = await adapter.create();
 
     await store.enqueue(makeInput({ id: "a1", recipientId: "agent-1" }));
     await store.enqueue(makeInput({ id: "b1", recipientId: "agent-2" }));
     await store.markHeld("agent-1");
     await store.markHeld("agent-2");
-    await store.releaseHeld("agent-1");
+    await store.clearHeld("agent-1");
 
     expect((await store.listByRecipient("agent-1")).map((item) => item.held)).toEqual([false]);
     expect((await store.listByRecipient("agent-2")).map((item) => item.held)).toEqual([true]);

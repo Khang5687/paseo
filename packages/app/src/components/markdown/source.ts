@@ -22,13 +22,59 @@ import { decodeString } from "micromark-util-decode-string";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { Link, Nodes, Paragraph, PhrasingContent, Root } from "mdast";
 
+// CJK, fullwidth and typographic punctuation (、。，：（）【】「」“”…) ends bare URLs and prose
+// paths; CJK letters do not.
+const PUNCTUATION_BOUNDARY_RANGES: readonly (readonly [number, number])[] = [
+  [0x2018, 0x2019],
+  [0x201c, 0x201d],
+  [0x2026, 0x2026],
+  [0x3000, 0x3003],
+  [0x3008, 0x3011],
+  [0x3014, 0x301f],
+  [0xff01, 0xff0f],
+  [0xff1a, 0xff20],
+  [0xff3b, 0xff40],
+  [0xff5b, 0xff65],
+];
+
+function formatCharacterRanges(ranges: readonly (readonly [number, number])[]): string {
+  const escape = (codePoint: number) =>
+    `\\u${codePoint.toString(16).toUpperCase().padStart(4, "0")}`;
+  return ranges
+    .map(([start, end]) => (start === end ? escape(start) : `${escape(start)}-${escape(end)}`))
+    .join("");
+}
+
+/** The parts of `from`..`to` that no excluded range covers. */
+function subtractCharacterRanges(
+  from: number,
+  to: number,
+  excluded: readonly (readonly [number, number])[],
+): [number, number][] {
+  const kept: [number, number][] = [];
+  let next = from;
+  for (const [start, end] of excluded) {
+    if (start > next) kept.push([next, start - 1]);
+    next = end + 1;
+  }
+  if (next <= to) kept.push([next, to]);
+  return kept;
+}
+
+// Non-ASCII characters a path can contain: everything from U+0080 except boundary punctuation and
+// general punctuation (— ‖ ‥), which ends a prose path too.
+const PATH_NON_ASCII = formatCharacterRanges(
+  subtractCharacterRanges(0x80, 0xffff, [
+    [0x2000, 0x206f],
+    ...PUNCTUATION_BOUNDARY_RANGES.filter(([start]) => start > 0x206f),
+  ]),
+);
+
 // Keep this regex in the syntax shared by JavaScript, ICU and java.util.regex.
 // The Unicode flag makes Metro expand it to escapes rejected by native engines.
-// Non-ASCII letters belong to paths; Unicode punctuation (… — “ ” 。 ， ：) ends them.
-const NON_ASCII = String.raw`\u0080-\u1FFF\u2070-\u2FFF\u3040-\uFF00\uFF10-\uFF19\uFF21-\uFFFF`;
-const PATH_CHARACTER = String.raw`[a-zA-Z0-9${NON_ASCII}_@.%+-]`;
+const PATH_CHARACTER = String.raw`[a-zA-Z0-9${PATH_NON_ASCII}_@.%+-]`;
 const PATH_LETTER = String.raw`[a-zA-Z]`;
-const PATH_SEGMENT = String.raw`${PATH_CHARACTER}*[a-zA-Z0-9${NON_ASCII}_@%+-]`;
+const PATH_SEGMENT = String.raw`${PATH_CHARACTER}*[a-zA-Z0-9${PATH_NON_ASCII}_@%+-]`;
 const LINE_SUFFIX = String.raw`(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?)?`;
 const FILE_EXTENSIONS = [...ASSISTANT_FILE_EXTENSIONS]
   .map((extension) => extension.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`))
@@ -55,7 +101,7 @@ function createTextPattern(path: string, forgeReferencePattern?: string): RegExp
   // The native adapter mistakes a literal + in lookbehind for a quantifier; use its hex escape.
   return new RegExp(
     // A colon ends a path only before a line number or a space: `src/app.ts:12`, `src/app.ts: …`.
-    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${NON_ASCII}_@.%\x2b~:/\\-])(?:${BARE_WEB_ADDRESS}|(?:${path}|${FILE_NAME}|${BARE_NAMED_FILE}|${DOTFILE})${LINE_SUFFIX}(?![a-zA-Z0-9${NON_ASCII}_@%+/\\-]|:(?!\s|$)|\.${PATH_CHARACTER})))`,
+    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b~:/\\-])(?:${BARE_WEB_ADDRESS}|(?:${path}|${FILE_NAME}|${BARE_NAMED_FILE}|${DOTFILE})${LINE_SUFFIX}(?![a-zA-Z0-9${PATH_NON_ASCII}_@%+/\\-]|:(?!\s|$)|\.${PATH_CHARACTER})))`,
     "g",
   );
 }
