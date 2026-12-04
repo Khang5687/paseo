@@ -106,8 +106,11 @@ const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
 // Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
 // Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
 // project, not getpaseo's. ./.secrets/eas.json ({ "projectId", "owner" }, gitignored) holds it;
-// without the file the config is upstream's.
+// without the file the config is upstream's. Only native builds read it: the web export (the
+// desktop app's bundle, built with PASEO_WEB_PLATFORM set) never uses push tokens, and would
+// inline the ids into its JS.
 const forkEasProject = (() => {
+  if (process.env.PASEO_WEB_PLATFORM) return null;
   const file = path.resolve(__dirname, "./.secrets/eas.json");
   if (!fs.existsSync(file)) return null;
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
