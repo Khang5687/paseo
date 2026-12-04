@@ -73,6 +73,18 @@ A Mac that cannot reach the build host reads the Mac builds from GitHub instead.
 
 `node scripts/fork-mac-publish.mjs --build <id> --dry-run` prints the `gh` commands and the feed it would upload; it only reads from GitHub.
 
+## Mac signing
+
+Every Mac build is signed with one self-signed certificate, "Paseo Fork Signing", so macOS keeps the app's permissions (microphone, folders, keychain) across updates. macOS keys a permission on the app's designated requirement. An ad-hoc signature's requirement is its cdhash, which changes every build, so every update asked again. With the certificate the requirement is `identifier "sh.paseo.desktop" and certificate leaf = H"<sha1 of the certificate>"`, the same for every build. Each helper app gets the same form with its own identifier.
+
+- The certificate and its key live in `~/.paseo-fork-secrets/mac-signing/` (`cert.pem`, `key.pem`, folder 700, files 600) on the build host. They are made once by `node scripts/fork-mac-signing.mjs init` (20 years, RSA 3072, `openssl`), which refuses to replace them. `node scripts/fork-mac-signing.mjs show` prints the hashes and the requirement. The key never goes into git, the tarball or a log.
+- `scripts/fork-mac-app.mjs` signs with rcodesign and `--timestamp-url none` (Apple's timestamp server adds nothing to a self-signed certificate). It writes the compiled requirement itself, because rcodesign makes one only for certificates Apple issued, and fails the build when an app or helper executable does not carry it. Without the files it signs ad-hoc and prints one `WARNING` line, so a fresh build host still builds. With only one of the two files it fails.
+- Losing or replacing the certificate costs every Mac one more prompt per permission, as does the first build signed with it. A Mac that builds the app itself (`fork-update.sh` with no build host) still signs ad-hoc.
+- Hardened runtime stays off: the certificate has no Team ID, so library validation would refuse Electron Framework just as with ad-hoc.
+- Gatekeeper does not trust the certificate. A downloaded build still needs Open Anyway or `xattr -dr com.apple.quarantine` the first time. `codesign --verify` checks the signature and the designated requirement, not whether the certificate is trusted, so `fork-update.sh` accepts the build (not yet checked on a real Mac).
+
+To check it: `node --test scripts/fork-mac-signing.test.mjs`, then after a build `rcodesign print-signature-info <app>/Contents/MacOS/Paseo` (rcodesign is in `~/.cache/paseo-fork-mac-app/`) shows `designated(3): 0: (identifier "sh.paseo.desktop") and (certificate leaf = H"<sha1>")` with the sha1 `fork-mac-signing.mjs show` prints, the same in every build. On a Mac, `codesign --verify --deep --strict /Applications/Paseo.app` passes and `codesign -d -r- /Applications/Paseo.app` prints `designated => identifier "sh.paseo.desktop" and certificate leaf = H"<sha1>"`. Grant the microphone once, install the next build, and it is still on in System Settings › Privacy & Security › Microphone, with no new prompt.
+
 ## Check route
 
 1. Feed and push, no devices: `node --test scripts/fork-updates-feed.test.mjs scripts/fork-mac-publish.test.mjs` and `npx vitest run packages/server/src/server/fork-updates/service.test.ts --bail=1` (test-only build sends nothing, app build sends one push per build; the GitHub publish runs against a fake `gh`). For the real commands: `node scripts/fork-mac-publish.mjs --build <id of a record with a Mac app> --dry-run`.
