@@ -102,6 +102,7 @@ import {
   type TerminalRendererReadyChange,
 } from "@/utils/terminal-renderer-readiness";
 import { useAppSettings } from "@/hooks/use-settings";
+import { formatFileUploadLimit } from "@/attachments/upload-limit";
 import { classifyForResolution, fetchDaemonResolution } from "@/assistant-file-links/resolver";
 import type {
   TerminalLocalFileLinkSource,
@@ -397,7 +398,10 @@ export function TerminalPane({
   const reportFilePasteFailure = useStableEvent((error: unknown) => {
     const reason =
       error instanceof TerminalFileTooLargeError
-        ? t("composer.errors.fileTooLarge", { size: "50MB", fileName: error.fileName })
+        ? t("composer.errors.fileTooLarge", {
+            size: formatFileUploadLimit(error.limitBytes),
+            fileName: error.fileName,
+          })
         : toErrorMessage(error);
     toast.error(t("workspace.terminal.pasteFileFailed", { reason }));
   });
@@ -970,6 +974,7 @@ export function TerminalPane({
 
   const handleFilePaste = useStableEvent((file: Promise<TerminalFile | null>) => {
     filePastes.add(file, {
+      uploadLimitBytes: settings.fileUploadLimitBytes,
       upload: async (upload) => {
         if (!client || !isConnected) {
           throw new Error(t("workspace.terminal.hostDisconnected"));

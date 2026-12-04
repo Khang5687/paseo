@@ -51,13 +51,13 @@ describe("buildMediaPickSpeech", () => {
     );
   });
 
-  it("names the size limit when a file was left out", () => {
+  it("says a file was over the upload limit when one was left out", () => {
     expect(
       buildMediaPickSpeech({ attachments: [FILE], tooLarge: ["big.mov"], failed: false }),
-    ).toBe("Attached 1. One file is over 50 megabytes and was left out. Say your message.");
+    ).toBe("Attached 1. One file is over the upload limit and was left out. Say your message.");
     expect(
       buildMediaPickSpeech({ attachments: [], tooLarge: ["a.mov", "b.mov"], failed: false }),
-    ).toBe("2 files are over 50 megabytes and were left out.");
+    ).toBe("2 files are over the upload limit and were left out.");
   });
 
   it("says when the pick broke", () => {

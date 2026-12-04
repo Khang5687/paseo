@@ -5112,6 +5112,74 @@ test("uploadFile sends metadata request and file bytes as binary chunks", async 
   });
 });
 
+test("uploadFile reads a file source one 1 MiB block at a time and stops on a short read", async () => {
+  const MIB = 1024 * 1024;
+  const mock = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_unit_test",
+    logger: createMockLogger(),
+    reconnect: { enabled: false },
+    transportFactory: () => mock.transport,
+  });
+  clients.push(client);
+  const connectPromise = client.connect();
+  mock.triggerOpen();
+  await connectPromise;
+
+  const size = 2.5 * MIB + 3;
+  const byteAt = (index: number) => (index * 31 + 7) % 251;
+  const reads: Array<[number, number]> = [];
+  const source = {
+    size,
+    read: async (offset: number, length: number) => {
+      reads.push([offset, length]);
+      return Uint8Array.from({ length }, (_, index) => byteAt(offset + index));
+    },
+  };
+
+  // No daemon answers here; closing the client after the test rejects the pending upload.
+  client
+    .uploadFile({ fileName: "big.bin", mimeType: "application/octet-stream", source })
+    .catch(() => undefined);
+  await vi.waitFor(() => {
+    const frames = mock.sent.slice(1).map(assertUint8Array).map(decodeFileTransferFrame);
+    expect(frames.at(-1)?.opcode).toBe(FileTransferOpcode.FileEnd);
+  });
+
+  expect(reads).toEqual([
+    [0, MIB],
+    [MIB, MIB],
+    [2 * MIB, 0.5 * MIB + 3],
+  ]);
+  const chunks = mock.sent
+    .slice(1)
+    .map(assertUint8Array)
+    .map(decodeFileTransferFrame)
+    .filter((frame) => frame.opcode === FileTransferOpcode.FileChunk)
+    .map((frame) => frame.payload);
+  expect(Math.max(...chunks.map((chunk) => chunk.byteLength))).toBe(128 * 1024);
+  const received = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    received.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  expect(offset).toBe(size);
+  expect(received.every((value, index) => value === byteAt(index))).toBe(true);
+
+  const shrunk = { size: 2 * MIB, read: async () => new Uint8Array(MIB - 1) };
+  await expect(
+    client.uploadFile({
+      fileName: "shrunk.bin",
+      mimeType: "application/octet-stream",
+      source: shrunk,
+    }),
+  ).rejects.toThrow(
+    "File changed while uploading: expected 1048576 bytes at offset 0, read 1048575.",
+  );
+});
+
 test("normalizes workspace_setup_progress into a workspace-scoped daemon event", async () => {
   const logger = createMockLogger();
   const mock = createMockTransport();

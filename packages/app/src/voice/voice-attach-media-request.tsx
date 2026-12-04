@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { VoiceAttachMediaResponsePayload } from "@getpaseo/protocol/messages";
 import type { ImageUploadClient } from "@/attachments/service";
+import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import { Button } from "@/components/ui/button";
 import type { ToastApi } from "@/components/toast-host";
 import { isWeb } from "@/constants/platform";
@@ -32,13 +33,15 @@ export async function handleVoiceAttachMediaRequest(input: {
   const { client, toast, requestId } = input;
   const pick =
     isWeb && !isElectronRuntime() ? () => new WebMediaPrompt(toast).picked : pickVoiceMedia;
+  const limitBytes = await getFileUploadLimitBytes();
   const answer = await answerVoiceMediaPick({
     pick,
+    limitBytes,
     uploadFile: (file) => client.uploadFile(file),
     uploadImages: (images) => uploadPickedImages(client, images),
   });
   for (const fileName of answer.tooLarge ?? []) {
-    toast.error(i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName }));
+    toast.error(fileTooLargeMessage(fileName, limitBytes));
   }
   if (answer.failed) toast.error(i18n.t("imageAttachmentPicker.failedToSelect"));
   client.answerVoiceAttachMedia({ requestId, ...answer });

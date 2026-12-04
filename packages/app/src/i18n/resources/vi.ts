@@ -3737,6 +3737,10 @@ export const vi: TranslationResources = {
         description: "Chạy lại hướng dẫn chào mừng",
         action: "Hiện",
       },
+      fileUploadLimit: {
+        label: "Giới hạn tải tệp lên",
+        description: "Tệp lớn nhất mà thiết bị này gửi tới máy chủ",
+      },
       pluginExecutionBypass: {
         label: "Chạy plugin không cần hỏi",
         description:

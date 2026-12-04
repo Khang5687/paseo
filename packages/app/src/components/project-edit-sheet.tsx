@@ -22,6 +22,7 @@ import {
 } from "@/projects/edit-form";
 import { importProjectIconFromUrl } from "@/projects/import-project-icon";
 import { toErrorMessage } from "@/utils/error-messages";
+import { readUploadSourceBytes } from "@/attachments/upload-source";
 
 export interface ProjectEditSheetProps {
   visible: boolean;
@@ -80,7 +81,7 @@ export function ProjectEditSheet({
     form.setPickedImage({
       fileName: file.fileName,
       mimeType: file.mimeType,
-      data: Buffer.from(await file.readBytes()).toString("base64"),
+      data: Buffer.from(await readUploadSourceBytes(await file.openSource())).toString("base64"),
     });
   }, [form, pickFiles]);
 

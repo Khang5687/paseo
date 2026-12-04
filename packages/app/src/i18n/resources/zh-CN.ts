@@ -3622,6 +3622,10 @@ export const zhCN: TranslationResources = {
         description: "重新打开欢迎指南",
         action: "显示",
       },
+      fileUploadLimit: {
+        label: "文件上传上限",
+        description: "此设备可发送到主机的最大文件",
+      },
       pluginExecutionBypass: {
         label: "无需询问直接运行插件",
         description: "任何已连接的主机都可以在 Paseo 内运行插件代码，并访问您的其他主机",

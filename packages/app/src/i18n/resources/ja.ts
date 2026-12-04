@@ -3699,6 +3699,10 @@ export const ja: TranslationResources = {
         description: "ようこそガイドをもう一度開く",
         action: "表示",
       },
+      fileUploadLimit: {
+        label: "ファイルアップロードの上限",
+        description: "このデバイスがホストに送れる最大のファイルサイズ",
+      },
       pluginExecutionBypass: {
         label: "確認せずにプラグインを実行",
         description:
