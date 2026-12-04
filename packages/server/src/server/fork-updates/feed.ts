@@ -13,7 +13,11 @@ const FeedBuildSchema = z.object({
   builtAt: z.string(),
   changes: z.array(ChangeSchema),
   phone: z.object({ path: z.string(), bytes: z.number(), sha256: z.string() }).nullable(),
-  mac: z.object({ path: z.string() }).nullable(),
+  // The build host's own feed has only `path` (the tarball on the host). The GitHub feed for other
+  // Macs (`mac-updates.json`) names a release asset and adds its size and sha256.
+  mac: z
+    .object({ path: z.string(), bytes: z.number().optional(), sha256: z.string().optional() })
+    .nullable(),
 });
 
 const FeedSchema = z.object({

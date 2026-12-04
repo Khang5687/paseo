@@ -47,6 +47,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { createTimer, gitRoot } from "./fork-build-lib.mjs";
+import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
 import {
   bundleString,
   certificateHashes,
@@ -274,13 +275,15 @@ timer.run("fix up natives", () => {
 });
 
 // The build the window reports to the update feed (docs/fork-updates.md); written before signing
-// so the signature covers it. The desktop app reads it from its Resources folder.
+// so the signature covers it. The desktop app reads it from its Resources folder. `updates` is the
+// GitHub feed a Mac that cannot reach the build host reads.
 writeFileSync(
   path.join(app, "Contents", "Resources", "fork-build.json"),
   `${JSON.stringify({
     id: process.env.PASEO_FORK_BUILD_ID || stamp,
     sha: git(["rev-parse", "HEAD"]),
     builtAt: new Date().toISOString(),
+    updates: MAC_FEED_URL,
   })}\n`,
 );
 
