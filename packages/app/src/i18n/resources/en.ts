@@ -2670,6 +2670,7 @@ export const en = {
   },
   downloads: {
     requestTokenFailed: "Failed to request download token.",
+    noDirectory: "No download directory available.",
     hostUnavailable: "Download host is unavailable.",
     cancelled: "Download was cancelled.",
     failed: "Failed to download file.",
@@ -2843,6 +2844,14 @@ export const en = {
     failed: "Could not send: {{error}}",
     hostOffline: "{{host}} is offline. Try again when it is back.",
     noticeTap: "{{title}}. Tap to download.",
+    deviceNames: {
+      mac: "Mac app",
+      windows: "Windows app",
+      linux: "Linux app",
+      desktop: "Desktop app",
+      web: "Web browser",
+      androidPhone: "Android phone",
+    },
   },
   menu: {
     backdrop: "Menu backdrop",
@@ -4061,6 +4070,7 @@ export const en = {
           none: "None",
           addImage: "Add image…",
           importDefaultName: "Image",
+          customImageName: "Custom image",
         },
         menu: {
           actions: "Actions for {{name}}",
@@ -4097,6 +4107,21 @@ export const en = {
           import: "Could not import image: {{message}}",
           update: "Could not save changes: {{message}}",
           remove: "Could not delete background: {{message}}",
+        },
+        problems: {
+          notAvailable: "This skin is not available on this device.",
+          imageMissing: "The skin image is missing from this device.",
+          onlyImported: "Only imported images can be changed here.",
+          invalidDimensions: "Image dimensions are invalid",
+          tooLargeSide: "Image is larger than {{max}} px on a side",
+          tooManyPixels: "Image has more than 50 megapixels",
+          empty: "Image is empty",
+          tooLargeBytes: "Image is larger than 16 MiB",
+          unsupportedFormat: "Unsupported image format. Use PNG, JPEG or WebP",
+          unreadableHeader: "Image header is unreadable",
+          readFailed: "Could not read the image (HTTP {{status}})",
+          encodeFailed: "Could not encode the image",
+          notCached: "Skin {{id}} is not cached on this device",
         },
         edit: {
           title: "Edit background",

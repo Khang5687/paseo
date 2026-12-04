@@ -2680,6 +2680,7 @@ export const ru: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Не удалось запросить токен загрузки.",
+    noDirectory: "Нет доступной папки для загрузок.",
     hostUnavailable: "Хост загрузки недоступен.",
     cancelled: "Загрузка отменена.",
     failed: "Не удалось загрузить файл.",
@@ -2854,6 +2855,14 @@ export const ru: TranslationResources = {
     failed: "Не удалось отправить: {{error}}",
     hostOffline: "{{host}} не в сети. Повторите, когда он вернётся.",
     noticeTap: "{{title}}. Нажмите, чтобы скачать.",
+    deviceNames: {
+      mac: "Приложение для Mac",
+      windows: "Приложение для Windows",
+      linux: "Приложение для Linux",
+      desktop: "Приложение для компьютера",
+      web: "Веб-браузер",
+      androidPhone: "Телефон Android",
+    },
   },
   menu: {
     backdrop: "Фон меню",
@@ -3973,6 +3982,7 @@ export const ru: TranslationResources = {
           none: "Нет",
           addImage: "Добавить изображение…",
           importDefaultName: "Изображение",
+          customImageName: "Своё изображение",
         },
         menu: {
           actions: "Действия для {{name}}",
@@ -4010,6 +4020,21 @@ export const ru: TranslationResources = {
           import: "Не удалось импортировать изображение: {{message}}",
           update: "Не удалось сохранить изменения: {{message}}",
           remove: "Не удалось удалить фон: {{message}}",
+        },
+        problems: {
+          notAvailable: "Этот фон недоступен на этом устройстве.",
+          imageMissing: "Изображение фона отсутствует на этом устройстве.",
+          onlyImported: "Здесь можно изменить только импортированные изображения.",
+          invalidDimensions: "Недопустимые размеры изображения",
+          tooLargeSide: "Сторона изображения больше {{max}} px",
+          tooManyPixels: "Изображение больше 50 мегапикселей",
+          empty: "Изображение пустое",
+          tooLargeBytes: "Изображение больше 16 MiB",
+          unsupportedFormat: "Неподдерживаемый формат изображения. Используйте PNG, JPEG или WebP",
+          unreadableHeader: "Не удаётся прочитать заголовок изображения",
+          readFailed: "Не удалось прочитать изображение (HTTP {{status}})",
+          encodeFailed: "Не удалось закодировать изображение",
+          notCached: "Фон {{id}} не сохранён на этом устройстве",
         },
         edit: {
           title: "Изменить фон",

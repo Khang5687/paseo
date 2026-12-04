@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useForcedColors, useReduceTransparency } from "./accessibility";
 import type { SkinSurfacesInput } from "./apply-surfaces";
 import { readCachedSkinImages, useCachedSkins } from "./cache";
@@ -53,6 +54,7 @@ export interface ActiveSkin {
 
 /** Resolves the skin to draw for `scheme`: the preview, else the selection, with its device-local images. */
 export function useActiveSkin(scheme: SkinScheme): ActiveSkin {
+  const { t } = useTranslation();
   const { id, metadata, cacheLoading, suppressed } = useActiveSkinSelection(scheme);
   const pending = useSkinLoadStore((state) => id !== null && state.pending[id] === true);
   const failure = useSkinLoadStore((state) => (id === null ? null : (state.failures[id] ?? null)));
@@ -79,7 +81,7 @@ export function useActiveSkin(scheme: SkinScheme): ActiveSkin {
     return {
       state: "error",
       id,
-      error: failure ?? "This skin is not available on this device.",
+      error: failure ?? t("settings.appearance.background.problems.notAvailable"),
       metadata,
       images: null,
     };
@@ -91,7 +93,7 @@ export function useActiveSkin(scheme: SkinScheme): ActiveSkin {
     return {
       state: "error",
       id,
-      error: "The skin image is missing from this device.",
+      error: t("settings.appearance.background.problems.imageMissing"),
       metadata,
       images: null,
     };

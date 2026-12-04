@@ -2610,6 +2610,7 @@ export const zhCN: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "请求下载 token 失败。",
+    noDirectory: "没有可用的下载目录。",
     hostUnavailable: "下载 Host 不可用。",
     cancelled: "下载已取消。",
     failed: "下载文件失败。",
@@ -2778,6 +2779,14 @@ export const zhCN: TranslationResources = {
     failed: "无法发送：{{error}}",
     hostOffline: "{{host}} 已离线。恢复后请重试。",
     noticeTap: "{{title}}。点按下载。",
+    deviceNames: {
+      mac: "Mac 应用",
+      windows: "Windows 应用",
+      linux: "Linux 应用",
+      desktop: "桌面应用",
+      web: "网页浏览器",
+      androidPhone: "Android 手机",
+    },
   },
   menu: {
     backdrop: "菜单背景",
@@ -3855,6 +3864,7 @@ export const zhCN: TranslationResources = {
           none: "无",
           addImage: "添加图片…",
           importDefaultName: "图片",
+          customImageName: "自定义图片",
         },
         menu: {
           actions: "{{name}} 的操作",
@@ -3891,6 +3901,21 @@ export const zhCN: TranslationResources = {
           import: "无法导入图片：{{message}}",
           update: "无法保存更改：{{message}}",
           remove: "无法删除背景：{{message}}",
+        },
+        problems: {
+          notAvailable: "此背景在此设备上不可用。",
+          imageMissing: "此设备上缺少背景图片。",
+          onlyImported: "此处只能更改导入的图片。",
+          invalidDimensions: "图片尺寸无效",
+          tooLargeSide: "图片有一边超过 {{max}} px",
+          tooManyPixels: "图片超过 5000 万像素",
+          empty: "图片为空",
+          tooLargeBytes: "图片超过 16 MiB",
+          unsupportedFormat: "不支持的图片格式。请使用 PNG、JPEG 或 WebP",
+          unreadableHeader: "无法读取图片头",
+          readFailed: "无法读取图片 (HTTP {{status}})",
+          encodeFailed: "无法编码图片",
+          notCached: "背景 {{id}} 未缓存在此设备上",
         },
         edit: {
           title: "编辑背景",

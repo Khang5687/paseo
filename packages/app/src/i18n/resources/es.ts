@@ -2699,6 +2699,7 @@ export const es: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "No se pudo solicitar el token de descarga.",
+    noDirectory: "No hay ninguna carpeta de descargas disponible.",
     hostUnavailable: "El host de descarga no está disponible.",
     cancelled: "La descarga fue cancelada.",
     failed: "No se pudo descargar el archivo.",
@@ -2874,6 +2875,14 @@ export const es: TranslationResources = {
     failed: "No se pudo enviar: {{error}}",
     hostOffline: "{{host}} está sin conexión. Inténtalo de nuevo cuando vuelva.",
     noticeTap: "{{title}}. Toca para descargar.",
+    deviceNames: {
+      mac: "App de Mac",
+      windows: "App de Windows",
+      linux: "App de Linux",
+      desktop: "App de escritorio",
+      web: "Navegador web",
+      androidPhone: "Teléfono Android",
+    },
   },
   menu: {
     backdrop: "Fondo del menú",
@@ -3979,6 +3988,7 @@ export const es: TranslationResources = {
           none: "Ninguno",
           addImage: "Añadir imagen…",
           importDefaultName: "Imagen",
+          customImageName: "Imagen personalizada",
         },
         menu: {
           actions: "Acciones para {{name}}",
@@ -4016,6 +4026,21 @@ export const es: TranslationResources = {
           import: "No se pudo importar la imagen: {{message}}",
           update: "No se pudieron guardar los cambios: {{message}}",
           remove: "No se pudo eliminar el fondo: {{message}}",
+        },
+        problems: {
+          notAvailable: "Este fondo no está disponible en este dispositivo.",
+          imageMissing: "Falta la imagen del fondo en este dispositivo.",
+          onlyImported: "Aquí solo se pueden cambiar las imágenes importadas.",
+          invalidDimensions: "Las dimensiones de la imagen no son válidas",
+          tooLargeSide: "La imagen mide más de {{max}} px en un lado",
+          tooManyPixels: "La imagen tiene más de 50 megapíxeles",
+          empty: "La imagen está vacía",
+          tooLargeBytes: "La imagen supera los 16 MiB",
+          unsupportedFormat: "Formato de imagen no compatible. Usa PNG, JPEG o WebP",
+          unreadableHeader: "No se puede leer el encabezado de la imagen",
+          readFailed: "No se pudo leer la imagen (HTTP {{status}})",
+          encodeFailed: "No se pudo codificar la imagen",
+          notCached: "El fondo {{id}} no está guardado en este dispositivo",
         },
         edit: {
           title: "Editar fondo",

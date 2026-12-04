@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n/i18next";
 import {
   createSkinCache,
   skinMetadataSchema,
@@ -159,7 +160,11 @@ async function loadOriginalBytes(original: SkinOriginal): Promise<Uint8Array<Arr
     return decodeBase64(original.base64);
   }
   const response = await fetch(original.uri);
-  if (!response.ok) throw new Error(`Could not read the image (HTTP ${response.status})`);
+  if (!response.ok) {
+    throw new Error(
+      i18n.t("settings.appearance.background.problems.readFailed", { status: response.status }),
+    );
+  }
   return readBlobBytes(await response.blob());
 }
 
@@ -187,7 +192,7 @@ function encodeSurface(surface: Surface, type: string): Promise<Blob> {
     surface.toBlob(
       (blob) => {
         if (blob) resolve(blob);
-        else reject(new Error("Could not encode the image"));
+        else reject(new Error(i18n.t("settings.appearance.background.problems.encodeFailed")));
       },
       type,
       ENCODE_QUALITY,

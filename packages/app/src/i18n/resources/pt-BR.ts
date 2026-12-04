@@ -2680,6 +2680,7 @@ export const ptBR: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Falha ao solicitar token de download.",
+    noDirectory: "Nenhuma pasta de download disponível.",
     hostUnavailable: "Host de download indisponível.",
     cancelled: "Download cancelado.",
     failed: "Falha ao baixar arquivo.",
@@ -2853,6 +2854,14 @@ export const ptBR: TranslationResources = {
     failed: "Não foi possível enviar: {{error}}",
     hostOffline: "{{host}} está offline. Tente de novo quando voltar.",
     noticeTap: "{{title}}. Toque para baixar.",
+    deviceNames: {
+      mac: "App para Mac",
+      windows: "App para Windows",
+      linux: "App para Linux",
+      desktop: "App para desktop",
+      web: "Navegador da web",
+      androidPhone: "Celular Android",
+    },
   },
   menu: {
     backdrop: "Fundo do menu",
@@ -3957,6 +3966,7 @@ export const ptBR: TranslationResources = {
           none: "Nenhum",
           addImage: "Adicionar imagem…",
           importDefaultName: "Imagem",
+          customImageName: "Imagem personalizada",
         },
         menu: {
           actions: "Ações para {{name}}",
@@ -3994,6 +4004,21 @@ export const ptBR: TranslationResources = {
           import: "Não foi possível importar a imagem: {{message}}",
           update: "Não foi possível salvar as alterações: {{message}}",
           remove: "Não foi possível excluir o plano de fundo: {{message}}",
+        },
+        problems: {
+          notAvailable: "Este plano de fundo não está disponível neste dispositivo.",
+          imageMissing: "A imagem do plano de fundo não está neste dispositivo.",
+          onlyImported: "Aqui só é possível alterar imagens importadas.",
+          invalidDimensions: "As dimensões da imagem são inválidas",
+          tooLargeSide: "A imagem tem mais de {{max}} px em um dos lados",
+          tooManyPixels: "A imagem tem mais de 50 megapixels",
+          empty: "A imagem está vazia",
+          tooLargeBytes: "A imagem tem mais de 16 MiB",
+          unsupportedFormat: "Formato de imagem não suportado. Use PNG, JPEG ou WebP",
+          unreadableHeader: "Não foi possível ler o cabeçalho da imagem",
+          readFailed: "Não foi possível ler a imagem (HTTP {{status}})",
+          encodeFailed: "Não foi possível codificar a imagem",
+          notCached: "O plano de fundo {{id}} não está em cache neste dispositivo",
         },
         edit: {
           title: "Editar plano de fundo",

@@ -2638,6 +2638,7 @@ export const ar: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "فشل طلب رمز التنزيل.",
+    noDirectory: "لا يوجد مجلد متاح للتنزيلات.",
     hostUnavailable: "مضيف التنزيل غير متاح.",
     cancelled: "تم إلغاء التنزيل.",
     failed: "فشل تنزيل الملف.",
@@ -2807,6 +2808,14 @@ export const ar: TranslationResources = {
     failed: "تعذّر الإرسال: {{error}}",
     hostOffline: "{{host}} غير متصل. حاول مجدداً عند عودته.",
     noticeTap: "{{title}}. انقر للتنزيل.",
+    deviceNames: {
+      mac: "تطبيق Mac",
+      windows: "تطبيق Windows",
+      linux: "تطبيق Linux",
+      desktop: "تطبيق سطح المكتب",
+      web: "متصفح الويب",
+      androidPhone: "هاتف Android",
+    },
   },
   menu: {
     backdrop: "خلفية القائمة",
@@ -3935,6 +3944,7 @@ export const ar: TranslationResources = {
           none: "بلا",
           addImage: "إضافة صورة…",
           importDefaultName: "صورة",
+          customImageName: "صورة مخصصة",
         },
         menu: {
           actions: "إجراءات {{name}}",
@@ -3971,6 +3981,21 @@ export const ar: TranslationResources = {
           import: "تعذّر استيراد الصورة: {{message}}",
           update: "تعذّر حفظ التغييرات: {{message}}",
           remove: "تعذّر حذف الخلفية: {{message}}",
+        },
+        problems: {
+          notAvailable: "هذه الخلفية غير متاحة على هذا الجهاز.",
+          imageMissing: "صورة الخلفية مفقودة من هذا الجهاز.",
+          onlyImported: "يمكن تغيير الصور المستوردة فقط هنا.",
+          invalidDimensions: "أبعاد الصورة غير صالحة",
+          tooLargeSide: "يتجاوز أحد جوانب الصورة {{max}} بكسل",
+          tooManyPixels: "تحتوي الصورة على أكثر من 50 ميغابكسل",
+          empty: "الصورة فارغة",
+          tooLargeBytes: "حجم الصورة أكبر من 16 MiB",
+          unsupportedFormat: "تنسيق الصورة غير مدعوم. استخدم PNG أو JPEG أو WebP",
+          unreadableHeader: "تعذّرت قراءة ترويسة الصورة",
+          readFailed: "تعذّرت قراءة الصورة (HTTP {{status}})",
+          encodeFailed: "تعذّر ترميز الصورة",
+          notCached: "الخلفية {{id}} غير محفوظة على هذا الجهاز",
         },
         edit: {
           title: "تعديل الخلفية",

@@ -2695,6 +2695,7 @@ export const fr: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Impossible d’obtenir le token de téléchargement.",
+    noDirectory: "Aucun dossier de téléchargement disponible.",
     hostUnavailable: "L’hôte de téléchargement est indisponible.",
     cancelled: "Téléchargement annulé.",
     failed: "Impossible de télécharger le fichier.",
@@ -2877,6 +2878,14 @@ export const fr: TranslationResources = {
     failed: "Envoi impossible : {{error}}",
     hostOffline: "{{host}} est hors ligne. Réessayez à son retour.",
     noticeTap: "{{title}}. Touchez pour télécharger.",
+    deviceNames: {
+      mac: "App Mac",
+      windows: "App Windows",
+      linux: "App Linux",
+      desktop: "App de bureau",
+      web: "Navigateur web",
+      androidPhone: "Téléphone Android",
+    },
   },
   menu: {
     backdrop: "Arrière-plan du menu",
@@ -3992,6 +4001,7 @@ export const fr: TranslationResources = {
           none: "Aucun",
           addImage: "Ajouter une image…",
           importDefaultName: "Image",
+          customImageName: "Image personnalisée",
         },
         menu: {
           actions: "Actions pour {{name}}",
@@ -4029,6 +4039,21 @@ export const fr: TranslationResources = {
           import: "Impossible d’importer l’image : {{message}}",
           update: "Impossible d’enregistrer les modifications : {{message}}",
           remove: "Impossible de supprimer l’arrière-plan : {{message}}",
+        },
+        problems: {
+          notAvailable: "Cet arrière-plan n’est pas disponible sur cet appareil.",
+          imageMissing: "L’image de l’arrière-plan est absente de cet appareil.",
+          onlyImported: "Seules les images importées peuvent être modifiées ici.",
+          invalidDimensions: "Les dimensions de l’image ne sont pas valides",
+          tooLargeSide: "L’image dépasse {{max}} px sur un côté",
+          tooManyPixels: "L’image dépasse 50 mégapixels",
+          empty: "L’image est vide",
+          tooLargeBytes: "L’image dépasse 16 MiB",
+          unsupportedFormat: "Format d’image non pris en charge. Utilisez PNG, JPEG ou WebP",
+          unreadableHeader: "L’en-tête de l’image est illisible",
+          readFailed: "Impossible de lire l’image (HTTP {{status}})",
+          encodeFailed: "Impossible d’encoder l’image",
+          notCached: "L’arrière-plan {{id}} n’est pas en cache sur cet appareil",
         },
         edit: {
           title: "Modifier l’arrière-plan",

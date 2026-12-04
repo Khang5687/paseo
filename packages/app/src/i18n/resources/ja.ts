@@ -2665,6 +2665,7 @@ export const ja: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "ダウンロードトークンのリクエストに失敗しました。",
+    noDirectory: "ダウンロード先のフォルダーがありません。",
     hostUnavailable: "ダウンロードホストが利用できません。",
     cancelled: "ダウンロードがキャンセルされました。",
     failed: "ファイルのダウンロードに失敗しました。",
@@ -2840,6 +2841,14 @@ export const ja: TranslationResources = {
     failed: "送信できませんでした: {{error}}",
     hostOffline: "{{host}} はオフラインです。復帰したらもう一度お試しください。",
     noticeTap: "{{title}}。タップしてダウンロード。",
+    deviceNames: {
+      mac: "Mac アプリ",
+      windows: "Windows アプリ",
+      linux: "Linux アプリ",
+      desktop: "デスクトップアプリ",
+      web: "Web ブラウザー",
+      androidPhone: "Android スマートフォン",
+    },
   },
   menu: {
     backdrop: "メニューの背景",
@@ -3939,6 +3948,7 @@ export const ja: TranslationResources = {
           none: "なし",
           addImage: "画像を追加…",
           importDefaultName: "画像",
+          customImageName: "カスタム画像",
         },
         menu: {
           actions: "{{name}} の操作",
@@ -3975,6 +3985,21 @@ export const ja: TranslationResources = {
           import: "画像をインポートできませんでした: {{message}}",
           update: "変更を保存できませんでした: {{message}}",
           remove: "背景を削除できませんでした: {{message}}",
+        },
+        problems: {
+          notAvailable: "この背景はこのデバイスでは利用できません。",
+          imageMissing: "背景画像がこのデバイスにありません。",
+          onlyImported: "ここで変更できるのはインポートした画像だけです。",
+          invalidDimensions: "画像のサイズが無効です",
+          tooLargeSide: "画像の一辺が {{max}} px を超えています",
+          tooManyPixels: "画像が 50 メガピクセルを超えています",
+          empty: "画像が空です",
+          tooLargeBytes: "画像が 16 MiB を超えています",
+          unsupportedFormat: "サポートされていない画像形式です。PNG、JPEG、WebP を使用してください",
+          unreadableHeader: "画像ヘッダーを読み取れません",
+          readFailed: "画像を読み込めませんでした (HTTP {{status}})",
+          encodeFailed: "画像をエンコードできませんでした",
+          notCached: "背景 {{id}} はこのデバイスにキャッシュされていません",
         },
         edit: {
           title: "背景を編集",
