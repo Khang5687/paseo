@@ -92,7 +92,13 @@ describe("chat terminal drawer model", () => {
     expect(phoneDrawerSnapHeight("full", space)).toBe(740);
     expect(phoneDrawerSnapHeight("half", space)).toBe(370);
     expect(
-      settlePhoneDrawerDrag({ from: "half", height: 735, velocityY: 0, space, keyboardOpen: false }),
+      settlePhoneDrawerDrag({
+        from: "half",
+        height: 735,
+        velocityY: 0,
+        space,
+        keyboardOpen: false,
+      }),
     ).toBe("full");
   });
 
