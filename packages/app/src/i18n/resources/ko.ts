@@ -3681,6 +3681,10 @@ export const ko: TranslationResources = {
         description: "시작 가이드를 다시 엽니다",
         action: "보기",
       },
+      fileUploadLimit: {
+        label: "파일 업로드 한도",
+        description: "이 기기가 호스트로 보낼 수 있는 가장 큰 파일",
+      },
       pluginExecutionBypass: {
         label: "확인 없이 플러그인 실행",
         description:

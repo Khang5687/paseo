@@ -2,6 +2,7 @@ import {
   appendFile,
   copyFile,
   mkdir,
+  open,
   readFile,
   readdir,
   rm,
@@ -14,6 +15,8 @@ import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
 const ATTACHMENTS_DIRNAME = "desktop-attachments";
 const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EXTENSION_PATTERN = /^\.[A-Za-z0-9]{1,16}$/;
+// One upload read block; the renderer asks for 1 MiB at a time.
+const MAX_RANGE_READ_BYTES = 16 * 1024 * 1024;
 
 interface AttachmentFileResult {
   path: string;
@@ -185,6 +188,40 @@ export async function readManagedFileBase64(input: { path?: unknown }): Promise<
   const filePath = resolveManagedAttachmentPath(input.path);
   const bytes = await readFile(filePath);
   return bytes.toString("base64");
+}
+
+function normalizeRangeNumber(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer.`);
+  }
+  return value;
+}
+
+/** Reads `length` bytes at `offset` so an upload never holds the whole file in the renderer. */
+export async function readManagedFileRange(input: {
+  path?: unknown;
+  offset?: unknown;
+  length?: unknown;
+}): Promise<Uint8Array> {
+  const filePath = resolveManagedAttachmentPath(input.path);
+  const offset = normalizeRangeNumber(input.offset, "offset");
+  const length = normalizeRangeNumber(input.length, "length");
+  if (length > MAX_RANGE_READ_BYTES) {
+    throw new Error(`length must be at most ${MAX_RANGE_READ_BYTES} bytes.`);
+  }
+  const handle = await open(filePath, "r");
+  try {
+    const buffer = Buffer.alloc(length);
+    let filled = 0;
+    while (filled < length) {
+      const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
+      if (bytesRead === 0) break;
+      filled += bytesRead;
+    }
+    return buffer.subarray(0, filled);
+  } finally {
+    await handle.close();
+  }
 }
 
 export async function deleteManagedAttachmentFile(input: { path?: unknown }): Promise<boolean> {

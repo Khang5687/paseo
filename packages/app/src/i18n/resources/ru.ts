@@ -3723,6 +3723,10 @@ export const ru: TranslationResources = {
         description: "Открыть приветственное руководство снова",
         action: "Показать",
       },
+      fileUploadLimit: {
+        label: "Лимит загрузки файлов",
+        description: "Самый большой файл, который это устройство отправляет на хост",
+      },
       pluginExecutionBypass: {
         label: "Запускать плагины без запроса",
         description:

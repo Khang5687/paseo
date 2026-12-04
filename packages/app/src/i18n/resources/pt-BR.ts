@@ -3710,6 +3710,10 @@ export const ptBR: TranslationResources = {
         description: "Abrir o guia de boas-vindas novamente",
         action: "Mostrar",
       },
+      fileUploadLimit: {
+        label: "Limite de envio de arquivos",
+        description: "O maior arquivo que este dispositivo envia para um host",
+      },
       pluginExecutionBypass: {
         label: "Executar plugins sem perguntar",
         description:

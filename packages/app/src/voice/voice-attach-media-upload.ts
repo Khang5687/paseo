@@ -3,7 +3,7 @@ import type {
   VoiceAttachMediaResponsePayload,
 } from "@getpaseo/protocol/messages";
 import type { ImageUploadClient } from "@/attachments/service";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import type { FileUploadSource } from "@/attachments/upload-source";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 
 // What a spoken "attach a photo" uploads. Pictures go up as the composer's image button sends them
@@ -17,9 +17,10 @@ export type VoiceMediaItem =
       kind: "video";
       fileName: string;
       mimeType: string;
-      /** Known before reading, so a 2 GB video is refused without loading it. */
+      /** Known before reading, so a 2 GB video is refused without opening it. */
       size: number | null;
-      readBytes: () => Promise<Uint8Array>;
+      /** Opens the video for ranged reads; nothing is read until the upload asks for it. */
+      openSource: () => Promise<FileUploadSource>;
     };
 
 export type VoiceMediaAnswer = Omit<VoiceAttachMediaResponsePayload, "requestId">;
@@ -31,11 +32,11 @@ interface VoiceMediaUploader {
 }
 
 /**
- * Uploads the picked items. A video over `FILE_UPLOAD_MAX_BYTES` is left out and named in
- * `tooLarge`; a failed upload sets `failed` and keeps what already went up.
+ * Uploads the picked items. A video over `limitBytes` (the limit chosen in Settings) is left out
+ * and named in `tooLarge`; a failed upload sets `failed` and keeps what already went up.
  */
 export async function uploadVoiceMedia(
-  input: VoiceMediaUploader & { items: readonly VoiceMediaItem[] },
+  input: VoiceMediaUploader & { items: readonly VoiceMediaItem[]; limitBytes: number },
 ): Promise<VoiceMediaAnswer> {
   const attachments: UploadedFileAttachment[] = [];
   const tooLarge: string[] = [];
@@ -45,19 +46,19 @@ export async function uploadVoiceMedia(
     if (images.length > 0) attachments.push(...(await input.uploadImages(images)));
     for (const item of input.items) {
       if (item.kind !== "video") continue;
-      if (item.size !== null && item.size > FILE_UPLOAD_MAX_BYTES) {
+      if (item.size !== null && item.size > input.limitBytes) {
         tooLarge.push(item.fileName);
         continue;
       }
-      const bytes = await item.readBytes();
-      if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
+      const source = await item.openSource();
+      if (source.size > input.limitBytes) {
         tooLarge.push(item.fileName);
         continue;
       }
       const response = await input.uploadFile({
         fileName: item.fileName,
         mimeType: item.mimeType,
-        bytes,
+        source,
       });
       if (response.error || !response.file) throw new Error(response.error ?? "Upload failed.");
       attachments.push(response.file);
@@ -75,7 +76,10 @@ export async function uploadVoiceMedia(
 
 /** Picks and uploads; every outcome becomes an answer for the daemon, which speaks it. */
 export async function answerVoiceMediaPick(
-  input: VoiceMediaUploader & { pick: () => Promise<VoiceMediaItem[] | null> },
+  input: VoiceMediaUploader & {
+    pick: () => Promise<VoiceMediaItem[] | null>;
+    limitBytes: number;
+  },
 ): Promise<VoiceMediaAnswer> {
   let items: VoiceMediaItem[] | null;
   try {

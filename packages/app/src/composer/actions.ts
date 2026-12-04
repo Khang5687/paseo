@@ -1,6 +1,6 @@
 import type { SelectedFile } from "@/attachments/selected-file";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import type { SyncClient } from "@/sync";
@@ -12,7 +12,10 @@ import type {
   ForgeSearchItem,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
-import { AgentProviderSwitchError } from "@getpaseo/client/internal/daemon-client";
+import {
+  AgentProviderSwitchError,
+  type FileUploadInput,
+} from "@getpaseo/client/internal/daemon-client";
 import type { StagedProviderSwitch } from "@/composer/provider-switch";
 import type {
   AttachmentMetadata,
@@ -35,7 +38,6 @@ import {
 } from "@/types/stream";
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
-import { i18n } from "@/i18n/i18next";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 
 export interface AttachmentPersister {
@@ -84,7 +86,7 @@ export interface ComposerSendClient {
       activeTurnBehavior?: "queue";
     },
   ) => Promise<{ agent?: AgentSnapshotPayload }>;
-  uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
+  uploadFile: (input: FileUploadInput) => Promise<{
     requestId: string;
     file: UploadedFileAttachment | null;
     error: string | null;
@@ -148,20 +150,15 @@ export async function uploadFileAttachments(input: {
   files: SelectedFile[];
 }): Promise<Extract<ComposerAttachment, { kind: "file" }>[]> {
   const result: Extract<ComposerAttachment, { kind: "file" }>[] = [];
-  const prepared: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
+  const prepared: FileUploadInput[] = [];
+  const limitBytes = await getFileUploadLimitBytes();
 
   for (const file of input.files) {
-    const bytes = await file.readBytes();
-    if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
-      throw new Error(
-        i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName: file.fileName }),
-      );
+    const source = await file.openSource();
+    if (source.size > limitBytes) {
+      throw new Error(fileTooLargeMessage(file.fileName, limitBytes));
     }
-    prepared.push({
-      fileName: file.fileName,
-      mimeType: file.mimeType,
-      bytes,
-    });
+    prepared.push({ fileName: file.fileName, mimeType: file.mimeType, source });
   }
 
   for (const file of prepared) {

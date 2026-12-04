@@ -893,14 +893,43 @@ export interface FileReadSink {
   /** Chunks arrive in order; the next one waits for this to settle. */
   write(chunk: Uint8Array): void | Promise<void>;
 }
-export interface FileUploadInput {
+
+/** Where an upload's bytes come from: read in ranges so a large file never sits whole in memory. */
+export interface FileUploadSource {
+  size: number;
+  /** Resolves exactly `length` bytes starting at `offset`. */
+  read(offset: number, length: number): Promise<Uint8Array>;
+}
+
+interface FileUploadInputBase {
   fileName: string;
   mimeType: string;
-  bytes: Uint8Array | ArrayBuffer;
   modifiedAt?: string;
   requestId?: string;
   chunkSize?: number;
 }
+
+export type FileUploadInput = FileUploadInputBase &
+  (
+    | { bytes: Uint8Array | ArrayBuffer; source?: never }
+    | { source: FileUploadSource; bytes?: never }
+  );
+
+/** Bytes per `FileUploadSource.read`; each read is split into `chunkSize` frames. */
+const UPLOAD_READ_BLOCK_BYTES = 1024 * 1024;
+
+function resolveFileUploadSource(input: FileUploadInput): FileUploadSource {
+  if (input.source) return input.source;
+  const bytes = asUint8Array(input.bytes);
+  if (!bytes) {
+    throw new Error("File bytes are required.");
+  }
+  return {
+    size: bytes.byteLength,
+    read: async (offset, length) => bytes.subarray(offset, offset + length),
+  };
+}
+
 export type FileUploadResult = FileUploadResponse["payload"];
 type FileDownloadTokenPayload = FileDownloadTokenResponse["payload"];
 type ListProviderFeaturesPayload = ListProviderFeaturesResponseMessage["payload"];
@@ -7531,7 +7560,7 @@ export class DaemonClientCore {
   }
 
   private async streamUploadFileChunks(params: {
-    bytes: Uint8Array;
+    source: FileUploadSource;
     chunkSize: number;
     requestId: string;
     uploadTransport: DaemonTransport | null;
@@ -7539,7 +7568,7 @@ export class DaemonClientCore {
     responsePromise: Promise<FileUploadResult>;
     sendFrame: (frame: Uint8Array) => Promise<unknown>;
   }): Promise<boolean> {
-    const { bytes, chunkSize, requestId, uploadTransport, isSettled, responsePromise, sendFrame } =
+    const { source, chunkSize, requestId, uploadTransport, isSettled, responsePromise, sendFrame } =
       params;
     const unpaced = uploadTransport?.supportsDrain === false;
     // On transports without bufferedAmount backpressure (React Native / Android OkHttp),
@@ -7547,44 +7576,53 @@ export class DaemonClientCore {
     // more chunks so OkHttp's 16 MiB outbound queue never overflows and closes with code 1001.
     const unpacedFlushWindowBytes = 1024 * 1024;
     let unpacedBytesSinceFlush = 0;
+    // Only one read block is held at a time, so memory stays flat for any file size.
+    const readBlockSize = Math.max(chunkSize, UPLOAD_READ_BLOCK_BYTES);
 
-    for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
-      // Native WebSocket.send encodes binary synchronously. Let rendering and
-      // incoming messages run between bounded pieces on every platform.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    for (let blockStart = 0; blockStart < source.size; blockStart += readBlockSize) {
       if (isSettled()) return true;
-      this.assertUploadTransportConnected(uploadTransport);
-      const chunkEnd = Math.min(offset + chunkSize, bytes.byteLength);
-      const chunk = bytes.subarray(offset, chunkEnd);
-      await sendFrame(
-        encodeFileTransferFrame({
-          opcode: FileTransferOpcode.FileChunk,
-          requestId,
-          payload: chunk,
-        }),
-      );
-      if (!unpaced) continue;
-      unpacedBytesSinceFlush += chunk.byteLength;
-      if (unpacedBytesSinceFlush < unpacedFlushWindowBytes || chunkEnd >= bytes.byteLength) {
-        continue;
+      const blockLength = Math.min(readBlockSize, source.size - blockStart);
+      const block = await source.read(blockStart, blockLength);
+      if (block.byteLength !== blockLength) {
+        throw new Error(
+          `File changed while uploading: expected ${blockLength} bytes at offset ${blockStart}, read ${block.byteLength}.`,
+        );
       }
-      unpacedBytesSinceFlush = 0;
-      if (isSettled()) return true;
-      this.assertUploadTransportConnected(uploadTransport);
-      const flushPing = this.ping({ timeoutMs: 0 });
-      void flushPing.catch(() => undefined);
-      await Promise.race([flushPing, responsePromise]);
-      if (isSettled()) return true;
+      for (let offset = 0; offset < block.byteLength; offset += chunkSize) {
+        // Native WebSocket.send encodes binary synchronously. Let rendering and
+        // incoming messages run between bounded pieces on every platform.
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (isSettled()) return true;
+        this.assertUploadTransportConnected(uploadTransport);
+        const chunk = block.subarray(offset, Math.min(offset + chunkSize, block.byteLength));
+        await sendFrame(
+          encodeFileTransferFrame({
+            opcode: FileTransferOpcode.FileChunk,
+            requestId,
+            payload: chunk,
+          }),
+        );
+        if (!unpaced) continue;
+        unpacedBytesSinceFlush += chunk.byteLength;
+        const sentAll = blockStart + offset + chunk.byteLength >= source.size;
+        if (unpacedBytesSinceFlush < unpacedFlushWindowBytes || sentAll) {
+          continue;
+        }
+        unpacedBytesSinceFlush = 0;
+        if (isSettled()) return true;
+        this.assertUploadTransportConnected(uploadTransport);
+        const flushPing = this.ping({ timeoutMs: 0 });
+        void flushPing.catch(() => undefined);
+        await Promise.race([flushPing, responsePromise]);
+        if (isSettled()) return true;
+      }
     }
 
     return false;
   }
 
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
-    const bytes = asUint8Array(input.bytes);
-    if (!bytes) {
-      throw new Error("File bytes are required.");
-    }
+    const source = resolveFileUploadSource(input);
     // The file frames bypass the send queue, so start only on an open connection.
     await this.whenConnected();
     const uploadTransport = this.transport;
@@ -7599,7 +7637,7 @@ export class DaemonClientCore {
         type: "file.upload.request",
         fileName: input.fileName,
         mimeType: input.mimeType,
-        size: bytes.byteLength,
+        size: source.size,
         modifiedAt,
         requestId: resolvedRequestId,
       },
@@ -7628,7 +7666,7 @@ export class DaemonClientCore {
           requestId: resolvedRequestId,
           metadata: {
             mime: input.mimeType,
-            size: bytes.byteLength,
+            size: source.size,
             encoding: "binary",
             modifiedAt,
             fileName: input.fileName,
@@ -7638,7 +7676,7 @@ export class DaemonClientCore {
 
       if (settled) return await responsePromise;
       const settledDuringChunks = await this.streamUploadFileChunks({
-        bytes,
+        source,
         chunkSize: input.chunkSize ?? 128 * 1024,
         requestId: resolvedRequestId,
         uploadTransport,

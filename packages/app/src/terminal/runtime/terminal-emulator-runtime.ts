@@ -47,6 +47,7 @@ import type {
   TerminalSelectionAnchor,
   TerminalSelectionNoteContext,
 } from "../notes/terminal-note-types";
+import { uploadSourceFromBlob } from "@/attachments/upload-source";
 
 export type TerminalOutputData = Uint8Array;
 
@@ -244,7 +245,7 @@ async function readClipboardImage(clipboard: TerminalClipboard): Promise<Termina
       return {
         fileName: `clipboard.${imageExtension(mimeType)}`,
         mimeType,
-        bytes: new Uint8Array(await blob.arrayBuffer()),
+        source: uploadSourceFromBlob(blob),
       };
     }
   }

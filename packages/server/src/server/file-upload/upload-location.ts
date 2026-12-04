@@ -55,12 +55,22 @@ export async function createUploadFile(
   const day = localDay(now);
   const dir = join(uploadsRoot(paseoHome), day);
   await mkdir(dir, { recursive: true });
+  let folderRecreated = false;
   for (let attempt = 1; ; attempt += 1) {
     const name = attempt === 1 ? fileName : withCounter(fileName, attempt);
     try {
       await (await open(join(dir, name), "wx")).close();
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") continue;
+      // A cancelled upload's cleanup removes the day folder once it looks empty, which can
+      // land between the mkdir above and this open. Make the folder again, once.
+      if (code === "ENOENT" && !folderRecreated) {
+        folderRecreated = true;
+        await mkdir(dir, { recursive: true });
+        attempt -= 1;
+        continue;
+      }
       throw error;
     }
     return { id: `${day}/${name}`, path: join(dir, name) };

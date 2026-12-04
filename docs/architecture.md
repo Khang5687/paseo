@@ -334,6 +334,16 @@ from one stable file handle. Each transfer awaits completion of its own physical
 reading the next chunk; it is scoped to the requesting physical socket and does not queue unrelated
 messages or transfers.
 
+Uploads (composer files and images, terminal paste and drop) use the same frames the other way.
+The client reads the file through a `FileUploadSource`, one 1 MiB block at a time (`Blob.slice` on
+web, a file handle on native, a ranged read of a managed copy on desktop), and splits each block
+into 128 KiB chunks, so a 5 GB file never sits in memory. The app refuses a file over the limit
+chosen in Settings > General (50 MB to 10 GB, default 500 MB) before it reads a byte. The daemon
+refuses a file over 10 GB, or one that would leave under 2 GB free on the uploads disk, when
+`FileBegin` arrives, and writes chunks through one open handle
+(`packages/server/src/server/file-upload/index.ts`). Read-back of an uploaded image for a provider
+still stops at 50 MB; that cap is separate from the upload limit.
+
 ### Compatibility rules
 
 - WebSocket schemas are append-only. Add fields, do not remove fields, and never make optional fields required.

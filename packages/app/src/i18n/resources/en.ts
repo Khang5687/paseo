@@ -3820,6 +3820,10 @@ export const en = {
         description: "Run the welcome guide again",
         action: "Show",
       },
+      fileUploadLimit: {
+        label: "File upload limit",
+        description: "The largest file this device sends to a host",
+      },
       pluginExecutionBypass: {
         label: "Run plugins without asking",
         description:
