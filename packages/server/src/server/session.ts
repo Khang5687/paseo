@@ -207,6 +207,7 @@ import {
   buildAgentPrompt,
   resolveAgentPrompt,
   type ResolvedAgentPrompt,
+  type WorkspaceNamingContext,
 } from "./agent/prompt-attachments.js";
 import type { StructuredGenerationDaemonConfig } from "./agent/structured-generation-providers.js";
 import {
@@ -831,6 +832,13 @@ function resolveSidebarSync(
   paseoHome: string,
 ): SidebarSyncStore {
   return store ?? new SidebarSyncStore(join(paseoHome, "sidebar-sync.json"));
+}
+
+function withInlineImageCount(
+  context: FirstAgentContext,
+  images: AgentCreateRequest["images"],
+): WorkspaceNamingContext {
+  return images?.length ? { ...context, imageCount: images.length } : context;
 }
 
 function hasInitialCreationPrompt(
@@ -5714,7 +5722,10 @@ export class Session {
               {
                 ...request,
                 firstAgentContext: agentInput
-                  ? { prompt: agentInput.initialPrompt, attachments: agentInput.attachments }
+                  ? {
+                      prompt: agentInput.initialPrompt?.trim() || undefined,
+                      attachments: agentInput.attachments,
+                    }
                   : request.firstAgentContext,
               },
               id,
@@ -5916,10 +5927,10 @@ export class Session {
         initialPrompt: trimmedPrompt,
       });
 
-      const firstAgentContext: FirstAgentContext = {
-        ...(trimmedPrompt ? { prompt: trimmedPrompt } : {}),
-        ...(attachments && attachments.length > 0 ? { attachments } : {}),
-      };
+      const firstAgentContext = withInlineImageCount(
+        { prompt: trimmedPrompt || undefined, attachments },
+        images,
+      );
       const workspacePromptTitle = resolveFirstAgentPromptTitle(firstAgentContext);
       const createdWorktree = await this.createAgentLifecycleDispatch.createWorktreeForRequest({
         cwd: config.cwd,
@@ -5978,7 +5989,7 @@ export class Session {
       await this.agentUpdates.forwardLiveAgent(
         this.agentManager.getAgent(snapshot.id) ?? liveSnapshot,
       );
-      if (resolvedIntent.createdDirectoryWorkspace && trimmedPrompt) {
+      if (resolvedIntent.createdDirectoryWorkspace && hasInitialCreationPrompt(msg)) {
         this.workspaceAutoName.scheduleForDirectory(
           {
             workspaceId: resolvedIntent.intent.workspaceId,
@@ -8942,6 +8953,16 @@ export class Session {
       const transformed = await this.pluginRuntime.before("workspace.create.before", input);
       creationRequest = { ...transformed, type, requestId };
     }
+    if (creationRequest.firstAgentContext && request.agent?.images?.length) {
+      // Attach derived naming data after the public workspace hook has validated its result.
+      creationRequest = {
+        ...creationRequest,
+        firstAgentContext: withInlineImageCount(
+          creationRequest.firstAgentContext,
+          request.agent.images,
+        ),
+      };
+    }
     return creationRequest.source.kind === "directory"
       ? this.handleWorkspaceCreateLocal(creationRequest, workspaceId)
       : this.handleWorkspaceCreateWorktree(creationRequest, workspaceId);
@@ -11022,7 +11043,7 @@ export class Session {
     respond(resolved.agentId, accepted, null);
   }
 
-  /** An agent sender's message waits for the running turn to end unless it asks otherwise. */
+  /** An agent sender's message steers by default (or queues if its provider cannot steer). */
   private agentSenderBehavior(
     requested: AgentActiveTurnBehavior | undefined,
   ): AgentMessageBehavior {
@@ -11031,7 +11052,7 @@ export class Session {
     // meaning wait for the turn to end, so only their interrupt stays an interrupt.
     if (!this.supports(CLIENT_CAPS.agentActiveTurnBehaviors))
       return requested === "interrupt" ? "interrupt" : "queue";
-    return requested ?? "queue";
+    return requested ?? "steer";
   }
 
   private async handleAgentProviderSwitchRequest(

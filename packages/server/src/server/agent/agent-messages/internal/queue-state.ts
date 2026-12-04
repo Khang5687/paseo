@@ -323,15 +323,25 @@ export function markHeldInQueue(
   };
 }
 
-export function releaseHeldInQueue(current: RecipientQueueState): TransitionOutcome<void> {
-  if (!current.items.some((item) => item.held)) {
+export function clearHeldInQueue(current: RecipientQueueState): TransitionOutcome<void> {
+  if (current.items.length === 0) {
     return { nextState: current, changed: false, result: undefined };
   }
+
+  let changed = false;
   const nextItems = current.items.map((item) => {
     const copy = cloneQueuedMessage(item);
-    copy.held = false;
+    if (copy.held) {
+      copy.held = false;
+      changed = true;
+    }
     return copy;
   });
+
+  if (!changed) {
+    return { nextState: current, changed: false, result: undefined };
+  }
+
   return {
     nextState: { nextSeq: current.nextSeq, items: nextItems },
     changed: true,

@@ -83,8 +83,7 @@ export interface AgentMessageQueueStore {
   ): Promise<PersistedQueuedMessage[]>;
   revertDispatching(recipientId: string, ids: readonly string[]): Promise<void>;
   markHeld(recipientId: string): Promise<PersistedQueuedMessage[]>;
-  /** Fork: undo `markHeld` without a prompt, when the user resumes a paused queue. */
-  releaseHeld(recipientId: string): Promise<void>;
+  clearHeld(recipientId: string): Promise<void>;
   clearUrgency(recipientId: string, ids: readonly string[]): Promise<void>;
   promote(
     recipientId: string,

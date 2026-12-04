@@ -397,7 +397,7 @@ export function createSqliteAgentMessageQueueStore(
       });
     },
 
-    async releaseHeld(recipientId: string): Promise<void> {
+    async clearHeld(recipientId: string): Promise<void> {
       assertValidRecipientId(recipientId);
       database.write((sql) => {
         sql.run(

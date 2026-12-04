@@ -150,6 +150,7 @@ interface TerminalEmulatorRuntimeDisposables {
   removeFontListeners: () => void;
   removeFilePasteListener: () => void;
   removeFileLinkContextMenuListener: () => void;
+  removeMiddleClickListeners: () => void;
   removeUserInputListeners: () => void;
   restoreDocumentStyles: () => void;
   restoreViewportStyles: () => void;
@@ -860,6 +861,25 @@ export class TerminalEmulatorRuntime {
       void onLocalFileLinkContextMenu(link.target, { x: event.clientX, y: event.clientY });
     };
     input.host.addEventListener("contextmenu", fileLinkContextMenuHandler, true);
+    // Chromium pastes the Linux primary selection on middle-button release.
+    // If xterm sent the press to the PTY, the application owns that gesture.
+    let middlePressReported = false;
+    const recordMiddlePress = (event: MouseEvent): void => {
+      if (event.button === 1) {
+        middlePressReported = !event.shiftKey && terminal.modes.mouseTrackingMode !== "none";
+      }
+    };
+    const cancelReportedMiddleRelease = (event: MouseEvent): void => {
+      if (event.button === 1 && middlePressReported) {
+        middlePressReported = false;
+        event.preventDefault();
+      }
+    };
+    const terminalElement = terminal.element;
+    if (navigator.platform.includes("Linux")) {
+      terminalElement?.addEventListener("mousedown", recordMiddlePress, true);
+      terminalElement?.addEventListener("mouseup", cancelReportedMiddleRelease, true);
+    }
 
     const resizeObserver = new ResizeObserver(() => {
       fitAndEmitResize({ shouldClaim: false });
@@ -946,6 +966,10 @@ export class TerminalEmulatorRuntime {
       removeFileLinkContextMenuListener: () => {
         input.host.removeEventListener("contextmenu", fileLinkContextMenuHandler, true);
       },
+      removeMiddleClickListeners: () => {
+        terminalElement?.removeEventListener("mousedown", recordMiddlePress, true);
+        terminalElement?.removeEventListener("mouseup", cancelReportedMiddleRelease, true);
+      },
       removeUserInputListeners: () => {
         for (const type of USER_INPUT_EVENT_TYPES) {
           input.host.removeEventListener(type, recordUserInputEvent, true);
@@ -983,6 +1007,7 @@ export class TerminalEmulatorRuntime {
       disposables.removeFontListeners();
       disposables.removeFilePasteListener();
       disposables.removeFileLinkContextMenuListener();
+      disposables.removeMiddleClickListeners();
       disposables.removeUserInputListeners();
       disposables.disposeFitAddon();
       disposables.disposeWebglAddon();

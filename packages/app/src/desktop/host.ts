@@ -292,6 +292,8 @@ export interface DesktopInvokeBridge {
 
 export interface DesktopHostBridge {
   platform?: string;
+  deviceName?: string;
+  osVersion?: string;
   windowChromeMode?: string;
   browserHostLabel?: string;
   browserHostInstanceId?: string;

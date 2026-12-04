@@ -219,6 +219,28 @@ export function parseAgentMessages(text: string): AgentMessage[] | null {
   return parseMarkedMessages(text) ?? parseLegacyEnvelopes(text);
 }
 
+/** True when the prompt carries only finish/status notifications and no other user or agent message. */
+export function isNotificationOnlyPrompt(prompt: AgentPromptInput): boolean {
+  let text: string;
+  if (typeof prompt === "string") {
+    text = prompt;
+  } else {
+    if (!Array.isArray(prompt)) return false;
+    const parts: string[] = [];
+    for (const block of prompt) {
+      if (block.type !== "text" || "mimeType" in block) return false;
+      parts.push(block.text);
+    }
+    text = parts.join("\n");
+  }
+  const messages = parseAgentMessages(text);
+  return (
+    messages !== null &&
+    messages.length > 0 &&
+    messages.every((message) => message.source?.kind === "agent-notification")
+  );
+}
+
 export function parseAgentMessage(text: string): AgentMessage | null {
   const messages = parseAgentMessages(text);
   return messages?.length === 1 ? messages[0]! : null;
@@ -323,7 +345,9 @@ function projectAgentMessage(
   message: AgentMessage,
 ): AgentTimelineItem {
   const { source } = message;
-  if (!source) return { ...item, text: message.text, clientMessageId: message.id };
+  if (!source) {
+    return { ...item, text: message.text, clientMessageId: message.id };
+  }
   switch (source.kind) {
     case "schedule":
       return {
