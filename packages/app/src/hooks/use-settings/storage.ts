@@ -282,7 +282,7 @@ const StoredAppSettingsSchema = z
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     pluginThemeId: z.string().nullable().catch(null),
     language: z
-      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"])
+      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"])
       .catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
     // COMPAT(alternateSendBehavior): derived for settings saved before v0.14, remove after 2027-10-29.

@@ -1,6 +1,7 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { ImageManipulator, SaveFormat, type ImageRef } from "expo-image-manipulator";
 import { z } from "zod";
+import { i18n } from "@/i18n/i18next";
 import {
   createSkinCache,
   skinMetadataSchema,
@@ -205,7 +206,9 @@ const backend: SkinCacheBackend = {
   async writeMetadata(meta) {
     const directory = entryDirectory(meta.id);
     const record = await readRecord(directory);
-    if (!record) throw new Error(`Skin ${meta.id} is not cached on this device`);
+    if (!record) {
+      throw new Error(i18n.t("settings.appearance.background.problems.notCached", { id: meta.id }));
+    }
     writeRecord(directory, { ...record, meta });
   },
   async remove(id) {

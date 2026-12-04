@@ -39,3 +39,21 @@ test("Settings language selector switches to Korean", async ({ page }) => {
 
   await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
 });
+
+test("Settings language selector switches to Vietnamese", async ({ page }) => {
+  test.setTimeout(120_000);
+
+  await gotoAppShell(page);
+  await openSettings(page);
+  await openSettingsSection(page, "general");
+
+  await page.getByRole("button", { name: "System", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Tiếng Việt - Vietnamese", exact: true }).click();
+
+  await expect(page.getByText("Ngôn ngữ", { exact: true }).first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Tiếng Việt", exact: true }).click();
+  await page.getByRole("menuitem", { name: "English - tiếng Anh", exact: true }).click();
+
+  await expect(page.getByText("Language", { exact: true }).first()).toBeVisible();
+});

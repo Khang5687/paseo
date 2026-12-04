@@ -1,10 +1,10 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { View, type TextStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
-  formatSpendWindow,
   formatUsd,
   resolveSpendWarningConfig,
   type SpendWarningConfig,
@@ -79,7 +79,7 @@ function SpendWarningHostCard({
           label={t("spend.settings.enabled")}
           hint={t("spend.settings.enabledHint", {
             amount: formatUsd(resolved.amountUsd),
-            window: formatSpendWindow(resolved.windowMinutes),
+            window: formatWindow(t, resolved.windowMinutes),
           })}
           error={error ?? undefined}
           testID="spend-warning-enabled-row"
@@ -233,6 +233,14 @@ function SpendWindowRow({
       </View>
     </SettingsRow>
   );
+}
+
+/** "1 hour", "3 hours", "45 min" in the app language; the daemon's push uses the protocol's English. */
+function formatWindow(t: TFunction, windowMinutes: number): string {
+  if (windowMinutes >= 60 && windowMinutes % 60 === 0) {
+    return t("spend.settings.windowHours", { count: windowMinutes / 60 });
+  }
+  return t("spend.settings.windowMinutes", { count: windowMinutes });
 }
 
 // Plain objects, not theme styles: FormTextInput flattens its style to split the box from the text,

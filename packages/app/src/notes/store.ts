@@ -11,6 +11,7 @@ import {
   useHostRuntimeConnectionStatuses,
   useHosts,
 } from "@/runtime/host-runtime";
+import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import {
@@ -177,9 +178,9 @@ class NotesController {
   private requireClient(serverId: string): DaemonClient {
     const snapshot = getHostRuntimeStore().getSnapshot(serverId);
     if (!snapshot?.client || snapshot.connectionStatus !== "online") {
-      throw new Error("Host is offline");
+      throw new Error(i18n.t("notes.offline"));
     }
-    if (!hostSupportsNotes(serverId)) throw new Error("Update this host to use notes");
+    if (!hostSupportsNotes(serverId)) throw new Error(i18n.t("notes.unsupported"));
     return snapshot.client;
   }
 

@@ -1,3 +1,5 @@
+import { i18n } from "@/i18n/i18next";
+
 export const MAX_SKIN_BYTES = 16 * 1024 * 1024;
 export const MAX_SKIN_SIDE = 16384;
 export const MAX_SKIN_PIXELS = 50_000_000;
@@ -111,28 +113,34 @@ export function readImageDimensions(
 
 export function assertSkinImageDimensions(width: number, height: number): void {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
-    throw new Error("Image dimensions are invalid");
+    throw new Error(i18n.t("settings.appearance.background.problems.invalidDimensions"));
   }
   if (width > MAX_SKIN_SIDE || height > MAX_SKIN_SIDE) {
-    throw new Error(`Image is larger than ${MAX_SKIN_SIDE} px on a side`);
+    throw new Error(
+      i18n.t("settings.appearance.background.problems.tooLargeSide", { max: MAX_SKIN_SIDE }),
+    );
   }
   if (width * height > MAX_SKIN_PIXELS) {
-    throw new Error("Image has more than 50 megapixels");
+    throw new Error(i18n.t("settings.appearance.background.problems.tooManyPixels"));
   }
 }
 
 export function assertSkinImageByteLength(byteLength: number): void {
-  if (byteLength <= 0) throw new Error("Image is empty");
-  if (byteLength > MAX_SKIN_BYTES) throw new Error("Image is larger than 16 MiB");
+  if (byteLength <= 0) throw new Error(i18n.t("settings.appearance.background.problems.empty"));
+  if (byteLength > MAX_SKIN_BYTES) {
+    throw new Error(i18n.t("settings.appearance.background.problems.tooLargeBytes"));
+  }
 }
 
 /** Validates the complete original file before any decoder sees it. */
 export function inspectSkinImage(bytes: Uint8Array): SkinImageInfo {
   assertSkinImageByteLength(bytes.byteLength);
   const format = sniffImageFormat(bytes);
-  if (!format) throw new Error("Unsupported image format. Use PNG, JPEG or WebP");
+  if (!format) throw new Error(i18n.t("settings.appearance.background.problems.unsupportedFormat"));
   const dimensions = readImageDimensions(bytes, format);
-  if (!dimensions) throw new Error("Image header is unreadable");
+  if (!dimensions) {
+    throw new Error(i18n.t("settings.appearance.background.problems.unreadableHeader"));
+  }
   assertSkinImageDimensions(dimensions.width, dimensions.height);
   return { format, ...dimensions };
 }

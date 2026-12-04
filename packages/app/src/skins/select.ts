@@ -1,3 +1,4 @@
+import { i18n } from "@/i18n/i18next";
 import { rememberPluginContributionHost } from "@/plugins/contribution-host";
 import {
   deleteCachedSkin,
@@ -25,7 +26,6 @@ import type { SkinFocal, SkinMetadata, SkinScheme, SkinSchemeTarget, SkinSummary
 export { applyPluginSkin } from "./plugin-cache";
 
 const MAX_NAME_LENGTH = 60;
-const FALLBACK_LOCAL_NAME = "Custom image";
 /** Relative luminance of mid-gray (sRGB 118): art whose luminance midpoint is above it reads as light. */
 const LIGHT_ART_LUMINANCE = 0.18;
 const LOCAL_PREFIX = "local:";
@@ -38,7 +38,7 @@ async function ensureSkinCached(id: string): Promise<SkinMetadata> {
     return cachePluginSkin(id, live.contribution);
   }
   const cached = (await listCachedSkins()).find((meta) => meta.id === id);
-  if (!cached) throw new Error("This skin is not available on this device.");
+  if (!cached) throw new Error(i18n.t("settings.appearance.background.problems.notAvailable"));
   return cached;
 }
 
@@ -59,7 +59,8 @@ export function previewSkin(id: string | null): void {
 
 function nameFromFile(fileName: string): string {
   const withoutExtension = fileName.replace(/\.[^./\\]+$/, "").trim();
-  return (withoutExtension || FALLBACK_LOCAL_NAME).slice(0, MAX_NAME_LENGTH).trim();
+  const fallback = i18n.t("settings.appearance.background.gallery.customImageName");
+  return (withoutExtension || fallback).slice(0, MAX_NAME_LENGTH).trim();
 }
 
 function inferAppearance(meta: SkinMetadata): SkinScheme {
@@ -94,7 +95,9 @@ export async function importLocalSkin(file: {
 }
 
 function assertLocalSkin(id: string): void {
-  if (!id.startsWith(LOCAL_PREFIX)) throw new Error("Only imported images can be changed here.");
+  if (!id.startsWith(LOCAL_PREFIX)) {
+    throw new Error(i18n.t("settings.appearance.background.problems.onlyImported"));
+  }
 }
 
 export async function updateLocalSkin(

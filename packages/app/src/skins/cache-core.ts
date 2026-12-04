@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { z } from "zod";
+import { i18n } from "@/i18n/i18next";
 import type { SkinImageUris, SkinMetadata } from "./types";
 
 export type SkinOriginal =
@@ -125,7 +126,9 @@ export function createSkinCache(backend: SkinCacheBackend): SkinCache {
     const parsedPatch = skinMetadataPatchSchema.parse(patch);
     return serialize(async () => {
       const existing = await backend.readMetadata(id);
-      if (!existing) throw new Error(`Skin ${id} is not cached on this device`);
+      if (!existing) {
+        throw new Error(i18n.t("settings.appearance.background.problems.notCached", { id }));
+      }
       const next: SkinMetadata = {
         ...existing,
         ...(parsedPatch.name === undefined ? null : { name: parsedPatch.name }),
