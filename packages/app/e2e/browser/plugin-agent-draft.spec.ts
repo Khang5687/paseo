@@ -73,6 +73,11 @@ async function workspaceAgents(workspace: SeededWorkspace) {
     .filter((agent) => agent.workspaceId === workspace.workspaceId);
 }
 
+async function workspaceAgentLabels(workspace: SeededWorkspace) {
+  const agents = await workspaceAgents(workspace);
+  return agents.map((agent) => agent.labels);
+}
+
 test("a plugin opens a labelled chat draft that creates its agent only on Send", async ({
   page,
 }, testInfo) => {
@@ -84,21 +89,17 @@ test("a plugin opens a labelled chat draft that creates its agent only on Send",
 
     await page.getByRole("button", { name: "Work on this with an agent", exact: true }).click();
 
-    await test.step("the draft opens in the workspace with the text typed in", async () => {
-      await expect(page).toHaveURL(new RegExp(`/workspace/${workspace.workspaceId}`));
-      await expectComposerDraft(page, DRAFT_TEXT);
-      await page.screenshot({ path: testInfo.outputPath("draft-open.png") });
-      expect(await workspaceAgents(workspace)).toEqual([]);
-    });
+    // The draft opens in the workspace with the text typed in, and no agent exists yet.
+    await expect(page).toHaveURL(new RegExp(`/workspace/${workspace.workspaceId}`));
+    await expectComposerDraft(page, DRAFT_TEXT);
+    await page.screenshot({ path: testInfo.outputPath("draft-open.png") });
+    expect(await workspaceAgents(workspace)).toEqual([]);
 
-    await test.step("Send creates the agent with the plugin's labels", async () => {
-      await page.getByRole("button", { name: "Send message", exact: true }).click();
-      await expect
-        .poll(async () => (await workspaceAgents(workspace)).map((agent) => agent.labels), {
-          timeout: 30_000,
-        })
-        .toEqual([expect.objectContaining(LABELS)]);
-      await page.screenshot({ path: testInfo.outputPath("draft-sent.png") });
-    });
+    // Send creates the agent with the plugin's labels.
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect
+      .poll(() => workspaceAgentLabels(workspace), { timeout: 30_000 })
+      .toEqual([expect.objectContaining(LABELS)]);
+    await page.screenshot({ path: testInfo.outputPath("draft-sent.png") });
   });
 });

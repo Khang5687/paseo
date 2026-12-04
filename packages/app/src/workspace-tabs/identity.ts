@@ -128,11 +128,7 @@ export function workspaceTabTargetsEqual(
     return false;
   }
   if (left.kind === "draft" && right.kind === "draft") {
-    return (
-      left.draftId === right.draftId &&
-      workspaceDraftTabSetupsEqual(left.setup, right.setup) &&
-      recordsShallowEqual(left.labels ?? {}, right.labels ?? {})
-    );
+    return draftTabTargetsEqual(left, right);
   }
   if (left.kind === "agent" && right.kind === "agent") {
     return left.agentId === right.agentId;
@@ -153,6 +149,17 @@ export function workspaceTabTargetsEqual(
     );
   }
   return secondaryWorkspaceTabTargetsEqual(left, right);
+}
+
+function draftTabTargetsEqual(
+  left: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+  right: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+): boolean {
+  return (
+    left.draftId === right.draftId &&
+    workspaceDraftTabSetupsEqual(left.setup, right.setup) &&
+    recordsShallowEqual(left.labels ?? {}, right.labels ?? {})
+  );
 }
 
 function secondaryWorkspaceTabTargetsEqual(
