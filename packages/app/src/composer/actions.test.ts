@@ -758,6 +758,7 @@ describe("enqueueComposerAgentMessage", () => {
         options: {
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
+          attachmentRefs: [{ attachmentIndex: 1, label: "Image #1" }],
           attachments: [
             review.attachment,
             expect.objectContaining({
