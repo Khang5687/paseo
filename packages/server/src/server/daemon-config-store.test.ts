@@ -6,6 +6,7 @@ import { afterEach, describe, expect, test } from "vitest";
 import {
   DaemonConfigStore,
   applyMutableProviderConfigToOverrides,
+  resolveFeatureDefaults,
   toWireDaemonConfig,
 } from "./daemon-config-store.js";
 import { loadConfig } from "./config.js";
@@ -1216,6 +1217,77 @@ describe("DaemonConfigStore", () => {
     });
   });
 
+  test("patch replaces provider disabled models in config.json", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+
+    const store = new DaemonConfigStore(
+      paseoHome,
+      {
+        mcp: { injectIntoAgents: false },
+        browserTools: { enabled: false },
+        providers: {},
+        metadataGeneration: { providers: [] },
+        autoArchiveAfterMerge: false,
+        enableTerminalAgentHooks: false,
+        appendSystemPrompt: "",
+      },
+      undefined,
+    );
+
+    await store.patch({
+      providers: { omp: { disabledModels: ["openai/gpt-5.4", "zai/glm-4.6"] } },
+    });
+    await store.patch({ providers: { omp: { disabledModels: ["zai/glm-4.6"] } } });
+
+    expect(store.get().providers.omp?.disabledModels).toEqual(["zai/glm-4.6"]);
+    expect(loadPersistedConfig(paseoHome).agents?.providers?.omp).toEqual({
+      disabledModels: ["zai/glm-4.6"],
+    });
+  });
+
+  test("feature defaults layer provider over daemon-wide, and clearing a key applies at once", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+
+    const store = new DaemonConfigStore(
+      paseoHome,
+      {
+        mcp: { injectIntoAgents: false },
+        browserTools: { enabled: false },
+        providers: {},
+        metadataGeneration: { providers: [] },
+        autoArchiveAfterMerge: false,
+        enableTerminalAgentHooks: false,
+        appendSystemPrompt: "",
+      },
+      undefined,
+    );
+
+    await store.patch({ featureDefaults: { output_style: "Concise" } });
+    await store.patch({
+      providers: { omp: { featureDefaults: { output_style: "ELI5", fast_mode: true } } },
+    });
+    expect(resolveFeatureDefaults(store.get(), "claude")).toEqual({ output_style: "Concise" });
+    expect(resolveFeatureDefaults(store.get(), "omp")).toEqual({
+      output_style: "ELI5",
+      fast_mode: true,
+    });
+
+    // The app sends the whole map; a key it leaves out falls back to the daemon-wide value.
+    await store.patch({ providers: { omp: { featureDefaults: { fast_mode: true } } } });
+    expect(resolveFeatureDefaults(store.get(), "omp")).toEqual({
+      output_style: "Concise",
+      fast_mode: true,
+    });
+
+    await store.patch({ featureDefaults: {} });
+    expect(resolveFeatureDefaults(store.get(), "claude")).toEqual({});
+    expect(loadPersistedConfig(paseoHome).agents).toEqual({
+      providers: { omp: { featureDefaults: { fast_mode: true } } },
+    });
+  });
+
   test("patch persists shown models in order without repeats, and an empty list clears them", async () => {
     const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
     tempDirs.push(paseoHome);
@@ -2030,6 +2102,159 @@ describe("DaemonConfigStore speech settings", () => {
 
     expect(result.features?.voiceMode.enabled).toBe(true);
     expect(loadPersistedConfig(paseoHome).features?.voiceMode?.enabled).toBe(true);
+  });
+
+  test("voice send mode defaults to auto, saves 'over' without rebuilding speech, and refuses other words", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.sendMode).toBe("auto");
+
+    const result = await store.patch({ features: { voiceMode: { sendMode: "over" } } });
+    expect(result.features?.voiceMode.sendMode).toBe("over");
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sendMode).toBe("over");
+    // A rebuild restarts the local speech worker and deafens a live voice session.
+    expect(applied).toEqual([]);
+
+    await expect(
+      store.patch({ features: { voiceMode: { sendMode: "whenever" } } }),
+    ).rejects.toThrow();
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sendMode).toBe("over");
+  });
+
+  test("send beep defaults on, saves without rebuilding speech, and clears back to on", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.sendBeep).toBe(true);
+
+    const off = await store.patch({ features: { voiceMode: { sendBeep: false } } });
+    expect(off.features?.voiceMode.sendBeep).toBe(false);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sendBeep).toBe(false);
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { sendBeep: null } } });
+    expect(cleared.features?.voiceMode.sendBeep).toBe(true);
+  });
+
+  test("thinking sound defaults off, saves without rebuilding speech, and clears back to off", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.thinkingSound).toBe(false);
+
+    const on = await store.patch({ features: { voiceMode: { thinkingSound: true } } });
+    expect(on.features?.voiceMode.thinkingSound).toBe(true);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.thinkingSound).toBe(true);
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { thinkingSound: null } } });
+    expect(cleared.features?.voiceMode.thinkingSound).toBe(false);
+  });
+
+  test("smart end of talk defaults off, saves without rebuilding speech, and clears back to the default", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.smartEnd).toBe(false);
+
+    const on = await store.patch({ features: { voiceMode: { smartEnd: true } } });
+    expect(on.features?.voiceMode.smartEnd).toBe(true);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.smartEnd).toBe(true);
+    // A rebuild restarts the local speech worker and deafens a live voice session.
+    expect(applied).toEqual([]);
+
+    const cleared = await store.patch({ features: { voiceMode: { smartEnd: null } } });
+    expect(cleared.features?.voiceMode.smartEnd).toBe(false);
+  });
+
+  test("the mic flow defaults to always listening with an 8 s reply window, saves without rebuilding speech", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.listenMode).toBe("always");
+    expect(store.get().features?.voiceMode.replyWindowSeconds).toBe(8);
+
+    const wake = await store.patch({
+      features: { voiceMode: { listenMode: "wake", replyWindowSeconds: 15 } },
+    });
+    expect(wake.features?.voiceMode.listenMode).toBe("wake");
+    expect(wake.features?.voiceMode.replyWindowSeconds).toBe(15);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.listenMode).toBe("wake");
+    expect(applied).toEqual([]);
+
+    await expect(
+      store.patch({ features: { voiceMode: { replyWindowSeconds: 600 } } }),
+    ).rejects.toThrow();
+    await expect(
+      store.patch({ features: { voiceMode: { listenMode: "never" } } }),
+    ).rejects.toThrow();
+
+    const cleared = await store.patch({
+      features: { voiceMode: { listenMode: null, replyWindowSeconds: null } },
+    });
+    expect(cleared.features?.voiceMode.listenMode).toBe("always");
+    expect(cleared.features?.voiceMode.replyWindowSeconds).toBe(8);
+  });
+
+  test("Hey Jarvis defaults on at threshold 0.3, saves without rebuilding speech, and refuses a threshold out of range", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.wakeWord).toBe(true);
+    expect(store.get().features?.voiceMode.wakeWordThreshold).toBe(0.3);
+
+    const off = await store.patch({
+      features: { voiceMode: { wakeWord: false, wakeWordThreshold: 0.5 } },
+    });
+    expect(off.features?.voiceMode.wakeWord).toBe(false);
+    expect(off.features?.voiceMode.wakeWordThreshold).toBe(0.5);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.wakeWord).toBe(false);
+    expect(applied).toEqual([]);
+
+    await expect(
+      store.patch({ features: { voiceMode: { wakeWordThreshold: 1.5 } } }),
+    ).rejects.toThrow();
+
+    const cleared = await store.patch({
+      features: { voiceMode: { wakeWord: null, wakeWordThreshold: null } },
+    });
+    expect(cleared.features?.voiceMode.wakeWord).toBe(true);
+    expect(cleared.features?.voiceMode.wakeWordThreshold).toBe(0.3);
+  });
+
+  test("read-back speed defaults to 1.2, saves without rebuilding speech, and refuses wild values", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.speechSpeed).toBe(1.2);
+
+    const result = await store.patch({ features: { voiceMode: { speechSpeed: 1 } } });
+    expect(result.features?.voiceMode.speechSpeed).toBe(1);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.speechSpeed).toBe(1);
+    expect(applied).toEqual([]);
+
+    await expect(store.patch({ features: { voiceMode: { speechSpeed: 9 } } })).rejects.toThrow();
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.speechSpeed).toBe(1);
+
+    const cleared = await store.patch({ features: { voiceMode: { speechSpeed: null } } });
+    expect(cleared.features?.voiceMode.speechSpeed).toBe(1.2);
+  });
+
+  test("a local voice speed from config or env stays the read-back speed until one is chosen", async () => {
+    const fromConfig = createSpeechStore({
+      features: { voiceMode: { tts: { provider: "local", speed: 1.35 } } },
+    });
+    expect(fromConfig.store.get().features?.voiceMode.speechSpeed).toBe(1.35);
+
+    const fromEnv = createSpeechStore(undefined, { PASEO_VOICE_LOCAL_TTS_SPEED: "1.1" });
+    expect(fromEnv.store.get().features?.voiceMode.speechSpeed).toBe(1.1);
+
+    const chosen = createSpeechStore(
+      { features: { voiceMode: { speechSpeed: 1 } } },
+      { PASEO_VOICE_LOCAL_TTS_SPEED: "1.1" },
+    );
+    expect(chosen.store.get().features?.voiceMode.speechSpeed).toBe(1);
+
+    const wild = createSpeechStore(undefined, { PASEO_VOICE_LOCAL_TTS_SPEED: "9" });
+    expect(wild.store.get().features?.voiceMode.speechSpeed).toBe(2);
+  });
+
+  test("the voice helper model defaults to Haiku and saves without rebuilding speech", async () => {
+    const { paseoHome, store, applied } = createSpeechStore();
+    expect(store.get().features?.voiceMode.sideHelperModel).toBe("omp/anthropic/claude-haiku-5-5");
+
+    const sonnet = "omp/anthropic/claude-sonnet-5-5";
+    const result = await store.patch({ features: { voiceMode: { sideHelperModel: sonnet } } });
+    expect(result.features?.voiceMode.sideHelperModel).toBe(sonnet);
+    expect(loadPersistedConfig(paseoHome).features?.voiceMode?.sideHelperModel).toBe(sonnet);
+    expect(applied).toEqual([]);
   });
 
   test("stores the OpenAI key without ever returning it", async () => {

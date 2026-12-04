@@ -88,6 +88,7 @@ import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import { settingsStyles } from "@/styles/settings";
+import { ForkUpdateAboutRows } from "@/fork-updates/about-rows";
 import { THINKING_TONE_NATIVE_PCM_BASE64 } from "@/utils/thinking-tone.native-pcm";
 import { useVoiceAudioEngineOptional } from "@/contexts/voice-context";
 import {
@@ -579,6 +580,7 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
             </View>
             <Text style={styles.aboutValue}>{appVersionText}</Text>
           </View>
+          <ForkUpdateAboutRows />
           <WhatsNewRow />
           {isDesktopApp ? <DesktopAppUpdateRow /> : null}
         </View>
@@ -1799,7 +1801,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
 const styles = StyleSheet.create((theme) => ({
   loadingContainer: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1809,7 +1811,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   scrollView: {
     flex: 1,
@@ -1894,7 +1896,7 @@ const sidebarStyles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     borderRightWidth: 1,
     borderRightColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   },
   scrollBody: {
     flex: 1,

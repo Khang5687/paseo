@@ -80,6 +80,8 @@ import {
   type FileFilterMatch,
 } from "@/file-explorer/filter";
 import { usePanelStore, type ExpandedPathsUpdate, type SortOption } from "@/stores/panel-store";
+import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
+import { useSendToAction } from "@/send-to/use-send-to";
 import {
   DIRECTORY_LISTING_INVALIDATED,
   type DirectoryListingResult,
@@ -98,7 +100,8 @@ import { useWorkspaceFileDragSource } from "@/attachments/use-workspace-file-dra
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { useToast } from "@/contexts/toast-context";
 import { useWorkspaceFields } from "@/stores/session-store-hooks";
-import { useOpenDirectoryInEditor } from "@/workspace/open-in-editor/directory";
+import { useLiveExplorerDirectories } from "@/hooks/use-live-explorer-directories";
+import { useOpenInPreferredEditor } from "@/workspace/open-in-editor/preferred";
 import { useWorkspaceFileActions } from "@/workspace/file-actions";
 import { useScrollToRevealedEntry } from "@/file-explorer/use-scroll-to-revealed-entry";
 
@@ -140,6 +143,7 @@ interface EntryRowActions {
   onRevealEntry?: (entry: ExplorerEntryRef) => void;
   revealTargetName?: string;
   onDownloadEntry: (entry: ExplorerEntryRef) => void;
+  onSendToEntry?: (entry: ExplorerEntryRef) => void;
   onAddToChat?: (path: string) => void;
   onOpenFileToSide?: (path: string) => void;
   onNewEntry?: (parentPath: string, kind: "file" | "directory") => void;
@@ -308,6 +312,7 @@ function TreeRowItem({
   onRevealEntry,
   revealTargetName,
   onDownloadEntry,
+  onSendToEntry,
   onAddToChat,
   onOpenFileToSide,
   onNewEntry,
@@ -370,6 +375,10 @@ function TreeRowItem({
   const handleDownload = useCallback(() => {
     onDownloadEntry(entry);
   }, [onDownloadEntry, entry]);
+
+  const handleSendTo = useCallback(() => {
+    onSendToEntry?.(entry);
+  }, [onSendToEntry, entry]);
 
   const handleAddToChat = useCallback(() => {
     onAddToChat?.(entry.path);
@@ -452,6 +461,7 @@ function TreeRowItem({
         onReveal={onRevealEntry ? handleReveal : undefined}
         revealTargetName={revealTargetName}
         onDownload={handleDownload}
+        onSendTo={onSendToEntry ? handleSendTo : undefined}
         onAddToChat={onAddToChat ? handleAddToChat : undefined}
         onOpenToSide={!isDirectory && onOpenFileToSide ? handleOpenToSide : undefined}
         onRevealInFiles={onRevealInFiles ? handleRevealInFiles : undefined}
@@ -507,6 +517,7 @@ export function FileExplorerPane({
     revealDirectory,
     requestDirectoryListing,
     invalidateDirectoryListings,
+    reloadDirectoryListing,
     createEntry,
     renameEntry,
     duplicateEntry,
@@ -528,7 +539,7 @@ export function FileExplorerPane({
     workspaceId ?? null,
     (workspace) => workspace.projectId,
   );
-  const openDirectoryInEditor = useOpenDirectoryInEditor({
+  const preferredEditor = useOpenInPreferredEditor({
     serverId,
     workspaceDirectory: normalizedWorkspaceRoot,
     projectId,
@@ -704,8 +715,8 @@ export function FileExplorerPane({
   );
 
   const handleOpenDirectoryInEditor = useCallback(
-    (entry: ExplorerEntryRef) => openDirectoryInEditor?.open(entry.path),
-    [openDirectoryInEditor],
+    (entry: ExplorerEntryRef) => preferredEditor?.openDirectory(entry.path),
+    [preferredEditor],
   );
 
   const handleDownloadEntry = useCallback(
@@ -716,6 +727,20 @@ export function FileExplorerPane({
       fileActions.download(entry.path);
     },
     [fileActions],
+  );
+
+  const sendToAction = useSendToAction(serverId);
+  const handleSendToEntry = useCallback(
+    (entry: ExplorerEntryRef) => {
+      if (entry.kind !== "file") return;
+      sendToAction?.(
+        buildAbsoluteExplorerPath({
+          workspaceRoot: normalizedWorkspaceRoot,
+          entryPath: entry.path,
+        }),
+      );
+    },
+    [normalizedWorkspaceRoot, sendToAction],
   );
 
   const handleNewEntry = useCallback(
@@ -997,6 +1022,22 @@ export function FileExplorerPane({
     [directories, expandedPaths, showHiddenFiles, sortOption],
   );
 
+  const openDirectoryPaths = useMemo(
+    () => [
+      ".",
+      ...treeRows
+        .filter((row) => row.entry.kind === "directory" && expandedPaths.has(row.entry.path))
+        .map((row) => row.entry.path),
+    ],
+    [expandedPaths, treeRows],
+  );
+  useLiveExplorerDirectories({
+    serverId,
+    workspaceRoot: hasWorkspaceScope ? normalizedWorkspaceRoot : "",
+    openPaths: openDirectoryPaths,
+    reload: reloadDirectoryListing,
+  });
+
   const listRows = useMemo<ExplorerListRow[]>(() => {
     const rows: ExplorerListRow[] = treeRows.map((row) =>
       pendingEdit?.type === "rename" && pendingEdit.entry.path === row.entry.path
@@ -1049,11 +1090,12 @@ export function FileExplorerPane({
       onSelectEntry: handleSelectEntry,
       onCopyPath: fileActions.copyPath,
       onCopyRelativePath: fileActions.copyRelativePath,
-      onOpenInEditor: openDirectoryInEditor ? handleOpenDirectoryInEditor : undefined,
-      editorTargetName: openDirectoryInEditor?.targetName,
+      onOpenInEditor: preferredEditor ? handleOpenDirectoryInEditor : undefined,
+      editorTargetName: preferredEditor?.targetName,
       onRevealEntry: fileActions.revealTargetName ? handleRevealEntry : undefined,
       revealTargetName: fileActions.revealTargetName ?? undefined,
       onDownloadEntry: handleDownloadEntry,
+      onSendToEntry: sendToAction ? handleSendToEntry : undefined,
       onAddToChat,
       onOpenFileToSide,
       onNewEntry: fsEntryOpsEnabled ? handleNewEntry : undefined,
@@ -1067,6 +1109,8 @@ export function FileExplorerPane({
       fsEntryOpsEnabled,
       handleDeleteEntry,
       handleDownloadEntry,
+      handleSendToEntry,
+      sendToAction,
       handleDuplicateEntry,
       handleEntryPress,
       handleNewEntry,
@@ -1076,7 +1120,7 @@ export function FileExplorerPane({
       handleSelectEntry,
       onAddToChat,
       onOpenFileToSide,
-      openDirectoryInEditor,
+      preferredEditor,
     ],
   );
 
@@ -1810,7 +1854,7 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   },
   sortTrigger: {
     flexDirection: "row",

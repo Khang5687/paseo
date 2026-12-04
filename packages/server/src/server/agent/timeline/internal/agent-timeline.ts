@@ -454,6 +454,31 @@ export class AgentTimeline {
     return this.run(scope, () => this.backendFor(scope).lastAssistantMessage(scope, turnId));
   }
 
+  /** The latest assistant message, when no user message came after it. Null otherwise. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () =>
+      this.backendFor(scope).lastAssistantMessageSinceUserMessage(scope),
+    );
+  }
+
+  /** The text of the earliest active user message, or null when the history has none. */
+  firstUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () => this.backendFor(scope).firstUserMessage(scope));
+  }
+
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. Queued
+   * like the other reads; `visit` must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.run(scope, () =>
+      this.backendFor(scope).scanAssistantMessagesNewestFirst(scope, visit),
+    );
+  }
+
   /**
    * Opens a durable provider-switch intent. Refused while a rewind or another switch is open.
    */

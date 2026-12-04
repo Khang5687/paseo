@@ -30,7 +30,8 @@ import {
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
 import { DRAFT_CAPABILITIES } from "@/composer/draft/timeline";
-import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
+import type { AgentSnapshotPayload, InlineAttachmentRef } from "@getpaseo/protocol/messages";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
 import {
@@ -138,7 +139,7 @@ function resolveDraftCreateConfig(input: {
 
 async function submitDraftCreateRequest(input: {
   draftId: string;
-  attempt: { clientMessageId: string };
+  attempt: { clientMessageId: string; attachmentRefs?: InlineAttachmentRef[] };
   text: string;
   images?: AttachmentMetadata[];
   attachments?: unknown;
@@ -200,6 +201,11 @@ async function submitDraftCreateRequest(input: {
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+    attachmentRefs: remapImageRefsToUploadedAttachments(attempt.attachmentRefs, {
+      uploadedCount: imagePayload.attachments?.length ?? 0,
+      imageCount: images?.length ?? 0,
+      attachmentOffset: attachmentsArray.length,
+    }),
   };
   const result = await client.createAgent({
     ...request,

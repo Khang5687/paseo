@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
+  buildWorktreeArchiveConfirmationMessage,
   confirmRiskyWorktreeArchive,
   DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS,
   readWorktreeArchiveRisk,
   type WorktreeArchiveWarningLabels,
 } from "@/git/worktree-archive-warning";
+import { confirmArchive } from "@/utils/archive-confirm";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -22,7 +24,10 @@ import {
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
 
-function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
+export function purgeArchivedWorkspaceState(input: {
+  serverId: string;
+  workspaceId: string;
+}): void {
   const workspaceKey = buildWorkspaceTabPersistenceKey(input);
   if (workspaceKey) {
     useWorkspaceLayoutStore.getState().purgeWorkspace(workspaceKey);
@@ -124,11 +129,15 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       if (!risk) {
         return null;
       }
-      const confirmed = await confirmRiskyWorktreeArchive(
-        { workspaceName: name, diffStat, ...risk },
-        warningLabels,
-        { onPromptOpen: context.onAwaitingConfirmation },
-      );
+      const confirmation = { workspaceName: name, diffStat, ...risk };
+      // A risky worktree gets its own warning; a clean one gets the plain confirmation.
+      if (buildWorktreeArchiveConfirmationMessage(confirmation, warningLabels) === null) {
+        context.onAwaitingConfirmation();
+        return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
+      }
+      const confirmed = await confirmRiskyWorktreeArchive(confirmation, warningLabels, {
+        onPromptOpen: context.onAwaitingConfirmation,
+      });
       return confirmed ? { force: risk.isDirty === true } : null;
     },
     [diffStat, name, serverId, t, toast, warningLabels, workspaceDirectory],
@@ -154,12 +163,21 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   );
 
   const archive = useCallback(() => {
+    // Every archive asks first: a worktree after its host reports what removing it would lose.
     void runWorkspaceArchiveAttempt({
       workspace: { serverId, workspaceId },
-      confirm: workspaceKind === "worktree" ? confirmWorktreeArchive : undefined,
+      confirm:
+        workspaceKind === "worktree"
+          ? confirmWorktreeArchive
+          : async (context) => {
+              context.onAwaitingConfirmation();
+              return (await confirmArchive({ subject: "workspace", name }))
+                ? { force: false }
+                : null;
+            },
       archive: archiveWorkspaceRecord,
     });
-  }, [archiveWorkspaceRecord, confirmWorktreeArchive, serverId, workspaceId, workspaceKind]);
+  }, [archiveWorkspaceRecord, confirmWorktreeArchive, name, serverId, workspaceId, workspaceKind]);
 
   return {
     archive,

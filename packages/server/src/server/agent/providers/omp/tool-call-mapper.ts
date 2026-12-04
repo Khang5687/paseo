@@ -139,7 +139,12 @@ function mapOmpAskDetail(rawArgs: unknown, result: OmpToolResult): ToolCallDetai
         [...selected, firstString(answer.customInput)].filter(Boolean).join(", ") || "No selection";
       return question ? [`${question}\n${response}`] : [];
     });
-  const text = lines.length ? lines.join("\n\n") : resultText;
+  // The timeout note applies to `{ html }` asks (OMP 18.18.3+), which report `details.answers`.
+  const timedOut =
+    Array.isArray(details.answers) && details.timedOut === true
+      ? ["No answer before the timeout; OMP submitted the form's preselected values."]
+      : [];
+  const text = lines.length ? [...timedOut, ...lines].join("\n\n") : resultText;
   const firstFormQuestion = form?.fields[0] ? formFieldQuestion(form.fields[0]) : undefined;
   return {
     type: "plain_text",

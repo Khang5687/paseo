@@ -524,6 +524,45 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): string | null {
+    const latest = this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      return sql.get<{ item_type: string }>(
+        `SELECT item_type FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type IN ('assistant_message', 'user_message') ORDER BY seq_start DESC LIMIT 1",
+        id,
+      );
+    });
+    return latest?.item_type === "assistant_message" ? this.lastAssistantMessage(scope) : null;
+  }
+
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      for (const record of sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'assistant_message' ORDER BY seq_start DESC",
+        id,
+      )) {
+        if (visit(itemText(withText(sql, id, parseRow(record)).item))) return;
+      }
+    });
+  }
+
+  firstUserMessage(scope: TimelineScope): string | null {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const first = sql.get<{ row: string }>(
+        `SELECT row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'user_message' ORDER BY seq_start ASC LIMIT 1",
+        id,
+      );
+      if (!first) return null;
+      const { item } = parseRow(first);
+      return item.type === "user_message" ? item.text : null;
+    });
+  }
+
   /** Retired rows, oldest retirement first. Not part of the backend contract; tests read it. */
   retiredRows(scope: TimelineScope): ProjectedTimelineRow[] {
     return this.database.read((sql) => {

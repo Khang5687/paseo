@@ -87,6 +87,7 @@ function createOwner(
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
+    liveScope: "opened",
     applyTurnLiveness,
     ports: {
       canCheckFreshness: () => checksFreshness,
@@ -236,6 +237,7 @@ describe("viewed timeline persistence", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,
@@ -1793,6 +1795,7 @@ describe("create handoff lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,
@@ -1961,6 +1964,7 @@ describe("a chat that was empty when it went offline", () => {
     const owner = createViewedTimelineOwner({
       serverId: SERVER_ID,
       replica,
+      liveScope: "opened",
       replaceDemandedAgentIds: () => undefined,
       applyTurnLiveness: () => undefined,
       ports: {
@@ -2395,6 +2399,7 @@ describe("archived timeline lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         canCheckFreshness: () => false,

@@ -5,6 +5,7 @@ import { withUnistyles } from "react-native-unistyles";
 import {
   ArrowRightToLine,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Globe,
@@ -21,10 +22,12 @@ import {
 } from "@/components/ui/context-menu";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectron } from "@/constants/platform";
+import { getFileNameFromPath } from "@/attachments/utils";
 import { useToast } from "@/contexts/toast-context";
 import { openUrlInWorkspaceBrowser } from "@/desktop/browser/open-url-in-workspace";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { useSaveFileLinkOffline } from "@/offline-files/use-save-offline";
 import { useWorkspaceFileActions, WorkspaceFileActionItems } from "@/workspace/file-actions";
 import type { OpenedLink } from "./types";
 
@@ -36,6 +39,7 @@ const ThemedArrowRightToLine = withUnistyles(ArrowRightToLine);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedCopy = withUnistyles(Copy);
+const ThemedDownload = withUnistyles(Download);
 
 export function LinkMenuSurface({ link }: { link: OpenedLink }): ReactElement {
   return link.kind === "web" ? <WebLinkMenu link={link} /> : <PathLinkMenu link={link} />;
@@ -77,10 +81,12 @@ function WebLinkMenu({ link }: { link: Extract<OpenedLink, { kind: "web" }> }): 
 
 function PathLinkMenu({ link }: { link: Extract<OpenedLink, { kind: "path" }> }): ReactElement {
   const { t } = useTranslation();
+  const toast = useToast();
   const isCompact = useIsCompactFormFactor();
   const links = useAssistantFileLinkActions();
   const { onOpenWorkspaceFile } = useAssistantFileLinkEnvironment();
   const fileActions = useWorkspaceFileActions(link.workspace);
+  const saveOffline = useSaveFileLinkOffline();
   const { source, lookup, inspection } = link;
   const shown = link.found ?? inspection.written;
 
@@ -99,6 +105,20 @@ function PathLinkMenu({ link }: { link: Extract<OpenedLink, { kind: "path" }> })
 
   const open = useCallback(() => links.open(source, "preferred"), [links, source]);
   const openToSide = useCallback(() => links.open(source, "side"), [links, source]);
+  const copyFileName = useCallback(() => {
+    const run = async () => {
+      const found = await lookup;
+      if (!found) return inspection.reportNotFound();
+      try {
+        await Clipboard.setStringAsync(getFileNameFromPath(found.path) ?? found.path);
+        toast.copied(t("workspace.tabs.toasts.fileNameCopiedLabel"));
+      } catch {
+        toast.error(t("workspace.tabs.toasts.copyFailed"));
+      }
+    };
+    void run();
+  }, [inspection, lookup, t, toast]);
+  const saveForOffline = useCallback(() => saveOffline(link.source), [saveOffline, link.source]);
   const canOpen = shown.kind === "file" && Boolean(onOpenWorkspaceFile);
 
   return (
@@ -125,6 +145,16 @@ function PathLinkMenu({ link }: { link: Extract<OpenedLink, { kind: "path" }> })
         revealTargetName={fileActions.revealTargetName}
         testIDBase={TEST_ID}
       />
+      {shown.kind === "file" ? (
+        <LinkItem icon={ThemedCopy} onSelect={copyFileName} testID={`${TEST_ID}-copy-file-name`}>
+          {t("workspace.fileActions.copyFileName")}
+        </LinkItem>
+      ) : null}
+      {shown.kind === "file" ? (
+        <LinkItem icon={ThemedDownload} onSelect={saveForOffline} testID="file-link-save-offline">
+          {t("offlineFiles.saveOffline")}
+        </LinkItem>
+      ) : null}
     </ContextMenuContent>
   );
 }

@@ -295,4 +295,124 @@ describe("TTSManager", () => {
 
     expect(warnSpy).not.toHaveBeenCalled();
   });
+
+  it("synthesizes a speech clip once per provider and plays it from memory after that", async () => {
+    const calls: string[] = [];
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(text: string) {
+        calls.push(text);
+        return { stream: Readable.from([Buffer.from("one "), Buffer.from("sec")]), format: "pcm" };
+      },
+    };
+    const first = new TTSManager("s1", pino({ level: "silent" }), tts);
+    const second = new TTSManager("s2", pino({ level: "silent" }), tts);
+    const played: string[] = [];
+    const play = (manager: TTSManager) =>
+      manager.playSpeechClip(
+        "One sec.",
+        (msg) => {
+          if (msg.type !== "audio_output") return;
+          played.push(Buffer.from(msg.payload.audio, "base64").toString());
+          manager.confirmAudioPlayed(msg.payload.id);
+        },
+        new AbortController().signal,
+      );
+
+    await first.prepareSpeechClip("One sec.");
+    await play(first);
+    await play(second);
+
+    expect(calls).toEqual(["One sec."]);
+    expect(played).toEqual(["one sec", "one sec"]);
+  });
+
+  it("makes the speech clip again when the speed changes, and only then", async () => {
+    const calls: Array<{ text: string; speed: number | undefined }> = [];
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(text, options) {
+        calls.push({ text, speed: options?.speed });
+        return { stream: Readable.from([Buffer.from("clip")]), format: "pcm" };
+      },
+    };
+    let speed = 1.2;
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts, { speed: () => speed });
+
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+    speed = 1;
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+
+    expect(calls).toEqual([
+      { text: "One sec.", speed: 1.2 },
+      { text: "One sec.", speed: 1 },
+    ]);
+  });
+
+  it("makes the speech clip again when the provider switches voices by itself", async () => {
+    const calls: string[] = [];
+    let voice = "cloud";
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(text) {
+        calls.push(`${voice}:${text}`);
+        return { stream: Readable.from([Buffer.from("clip")]), format: "pcm" };
+      },
+      activeVoice: () => voice,
+    };
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
+
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+    voice = "local";
+    await manager.prepareSpeechClip("One sec.");
+    await manager.prepareSpeechClip("One sec.");
+    voice = "cloud";
+    await manager.prepareSpeechClip("One sec.");
+
+    expect(calls).toEqual(["cloud:One sec.", "local:One sec.", "cloud:One sec."]);
+  });
+
+  it("reads the speed again for every sentence, so a change applies mid-answer", async () => {
+    const speeds: Array<number | undefined> = [];
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech(_text, options) {
+        speeds.push(options?.speed);
+        return { stream: Readable.from([Buffer.from("x")]), format: "pcm" };
+      },
+    };
+    let speed = 1.2;
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts, { speed: () => speed });
+    const emit = (msg: SessionOutboundMessage) => {
+      if (!isAudioOutputMessage(msg)) return;
+      // Sentence one is playing: the listener changes the setting.
+      speed = 1;
+      manager.confirmAudioPlayed(msg.payload.id);
+    };
+
+    await manager.generateAndWaitForPlayback(
+      "First. Second. Third. Fourth.",
+      emit,
+      new AbortController().signal,
+      true,
+    );
+
+    expect(speeds[0]).toBe(1.2);
+    expect(speeds.at(-1)).toBe(1);
+  });
+
+  it("forgets a failed speech clip so the next play synthesizes again", async () => {
+    let attempts = 0;
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech() {
+        attempts += 1;
+        if (attempts === 1) throw new Error("model not loaded");
+        return { stream: Readable.from([Buffer.from("ok")]), format: "pcm" };
+      },
+    };
+    const manager = new TTSManager("s1", pino({ level: "silent" }), tts);
+
+    await expect(manager.prepareSpeechClip("One sec.")).rejects.toThrow("model not loaded");
+    await expect(manager.prepareSpeechClip("One sec.")).resolves.toMatchObject({ format: "pcm" });
+    expect(attempts).toBe(2);
+  });
 });

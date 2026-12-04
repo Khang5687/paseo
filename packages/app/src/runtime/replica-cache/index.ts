@@ -20,6 +20,7 @@ import {
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
 import {
+  createUserMessage,
   isUnreconciledLocalUserMessage,
   type AgentToolCallData,
   type StreamItem,
@@ -81,7 +82,9 @@ export interface CachedTimeline {
 
 const PERSIST_DELAY_MS = 1_000;
 const MAX_TIMELINE_ITEMS = 50;
-const MAX_CACHE_BYTES = 32 * 1024 * 1024;
+// Room for about 270 chats of the 240 KB a real chat tail averages. The budget is shared by every
+// host, and only timelines are evicted to meet it, least recently saved first.
+const MAX_CACHE_BYTES = 64 * 1024 * 1024;
 const IsoDateSchema = z.iso.datetime();
 const TimelinePositionSchema = z.strictObject({
   epoch: z.string(),
@@ -137,6 +140,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     clientMessageId: z.string().optional(),
     messageId: z.string().optional(),
     text: z.string(),
+    attachmentFiles: z.array(z.object({ label: z.string(), path: z.string() })).optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -219,6 +223,7 @@ const AgentCapabilitiesSchema = z.strictObject({
   supportsRewindConversation: z.boolean().optional(),
   supportsRewindFiles: z.boolean().optional(),
   supportsRewindBoth: z.boolean().optional(),
+  supportsNativeFork: z.boolean().optional(),
 });
 
 const StoredProjectCheckoutSchema = z.union([
@@ -348,6 +353,8 @@ const StoredWorkspaceSchema = z.strictObject({
   projectDisplayName: z.string(),
   projectCustomName: z.string().nullable(),
   projectCustomIconRevision: z.string().nullable(),
+  // Optional because entries written before snooze have none.
+  projectSnoozedUntil: z.string().nullable().optional(),
   projectRootPath: z.string(),
   workspaceDirectory: z.string(),
   worktreeSlug: z.string().optional(),
@@ -366,6 +373,9 @@ const StoredWorkspaceSchema = z.strictObject({
   metadata: z.record(z.string(), z.unknown() as z.ZodType<JsonValue>),
   status: z.enum(["needs_input", "failed", "running", "attention", "done"]),
   statusEnteredAt: IsoDateSchema.nullable(),
+  // Optional because entries written before the count existed have none.
+  runningSubagentCount: z.number().optional(),
+  waiting: z.object({ backgroundTaskCount: z.number(), subagentCount: z.number() }).optional(),
   activityAt: z.null(),
   archivingAt: z.string().nullable(),
   diffStat: z.strictObject({ additions: z.number(), deletions: z.number() }).nullable(),
@@ -382,12 +392,16 @@ const StoredProjectSchema = z.strictObject({
   projectDisplayName: z.string(),
   projectCustomName: z.string().nullable(),
   projectCustomIconRevision: z.string().nullable(),
+  // Optional because entries written before snooze have none.
+  projectSnoozedUntil: z.string().nullable().optional(),
   projectIconRevision: z.string().optional(),
   projectRootPath: z.string(),
   projectKind: z.enum(["git", "non_git", "directory"]),
 });
 
 const StoredTimelineSchema = z.strictObject({
+  // Optional: rows written before eviction kept recency have none and count as the oldest.
+  savedAt: IsoDateSchema.optional(),
   agentId: z.string(),
   items: z.array(StoredTimelineItemSchema),
   range: z
@@ -488,6 +502,25 @@ function timelineBase(item: StreamItem) {
   };
 }
 
+const OPTIONAL_CAPABILITY_KEYS = [
+  "supportsSessionListing",
+  "supportsRewindConversation",
+  "supportsRewindFiles",
+  "supportsRewindBoth",
+  "supportsNativeFork",
+] as const;
+
+function pickDefinedCapabilities(
+  capabilities: Agent["capabilities"],
+): Partial<Record<(typeof OPTIONAL_CAPABILITY_KEYS)[number], boolean>> {
+  const picked: Partial<Record<(typeof OPTIONAL_CAPABILITY_KEYS)[number], boolean>> = {};
+  for (const key of OPTIONAL_CAPABILITY_KEYS) {
+    const value = capabilities[key];
+    if (value !== undefined) picked[key] = value;
+  }
+  return picked;
+}
+
 function serializeAgentToolCall(data: AgentToolCallData): StoredToolCall {
   const base = {
     type: "tool_call" as const,
@@ -537,6 +570,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
+        ...(item.attachmentFiles ? { attachmentFiles: item.attachmentFiles } : {}),
       };
     case "assistant_message":
       return {
@@ -662,14 +696,14 @@ function deserializeBuiltinTimelineItem(
   };
   switch (item.kind) {
     case "user_message":
-      return {
+      return createUserMessage({
         ...base,
         id: storedUserMessageRowId(item),
-        kind: item.kind,
-        ...(item.clientMessageId ? { clientMessageId: item.clientMessageId } : {}),
-        ...(item.messageId ? { messageId: item.messageId } : {}),
+        clientMessageId: item.clientMessageId,
+        messageId: item.messageId,
         text: item.text,
-      };
+        attachmentFiles: item.attachmentFiles,
+      });
     case "assistant_message":
       return {
         ...base,
@@ -752,22 +786,11 @@ function serializeAgentCapabilities(
   return {
     supportsStreaming: capabilities.supportsStreaming,
     supportsSessionPersistence: capabilities.supportsSessionPersistence,
-    ...(capabilities.supportsSessionListing !== undefined
-      ? { supportsSessionListing: capabilities.supportsSessionListing }
-      : {}),
     supportsDynamicModes: capabilities.supportsDynamicModes,
     supportsMcpServers: capabilities.supportsMcpServers,
     supportsReasoningStream: capabilities.supportsReasoningStream,
     supportsToolInvocations: capabilities.supportsToolInvocations,
-    ...(capabilities.supportsRewindConversation !== undefined
-      ? { supportsRewindConversation: capabilities.supportsRewindConversation }
-      : {}),
-    ...(capabilities.supportsRewindFiles !== undefined
-      ? { supportsRewindFiles: capabilities.supportsRewindFiles }
-      : {}),
-    ...(capabilities.supportsRewindBoth !== undefined
-      ? { supportsRewindBoth: capabilities.supportsRewindBoth }
-      : {}),
+    ...pickDefinedCapabilities(capabilities),
   };
 }
 
@@ -849,6 +872,9 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     projectDisplayName: workspace.projectDisplayName,
     projectCustomName: workspace.projectCustomName ?? null,
     projectCustomIconRevision: workspace.projectCustomIconRevision ?? null,
+    ...(workspace.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: workspace.projectSnoozedUntil }
+      : {}),
     projectRootPath: workspace.projectRootPath,
     workspaceDirectory: workspace.workspaceDirectory,
     worktreeSlug: workspace.worktreeSlug,
@@ -862,6 +888,8 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     metadata: workspace.metadata ?? {},
     status: workspace.status,
     statusEnteredAt: workspace.statusEnteredAt?.toISOString() ?? null,
+    runningSubagentCount: workspace.runningSubagentCount,
+    waiting: workspace.waiting,
     activityAt: null,
     archivingAt: workspace.archivingAt,
     diffStat: workspace.diffStat,
@@ -893,6 +921,9 @@ function serializeProject(project: ProjectDescriptor): StoredProject {
     projectDisplayName: project.projectDisplayName,
     projectCustomName: project.projectCustomName,
     projectCustomIconRevision: project.projectCustomIconRevision ?? null,
+    ...(project.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: project.projectSnoozedUntil }
+      : {}),
     projectIconRevision: project.projectIconRevision,
     projectRootPath: project.projectRootPath,
     projectKind: project.projectKind,
@@ -910,7 +941,7 @@ function isTimelineItemStoredLosslessly(item: StreamItem): boolean {
   }
 }
 
-function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
+function serializeTimeline(timeline: CachedTimeline, savedAt: Date): StoredTimeline | null {
   const canonicalItems = timeline.items.filter(
     (item) => item.kind !== "user_message" || !isUnreconciledLocalUserMessage(item),
   );
@@ -937,6 +968,8 @@ function serializeTimeline(timeline: CachedTimeline): StoredTimeline | null {
     ) &&
     canonicalItems.some((item) => item.timelineCursor?.seq === range.endSeq);
   return {
+    // First key, so the index reads it from the payload's prefix without parsing the rest.
+    savedAt: savedAt.toISOString(),
     agentId: timeline.agentId,
     items,
     range: canPersistCoverage
@@ -967,6 +1000,17 @@ function rowKey(key: Pick<ReplicaRowKey, "kind" | "id">): string {
 
 function pendingRowKey(key: ReplicaRowKey): string {
   return `${key.serverId}\u0000${rowKey(key)}`;
+}
+
+const SAVED_AT_PREFIX = '{"savedAt":"';
+
+// The save time is the payload's first key, so it reads from the prefix without parsing the rest.
+// Rows without it count as the oldest.
+function readTimelineSavedAt(payload: string): number {
+  if (!payload.startsWith(SAVED_AT_PREFIX)) return 0;
+  const end = payload.indexOf('"', SAVED_AT_PREFIX.length);
+  const savedAt = Date.parse(payload.slice(SAVED_AT_PREFIX.length, end));
+  return Number.isFinite(savedAt) ? savedAt : 0;
 }
 
 // A write is sized twice, once to fit the budget and once when it is stored. Sizing walks the
@@ -1080,6 +1124,11 @@ export class ReplicaCache {
   private readonly storedRows = new Map<string, Map<string, ReplicaRowSize>>();
   private readonly hostBytes = new Map<string, number>();
   private readonly hostWriteOrder = new Map<string, true>();
+  // Stored timeline rows, least recently saved first. Eviction drops chats from the front.
+  private readonly timelineSaveOrder = new Map<string, ReplicaRowSize>();
+  // Entries read from the startup index. Their save time is in the payload, which the index does
+  // not carry, so it is read once, when the budget first needs to evict a chat.
+  private readonly unorderedTimelines = new Set<ReplicaRowSize>();
   private pendingUpserts = new Map<string, StructuredReplicaUpsert>();
   private pendingDeletes = new Map<string, ReplicaRowKey>();
   private pendingBaselines = new Set<string>();
@@ -1392,6 +1441,16 @@ export class ReplicaCache {
       this.totalBytes += bytes;
       this.hostWriteOrder.delete(oldServerId);
       this.touchHost(newServerId);
+      const saveOrder = [...this.timelineSaveOrder.values()];
+      this.timelineSaveOrder.clear();
+      for (const entry of saveOrder) {
+        const renamed = entry.serverId === oldServerId ? newRows.get(rowKey(entry)) : entry;
+        if (!renamed) continue;
+        this.timelineSaveOrder.set(pendingRowKey(renamed), renamed);
+        if (renamed !== entry && this.unorderedTimelines.delete(entry)) {
+          this.unorderedTimelines.add(renamed);
+        }
+      }
     }
     this.renamePendingHostChanges(oldServerId, newServerId);
     if (this.activeServerIds.delete(oldServerId)) this.activeServerIds.add(newServerId);
@@ -1578,7 +1637,7 @@ export class ReplicaCache {
         value = serializeProject(upsert.value);
         break;
       case "timeline":
-        value = serializeTimeline(upsert.value);
+        value = serializeTimeline(upsert.value, new Date());
         if (!value) return null;
         break;
       case "checkpoint":
@@ -1626,6 +1685,7 @@ export class ReplicaCache {
       const previous = rows?.get(rowKey(key));
       if (previous) {
         rows?.delete(rowKey(key));
+        this.timelineSaveOrder.delete(pendingRowKey(key));
         this.adjustHostBytes(key.serverId, -previous.bytes);
       }
       touchedServerIds.add(key.serverId);
@@ -1637,6 +1697,10 @@ export class ReplicaCache {
       rows.set(rowKey(row), size);
       this.storedRows.set(row.serverId, rows);
       this.adjustHostBytes(row.serverId, size.bytes - (previous?.bytes ?? 0));
+      if (row.kind === "timeline") {
+        this.timelineSaveOrder.delete(pendingRowKey(row));
+        this.timelineSaveOrder.set(pendingRowKey(row), size);
+      }
       touchedServerIds.add(row.serverId);
     }
     for (const serverId of touchedServerIds) {
@@ -1679,12 +1743,31 @@ export class ReplicaCache {
     for (const [serverId, rows] of projectedRows) {
       projectedBytes.set(serverId, sumBytes(rows.values()));
     }
+    let projectedTotal = [...projectedBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
 
+    if (projectedTotal > this.maxBytes) await this.orderStartupTimelines();
+
+    // Drop the least recently saved chats first, across every host. The sidebar rows stay, so
+    // every other cached chat still opens offline. Timelines in this write are kept: one of them
+    // is usually the chat on screen.
+    const writtenKeys = new Set(changes.upserts.map(pendingRowKey));
+    const evictedTimelines: ReplicaRowKey[] = [];
+    for (const [key, entry] of this.timelineSaveOrder) {
+      if (projectedTotal <= this.maxBytes) break;
+      if (writtenKeys.has(key)) continue;
+      const rows = projectedRows.get(entry.serverId);
+      if (rows && !rows.delete(rowKey(entry))) continue;
+      projectedTotal -= entry.bytes;
+      projectedBytes.set(entry.serverId, (projectedBytes.get(entry.serverId) ?? 0) - entry.bytes);
+      evictedTimelines.push({ serverId: entry.serverId, kind: entry.kind, id: entry.id });
+    }
+
+    // Still over: the directories alone, or the chats just written, pass the budget. Evict whole
+    // hosts, oldest written first.
     const writeOrder = [...this.hostWriteOrder.keys()].filter(
       (serverId) => !touchedServerIds.has(serverId),
     );
     writeOrder.push(...touchedServerIds);
-    let projectedTotal = [...projectedBytes.values()].reduce((sum, bytes) => sum + bytes, 0);
     const evicted = new Set<string>();
     while (projectedTotal > this.maxBytes) {
       const serverId = writeOrder.shift();
@@ -1703,14 +1786,42 @@ export class ReplicaCache {
     return {
       changes: {
         upserts: changes.upserts.filter((row) => !evicted.has(row.serverId)),
-        deletes: changes.deletes.filter((key) => !evicted.has(key.serverId)),
+        deletes: [...changes.deletes, ...evictedTimelines].filter(
+          (key) => !evicted.has(key.serverId),
+        ),
       },
       evicted,
     };
   }
 
+  // Puts the chats stored before this start in save order, ahead of every chat saved since. The
+  // payloads are read once and dropped; only their save times are kept.
+  private async orderStartupTimelines(): Promise<void> {
+    if (this.unorderedTimelines.size === 0) return;
+    const serverIds = new Set<string>();
+    for (const entry of this.unorderedTimelines) serverIds.add(entry.serverId);
+    const savedAt = new Map<string, number>();
+    for (const serverId of serverIds) {
+      for (const row of await this.rowStore.read(serverId, ["timeline"])) {
+        savedAt.set(pendingRowKey(row), readTimelineSavedAt(row.payload));
+      }
+    }
+    const startup: Array<[string, ReplicaRowSize]> = [];
+    const since: Array<[string, ReplicaRowSize]> = [];
+    for (const item of this.timelineSaveOrder) {
+      (this.unorderedTimelines.has(item[1]) ? startup : since).push(item);
+    }
+    startup.sort((left, right) => (savedAt.get(left[0]) ?? 0) - (savedAt.get(right[0]) ?? 0));
+    this.timelineSaveOrder.clear();
+    for (const [key, entry] of [...startup, ...since]) this.timelineSaveOrder.set(key, entry);
+    this.unorderedTimelines.clear();
+  }
+
   private removeStoredHost(serverId: string): void {
     this.totalBytes -= this.hostBytes.get(serverId) ?? 0;
+    for (const row of this.storedRows.get(serverId)?.values() ?? []) {
+      if (row.kind === "timeline") this.timelineSaveOrder.delete(pendingRowKey(row));
+    }
     this.storedRows.delete(serverId);
     this.hostBytes.delete(serverId);
     this.hostWriteOrder.delete(serverId);
@@ -1754,7 +1865,10 @@ export class ReplicaCache {
       this.storedRows.clear();
       this.hostBytes.clear();
       this.hostWriteOrder.clear();
+      this.timelineSaveOrder.clear();
+      this.unorderedTimelines.clear();
       this.totalBytes = 0;
+      const timelines: ReplicaRowSize[] = [];
       for (const host of hosts) {
         if (!this.activeServerIds.has(host.serverId)) {
           await this.rowStore.deleteHost(host.serverId);
@@ -1762,10 +1876,17 @@ export class ReplicaCache {
         }
         const rows = new Map(host.rows.map((row) => [rowKey(row), row]));
         const bytes = sumBytes(host.rows);
+        for (const row of host.rows) {
+          if (row.kind === "timeline") timelines.push(row);
+        }
         this.storedRows.set(host.serverId, rows);
         this.hostBytes.set(host.serverId, bytes);
         this.totalBytes += bytes;
         this.touchHost(host.serverId);
+      }
+      for (const entry of timelines) {
+        this.timelineSaveOrder.set(pendingRowKey(entry), entry);
+        this.unorderedTimelines.add(entry);
       }
       return undefined;
     });

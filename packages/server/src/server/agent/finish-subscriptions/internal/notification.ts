@@ -1,7 +1,6 @@
 import type { AgentPermissionRequest } from "../../agent-sdk-types.js";
 import type { PendingWork } from "../index.js";
 export type FinishNotificationReason =
-  | "host unreachable"
   | "host removed"
   | "finished"
   | "errored"
@@ -11,7 +10,6 @@ export type FinishNotificationReason =
   | "was canceled";
 
 export const finishNotificationEvents = {
-  "host unreachable": "errored",
   "host removed": "errored",
   finished: "finished",
   errored: "errored",
@@ -44,12 +42,8 @@ interface FinishNotificationBodyInput {
 }
 
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
-  if (params.reason === "host unreachable" || params.reason === "host removed") {
-    const host =
-      params.reason === "host removed"
-        ? `Host ${params.serverId} was removed or is unavailable.`
-        : `Could not observe child agent ${params.childAgentId} on host ${params.serverId} after three failed attempts.`;
-    return `${host}\n\nStatus of child agent ${params.childAgentId} (${params.title}) is unknown.\n\nServer: ${params.serverId}\n\nThis finish subscription has ended. Reassess the delegated work; reconnecting will not resume notifications.`;
+  if (params.reason === "host removed") {
+    return `Host ${params.serverId} was removed or is unavailable.\n\nStatus of child agent ${params.childAgentId} (${params.title}) is unknown.\n\nServer: ${params.serverId}\n\nThis finish subscription has ended. Reassess the delegated work; reconnecting will not resume notifications.`;
   }
   const statusLine = `Agent ${params.childAgentId} (${params.title}) ${params.reason}.`;
   const sections = [statusLine];

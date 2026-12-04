@@ -1,0 +1,12 @@
+{
+  "pr": 240,
+  "title": "feat(voice): smart end of talk (Smart Turn model, word holds, backstop)",
+  "tests": [
+    "packages/server/src/server/session/voice/end-holds.test.ts",
+    "packages/server/src/server/session/voice/send-gate.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/speech/providers/local/smart-turn/smart-end-monitor.test.ts",
+    "packages/server/src/server/speech/providers/local/smart-turn/whisper-features.test.ts",
+    "packages/server/src/server/daemon-config-store.test.ts"
+  ]
+}

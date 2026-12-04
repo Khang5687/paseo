@@ -6,6 +6,7 @@ import { getDesktopHost } from "@/desktop/host";
 import { removeResidentBrowserWebview } from "@/desktop/browser/resident-webviews";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { archiveAgent } from "@/hooks/use-archive-agent";
+import { buildArchiveAgentTabDialog } from "@/utils/archive-confirm";
 import { i18n } from "@/i18n/i18next";
 import { getWorkspacePanelAttributes } from "@/panels/panel-instance-attributes";
 import {
@@ -253,17 +254,12 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     const agent = getAgent(serverId, agentId);
     let closePolicy = resolveCloseAgentTabPolicy(agent);
 
-    if (agent?.status === "running" && closePolicy.kind === "archive-on-close") {
-      const confirmed = await ports.confirm({
-        title: i18n.t("workspace.tabs.confirmations.archiveRunningAgentTitle"),
-        message: i18n.t("workspace.tabs.confirmations.archiveRunningAgentMessage"),
-        confirmLabel: i18n.t("workspace.tabs.confirmations.archive"),
-        cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
-        destructive: true,
-      });
-      if (!confirmed) {
-        return false;
-      }
+    if (
+      closePolicy.kind === "archive-on-close" &&
+      !agent?.archivedAt &&
+      !(await ports.confirm(buildArchiveAgentTabDialog(agent)))
+    ) {
+      return false;
     }
 
     if (closePolicy.kind === "layout-only") {

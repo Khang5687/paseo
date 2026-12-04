@@ -9,6 +9,10 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { findNote } from "@/notes/find-note";
+import { openNote } from "@/notes/open-note";
+import { useSendToStore } from "@/send-to/store";
+import { openForkUpdateFromPush } from "@/fork-updates/store";
 import { createNotificationOpenRouter } from "../model";
 import { createNotificationOpenSource } from "../source";
 
@@ -29,6 +33,11 @@ function navigateFromNotification(route: string): void {
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
   openAgent: (target) => navigateToAgent({ ...target, pin: true }),
+  pauseAgent: async ({ serverId, agentId }) => {
+    const client = getHostRuntimeStore().getClient(serverId);
+    if (!client) throw new Error(`No connection to ${serverId}`);
+    await client.setAgentPaused(agentId, true);
+  },
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
       serverId,
@@ -48,6 +57,10 @@ const notificationRouter = createNotificationOpenRouter({
       focusHost: (targetServerId) => useSidebarViewStore.getState().focusHost(targetServerId),
     }),
   openRoute: (route) => router.navigate(route as Href),
+  resolveNote: ({ serverId, noteId }) => findNote(serverId, noteId),
+  openNote,
+  openSentFile: async (target) => useSendToStore.getState().tap(target),
+  openForkUpdate: (target) => openForkUpdateFromPush(target.serverId),
   whenReadyToNavigate: () =>
     ready
       ? Promise.resolve()

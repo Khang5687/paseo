@@ -6,6 +6,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
+import { useSessionStore } from "@/stores/session-store";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import {
@@ -53,6 +54,9 @@ export function useWorkspaceFileActions({
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
   const root = workspaceRoot.trim();
+  const homeDirectory = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.homeDirectory ?? null,
+  );
   const isLocalDaemon = useIsLocalDaemon(serverId);
   const { targets } = useDesktopOpenTargets({ isLocalExecution: isLocalDaemon });
   const fileManager = targets.find((target) => target.kind === "file-manager");
@@ -64,6 +68,7 @@ export function useWorkspaceFileActions({
     () =>
       createWorkspaceFileCommands({
         workspaceRoot: root,
+        homeDirectory,
         fileManager: fileManager
           ? {
               name: fileManager.label,
@@ -98,6 +103,7 @@ export function useWorkspaceFileActions({
       canOpenInDefaultApp,
       downloadFile,
       fileManager,
+      homeDirectory,
       isCompact,
       onRevealInFiles,
       revealEntry,

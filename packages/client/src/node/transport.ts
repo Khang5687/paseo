@@ -52,6 +52,7 @@ function deferredTransport(
   const closes = new Set<(event?: unknown) => void>();
   const errors = new Set<(event?: unknown) => void>();
   const messages = new Set<(data: unknown, binary: boolean) => void>();
+  const sendProgress = new Set<() => void>();
   const cleanups: (() => void)[] = [];
   let closed = false;
   let closeEvent: unknown;
@@ -102,6 +103,9 @@ function deferredTransport(
       transport.onMessage((data, binary) => {
         if (!closed) for (const handler of messages) handler(data, binary);
       });
+      transport.onSendProgress?.(() => {
+        if (!closed) for (const handler of sendProgress) handler();
+      });
       return undefined;
     })
     .catch((error: unknown) => {
@@ -137,6 +141,10 @@ function deferredTransport(
     onMessage(handler) {
       messages.add(handler);
       return () => messages.delete(handler);
+    },
+    onSendProgress(handler) {
+      sendProgress.add(handler);
+      return () => sendProgress.delete(handler);
     },
   };
 }

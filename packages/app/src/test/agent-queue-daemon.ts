@@ -43,7 +43,7 @@ interface CommandRequest {
 
 /** Answers one command type, optionally waiting on a gate so tests can observe in-flight state. */
 function commandRoute(
-  type: "withdraw" | "promote",
+  type: "withdraw" | "promote" | "move" | "clear" | "set_paused",
   answer: (request: CommandRequest) => Promise<object> | object,
 ): SyncTestRoute<undefined> {
   return {
@@ -89,7 +89,7 @@ export async function startAgentQueueDaemon(options: { features?: Record<string,
     },
   });
   const host = createSyncTestHost({
-    features: options.features ?? { agentMessageQueue: true },
+    features: options.features ?? { agentMessageQueue: true, agentQueueControls: true },
     routes: [
       syncRoute({
         resource: AgentQueueCollection,
@@ -135,10 +135,55 @@ export async function startAgentQueueDaemon(options: { features?: Record<string,
         }
         return { promoted: reason === null, reason };
       }),
+      // Fork: drag to reorder. The rows keep the seqs in use, handed out in the new order.
+      commandRoute("move", async (request) => {
+        await waitCommandGate();
+        const { agentId, messageId, toIndex } = request as CommandRequest & { toIndex: number };
+        const current = queues.get(agentId);
+        const item = current?.items.find((entry) => entry.id === messageId);
+        if (!current || !item) return { success: false, reason: "not_found" };
+        const rest = current.items.filter((entry) => entry.id !== messageId);
+        rest.splice(Math.min(toIndex, rest.length), 0, item);
+        queues.set(agentId, {
+          ...current,
+          items: rest.map((entry, index) =>
+            Object.assign({}, entry, { seq: current.items[index]!.seq }),
+          ),
+        });
+        void backend.notifyChanged({ agentId });
+        return { success: true, reason: null };
+      }),
+      // Fork: clear the queue. A dispatching row stays.
+      commandRoute("clear", async ({ agentId }) => {
+        await waitCommandGate();
+        const current = queues.get(agentId) ?? queueOf();
+        const kept = current.items.filter((entry) => entry.state === "dispatching");
+        queues.set(agentId, { ...current, items: kept });
+        void backend.notifyChanged({ agentId });
+        return { success: true, removedCount: current.items.length - kept.length };
+      }),
+      // Fork: pause and resume.
+      commandRoute("set_paused", async (request) => {
+        await waitCommandGate();
+        const { agentId, paused } = request as CommandRequest & { paused: boolean };
+        const current = queues.get(agentId) ?? queueOf();
+        queues.set(agentId, {
+          held: paused,
+          items: current.items.map((entry) => Object.assign({}, entry, { held: paused })),
+        });
+        void backend.notifyChanged({ agentId });
+        return { success: true, paused };
+      }),
     ],
   });
   const client = await connectDaemonClient(host, undefined);
-  const commandTypes = new Set(["agent.queue.withdraw.request", "agent.queue.promote.request"]);
+  const commandTypes = new Set([
+    "agent.queue.withdraw.request",
+    "agent.queue.promote.request",
+    "agent.queue.move.request",
+    "agent.queue.clear.request",
+    "agent.queue.set_paused.request",
+  ]);
   const received = () => host.connections.flatMap((connection) => connection.received);
 
   return {

@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { parseChanges, publishBuild, readFeed, shippedTo } from "./fork-updates-feed.mjs";
+
+function mainRepo(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-updates-feed-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
+  git("init", "--quiet", "-b", "main");
+  // Lands one fork PR the way fork-build does: a branch merged with `Merge #N: <title>`.
+  const merge = (pr, title, files) => {
+    git("checkout", "--quiet", "-b", `pr-${pr}`);
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+      writeFileSync(path.join(root, file), content);
+    }
+    git("add", ".");
+    git("commit", "--quiet", "-m", `work on ${pr}`);
+    git("checkout", "--quiet", "main");
+    git("merge", "--quiet", "--no-ff", `pr-${pr}`, "-m", `Merge #${pr}: ${title}`);
+  };
+  writeFileSync(path.join(root, "README.md"), "fork\n");
+  git("add", ".");
+  git("commit", "--quiet", "-m", "start");
+  return { root, merge };
+}
+
+test("only files an app ships reach it; tests, scripts and docs reach neither", () => {
+  assert.deepEqual(shippedTo(["scripts/fork-build.mjs", "packages/app/src/a.test.ts"]), {
+    phone: false,
+    mac: false,
+  });
+  assert.deepEqual(shippedTo(["packages/app/e2e/chat.spec.ts", "docs/fork-updates.md"]), {
+    phone: false,
+    mac: false,
+  });
+  assert.deepEqual(shippedTo(["packages/server/src/server/session.ts"]), {
+    phone: false,
+    mac: true,
+  });
+  assert.deepEqual(shippedTo(["packages/app/src/app/_layout.tsx"]), { phone: true, mac: true });
+});
+
+test("changes are the merged PRs and upstream syncs, not fix-up commits", () => {
+  assert.deepEqual(
+    parseChanges([
+      "Merge #244: fork-check runs e2e beside the unit tests",
+      "fix typo",
+      "Merge remote-tracking branch 'upstream/main'",
+    ]),
+    [
+      { pr: 244, title: "fork-check runs e2e beside the unit tests" },
+      { pr: null, title: "Upstream Paseo update" },
+    ],
+  );
+});
+
+test("a build that changed only tests or scripts publishes no app", async (t) => {
+  const { root, merge } = mainRepo(t);
+  const feedPath = path.join(root, "..", `${path.basename(root)}-updates.json`);
+  t.after(() => rmSync(feedPath, { force: true }));
+  const apk = path.join(root, "..", `${path.basename(root)}.apk`);
+  t.after(() => rmSync(apk, { force: true }));
+  writeFileSync(apk, "apk-bytes");
+  const copy = (id) => path.join(root, "..", `${path.basename(root)}-${id}.apk`);
+
+  merge(240, "Composer keeps drafts", { "packages/app/src/composer.tsx": "a" });
+  const first = await publishBuild({
+    root,
+    feedPath,
+    id: "b1",
+    builtAt: "2026-11-29T10:00:00Z",
+    apk,
+    apkCopy: copy("b1"),
+    mac: "/builds/b1/Paseo-mac-arm64.tgz",
+  });
+  t.after(() => rmSync(copy("b1"), { force: true }));
+  assert.equal(first.phone.bytes, "apk-bytes".length);
+  assert.ok(existsSync(copy("b1")));
+
+  merge(243, "fork-check names the failing PR", { "scripts/fork-check.mjs": "x" });
+  merge(244, "Unit test for the queue", { "packages/app/src/queue.test.ts": "x" });
+  const testOnly = await publishBuild({
+    root,
+    feedPath,
+    id: "b2",
+    builtAt: "2026-11-30T01:57:50Z",
+    apk,
+    apkCopy: copy("b2"),
+    mac: "/builds/b2/Paseo-mac-arm64.tgz",
+  });
+  assert.equal(testOnly.phone, null);
+  assert.equal(testOnly.mac, null);
+  assert.equal(existsSync(copy("b2")), false);
+  assert.deepEqual(
+    testOnly.changes.map((change) => change.pr),
+    [244, 243],
+  );
+
+  merge(245, "Update card", { "packages/app/src/update-card.tsx": "x" });
+  const appChange = await publishBuild({
+    root,
+    feedPath,
+    id: "b3",
+    builtAt: "2026-11-30T08:56:00Z",
+    apk,
+    apkCopy: copy("b3"),
+    mac: "/builds/b3/Paseo-mac-arm64.tgz",
+  });
+  t.after(() => rmSync(copy("b3"), { force: true }));
+  assert.equal(appChange.phone.path, copy("b3"));
+  assert.deepEqual(appChange.mac, { path: "/builds/b3/Paseo-mac-arm64.tgz" });
+  assert.deepEqual(appChange.changes, [{ pr: 245, title: "Update card" }]);
+
+  const feed = readFeed(feedPath);
+  assert.deepEqual(
+    feed.builds.map((build) => build.id),
+    ["b3", "b2", "b1"],
+  );
+  assert.equal(JSON.parse(readFileSync(feedPath, "utf8")).version, 1);
+});
+
+test("a second build of the same commit adds no record", async (t) => {
+  const { root, merge } = mainRepo(t);
+  const feedPath = path.join(root, "..", `${path.basename(root)}-updates.json`);
+  t.after(() => rmSync(feedPath, { force: true }));
+  merge(1, "One", { "packages/server/src/a.ts": "a" });
+  const input = {
+    root,
+    feedPath,
+    builtAt: "2026-11-30T00:00:00Z",
+    apk: null,
+    apkCopy: "",
+    mac: null,
+  };
+  assert.ok(await publishBuild({ ...input, id: "b1" }));
+  assert.equal(await publishBuild({ ...input, id: "b2" }), null);
+  assert.equal(readFeed(feedPath).builds.length, 1);
+});

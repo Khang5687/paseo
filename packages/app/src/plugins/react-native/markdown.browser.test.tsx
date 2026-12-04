@@ -39,6 +39,9 @@ function createMemoryAttachmentStore(): AttachmentStore {
   const objectUrls = new Set<string>();
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("not used");
+    },
     async save(input) {
       const id = input.id ?? `att_${bytesById.size + 1}`;
       const rawBytes =
@@ -165,6 +168,8 @@ function createInstalledPlugin(serverId: string): InstalledPlugin {
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
+    projectRailItems: [],
+    skins: [],
   };
 }
 

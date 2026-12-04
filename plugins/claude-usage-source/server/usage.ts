@@ -22,6 +22,7 @@ import {
   type UsageScope,
   windowFromUsedPct,
   type UsageReport,
+  type UsageSubscription,
   type UsageWindow,
   type UsageDetail,
 } from "@getpaseo/plugin/server/usage";
@@ -715,6 +716,8 @@ export async function fetchUsage(
 
   const credentials = await resolveClaudeCredentials(input, credentialLookup);
   if (!credentials) throw new Error("Claude login store no longer exists");
+  // Stamped at the one credential read; projection below never reads the grant again.
+  const metadataReadAt = (credentialLookup.now ?? Date.now)();
   const refreshedBy =
     input.route.store === "claude" || input.route.store === "keychain"
       ? "claude"
@@ -772,6 +775,41 @@ export async function fetchUsage(
     windows,
     balances,
     details: extraUsageDetails(resp.extra_usage),
+    ...routingMetadata(input, verification.profile, oauth, metadataReadAt),
+  };
+}
+
+function routingMetadata(
+  input: UsageInput,
+  profile: ClaudeAccountIdentity | undefined,
+  oauth: { subscriptionType?: string; rateLimitTier?: string },
+  observedAt: number,
+): Pick<Extract<UsageReport, { status: "available" }>, "quotaIdentity" | "subscription"> {
+  const metadata: ReturnType<typeof routingMetadata> = {};
+  // Only a validated profile that was already read or cached; this path never fetches one.
+  if (profile)
+    metadata.quotaIdentity = {
+      accountUuid: profile.accountUuid,
+      organizationUuid: profile.organizationUuid,
+    };
+  // Pi/OMP stores carry no plan metadata, so they report none rather than unknown nulls.
+  if (input.route.store === "claude" || input.route.store === "keychain")
+    metadata.subscription = claudeSubscription(oauth, observedAt);
+  return metadata;
+}
+
+function claudeSubscription(
+  oauth: { subscriptionType?: string; rateLimitTier?: string },
+  observedAt: number,
+): UsageSubscription {
+  const subscriptionType = oauth.subscriptionType || null;
+  const rateLimitTier = oauth.rateLimitTier || null;
+  const known = subscriptionType !== null || rateLimitTier !== null;
+  return {
+    subscriptionType,
+    rateLimitTier,
+    observedAt: known ? observedAt : null,
+    source: known ? "claude-supported-login" : "unknown",
   };
 }
 
@@ -815,6 +853,8 @@ interface ClaudeAccountIdentity {
   key: string;
   label?: string;
   plan?: string;
+  accountUuid: string;
+  organizationUuid: string;
 }
 type ClaudeIdentity = ClaudeAccountIdentity | { status: number };
 type LoginVerification =
@@ -888,6 +928,8 @@ async function readProfile(
     );
     return {
       key: `${account.uuid}.${profile.organization.uuid}`,
+      accountUuid: account.uuid,
+      organizationUuid: profile.organization.uuid,
       ...(account.email ? { label: account.email } : {}),
       ...(plan ? { plan } : {}),
     };

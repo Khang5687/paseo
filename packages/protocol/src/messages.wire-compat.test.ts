@@ -586,6 +586,55 @@ test("blocked setup preserves the legacy failed shape and optional provenance", 
   );
 });
 
+describe("fork message queue retirement", () => {
+  test("a snapshot from an older fork daemon with its queue fields still parses", () => {
+    const base = {
+      id: "agent-1",
+      provider: "codex",
+      cwd: "/workspace",
+      status: "idle",
+      model: "gpt-5",
+      lastUserMessageAt: null,
+      createdAt: "2026-10-02T00:00:00.000Z",
+      updatedAt: "2026-10-02T00:00:00.000Z",
+      capabilities: {
+        supportsStreaming: true,
+        supportsSessionPersistence: true,
+        supportsDynamicModes: false,
+        supportsMcpServers: false,
+        supportsReasoningStream: false,
+        supportsToolInvocations: true,
+        supportsRewindConversation: false,
+        supportsRewindFiles: false,
+        supportsRewindBoth: false,
+      },
+      currentModeId: null,
+      availableModes: [],
+      pendingPermissions: [],
+      persistence: null,
+      title: null,
+      labels: {},
+    };
+    expect(AgentSnapshotPayloadSchema.parse(base)).toMatchObject(base);
+    // Fork daemons before the move to upstream's queue sent these on every snapshot.
+    const fromOldForkDaemon = {
+      ...base,
+      queuedMessages: [
+        {
+          id: "q-1",
+          text: "after this, run the tests",
+          imageCount: 0,
+          attachmentCount: 1,
+          createdAt: "2026-10-02T00:00:01.000Z",
+        },
+      ],
+      queuePaused: true,
+      queuePauseReason: "provider refused",
+    };
+    expect(AgentSnapshotPayloadSchema.parse(fromOldForkDaemon)).toMatchObject(base);
+  });
+});
+
 test("usage login errors are additive and older reports still parse", () => {
   const entry = {
     id: "codex:account",
@@ -654,6 +703,50 @@ test("usage login errors are additive and older reports still parse", () => {
     status: "error",
     error: rateLimited.error,
   });
+});
+
+test("usage subscription metadata is optional, nullable-unknown and strictly typed", () => {
+  const legacyEntry = {
+    id: "claude:a",
+    account: {},
+    fetchedAt: "2026-10-05T00:00:00.000Z",
+    sourceId: "claude",
+    sourceLabel: "Claude",
+    report: { status: "available", windows: [] },
+  };
+  const message = (report: unknown) => ({
+    type: "usage.list_reports.update",
+    payload: { requestId: "usage", report },
+  });
+  const extended = {
+    ...legacyEntry,
+    report: {
+      status: "available",
+      windows: [],
+      quotaIdentity: { accountUuid: "a", organizationUuid: "o" },
+      subscription: {
+        subscriptionType: null,
+        rateLimitTier: "max_5x",
+        observedAt: null,
+        source: "claude-supported-login",
+      },
+    },
+  };
+  expect(SessionOutboundMessageSchema.parse(message(legacyEntry))).toEqual(message(legacyEntry));
+  expect(SessionOutboundMessageSchema.parse(message(extended))).toEqual(message(extended));
+  const bad = [
+    { ...legacyEntry, report: { ...extended.report, quotaIdentity: { accountUuid: "a" } } },
+    {
+      ...legacyEntry,
+      report: {
+        ...extended.report,
+        subscription: { ...extended.report.subscription, source: "x" },
+      },
+    },
+  ];
+  for (const report of bad) {
+    expect(SessionOutboundMessageSchema.safeParse(message(report)).success).toBe(false);
+  }
 });
 
 test("usage entries accept older failures and additive successful snapshots", () => {

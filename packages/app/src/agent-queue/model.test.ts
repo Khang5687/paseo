@@ -178,6 +178,74 @@ test("promotes a row with the chosen send behavior", async () => {
   ]);
 });
 
+// Fork: drag to reorder.
+test("optimistic move shows the row in its new place and keeps it there once the host agrees", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b", "c"));
+
+  daemon.holdCommands();
+  const pending = model.move("c", 0);
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(model.getSnapshot().busy).toEqual(new Set(["c"]));
+
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: true });
+  await daemon.settle();
+  expect(rowIds()).toEqual(["c", "a", "b"]);
+  expect(daemon.commands()).toMatchObject([
+    { type: "agent.queue.move.request", agentId: "agent", messageId: "c", toIndex: 0 },
+  ]);
+});
+
+test("a refused move puts the row back", async () => {
+  const { daemon, model, rowIds } = await observeQueue(queueOf("a", "b"));
+
+  daemon.holdCommands();
+  const pending = model.move("b", 0);
+  expect(rowIds()).toEqual(["b", "a"]);
+  await daemon.publish("agent", queueOf("a"));
+  daemon.releaseCommands();
+  expect(await pending).toEqual({ done: false, reason: "not_found" });
+  expect(rowIds()).toEqual(["a"]);
+});
+
+// Fork: clear the queue.
+test("clear hides every queued row at once and keeps the one already sending", async () => {
+  const dispatching = queuedItem("a", { seq: 1, state: "dispatching" });
+  const { daemon, model, rowIds } = await observeQueue({
+    held: false,
+    items: [dispatching, queuedItem("b", { seq: 2 }), queuedItem("c", { seq: 3 })],
+  });
+
+  daemon.holdCommands();
+  const pending = model.clear();
+  expect(rowIds()).toEqual(["a"]);
+  daemon.releaseCommands();
+  expect(await pending).toBe(2);
+  await daemon.settle();
+  expect(rowIds()).toEqual(["a"]);
+});
+
+// Fork: pause and resume.
+test("pause shows the queue held at once, and resume releases it", async () => {
+  const { daemon, model } = await observeQueue();
+
+  daemon.holdCommands();
+  const pausing = model.setPaused(true);
+  expect(model.getSnapshot().held).toBe(true);
+  daemon.releaseCommands();
+  expect(await pausing).toBe(true);
+  await daemon.settle();
+  expect(model.getSnapshot().held).toBe(true);
+
+  expect(await model.setPaused(false)).toBe(false);
+  await daemon.settle();
+  expect(model.getSnapshot().held).toBe(false);
+  expect(daemon.commands()).toMatchObject([
+    { type: "agent.queue.set_paused.request", paused: true },
+    { type: "agent.queue.set_paused.request", paused: false },
+  ]);
+});
+
 test("rejects a command and releases the row while the host is disconnected", async () => {
   const { daemon, model, rowIds } = await observeQueue();
   await daemon.disconnect();
