@@ -2954,6 +2954,10 @@ export const fr: TranslationResources = {
         description: "Rouvrir le guide de bienvenue",
         action: "Afficher",
       },
+      fileUploadLimit: {
+        label: "Limite d'envoi de fichiers",
+        description: "Le plus gros fichier que cet appareil envoie à un hôte",
+      },
       pluginExecutionBypass: {
         label: "Exécuter les plugins sans demander",
         description:

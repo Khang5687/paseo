@@ -17,6 +17,7 @@ import {
   deleteManagedAttachmentFile,
   garbageCollectManagedAttachmentFiles,
   readManagedFileBase64,
+  readManagedFileRange,
   writeAttachmentBase64,
   writeAttachmentBytes,
 } from "../features/attachments.js";
@@ -540,6 +541,7 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
     copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
     read_file_base64: (args) => readManagedFileBase64(args ?? {}),
+    read_file_range: (args) => readManagedFileRange(args ?? {}),
     delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
     garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
     open_local_daemon_transport: async (args) => await openLocalTransportSession(args),

@@ -9,7 +9,9 @@ import {
   FileTransferOpcode,
   type FileTransferFrame,
 } from "@getpaseo/protocol/binary-frames/index";
-import { FileUploadStore } from "./index.js";
+import { FileUploadStore, MAX_UPLOAD_BYTES, MIN_FREE_DISK_BYTES_AFTER_UPLOAD } from "./index.js";
+
+const GIB = 1024 * 1024 * 1024;
 
 const tempDirs: string[] = [];
 
@@ -243,7 +245,57 @@ describe("file uploads", () => {
     });
     expect(readFileSync(path, "utf8")).toBe("hello world");
   });
+
+  it("accepts a 10 GB upload and refuses one byte more", async () => {
+    const paseoHome = makePaseoHome();
+    const uploads = new FileUploadStore({ paseoHome, freeDiskBytes: async () => 100 * GIB });
+
+    const cancel = uploads.beginUpload(uploadRequest("req-max", MAX_UPLOAD_BYTES));
+    await expect(uploads.receiveFrame(uploadBegins("req-max"))).resolves.toBeNull();
+    await cancel();
+
+    uploads.beginUpload(uploadRequest("req-over", MAX_UPLOAD_BYTES + 1));
+    const refused = await uploads.receiveFrame(uploadBegins("req-over"));
+    expect(refused?.payload).toEqual({
+      requestId: "req-over",
+      file: null,
+      error: "big.bin is larger than the host's 10 GB upload limit.",
+    });
+    expect(readdirSync(join(paseoHome, "uploads"))).toEqual([]);
+  });
+
+  it("refuses an upload that would leave under 2 GB free and removes its folder", async () => {
+    const paseoHome = makePaseoHome();
+    const freeBytes = 3 * GIB;
+    const uploads = new FileUploadStore({ paseoHome, freeDiskBytes: async () => freeBytes });
+    const largestAllowed = freeBytes - MIN_FREE_DISK_BYTES_AFTER_UPLOAD;
+
+    const cancel = uploads.beginUpload(uploadRequest("req-fits", largestAllowed));
+    await expect(uploads.receiveFrame(uploadBegins("req-fits"))).resolves.toBeNull();
+    await cancel();
+
+    uploads.beginUpload(uploadRequest("req-full", largestAllowed + 1));
+    const refused = await uploads.receiveFrame(uploadBegins("req-full"));
+    expect(refused?.payload).toEqual({
+      requestId: "req-full",
+      file: null,
+      error:
+        "Not enough disk space on the host for big.bin: 3 GB free, and uploads must leave 2 GB free.",
+    });
+    expect(readdirSync(join(paseoHome, "uploads"))).toEqual([]);
+  });
 });
+
+function uploadRequest(requestId: string, size: number) {
+  return {
+    type: "file.upload.request" as const,
+    fileName: "big.bin",
+    mimeType: "application/octet-stream",
+    size,
+    modifiedAt: "2026-05-02T00:00:00.000Z",
+    requestId,
+  };
+}
 
 let uploadCount = 0;
 

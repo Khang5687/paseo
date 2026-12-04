@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { appendFile, mkdir, open, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, realpath, rm, statfs, writeFile, type FileHandle } from "node:fs/promises";
 import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
@@ -9,6 +9,10 @@ import type { UploadedFileAttachment, UploadedImage } from "@getpaseo/protocol/m
 import type { FileUploadRequest, FileUploadResponse } from "../messages.js";
 
 export const MAX_UPLOADED_IMAGE_BYTES = 50 * 1024 * 1024;
+/** Largest file one `file.upload.request` may declare. */
+export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024 * 1024;
+/** An upload is refused when it would leave less than this free on the uploads disk. */
+export const MIN_FREE_DISK_BYTES_AFTER_UPLOAD = 2 * 1024 * 1024 * 1024;
 const READ_UPLOAD_OPEN_FLAGS =
   process.platform === "win32" ? constants.O_RDONLY : constants.O_RDONLY | constants.O_NOFOLLOW;
 
@@ -103,6 +107,13 @@ export async function writeUploadedImage(input: {
 interface FileUploadStoreOptions {
   paseoHome: string;
   staleUploadTimeoutMs?: number;
+  /** Free bytes on the disk that holds `path`; tests replace it to fake a full disk. */
+  freeDiskBytes?: (path: string) => Promise<number>;
+}
+
+async function readFreeDiskBytes(path: string): Promise<number> {
+  const stats = await statfs(path);
+  return stats.bavail * stats.bsize;
 }
 
 interface PendingUpload {
@@ -116,6 +127,7 @@ interface PendingUpload {
   size: number;
   path: string;
   receivedBytes: number;
+  handle: FileHandle | null;
   started: boolean;
   staleTimeout: ReturnType<typeof setTimeout>;
   queue: Promise<void>;
@@ -127,6 +139,7 @@ export class FileUploadStore {
 
   private readonly paseoHome: string;
   private readonly staleUploadTimeoutMs: number;
+  private readonly freeDiskBytes: (path: string) => Promise<number>;
   private readonly defaultSource = {};
   private readonly pending = new Map<object, Map<string, PendingUpload>>();
 
@@ -134,6 +147,7 @@ export class FileUploadStore {
     this.paseoHome = options.paseoHome;
     this.staleUploadTimeoutMs =
       options.staleUploadTimeoutMs ?? FileUploadStore.defaultStaleUploadTimeoutMs;
+    this.freeDiskBytes = options.freeDiskBytes ?? readFreeDiskBytes;
   }
 
   beginUpload(
@@ -157,6 +171,7 @@ export class FileUploadStore {
       size: request.size,
       path: join(uploadDir, fileName),
       receivedBytes: 0,
+      handle: null,
       started: false,
       staleTimeout: this.createStaleUploadTimeout(source, request.requestId),
       queue: Promise.resolve(),
@@ -217,13 +232,25 @@ export class FileUploadStore {
   }
 
   private async startWriting(upload: PendingUpload): Promise<void> {
-    await mkdir(join(this.paseoHome, "uploads", upload.id), { recursive: true });
-    await writeFile(upload.path, new Uint8Array());
+    if (upload.size > MAX_UPLOAD_BYTES) {
+      throw new Error(
+        `${upload.fileName} is larger than the host's ${formatGiB(MAX_UPLOAD_BYTES)} upload limit.`,
+      );
+    }
+    const uploadDir = join(this.paseoHome, "uploads", upload.id);
+    await mkdir(uploadDir, { recursive: true });
+    const freeBytes = await this.freeDiskBytes(uploadDir);
+    if (freeBytes - upload.size < MIN_FREE_DISK_BYTES_AFTER_UPLOAD) {
+      throw new Error(
+        `Not enough disk space on the host for ${upload.fileName}: ${formatGiB(freeBytes)} free, and uploads must leave ${formatGiB(MIN_FREE_DISK_BYTES_AFTER_UPLOAD)} free.`,
+      );
+    }
+    upload.handle = await open(upload.path, "w");
     upload.started = true;
   }
 
   private async writeChunk(upload: PendingUpload, bytes: Uint8Array): Promise<void> {
-    if (!upload.started) {
+    if (!upload.started || !upload.handle) {
       throw new Error("Upload chunks arrived before file begin.");
     }
     const nextReceivedBytes = upload.receivedBytes + bytes.byteLength;
@@ -232,12 +259,17 @@ export class FileUploadStore {
         `Upload exceeded declared size: expected ${upload.size}, received ${nextReceivedBytes}.`,
       );
     }
-    await appendFile(upload.path, bytes);
+    let written = 0;
+    while (written < bytes.byteLength) {
+      const { bytesWritten } = await upload.handle.write(bytes, written);
+      written += bytesWritten;
+    }
     upload.receivedBytes += bytes.byteLength;
   }
 
   private async completeUpload(upload: PendingUpload): Promise<FileUploadResponse> {
     this.clearPendingUpload(upload);
+    await this.closeHandle(upload);
     if (upload.receivedBytes !== upload.size) {
       await this.removeUploadDirectory(upload);
       return buildUploadResponse(
@@ -290,7 +322,15 @@ export class FileUploadStore {
   }
 
   private async removeUploadDirectory(upload: PendingUpload): Promise<void> {
+    await this.closeHandle(upload);
     await rm(join(this.paseoHome, "uploads", upload.id), { recursive: true, force: true });
+  }
+
+  private async closeHandle(upload: PendingUpload): Promise<void> {
+    const handle = upload.handle;
+    if (!handle) return;
+    upload.handle = null;
+    await handle.close();
   }
 }
 
@@ -312,6 +352,11 @@ function buildUploadResponse(upload: PendingUpload, error: string | null): FileU
       error,
     },
   };
+}
+
+function formatGiB(bytes: number): string {
+  const gib = bytes / (1024 * 1024 * 1024);
+  return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GB`;
 }
 
 // Most file systems cap a single file name at 255 bytes.

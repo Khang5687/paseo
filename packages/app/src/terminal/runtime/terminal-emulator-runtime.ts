@@ -34,6 +34,7 @@ import { isFindShortcut, type FindShortcutPlatform } from "@/pane-find/find-shor
 import { isMacUserAgent } from "@/utils/mac-user-agent";
 import { resolveTerminalFontFamily, resolveTerminalFontSize } from "./terminal-font";
 import { imageExtension, readTerminalFile, type TerminalFile } from "../file-paste";
+import { uploadSourceFromBlob } from "@/attachments/upload-source";
 
 export type TerminalOutputData = Uint8Array;
 
@@ -218,7 +219,7 @@ async function readClipboardImage(clipboard: TerminalClipboard): Promise<Termina
       return {
         fileName: `clipboard.${imageExtension(mimeType)}`,
         mimeType,
-        bytes: new Uint8Array(await blob.arrayBuffer()),
+        source: uploadSourceFromBlob(blob),
       };
     }
   }

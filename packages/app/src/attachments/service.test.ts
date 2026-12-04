@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentStore, SaveAttachmentInput } from "@/attachments/types";
 import { __setAttachmentStoreForTests } from "./store";
 import {
@@ -159,7 +160,7 @@ describe("attachment service", () => {
       return { promise, release };
     })();
     const client = {
-      uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      uploadFile: async (input: FileUploadInput) => {
         events.push(`start:${input.fileName}`);
         if (input.fileName === "first.jpg") {
           await firstGate.promise;
@@ -172,7 +173,7 @@ describe("attachment service", () => {
             id: `upload_${input.fileName}`,
             fileName: input.fileName,
             mimeType: input.mimeType,
-            size: input.bytes.byteLength,
+            size: input.bytes?.byteLength ?? 0,
             path: `/home/user/.paseo/uploads/upload_${input.fileName}/${input.fileName}`,
           },
           error: null,
@@ -234,7 +235,7 @@ describe("attachment service", () => {
     const uploadCalls: string[] = [];
     const modernClient = {
       getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
-      uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+      uploadFile: async (input: FileUploadInput) => {
         uploadCalls.push(input.fileName);
         return {
           requestId: "req-modern",
@@ -243,7 +244,7 @@ describe("attachment service", () => {
             id: "upload_photo",
             fileName: input.fileName,
             mimeType: input.mimeType,
-            size: input.bytes.byteLength,
+            size: input.bytes?.byteLength ?? 0,
             path: "/home/user/.paseo/uploads/upload_photo/photo.jpg",
           },
           error: null,

@@ -2928,6 +2928,10 @@ export const ar: TranslationResources = {
         description: "أعد تشغيل دليل الترحيب",
         action: "عرض",
       },
+      fileUploadLimit: {
+        label: "حد رفع الملفات",
+        description: "أكبر ملف يرسله هذا الجهاز إلى المضيف",
+      },
       pluginExecutionBypass: {
         label: "تشغيل الإضافات دون سؤال",
         description:
