@@ -4,6 +4,12 @@ import { fileURLToPath } from "node:url";
 import { pcm16leToFloat32 } from "../../../audio.js";
 import type { TurnDetectionSession } from "../../../turn-detection-provider.js";
 import { loadSherpaOnnxNode } from "./sherpa-onnx-node-loader.js";
+import {
+  SmartEndMonitor,
+  type SmartEndMonitorConfig,
+  type SmartEndPredict,
+} from "../smart-turn/smart-end-monitor.js";
+import { loadSharedSmartTurnModel } from "../smart-turn/smart-turn-model.js";
 
 const DEFAULT_SAMPLE_RATE = 16000;
 const DEFAULT_BUFFER_SIZE_SECONDS = 60;
@@ -53,6 +59,10 @@ export interface SherpaSileroVadSessionConfig {
   bufferSizeInSeconds?: number;
   confirmMs?: number;
   silenceMs?: number;
+  /** Loads the Smart Turn predictor for smart end-of-talk; `null` when it is unavailable. */
+  loadSmartTurn?: () => Promise<{ predict: SmartEndPredict } | null>;
+  /** Overrides for the smart end-of-talk timings; measurements and tests only. */
+  smartEndTuning?: Pick<SmartEndMonitorConfig, "pauseMs" | "backstopMs" | "threshold">;
 }
 
 type VadPhase =
@@ -68,24 +78,32 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
   private readonly inputBuffer: SherpaCircularBufferHandle;
   private readonly windowSize: number;
   private readonly msPerWindow: number;
-  private readonly confirmMs: number;
+  private readonly defaultConfirmMs: number;
+  private confirmMs: number;
   private readonly silenceMs: number;
   private connected = false;
   private phase: VadPhase = { state: "idle" };
   private windowTimestamp = 0;
   private readonly logger;
+  private readonly loadSmartTurn: () => Promise<{ predict: SmartEndPredict } | null>;
+  private readonly smartEndTuning: SherpaSileroVadSessionConfig["smartEndTuning"];
+  private smartEndWanted = false;
+  private smartEnd: SmartEndMonitor | null = null;
 
   constructor(params: {
-    logger: { debug: (...args: unknown[]) => void };
+    logger: { debug: (...args: unknown[]) => void; warn: (...args: unknown[]) => void };
     config?: SherpaSileroVadSessionConfig;
   }) {
     super();
     this.logger = params.logger;
     const config = params.config ?? {};
+    this.loadSmartTurn = config.loadSmartTurn ?? (() => loadSharedSmartTurnModel(params.logger));
+    this.smartEndTuning = config.smartEndTuning;
     this.requiredSampleRate = config.sampleRate ?? DEFAULT_SAMPLE_RATE;
     this.windowSize = config.windowSize ?? DEFAULT_WINDOW_SIZE;
     this.msPerWindow = (this.windowSize / this.requiredSampleRate) * 1000;
-    this.confirmMs = config.confirmMs ?? DEFAULT_CONFIRM_MS;
+    this.defaultConfirmMs = config.confirmMs ?? DEFAULT_CONFIRM_MS;
+    this.confirmMs = this.defaultConfirmMs;
     this.silenceMs = config.silenceMs ?? DEFAULT_SILENCE_MS;
 
     const threshold = config.threshold ?? DEFAULT_SILERO_THRESHOLD;
@@ -147,6 +165,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
         const window = this.inputBuffer.get(this.inputBuffer.head(), this.windowSize, false);
         this.inputBuffer.pop(this.windowSize);
         this.vad.acceptWaveform(window);
+        this.smartEnd?.pushAudio(window);
         this.windowTimestamp += this.msPerWindow;
         windowsProcessed++;
         this.stepStateMachine();
@@ -186,13 +205,49 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
       // ignore native cleanup failures
     } finally {
       this.phase = { state: "idle" };
+      this.smartEnd?.reset();
     }
+  }
+
+  setSpeechConfirmMs(ms: number | null): void {
+    this.confirmMs = ms ?? this.defaultConfirmMs;
+    this.logger.debug({ confirmMs: this.confirmMs }, "[VAD] speech confirm window changed");
+  }
+
+  /**
+   * Smart end-of-talk: after a short quiet the Smart Turn model decides whether the speaker is
+   * done, instead of a fixed second of silence. Until the model has loaded (or when it cannot),
+   * the fixed rule stays.
+   */
+  setSmartEnd(enabled: boolean): void {
+    if (enabled === this.smartEndWanted) return;
+    this.smartEndWanted = enabled;
+    if (!enabled) {
+      this.smartEnd = null;
+      return;
+    }
+    void this.startSmartEnd();
+  }
+
+  private async startSmartEnd(): Promise<void> {
+    const model = await this.loadSmartTurn();
+    if (!model || !this.smartEndWanted || this.smartEnd) return;
+    this.smartEnd = new SmartEndMonitor({
+      ...this.smartEndTuning,
+      fallbackSilenceMs: this.silenceMs,
+      predict: (samples) => model.predict(samples),
+      onFailure: (error) =>
+        this.logger.warn({ err: error }, "[VAD] Smart Turn failed; using the plain silence rule"),
+      onVerdict: (verdict) => this.logger.debug(verdict, "[VAD] Smart Turn verdict"),
+    });
   }
 
   close(): void {
     this.reset();
     this.connected = false;
     this.windowTimestamp = 0;
+    this.smartEndWanted = false;
+    this.smartEnd = null;
   }
 
   private stepStateMachine(): void {
@@ -203,6 +258,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
       case "idle": {
         if (detected) {
           this.logger.debug({ now }, "[VAD] idle → confirming (detection started)");
+          this.smartEnd?.markTurnStart();
           this.phase = { state: "confirming", startedAt: now };
         }
         break;
@@ -240,6 +296,7 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
 
       case "ending": {
         if (detected) {
+          this.smartEnd?.cancelPause();
           this.logger.debug(
             { elapsed: now - this.phase.startedAt },
             "[VAD] ending → speaking (speech resumed)",
@@ -248,7 +305,10 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
           break;
         }
         const elapsed = now - this.phase.startedAt;
-        if (elapsed >= this.silenceMs) {
+        const stop = this.smartEnd
+          ? this.smartEnd.step(elapsed) === "stop"
+          : elapsed >= this.silenceMs;
+        if (stop) {
           this.logger.debug(
             { elapsed, silenceMs: this.silenceMs },
             "[VAD] ending → idle (speech stopped)",

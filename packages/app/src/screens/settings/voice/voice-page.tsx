@@ -12,6 +12,7 @@ import {
 } from "@/components/settings";
 import { Alert } from "@/components/ui/alert";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/contexts/toast-api-context";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -19,6 +20,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
 import { useLocalSpeechModels } from "./use-local-speech-models";
+import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
 import {
   getSpeechSite,
   summarizeSpeechSite,
@@ -27,7 +29,27 @@ import {
 } from "./voice-settings";
 
 type SavePatch = (patch: SpeechSettingsPatch) => Promise<unknown>;
+type VoiceSendMode = "auto" | "over";
+type VoiceListenMode = "always" | "wake";
+// Reply window steps in seconds; any other number in config.json shows as its own option.
+const REPLY_WINDOW_SECONDS = [0, 5, 8, 15];
+const DEFAULT_REPLY_WINDOW_SECONDS = 8;
+// Read-back speed steps; any other number in config.json shows as its own "<n>x" option.
+const SPEECH_SPEEDS = [1, 1.2, 1.4];
 const EMPTY_ENV_OVERRIDES: Record<string, string> = {};
+// Provisional pair (Q226); any "<provider>/<model>" in config.json works and shows as Custom.
+const SIDE_HELPER_MODELS = [
+  {
+    value: "omp/anthropic/claude-haiku-5-5",
+    label: "Haiku 5.5",
+    testID: "voice-side-helper-haiku",
+  },
+  {
+    value: "omp/anthropic/claude-sonnet-5-5",
+    label: "Sonnet 5.5",
+    testID: "voice-side-helper-sonnet",
+  },
+];
 
 // The sheet mounts fresh for every open (docs/forms.md); `openCount` keys each mount.
 interface OpenSheet {
@@ -45,6 +67,14 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const toast = useToast();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supported = useHostFeature(serverId, "speechSettings");
+  const sendModeSupported = useHostFeature(serverId, "voiceSendMode");
+  const sideHelperSupported = useHostFeature(serverId, "voiceSideHelper");
+  const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
+  const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
+  const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
+  const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
+  const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");
+  const micFlowSupported = useHostFeature(serverId, "voiceMicFlow");
   const { config, patchConfig } = useDaemonConfig(serverId);
   const localModels = useLocalSpeechModels(serverId);
   const { refresh: refreshModels } = localModels;
@@ -72,6 +102,42 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setVoiceModeEnabled = useCallback(
     (enabled: boolean) => saveSwitch({ voiceMode: { enabled } }),
+    [saveSwitch],
+  );
+  const setSendMode = useCallback(
+    (sendMode: VoiceSendMode) => saveSwitch({ voiceMode: { sendMode } }),
+    [saveSwitch],
+  );
+  const setListenMode = useCallback(
+    (listenMode: VoiceListenMode) => saveSwitch({ voiceMode: { listenMode } }),
+    [saveSwitch],
+  );
+  const setReplyWindowSeconds = useCallback(
+    (replyWindowSeconds: number) => saveSwitch({ voiceMode: { replyWindowSeconds } }),
+    [saveSwitch],
+  );
+  const setSendBeep = useCallback(
+    (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setThinkingSound = useCallback(
+    (thinkingSound: boolean) => saveSwitch({ voiceMode: { thinkingSound } }),
+    [saveSwitch],
+  );
+  const setSmartEnd = useCallback(
+    (smartEnd: boolean) => saveSwitch({ voiceMode: { smartEnd } }),
+    [saveSwitch],
+  );
+  const setWakeWord = useCallback(
+    (wakeWord: boolean) => saveSwitch({ voiceMode: { wakeWord } }),
+    [saveSwitch],
+  );
+  const setSpeechSpeed = useCallback(
+    (speechSpeed: number) => saveSwitch({ voiceMode: { speechSpeed } }),
+    [saveSwitch],
+  );
+  const setSideHelperModel = useCallback(
+    (sideHelperModel: string) => saveSwitch({ voiceMode: { sideHelperModel } }),
     [saveSwitch],
   );
   const openSheet = useCallback((siteId: SpeechSiteId) => {
@@ -143,6 +209,60 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
             value={features.voiceMode.enabled}
             onChange={setVoiceModeEnabled}
           />
+          {sendModeSupported ? (
+            <SendModeRow
+              value={features.voiceMode.sendMode === "over" ? "over" : "auto"}
+              onChange={setSendMode}
+            />
+          ) : null}
+          {sendBeepSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.sendBeep")}
+              hint={t("settings.voice.voiceMode.sendBeepHint")}
+              envVar={undefined}
+              value={features.voiceMode.sendBeep !== false}
+              onChange={setSendBeep}
+              testID="voice-send-beep"
+            />
+          ) : null}
+          {thinkingSoundSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.thinkingSound")}
+              hint={t("settings.voice.voiceMode.thinkingSoundHint")}
+              envVar={undefined}
+              value={features.voiceMode.thinkingSound === true}
+              onChange={setThinkingSound}
+              testID="voice-thinking-sound"
+            />
+          ) : null}
+          {smartEndSupported ? (
+            <FeatureSwitchRow
+              label={t("settings.voice.voiceMode.smartEnd")}
+              hint={t("settings.voice.voiceMode.smartEndHint")}
+              envVar={undefined}
+              value={features.voiceMode.smartEnd === true}
+              onChange={setSmartEnd}
+              testID="voice-smart-end"
+            />
+          ) : null}
+          {micFlowRows(micFlowSupported, features.voiceMode, {
+            setListenMode,
+            setReplyWindowSeconds,
+          })}
+          <WakeWordRow
+            serverId={serverId}
+            value={features.voiceMode.wakeWord !== false}
+            onChange={setWakeWord}
+          />
+          {speechSpeedSupported && features.voiceMode.speechSpeed !== undefined ? (
+            <SpeechSpeedRow value={features.voiceMode.speechSpeed} onChange={setSpeechSpeed} />
+          ) : null}
+          {sideHelperSupported && features.voiceMode.sideHelperModel ? (
+            <SideHelperModelRow
+              value={features.voiceMode.sideHelperModel}
+              onChange={setSideHelperModel}
+            />
+          ) : null}
           {siteRow("voiceMode.stt", t("settings.voice.sites.voiceModeStt"))}
           {siteRow("voiceMode.tts", t("settings.voice.sites.voiceModeTts"))}
         </SettingsCard>
@@ -154,6 +274,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           siteId={sheet.siteId}
           site={sheetSite}
           envOverrides={envOverrides}
+          elevenLabsSupported={elevenLabsSupported}
           localModels={localModels}
           visible={sheet.visible}
           onClose={closeSheet}
@@ -176,22 +297,239 @@ function siteLabel(t: TFunction, siteId: SpeechSiteId): string {
   }
 }
 
+/** Hidden unless the host stores the switch and this device can run the detector. */
+function WakeWordRow({
+  serverId,
+  value,
+  onChange,
+}: {
+  serverId: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useWakeWordSupported(serverId);
+  if (!supported) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.wakeWord")}
+      hint={t("settings.voice.voiceMode.wakeWordHint")}
+      envVar={undefined}
+      value={value}
+      onChange={onChange}
+      testID="voice-wake-word"
+    />
+  );
+}
+
+function SendModeRow({
+  value,
+  onChange,
+}: {
+  value: VoiceSendMode;
+  onChange: (value: VoiceSendMode) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.sendMode")}
+      hint={
+        value === "over"
+          ? t("settings.voice.voiceMode.sendModeOverHint")
+          : t("settings.voice.voiceMode.sendModeAutoHint")
+      }
+      testID="voice-send-mode"
+    >
+      <SegmentedControl<VoiceSendMode>
+        value={value}
+        onValueChange={onChange}
+        options={[
+          {
+            value: "auto",
+            label: t("settings.voice.voiceMode.sendModeAuto"),
+            testID: "voice-send-mode-auto",
+          },
+          {
+            value: "over",
+            label: t("settings.voice.voiceMode.sendModeOver"),
+            testID: "voice-send-mode-over",
+          },
+        ]}
+      />
+    </SettingsRow>
+  );
+}
+
+/**
+ * The Mic row, and Listen after reply under it in wake mode, on a host that has the mic flow.
+ * An array, not a fragment, so the card draws a divider between the two rows.
+ */
+function micFlowRows(
+  supported: boolean,
+  voiceMode: { listenMode?: string; replyWindowSeconds?: number },
+  actions: {
+    setListenMode: (value: VoiceListenMode) => void;
+    setReplyWindowSeconds: (value: number) => void;
+  },
+) {
+  if (!supported) return null;
+  const listenMode = voiceMode.listenMode === "wake" ? "wake" : "always";
+  const rows = [
+    <ListenModeRow key="listen-mode" value={listenMode} onChange={actions.setListenMode} />,
+  ];
+  if (listenMode === "wake") {
+    rows.push(
+      <ReplyWindowRow
+        key="reply-window"
+        value={voiceMode.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS}
+        onChange={actions.setReplyWindowSeconds}
+      />,
+    );
+  }
+  return rows;
+}
+
+function ListenModeRow({
+  value,
+  onChange,
+}: {
+  value: VoiceListenMode;
+  onChange: (value: VoiceListenMode) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.listenMode")}
+      hint={
+        value === "wake"
+          ? t("settings.voice.voiceMode.listenModeWakeHint")
+          : t("settings.voice.voiceMode.listenModeAlwaysHint")
+      }
+      testID="voice-listen-mode"
+    >
+      <SegmentedControl<VoiceListenMode>
+        value={value}
+        onValueChange={onChange}
+        options={[
+          {
+            value: "always",
+            label: t("settings.voice.voiceMode.listenModeAlways"),
+            testID: "voice-listen-mode-always",
+          },
+          {
+            value: "wake",
+            label: t("settings.voice.voiceMode.listenModeWake"),
+            testID: "voice-listen-mode-wake",
+          },
+        ]}
+      />
+    </SettingsRow>
+  );
+}
+
+function ReplyWindowRow({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const { t } = useTranslation();
+  const steps = REPLY_WINDOW_SECONDS.includes(value)
+    ? REPLY_WINDOW_SECONDS
+    : [...REPLY_WINDOW_SECONDS, value];
+  const handleChange = useCallback((next: string) => onChange(Number(next)), [onChange]);
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.replyWindow")}
+      hint={t("settings.voice.voiceMode.replyWindowHint")}
+      testID="voice-reply-window"
+    >
+      <SegmentedControl<string>
+        value={String(value)}
+        onValueChange={handleChange}
+        options={steps.map((seconds) => ({
+          value: String(seconds),
+          label:
+            seconds === 0
+              ? t("settings.voice.voiceMode.replyWindowOff")
+              : t("settings.voice.voiceMode.replyWindowSeconds", { seconds }),
+          testID: `voice-reply-window-${seconds}`,
+        }))}
+      />
+    </SettingsRow>
+  );
+}
+
+function SpeechSpeedRow({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const { t } = useTranslation();
+  const speeds = SPEECH_SPEEDS.includes(value) ? SPEECH_SPEEDS : [...SPEECH_SPEEDS, value];
+  const handleChange = useCallback((next: string) => onChange(Number(next)), [onChange]);
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.speechSpeed")}
+      hint={t("settings.voice.voiceMode.speechSpeedHint")}
+      testID="voice-speech-speed"
+    >
+      <SegmentedControl<string>
+        value={String(value)}
+        onValueChange={handleChange}
+        options={speeds.map((speed) => ({
+          value: String(speed),
+          label: speed === 1 ? t("settings.voice.voiceMode.speechSpeedNormal") : `${speed}x`,
+          testID: `voice-speech-speed-${speed}`,
+        }))}
+      />
+    </SettingsRow>
+  );
+}
+
+function SideHelperModelRow({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const { t } = useTranslation();
+  const known = SIDE_HELPER_MODELS.some((model) => model.value === value);
+  const options = known
+    ? SIDE_HELPER_MODELS
+    : [
+        ...SIDE_HELPER_MODELS,
+        {
+          value,
+          label: t("settings.voice.voiceMode.sideHelperModelCustom"),
+          testID: "voice-side-helper-custom",
+        },
+      ];
+  return (
+    <SettingsRow
+      label={t("settings.voice.voiceMode.sideHelperModel")}
+      hint={t("settings.voice.voiceMode.sideHelperModelHint")}
+      testID="voice-side-helper-model"
+    >
+      <SegmentedControl<string> value={value} onValueChange={onChange} options={options} />
+    </SettingsRow>
+  );
+}
+
 function FeatureSwitchRow({
   label,
   hint,
   envVar,
   value,
   onChange,
+  testID,
 }: {
   label: string;
   hint: string;
   envVar: string | undefined;
   value: boolean;
   onChange: (value: boolean) => void;
+  testID?: string;
 }) {
   const { t } = useTranslation();
   return (
-    <SettingsRow label={label} hint={envVar ? t("settings.voice.setBy", { name: envVar }) : hint}>
+    <SettingsRow
+      label={label}
+      hint={envVar ? t("settings.voice.setBy", { name: envVar }) : hint}
+      testID={testID}
+    >
       <Switch
         value={value}
         onValueChange={onChange}
@@ -236,6 +574,13 @@ function summaryLabel(t: TFunction, summary: SpeechSiteSummary): string {
       return `${t("settings.voice.providers.openai")} · ${
         summary.missingKey ? t("settings.voice.openai.missingKey") : summary.model
       }`;
+    case "elevenlabs":
+      if (summary.missingKey) {
+        return `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.openai.missingKey")}`;
+      }
+      return summary.route === "openrouter"
+        ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.elevenlabs.route.openrouter")}`
+        : t("settings.voice.providers.elevenlabs");
     case "unknown":
       return t("settings.voice.unknownProvider", { provider: summary.provider });
   }

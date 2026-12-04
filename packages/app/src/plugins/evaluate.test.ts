@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 // eslint-disable-next-line no-restricted-imports -- verify plugin runtime does not leak raw ReactNative.
 import * as ReactNative from "react-native";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import {
   OMITTED_REACT_NATIVE_EXPORTS,
@@ -10,9 +10,13 @@ import {
   runPluginClientBundle,
   type PluginClientRuntime,
 } from "./evaluate";
+import { applyPluginSkin } from "@/skins/plugin-cache";
+
+vi.mock("@/skins/plugin-cache", () => ({ applyPluginSkin: vi.fn(async () => {}) }));
 
 const runtime = {
   paseo: {},
+  serverId: "host-a",
   async rpc() {},
   openSettings() {},
   openScreen() {},
@@ -111,6 +115,7 @@ describe("evaluatePluginClientBundle", () => {
           plugin.addSidebarHeaderItem({ id: "main", title: "Main", Component }),
           plugin.addSidebarFooterItem({ id: "status", title: "Status", Component }),
           plugin.addWorkspaceRowBadgeItem({ id: "status", title: "Status", icon: "Blocks", Component }),
+          plugin.addComposerPillItem({ id: "pill-item", title: "Pill", Component }),
           plugin.addWorkspacePanel({ id: "panel", title: "Panel", icon: "Blocks", context: "workspace", Component }),
           plugin.addCommandCenterItem({ id: "command", title: "Command", icon: "Blocks", context: "global", onSelect() {} }),
           plugin.addSlashCommand({ name: "review", description: "Review", argumentHint: "", context: "workspace", onSubmit() {} }),
@@ -144,6 +149,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
         plugin.clientSlashCommands,
@@ -166,6 +172,7 @@ describe("evaluatePluginClientBundle", () => {
         plugin.sidebarItems.header,
         plugin.sidebarItems.footer,
         plugin.workspaceRowBadgeItems,
+        plugin.composerPillItems,
         plugin.workspacePanels,
         plugin.commandCenterItems,
         plugin.clientSlashCommands,
@@ -335,6 +342,118 @@ describe("evaluatePluginClientBundle", () => {
     ).toThrow("Workspace row badge item status is not a component");
   });
 
+  it("collects needs you items and rejects one without a count hook", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        function Item() { return null; }
+        function useLate() { return 2; }
+        plugin.addNeedsYouItem({ id: "tasks", title: " Tasks ", icon: "Blocks", useCount: useLate, Component: Item });
+      `),
+    );
+    expect(plugin.needsYouItems?.map(({ id, title }) => ({ id, title }))).toEqual([
+      { id: "tasks", title: "Tasks" },
+    ]);
+    expect(plugin.needsYouItems?.[0]?.useCount({} as never)).toBe(2);
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          function Item() { return null; }
+          plugin.addNeedsYouItem({ id: "tasks", title: "Tasks", icon: "Blocks", useCount: 2, Component: Item });
+        `),
+      ),
+    ).toThrow("Needs you item tasks has no useCount");
+  });
+
+  it("collects project rail items and rejects duplicate and malformed ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        function useBadge() { return null; }
+        plugin.addProjectRailItem({ id: "accounts", title: " Accounts ", icon: "Gauge", screen: "accounts", useBadge });
+      `),
+    );
+    expect(
+      plugin.projectRailItems.map(({ id, title, icon, screen, useBadge }) => ({
+        id,
+        title,
+        icon,
+        screen,
+        hasBadge: typeof useBadge === "function",
+      })),
+    ).toEqual([
+      { id: "accounts", title: "Accounts", icon: "Gauge", screen: "accounts", hasBadge: true },
+    ]);
+
+    const item = (fields: string) => bundle(`plugin.addProjectRailItem({ ${fields} });`);
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          plugin.addProjectRailItem({ id: "accounts", title: "One", icon: "Gauge", screen: "a" });
+          plugin.addProjectRailItem({ id: "accounts", title: "Two", icon: "Gauge", screen: "a" });
+        `),
+      ),
+    ).toThrow("Duplicate project rail item: accounts");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        item(`id: "a", title: " ", icon: "Gauge", screen: "a"`),
+      ),
+    ).toThrow("Project rail item a has no title");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        item(`id: "a", title: "A", icon: "Gauge", screen: " "`),
+      ),
+    ).toThrow("Invalid project rail item a screen");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        item(`id: "a", title: "A", icon: "Gauge", screen: "a", useBadge: 3`),
+      ),
+    ).toThrow("Project rail item a useBadge is not a function");
+  });
+
+  it("collects composer pill items, releases ids on removal, and rejects invalid or duplicate ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        const Item = require("react").memo(function Item() { return null; });
+        const remove = plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
+        remove();
+        plugin.addComposerPillItem({ id: "inbox", title: " Inbox ", Component: Item });
+      `),
+    );
+    expect(plugin.composerPillItems.map(({ id, title }) => ({ id, title }))).toEqual([
+      { id: "inbox", title: "Inbox" },
+    ]);
+
+    const item = (fields: string) =>
+      bundle(`function Item() { return null; } plugin.addComposerPillItem({ ${fields} });`);
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          function Item() { return null; }
+          plugin.addComposerPillItem({ id: "inbox", title: "One", Component: Item });
+          plugin.addComposerPillItem({ id: "inbox", title: "Two", Component: Item });
+        `),
+      ),
+    ).toThrow("Duplicate composer pill item: inbox");
+    expect(() =>
+      evaluatePluginClientBundle("example", item(`id: "Inbox", title: "Inbox", Component: Item`)),
+    ).toThrow("Invalid composer pill item id: Inbox");
+    expect(() =>
+      evaluatePluginClientBundle("example", item(`id: "inbox", title: " ", Component: Item`)),
+    ).toThrow("Composer pill item inbox has no title");
+    expect(() =>
+      evaluatePluginClientBundle("example", item(`id: "inbox", title: "Inbox", Component: "Item"`)),
+    ).toThrow("Composer pill item inbox is not a component");
+  });
+
   it("expands the addSurface and addSidebarItem aliases to a screen and a legacy header item", () => {
     const plugin = evaluatePluginClientBundle(
       "example",
@@ -473,6 +592,42 @@ describe("evaluatePluginClientBundle", () => {
       { id: "agent", context: "agent" },
       { id: "legacy", context: "agent" },
     ]);
+  });
+
+  it("collects params schema and identity on workspace and agent panels and rejects invalid values", () => {
+    const plugin = evaluatePluginClientBundle(
+      "panels",
+      bundle(`
+      const { z } = require("zod");
+      const Component = () => null;
+      const schema = z.object({ prNumber: z.number() });
+      const identity = (p) => String(p.prNumber);
+      plugin.addWorkspacePanel({ id: "pr", title: "PR", icon: "File", params: schema, identity, Component });
+      plugin.addAgentPanel({ id: "review", title: "Review", icon: "File", params: schema, identity, Component });
+    `),
+    );
+    expect(plugin.workspacePanels[0]?.paramsSchema).toBeDefined();
+    expect(plugin.workspacePanels[0]?.identity).toBeTypeOf("function");
+    expect(plugin.workspacePanels[1]?.paramsSchema).toBeDefined();
+    expect(plugin.workspacePanels[1]?.identity).toBeTypeOf("function");
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "panels",
+        bundle(`
+        plugin.addWorkspacePanel({ id: "bad-schema", title: "Bad", icon: "File", params: {}, Component: () => null });
+      `),
+      ),
+    ).toThrow("Workspace panel bad-schema has invalid params schema");
+
+    expect(() =>
+      evaluatePluginClientBundle(
+        "panels",
+        bundle(`
+        plugin.addWorkspacePanel({ id: "bad-identity", title: "Bad", icon: "File", identity: "nope", Component: () => null });
+      `),
+      ),
+    ).toThrow("Workspace panel bad-identity has invalid identity function");
   });
 
   it("registers inline SVG and component icons", () => {
@@ -798,10 +953,10 @@ describe("evaluatePluginClientBundle", () => {
     const plugin = evaluatePluginClientBundle(
       "example",
       `(function(require) {
-        const { Icon, ProviderIcon, Modal, useToast, SettingsSection, SidebarRow, StreamedText } = require("@getpaseo/plugin/client/ui");
+        const { Icon, ProviderIcon, Modal, useToast, SettingsSection, SidebarRow, ComposerPill, StreamedText } = require("@getpaseo/plugin/client/ui");
         const module = { exports: {} };
         module.exports.default = function(plugin) {
-          if (typeof Icon !== "function" || typeof ProviderIcon !== "function" || typeof Modal !== "function" || typeof Modal.Content !== "function" || typeof useToast !== "function" || typeof SettingsSection !== "function" || typeof SidebarRow !== "function" || typeof StreamedText !== "function") {
+          if (typeof Icon !== "function" || typeof ProviderIcon !== "function" || typeof Modal !== "function" || typeof Modal.Content !== "function" || typeof useToast !== "function" || typeof SettingsSection !== "function" || typeof SidebarRow !== "function" || typeof ComposerPill !== "function" || typeof StreamedText !== "function") {
             throw new Error("React Native plugin UI is incomplete");
           }
           plugin.addSurface("main", function Surface() { return null; });
@@ -1074,6 +1229,94 @@ it("binds imported getters to each originating installation across delayed callb
   ]);
   await first.cleanup();
   await second.cleanup();
+});
+
+describe("skins", () => {
+  const SKIN = `{
+    id: "dusk",
+    name: " Dusk ",
+    version: "1",
+    appearance: "dark",
+    focal: { x: 0.25, y: 0.5 },
+    loadImage: async () => ({ base64: "AA==", mimeType: "image/png" }),
+  }`;
+
+  beforeEach(() => {
+    vi.mocked(applyPluginSkin).mockClear();
+  });
+
+  it("collects a contributed skin and releases it on removal", () => {
+    const plugin = evaluatePluginClientBundle(
+      "skins",
+      bundle(`globalThis.__skinRemove = plugin.addSkin(${SKIN})`),
+    );
+    expect(plugin.skins).toHaveLength(1);
+    expect(plugin.skins[0]).toMatchObject({ id: "dusk", name: "Dusk", appearance: "dark" });
+    (globalThis as unknown as { __skinRemove: () => void }).__skinRemove();
+    expect(plugin.skins).toEqual([]);
+  });
+
+  it("rejects a duplicate skin id", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "skins",
+        bundle(`const skin = ${SKIN}; plugin.addSkin(skin); plugin.addSkin(skin);`),
+      ),
+    ).toThrow("Duplicate skin: dusk");
+  });
+
+  it("rejects a focal point outside 0-1", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "skins",
+        bundle(`plugin.addSkin({ ...${SKIN}, focal: { x: 2, y: 0.5 } })`),
+      ),
+    ).toThrow();
+  });
+
+  it("rejects a skin without loadImage", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "skins",
+        bundle(`const { loadImage, ...skin } = ${SKIN}; plugin.addSkin(skin)`),
+      ),
+    ).toThrow();
+  });
+
+  it("rejects a non-https attribution link", () => {
+    expect(() =>
+      evaluatePluginClientBundle(
+        "skins",
+        bundle(`plugin.addSkin({ ...${SKIN}, attribution: { sourceUrl: "http://example.com" } })`),
+      ),
+    ).toThrow();
+  });
+
+  it("rejects applySkin for an id this plugin never registered", async () => {
+    const plugin = evaluatePluginClientBundle("skins", bundle(`globalThis.__skinContext = plugin`));
+    const context = (
+      globalThis as unknown as { __skinContext: { applySkin(id: string): Promise<void> } }
+    ).__skinContext;
+    await expect(context.applySkin("missing")).rejects.toThrow("Unknown skin: missing");
+    expect(applyPluginSkin).not.toHaveBeenCalled();
+    await plugin.cleanup();
+  });
+
+  it("applies a registered skin under the plugin-scoped id on the installing host", async () => {
+    evaluatePluginClientBundle(
+      "skins",
+      bundle(`plugin.addSkin(${SKIN}); globalThis.__skinContext = plugin`),
+    );
+    const context = (
+      globalThis as unknown as { __skinContext: { applySkin(id: string): Promise<void> } }
+    ).__skinContext;
+    await context.applySkin("dusk");
+    expect(applyPluginSkin).toHaveBeenCalledWith({
+      id: "skins/skin/dusk",
+      serverId: "host-a",
+      contribution: expect.objectContaining({ id: "dusk" }),
+    });
+  });
 });
 
 describe("file panels", () => {

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
+import type {
+  AgentBackgroundWorkItemPayload,
+  AgentBackgroundWorkSummary,
+} from "@getpaseo/protocol/messages";
+
+/** A registered script's state on its item (see script-jobs/). */
+export type AgentBackgroundWorkJob = NonNullable<AgentBackgroundWorkItemPayload["job"]>;
 
 export interface AgentBackgroundWorkInput {
   id: string;
@@ -8,16 +14,26 @@ export interface AgentBackgroundWorkInput {
   description: string | null;
   command?: string;
   canStop?: boolean;
+  /** The last lines the work printed, oldest first, at most 20. */
+  outputTail?: string[];
+  /** The agent's turn is blocked until this work ends. */
+  waitedOn?: boolean;
 }
 
 export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
+  /** The page the work is about, when it has one (a watched pull request). */
+  url?: string;
   startedAt: string;
+  nextRunAt?: string;
+  /** Listed, not running; see `countsAsRunning`. */
+  idle?: boolean;
   stopToken?: string;
+  job?: AgentBackgroundWorkJob;
 }
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "heartbeat" | "change-request-watch";
+  namespace: "heartbeat" | "change-request-watch" | "script-job";
   id: string;
 }
 
@@ -25,7 +41,15 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   kind: string;
   description: string | null;
   startedAt: string;
+  /** Scheduled work: when it next fires. */
+  nextRunAt?: string;
+  url?: string;
+  /** What the work delivered so far, oldest first, at most 20. */
+  outputTail?: string[];
   countsAsRunning?: boolean;
+  /** False for work the daemon cannot stop itself; absent means it can. */
+  canStop?: boolean;
+  job?: AgentBackgroundWorkJob;
   stop: () => Promise<void>;
 }
 
@@ -82,6 +106,8 @@ export class AgentBackgroundWorkStore {
         kind: input.kind,
         description: input.description,
         ...(input.command ? { command: input.command } : {}),
+        ...(input.outputTail?.length ? { outputTail: input.outputTail } : {}),
+        ...(input.waitedOn ? { waitedOn: true } : {}),
         ...(input.canStop
           ? { canStop: true, stopToken: previousById.get(id)?.stopToken ?? randomUUID() }
           : {}),
@@ -94,7 +120,19 @@ export class AgentBackgroundWorkStore {
   }
 
   setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): AgentBackgroundWorkItem[] | null {
-    const { agentId, kind, description, startedAt, countsAsRunning = true, stop } = input;
+    const {
+      agentId,
+      kind,
+      description,
+      startedAt,
+      nextRunAt,
+      url,
+      outputTail,
+      countsAsRunning = true,
+      canStop = true,
+      job,
+      stop,
+    } = input;
     const id = daemonItemId(input);
     const items = this.daemonItems.get(agentId) ?? new Map<string, DaemonBackgroundWork>();
     const previous = items.get(id);
@@ -102,9 +140,13 @@ export class AgentBackgroundWorkStore {
       id,
       kind,
       description,
+      ...(url ? { url } : {}),
+      ...(outputTail?.length ? { outputTail } : {}),
       startedAt,
-      canStop: true,
-      stopToken: previous?.item.stopToken ?? randomUUID(),
+      ...(nextRunAt ? { nextRunAt } : {}),
+      ...(countsAsRunning ? {} : { idle: true }),
+      ...(canStop ? { canStop: true, stopToken: previous?.item.stopToken ?? randomUUID() } : {}),
+      ...(job ? { job } : {}),
     };
     items.set(id, { item, countsAsRunning, stop });
     this.daemonItems.set(agentId, items);
@@ -152,16 +194,54 @@ export class AgentBackgroundWorkStore {
 
     const count = (items?.length ?? 0) + (daemonItems?.size ?? 0);
     let runningCount = items?.length ?? 0;
+    let nextRunAt: string | undefined;
     for (const work of daemonItems?.values() ?? []) {
       if (work.countsAsRunning) runningCount++;
+      const at = work.item.nextRunAt;
+      if (at && (!nextRunAt || Date.parse(at) < Date.parse(nextRunAt))) nextRunAt = at;
     }
-    return runningCount === count ? { count } : { count, runningCount };
+    const summary: AgentBackgroundWorkSummary = { count };
+    if (runningCount !== count) summary.runningCount = runningCount;
+    if (nextRunAt) summary.nextRunAt = nextRunAt;
+    const waitingOn = waitingOnSummary(items);
+    if (waitingOn) summary.waitingOn = waitingOn;
+    const scriptJobs = scriptJobsSummary(daemonItems);
+    if (scriptJobs.length > 0) summary.scriptJobs = scriptJobs;
+    return summary;
   }
 
   clear(agentId: string): AgentBackgroundWorkItem[] | null {
     if (!this.providerItems.delete(agentId)) return null;
     return this.list(agentId);
   }
+}
+
+/** The first job the provider says the agent's turn is blocked on. */
+function waitingOnSummary(
+  items: readonly AgentBackgroundWorkItem[] | undefined,
+): AgentBackgroundWorkSummary["waitingOn"] {
+  const waited = items?.find((item) => item.waitedOn);
+  if (!waited) return undefined;
+  return { itemId: waited.id, title: waited.description ?? waited.command ?? "" };
+}
+
+/** Script jobs, newest first: the sidebar and the chat name the newest running one. */
+function scriptJobsSummary(
+  daemonItems: ReadonlyMap<string, DaemonBackgroundWork> | undefined,
+): NonNullable<AgentBackgroundWorkSummary["scriptJobs"]> {
+  const jobs: { itemId: string; title: string; running: boolean; startedAt: number }[] = [];
+  for (const { item } of daemonItems?.values() ?? []) {
+    if (!item.job) continue;
+    jobs.push({
+      itemId: item.id,
+      title: item.description ?? "",
+      running: item.job.status === "running",
+      startedAt: Date.parse(item.startedAt),
+    });
+  }
+  return jobs
+    .sort((left, right) => right.startedAt - left.startedAt)
+    .map(({ itemId, title, running }) => ({ itemId, title, running }));
 }
 
 function sameItems(
@@ -177,10 +257,37 @@ function sameItems(
         item.kind === other.kind &&
         item.description === other.description &&
         item.command === other.command &&
+        item.url === other.url &&
         item.canStop === other.canStop &&
         item.stopToken === other.stopToken &&
-        item.startedAt === other.startedAt
+        item.startedAt === other.startedAt &&
+        item.nextRunAt === other.nextRunAt &&
+        item.waitedOn === other.waitedOn &&
+        item.idle === other.idle &&
+        sameJob(item.job, other.job) &&
+        sameLines(item.outputTail, other.outputTail)
       );
     })
   );
+}
+
+function sameJob(
+  left: AgentBackgroundWorkJob | undefined,
+  right: AgentBackgroundWorkJob | undefined,
+) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.logPath === right.logPath &&
+    left.estimateMs === right.estimateMs &&
+    left.status === right.status &&
+    left.endedAt === right.endedAt &&
+    left.summary === right.summary
+  );
+}
+
+function sameLines(left: readonly string[] | undefined, right: readonly string[] | undefined) {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) return false;
+  return left.every((line, index) => line === right[index]);
 }

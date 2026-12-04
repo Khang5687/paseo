@@ -1,6 +1,7 @@
-import type {
-  ResolvedPluginButtonBehavior as PluginButtonBehavior,
-  ResolvedPluginButtonMenuEntry as PluginButtonMenuEntry,
+import {
+  buttonPageId,
+  type ResolvedPluginButtonBehavior as PluginButtonBehavior,
+  type ResolvedPluginButtonMenuEntry as PluginButtonMenuEntry,
 } from "./validation";
 import type { PluginButtonIcon, PluginHostProps } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
@@ -31,7 +32,7 @@ import {
   iconButtonChromeStyle,
   type IconButtonChromeState,
 } from "@/components/ui/icon-button-chrome";
-import { composerPillStyles } from "@/composer/pill-styles";
+import { useComposerPillBody } from "@/composer/pill-styles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
@@ -210,11 +211,6 @@ function ButtonSurfaceBody({
   );
 }
 
-// Prefixed so plugin pages can share a surface with the host's own pages.
-function buttonPageId(key: number, path: readonly string[]): string {
-  return ["plugin-button", key, ...path].join("/");
-}
-
 type RenderButtonPage = (behavior: PluginButtonBehavior, path: readonly string[]) => ReactNode;
 
 /** A page for every menu and popover item below `behavior`, depth first. */
@@ -260,17 +256,18 @@ function ButtonControl({ view }: { view: ButtonView }) {
     (open: boolean) => pluginButtonStore.setOpen(entry.key, open),
     [entry.key],
   );
+  const pillBody = useComposerPillBody();
   const buttonStyle = useCallback(
     ({ hovered, pressed }: { hovered?: boolean; pressed: boolean }) =>
       composer
         ? [
-            composerPillStyles.body,
+            pillBody,
             styles.button,
             (hovered || pressed || entry.open) && styles.active,
             disabled && styles.disabled,
           ]
         : headerButtonStyle(props.layout.compact, { hovered, pressed, open: entry.open }, disabled),
-    [composer, disabled, entry.open, props.layout.compact],
+    [composer, disabled, entry.open, pillBody, props.layout.compact],
   );
   const contents = (
     <>

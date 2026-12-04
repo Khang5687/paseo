@@ -119,4 +119,8 @@ if (process.env.PASEO_SERVE_SIM_PREVIEW === "1") {
   };
 }
 
+// "Hey Jarvis" on web loads its ONNX models and the ONNX Runtime WebAssembly binary as assets
+// (src/voice/wake-word/wake-word-detector.web.ts).
+config.resolver.assetExts = [...new Set([...config.resolver.assetExts, "onnx", "wasm"])];
+
 module.exports = config;

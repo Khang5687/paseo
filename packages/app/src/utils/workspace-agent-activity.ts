@@ -1,3 +1,4 @@
+import { isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
 import { deriveSidebarStateBucket } from "./sidebar-agent-state";
@@ -6,6 +7,20 @@ export interface WorkspaceAgentActivity {
   agentId: string;
   status: WorkspaceDescriptor["status"];
   enteredAt: Date | null;
+  /** Earliest scheduled run among the workspace's root agents, whichever agent is latest. */
+  nextRunAt: string | null;
+  /**
+   * The job the shown agent's turn waits on: its title, or "" when the provider names none.
+   * Null when the agent is not waiting.
+   */
+  waitingOn: string | null;
+  /** "3 of 7 steps" while the shown agent works through its own to-do list; null otherwise. */
+  steps?: { completed: number; total: number } | null;
+  /** A root agent here is paused after its turn (docs/spend.md): the row says "Paused". */
+  paused?: boolean;
+  // Whether any root agent here is a new main agent the user has not opened yet. Any root agent,
+  // not only the latest, so a second agent starting does not hide the first one's highlight.
+  hasUnseenAgent: boolean;
 }
 
 function workspaceAgentStatus(agent: Agent): Agent["status"] {
@@ -13,24 +28,78 @@ function workspaceAgentStatus(agent: Agent): Agent["status"] {
   return agent.status === "running" ? "idle" : agent.status;
 }
 
+/** A visible root agent of its workspace: the agents whose state the workspace row shows. */
+function isWorkspaceActivityRoot(
+  agent: Agent,
+  agents: ReadonlyMap<string, Agent>,
+): agent is Agent & { workspaceId: string } {
+  const parentAgent = agent.parentAgentId ? agents.get(agent.parentAgentId) : undefined;
+  return Boolean(
+    !agent.archivedAt &&
+    !agent.background &&
+    agent.workspaceId &&
+    isWorkspaceRootAgent(agent, parentAgent),
+  );
+}
+
+function keepEarliest(
+  byWorkspaceId: Map<string, string>,
+  workspaceId: string,
+  at: string | undefined,
+) {
+  const earliest = byWorkspaceId.get(workspaceId);
+  if (at && (!earliest || Date.parse(at) < Date.parse(earliest))) {
+    byWorkspaceId.set(workspaceId, at);
+  }
+}
+
+/**
+ * Only an open turn can be blocked on a provider job; idle background work alone keeps the
+ * running ring. A settled chat whose script job runs waits on that job by name
+ * (docs/script-jobs.md).
+ */
+function waitingOnTitle(agent: Agent, status: WorkspaceDescriptor["status"]): string | null {
+  if (agent.turn.phase === "open") return agent.backgroundWork?.waitingOn?.title ?? null;
+  if (status !== "running") return null;
+  return agent.backgroundWork?.scriptJobs?.find((job) => job.running)?.title ?? null;
+}
+
+function todoSteps(agent: Agent): WorkspaceAgentActivity["steps"] {
+  if (agent.status !== "running" || !agent.todoProgress) return undefined;
+  return { completed: agent.todoProgress.completed, total: agent.todoProgress.total };
+}
+
+function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivity): boolean {
+  return (
+    left.agentId === right.agentId &&
+    left.status === right.status &&
+    left.nextRunAt === right.nextRunAt &&
+    left.waitingOn === right.waitingOn &&
+    left.steps?.completed === right.steps?.completed &&
+    left.steps?.total === right.steps?.total &&
+    Boolean(left.paused) === Boolean(right.paused) &&
+    left.hasUnseenAgent === right.hasUnseenAgent
+  );
+}
+
+// oxlint-disable-next-line complexity
 export function buildWorkspaceAgentActivityIndex(
   agents: ReadonlyMap<string, Agent>,
   previous?: ReadonlyMap<string, WorkspaceAgentActivity>,
 ): Map<string, WorkspaceAgentActivity> {
   const activityByWorkspaceId = new Map<string, WorkspaceAgentActivity>();
   const latestActivityAtByWorkspaceId = new Map<string, Date>();
+  const nextRunAtByWorkspaceId = new Map<string, string>();
+  const unseenWorkspaceIds = new Set<string>();
+  const pausedWorkspaceIds = new Set<string>();
 
   for (const agent of agents.values()) {
-    const parentAgent = agent.parentAgentId ? agents.get(agent.parentAgentId) : undefined;
-    if (
-      agent.archivedAt ||
-      agent.background ||
-      !agent.workspaceId ||
-      !isWorkspaceRootAgent(agent, parentAgent)
-    ) {
-      continue;
+    if (!isWorkspaceActivityRoot(agent, agents)) continue;
+    keepEarliest(nextRunAtByWorkspaceId, agent.workspaceId, agent.backgroundWork?.nextRunAt);
+    if (isUnseenAgentLabels(agent.labels)) {
+      unseenWorkspaceIds.add(agent.workspaceId);
     }
-
+    if (agent.pausedAt) pausedWorkspaceIds.add(agent.workspaceId);
     const enteredAt = agent.attentionTimestamp ?? agent.updatedAt;
     const latestActivityAt = latestActivityAtByWorkspaceId.get(agent.workspaceId);
     if (latestActivityAt && enteredAt <= latestActivityAt) {
@@ -49,25 +118,34 @@ export function buildWorkspaceAgentActivityIndex(
       agentId: agent.id,
       status,
       enteredAt,
+      nextRunAt: null,
+      waitingOn: waitingOnTitle(agent, status),
+      steps: todoSteps(agent),
+      hasUnseenAgent: false,
     });
   }
 
   for (const [workspaceId, activity] of activityByWorkspaceId) {
+    activity.nextRunAt = nextRunAtByWorkspaceId.get(workspaceId) ?? null;
+    activity.hasUnseenAgent = unseenWorkspaceIds.has(workspaceId);
+    if (pausedWorkspaceIds.has(workspaceId)) activity.paused = true;
     const previousActivity = previous?.get(workspaceId);
-    if (previousActivity?.status !== activity.status) continue;
-    if (previousActivity.agentId === activity.agentId) {
-      activityByWorkspaceId.set(workspaceId, previousActivity);
-      continue;
-    }
+    if (!previousActivity || previousActivity.status !== activity.status) continue;
     // A working agent bumps `updatedAt` on every usage update, so with two of them in one
     // workspace the latest one alternates. Only an attention event is a new entry time; an
     // `updatedAt` bump keeps the time the workspace entered this status.
-    if (!agents.get(activity.agentId)?.attentionTimestamp) {
-      activityByWorkspaceId.set(workspaceId, {
-        ...activity,
-        enteredAt: previousActivity.enteredAt,
-      });
+    const keepsEnteredAt =
+      previousActivity.agentId === activity.agentId ||
+      !agents.get(activity.agentId)?.attentionTimestamp;
+    if (!keepsEnteredAt) continue;
+    if (sameActivity(previousActivity, activity)) {
+      activityByWorkspaceId.set(workspaceId, previousActivity);
+      continue;
     }
+    activityByWorkspaceId.set(workspaceId, {
+      ...activity,
+      enteredAt: previousActivity.enteredAt,
+    });
   }
 
   if (previous && areWorkspaceAgentActivityIndexesIdentical(previous, activityByWorkspaceId)) {

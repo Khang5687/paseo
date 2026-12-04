@@ -1,3 +1,5 @@
+import { availableParallelism } from "node:os";
+
 import pino from "pino";
 
 import type { StreamingTranscriptionSession } from "../../speech-provider.js";
@@ -7,7 +9,7 @@ import { getLocalSttEngine, getLocalTtsEngine } from "./sherpa/model-catalog.js"
 import { SherpaOfflineRecognizerEngine } from "./sherpa/sherpa-offline-recognizer.js";
 import { SherpaOnnxParakeetSTT } from "./sherpa/sherpa-parakeet-stt.js";
 import { SherpaParakeetRealtimeTranscriptionSession } from "./sherpa/sherpa-parakeet-realtime-session.js";
-import { SherpaOnnxTTS } from "./sherpa/sherpa-tts.js";
+import { defaultTtsThreads, SherpaOnnxTTS } from "./sherpa/sherpa-tts.js";
 import {
   ensureSileroVadModel,
   SherpaSileroTurnDetectionProvider,
@@ -64,12 +66,16 @@ function sttEngineKey(config: LocalSpeechWorkerConfig, modelId: LocalSttModelId)
   return `${config.modelsDir}:${modelId}`;
 }
 
+function ttsThreads(config: LocalSpeechWorkerConfig): number {
+  return config.voiceTtsThreads ?? defaultTtsThreads(availableParallelism());
+}
+
 function ttsKey(config: LocalSpeechWorkerConfig): string {
   return [
     config.modelsDir,
     config.voiceTtsModel,
     config.voiceTtsSpeakerId ?? 0,
-    config.voiceTtsSpeed ?? 1,
+    ttsThreads(config),
   ].join(":");
 }
 
@@ -125,7 +131,7 @@ function getTtsProvider(config: LocalSpeechWorkerConfig): SherpaOnnxTTS {
       modelDir,
       engine: getLocalTtsEngine(ttsModelId(config)),
       speakerId: config.voiceTtsSpeakerId,
-      speed: config.voiceTtsSpeed,
+      numThreads: ttsThreads(config),
     },
     logger,
   );
@@ -235,9 +241,26 @@ type LocalSpeechWorkerSessionRequest = Extract<
       | "session.clear"
       | "session.flush"
       | "session.reset"
+      | "session.confirm"
+      | "session.smart_end"
       | "session.close";
   }
 >;
+
+function applyTurnDetectionOption(
+  session: ReturnType<typeof sessions.get>,
+  message: Extract<
+    LocalSpeechWorkerSessionRequest,
+    { type: "session.confirm" | "session.smart_end" }
+  >,
+): void {
+  if (!session) return;
+  if (message.type === "session.confirm") {
+    if ("setSpeechConfirmMs" in session) session.setSpeechConfirmMs?.(message.confirmMs);
+    return;
+  }
+  if ("setSmartEnd" in session) session.setSmartEnd?.(message.enabled);
+}
 
 function handleSessionRequest(message: LocalSpeechWorkerSessionRequest): void {
   if (message.type === "session.close") {
@@ -271,13 +294,19 @@ function handleSessionRequest(message: LocalSpeechWorkerSessionRequest): void {
         session.reset();
       }
       break;
+    case "session.confirm":
+    case "session.smart_end":
+      applyTurnDetectionOption(session, message);
+      break;
   }
   sendOk(message.requestId);
 }
 
 async function handleRequest(message: LocalSpeechWorkerRequest): Promise<void> {
   if (message.type === "tts.synthesize") {
-    const result = await getTtsProvider(message.config).synthesizeSpeech(message.text);
+    const result = await getTtsProvider(message.config).synthesizeSpeech(message.text, {
+      speed: message.speed,
+    });
     const chunks: Buffer[] = [];
     for await (const chunk of result.stream) {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));

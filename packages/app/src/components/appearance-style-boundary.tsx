@@ -32,6 +32,7 @@ export function appearanceStyleBoundaryKey(theme: Theme): string {
     theme.fontSize["3xl"],
     theme.fontSize["4xl"],
     theme.fontSize.content,
+    theme.colors.signature,
     theme.fontSize.code,
     theme.lineHeight.diff,
     theme.colors.foreground,

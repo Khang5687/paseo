@@ -19,7 +19,7 @@ import type {
   TextProps,
 } from "react-native";
 import type { PluginIconProps } from "../icons.js";
-import type { PluginIcon, PluginProviderIconProps } from "./contracts.js";
+import type { PluginBadge, PluginIcon, PluginProviderIconProps } from "./contracts.js";
 
 export interface ModalProps {
   title: string;
@@ -170,6 +170,11 @@ export interface SidebarRowProps {
   active?: boolean;
   /** Right slot. Renders beside the row's pressable, so a button here presses on its own. */
   trailing?: ReactNode;
+  /**
+   * A count or dot after the label. Unlike `trailing`, it also shows on the phone's icon row,
+   * where a header row is one round button.
+   */
+  badge?: PluginBadge | null;
 }
 /** A sidebar navigation row. Render it from a sidebar item's `Component`. */
 export declare const SidebarRow: ComponentType<SidebarRowProps>;
@@ -188,6 +193,18 @@ export interface WorkspaceRowBadgeProps {
 }
 /** One item on a sidebar workspace row's meta line. Render it from a workspace row badge item's `Component`. */
 export declare const WorkspaceRowBadge: ComponentType<WorkspaceRowBadgeProps>;
+
+export interface ComposerPillProps {
+  /** A Lucide icon name, inline SVG, or a component. */
+  icon: PluginIcon;
+  label: string;
+  /** Accessible label and tooltip. Defaults to `label`. */
+  title?: string;
+  disabled?: boolean;
+  onPress(): void | Promise<void>;
+}
+/** A pill above an agent's composer. Render it from a composer pill item's `Component`. */
+export declare const ComposerPill: ComponentType<ComposerPillProps>;
 
 /** Paseo's loading state. Fills the panel; the panel decides when to show it. */
 export declare const Loading: ComponentType;

@@ -6,7 +6,7 @@ import type {
   PluginSidebarItemProps,
 } from "@getpaseo/plugin/client";
 import type { PluginTheme } from "@getpaseo/plugin";
-import { router, useGlobalSearchParams, usePathname } from "expo-router";
+import { useGlobalSearchParams, usePathname } from "expo-router";
 import { useCallback, useMemo, useState, type ComponentType, type RefObject } from "react";
 import { type View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
@@ -20,25 +20,26 @@ import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import { createPluginClientStateSource } from "../client-state/source";
-import { pluginScreensHostKey, rememberPluginContributionHost } from "../contribution-host";
+import { openPluginScreen } from "../navigation";
 import {
   PluginEnvironmentProvider,
   PluginPopoverContent,
   type PluginEnvironment,
 } from "../popover";
-import { buildPluginSurfaceRoute, hostIdFromPathname } from "../routes";
+import { hostIdFromPathname } from "../routes";
 import {
   selectPluginSidebarTarget,
   type PluginSidebarGroup,
   type PluginSidebarTarget,
 } from "../sidebar-groups";
-import { currentPluginScreen, parsePluginOpenScreenInput } from "../surface-contribution";
+import { currentPluginScreen } from "../surface-contribution";
 import { SurfaceErrorBoundary } from "../surface-error-boundary";
 import { toPluginTheme } from "../theme";
 import type { PluginSidebarSection } from "../types";
 import { SidebarItemFrameContext, type SidebarItemFrame } from "./frame";
 import { LegacyPluginSidebarRow } from "./legacy";
 import { resolvePluginPlatform } from "../platform";
+import { usePluginActiveRefs } from "../active-refs";
 
 export { SidebarRow, SidebarSeparator } from "./kit";
 
@@ -166,6 +167,7 @@ function SidebarItemContent({
     useSidebarPopoverAnchor("PluginSidebarItem");
   const hosts = useHosts();
   const compact = useIsCompactFormFactor();
+  const active = usePluginActiveRefs();
   const hostLabel =
     hosts.find((host) => host.serverId === plugin.serverId)?.label ?? plugin.serverId;
 
@@ -178,19 +180,15 @@ function SidebarItemContent({
     [compact, hostLabel, plugin.serverId, theme],
   );
   const openScreen = useCallback(
-    (input: PluginOpenScreenInput) => {
-      const { screenId, params } = parsePluginOpenScreenInput(plugin, input);
-      rememberPluginContributionHost(pluginScreensHostKey(plugin.id), plugin.serverId);
-      showPopover(null);
-      onBeforeNavigate?.();
-      router.push(
-        buildPluginSurfaceRoute(
-          plugin.serverId,
-          plugin.id,
-          { kind: "surface", id: screenId },
-          params,
-        ),
-      );
+    (screen: PluginOpenScreenInput) => {
+      openPluginScreen({
+        plugin,
+        screen,
+        beforeNavigate() {
+          showPopover(null);
+          onBeforeNavigate?.();
+        },
+      });
     },
     [onBeforeNavigate, plugin, showPopover],
   );
@@ -217,8 +215,8 @@ function SidebarItemContent({
     [anchorTo, item.id, item.title, offerAnchor, plugin, releaseAnchor, section],
   );
   const itemProps = useMemo<PluginSidebarItemProps>(
-    () => ({ ...hostProps, currentScreen, openScreen, openPopover }),
-    [currentScreen, hostProps, openPopover, openScreen],
+    () => ({ ...hostProps, active, currentScreen, openScreen, openPopover }),
+    [active, currentScreen, hostProps, openPopover, openScreen],
   );
   const Item = item.Component;
   const Popover = popover;

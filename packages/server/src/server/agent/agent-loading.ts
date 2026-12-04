@@ -143,6 +143,10 @@ export async function ensureAgentLoaded(
         {
           ...extractTimestamps(record),
           attention: extractAttention(record),
+          pausedAt: record.pausedAt,
+          openQuestions: record.openQuestions,
+          ownerTodos: record.ownerTodos,
+          ownerTodosDone: record.ownerTodosDone,
           approveProjectResources: !record.archivedAt,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,

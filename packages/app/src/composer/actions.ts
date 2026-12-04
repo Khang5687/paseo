@@ -36,6 +36,7 @@ import {
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { i18n } from "@/i18n/i18next";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 
 export interface AttachmentPersister {
   persistFromBlob: (input: {
@@ -65,6 +66,7 @@ export interface ComposerSendClient {
       activeTurnBehavior?: AgentActiveTurnBehavior;
       images?: Array<{ data: string; mimeType: string }>;
       attachments: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
+      attachmentRefs?: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachmentRefs"];
     },
   ) => Promise<unknown>;
   switchAgentProvider?: (
@@ -252,6 +254,7 @@ function isQueuedDeliveryResult(result: unknown): boolean {
   );
 }
 
+// oxlint-disable-next-line complexity
 export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
 ): Promise<void> {
@@ -305,6 +308,11 @@ export async function dispatchComposerAgentMessage(
       ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
       ...(imagePayload.images ? { images: imagePayload.images } : {}),
       attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+      attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+        uploadedCount: imagePayload.attachments?.length ?? 0,
+        imageCount: wirePayload.images.length,
+        attachmentOffset: wirePayload.attachments.length,
+      }),
     });
     if (isQueuedDeliveryResult(result)) {
       input.submission.reject(input.agentId, clientMessageId);
@@ -442,7 +450,14 @@ export async function enqueueComposerAgentMessage(
       input.onProviderSwitchQueued?.();
       return;
     }
-    await input.client.sendAgentMessage(input.agentId, text, queued);
+    await input.client.sendAgentMessage(input.agentId, text, {
+      ...queued,
+      attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+        uploadedCount: imagePayload.attachments?.length ?? 0,
+        imageCount: wirePayload.images.length,
+        attachmentOffset: wirePayload.attachments.length,
+      }),
+    });
     optimistic?.commit();
   } catch (error) {
     optimistic?.rollback();

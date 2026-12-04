@@ -13,6 +13,7 @@ import {
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
 import {
+  appendAttachmentBytes,
   copyAttachmentFileToManagedStorage,
   deleteManagedAttachmentFile,
   garbageCollectManagedAttachmentFiles,
@@ -26,6 +27,7 @@ import {
   type AppUpdateCheckIntent,
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
+import { createForkUpdater, readForkBuild, type ForkUpdater } from "../features/fork-update.js";
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
@@ -38,6 +40,10 @@ import {
   closeLocalTransportSession,
 } from "./local-transport.js";
 import { createNodeEntrypointInvocation, resolveDaemonRunnerEntrypoint } from "./runtime-paths.js";
+import {
+  resolveExternalDaemonLauncher,
+  runExternalDaemonLauncher,
+} from "./external-daemon-launcher.js";
 import {
   ExternalCliCommandError,
   runExternalCliJsonCommand,
@@ -130,6 +136,13 @@ function parseDesktopDaemonStopReason(
 
 function getPaseoHome(): string {
   return resolvePaseoHome(process.env);
+}
+
+// Fork-only: the window's Restart button for fork builds (docs/fork-updates.md).
+let forkUpdater: ForkUpdater | null = null;
+function getForkUpdater(): ForkUpdater {
+  forkUpdater ??= createForkUpdater({ home: getPaseoHome() });
+  return forkUpdater;
 }
 
 /** The local credential, only when `listen` is the daemon this desktop app manages. */
@@ -313,6 +326,18 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
   }
 
   const home = getPaseoHome();
+  const externalLauncher = resolveExternalDaemonLauncher(home);
+  if (externalLauncher) {
+    logDesktopDaemonLifecycle("starting daemon through external launcher", {
+      launcher: externalLauncher,
+    });
+    await runExternalDaemonLauncher({
+      launcher: externalLauncher,
+      env: process.env,
+      timeoutMs: 90_000,
+    });
+    return resolveDesktopDaemonStatus();
+  }
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
     argvMode: "node-script",
@@ -538,6 +563,7 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     cli_daemon_status: () => getCliDaemonStatus(),
     write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
     write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
+    append_attachment_bytes: (args) => appendAttachmentBytes(args ?? {}),
     copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
     read_file_base64: (args) => readManagedFileBase64(args ?? {}),
     delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
@@ -574,6 +600,16 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
         },
       );
     },
+    // Fork-only (docs/fork-updates.md): which fork build this app is, its Restart button, and
+    // the background download that makes Restart quick.
+    get_fork_build: () => (app.isPackaged ? readForkBuild(process.resourcesPath) : null),
+    install_fork_update: () => getForkUpdater().install(),
+    get_fork_update_state: () => getForkUpdater().state(),
+    prefetch_fork_update: (args) =>
+      typeof args?.buildId === "string" && args.buildId
+        ? getForkUpdater().prefetch(args.buildId)
+        : getForkUpdater().prefetchState(),
+    get_fork_prefetch_state: () => getForkUpdater().prefetchState(),
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),
     uninstall_cli: () => uninstallCli(),

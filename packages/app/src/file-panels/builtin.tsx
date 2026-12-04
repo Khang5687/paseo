@@ -1,27 +1,31 @@
-import { useWorkspace, useFileUrl, type PluginFilePanelProps } from "@getpaseo/plugin/client";
+import { useWorkspace, useFileUrl, type PluginFile } from "@getpaseo/plugin/client";
+import type { BuiltinFilePanelProps } from "./panels";
 import { useCallback, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
 import { useSessionStore } from "@/stores/session-store";
+import { DocumentFrame } from "./document-frame";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
 import { FileMarkdownPreview } from "./markdown-preview";
+import { MediaPlayer } from "./media-player";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 
 /** Source: the text file panel with no Preview, for text files no other built-in panel claims. */
-function SourcePanel(props: PluginFilePanelProps) {
+function SourcePanel(props: BuiltinFilePanelProps) {
   return <TextFilePanel {...props} />;
 }
 
 /** Markdown: the text file panel with the rendered document as its Preview. */
-function MarkdownPanel(props: PluginFilePanelProps) {
+function MarkdownPanel(props: BuiltinFilePanelProps) {
   return <TextFilePanel {...props} preview={MarkdownPreview} />;
 }
 
 /** HTML: the text file panel with the sandboxed page as its Preview. */
-function HtmlPanel(props: PluginFilePanelProps) {
+function HtmlPanel(props: BuiltinFilePanelProps) {
   return <TextFilePanel {...props} preview={HtmlPreview} />;
 }
 
@@ -58,11 +62,50 @@ function HtmlPreview({ text }: TextFilePreviewProps) {
   );
 }
 
-function ImagePanel({ file }: PluginFilePanelProps) {
+function ImagePanel({ file }: BuiltinFilePanelProps) {
   const url = useFileUrl(file);
   if (url.status === "loading") return <FilePanelLoading />;
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
   return <ZoomableImage uri={url.url} testID="image-file-preview" />;
+}
+
+function VideoPanel({ file }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} kind="video" />;
+}
+
+function AudioPanel({ file }: BuiltinFilePanelProps) {
+  return <MediaPanel file={file} kind="audio" />;
+}
+
+/** Loads the whole file, then plays it with the device's player. */
+function MediaPanel({ file, kind }: { file: PluginFile; kind: "video" | "audio" }) {
+  const { t } = useTranslation();
+  const url = useFileUrl(file);
+  const [unplayableUrl, setUnplayableUrl] = useState<string | null>(null);
+  if (url.status === "loading") return <FilePanelLoading />;
+  if (url.status === "error") return <FilePanelError message={url.error.message} />;
+  if (unplayableUrl === url.url) {
+    return <FilePanelError message={t("panels.file.failedToLoadPreview")} />;
+  }
+  return (
+    <MediaPlayer
+      url={url.url}
+      kind={kind}
+      testID={`${kind}-file-preview`}
+      onError={setUnplayableUrl}
+    />
+  );
+}
+
+function PdfPanel({ file }: BuiltinFilePanelProps) {
+  const url = useFileUrl(file);
+  if (url.status === "loading") return <FilePanelLoading />;
+  if (url.status === "error") return <FilePanelError message={url.error.message} />;
+  return (
+    <View style={styles.container}>
+      <DocumentFrame url={url.url} testID="pdf-file-preview" />
+    </View>
+  );
 }
 
 function FilePanelError({ message }: { message: string }) {
@@ -77,13 +120,16 @@ const components = {
   "builtin:markdown": MarkdownPanel,
   "builtin:html": HtmlPanel,
   "builtin:image": ImagePanel,
+  "builtin:video": VideoPanel,
+  "builtin:audio": AudioPanel,
+  "builtin:pdf": PdfPanel,
   "builtin:source": SourcePanel,
 };
 
 export function BuiltinFilePanelView({
   panel,
   ...props
-}: PluginFilePanelProps & { panel: RenderingFilePanel | SourceFilePanel }) {
+}: BuiltinFilePanelProps & { panel: RenderingFilePanel | SourceFilePanel }) {
   const Component = components[panel.id];
   return <Component {...props} />;
 }

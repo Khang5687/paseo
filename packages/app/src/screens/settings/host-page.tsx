@@ -64,9 +64,11 @@ import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
 import { ICON_SIZE } from "@/styles/theme";
 import type { Theme } from "@/styles/theme";
 import { useProviderIcon } from "@/components/provider-icons";
+import { DefaultOutputStyleCard } from "./default-output-style-card";
 import { HostAgentToolsRow } from "./agent-tools-row";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
+import { DraftHistoryRetentionCard } from "./draft-history-retention-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
 
 const ThemedRestart = withUnistyles(RotateCw);
@@ -284,6 +286,10 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
             <SettingsCard testID="host-page-inject-mcp-card">
               <HostAgentToolsRow serverId={serverId} />
             </SettingsCard>
+          </SettingsSection>
+          <SettingsSection title={t("settings.hostSections.agents")}>
+            <DefaultOutputStyleCard serverId={serverId} />
+            <DraftHistoryRetentionCard serverId={serverId} />
           </SettingsSection>
         </>
       ) : (

@@ -37,8 +37,14 @@ import { FakePi } from "./providers/pi/test-utils/fake-pi.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { buildStoredAgentPayload, toAgentPayload } from "./agent-projections.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
+import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
+import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
 import { projectTimelineRows } from "./timeline-projection.js";
-import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import {
+  getOpenAgentTabLabel,
+  PARENT_AGENT_ID_LABEL,
+  UNSEEN_AGENT_LABEL,
+} from "@getpaseo/protocol/agent-labels";
 import {
   createAgentMessageDelivery,
   createMemoryAgentMessageQueueStore,
@@ -787,6 +793,42 @@ test("commits timeline items through an injected asynchronous backend", async ()
     await expect(manager.getTimelineRows(agent.id)).resolves.toContainEqual(
       expect.objectContaining({ item: { type: "assistant_message", text: "stored" } }),
     );
+  } finally {
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a half-filled question box keeps the newer picks on its pending permission", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-permission-draft-"));
+  const manager = new AgentManager({ clients: { codex: new TestAgentClient() }, logger });
+  let agentId: string | null = null;
+  try {
+    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = snapshot.id;
+    manager.getAgent(snapshot.id)!.pendingPermissions.set("box-1", {
+      id: "box-1",
+      provider: "codex",
+      name: "AskUserQuestion",
+      kind: "question",
+      input: { questions: [] },
+    });
+    const draft = {
+      answers: { "0": { selected: [1], text: "", files: [] } },
+      updatedAt: 2_000,
+    };
+    expect(manager.setPendingPermissionDraft(snapshot.id, "box-1", draft)).toBe(true);
+    // An older write from another device loses; a box that is gone refuses.
+    expect(
+      manager.setPendingPermissionDraft(snapshot.id, "box-1", { answers: {}, updatedAt: 1 }),
+    ).toBe(false);
+    expect(manager.setPendingPermissionDraft(snapshot.id, "box-9", draft)).toBe(false);
+    // Every device reads it from the agent's pending permissions.
+    expect(
+      toAgentPayload(manager.getAgent(snapshot.id)!).pendingPermissions[0]?.draftAnswers,
+    ).toEqual(draft);
   } finally {
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
@@ -3098,6 +3140,55 @@ test("listDraftCommands uses explicit model config without default model fetchin
   ]);
 });
 
+test("listDraftCommands shares one provider session across identical concurrent requests", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-draft-commands-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const draftCommand: AgentSlashCommand = {
+    name: "review",
+    description: "Review changes",
+    argumentHint: "",
+    kind: "skill",
+  };
+  let failNextListing = true;
+  class DraftCommandSession extends TestAgentSession {
+    override async listCommands(): Promise<AgentSlashCommand[]> {
+      if (failNextListing) {
+        failNextListing = false;
+        throw new Error("provider exited");
+      }
+      return [draftCommand];
+    }
+  }
+  class DraftCommandClient extends TestAgentClient {
+    createSessionCalls = 0;
+
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.createSessionCalls += 1;
+      return new DraftCommandSession(config);
+    }
+  }
+  const client = new DraftCommandClient();
+  const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const config: AgentSessionConfig = { provider: "codex", cwd: workdir, model: "gpt-5.4" };
+
+  const failed = await Promise.allSettled([
+    manager.listDraftCommands(config),
+    manager.listDraftCommands({ ...config }),
+  ]);
+  expect(failed.map((result) => result.status)).toEqual(["rejected", "rejected"]);
+  expect(client.createSessionCalls).toBe(1);
+
+  // A failed listing is not reused: the next request starts a new session and succeeds.
+  await expect(manager.listDraftCommands(config)).resolves.toEqual([draftCommand]);
+  expect(client.createSessionCalls).toBe(2);
+
+  // A different config is a different listing.
+  await expect(manager.listDraftCommands({ ...config, model: "gpt-5.5" })).resolves.toEqual([
+    draftCommand,
+  ]);
+  expect(client.createSessionCalls).toBe(3);
+});
+
 test("listDraftControls does not start a fallback session without a model", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-draft-features-"));
   const storagePath = join(workdir, "agents");
@@ -3263,6 +3354,58 @@ test("listDraftControls uses explicit model config without default model fetchin
       model: "gpt-5.4",
     },
   ]);
+});
+
+test("provider feature defaults fill provider options a request leaves out", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-feature-defaults-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  class DraftControlsClient extends TestAgentClient {
+    readonly controlConfigs: AgentSessionConfig[] = [];
+
+    async listControls(config: AgentSessionConfig): Promise<AgentDraftControls> {
+      this.controlConfigs.push(config);
+      return { controls: [], options: config.providerOptions ?? {} };
+    }
+  }
+  const client = new DraftControlsClient();
+  let featureDefaults: Record<string, boolean | string> | undefined = {
+    output_style: "ELI5",
+    fast_mode: true,
+  };
+  let nextId = 0;
+  const manager = new AgentManager({
+    clients: { codex: client },
+    registry: storage,
+    logger,
+    resolveFeatureDefaults: (provider) => (provider === "codex" ? featureDefaults : undefined),
+    idFactory: () => `00000000-0000-4000-8000-00000000020${nextId++}`,
+  });
+
+  await manager.listDraftControls({ provider: "codex", cwd: workdir });
+  expect(client.controlConfigs[0]?.providerOptions).toEqual({
+    output_style: "ELI5",
+    fast_mode: true,
+  });
+
+  const created = await manager.createAgent(
+    { provider: "codex", cwd: workdir, providerOptions: { output_style: "Learning" } },
+    undefined,
+    { workspaceId: undefined },
+  );
+  expect(client.createdConfigs[0]?.providerOptions).toEqual({
+    output_style: "Learning",
+    fast_mode: true,
+  });
+  expect((await storage.get(created.id))?.config?.providerOptions).toEqual({
+    output_style: "Learning",
+    fast_mode: true,
+  });
+
+  featureDefaults = undefined;
+  await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  expect(client.createdConfigs[1]?.providerOptions).toBeUndefined();
 });
 
 test("listDraftControls reports the Fast selection a fresh Cursor draft opens with", async () => {
@@ -4648,6 +4791,101 @@ test("createAgent injects paseo MCP server only into provider launch config", as
   });
 });
 
+test("createAgent launches with provider MCP servers but stores only the agent's own", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+
+  class CaptureClient extends TestAgentClient {
+    lastConfig: AgentSessionConfig | null = null;
+
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.lastConfig = config;
+      return new McpCapableTestAgentSession(config);
+    }
+  }
+
+  const client = new CaptureClient();
+  const manager = new AgentManager({
+    clients: { codex: client },
+    providerDefinitions: {
+      codex: {
+        enabled: true,
+        mcpServers: {
+          rea: { type: "stdio", command: "rea-mcp" },
+          custom: { type: "stdio", command: "provider-custom" },
+        },
+      },
+    },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000110",
+  });
+
+  try {
+    const snapshot = await manager.createAgent(
+      {
+        provider: "codex",
+        cwd: workdir,
+        mcpServers: { custom: { type: "stdio", command: "agent-custom" } },
+      },
+      undefined,
+      { workspaceId: undefined },
+    );
+
+    expect(client.lastConfig?.mcpServers).toEqual({
+      rea: { type: "stdio", command: "rea-mcp" },
+      custom: { type: "stdio", command: "agent-custom" },
+    });
+    const stored = await storage.get(snapshot.id);
+    expect(stored?.config?.mcpServers).toEqual({
+      custom: { type: "stdio", command: "agent-custom" },
+    });
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("createAgent rejects a session that cannot honor its provider's MCP servers", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let sessionClosed = false;
+
+  class NoMcpSession extends TestAgentSession {
+    override async close(): Promise<void> {
+      sessionClosed = true;
+    }
+  }
+
+  class NoMcpClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new NoMcpSession(config);
+    }
+  }
+
+  const agentId = "00000000-0000-4000-8000-000000000111";
+  const manager = new AgentManager({
+    clients: { codex: new NoMcpClient() },
+    providerDefinitions: {
+      codex: { enabled: true, mcpServers: { rea: { type: "stdio", command: "rea-mcp" } } },
+    },
+    registry: storage,
+    logger,
+    idFactory: () => agentId,
+  });
+
+  try {
+    await expect(
+      manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+        workspaceId: undefined,
+      }),
+    ).rejects.toThrow("Provider 'codex' does not support MCP servers");
+    expect(sessionClosed).toBe(true);
+    expect(await storage.get(agentId)).toBeNull();
+  } finally {
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("createAgent closes and rejects a provider session that cannot honor MCP servers", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -5715,6 +5953,100 @@ test("updateProviderRegistry disables a previously enabled provider", async () =
       workspaceId: undefined,
     }),
   ).rejects.toThrow("Provider 'codex' is disabled");
+});
+
+describe("models disabled in Provider settings", () => {
+  function createManager(disabledModels: string[]) {
+    const workdir = mkdtempSync(join(tmpdir(), "agent-manager-disabled-models-"));
+    const storage = new AgentStorage(join(workdir, "agents"), logger);
+    const client = new TestAgentClient();
+    const manager = new AgentManager({
+      clients: { codex: client },
+      providerDefinitions: { codex: { enabled: true, disabledModels } },
+      registry: storage,
+      logger,
+    });
+    async function cleanup() {
+      for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+      await manager.flush();
+      rmSync(workdir, { recursive: true, force: true });
+    }
+    return { workdir, storage, client, manager, cleanup };
+  }
+
+  test("createAgent rejects an explicitly chosen disabled model without creating a session", async () => {
+    const { workdir, storage, client, manager, cleanup } = createManager(["gpt-5.4-mini"]);
+    try {
+      await expect(
+        manager.createAgent({ provider: "codex", cwd: workdir, model: "gpt-5.4-mini" }, undefined, {
+          workspaceId: undefined,
+        }),
+      ).rejects.toThrow(
+        "Model 'gpt-5.4-mini' is disabled for provider 'codex' in Provider settings",
+      );
+      expect(client.createdConfigs).toHaveLength(0);
+      expect(await storage.listAll()).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("createAgent without a model uses the first enabled model when the default is disabled", async () => {
+    const { workdir, client, manager, cleanup } = createManager(["gpt-5.4"]);
+    try {
+      const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+        workspaceId: undefined,
+      });
+      expect(agent.config.model).toBe("gpt-5.4-mini");
+      expect(client.createdConfigs.map((config) => config.model)).toEqual(["gpt-5.4-mini"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("createAgent without a model fails when every model is disabled", async () => {
+    const { workdir, client, manager, cleanup } = createManager([
+      "gpt-5.4",
+      "gpt-5.4-mini",
+      "gpt-5.2-codex",
+    ]);
+    try {
+      await expect(
+        manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+          workspaceId: undefined,
+        }),
+      ).rejects.toThrow("Every model for provider 'codex' is disabled in Provider settings");
+      expect(client.createdConfigs).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a running agent keeps its newly disabled model while new selections are refused", async () => {
+    const { workdir, client, manager, cleanup } = createManager([]);
+    try {
+      const agent = await manager.createAgent(
+        { provider: "codex", cwd: workdir, model: "gpt-5.4" },
+        undefined,
+        { workspaceId: undefined },
+      );
+      manager.updateProviderRegistry({
+        providerDefinitions: {
+          codex: { enabled: true, disabledModels: ["gpt-5.4", "gpt-5.2-codex"] },
+        },
+        clients: { codex: client },
+      });
+
+      await expect(manager.setAgentModel(agent.id, "gpt-5.2-codex")).rejects.toThrow(
+        "Model 'gpt-5.2-codex' is disabled for provider 'codex' in Provider settings",
+      );
+      await manager.setAgentModel(agent.id, "gpt-5.4");
+      expect(manager.getAgent(agent.id)?.config.model).toBe("gpt-5.4");
+      expect(manager.getAgent(agent.id)?.lifecycle).not.toBe("closed");
+    } finally {
+      await cleanup();
+    }
+  });
 });
 
 test("updateProviderRegistry registers a previously unknown provider", async () => {
@@ -7614,6 +7946,598 @@ test("runAgent persists finished attention and idle status without an external s
   expect(persisted?.requiresAttention).toBe(true);
   expect(persisted?.attentionReason).toBe("finished");
   expect(persisted?.attentionTimestamp).toEqual(expect.any(String));
+});
+
+test("finished attention flags a reply that asks the user a question until it is read", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-awaiting-answer-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `reply-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        this.pushEvent({
+          type: "timeline",
+          provider: this.provider,
+          turnId,
+          item: { type: "assistant_message", text },
+        });
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000135",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const awaitingAnswer = () => toAgentPayload(manager.getAgent(snapshot.id)!).awaitingAnswer;
+
+  replies.push("Plan written.\n\n❓ Q1 storage: SQLite or Postgres?");
+  await manager.runAgent(snapshot.id, "plan it");
+  await manager.flush();
+  expect(awaitingAnswer()).toBe(true);
+  expect((await storage.get(snapshot.id))?.awaitingAnswer).toBe(true);
+
+  // A second turn ends before anyone read the first: the flag follows the newest reply.
+  replies.push("Used SQLite. Should I also add Postgres? ❓");
+  await manager.runAgent(snapshot.id, "pick for me");
+  await manager.flush();
+  expect(manager.getAgent(snapshot.id)?.attention.requiresAttention).toBe(true);
+  expect(awaitingAnswer()).toBeUndefined();
+
+  replies.push("❓ Ship it?");
+  await manager.runAgent(snapshot.id, "next");
+  await manager.flush();
+  expect(awaitingAnswer()).toBe(true);
+
+  await manager.clearAgentAttention(snapshot.id);
+  await manager.flush();
+  expect(awaitingAnswer()).toBeUndefined();
+  expect((await storage.get(snapshot.id))?.awaitingAnswer).toBeUndefined();
+});
+
+test("open questions from replies stay through reading and close when a message answers them", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-open-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `question-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000136",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const openIds = () =>
+    (toAgentPayload(manager.getAgent(snapshot.id)!).openQuestions ?? []).map((q) => q.id);
+  let sent = 0;
+  // Clients send prompts with a message id; that is what records the user message.
+  const send = (text: string) =>
+    manager.runAgent(snapshot.id, text, { clientMessageId: `open-questions-${++sent}` });
+
+  replies.push(
+    [
+      "❓ **Q1** - **Storage**: SQLite or Postgres?",
+      "",
+      "➡️ SQLite in one file",
+      "",
+      "❓ **Q2** - **Port**: 6767 or 6768?",
+      "",
+      "➡️ 6768",
+    ].join("\n"),
+  );
+  await send("plan it");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q1", "Q2"]);
+  expect(toAgentPayload(manager.getAgent(snapshot.id)!).openQuestions?.[0]?.pick).toBe(
+    "SQLite in one file",
+  );
+
+  // Reading the chat clears the unread flag, not the questions.
+  await manager.clearAgentAttention(snapshot.id);
+  // A message about something else, and a turn that ends without text, leave them open.
+  await send("also check the build log");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q1", "Q2"]);
+  expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual(["Q1", "Q2"]);
+
+  // A half answer is kept for every device; an older write from another device loses.
+  const halfAnswer = { pick: false, text: "Postgres, we need replicas", updatedAt: 2_000 };
+  expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q1", halfAnswer)).toBe(true);
+  expect(
+    await manager.setOpenQuestionAnswer(snapshot.id, "Q1", { pick: true, text: "", updatedAt: 1 }),
+  ).toBe(false);
+  expect((await storage.get(snapshot.id))?.openQuestions?.[0]?.answer).toEqual(halfAnswer);
+  expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q9", halfAnswer)).toBe(false);
+
+  replies.push("Noted.");
+  await send("Q1 (Storage) yes: SQLite in one file");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
+  // Another agent's message names Q2, but only the user's own words answer.
+  await send(
+    '<paseo-system version="1" kind="agent-message" source-agent-id="helper" message-id="m1">\nQ2 is done on my side\n</paseo-system>',
+  );
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
+  await send("gwr");
+  await manager.flush();
+  expect(openIds()).toEqual([]);
+  expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
+});
+
+test("owner to-dos follow the newest Left to do and stay ticked off after Done", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-owner-todos-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `todo-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000146",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const todoTexts = () =>
+    (toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos ?? []).map((todo) => todo.text);
+  let sent = 0;
+  const send = (text: string) =>
+    manager.runAgent(snapshot.id, text, { clientMessageId: `owner-todos-${++sent}` });
+
+  replies.push(
+    [
+      "C19: deletes the leftover folder",
+      "```bash",
+      "rm -rf ~/tmp/old",
+      "```",
+      "",
+      "Left to do:",
+      "- **You:** pay the Maddisons invoice",
+      "- **You, from before:**",
+      "  - run C19",
+      "- **Me:** start the build",
+    ].join("\n"),
+  );
+  await send("plan it");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
+  const [invoice, command] = toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos ?? [];
+  expect(command?.commands?.[0]?.code).toBe("rm -rf ~/tmp/old");
+
+  // A reply without a Left to do section leaves the list as it was.
+  replies.push("Noted for the full report.");
+  await send("a note");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
+
+  expect(await manager.markOwnerTodoDone(snapshot.id, invoice!.id)).toMatchObject({
+    text: "pay the Maddisons invoice",
+  });
+  expect(await manager.markOwnerTodoDone(snapshot.id, invoice!.id)).toBeNull();
+  expect((await storage.get(snapshot.id))?.ownerTodos?.map((todo) => todo.text)).toEqual([
+    "run C19",
+  ]);
+
+  // The next reply still lists the paid invoice; it stays ticked off. The command it no longer
+  // repeats keeps its block from the earlier reply.
+  replies.push(
+    "Left to do:\n- **You:**\n  - Pay the Maddisons invoice.\n  - run C19\n  - test voice",
+  );
+  await send("done: pay the Maddisons invoice");
+  await manager.flush();
+  expect(todoTexts()).toEqual(["run C19", "test voice"]);
+  expect(toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos?.[0]?.commands?.[0]?.code).toBe(
+    "rm -rf ~/tmp/old",
+  );
+
+  // The newest reply replaces the list.
+  replies.push("Left to do: nothing left.");
+  await send("ok");
+  await manager.flush();
+  expect(todoTexts()).toEqual([]);
+  expect((await storage.get(snapshot.id))?.ownerTodos).toBeUndefined();
+  expect((await storage.get(snapshot.id))?.ownerTodosDone).toEqual(["pay the maddisons invoice"]);
+});
+
+test("a reply's ✖️ lines withdraw its own open questions on every surface", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-withdraw-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `withdraw-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000137",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const payload = () => toAgentPayload(manager.getAgent(snapshot.id)!);
+  const openIds = () => (payload().openQuestions ?? []).map((q) => q.id);
+  const bucket = () => {
+    const agent = payload();
+    return deriveAgentStateBucket({
+      status: agent.status,
+      requiresAttention: agent.requiresAttention,
+      attentionReason: agent.attentionReason ?? null,
+      awaitingAnswer: agent.awaitingAnswer,
+      openQuestionCount: agent.openQuestions?.length,
+    });
+  };
+  let sent = 0;
+  const send = (text: string) =>
+    manager.runAgent(snapshot.id, text, { clientMessageId: `withdraw-${++sent}` });
+
+  replies.push(
+    ["❓ **Q630** - **Pause**: how long?", "❓ **Q631** - **Port**: 6768?", "❓ Q632 - Host?"].join(
+      "\n",
+    ),
+  );
+  await send("plan it");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q630", "Q631", "Q632"]);
+  // A half answer saved before the withdraw.
+  const half = { pick: false, text: "ten minutes", updatedAt: 1_000 };
+  expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q630", half)).toBe(true);
+
+  // Another agent's ✖️ line in a message to this agent withdraws nothing: only the agent's reply.
+  await send(
+    '<paseo-system version="1" kind="agent-message" source-agent-id="helper" message-id="m1">\n✖️ Q632: dropped\n</paseo-system>',
+  );
+  await manager.flush();
+  expect(openIds()).toEqual(["Q630", "Q631", "Q632"]);
+
+  // Q630 folds into the new Q653; Q631 is withdrawn but asked again in the same reply, so the ❓
+  // wins; Q999 was never asked.
+  replies.push(
+    [
+      "Folding the pause questions.",
+      "",
+      '✖️ Q630 → Q653: folded into "When the pause ends"',
+      "✖️ **Q631**: dropped, asked again below",
+      "✖️ Q999: dropped",
+      "",
+      "❓ **Q631** - **Port**: 6769 now?",
+      "",
+      "❓ **Q653** - **When the pause ends**: resume at once?",
+    ].join("\n"),
+  );
+  await send("rethink these");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q632", "Q631", "Q653"]);
+  expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual([
+    "Q632",
+    "Q631",
+    "Q653",
+  ]);
+  // The withdrawn question's half answer, arriving late from a device, cannot bring it back.
+  expect(
+    await manager.setOpenQuestionAnswer(snapshot.id, "Q630", { ...half, updatedAt: 2_000 }),
+  ).toBe(false);
+  expect(openIds()).not.toContain("Q630");
+  await manager.clearAgentAttention(snapshot.id);
+  expect(bucket()).toBe("needs_input");
+
+  replies.push(
+    ["✖️ Q632: dropped, no longer needed", "✖️ Q631 → Q653", "✖️ Q653: dropped"].join("\n"),
+  );
+  await send("continue");
+  await manager.flush();
+  await manager.clearAgentAttention(snapshot.id);
+  expect(openIds()).toEqual([]);
+  // The last open question withdrawn: the agent no longer waits on the user.
+  expect(bucket()).toBe("done");
+
+  // A restart reads the stored record: still nothing open.
+  const record = await storage.get(snapshot.id);
+  expect(record?.openQuestions).toBeUndefined();
+  expect(
+    buildStoredAgentPayload(record!, ["codex"], (provider, own) =>
+      manager.effectiveOptionsFor(provider, own),
+    ).openQuestions,
+  ).toBeUndefined();
+});
+
+test("a reply's ⏸️ line holds its own open questions until it asks them again", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-hold-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `hold-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000138",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const payload = () => toAgentPayload(manager.getAgent(snapshot.id)!);
+  const state = () => (payload().openQuestions ?? []).map((q) => [q.id, q.hold?.reason ?? null]);
+  const bucket = () => {
+    const agent = payload();
+    return deriveAgentStateBucket({
+      status: agent.status,
+      requiresAttention: agent.requiresAttention,
+      attentionReason: agent.attentionReason ?? null,
+      awaitingAnswer: agent.awaitingAnswer,
+      openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    });
+  };
+  let sent = 0;
+  const turn = async (text: string, reply: string) => {
+    replies.push(reply);
+    await manager.runAgent(snapshot.id, text, { clientMessageId: `hold-${++sent}` });
+    await manager.flush();
+    await manager.clearAgentAttention(snapshot.id);
+  };
+
+  await turn(
+    "plan it",
+    [
+      "❓ **Q742** - **How you land**: dim?",
+      "❓ **Q743** - **The way back**: back?",
+      "❓ **Q744** - **One Bible**: one?",
+    ].join("\n"),
+  );
+  expect(bucket()).toBe("needs_input");
+
+  // Every open question held: still open with its words, but nothing waits on the user.
+  await turn(
+    "Can't picture it. Demo first?",
+    ["OK, making a demo page first.", "", "⏸️ Q742 Q743 Q744: after the demo page"].join("\n"),
+  );
+  expect(state()).toEqual([
+    ["Q742", "after the demo page"],
+    ["Q743", "after the demo page"],
+    ["Q744", "after the demo page"],
+  ]);
+  expect(payload().openQuestions?.[0]?.title).toBe("How you land");
+  expect(bucket()).toBe("done");
+  // The hold survives a restart.
+  const record = await storage.get(snapshot.id);
+  expect(record?.openQuestions?.every((q) => q.hold?.reason === "after the demo page")).toBe(true);
+
+  // A blanket "ok" does not answer held questions; naming one does.
+  await turn("ok", "Working on the demo.");
+  expect(state().map(([id]) => id)).toEqual(["Q742", "Q743", "Q744"]);
+  await turn("Q744 one Bible", "Noted.");
+  expect(state().map(([id]) => id)).toEqual(["Q742", "Q743"]);
+
+  // Mixed: a new question waits on the user beside the held ones.
+  await turn("go on", "❓ **Q800** - **Port**: 6769?");
+  expect(bucket()).toBe("needs_input");
+  await turn("Q800 yes", "Done with the port.");
+  expect(bucket()).toBe("done");
+
+  // Asked again: the hold clears and the question waits on the user again.
+  await turn("demo?", "Demo page ready. Asking again:\n\n❓ **Q742** - **How you land**: dim?");
+  expect(state()).toEqual([
+    ["Q743", "after the demo page"],
+    ["Q742", null],
+  ]);
+  expect(bucket()).toBe("needs_input");
+});
+
+test("a ✅ line in the reply right after the owner's words closes the questions they answered", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-answered-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const replies: string[] = [];
+  class ReplyingSession extends TestAgentSession {
+    private turns = 0;
+
+    override async startTurn(): Promise<{ turnId: string }> {
+      const turnId = `answered-turn-${++this.turns}`;
+      const text = replies.shift() ?? "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text) {
+          this.pushEvent({
+            type: "timeline",
+            provider: this.provider,
+            turnId,
+            item: { type: "assistant_message", text },
+          });
+        }
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+  class ReplyingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new ReplyingSession(config);
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ReplyingClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000139",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const payload = () => toAgentPayload(manager.getAgent(snapshot.id)!);
+  const openIds = () => (payload().openQuestions ?? []).map((q) => q.id);
+  const bucket = () => {
+    const agent = payload();
+    return deriveAgentStateBucket({
+      status: agent.status,
+      requiresAttention: agent.requiresAttention,
+      attentionReason: agent.attentionReason ?? null,
+      awaitingAnswer: agent.awaitingAnswer,
+      openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    });
+  };
+  let sent = 0;
+  const turn = async (text: string, reply: string) => {
+    replies.push(reply);
+    await manager.runAgent(snapshot.id, text, { clientMessageId: `answered-${++sent}` });
+    await manager.flush();
+    await manager.clearAgentAttention(snapshot.id);
+  };
+
+  await turn(
+    "plan it",
+    [
+      "❓ **Q818** - **Icons**: round?",
+      "❓ **Q819** - **Order**: newest first?",
+      "❓ **Q820** - **Port**: 6769?",
+      "❓ **Q821** - **Host**: Omen?",
+    ].join("\n"),
+  );
+  await turn("Q821 yes", "Noted.\n\n⏸️ Q820: after the demo");
+  expect(openIds()).toEqual(["Q818", "Q819", "Q820"]);
+
+  // The owner's words name no label, so the user message closes nothing. The reply right after
+  // them closes Q818 and the held Q820 with ✅; Q999 was never asked; Q819 stays open.
+  await turn(
+    "the round one, and the demo is fine, port too",
+    [
+      "Got it.",
+      "",
+      '✅ Q818 Q820: answered, you said "the round one, port too"',
+      "✅ Q999: never asked",
+    ].join("\n"),
+  );
+  expect(openIds()).toEqual(["Q819"]);
+  expect(bucket()).toBe("needs_input");
+  expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual(["Q819"]);
+
+  // A label the same reply asks again stays open.
+  await turn(
+    "newest first",
+    ["✅ Q819: answered", "", "❓ **Q819** - **Order**: and oldest last?"].join("\n"),
+  );
+  expect(openIds()).toEqual(["Q819"]);
+
+  await turn("the oldest last one is fine too", "✅ Q819: answered");
+  expect(openIds()).toEqual([]);
+  expect(bucket()).toBe("done");
+  expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
 
 test("archiveSnapshot clears persisted attention and normalizes running status", async () => {
@@ -10675,6 +11599,68 @@ test("archiveAgent on a parent archives its live internal children", async () =>
     expect.any(String),
   );
   expect(await storage.get(childAgentId)).toBeNull();
+});
+
+test("a new main agent starts unseen and reading it clears that; helpers never start unseen", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+    idFactory: () => randomUUID(),
+  });
+  const create = (labels?: Record<string, string>) =>
+    manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+      labels,
+    });
+
+  const main = await create({ role: "main", topic: "x" });
+  const helper = await create({ role: "helper" });
+  const unlabeled = await create();
+  await manager.flush();
+
+  expect(main.labels).toEqual({ role: "main", topic: "x", [UNSEEN_AGENT_LABEL]: "true" });
+  expect((await storage.get(main.id))?.labels[UNSEEN_AGENT_LABEL]).toBe("true");
+  expect(helper.labels).toEqual({ role: "helper" });
+  expect(unlabeled.labels).toEqual({});
+
+  // Opening the chat clears it even though nothing finished yet.
+  await manager.clearAgentAttention(main.id);
+  expect(manager.getAgent(main.id)?.labels).toEqual({ role: "main", topic: "x" });
+  expect((await storage.get(main.id))?.labels).toEqual({ role: "main", topic: "x" });
+});
+
+test("clearing attention and mark as seen drop the unseen label for live and stored agents", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-test-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: new TestAgentClient() },
+    registry: storage,
+    logger,
+    idFactory: () => randomUUID(),
+  });
+  const create = () =>
+    manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+      labels: { role: "main" },
+    });
+
+  const storedRead = await create();
+  await manager.closeAgent(storedRead.id);
+  await manager.clearAgentAttention(storedRead.id);
+  expect((await storage.get(storedRead.id))?.labels).toEqual({ role: "main" });
+
+  const liveSeen = await create();
+  await manager.markAgentSeen(liveSeen.id);
+  expect(manager.getAgent(liveSeen.id)?.labels).toEqual({ role: "main" });
+
+  const stored = await create();
+  await manager.closeAgent(stored.id);
+  expect(manager.getAgent(stored.id)).toBeNull();
+  await manager.markAgentSeen(stored.id);
+  expect((await storage.get(stored.id))?.labels).toEqual({ role: "main" });
 });
 
 test("subscribe does not emit state events for internal agents to global subscribers", async () => {
@@ -14597,6 +15583,187 @@ test("canonical submitted prompt keeps wire identity while rewind resolves provi
   } finally {
     await manager.flush().catch(() => undefined);
     await storage.flush().catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("rewind drops a prompt whose turn ended before the provider acknowledged it, without calling the provider", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-rewind-unacknowledged-"));
+
+  class FailingBeforeAckSession extends TestAgentSession {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsRewindConversation: true,
+    };
+    readonly rewindMessageIds: string[] = [];
+    turnCount = 0;
+
+    override async startTurn(
+      prompt: AgentPromptInput,
+      options?: AgentRunOptions,
+    ): Promise<{ turnId: string }> {
+      const turnId = `turn-${++this.turnCount}`;
+      const text = typeof prompt === "string" ? prompt : "";
+      const failsBeforeAck = text.startsWith("fail");
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (failsBeforeAck) {
+          this.pushEvent({
+            type: "turn_failed",
+            provider: this.provider,
+            turnId,
+            error: "No API key found for anthropic",
+          });
+          return;
+        }
+        this.pushEvent({
+          type: "timeline",
+          provider: this.provider,
+          turnId,
+          item: {
+            type: "user_message",
+            text,
+            messageId: `provider-${turnId}`,
+            clientMessageId: options?.clientMessageId,
+          },
+        });
+        this.pushEvent({
+          type: "timeline",
+          provider: this.provider,
+          turnId,
+          item: { type: "assistant_message", text: "ok" },
+        });
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+
+    override async revertConversation({ messageId }: { messageId: string }): Promise<void> {
+      this.rewindMessageIds.push(messageId);
+    }
+  }
+
+  class FailingBeforeAckClient extends TestAgentClient {
+    session: FailingBeforeAckSession | null = null;
+
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      this.session = new FailingBeforeAckSession(config);
+      return this.session;
+    }
+  }
+
+  const client = new FailingBeforeAckClient();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  const events: AgentManagerEvent[] = [];
+  manager.subscribe((event) => events.push(event), { replayState: false });
+  let agentId = "";
+  const userTexts = async () =>
+    (await manager.getTimeline(agentId)).flatMap((item) =>
+      item.type === "user_message" ? [item.text] : [],
+    );
+
+  try {
+    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = snapshot.id;
+
+    await manager.runAgent(agentId, "kept prompt", { clientMessageId: "msg-kept" });
+    await expect(
+      manager.runAgent(agentId, "fail before ack", { clientMessageId: "msg-failed" }),
+    ).rejects.toThrow("No API key found for anthropic");
+    expect(await userTexts()).toEqual(["kept prompt", "fail before ack"]);
+    expect(manager.hasInFlightRun(agentId)).toBe(false);
+
+    await manager.rewind(agentId, "msg-failed", "conversation");
+
+    expect(client.session?.rewindMessageIds).toEqual([]);
+    expect(await userTexts()).toEqual(["kept prompt"]);
+    const after = await manager.fetchTimeline(agentId, { direction: "tail", limit: 20 });
+    expect(JSON.stringify(after.rows)).not.toContain("fail before ack");
+    expect(after.retirementCount).toBe(1);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "timeline_retirement", agentId, retirementCount: 1 }),
+    );
+    await manager.flush();
+    const committed = await manager.getTimelineRows(agentId);
+    expect(JSON.stringify(committed)).not.toContain("fail before ack");
+    expect(committed.map((row) => row.item.type)).toEqual(["user_message", "assistant_message"]);
+
+    // The kept, acknowledged prompt still rewinds through the provider.
+    await manager.rewind(agentId, "msg-kept", "conversation");
+    expect(client.session?.rewindMessageIds).toEqual(["provider-turn-1"]);
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("rewind still refuses an unacknowledged prompt when a later prompt was acknowledged", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-rewind-unacknowledged-later-"));
+
+  class LaterAckSession extends TestAgentSession {
+    override readonly capabilities = {
+      ...TEST_CAPABILITIES,
+      supportsRewindConversation: true,
+    };
+    turnCount = 0;
+
+    override async startTurn(
+      prompt: AgentPromptInput,
+      options?: AgentRunOptions,
+    ): Promise<{ turnId: string }> {
+      const turnId = `turn-${++this.turnCount}`;
+      const text = typeof prompt === "string" ? prompt : "";
+      setTimeout(() => {
+        this.pushEvent({ type: "turn_started", provider: this.provider, turnId });
+        if (text.startsWith("fail")) {
+          this.pushEvent({ type: "turn_failed", provider: this.provider, turnId, error: "boom" });
+          return;
+        }
+        this.pushEvent({
+          type: "timeline",
+          provider: this.provider,
+          turnId,
+          item: {
+            type: "user_message",
+            text,
+            messageId: `provider-${turnId}`,
+            clientMessageId: options?.clientMessageId,
+          },
+        });
+        this.pushEvent({ type: "turn_completed", provider: this.provider, turnId });
+      }, 0);
+      return { turnId };
+    }
+  }
+
+  class LaterAckClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      return new LaterAckSession(config);
+    }
+  }
+
+  const manager = new AgentManager({ clients: { codex: new LaterAckClient() }, logger });
+  let agentId = "";
+  try {
+    const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = snapshot.id;
+    await expect(
+      manager.runAgent(agentId, "fail first", { clientMessageId: "msg-failed" }),
+    ).rejects.toThrow("boom");
+    await manager.runAgent(agentId, "then fine", { clientMessageId: "msg-later" });
+
+    await expect(manager.rewind(agentId, "msg-failed", "conversation")).rejects.toThrow(
+      "Cannot rewind before the provider acknowledges the submitted prompt",
+    );
+    expect(
+      (await manager.getTimeline(agentId)).filter((item) => item.type === "user_message"),
+    ).toHaveLength(2);
+  } finally {
+    await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }
 });

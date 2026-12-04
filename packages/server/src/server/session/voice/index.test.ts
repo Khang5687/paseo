@@ -1,8 +1,15 @@
 import { EventEmitter } from "node:events";
 import pino from "pino";
-import { expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { SessionOutboundMessage } from "../../messages.js";
 import { SessionDelivery } from "../owned-subscriptions/index.js";
-import { VoiceSessions } from "./index.js";
+import {
+  FIND_CHATS_TIMEOUT_MS,
+  FindChatsRequests,
+  MediaPickRequests,
+  VoiceSessions,
+} from "./index.js";
+import { MEDIA_PICK_TIMEOUT_MS } from "./voice-attach-media.js";
 import type { StreamingTranscriptionSession } from "../../speech/speech-provider.js";
 
 test("a failed speech close reports the failure without retaining observation demand", async () => {
@@ -37,6 +44,7 @@ test("a failed speech close reports the failure without retaining observation de
         },
         async interruptAgentIfRunning() {},
         hasActiveAgentRun: () => false,
+        async waitForAgentIdle() {},
       },
       stt: null,
       tts: null,
@@ -55,4 +63,77 @@ test("a failed speech close reports the failure without retaining observation de
   await expect(delivery.detach(source)).rejects.toThrow();
   expect(voice.hasDemand).toBe(false);
   expect(demands.at(-1)).toBe(false);
+});
+
+describe("asking the app for chats on its other hosts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function requestIdOf(message: SessionOutboundMessage | undefined): string {
+    if (message?.type !== "voice.navigate.find_chats.request") throw new Error("No request sent");
+    return message.payload.requestId;
+  }
+
+  test("no answer in time goes on with this host's chats only", async () => {
+    vi.useFakeTimers();
+    const requests = new FindChatsRequests();
+    const asked = requests.ask({}, () => {}, { kind: "name", target: "groceries" });
+    let answer: unknown = "pending";
+    void asked.then((value) => {
+      answer = value;
+      return value;
+    });
+    await vi.advanceTimersByTimeAsync(FIND_CHATS_TIMEOUT_MS - 1);
+    expect(answer).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answer).toBeNull();
+  });
+
+  test("only the socket that was asked can answer", async () => {
+    vi.useFakeTimers();
+    const requests = new FindChatsRequests();
+    const appSocket = {};
+    const sent: SessionOutboundMessage[] = [];
+    const asked = requests.ask(appSocket, (message) => sent.push(message), {
+      kind: "name",
+      target: "groceries",
+    });
+    const requestId = requestIdOf(sent[0]);
+    requests.answer({}, { requestId, hostName: "Intruder", matches: [] });
+    requests.answer(appSocket, { requestId, hostName: "Omen", matches: [] });
+    await expect(asked).resolves.toEqual({ hostName: "Omen", matches: [] });
+  });
+});
+
+describe("asking the app to open its photo picker", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("the asked socket's answer is the pick; a picker left open times out as nothing picked", async () => {
+    vi.useFakeTimers();
+    const requests = new MediaPickRequests();
+    const appSocket = {};
+    const sent: SessionOutboundMessage[] = [];
+    const answered = requests.ask(appSocket, (message) => sent.push(message), "agent-1");
+    const request = sent[0];
+    if (request?.type !== "voice.attach_media.request") throw new Error("No request sent");
+    expect(request.payload.agentId).toBe("agent-1");
+    requests.answer({}, { requestId: request.payload.requestId, attachments: [], failed: true });
+    requests.answer(appSocket, {
+      requestId: request.payload.requestId,
+      attachments: [],
+      tooLarge: ["big.mov"],
+    });
+    await expect(answered).resolves.toEqual({
+      attachments: [],
+      tooLarge: ["big.mov"],
+      failed: false,
+    });
+
+    const forgotten = requests.ask(appSocket, () => {}, "agent-1");
+    await vi.advanceTimersByTimeAsync(MEDIA_PICK_TIMEOUT_MS);
+    await expect(forgotten).resolves.toBeNull();
+  });
 });
