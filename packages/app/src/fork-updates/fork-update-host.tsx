@@ -119,6 +119,8 @@ function useForkUpdateCallout() {
   const install = useForkUpdatesStore((state) => state.install);
   const prefetch = useForkUpdatesStore((state) => state.prefetch);
   const summary = useForkBuildSummary();
+  // GitHub mode (a fork Mac that is not the owner's): Restart stops the agents with the app.
+  const github = useForkUpdatesStore((state) => state.source?.serverId === null);
 
   const card = useMemo(
     () =>
@@ -143,18 +145,19 @@ function useForkUpdateCallout() {
       variant:
         card.kind === "downloadFailed" ||
         card.kind === "macDownloadFailed" ||
-        card.kind === "installFailed"
+        card.kind === "installFailed" ||
+        card.kind === "rolledBack"
           ? "error"
           : "default",
-      title: cardTitle(card, t),
-      description: cardDescription(card, summary ?? "", t),
+      title: cardTitle(card, github, t),
+      description: cardDescription(card, summary ?? "", github, t),
       actions: card.actions.map((action, index) => cardAction(action, index, t)),
       testID: "fork-update-callout",
     });
-  }, [callouts, card, summary, t]);
+  }, [callouts, card, github, summary, t]);
 }
 
-function cardTitle(card: ForkUpdateCard, t: TFunction): string {
+function cardTitle(card: ForkUpdateCard, github: boolean, t: TFunction): string {
   switch (card.kind) {
     case "phoneReady":
     case "macReady":
@@ -171,22 +174,35 @@ function cardTitle(card: ForkUpdateCard, t: TFunction): string {
     case "macDownloadFailed":
       return t("forkUpdates.card.downloadFailedTitle");
     case "installing":
-      return t("forkUpdates.card.installingTitle");
+      return github
+        ? t("forkUpdates.card.installingGithubTitle")
+        : t("forkUpdates.card.installingTitle");
     case "installFailed":
       return t("forkUpdates.card.installFailedTitle");
+    case "rolledBack":
+      return t("forkUpdates.card.rolledBackTitle");
   }
 }
 
-function cardDescription(card: ForkUpdateCard, summary: string, t: TFunction): string {
+function cardDescription(
+  card: ForkUpdateCard,
+  summary: string,
+  github: boolean,
+  t: TFunction,
+): string {
   switch (card.kind) {
     case "phoneReady":
       return t("forkUpdates.card.phoneReady", { summary });
     case "macReady":
-      return t("forkUpdates.card.macReady", { summary });
+      return github
+        ? t("forkUpdates.card.macReadyGithub", { summary })
+        : t("forkUpdates.card.macReady", { summary });
     case "downloading":
       return t("forkUpdates.card.downloading", { summary, percent: card.percent });
     case "installing":
-      return t("forkUpdates.card.installing");
+      return github ? t("forkUpdates.card.installingGithub") : t("forkUpdates.card.installing");
+    case "rolledBack":
+      return `${summary}\n${t("forkUpdates.card.rolledBack")}`;
     case "downloadFailed": {
       const reason =
         card.failure.kind === "tooLarge"

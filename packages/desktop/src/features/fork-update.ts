@@ -38,6 +38,37 @@ export function readForkBuild(resourcesPath: string): ForkBuildIdentity | null {
   }
 }
 
+/**
+ * The GitHub feed this build reads when it cannot reach the build host: `updates` in
+ * `fork-build.json`, which `scripts/fork-mac-app.mjs` writes. Null for builds without it.
+ */
+export function readForkFeedUrl(resourcesPath: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(
+      readFileSync(path.join(resourcesPath, "fork-build.json"), "utf8"),
+    );
+    if (typeof raw !== "object" || raw === null) return null;
+    const { updates } = raw as Record<string, unknown>;
+    return typeof updates === "string" && updates.startsWith("https://") ? updates : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How this Mac updates, chosen once when the window starts. `script`: the owner's Mac, where
+ * `scripts/fork-update.sh` wrote the `update` launcher; it fetches from the build host over SSH.
+ * `github`: any other Mac whose build names a GitHub feed (`fork-github-update.ts`). A build with
+ * neither keeps `script`, whose Restart says the launcher is missing, as before.
+ */
+export function chooseForkUpdateMode(input: {
+  home: string;
+  feedUrl: string | null;
+}): "script" | "github" {
+  if (existsSync(path.join(input.home, "fork-daemon", "update"))) return "script";
+  return input.feedUrl ? "github" : "script";
+}
+
 export type ForkUpdateRun =
   | { status: "idle" }
   | { status: "running"; startedAt: string }
@@ -200,7 +231,7 @@ function runLauncher(
   }
 }
 
-function readReady(readyPath: string): ForkPrefetchReady | null {
+export function readReady(readyPath: string): ForkPrefetchReady | null {
   try {
     const raw: unknown = JSON.parse(readFileSync(readyPath, "utf8"));
     if (typeof raw !== "object" || raw === null) return null;

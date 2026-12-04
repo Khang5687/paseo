@@ -25,6 +25,9 @@ import { defaultFeedPath, publicFeed, readFeed, sha256File } from "./fork-update
 
 export const MAC_RELEASE_TAG = "mac-updates";
 export const MAC_FEED_NAME = "mac-updates.json";
+// A release-download URL, not api.github.com: no REST rate limit. Mac builds carry it in
+// fork-build.json (fork-mac-app.mjs); a Mac that is not the owner's reads it every 10 minutes.
+export const MAC_FEED_URL = `https://github.com/${REPO}/releases/download/${MAC_RELEASE_TAG}/${MAC_FEED_NAME}`;
 // Tarballs kept on the release: the newest, and the one the previous feed still points at.
 export const KEEP_MAC_ASSETS = 2;
 

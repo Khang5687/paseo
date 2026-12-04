@@ -17,9 +17,12 @@ export interface ForkBuildIdentity {
   builtAt: string | null;
 }
 
-/** What one host's feed said, for the first host that has a feed. */
+/**
+ * What one feed said: the first host that has a feed, or, on a Mac that reaches none, the GitHub
+ * feed the desktop app reads (`serverId` null). A GitHub-mode Restart stops the agents.
+ */
 export interface ForkUpdateSource {
-  serverId: string;
+  serverId: string | null;
   status: ForkUpdatesStatus;
 }
 
@@ -54,11 +57,42 @@ export function phoneDownloadAfterSave(
   }
 }
 
-/** The Mac's Restart: the install script runs, then the window restarts. */
+/**
+ * The Mac's Restart: the install script runs, then the window restarts. `rolledBack`: a GitHub-mode
+ * update was installed but did not start, the old app came back, and that build is not offered
+ * again.
+ */
 export type ForkUpdateInstall =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string }
+  | { kind: "rolledBack" };
+
+/** The last GitHub-mode Restart that did not finish (the desktop app's `update-failed.json`). */
+export interface DesktopForkGithubFailure {
+  sha: string;
+  rolledBack: boolean;
+  message: string;
+}
+
+/**
+ * The Restart state after a GitHub feed check. A rolled-back build stays rolled back while it is
+ * the newest; a newer build is offered again. A swap that stopped before replacing the app shows
+ * why until the next Restart, unless another failure already shows.
+ */
+export function macInstallAfterGithubCheck(input: {
+  failed: DesktopForkGithubFailure | null;
+  newestSha: string | null;
+  current: ForkUpdateInstall;
+}): ForkUpdateInstall {
+  const { failed, current } = input;
+  if (current.kind === "running") return current;
+  if (failed?.rolledBack && failed.sha === input.newestSha) return { kind: "rolledBack" };
+  if (failed && !failed.rolledBack && current.kind === "idle") {
+    return { kind: "failed", message: failed.message };
+  }
+  return current.kind === "rolledBack" ? { kind: "idle" } : current;
+}
 
 /**
  * The Mac's copy of the newest build, fetched and smoke-tested in the background so Restart only
@@ -202,7 +236,9 @@ export type ForkUpdateCard =
   | { kind: "macDownloadFailed"; message: string; actions: ForkUpdateCardAction[] }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
   | { kind: "installing"; actions: ForkUpdateCardAction[] }
-  | { kind: "installFailed"; message: string; actions: ForkUpdateCardAction[] };
+  | { kind: "installFailed"; message: string; actions: ForkUpdateCardAction[] }
+  // A GitHub-mode update that did not start; no Restart until a newer build lands.
+  | { kind: "rolledBack"; actions: ForkUpdateCardAction[] };
 
 /**
  * The sidebar card. It shows while an update waits and has no close button: it leaves when this
@@ -218,6 +254,7 @@ export function describeForkUpdateCard(input: {
   if (!input.updateAvailable) return null;
   if (input.platform === "mac") {
     if (input.install.kind === "running") return { kind: "installing", actions: [] };
+    if (input.install.kind === "rolledBack") return { kind: "rolledBack", actions: ["whatsNew"] };
     if (input.install.kind === "failed") {
       return {
         kind: "installFailed",

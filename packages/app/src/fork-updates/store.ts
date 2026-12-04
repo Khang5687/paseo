@@ -10,10 +10,12 @@ import { getPushToken } from "@/push-notifications";
 import { useSessionStore } from "@/stores/session-store";
 import { withTransferProgress } from "@/stores/download-store";
 import {
+  macInstallAfterGithubCheck,
   nextMacStep,
   nextPhoneStep,
   phoneDownloadAfterSave,
   pickForkUpdateSource,
+  type DesktopForkGithubFailure,
   type DesktopForkPrefetch,
   type ForkBuildIdentity,
   type ForkUpdateDownload,
@@ -56,7 +58,11 @@ export async function loadOwnForkBuild(): Promise<void> {
   set({ own });
 }
 
-/** Asks every connected host with the fork feed; the first with a feed is the update's source. */
+/**
+ * Asks every connected host with the fork feed; the first with a feed is the update's source. A
+ * Mac that reaches no such host asks its desktop app, which reads the GitHub feed when its build
+ * names one (any fork Mac but the owner's).
+ */
 export async function refreshForkUpdates(): Promise<void> {
   const own = get().own;
   if (!own) return;
@@ -77,10 +83,33 @@ export async function refreshForkUpdates(): Promise<void> {
       return status ? { serverId, status } : null;
     }),
   );
-  const source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
+  let source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
+  if (!source && own.platform === "mac") source = await readGithubSource();
   set({ source });
   if (own.platform === "android") await syncPhoneDownload({ asked: false });
   if (own.platform === "mac") await syncMacPrefetch({ retry: false });
+}
+
+/** What the desktop app's GitHub mode answers (packages/desktop fork-github-update.ts). */
+interface DesktopForkGithubStatus {
+  status: ForkUpdatesStatus;
+  failed: DesktopForkGithubFailure | null;
+}
+
+/** Null in script mode (the owner's Mac) and from a desktop app without GitHub mode. */
+async function readGithubSource(): Promise<ForkUpdateSource | null> {
+  const answer = await invokeDesktopCommand<DesktopForkGithubStatus | null>(
+    "get_fork_github_status",
+  ).catch(() => null);
+  if (!answer) return null;
+  set({
+    install: macInstallAfterGithubCheck({
+      failed: answer.failed,
+      newestSha: answer.status.newest?.sha ?? null,
+      current: get().install,
+    }),
+  });
+  return { serverId: null, status: answer.status };
 }
 
 /**
@@ -89,20 +118,19 @@ export async function refreshForkUpdates(): Promise<void> {
  * downloads on, only on Wi-Fi, and never again after this build's download failed.
  */
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
-  const source = get().source;
-  const newest = source?.status.newest;
-  await removeStaleApks(source?.status.updateAvailable ? (newest?.path ?? null) : null);
-  if (!source || !newest?.path || !source.status.updateAvailable) {
+  const target = phoneDownloadTarget(get().source);
+  await removeStaleApks(target?.apkPath ?? null);
+  if (!target) {
     set({ download: { kind: "none" } });
     return;
   }
+  const { serverId, apkPath } = target;
   const previous = get().download;
   if (previous.kind === "downloading") return;
-  const apkPath = newest.path;
-  const saved = await getOfflineFile(source.serverId, apkPath);
+  const saved = await getOfflineFile(serverId, apkPath);
   const step = nextPhoneStep({
     savedBytes: saved?.size ?? null,
-    expectedBytes: newest.bytes,
+    expectedBytes: target.bytes,
     onUnmeteredNetwork: await isOnUnmeteredNetwork().catch(() => false),
     asked: input.asked,
     autoDownload: await readAutoDownload(),
@@ -120,7 +148,7 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
   set({ download: { kind: "downloading", percent: 0 } });
   const save = (onProgress?: (received: number, total: number) => void) =>
     addSavedFile({
-      serverId: source.serverId,
+      serverId,
       path: apkPath,
       onProgress: (received, total) => {
         onProgress?.(received, total);
@@ -133,12 +161,18 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
   // Asked for: the download bar shows it too. By itself: only the card does.
   const fileName = apkPath.slice(apkPath.lastIndexOf("/") + 1);
   const result = input.asked
-    ? await withTransferProgress(
-        { serverId: source.serverId, scopeId: source.serverId, fileName },
-        save,
-      )
+    ? await withTransferProgress({ serverId, scopeId: serverId, fileName }, save)
     : await save();
   finishPhoneDownload(result, apkPath);
+}
+
+/** The APK to download, when the source offers one. A phone's source is always a host. */
+function phoneDownloadTarget(
+  source: ForkUpdateSource | null,
+): { serverId: string; apkPath: string; bytes: number | null } | null {
+  const newest = source?.status.newest;
+  if (!source?.serverId || !newest?.path || !source.status.updateAvailable) return null;
+  return { serverId: source.serverId, apkPath: newest.path, bytes: newest.bytes };
 }
 
 /** Only the console gets the raw error; the card and the Update row say "Download failed". */
@@ -175,7 +209,7 @@ export async function startForkUpdate(): Promise<void> {
   if (get().download.kind !== "ready") await syncPhoneDownload({ asked: true });
   const source = get().source;
   const path = source?.status.newest?.path;
-  if (!source || !path || get().download.kind !== "ready") return;
+  if (!source?.serverId || !path || get().download.kind !== "ready") return;
   const file = await getOfflineFile(source.serverId, path);
   if (!file) {
     set({ download: { kind: "none" } });
@@ -194,9 +228,14 @@ interface DesktopForkUpdateRun {
 
 const INSTALL_POLL_MS = 3_000;
 
-/** Runs fork-update.sh --install through the desktop app; it restarts this window when done. */
+/**
+ * Restart through the desktop app: fork-update.sh --install on the owner's Mac, the download and
+ * swap in GitHub mode. A run that works restarts this window.
+ */
 async function restartForForkUpdate(): Promise<void> {
-  if (get().install.kind === "running") return;
+  // A rolled-back build is not offered again; a newer one clears it.
+  const kind = get().install.kind;
+  if (kind === "running" || kind === "rolledBack") return;
   set({ install: { kind: "running" } });
   try {
     let run = await invokeDesktopCommand<DesktopForkUpdateRun>("install_fork_update");
@@ -226,7 +265,7 @@ let prefetchPolling = false;
  */
 export async function syncMacPrefetch(input: { retry: boolean }): Promise<void> {
   const status = get().source?.status;
-  if (!status) {
+  if (!status || get().install.kind === "rolledBack") {
     set({ prefetch: { kind: "none" } });
     return;
   }

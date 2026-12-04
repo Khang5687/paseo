@@ -68,6 +68,11 @@
       "types": "./dist/server/server/agent/agent-response-loop.d.ts",
       "source": "./src/server/agent/agent-response-loop.ts",
       "default": "./dist/server/server/agent/agent-response-loop.js"
+    },
+    "./fork-updates": {
+      "types": "./dist/server/server/fork-updates/feed.d.ts",
+      "source": "./src/server/fork-updates/feed.ts",
+      "default": "./dist/server/server/fork-updates/feed.js"
     }
   },
   "publishConfig": {
