@@ -286,8 +286,9 @@ writeFileSync(
 
 // 4. Sign with the fork's certificate, or ad-hoc on a host that has none. The app and each helper
 //    app get `identifier "<their id>" and certificate leaf = H"<cert>"` as their designated
-//    requirement, which macOS keys permissions on; rcodesign makes none itself for a certificate
-//    Apple did not issue. Frameworks and loose binaries keep the one macOS derives.
+//    requirement, which macOS keys permissions on: what Apple's codesign writes for a self-signed
+//    identity. rcodesign alone would write `certificate root = H"<cert>"` (the same certificate
+//    here), which frameworks and loose binaries keep.
 const rcodesignTarball = await cached(
   RCODESIGN.url,
   path.basename(decodeURIComponent(RCODESIGN.url)),
