@@ -8,6 +8,7 @@
 //   --no-e2e       check without the Playwright specs (always local)
 //   --no-github    check here instead of on GitHub Actions
 //   --no-android   skip the APK
+//   --no-mac-publish   do not put the Mac app on the GitHub `mac-updates` release
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
 //
 // 1. Free disk must be at least 8 GB.
@@ -29,6 +30,9 @@
 //    `local` line in ~/.paseo-fork-remotes builds this machine's own fork daemon.
 // 6. The update feed (scripts/fork-updates-feed.mjs, docs/fork-updates.md): one record per built
 //    main, so phones and Mac windows offer the build. Test-only builds publish no app.
+// 7. A record that offers the Mac app also goes to the GitHub release `mac-updates`
+//    (scripts/fork-mac-publish.mjs) for Macs that cannot reach this host. A failure is one
+//    summary line, never a failed build.
 //
 // Logs and the summary go to ~/.paseo-fork-build/<time>/. Exit codes: 0 pushed and every build
 // passed, 1 something failed (see the summary), 4 not enough disk. When PASEO_FORK_BUILD_RESULT
@@ -60,6 +64,7 @@ const { values: args } = parseArgs({
     "no-e2e": { type: "boolean", default: false },
     "no-android": { type: "boolean", default: false },
     "no-github": { type: "boolean", default: false },
+    "no-mac-publish": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -414,8 +419,9 @@ for (const result of results) {
 
 // 6. The update feed.
 const built = (name) => results.some((result) => result.name === name && result.ok);
+let feedRecord = null;
 try {
-  const record = await publishBuild({
+  feedRecord = await publishBuild({
     root,
     feedPath: defaultFeedPath(os.homedir()),
     id: stamp,
@@ -428,12 +434,29 @@ try {
         : null,
   });
   summary.push(
-    record
-      ? `- Update feed: phone ${record.phone ? "offered" : "not offered (no app change or no APK)"}, Mac ${record.mac ? "offered" : "not offered (no shipped change or no tarball)"}; ${record.changes.length} changes.`
+    feedRecord
+      ? `- Update feed: phone ${feedRecord.phone ? "offered" : "not offered (no app change or no APK)"}, Mac ${feedRecord.mac ? "offered" : "not offered (no shipped change or no tarball)"}; ${feedRecord.changes.length} changes.`
       : "- Update feed: this main was already published; unchanged.",
   );
 } catch (error) {
   summary.push(`- Update feed: NOT written: ${error instanceof Error ? error.message : error}`);
+}
+
+// 7. The Mac app on GitHub, for Macs that cannot reach this host (docs/fork-updates.md). A failure
+// is one summary line and never fails the build.
+if (feedRecord?.mac && !args["no-mac-publish"]) {
+  const publishLog = path.join(logDir, "mac-publish.log");
+  const published = spawnSync("node", ["scripts/fork-mac-publish.mjs", "--build", stamp], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  writeFileSync(publishLog, `${published.stdout ?? ""}${published.stderr ?? ""}`);
+  summary.push(
+    published.status === 0
+      ? `- Mac app on GitHub: published to the mac-updates release.`
+      : `- Mac app on GitHub: NOT published (${(published.stderr ?? "").trim().split("\n").pop() || published.error}); see ${publishLog}.`,
+  );
 }
 summary.push(
   "",

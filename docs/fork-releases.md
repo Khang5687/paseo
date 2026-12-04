@@ -8,6 +8,7 @@ Fork-only. A fork release is a GitHub release page on `Khang5687/paseo` with gro
 - Target: the newest record in `~/.paseo-fork-build/updates.json` (see [fork-updates.md](fork-updates.md)). It must be on `origin/main`. A release never starts a fork build and never runs fork-check; "build it" comes first. `--build <id>` picks an older record.
 - Notes live only on the release page. `CHANGELOG.md` is upstream's and is not touched.
 - Page title `Paseo <tag>`: `scripts/github-release.mjs` finds a draft by that name.
+- The `mac-updates` release on the same repo is not a fork release: a fixed prerelease that holds the newest Mac builds for other Macs ([fork-updates.md](fork-updates.md#github-feed-for-other-macs)). `fork-release.mjs` counts only `fork-*` tags and never touches it.
 
 ### The notes
 

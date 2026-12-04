@@ -173,6 +173,37 @@ export async function publishBuild({ root, feedPath, id, builtAt, apk, apkCopy, 
   return record;
 }
 
+// Builds the public Mac feed keeps; older ones are dropped.
+export const PUBLIC_FEED_KEEP = 20;
+
+/**
+ * The feed another Mac reads from GitHub (`mac-updates.json` on the `mac-updates` release, see
+ * scripts/fork-mac-publish.mjs): the newest PUBLIC_FEED_KEEP builds with `id, sha, builtAt, changes`
+ * and a `mac` of `{path: <asset name>, bytes, sha256}`. `phone` stays as `null` because
+ * parseForkFeed requires the key; no APK, no local path. `macAssets` maps a build id to its
+ * published tarball; a build without one has `mac: null`, so only builds whose tarball is still
+ * on the release are offered. A `/home/...` path in a change title is cut out.
+ */
+export function publicFeed(feed, { macAssets, keep = PUBLIC_FEED_KEEP }) {
+  return {
+    version: FEED_VERSION,
+    builds: feed.builds.slice(0, keep).map((build) => {
+      const asset = macAssets[build.id];
+      return {
+        id: build.id,
+        sha: build.sha,
+        builtAt: build.builtAt,
+        changes: build.changes.map((change) => ({
+          pr: change.pr,
+          title: change.title.replace(/\/home\/\S*/g, "").trim(),
+        })),
+        phone: null,
+        mac: asset ? { path: asset.name, bytes: asset.bytes, sha256: asset.sha256 } : null,
+      };
+    }),
+  };
+}
+
 /** The feed path fork-build writes and the daemon reads by default. */
 export function defaultFeedPath(home) {
   return path.join(home, ".paseo-fork-build", "updates.json");
