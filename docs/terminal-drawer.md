@@ -25,9 +25,17 @@ The drawer takes focus only when asked: opening it, adding a terminal, or tappin
 
 The sheet has four snaps: `bar` (one line, the active terminal's last printed line), `half` (chat visible above), `full`, and `chat` (sheet hidden, a floating Terminal button brings `full` back). Only one of the Chat and Terminal buttons shows at a time. Drag the grabber between snaps; `settlePhoneDrawerDrag` picks the nearest snap or follows a flick.
 
+On native the workspace header floats over the chat, so the pane the sheet lives in starts under the header. Snap heights come from the room below it (`PhoneDrawerSpace.topInset`, the stream top overlay inset). A full sheet that filled the pane put its tab strip and first terminal rows behind the header. Phone web has no floating header, so it never showed this; check full screen on Android or iOS.
+
 Swipe sideways in the terminal to switch tabs. The swipe goes through `TerminalPane`'s `onSwipe`, which replaces the pane's own swipe that opens the sidebar or the explorer. Do not add a gesture around the pane for it: the terminal emulator detects its own swipes, so an outer pan fires alongside them and the panel opens too.
 
 Phone web (`hasTouch` with `deviceScaleFactor: 2` in Chrome device emulation) paints a blank terminal. Test phone width at scale factor 1. A swipe that starts in the chat area can trigger Chrome's history navigation in emulation; start drawer swipes inside the terminal.
+
+### The soft keyboard
+
+Half has no room for the chat, the terminal and the keyboard at once: the terminal pane pads its bottom by the keyboard height, so a half sheet left the terminal zero rows tall behind a loading spinner. While the keyboard is up, `resolveShownPhoneDrawerSnap` shows a half sheet as the side touched last: the terminal goes full screen, or the chat keeps the screen and the terminal folds to its bar. The stored snap stays `half`, so closing the keyboard brings the split back, whichever way the keyboard opened (tapping the terminal, expanding the bar while typing in the composer). A drag with the keyboard up settles on the bar or full screen only.
+
+The keyboard state comes from `useKeyboardShift().layoutShift`, which changes only at a keyboard motion's start and end and stays up until a closing keyboard is gone. Do not add a second keyboard listener; the terminal pane itself keeps using `useKeyboardShiftStyle` padding, the same as a workspace terminal tab.
 
 ## Run cards
 
@@ -42,3 +50,4 @@ The card's "Show in terminal" opens the drawer on that terminal (`terminal-drawe
 3. Phone width 390×844: tap the terminal icon in the header. Drag the grabber up for full screen, tap Chat, tap Terminal, drag down to the bar and check its last line. With two tabs, swipe left and right in the terminal.
 4. Run card: give the mock chat a reply with a shell fence (`featureValues.mockAssistantResponse`, as `e2e/browser/code-run.spec.ts` does), tap Run, then "Show in terminal". The drawer opens on the run's terminal, and the workspace tab bar gains no tab.
 5. `paseo daemon stop --keep-terminals`, start the daemon again: the drawer still holds its terminals, and a popped-out terminal is still a tab.
+6. Android (an emulator is enough; see [android.md](android.md) for a debug build): open the drawer at half. Tap the terminal: the keyboard opens and the sheet goes full screen below the header, with the tab strip, the Chat button, the shell prompt and the extra keys above the keyboard all visible. Close the keyboard with the extra keys' keyboard button: the half split comes back. Tap the composer: the terminal folds to its bar. With the composer keyboard still up, tap the header's terminal icon twice (hide, show): the terminal shows full screen, never a half sheet with a spinner.

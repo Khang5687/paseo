@@ -68,18 +68,43 @@ export function clampDesktopDrawerHeight(height: number, containerHeight: number
 export const PHONE_DRAWER_BAR_HEIGHT = 44;
 export const PHONE_DRAWER_HALF_SHARE = 0.5;
 
-/** The sheet's height in each snap; `chat` and `full` fill the pane. */
-export function phoneDrawerSnapHeight(snap: PhoneDrawerSnap, containerHeight: number): number {
+/**
+ * The room the phone sheet can fill. On native the workspace header floats over the chat, so the
+ * pane starts under it; `topInset` is the header's height, and the sheet stops below it.
+ */
+export interface PhoneDrawerSpace {
+  containerHeight: number;
+  topInset: number;
+}
+
+/** The sheet's height in each snap; `chat` and `full` fill the room under the header. */
+export function phoneDrawerSnapHeight(snap: PhoneDrawerSnap, space: PhoneDrawerSpace): number {
   "worklet";
+  const room = Math.max(0, space.containerHeight - space.topInset);
   switch (snap) {
     case "bar":
       return PHONE_DRAWER_BAR_HEIGHT;
     case "half":
-      return Math.round(containerHeight * PHONE_DRAWER_HALF_SHARE);
+      return Math.round(room * PHONE_DRAWER_HALF_SHARE);
     case "full":
     case "chat":
-      return containerHeight;
+      return room;
   }
+}
+
+/**
+ * The snap the sheet shows. Half leaves no room for the chat, the terminal and the soft keyboard
+ * at once, so while the keyboard is up a half sheet shows as the side the person touched last:
+ * the terminal fills the screen, or the chat gets it and the terminal folds to its bar. The
+ * stored snap stays `half`, so closing the keyboard brings the split back.
+ */
+export function resolveShownPhoneDrawerSnap(input: {
+  snap: PhoneDrawerSnap;
+  keyboardOpen: boolean;
+  drawerFocused: boolean;
+}): PhoneDrawerSnap {
+  if (input.snap !== "half" || !input.keyboardOpen) return input.snap;
+  return input.drawerFocused ? "full" : "bar";
 }
 
 /** A flick past this speed (points per second) moves one snap in its direction. */
@@ -88,35 +113,35 @@ const PHONE_DRAWER_FLICK_VELOCITY = 600;
 /**
  * The snap a released drag settles on. `height` is the sheet's height at release and `velocityY`
  * the finger's speed, positive downward. A flick moves one snap from where the drag started; a
- * slow release settles on the nearest snap.
+ * slow release settles on the nearest snap. With the keyboard up there is no half snap (see
+ * `resolveShownPhoneDrawerSnap`), so the drag picks between the bar and full screen.
  */
 export function settlePhoneDrawerDrag(input: {
   from: Exclude<PhoneDrawerSnap, "chat">;
   height: number;
   velocityY: number;
-  containerHeight: number;
+  space: PhoneDrawerSpace;
+  keyboardOpen: boolean;
 }): Exclude<PhoneDrawerSnap, "chat"> {
   "worklet";
-  const order = ["bar", "half", "full"] as const;
-  const fromIndex = order.indexOf(input.from);
+  const order: Exclude<PhoneDrawerSnap, "chat">[] = input.keyboardOpen
+    ? ["bar", "full"]
+    : ["bar", "half", "full"];
+  const fromIndex = Math.max(0, order.indexOf(input.from));
   if (input.velocityY > PHONE_DRAWER_FLICK_VELOCITY) {
     return order[Math.max(0, fromIndex - 1)]!;
   }
   if (input.velocityY < -PHONE_DRAWER_FLICK_VELOCITY) {
     return order[Math.min(order.length - 1, fromIndex + 1)]!;
   }
-  const heights = [
-    PHONE_DRAWER_BAR_HEIGHT,
-    Math.round(input.containerHeight * PHONE_DRAWER_HALF_SHARE),
-    input.containerHeight,
-  ];
-  let nearest = 0;
-  for (let index = 1; index < heights.length; index += 1) {
-    if (Math.abs(heights[index]! - input.height) < Math.abs(heights[nearest]! - input.height)) {
-      nearest = index;
+  let nearest = order[0]!;
+  for (const snap of order) {
+    const distance = Math.abs(phoneDrawerSnapHeight(snap, input.space) - input.height);
+    if (distance < Math.abs(phoneDrawerSnapHeight(nearest, input.space) - input.height)) {
+      nearest = snap;
     }
   }
-  return order[nearest]!;
+  return nearest;
 }
 
 /** The line the thin bar shows: the last one with text, since rows below the cursor are blank. */
