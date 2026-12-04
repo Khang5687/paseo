@@ -184,8 +184,9 @@ if [[ $build == 1 ]]; then
   timed "precompress web assets" node scripts/precompress-assets.mjs packages/app/dist
   timed "desktop build:main" npm run build:main --workspace=@getpaseo/desktop
   if [[ "$(uname -s)" == "Linux" ]]; then
-    # Cross-build for the Mac (arm64): natives swapped, ad-hoc signed with rcodesign, packed as a
-    # tarball the Mac fetches. The smoke launch runs on the Mac before it installs.
+    # Cross-build for the Mac (arm64): natives swapped, signed with rcodesign (the fork's
+    # certificate, docs/fork-updates.md "Mac signing"), packed as a tarball the Mac fetches. The
+    # smoke launch runs on the Mac before it installs.
     timed "mac app (linux cross-build)" node scripts/fork-mac-app.mjs
     exit 0
   fi
@@ -215,11 +216,12 @@ if [[ $build == 1 && $remotes == 1 ]]; then
   done
 fi
 
-# What would keep an app from opening: a bad signature, or hardened runtime on an ad-hoc one.
+# What would keep an app from opening: a bad signature, or hardened runtime on a signature with no
+# Team ID (ad-hoc, or the fork's own certificate).
 check_signature() {
   codesign --verify --deep --strict "$1"
   if codesign -dv "$1/Contents/MacOS/Paseo" 2>&1 | grep -q "flags=.*runtime"; then
-    echo "$1 is ad-hoc signed with hardened runtime and will not open. Rebuild." >&2
+    echo "$1 is signed with hardened runtime and no Team ID and will not open. Rebuild." >&2
     return 1
   fi
 }
