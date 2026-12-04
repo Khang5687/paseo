@@ -4,7 +4,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseChanges, publishBuild, readFeed, shippedTo } from "./fork-updates-feed.mjs";
+import {
+  parseChanges,
+  publicFeed,
+  publishBuild,
+  readFeed,
+  shippedTo,
+} from "./fork-updates-feed.mjs";
 
 function mainRepo(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-updates-feed-"));
@@ -144,4 +150,33 @@ test("a second build of the same commit adds no record", async (t) => {
   assert.ok(await publishBuild({ ...input, id: "b1" }));
   assert.equal(await publishBuild({ ...input, id: "b2" }), null);
   assert.equal(readFeed(feedPath).builds.length, 1);
+});
+
+test("the public Mac feed drops phone fields and local paths and offers only built tarballs", () => {
+  const local = {
+    version: 1,
+    builds: Array.from({ length: 25 }, (_, index) => ({
+      id: `b${String(25 - index).padStart(2, "0")}`,
+      sha: `sha${25 - index}`,
+      builtAt: "2026-12-04T19:23:53.727Z",
+      changes: [{ pr: 1, title: `Fix reading /home/k/git/paseo/notes.md` }],
+      phone: { path: "/home/k/.paseo-fork-build/x/a.apk", bytes: 1, sha256: "p" },
+      mac: { path: "/home/k/.paseo-fork-build/x/Paseo-mac-arm64.tgz" },
+    })),
+  };
+  const feed = publicFeed(local, {
+    macAssets: { b25: { name: "Paseo-mac-arm64-b25.tgz", bytes: 7, sha256: "abc" } },
+  });
+  assert.equal(feed.builds.length, 20);
+  assert.deepEqual(feed.builds[0], {
+    id: "b25",
+    sha: "sha25",
+    builtAt: "2026-12-04T19:23:53.727Z",
+    changes: [{ pr: 1, title: "Fix reading" }],
+    phone: null,
+    mac: { path: "Paseo-mac-arm64-b25.tgz", bytes: 7, sha256: "abc" },
+  });
+  assert.equal(feed.builds[1].mac, null);
+  assert.equal(JSON.stringify(feed).includes("/home/"), false);
+  assert.equal(JSON.stringify(feed).includes(".apk"), false);
 });
