@@ -12,6 +12,7 @@ import {
   githubCheckOutcome,
   hashInputs,
   MIN_FREE_GB,
+  pickManager,
   planBuilds,
   syncManagerMessage,
   syncOutcome,
@@ -146,6 +147,15 @@ test("fork-sync exit codes pick nobody, a skip, a message to the manager, or a c
   const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
   assert.match(syncManagerMessage({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
   assert.match(syncManagerMessage({ ...input, code: 1 }), /commits on top of it/);
+});
+
+test("the nightly reaches an idle manager the daemon lists as closed, never an archived one", () => {
+  const idle = { id: "idle", status: "closed", archivedAt: null };
+  const archived = { id: "old", status: "idle", archivedAt: "2026-12-01T00:00:00.000Z" };
+  assert.equal(pickManager([idle]), "idle");
+  assert.equal(pickManager([archived, idle]), "idle");
+  assert.equal(pickManager([archived]), null);
+  assert.equal(pickManager([]), null);
 });
 
 test("a dispatch GitHub refuses or cannot reach names its reason, and every reason falls back", () => {
