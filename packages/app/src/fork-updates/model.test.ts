@@ -4,6 +4,7 @@ import {
   describeForkBuilds,
   describeForkUpdateCard,
   formatForkBuildLabel,
+  macInstallAfterGithubCheck,
   nextMacStep,
   nextPhoneStep,
   phoneDownloadAfterSave,
@@ -139,6 +140,18 @@ describe("fork update card", () => {
     });
   });
 
+  it("offers no Restart for a GitHub build that did not start, even with a ready copy", () => {
+    expect(
+      describeForkUpdateCard({
+        platform: "mac",
+        updateAvailable: true,
+        download: { kind: "none" },
+        install: { kind: "rolledBack" },
+        prefetch: { kind: "ready" },
+      }),
+    ).toEqual({ kind: "rolledBack", actions: ["whatsNew"] });
+  });
+
   it("says Downloading on the Mac until its copy is ready, and keeps Restart when it fails", () => {
     const card = (prefetch: ForkUpdatePrefetch) =>
       describeForkUpdateCard({
@@ -265,5 +278,43 @@ describe("build label", () => {
   it("reads as day and 24-hour time", () => {
     const label = formatForkBuildLabel("2026-11-30T08:56:00Z", "en-US");
     expect(label).toMatch(/^Nov 30 · \d{2}:56$/);
+  });
+});
+
+describe("Mac Restart after a GitHub feed check", () => {
+  const rolledBack = { sha: "s3", rolledBack: true, message: "did not start" };
+
+  it("stops offering the build that did not start, and offers the next one", () => {
+    expect(
+      macInstallAfterGithubCheck({
+        failed: rolledBack,
+        newestSha: "s3",
+        current: { kind: "idle" },
+      }),
+    ).toEqual({ kind: "rolledBack" });
+    expect(
+      macInstallAfterGithubCheck({
+        failed: rolledBack,
+        newestSha: "s4",
+        current: { kind: "rolledBack" },
+      }),
+    ).toEqual({ kind: "idle" });
+  });
+
+  it("shows why a swap stopped before replacing anything, without hiding a running Restart", () => {
+    const stopped = { sha: "s3", rolledBack: false, message: "processes 123 still run from it" };
+    expect(
+      macInstallAfterGithubCheck({ failed: stopped, newestSha: "s3", current: { kind: "idle" } }),
+    ).toEqual({ kind: "failed", message: "processes 123 still run from it" });
+    expect(
+      macInstallAfterGithubCheck({
+        failed: stopped,
+        newestSha: "s3",
+        current: { kind: "running" },
+      }),
+    ).toEqual({ kind: "running" });
+    expect(
+      macInstallAfterGithubCheck({ failed: null, newestSha: "s3", current: { kind: "idle" } }),
+    ).toEqual({ kind: "idle" });
   });
 });
