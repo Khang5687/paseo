@@ -6,6 +6,7 @@
     "packages/server/src/server/file-upload/index.test.ts",
     "packages/app/src/composer/actions.test.ts",
     "packages/app/src/hooks/use-settings/storage.test.ts",
-    "packages/app/src/terminal/file-paste/index.test.ts"
+    "packages/app/src/terminal/file-paste/index.test.ts",
+    "packages/desktop/src/features/attachments.test.ts"
   ]
 }

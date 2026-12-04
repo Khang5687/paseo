@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { copyAttachmentFileToManagedStorage } from "./attachments";
+import { copyAttachmentFileToManagedStorage, readManagedFileRange } from "./attachments";
 
 const originalPaseoHome = process.env.PASEO_HOME;
 let testHome: string | null = null;
@@ -61,5 +61,28 @@ describe("desktop attachment files", () => {
       byteSize: 9,
     });
     await expect(readFile(result.path, "utf8")).resolves.toBe("# Report\n");
+  });
+
+  it("reads byte ranges of a managed copy and nothing outside managed storage", async () => {
+    const paseoHome = await useTempPaseoHome();
+    const sourcePath = path.join(paseoHome, "clip.bin");
+    await writeFile(sourcePath, Buffer.from("0123456789"));
+    const copy = await copyAttachmentFileToManagedStorage({
+      attachmentId: "att_range",
+      sourcePath,
+      extension: ".bin",
+    });
+
+    const text = async (offset: number, length: number) =>
+      Buffer.from(await readManagedFileRange({ path: copy.path, offset, length })).toString();
+    expect(await text(0, 4)).toBe("0123");
+    expect(await text(4, 4)).toBe("4567");
+    expect(await text(8, 4)).toBe("89");
+    await expect(readManagedFileRange({ path: sourcePath, offset: 0, length: 4 })).rejects.toThrow(
+      "desktop-managed storage",
+    );
+    await expect(
+      readManagedFileRange({ path: copy.path, offset: 0, length: 64 * 1024 * 1024 }),
+    ).rejects.toThrow("length must be at most");
   });
 });
