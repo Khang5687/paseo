@@ -41,6 +41,7 @@ function installed(
     projectRailItems: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
     commandCenterItems: [],

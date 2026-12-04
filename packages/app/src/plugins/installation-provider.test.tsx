@@ -64,6 +64,7 @@ function installation(invoked: string[]): InstalledPlugin {
     projectRailItems: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
     commandCenterItems: [],

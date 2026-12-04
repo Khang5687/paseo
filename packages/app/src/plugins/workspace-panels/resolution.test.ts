@@ -28,6 +28,7 @@ function installed(): InstalledPlugin {
     projectRailItems: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [
       {

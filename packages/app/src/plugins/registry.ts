@@ -234,6 +234,7 @@ export class PluginRegistry {
         projectRailItems: [],
         filePanels: [],
         composerItems: [],
+        composerPillItems: [],
         newWorkspaceItems: [],
         workspacePanels: [],
         commandCenterItems: [],

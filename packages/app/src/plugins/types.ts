@@ -9,12 +9,15 @@ import type {
 } from "@getpaseo/plugin";
 import type { PluginSkinContribution } from "@getpaseo/plugin/client";
 import type {
+  PluginAgentPanelParams,
+  PluginAgentPanelProps,
   PluginFilePanelContribution as SDKPluginFilePanelContribution,
   PluginCommandCenterItemContribution as SDKPluginCommandCenterItemContribution,
   PluginClientSlashCommandContribution as SDKPluginClientSlashCommandContribution,
   PluginComposerItemContribution,
   PluginNewWorkspaceItemContribution,
   PluginComposerPillContribution as SDKPluginComposerPillContribution,
+  PluginComposerPillItemContribution as SDKPluginComposerPillItemContribution,
   PluginSidebarContribution as SDKPluginSidebarContribution,
   PluginSidebarViewContribution,
   PluginSidebarItemContribution as SDKPluginSidebarItemContribution,
@@ -26,9 +29,13 @@ import type {
   PluginTimelineRendererContribution,
   PluginTimelineTransformerContribution,
   PluginNotificationOpenHandler,
+  PluginIcon,
   PluginPanelLocation,
-  PluginWorkspacePanelContribution as SDKPluginWorkspacePanelContribution,
+  PluginPanelParamsSchema,
+  PluginPanelTargetParams,
+  PluginWorkspacePanelProps,
 } from "@getpaseo/plugin/client";
+import type { ComponentType } from "react";
 
 type PluginFilePanelContribution = SDKPluginFilePanelContribution<PluginText>;
 type PluginAttachmentSourceContribution = SDKPluginAttachmentSourceContribution<PluginText>;
@@ -36,6 +43,7 @@ type PluginThemeContribution = SDKPluginThemeContribution<PluginText>;
 type PluginCommandCenterItemContribution = SDKPluginCommandCenterItemContribution<PluginText>;
 type PluginClientSlashCommandContribution = SDKPluginClientSlashCommandContribution<PluginText>;
 type PluginComposerPillContribution = SDKPluginComposerPillContribution<PluginText>;
+type PluginComposerPillItemContribution = SDKPluginComposerPillItemContribution<PluginText>;
 type PluginSidebarContribution = SDKPluginSidebarContribution<PluginText>;
 type PluginSidebarItemContribution = SDKPluginSidebarItemContribution<PluginText>;
 type PluginWorkspaceRowBadgeItemContribution =
@@ -44,10 +52,27 @@ type PluginNeedsYouItemContribution = SDKPluginNeedsYouItemContribution<PluginTe
 export type PluginProjectRailItemContribution = SDKPluginProjectRailItemContribution<PluginText>;
 type PluginScreenContribution = SDKPluginScreenContribution<PluginText>;
 type PluginSettingsScreenContribution = SDKPluginSettingsScreenContribution<PluginText>;
-type WorkspacePanelInput = SDKPluginWorkspacePanelContribution<PluginText>;
-type PluginWorkspacePanelContribution =
-  | (Extract<WorkspacePanelInput, { context?: "workspace" }> & { context: "workspace" })
-  | Extract<WorkspacePanelInput, { context: "agent" }>;
+export type PluginWorkspacePanelContribution =
+  | {
+      id: string;
+      title: PluginText;
+      icon: PluginIcon;
+      context: "workspace";
+      locations?: readonly PluginPanelLocation[];
+      paramsSchema?: PluginPanelParamsSchema;
+      identity?: (params: PluginPanelTargetParams) => string;
+      Component: ComponentType<PluginWorkspacePanelProps<PluginPanelTargetParams>>;
+    }
+  | {
+      id: string;
+      title: PluginText;
+      icon: PluginIcon;
+      context: "agent";
+      locations?: readonly PluginPanelLocation[];
+      paramsSchema?: PluginPanelParamsSchema;
+      identity?: (params: PluginAgentPanelParams & PluginPanelTargetParams) => string;
+      Component: ComponentType<PluginAgentPanelProps<PluginPanelTargetParams>>;
+    };
 
 export type PluginSidebarSection = "header" | "footer";
 
@@ -71,6 +96,7 @@ export interface EvaluatedPlugin {
   projectRailItems: PluginProjectRailItemContribution[];
   filePanels: PluginFilePanelContribution[];
   composerItems: PluginComposerItemContribution[];
+  composerPillItems: PluginComposerPillItemContribution[];
   newWorkspaceItems: PluginNewWorkspaceItemContribution[];
   workspacePanels: EvaluatedPluginWorkspacePanelContribution[];
   commandCenterItems: PluginCommandCenterItemContribution[];
@@ -108,6 +134,7 @@ export type {
   PluginComposerItemContribution,
   PluginNewWorkspaceItemContribution,
   PluginComposerPillContribution,
+  PluginComposerPillItemContribution,
   PluginSidebarContribution,
   PluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution,
@@ -118,5 +145,4 @@ export type {
   PluginTimelineRendererContribution,
   PluginTimelineTransformerContribution,
   PluginNotificationOpenHandler,
-  PluginWorkspacePanelContribution,
 };

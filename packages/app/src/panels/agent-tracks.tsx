@@ -1,6 +1,7 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
-import { memo, useCallback, useMemo, type ReactElement } from "react";
+import { memo, useCallback, useMemo, useRef, type ReactElement } from "react";
+import type { View } from "react-native";
 import {
   BackgroundWorkTrack,
   createHostBackgroundWorkModel,
@@ -13,7 +14,7 @@ import { ComposerTrackBar } from "@/composer/tracks";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
-import { PluginComposerPills } from "@/plugins";
+import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
 import { useSessionStore } from "@/stores/session-store";
 import { useShallow } from "zustand/shallow";
@@ -175,6 +176,7 @@ export const AgentTracks = memo(function AgentTracks({
     [openSubagentTarget],
   );
   const sheetTabFor = useSubagentSheetTab(workspaceKey, tabId);
+  const trackViewportRef = useRef<View | null>(null);
   const handleOpenChanges = useCallback(() => {
     if (!workspaceKey) {
       return;
@@ -187,7 +189,7 @@ export const AgentTracks = memo(function AgentTracks({
   }, [isCompact, openInSidePane, workspaceKey]);
 
   return (
-    <ComposerTrackBar>
+    <ComposerTrackBar trackViewportRef={trackViewportRef}>
       <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
       <BackgroundWorkTrack
         model={backgroundModel}
@@ -208,6 +210,12 @@ export const AgentTracks = memo(function AgentTracks({
         onArchiveFinished={handleArchiveFinished}
         archiveFinishedStatus={archiveFinishedSubagents.status}
         onDetachSubagent={canDetachSubagents ? detachSubagent : undefined}
+      />
+      <PluginComposerPillItems
+        serverId={serverId}
+        workspaceId={workspaceId}
+        agentId={agentId}
+        fallbackAnchorRef={trackViewportRef}
       />
       <PluginComposerPills
         serverId={serverId}

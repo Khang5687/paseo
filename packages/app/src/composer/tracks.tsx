@@ -6,6 +6,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Pressable, Text, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
@@ -66,7 +67,13 @@ const waitingIconMapping = (theme: Theme) => ({
  * and go every turn do not move the transcript. Inside a `ComposerStatusLine` (the phone) it is
  * part of the composer's layout instead, and needs no inset.
  */
-export function ComposerTrackBar({ children }: { children: ReactNode }): ReactElement {
+export function ComposerTrackBar({
+  children,
+  trackViewportRef,
+}: {
+  children: ReactNode;
+  trackViewportRef?: RefObject<View | null>;
+}): ReactElement {
   const scrollGesture = usePanelAwareHorizontalScrollGesture();
   const scrollBoundary = useHorizontalScrollBoundary();
   // In the phone's status line the bar is part of the composer's layout, not an overlay, and it
@@ -87,7 +94,7 @@ export function ComposerTrackBar({ children }: { children: ReactNode }): ReactEl
       dataSet={statusLine ? undefined : CHAT_COLUMN_RAIL_DATASET}
       pointerEvents="box-none"
     >
-      <View style={styles.trackViewport} pointerEvents="box-none">
+      <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView
             testID="composer-track-scroll"

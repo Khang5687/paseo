@@ -63,6 +63,7 @@ function makePlugin(serverId: string): InstalledPlugin {
     skins: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
     commandCenterItems: [],

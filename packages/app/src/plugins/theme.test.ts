@@ -74,6 +74,7 @@ function installed(serverId: string, themes: PluginThemeContribution[]): Install
     projectRailItems: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
     commandCenterItems: [],
