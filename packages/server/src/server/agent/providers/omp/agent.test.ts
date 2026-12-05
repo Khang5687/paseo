@@ -2480,9 +2480,7 @@ describe("OMP agent client and session", () => {
       outputStyles: [{ name: "Concise", description: "Mine", body: "Three words max." }],
     });
     await shadowed.start({ providerOptions: { output_style: "Concise" } });
-    expect(shadowed.runtimeSystemPrompts()[0]).toBe(
-      "# Output style: Concise\n\nThree words max.",
-    );
+    expect(shadowed.runtimeSystemPrompts()[0]).toBe("# Output style: Concise\n\nThree words max.");
     const control = shadowed
       .requireSession()
       .controls.find((candidate) => candidate.key === "output_style");
