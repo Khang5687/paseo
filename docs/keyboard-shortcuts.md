@@ -36,12 +36,12 @@ Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl
 
 ## Jump keys
 
-| Jump                                                                                     | Mac desktop            | Windows/Linux desktop    | Web                    |
-| ---------------------------------------------------------------------------------------- | ---------------------- | ------------------------ | ---------------------- |
-| Walk recent workspaces (Shift walks back), [details](sidebar-project-strip.md#jump-keys) | Opt+Tab, Opt+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+Tab, Alt+Shift+Tab |
-| Next workspace waiting on you, in any project                                            | Cmd+J                  | Ctrl+J                   | Alt+J                  |
+| Jump                                                           | Mac desktop              | Windows/Linux desktop    | Web                  |
+| -------------------------------------------------------------- | ------------------------ | ------------------------ | -------------------- |
+| Switch recent workspace (Shift goes back), upstream's switcher | Ctrl+Tab, Ctrl+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+\`, Alt+Shift+\` |
+| Next workspace waiting on you, in any project                  | Cmd+J                    | Ctrl+J                   | Alt+J                |
 
-The walk only ends when its modifier is released, so its bindings must keep a modifier; `releaseRecentWorkspaceWalk` checks the held modifiers on every keyup. Windows and Linux keep Alt+Tab for the OS window switcher, so desktop uses Ctrl+Tab there; plain web cannot avoid it, so on those systems the web walk may never reach the page. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
+The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
 
 ## Native sources
 

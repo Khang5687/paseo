@@ -216,19 +216,17 @@ describe("hardware source adapter", () => {
       commandCenterOpen = open;
       for (const listener of commandCenterListeners) listener();
     };
-    // iPad tab switching uses Cmd+Shift+[ / ], which no text control types. Opt+Tab walks recent
-    // workspaces from anywhere, so it is claimed with no text control focused.
-    const walk = ["Alt+Shift+Tab", "Alt+Tab"];
-    expect(claimed).toEqual(walk);
+    // iPad tab switching uses Cmd+Shift+[ / ], which no text control types.
+    expect(claimed).toEqual([]);
 
     const releaseComposer = focusSurfaces.declare("message-input");
-    expect(claimed).toEqual([...walk, "Shift+Tab"]);
+    expect(claimed).toEqual(["Shift+Tab"]);
     setCommandCenterOpen(true);
     expect(claimed).toEqual([]);
     setCommandCenterOpen(false);
-    expect(claimed).toEqual([...walk, "Shift+Tab"]);
+    expect(claimed).toEqual(["Shift+Tab"]);
     releaseComposer();
-    expect(claimed).toEqual(walk);
+    expect(claimed).toEqual([]);
 
     source.publishPolicy({
       bindings: buildEffectiveBindings({ "message-input-mode-cycle-shift-tab": "Alt+M" }),
@@ -237,7 +235,7 @@ describe("hardware source adapter", () => {
       enabled: true,
     });
     const releaseRebound = focusSurfaces.declare("message-input");
-    expect(claimed).toEqual(["Alt+KeyM", ...walk]);
+    expect(claimed).toEqual(["Alt+KeyM"]);
     releaseRebound();
 
     // A chord's later step is only a shortcut while the chord is in progress;
@@ -249,7 +247,7 @@ describe("hardware source adapter", () => {
       enabled: true,
     });
     const releaseChord = focusSurfaces.declare("message-input");
-    expect(claimed).toEqual(walk);
+    expect(claimed).toEqual([]);
     releaseChord();
 
     const releaseFinal = focusSurfaces.declare("message-input");
@@ -266,7 +264,7 @@ describe("hardware source adapter", () => {
       usesDesktopBindings: true,
       enabled: true,
     });
-    expect(claimed).toEqual([...walk, "Shift+Tab"]);
+    expect(claimed).toEqual(["Shift+Tab"]);
     detach();
     expect(claimed).toEqual([]);
     releaseFinal();

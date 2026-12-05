@@ -17,15 +17,6 @@ async function openWorkspaceRow(page: Page, workspaceId: string): Promise<void> 
   await expectWorkspaceOpen(page, workspaceId);
 }
 
-async function addWorkspace(project: SeededWorkspace, title: string): Promise<string> {
-  const created = await project.client.createWorkspace({
-    source: { kind: "directory", path: project.repoPath, projectId: project.projectId },
-    title,
-  });
-  if (!created.workspace) throw new Error(created.error ?? `Failed to seed ${title}`);
-  return created.workspace.id;
-}
-
 async function startWaitingAgent(project: SeededWorkspace): Promise<void> {
   await project.client.createAgent({
     provider: "mock",
@@ -40,33 +31,6 @@ async function startWaitingAgent(project: SeededWorkspace): Promise<void> {
 
 test.describe("Jump keys", () => {
   test.use({ viewport: { width: 1000, height: 800 } });
-
-  test("Alt+Tab shows recent workspaces and opens the highlighted one on release", async ({
-    page,
-  }) => {
-    const project = await seedWorkspace({ repoPrefix: "jump-recent-", title: "Alpha work" });
-    try {
-      const betaId = await addWorkspace(project, "Beta work");
-      await gotoAppShell(page);
-      await openWorkspaceRow(page, project.workspaceId);
-      await openWorkspaceRow(page, betaId);
-
-      await page.keyboard.down("Alt");
-      await page.keyboard.press("Tab");
-      const overlay = page.getByTestId("recent-workspaces-overlay");
-      await expect(overlay).toBeVisible();
-      await expect(
-        page.getByTestId(`recent-workspaces-row-${workspaceKey(project.workspaceId)}`),
-      ).toHaveAttribute("aria-selected", "true");
-      await page.screenshot({ path: test.info().outputPath("desktop-recent-walk.png") });
-      await page.keyboard.up("Alt");
-
-      await expect(overlay).toHaveCount(0);
-      await expectWorkspaceOpen(page, project.workspaceId);
-    } finally {
-      await project.cleanup();
-    }
-  });
 
   test("Alt+J opens the workspace waiting on you in another project", async ({ page }) => {
     const waiting = await seedWorkspace({ repoPrefix: "jump-waiting-", title: "Waiting work" });

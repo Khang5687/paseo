@@ -33,8 +33,6 @@ interface KeyboardShortcutsState {
   sidebarShortcutProjects: SidebarShortcutProjectTarget[];
   /** Workspaces waiting on you in every project, the one that waited longest first. */
   waitingWorkspaces: JumpTarget[];
-  /** `serverId:workspaceId` of every workspace the sidebar lists, filters aside. */
-  listedWorkspaceKeys: ReadonlySet<string>;
 
   setCommandCenterOpen: (open: boolean, options?: CommandCenterOpenOptions) => void;
   setCommandCenterTab: (tab: CommandCenterTab) => void;
@@ -44,10 +42,7 @@ interface KeyboardShortcutsState {
   setHeldBadgeTarget: (target: ShortcutBadgeTarget | null) => void;
   setSidebarShortcutWorkspaceTargets: (targets: SidebarShortcutWorkspaceTarget[]) => void;
   setSidebarShortcutProjects: (projects: SidebarShortcutProjectTarget[]) => void;
-  setJumpTargets: (input: {
-    waitingWorkspaces: JumpTarget[];
-    listedWorkspaceKeys: ReadonlySet<string>;
-  }) => void;
+  setJumpTargets: (input: { waitingWorkspaces: JumpTarget[] }) => void;
   resetModifiers: () => void;
 }
 
@@ -84,7 +79,6 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   sidebarShortcutWorkspaceTargets: [],
   sidebarShortcutProjects: [],
   waitingWorkspaces: [],
-  listedWorkspaceKeys: new Set(),
 
   setCommandCenterOpen: (open, options) =>
     set({
@@ -105,8 +99,7 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   setSidebarShortcutWorkspaceTargets: (targets) =>
     set({ sidebarShortcutWorkspaceTargets: targets }),
   setSidebarShortcutProjects: (projects) => set({ sidebarShortcutProjects: projects }),
-  setJumpTargets: ({ waitingWorkspaces, listedWorkspaceKeys }) =>
-    set({ waitingWorkspaces, listedWorkspaceKeys }),
+  setJumpTargets: ({ waitingWorkspaces }) => set({ waitingWorkspaces }),
   resetModifiers: () => {
     set({ heldBadgeTarget: null });
     updateBadgeTimer(set, get);

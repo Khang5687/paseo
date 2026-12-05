@@ -1566,27 +1566,6 @@ describe("shortcut capture completion", () => {
 });
 
 describe("jump keys", () => {
-  it.each([
-    ["Mac desktop", { isMac: true, usesDesktopBindings: true }, { altKey: true }],
-    ["Windows/Linux desktop", { isMac: false, usesDesktopBindings: true }, { ctrlKey: true }],
-    ["web", { isMac: false, usesDesktopBindings: false }, { altKey: true }],
-  ] as const)("walks recent workspaces on %s, from the composer too", (_, context, modifier) => {
-    for (const focusScope of ["other", "message-input"] as const) {
-      expect(
-        resolveShortcut({
-          event: { key: "Tab", code: "Tab", ...modifier },
-          context: { ...context, focusScope },
-        }).match,
-      ).toMatchObject({ action: "workspace.recent.walk", payload: { delta: 1 } });
-      expect(
-        resolveShortcut({
-          event: { key: "Tab", code: "Tab", shiftKey: true, ...modifier },
-          context: { ...context, focusScope },
-        }).match,
-      ).toMatchObject({ action: "workspace.recent.walk", payload: { delta: -1 } });
-    }
-  });
-
   it("leaves Ctrl+J to the terminal, where it types a newline", () => {
     const context = { isMac: false, usesDesktopBindings: true };
     const event = { key: "j", code: "KeyJ", ctrlKey: true };

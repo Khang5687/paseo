@@ -527,12 +527,6 @@ describe("routeKeyboardShortcut — jump keys", () => {
       ),
     ).toEqual<ShortcutAction>({ kind: "none" });
   });
-
-  it("routes the recent walk with its direction", () => {
-    expect(
-      routeKeyboardShortcut({ action: "workspace.recent.walk", payload: { delta: -1 } }, makeCtx()),
-    ).toEqual<ShortcutAction>({ kind: "walk-recent-workspaces", delta: -1 });
-  });
 });
 
 describe("routeKeyboardShortcut — workspace.switcher.cycle", () => {

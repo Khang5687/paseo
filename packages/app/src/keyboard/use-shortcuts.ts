@@ -39,11 +39,6 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { usePanelStore } from "@/stores/panel-store";
-import {
-  cancelRecentWorkspaceWalk,
-  releaseRecentWorkspaceWalk,
-  stepRecentWorkspaceWalk,
-} from "@/keyboard/recent-workspace-walk";
 
 const MODIFIER_FLAG_BY_KEY: Record<string, keyof ShortcutBadgeModifiers> = {
   Meta: "meta",
@@ -230,11 +225,6 @@ export function useKeyboardShortcuts({
       case "show-sidebar-project":
         showSidebarProject(action);
         return true;
-      case "walk-recent-workspaces":
-        return stepRecentWorkspaceWalk(
-          action.delta,
-          keyboardWorkspaceSelectionRef.current ?? activeWorkspaceSelection,
-        );
     }
   };
 
@@ -337,16 +327,12 @@ export function useKeyboardShortcuts({
     heldModifiers.handleKeyUp(event);
     handleWorkspaceSwitcherKeyUp(event);
     updateHeldBadgeTarget(event, false);
-    if (MODIFIER_FLAG_BY_KEY[event.key ?? ""]) {
-      releaseRecentWorkspaceWalk(heldModifiersAfter(event, false));
-    }
   });
 
   const handleBlur = useStableEvent(() => {
     heldModifiers.reset();
     handleWorkspaceSwitcherBlur();
     resetModifiers();
-    cancelRecentWorkspaceWalk();
   });
 
   useEffect(() => {

@@ -71,9 +71,8 @@ A collapsed project row in the list has its own aggregate: the most urgent statu
 
 ## Jump keys
 
-Two keys move between workspaces across projects, whatever the strip shows. Their combos are in [the binding table](keyboard-shortcuts.md#jump-keys).
+One key moves to a workspace waiting on you across projects, whatever the strip shows. Its combo is in [the binding table](keyboard-shortcuts.md#jump-keys), next to upstream's recent-workspace switcher.
 
-- **Recent walk.** `useRecentWorkspacesStore` (per device) keeps the workspaces you opened, newest first; `WorkspaceShortcutTargetsSubscriber` records each one. The first Tab highlights the workspace you had open before this one, each further Tab goes one older, and Shift goes one newer. On web, `RecentWorkspacesOverlay` lists the walk while the modifier is held and releasing it opens the highlighted workspace. Native has no held walk: each press opens its step at once, so repeated presses flip between the last two workspaces, because hardware keyup there is not reliable enough to end a walk on. Blur ends a walk without opening anything. Entries the sidebar does not list sit out the walk and stay in the list, for the same reason as a stale last chat.
 - **Next waiting.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps. The phone has no key, so the compact sidebar shows a Next waiting button with the count, only while some other workspace is waiting.
 
 ## Quiet projects
