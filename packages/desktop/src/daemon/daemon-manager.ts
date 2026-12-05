@@ -13,14 +13,8 @@ import {
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
 import {
-  appendAttachmentBytes,
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  readManagedFileRange,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
+  createDesktopAttachmentManager,
+  type DesktopAttachmentManager,
 } from "../features/attachments.js";
 import {
   checkForAppUpdate,
@@ -573,7 +567,10 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
-export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
+export function createDaemonCommandHandlers(options?: {
+  attachments?: DesktopAttachmentManager;
+}): Record<string, DesktopCommandHandler> {
+  const attachments = options?.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
     desktop_get_runtime_info: () => ({
@@ -605,14 +602,22 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
     cli_daemon_status: () => getCliDaemonStatus(),
-    write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
-    write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
-    append_attachment_bytes: (args) => appendAttachmentBytes(args ?? {}),
-    copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
-    read_file_base64: (args) => readManagedFileBase64(args ?? {}),
-    read_file_range: (args) => readManagedFileRange(args ?? {}),
-    delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
-    garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
+    write_attachment_base64: (args, context) =>
+      attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
+    write_attachment_bytes: (args, context) =>
+      attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    append_attachment_bytes: (args, context) =>
+      attachments.appendAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    copy_attachment_file: (args, context) =>
+      attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
+    read_file_base64: (args, context) =>
+      attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    read_file_range: (args, context) =>
+      attachments.readManagedFileRange(args ?? {}, context?.senderWebContentsId),
+    delete_attachment_file: (args, context) =>
+      attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    garbage_collect_attachment_files: (args, context) =>
+      attachments.garbageCollectManagedAttachmentFiles(args ?? {}, context?.senderWebContentsId),
     open_local_daemon_transport: async (args) => await openLocalTransportSession(args),
     send_local_daemon_transport_message: async (args) => {
       await sendLocalTransportMessage(
@@ -670,17 +675,14 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
-export function registerDaemonManager(): void {
-  const handlers = createDaemonCommandHandlers();
+export function registerDaemonManager(options?: { attachments?: DesktopAttachmentManager }): void {
+  const handlers = createDaemonCommandHandlers(options);
 
-  ipcMain.handle(
-    "paseo:invoke",
-    async (_event, command: string, args?: Record<string, unknown>) => {
-      const handler = handlers[command];
-      if (!handler) {
-        throw new Error(`Unknown desktop command: ${command}`);
-      }
-      return await handler(args);
-    },
-  );
+  ipcMain.handle("paseo:invoke", async (event, command: string, args?: Record<string, unknown>) => {
+    const handler = handlers[command];
+    if (!handler) {
+      throw new Error(`Unknown desktop command: ${command}`);
+    }
+    return await handler(args, { senderWebContentsId: event.sender.id });
+  });
 }

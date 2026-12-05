@@ -10,11 +10,8 @@ import {
 import { Image } from "expo-image";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import {
-  AdaptiveModalSheet,
-  AdaptiveTextInput,
-  type SheetHeader,
-} from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { FormTextInput } from "@/components/ui/form-field";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/contexts/toast-context";
 import { updateLocalSkin, useSkinThumbnail, type SkinFocal, type SkinSummary } from "@/skins";
@@ -113,7 +110,7 @@ function SkinEditBody({ skin, onClose }: SkinEditBodyProps) {
     <View style={styles.body}>
       <View style={styles.field}>
         <Text style={styles.fieldLabel}>{t("settings.appearance.background.edit.name")}</Text>
-        <AdaptiveTextInput
+        <FormTextInput
           initialValue={skin.name}
           onChangeText={setName}
           maxLength={MAX_NAME_LENGTH}
@@ -121,7 +118,6 @@ function SkinEditBody({ skin, onClose }: SkinEditBodyProps) {
           autoCorrect={false}
           editable={!isSaving}
           onSubmitEditing={handleSaveVoid}
-          style={styles.input}
           testID="settings-background-edit-name"
         />
       </View>
@@ -218,16 +214,6 @@ const styles = StyleSheet.create((theme) => ({
   fieldHint: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-  },
-  input: {
-    backgroundColor: theme.colors.surface0,
-    color: theme.colors.foreground,
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    fontSize: theme.fontSize.base,
   },
   frameContainer: {
     alignItems: "center",

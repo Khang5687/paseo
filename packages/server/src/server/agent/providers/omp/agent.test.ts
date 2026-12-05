@@ -2443,13 +2443,15 @@ describe("OMP agent client and session", () => {
         { value: "ELI5", label: "ELI5", description: "keep it simple pls" },
       ],
     });
-    expect(omp.runtimeLaunches()[0]?.systemPrompt).toBe("Paseo prompt");
+    expect(omp.runtimeSystemPrompts()[0]).toBe("Paseo prompt");
     await omp.runPrompt("remember this", "remembered");
     const sessionFile = omp.runtime().state.sessionFile;
 
     await session.applyOptions?.({ output_style: "ELI5" });
     const relaunch = omp.runtimeLaunches()[1];
-    expect(relaunch?.systemPrompt).toBe("Paseo prompt\n\n# Output style: ELI5\n\nSmall words.");
+    expect(omp.runtimeSystemPrompts()[1]).toBe(
+      "Paseo prompt\n\n# Output style: ELI5\n\nSmall words.",
+    );
     expect(relaunch?.session).toBe(sessionFile);
     expect(relaunch?.argv).toContain("yolo");
 
@@ -2464,13 +2466,13 @@ describe("OMP agent client and session", () => {
       outputStyles: [{ name: "ELI5", body: "Small words." }],
     });
     await omp.start({ providerOptions: { output_style: "ELI5" } });
-    expect(omp.runtimeLaunches()[0]?.systemPrompt).toBe("# Output style: ELI5\n\nSmall words.");
+    expect(omp.runtimeSystemPrompts()[0]).toBe("# Output style: ELI5\n\nSmall words.");
   });
 
   test("offers Paseo's built-in styles, and a custom style of the same name replaces one", async () => {
     const builtin = new OmpHarness();
     await builtin.start({ providerOptions: { output_style: "Concise" } });
-    expect(builtin.runtimeLaunches()[0]?.systemPrompt).toMatch(
+    expect(builtin.runtimeSystemPrompts()[0]).toMatch(
       /^# Output style: Concise\n\nKeep replies short\./,
     );
 
@@ -2478,7 +2480,7 @@ describe("OMP agent client and session", () => {
       outputStyles: [{ name: "Concise", description: "Mine", body: "Three words max." }],
     });
     await shadowed.start({ providerOptions: { output_style: "Concise" } });
-    expect(shadowed.runtimeLaunches()[0]?.systemPrompt).toBe(
+    expect(shadowed.runtimeSystemPrompts()[0]).toBe(
       "# Output style: Concise\n\nThree words max.",
     );
     const control = shadowed

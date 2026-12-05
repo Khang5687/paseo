@@ -16,6 +16,7 @@ import {
   type ShortcutBadgeModifiers,
   buildEffectiveBindings,
   getIndexJumpBadgeModifiers,
+  getWorkspaceSwitcherReleaseModifier,
   resolveShortcutBadgeTarget,
 } from "@/keyboard/keyboard-shortcuts";
 import { shouldPublishBrowserShortcutPolicy } from "@/keyboard/internal/sources/electron-browser";
@@ -32,6 +33,7 @@ import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-over
 import { buildOpenProjectRoute } from "@/utils/host-routes";
 import {
   type ActiveWorkspaceSelection,
+  getLastWorkspaceSelection,
   navigateToLastWorkspace,
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
@@ -66,6 +68,12 @@ function heldModifiersAfter(event: KeyboardInputEvent, down: boolean): ShortcutB
   if (flag) held[flag] = down;
   return held;
 }
+import {
+  cancelWorkspaceSwitcherIfPending,
+  handleWorkspaceSwitcherBlur,
+  handleWorkspaceSwitcherKeyUp,
+  triggerWorkspaceSwitcherCycle,
+} from "@/workspace-switcher";
 
 export function useKeyboardShortcuts({
   enabled,
@@ -142,6 +150,29 @@ export function useKeyboardShortcuts({
     "cycle-theme": cycleTheme,
   };
 
+  const cycleWorkspaceSwitcher = (delta: 1 | -1): boolean => {
+    const currentWorkspace = activeWorkspaceSelection
+      ? (getLastWorkspaceSelection() ?? activeWorkspaceSelection)
+      : null;
+    const releaseModifier = getWorkspaceSwitcherReleaseModifier({
+      delta,
+      isMac,
+      usesDesktopBindings,
+      bindings,
+    });
+    return triggerWorkspaceSwitcherCycle({ delta, releaseModifier, currentWorkspace });
+  };
+
+  const showSidebarProject = (
+    action: Extract<ShortcutAction, { kind: "show-sidebar-project" }>,
+  ) => {
+    useSidebarViewStore.getState().showOnlyProject(action.projectViewKey);
+    usePanelStore.getState().openAgentListForLayout({ isCompact: isMobile });
+    if (action.lastChat) {
+      navigateToWorkspace(action.lastChat);
+    }
+  };
+
   const performShortcutAction = (
     action: ShortcutAction,
     captureFocusRestore: () => void,
@@ -158,6 +189,8 @@ export function useKeyboardShortcuts({
         };
         navigateToWorkspace({ serverId: action.serverId, workspaceId: action.workspaceId });
         return true;
+      case "workspace-switcher-cycle":
+        return cycleWorkspaceSwitcher(action.delta);
       case "navigate-last-workspace":
         if (navigateToLastWorkspace()) {
           return true;
@@ -183,18 +216,19 @@ export function useKeyboardShortcuts({
         if (action.nextOpen) {
           captureFocusRestore();
         }
-        useKeyboardShortcutsStore.getState().setCommandCenterOpen(action.nextOpen, action.tab);
+        useKeyboardShortcutsStore
+          .getState()
+          .setCommandCenterOpen(
+            action.nextOpen,
+            action.sublistId ? { sublistId: action.sublistId } : undefined,
+          );
         return true;
       }
       case "shortcuts-dialog-toggle":
         useKeyboardShortcutsStore.getState().setShortcutsDialogOpen(action.nextOpen);
         return true;
       case "show-sidebar-project":
-        useSidebarViewStore.getState().showOnlyProject(action.projectViewKey);
-        usePanelStore.getState().openAgentListForLayout({ isCompact: isMobile });
-        if (action.lastChat) {
-          navigateToWorkspace(action.lastChat);
-        }
+        showSidebarProject(action);
         return true;
       case "walk-recent-workspaces":
         return stepRecentWorkspaceWalk(
@@ -288,11 +322,20 @@ export function useKeyboardShortcuts({
 
   const handleKeyDown = useStableEvent((input: KeyboardSourceInput) => {
     heldModifiers.handleKeyDown(input.event);
+    if (
+      (input.event.key === "Escape" || input.event.code === "Escape") &&
+      cancelWorkspaceSwitcherIfPending()
+    ) {
+      input.event.preventDefault();
+      input.event.stopPropagation();
+      return true;
+    }
     return pipeline.keyDown(input);
   });
 
   const handleKeyUp = useStableEvent((event: KeyboardInputEvent) => {
     heldModifiers.handleKeyUp(event);
+    handleWorkspaceSwitcherKeyUp(event);
     updateHeldBadgeTarget(event, false);
     if (MODIFIER_FLAG_BY_KEY[event.key ?? ""]) {
       releaseRecentWorkspaceWalk(heldModifiersAfter(event, false));
@@ -301,6 +344,7 @@ export function useKeyboardShortcuts({
 
   const handleBlur = useStableEvent(() => {
     heldModifiers.reset();
+    handleWorkspaceSwitcherBlur();
     resetModifiers();
     cancelRecentWorkspaceWalk();
   });

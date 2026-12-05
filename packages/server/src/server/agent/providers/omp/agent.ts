@@ -113,7 +113,7 @@ import {
   isOmpBackgroundJobKillOutput,
   ompBackgroundJobKillCommand,
   parseOmpBackgroundWorkStatus,
-} from "./background-work-extension.js";
+} from "./integration-extension.js";
 import type { OmpRuntime, OmpRuntimeSession, OmpStartSessionInput } from "./runtime.js";
 import { OmpMcpBridge, type OmpBridgedToolIdentity } from "./mcp-bridge.js";
 import type {
@@ -539,7 +539,8 @@ function buildOmpOutputStyleControls(outputStyles: readonly OutputStyle[]): Agen
   return [buildOutputStyleControl({ styles: outputStyles, defaultValue: DEFAULT_OUTPUT_STYLE })];
 }
 
-// OMP has no output-style setting, so the selected style's text rides on --append-system-prompt.
+// OMP has no output-style setting, so the selected style's text rides on the system prompt the
+// integration extension appends.
 function composeOmpSystemPrompt(
   config: AgentSessionConfig,
   outputStyles: readonly OutputStyle[],

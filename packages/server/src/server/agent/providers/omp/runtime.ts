@@ -31,7 +31,6 @@ export interface OmpRuntimeLaunch {
   // Start on a copy of this session file under a new session id.
   fork?: string;
   noSession?: boolean;
-  systemPrompt?: string;
   extraArgs?: string[];
 }
 
@@ -112,8 +111,7 @@ export function buildOmpLaunch(input: {
   const argv = [...command];
 
   const protocolMode = input.session.protocolMode ?? "rpc";
-  const systemPrompt = input.session.systemPrompt?.trim();
-  appendOmpLaunchArgs(argv, input.session, protocolMode, systemPrompt);
+  appendOmpLaunchArgs(argv, input.session, protocolMode);
 
   return {
     cwd: input.session.cwd,
@@ -133,7 +131,6 @@ export function buildOmpLaunch(input: {
     session: input.session.session,
     fork: input.session.fork,
     noSession: input.session.noSession,
-    systemPrompt,
     extraArgs: input.session.extraArgs,
   };
 }
@@ -142,7 +139,6 @@ function appendOmpLaunchArgs(
   argv: string[],
   session: OmpStartSessionInput,
   protocolMode: "rpc" | "rpc-ui",
-  systemPrompt: string | undefined,
 ): void {
   if (!hasModeFlag(argv)) {
     argv.push("--mode", protocolMode);
@@ -162,9 +158,6 @@ function appendOmpLaunchArgs(
     argv.push("--no-session");
   } else if (session.session) {
     argv.push("--session", session.session);
-  }
-  if (systemPrompt) {
-    argv.push("--append-system-prompt", systemPrompt);
   }
 }
 

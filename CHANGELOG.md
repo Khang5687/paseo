@@ -1,11 +1,19 @@
 # Changelog
 
-Not released yet. These changes are on `main` but not in 0.19.1; the next release entry includes them.
+Not released yet. These changes are on `main` but not in 0.19.2; the next release entry includes them.
 
 Added:
 
 - Agents can ask another agent questions with `ask_agent` without interrupting it: a hidden read-only copy of its conversation answers and stays open for follow-ups with the returned `threadId`, up to a round cap, then closes after the last round, on idle, on archive, or when the asker closes it. The copy cannot call mutating Paseo tools. Works on the same host or a connected one for Claude, Codex, OpenCode, and OMP agents; limits are set under `agents.askAgent` in `config.json`; `list_agents` now includes each agent's `workspaceId`
 - Agents can answer another agent's question boxes with `respond_to_permission` `answers` keyed by question header; `list_pending_permissions` filters by `agentId`, and both reach agents on connected hosts with `serverId`. The `paseo` skill now covers finding, asking, messaging, and unblocking other agents
+
+## 0.19.2 - 2026-12-05
+
+### Fixed
+
+- Fixed OpenCode v2 skills picked inline, with attachments, or while a turn is running being sent as literal `/skill` text instead of loading the skill ([#12142](https://github.com/getpaseo/paseo/pull/12142))
+- Fixed Codex skills picked inline, with attachments, or while a turn is running not loading ([#12143](https://github.com/getpaseo/paseo/pull/12143))
+- Fixed Desktop image attachments disappearing across multiple windows, tab switches, and queued follow-up sends ([#12082](https://github.com/getpaseo/paseo/pull/12082))
 
 ## 0.19.1 - 2026-12-03
 

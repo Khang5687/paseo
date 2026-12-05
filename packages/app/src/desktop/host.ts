@@ -3,6 +3,7 @@ import { getElectronHost } from "@/desktop/electron/host";
 import type { BrowserKeyboardPolicy } from "@/keyboard";
 import type { IdentityColorName } from "@/styles/identity-colors";
 import type { HostTransportSpec } from "@getpaseo/protocol/host-target";
+import type { PaseoInternalLinkTarget } from "@getpaseo/protocol/internal-link";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 
 type BrowserAutomationExecuteRequest = Extract<
@@ -84,6 +85,8 @@ export interface DesktopNotificationBridge {
 
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
+  listAllowedProtocols?: () => Promise<string[]>;
+  resetAllowedProtocols?: () => Promise<void>;
 }
 
 export interface DesktopEditorTargetDescriptor {
@@ -165,7 +168,7 @@ export interface DesktopEventsBridge {
 }
 
 export interface DesktopAgentNavigationBridge {
-  ready?: () => Promise<{ serverId: string; agentId: string } | null>;
+  ready?: () => Promise<PaseoInternalLinkTarget | { serverId: string; agentId: string } | null>;
 }
 
 export type DesktopBrowserShortcutEvent =

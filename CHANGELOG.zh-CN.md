@@ -1,11 +1,19 @@
 # Changelog
 
-尚未发布。以下变更已合入 `main`，但不包含在 0.19.1 中；下一个版本的条目会包含它们。
+尚未发布。以下变更已合入 `main`，但不包含在 0.19.2 中；下一个版本的条目会包含它们。
 
 新增：
 
 - Agent 可用 `ask_agent` 向另一个 Agent 提问而不打断它：由它对话的一个隐藏只读副本回答，并通过返回的 `threadId` 保持开启以便追问，直到轮数上限；最后一轮后、空闲超时、任一方被归档或提问方主动关闭时副本即被删除。副本不能调用会修改状态的 Paseo 工具。支持同一主机或已连接的主机上的 Claude、Codex、OpenCode 和 OMP Agent；限制项在 `config.json` 的 `agents.askAgent` 中设置；`list_agents` 现在会返回每个 Agent 的 `workspaceId`
 - Agent 可用 `respond_to_permission` 的 `answers`（按问题 header）回答另一个 Agent 的提问框；`list_pending_permissions` 可按 `agentId` 过滤，两者都可通过 `serverId` 用于已连接主机上的 Agent。`paseo` 技能新增查找、询问、发消息和解除其他 Agent 阻塞的说明
+
+## 0.19.2 - 2026-12-05
+
+### 修复
+
+- 修复 OpenCode v2 中在消息中间、带附件或运行中选择的 Skill 被当作字面 `/skill` 文本发送而未加载的问题 ([#12142](https://github.com/getpaseo/paseo/pull/12142))
+- 修复 Codex 中在消息中间、带附件或运行中选择的 Skill 未加载的问题 ([#12143](https://github.com/getpaseo/paseo/pull/12143))
+- 修复桌面端图片附件在多窗口、切换标签页和排队发送追问消息时丢失的问题 ([#12082](https://github.com/getpaseo/paseo/pull/12082))
 
 ## 0.19.1 - 2026-12-03
 

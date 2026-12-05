@@ -1,3 +1,4 @@
+import { COMMAND_CENTER_FILES_SUBLIST_ID } from "@/command-center/sublist";
 import type { KeyboardShortcutPayload, MessageInputKeyboardActionKind } from "@/keyboard/actions";
 import type { KeyboardActionDefinition } from "@/keyboard/keyboard-action-dispatcher";
 import { buildSettingsRoute, parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
@@ -32,13 +33,14 @@ export type ShortcutAction =
   | { kind: "none" }
   | { kind: "dispatch"; action: KeyboardActionDefinition }
   | { kind: "navigate-workspace"; serverId: string; workspaceId: string }
+  | { kind: "workspace-switcher-cycle"; delta: 1 | -1 }
   | { kind: "navigate-last-workspace" }
   | { kind: "router-replace"; route: string }
   | { kind: "router-back" }
   | { kind: "router-push"; route: string }
   | { kind: "open-project-picker" }
   | { kind: "callback"; name: ShortcutCallbackName }
-  | { kind: "command-center-toggle"; nextOpen: boolean; tab?: "files" }
+  | { kind: "command-center-toggle"; nextOpen: boolean; sublistId?: string }
   | { kind: "shortcuts-dialog-toggle"; nextOpen: boolean }
   | { kind: "walk-recent-workspaces"; delta: 1 | -1 }
   | {
@@ -202,6 +204,22 @@ function routeRecentWalk(payload: KeyboardShortcutPayload): ShortcutAction {
   return { kind: "walk-recent-workspaces", delta: payload.delta };
 }
 
+function routeSwitcherCycle(payload: KeyboardShortcutPayload): ShortcutAction {
+  if (!hasPayloadKey(payload, "delta")) return NONE;
+  return { kind: "workspace-switcher-cycle", delta: payload.delta };
+}
+
+function routeCommandCenterFiles(ctx: ShortcutRoutingContext): ShortcutAction {
+  if (parseHostWorkspaceRouteFromPathname(ctx.pathname)) {
+    return {
+      kind: "command-center-toggle",
+      nextOpen: true,
+      sublistId: COMMAND_CENTER_FILES_SUBLIST_ID,
+    };
+  }
+  return dispatch({ id: "workspace.project.pick", scope: "workspace" });
+}
+
 function routeMessageInputAction(payload: KeyboardShortcutPayload): ShortcutAction {
   if (!hasPayloadKey(payload, "kind")) return NONE;
   const action = MESSAGE_INPUT_DISPATCH[payload.kind];
@@ -255,6 +273,8 @@ export function routeKeyboardShortcut(
       return routeRecentWalk(input.payload);
     case "workspace.waiting.next":
       return routeWaitingNext(ctx);
+    case "workspace.switcher.cycle":
+      return routeSwitcherCycle(input.payload);
     case "message-input.action":
       return routeMessageInputAction(input.payload);
     case "agent.new":
@@ -264,10 +284,7 @@ export function routeKeyboardShortcut(
     case "command-center.toggle":
       return { kind: "command-center-toggle", nextOpen: !ctx.commandCenterOpen };
     case "command-center.files":
-      if (parseHostWorkspaceRouteFromPathname(ctx.pathname)) {
-        return { kind: "command-center-toggle", nextOpen: true, tab: "files" };
-      }
-      return dispatch({ id: "workspace.project.pick", scope: "workspace" });
+      return routeCommandCenterFiles(ctx);
     case "shortcuts.dialog.toggle":
       return { kind: "shortcuts-dialog-toggle", nextOpen: !ctx.shortcutsDialogOpen };
     default:

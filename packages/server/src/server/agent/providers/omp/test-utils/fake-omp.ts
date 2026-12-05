@@ -27,7 +27,7 @@ import type {
   OmpThinkingLevel,
 } from "../rpc-types.js";
 import { buildOmpLaunch } from "../runtime.js";
-import { OMP_BACKGROUND_WORK_STATUS_KEY } from "../background-work-extension.js";
+import { OMP_BACKGROUND_WORK_STATUS_KEY } from "../integration-extension.js";
 
 let sessionDir: string | undefined;
 let sessionFileCount = 0;
@@ -80,6 +80,8 @@ export interface FakeOmpSubagentMessagesResult {
 
 export class FakeOmp implements OmpRuntime {
   readonly recordedLaunches: OmpRuntimeLaunch[] = [];
+  /** The system prompt each launch hands the integration extension, by launch. */
+  readonly recordedSystemPrompts: Array<string | undefined> = [];
   private readonly sessions: FakeOmpSession[] = [];
   private readonly command: [string, ...string[]];
   private readonly queuedCommands: OmpRpcSlashCommand[][] = [];
@@ -106,6 +108,7 @@ export class FakeOmp implements OmpRuntime {
       session: input,
     });
     this.recordedLaunches.push(launch);
+    this.recordedSystemPrompts.push(input.systemPrompt?.trim() || undefined);
     // OMP refuses `--session` for a file it never wrote.
     if (launch.session && !existsSync(launch.session)) {
       throw new Error(`Session "${launch.session}" not found.`);

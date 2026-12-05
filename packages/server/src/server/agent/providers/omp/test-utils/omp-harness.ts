@@ -660,6 +660,10 @@ export class OmpHarness {
     return this.omp.recordedLaunches;
   }
 
+  runtimeSystemPrompts() {
+    return this.omp.recordedSystemPrompts;
+  }
+
   runtimeSessions() {
     return this.omp.allSessions();
   }

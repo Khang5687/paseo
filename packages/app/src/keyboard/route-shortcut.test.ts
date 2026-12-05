@@ -434,10 +434,14 @@ describe("routeKeyboardShortcut — callbacks and pickers", () => {
 });
 
 describe("routeKeyboardShortcut — toggle dialogs", () => {
-  it("opens the command center on the Files tab from a workspace", () => {
+  it("opens the command center directly into the files sub-list from a workspace", () => {
     expect(
       routeKeyboardShortcut({ action: "command-center.files", payload: null }, makeCtx()),
-    ).toEqual<ShortcutAction>({ kind: "command-center-toggle", nextOpen: true, tab: "files" });
+    ).toEqual<ShortcutAction>({
+      kind: "command-center-toggle",
+      nextOpen: true,
+      sublistId: "files",
+    });
   });
 
   it("leaves the file-search shortcut to the project-picker host outside a workspace", () => {
@@ -528,6 +532,26 @@ describe("routeKeyboardShortcut — jump keys", () => {
     expect(
       routeKeyboardShortcut({ action: "workspace.recent.walk", payload: { delta: -1 } }, makeCtx()),
     ).toEqual<ShortcutAction>({ kind: "walk-recent-workspaces", delta: -1 });
+  });
+});
+
+describe("routeKeyboardShortcut — workspace.switcher.cycle", () => {
+  it("routes forward and backward cycle deltas", () => {
+    expect(
+      routeKeyboardShortcut(
+        { action: "workspace.switcher.cycle", payload: { delta: 1 } },
+        makeCtx(),
+      ),
+    ).toEqual<ShortcutAction>({ kind: "workspace-switcher-cycle", delta: 1 });
+    expect(
+      routeKeyboardShortcut(
+        { action: "workspace.switcher.cycle", payload: { delta: -1 } },
+        makeCtx(),
+      ),
+    ).toEqual<ShortcutAction>({ kind: "workspace-switcher-cycle", delta: -1 });
+    expect(
+      routeKeyboardShortcut({ action: "workspace.switcher.cycle", payload: null }, makeCtx()),
+    ).toEqual<ShortcutAction>({ kind: "none" });
   });
 });
 

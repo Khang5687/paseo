@@ -3,12 +3,10 @@ import { useAddHost } from "@/hosts/add-host";
 import { Modal } from "@/components/ui/modal";
 import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View, type PressableStateCallbackType } from "react-native";
-import {
-  EditingTextInput as TextInput,
-  type EditingTextInputHandle,
-} from "@/components/ui/text-input";
+import { SearchField } from "@/components/ui/search-field";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { create } from "zustand";
-import { StyleSheet, useUnistyles } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { HostStatusDot } from "@/components/host-status-dot";
 import { isWeb } from "@/constants/platform";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
@@ -186,7 +184,6 @@ function HostChooserRow({
 }
 
 export function HostChooserModal() {
-  const { theme } = useUnistyles();
   const hosts = useHosts();
   const request = useHostChooserStore((state) => state.request);
   const close = useHostChooserStore((state) => state.close);
@@ -294,17 +291,17 @@ export function HostChooserModal() {
           <View ref={setOverlayScope} style={styles.panel}>
             <View style={styles.header}>
               <Text style={styles.title}>{request.title}</Text>
-              <TextInput
-                ref={inputRef}
-                initialValue={query}
-                onChangeText={handleQueryChange}
-                placeholder="Search hosts..."
-                placeholderTextColor={theme.colors.foregroundMuted}
-                style={styles.input}
-                autoCapitalize="none"
-                autoCorrect={false}
-                testID="host-chooser-search"
-              />
+              <View style={styles.searchRow}>
+                <SearchField
+                  ref={inputRef}
+                  value={query}
+                  onChangeText={handleQueryChange}
+                  placeholder="Search hosts..."
+                  clearAccessibilityLabel="Clear search"
+                  fullWidth
+                  testID="host-chooser-search"
+                />
+              </View>
             </View>
             <ScrollView
               style={styles.results}
@@ -367,12 +364,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
   },
-  input: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    padding: 0,
-    outlineStyle: "none",
-  } as object,
+  searchRow: {
+    flexDirection: "row",
+  },
   results: {
     maxHeight: 420,
   },
@@ -388,7 +382,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[3],
   },
   rowActive: {
-    backgroundColor: theme.colors.surface1,
+    backgroundColor: theme.colors.surfaceSelected,
   },
   rowTrailing: {
     flexDirection: "row",

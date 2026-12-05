@@ -16,9 +16,10 @@ import {
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { matchCommandLink, useAgentCommandHints, type CommandHints } from "@/agent-commands";
 import { useForgeShorthand } from "@/git/forge-shorthand";
+import { classifyLink } from "@getpaseo/protocol/link-classification";
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
-import { isHttpUrl } from "@/utils/http-url";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { useOptionalToast } from "@/contexts/toast-context";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import type { Theme } from "@/styles/theme";
 import { isNative, isWeb } from "@/constants/platform";
@@ -52,7 +53,7 @@ export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
 
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
-const MD4C_FLAGS = { latexMath: false, hardSoftBreaks: true, admonitions: true };
+const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
 /** Cheap check before parsing: only a message naming a run host or folder splits on web. */
 const FENCE_RUN_OPTION = /\b(?:host|cwd)=/;
@@ -246,6 +247,8 @@ const MarkdownPart = memo(function MarkdownPart({
     },
     imageOccurrence,
   );
+  const { t } = useTranslation();
+  const toast = useOptionalToast();
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
   const findSavedCopy = useSavedLinkCopy();
   // What a link is, for pressing it and for its menu alike.
@@ -265,7 +268,10 @@ const MarkdownPart = memo(function MarkdownPart({
   const pressLink = useStableEvent((event: LinkPressEvent) => {
     const link = readLink(event);
     if (link.kind === "web") {
-      void openExternalUrl(link.url);
+      void openExternalUrl(link.url).catch((error) => {
+        console.warn("[MarkdownRenderer] Failed to open external URL", error);
+        toast?.error(t("workspace.linkActions.openFailed"));
+      });
     } else if (link.kind === "command") {
       commandHints?.insert(link.command);
     } else if (link.kind === "source") {
@@ -282,18 +288,20 @@ const MarkdownPart = memo(function MarkdownPart({
     const { serverId, workspaceId, workspaceRoot } = environment;
     const workspace =
       !httpsOnly && serverId && workspaceRoot ? { serverId, workspaceId, workspaceRoot } : null;
-    const web = (url: string) =>
-      isHttpUrl(url) ? ({ kind: "web", url, workspace } as const) : null;
-    if (link.kind === "web") return web(link.url);
+    const describeUrl = (url: string): LinkMenuSubject | null => {
+      const classified = classifyLink(url);
+      if (classified.kind === "block") return null;
+      return { kind: "link", linkKind: classified.kind, url: classified.url, workspace };
+    };
+    if (link.kind === "web") return describeUrl(link.url);
     if (link.kind !== "source") return null;
     const inspection = actions.inspect(link.source);
-    if (inspection?.kind === "url") return web(inspection.url);
+    if (inspection?.kind === "url") return describeUrl(inspection.url);
     if (!inspection || !workspace) return null;
     return { kind: "path", source: link.source, inspection, workspace };
   });
   // A link with a saved copy offers on long press to open or fetch it again; any other link
   // gets the link menu (`link-menu`). Saving a file for offline use sits in that menu.
-  const { t } = useTranslation();
   const saveOffline = useSaveFileLinkOffline();
   const longPressLink = useStableEvent(({ url }: LinkLongPressEvent): boolean => {
     const source = linkSource(url);

@@ -106,6 +106,7 @@ import {
 import { projectIconCache } from "@/projects/icon-cache";
 import { createPerformanceTrace } from "@/performance/native-trace";
 import { revokePushNotifications } from "@/push-notifications";
+import { createAppFrameCodecs } from "./frame-codecs";
 import { createAppWebSocketFactory } from "./websocket-factory";
 
 export type HostRuntimeConnectionStatus = "idle" | "connecting" | "online" | "offline" | "error";
@@ -625,6 +626,7 @@ export async function buildRoutedProbeClientConfig(params: {
     clientId,
     clientType: appIdentity.clientType,
     clientInfo: appIdentity.clientInfo,
+    frameCodecs: createAppFrameCodecs(),
     transportFactory: createHostChannelTransport(
       params.origin,
       params.serverId,
@@ -661,6 +663,7 @@ function createDefaultDeps(
         appVersion: resolveAppVersion() ?? undefined,
         runtimeGeneration,
         capabilities: appCapabilities,
+        frameCodecs: createAppFrameCodecs(),
         trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
         logger: createHostLogger(() => host.serverId),
         providerSnapshots: "wire",
