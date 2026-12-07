@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import * as Clipboard from "expo-clipboard";
-import { Check, Copy } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import Copy from "lucide-react-native/icons/copy";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 

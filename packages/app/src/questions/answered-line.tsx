@@ -1,7 +1,7 @@
 import type { ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Check } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
 import { useTranslation } from "react-i18next";
 import type { Theme } from "@/styles/theme";
 

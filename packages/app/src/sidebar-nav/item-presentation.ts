@@ -1,16 +1,14 @@
 import type { TFunction } from "i18next";
-import {
-  Blocks,
-  CalendarClock,
-  Gauge,
-  HardDriveDownload,
-  History,
-  NotebookPen,
-  Plus,
-  Search,
-  Wallet,
-  type LucideIcon,
-} from "lucide-react-native";
+import type { LucideIcon } from "lucide-react-native";
+import Blocks from "lucide-react-native/icons/blocks";
+import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import Gauge from "lucide-react-native/icons/gauge";
+import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
+import History from "lucide-react-native/icons/rotate-ccw-clock";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
+import Plus from "lucide-react-native/icons/plus";
+import Search from "lucide-react-native/icons/search";
+import Wallet from "lucide-react-native/icons/wallet";
 import type { ComponentType } from "react";
 import { pluginIconComponent } from "@/plugins/icons";
 import { builtinSidebarNavLabelKey, type BuiltinSidebarItemId, type SidebarNavItem } from "./model";

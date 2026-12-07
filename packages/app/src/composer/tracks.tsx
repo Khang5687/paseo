@@ -12,7 +12,8 @@ import { Pressable, Text, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Clock, Hourglass } from "lucide-react-native";
+import Clock from "lucide-react-native/icons/clock";
+import Hourglass from "lucide-react-native/icons/hourglass";
 import {
   MENU_ITEM_HEIGHT,
   MenuLabel,

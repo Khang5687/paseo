@@ -1,13 +1,11 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Ellipsis,
-  GripVertical,
-  Inbox,
-  LayoutGrid,
-} from "lucide-react-native";
+import ChevronLeft from "lucide-react-native/icons/chevron-left";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import ChevronsLeft from "lucide-react-native/icons/chevrons-left";
+import ChevronsRight from "lucide-react-native/icons/chevrons-right";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
+import GripVertical from "lucide-react-native/icons/grip-vertical";
+import Inbox from "lucide-react-native/icons/inbox";
+import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import {
   memo,
   type ReactElement,

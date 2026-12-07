@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { Text } from "react-native";
 import { router, usePathname } from "expo-router";
-import { HardDriveDownload } from "lucide-react-native";
+import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";

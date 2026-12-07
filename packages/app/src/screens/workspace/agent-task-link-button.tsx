@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { ExternalLink } from "lucide-react-native";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";

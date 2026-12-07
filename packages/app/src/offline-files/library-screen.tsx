@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { router } from "expo-router";
-import { HardDriveDownload } from "lucide-react-native";
+import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";

@@ -8,22 +8,20 @@ import {
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import {
-  Check,
-  ChevronDown,
-  ChevronRight,
-  CircleCheck,
-  CircleDot,
-  CircleX,
-  Copy,
-  Eye,
-  EyeOff,
-  Play,
-  RotateCcw,
-  Send,
-  SquareTerminal,
-  X,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import CircleCheck from "lucide-react-native/icons/circle-check";
+import CircleDot from "lucide-react-native/icons/circle-dot";
+import CircleX from "lucide-react-native/icons/circle-x";
+import Copy from "lucide-react-native/icons/copy";
+import Eye from "lucide-react-native/icons/eye";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import Play from "lucide-react-native/icons/play";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
+import Send from "lucide-react-native/icons/send";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
+import X from "lucide-react-native/icons/x";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";

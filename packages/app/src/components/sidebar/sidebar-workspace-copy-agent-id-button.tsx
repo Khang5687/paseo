@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { PressableStateCallbackType } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
-import { Copy } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
 import {
   SidebarWorkspaceIconButton,
   sidebarIconButtonActiveProps,

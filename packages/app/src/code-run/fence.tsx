@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useState } from "react";
 import { View } from "react-native";
-import { Play } from "lucide-react-native";
+import Play from "lucide-react-native/icons/play";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { HighlightedCodeBlock } from "@/components/highlighted-code-block";

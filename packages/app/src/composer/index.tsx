@@ -71,7 +71,6 @@ import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import FileText from "lucide-react-native/icons/file-text";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import ImageIcon from "lucide-react-native/icons/image";
-import ImageIcon from "lucide-react-native/icons/image";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Paperclip from "lucide-react-native/icons/paperclip";
 import Square from "lucide-react-native/icons/square";

@@ -1,15 +1,13 @@
 import { useCallback } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import {
-  ChevronDown,
-  ExternalLink,
-  Maximize2,
-  MessageSquare,
-  Minimize2,
-  Plus,
-  Trash2,
-} from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Maximize2 from "lucide-react-native/icons/maximize-2";
+import MessageSquare from "lucide-react-native/icons/message-square";
+import Minimize2 from "lucide-react-native/icons/minimize-2";
+import Plus from "lucide-react-native/icons/plus";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";

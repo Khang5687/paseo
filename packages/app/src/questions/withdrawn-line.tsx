@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { X } from "lucide-react-native";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import type { WithdrawnQuestion } from "@getpaseo/protocol/question-withdraw";
 import { PressHighlight } from "@/components/ui/press-highlight";

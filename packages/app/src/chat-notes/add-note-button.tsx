@@ -1,7 +1,10 @@
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { CircleCheck, Clock, StickyNote, StickyNotePlus } from "lucide-react-native";
+import CircleCheck from "lucide-react-native/icons/circle-check";
+import Clock from "lucide-react-native/icons/clock";
+import StickyNote from "lucide-react-native/icons/sticky-note";
+import StickyNotePlus from "lucide-react-native/icons/sticky-note-plus";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { isNative } from "@/constants/platform";
 import type { NoteHighlightKind } from "@/notes/model";

@@ -1,7 +1,7 @@
 import { createContext, useMemo, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Pause } from "lucide-react-native";
+import Pause from "lucide-react-native/icons/pause";
 import { useTranslation } from "react-i18next";
 import { isQuestionHeld, type QuestionHoldLine } from "@getpaseo/protocol/question-hold";
 import { useSessionStore } from "@/stores/session-store";

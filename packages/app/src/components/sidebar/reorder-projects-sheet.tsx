@@ -1,4 +1,4 @@
-import { GripVertical } from "lucide-react-native";
+import GripVertical from "lucide-react-native/icons/grip-vertical";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";

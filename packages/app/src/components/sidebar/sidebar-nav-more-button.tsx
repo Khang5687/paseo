@@ -1,5 +1,5 @@
 import type { PluginBadge } from "@getpaseo/plugin/client";
-import { Ellipsis } from "lucide-react-native";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
 import { useMemo, useSyncExternalStore, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { SidebarBadge } from "@/components/sidebar/sidebar-badge";

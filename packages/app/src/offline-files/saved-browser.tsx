@@ -1,16 +1,14 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ScrollView, Text, View, type GestureResponderEvent } from "react-native";
 import { router } from "expo-router";
-import {
-  ArrowDownUp,
-  ChevronDown,
-  ChevronRight,
-  Pin,
-  PinOff,
-  Share2,
-  Trash2,
-  X,
-} from "lucide-react-native";
+import ArrowDownUp from "lucide-react-native/icons/arrow-down-up";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
+import Pin from "lucide-react-native/icons/pin";
+import PinOff from "lucide-react-native/icons/pin-off";
+import Share2 from "lucide-react-native/icons/share-2";
+import Trash2 from "lucide-react-native/icons/trash";
+import X from "lucide-react-native/icons/x";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";

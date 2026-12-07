@@ -1,4 +1,9 @@
-import { ChevronDown, Ear, Headphones, Headset, Smartphone, Usb } from "lucide-react-native";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
+import Ear from "lucide-react-native/icons/ear";
+import Headphones from "lucide-react-native/icons/headphones";
+import Headset from "lucide-react-native/icons/headset";
+import Smartphone from "lucide-react-native/icons/smartphone";
+import Usb from "lucide-react-native/icons/usb";
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
-import { Archive, Copy } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import Copy from "lucide-react-native/icons/copy";
 import { isWeb } from "@/constants/platform";
 import {
   DropdownMenu,

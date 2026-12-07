@@ -2,7 +2,7 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import { Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { History } from "lucide-react-native";
+import History from "lucide-react-native/icons/rotate-ccw-clock";
 import type { AgentDraftSnapshotSummary } from "@getpaseo/protocol/messages";
 import {
   DropdownMenu,

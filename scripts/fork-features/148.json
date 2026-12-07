@@ -3,7 +3,7 @@
   "title": "feat(app): project jump reopens the project's last chat",
   "tests": [
     "packages/app/src/components/sidebar/project-last-chat.test.ts",
-    "packages/app/src/keyboard/route-shortcut.test.ts",
+    "packages/app/src/core-actions/internal/app-shell-runs.test.ts",
     "packages/app/src/stores/keyboard-shortcuts-store.test.ts",
     "packages/app/src/utils/sidebar-shortcuts.test.ts"
   ],

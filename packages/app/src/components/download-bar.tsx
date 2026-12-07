@@ -5,7 +5,9 @@ import { Text, View } from "react-native";
 import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Check, X, XCircle } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import X from "lucide-react-native/icons/x";
+import XCircle from "lucide-react-native/icons/circle-x";
 import { Button } from "@/components/ui/button";
 import {
   HEADER_INNER_HEIGHT,

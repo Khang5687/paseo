@@ -1,6 +1,7 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Pause, Play } from "lucide-react-native";
+import Pause from "lucide-react-native/icons/pause";
+import Play from "lucide-react-native/icons/play";
 import { withUnistyles } from "react-native-unistyles";
 import { formatUsd } from "@getpaseo/protocol/spend/schemas";
 import {

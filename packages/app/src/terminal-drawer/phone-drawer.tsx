@@ -9,7 +9,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useTranslation } from "react-i18next";
-import { ChevronUp, SquareTerminal } from "lucide-react-native";
+import ChevronUp from "lucide-react-native/icons/chevron-up";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
 import { Button } from "@/components/ui/button";

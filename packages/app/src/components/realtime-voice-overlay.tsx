@@ -8,7 +8,6 @@ import Mic from "lucide-react-native/icons/mic";
 import MicOff from "lucide-react-native/icons/mic-off";
 import Moon from "lucide-react-native/icons/moon";
 import PhoneOff from "lucide-react-native/icons/phone-off";
-import Square from "lucide-react-native/icons/square";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import { useVoice, useVoiceTelemetry } from "@/contexts/voice-context";
 import { RealtimeVoiceMicrophoneButton } from "./realtime-voice-microphone-button";
