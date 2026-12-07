@@ -3,15 +3,14 @@ import React, { useCallback, useMemo } from "react";
 import { View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  Copy,
-  Ellipsis,
-  ExternalLink,
-  Globe,
-  Import as ImportIcon,
-  Settings,
-} from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import Copy from "lucide-react-native/icons/copy";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Globe from "lucide-react-native/icons/globe";
+import ImportIcon from "lucide-react-native/icons/import";
+import ImportIcon from "lucide-react-native/icons/import";
+import Settings from "lucide-react-native/icons/settings";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import {

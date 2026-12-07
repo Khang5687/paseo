@@ -3,22 +3,20 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
-import {
-  ArrowDown,
-  ArrowRightLeft,
-  ArrowUp,
-  ArrowUpToLine,
-  Bot,
-  GitPullRequest,
-  GripVertical,
-  ListX,
-  MoreVertical,
-  Paperclip,
-  Pause,
-  Pencil,
-  Play,
-  X,
-} from "lucide-react-native";
+import ArrowDown from "lucide-react-native/icons/arrow-down";
+import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
+import ArrowUp from "lucide-react-native/icons/arrow-up";
+import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
+import Bot from "lucide-react-native/icons/bot";
+import GitPullRequest from "lucide-react-native/icons/git-pull-request";
+import GripVertical from "lucide-react-native/icons/grip-vertical";
+import ListX from "lucide-react-native/icons/list-x";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Paperclip from "lucide-react-native/icons/paperclip";
+import Pause from "lucide-react-native/icons/pause";
+import Pencil from "lucide-react-native/icons/pencil";
+import Play from "lucide-react-native/icons/play";
+import X from "lucide-react-native/icons/x";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { useAgentQueue } from "@/agent-queue";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";

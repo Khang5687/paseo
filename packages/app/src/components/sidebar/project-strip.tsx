@@ -42,7 +42,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ProjectPeek } from "@/needs-you/project-peek";
 import { isNative as platformIsNative } from "@/constants/platform";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { useShowProjectShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import {
   type SidebarProjectEntry,
@@ -95,7 +95,7 @@ const RAIL_ICON_SIZE = 28;
 const CHIP_ICON_SIZE = 18;
 /** The chip row's left and right padding; theme spacing 3. */
 const CHIP_ROW_INSET = 12;
-const PROJECT_JUMP_HELP_ID = "sidebar-project-jump-index";
+const PROJECT_JUMP_ACTION_ID = "paseo/sidebar.project.navigate.index";
 
 const ThemedLayoutGrid = withUnistyles(LayoutGrid);
 const ThemedEllipsis = withUnistyles(Ellipsis);
@@ -147,7 +147,7 @@ function useProjectStripModel(): ProjectStripModel | null {
 
 /** The keys that jump to the project at `index`: the jump chord with its digit filled in. */
 function useProjectJumpChord(index: number): ShortcutKey[][] | null {
-  const chord = useShortcutKeys(PROJECT_JUMP_HELP_ID);
+  const chord = useShortcutKeys(PROJECT_JUMP_ACTION_ID);
   const number = projectStripShortcutNumber(index);
   return useMemo(() => {
     if (!chord || number === null) return null;

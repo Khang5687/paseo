@@ -6,6 +6,7 @@ import {
   type MessageInputEnterContext,
   resolveActiveSendBehavior,
   resolveComposerMaxInputHeight,
+  resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
   resolveComposerSurfaceText,
   resolveGlyphRailOffset,
@@ -692,5 +693,14 @@ describe("composer max input height", () => {
     expect(resolveComposerMaxInputHeight({ ...wide, windowHeight: 0, preferredHeight: null })).toBe(
       160,
     );
+  });
+});
+
+describe("resolveComposerSubmitBehavior", () => {
+  it("sets submitBehavior to submit only on non-web desktop when Enter sends", () => {
+    expect(resolveComposerSubmitBehavior(true, "enter", false)).toBe("submit");
+    expect(resolveComposerSubmitBehavior(true, "enter", true)).toBeUndefined();
+    expect(resolveComposerSubmitBehavior(true, "mod-enter", false)).toBeUndefined();
+    expect(resolveComposerSubmitBehavior(false, "enter", false)).toBeUndefined();
   });
 });

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { CommandCenterActiveSublist } from "@/command-center/sublist";
 import type { CommandCenterTab } from "@/command-center/tabs";
 import type { JumpTarget } from "@/components/sidebar/jump-targets";
-import type { ShortcutBadgeTarget } from "@/keyboard/keyboard-shortcuts";
+import type { ShortcutBadgeTarget } from "@/keyboard/shortcut-badges";
 import type {
   SidebarShortcutProjectTarget,
   SidebarShortcutWorkspaceTarget,

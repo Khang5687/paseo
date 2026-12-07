@@ -20,6 +20,7 @@ import {
 import { resolveThinkingSoundEnabled } from "@/voice/thinking-sound";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
+import { loadThinkingCue } from "@/voice/thinking-cue";
 
 interface VoiceContextValue extends VoiceRuntimeSnapshot {
   startVoice: (serverId: string, agentId: string) => Promise<void>;
@@ -149,6 +150,7 @@ export function VoiceProvider({ children }: VoiceProviderProps) {
       deactivateKeepAwake: async (tag) => {
         await deactivateKeepAwake(tag);
       },
+      loadThinkingCue,
     });
 
     engineRef.current = engine;

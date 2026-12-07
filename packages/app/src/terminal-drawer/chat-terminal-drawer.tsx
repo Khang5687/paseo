@@ -3,8 +3,7 @@ import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ResizeHandle } from "@/components/resize-handle";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import { useKeyboardActionDispatcher } from "@/keyboard/keyboard-action-dispatcher-context";
+import { useActionHandler, useActionRegistry } from "@/actions";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { DrawerContent } from "./drawer-content";
 import { clampDesktopDrawerHeight, resolveDrawerToggle } from "./model";
@@ -48,7 +47,7 @@ function DrawerLayout({
   const [focused, setFocused] = useState(false);
   const focusedRef = useRef(false);
   focusedRef.current = focused;
-  const dispatcher = useKeyboardActionDispatcher();
+  const actions = useActionRegistry();
   const { show, hide, view, key } = drawer;
   const open = enabled && view.open;
 
@@ -69,17 +68,12 @@ function DrawerLayout({
       setFocused(true);
     } else {
       hide();
-      dispatcher.dispatch({ id: "message-input.focus", scope: "message-input" });
+      actions.dispatch("paseo/message-input.focus");
     }
-    return true;
-  }, [dispatcher, hide, open, show]);
+  }, [actions, hide, open, show]);
 
-  useKeyboardActionHandler({
-    handlerId: `terminal-drawer:${key}`,
-    actions: ["workspace.terminal.drawer.toggle"],
+  useActionHandler("paseo/workspace.terminal.drawer.toggle", handleToggle, {
     enabled: enabled && isInteractive,
-    priority: 200,
-    handle: handleToggle,
   });
 
   const handleDrawerFocus = useCallback(() => setFocused(true), []);

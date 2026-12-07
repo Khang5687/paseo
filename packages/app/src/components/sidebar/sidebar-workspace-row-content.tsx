@@ -2,15 +2,13 @@ import { memo, useMemo, useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import {
-  Check,
-  CircleAlert,
-  Folder,
-  FolderGit2,
-  Hourglass,
-  Monitor,
-  PencilLine,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import CircleAlert from "lucide-react-native/icons/circle-alert";
+import Folder from "lucide-react-native/icons/folder";
+import FolderGit2 from "lucide-react-native/icons/folder-git-2";
+import Hourglass from "lucide-react-native/icons/hourglass";
+import Monitor from "lucide-react-native/icons/monitor";
+import PencilLine from "lucide-react-native/icons/pencil-line";
 import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";

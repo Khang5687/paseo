@@ -61,7 +61,9 @@ import { importSessionFromPersistence } from "../../provider-session-import.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import { runProviderTurn } from "../provider-runner.js";
 import {
+  buildProviderUsageLaunch,
   checkProviderLaunchAvailable,
+  createProviderEnv,
   resolveProviderLaunch,
   type ProviderRuntimeSettings,
   type ResolvedProviderLaunch,
@@ -257,6 +259,7 @@ interface StartTurnResult {
 
 interface OmpAgentSessionOptions {
   runtimeSession: OmpRuntimeSession;
+  runtimeSettings?: ProviderRuntimeSettings;
   commandProfile?: string;
   hostTools?: OmpHostToolRouter;
   restartRuntime: (
@@ -808,11 +811,11 @@ class OmpHistorySession implements AgentSession {
       sessionFile: this.sessionFile,
       provider: this.provider,
       bridgedTools: this.bridgedTools,
+      blobDirectory: this.blobDirectory,
       readTodos: async () => {
         const todo = await readOmpHistoryTodoState(this.sessionFile);
         return todo ? [todo] : [];
       },
-      blobDirectory: this.blobDirectory,
     });
   }
 
@@ -940,14 +943,17 @@ export class OmpAgentSession implements AgentSession {
       provider: "omp",
       model: modelToId(this.state.model) ?? undefined,
       env,
+      launch: buildProviderUsageLaunch("omp", this.runtimeSettings, env),
       sessionKey: this.usageSessionKey,
     };
   }
 
+  private readonly runtimeSettings?: ProviderRuntimeSettings;
   private readonly commandProfile?: string;
 
   constructor(options: OmpAgentSessionOptions) {
     this.runtimeSession = options.runtimeSession;
+    this.runtimeSettings = options.runtimeSettings;
     this.commandProfile = options.commandProfile;
     this.hostTools = options.hostTools;
     this.canStopBackgroundJobs = options.canStopBackgroundJobs;
@@ -1285,12 +1291,12 @@ export class OmpAgentSession implements AgentSession {
       runtimeSession: this.runtimeSession,
       provider: this.provider,
       bridgedTools: this.hostTools?.bridge?.toolIdentities(),
-      readTodos: () => mapOmpTodoState(this.state),
       blobDirectory: await resolveOmpBlobDirectory({
         env: this.runtimeSession.environment,
         cwd: this.config.cwd,
         commandProfile: this.commandProfile,
       }),
+      readTodos: () => mapOmpTodoState(this.state),
     });
     this.lastReply ??= replay.lastReply;
     const stats = await this.runtimeSession.getSessionStats().catch((error: unknown) => {
@@ -3088,6 +3094,14 @@ export class OmpAgentClient implements AgentClient {
     );
   }
 
+  async resolveUsageLaunch() {
+    return buildProviderUsageLaunch(
+      "omp",
+      this.runtimeSettings,
+      createProviderEnv({ baseEnv: process.env, runtimeSettings: this.runtimeSettings }),
+    );
+  }
+
   private async configureNativePaseoTools(
     runtimeSession: OmpRuntimeSession,
     catalog: PaseoToolCatalog | undefined,
@@ -3175,6 +3189,7 @@ export class OmpAgentClient implements AgentClient {
       );
       return new OmpAgentSession({
         runtimeSession,
+        runtimeSettings: this.runtimeSettings,
         commandProfile: readOmpCommandProfile(this.runtimeSettings?.command),
         hostTools,
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext, outputStyles),
@@ -3261,6 +3276,7 @@ export class OmpAgentClient implements AgentClient {
           : describeMissingSessionModel(missingModel, modelToId(initialState.model));
       return new OmpAgentSession({
         runtimeSession,
+        runtimeSettings: this.runtimeSettings,
         commandProfile: readOmpCommandProfile(this.runtimeSettings?.command),
         hostTools,
         restartRuntime: this.buildRestartRuntime(startInput, config, launchContext, outputStyles),

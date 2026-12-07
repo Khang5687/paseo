@@ -1,5 +1,10 @@
 import { router, usePathname } from "expo-router";
-import { CalendarClock, History, NotebookPen, Plus, Search, Wallet } from "lucide-react-native";
+import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import History from "lucide-react-native/icons/rotate-ccw-clock";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
+import Plus from "lucide-react-native/icons/plus";
+import Search from "lucide-react-native/icons/search";
+import Wallet from "lucide-react-native/icons/wallet";
 import {
   memo,
   useCallback,
@@ -21,7 +26,7 @@ import {
 } from "@/components/sidebar/sidebar-nav-icon-button";
 import { SidebarNavMoreButton } from "@/components/sidebar/sidebar-nav-more-button";
 import { controlSizingForLayout, ICON_BUTTON_SIZES } from "@/components/ui/control-geometry";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
 import { useHostFeature } from "@/runtime/host-features";

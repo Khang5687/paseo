@@ -6,11 +6,16 @@ import type {
   WakeWordDetector,
   WakeWordDetectorOptions,
 } from "@/voice/wake-word/wake-word-detector-types";
+import { loadThinkingCue } from "@/voice/thinking-cue";
 import { REALTIME_VOICE_VAD_CONFIG } from "@/voice/realtime-voice-config";
 
 const CUE_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
 const THINKING_TONE_MIN_SILENCE_MS = 1500;
 const SEGMENT_MIME_TYPE = "audio/pcm;rate=24000;bits=16";
+
+// Resolved before fake timers install so cue loading never waits on real module IO.
+const preloadedCue = await loadThinkingCue();
+const loadPreloadedCue = async () => preloadedCue;
 
 function createAudioEngineMock(): AudioEngine {
   return {
@@ -84,6 +89,7 @@ function createRuntime(options?: {
     activateKeepAwake: vi.fn().mockResolvedValue(undefined),
     deactivateKeepAwake,
     wakeWordDetector: options?.wakeWordDetector,
+    loadThinkingCue: loadPreloadedCue,
   });
 
   return { runtime, engine, deactivateKeepAwake };

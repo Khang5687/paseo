@@ -870,16 +870,13 @@ function createPaseoWorktreeForMcpTest(options: {
     generateWorkspaceName: options.generateWorkspaceName ?? (async () => null),
   });
 
-  return async (input, serviceOptions) => {
+  return async (input) => {
     const result = await createPaseoWorktreeWorkflow(
       {
         paseoHome: options.paseoHome,
-        createPaseoWorktree: (workflowInput, workflowOptions) =>
+        createPaseoWorktree: (workflowInput) =>
           createPaseoWorktreeService(workflowInput, {
             github,
-            ...(workflowOptions?.resolveDefaultBranch
-              ? { resolveDefaultBranch: workflowOptions.resolveDefaultBranch }
-              : {}),
             workspaceGitService,
             workspaceProvisioning,
           }),
@@ -899,7 +896,6 @@ function createPaseoWorktreeForMcpTest(options: {
         onScriptsChanged: null,
       },
       input,
-      serviceOptions,
     );
     options.broadcasts.push(result.workspace.workspaceId);
     options.createdWorkspaceIds?.push(result.workspace.workspaceId);
