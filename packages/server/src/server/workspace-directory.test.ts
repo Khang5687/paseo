@@ -700,13 +700,17 @@ describe("WorkspaceDirectory", () => {
     await expect(workspace.workspaceStatus()).resolves.toBe("running");
   });
 
-  test("running same-workspace subagent contributes running when the root's parent is unavailable", async () => {
+  // Status follows the main chat even when the root's parent is on another host.
+  test("running same-workspace subagent leaves a finished root done when the root's parent is unavailable", async () => {
     const workspace = new WorkspaceStatus();
 
     workspace.hasRootAgentWithUnavailableParent({ id: "parent-agent", status: "idle" });
     workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
 
-    await expect(workspace.workspaceStatus()).resolves.toBe("running");
+    await expect(workspace.workspaceDescriptor()).resolves.toMatchObject({
+      status: "done",
+      runningSubagentCount: 1,
+    });
   });
 
   test("root agent with an unavailable parent contributes its full status bucket", async () => {

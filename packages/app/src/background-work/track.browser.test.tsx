@@ -2,6 +2,8 @@ import React, { act, useMemo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
+import { ActionRegistryProvider } from "@/actions";
+import { createCoreRegistries } from "@/core-actions";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { BackgroundWorkTrack, createHostBackgroundWorkModel } from "./index";
 
@@ -84,7 +86,15 @@ async function mount(node: ReactNode): Promise<void> {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  await act(async () => root.render(node));
+  // The details sheet registers its Escape through the action registry.
+  const core = createCoreRegistries();
+  await act(async () =>
+    root.render(
+      <ActionRegistryProvider actions={core.actions} scopes={core.scopes}>
+        {node}
+      </ActionRegistryProvider>,
+    ),
+  );
   mounted.push({ root, container });
 }
 
