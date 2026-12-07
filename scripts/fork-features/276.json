@@ -1,5 +1,6 @@
 {
   "pr": 276,
   "title": "docs(fork): say Mac builds are signed with the fork certificate",
-  "untested": "docs only: CLAUDE.md wording"
+  "untested": "docs only: CLAUDE.md wording",
+  "tests": []
 }
