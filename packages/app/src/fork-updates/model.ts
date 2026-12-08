@@ -61,11 +61,13 @@ export function phoneDownloadAfterSave(
  * The Mac's Restart: the install script runs, then the window restarts. `rolledBack`: a GitHub-mode
  * update was installed but did not start, the old app came back, and that build is not offered
  * again. `message` is the end of the run's log (Settings › About shows it); `logPath` is the log.
+ * `startedAt`: when this window's Restart started the run; none for a failure read back from
+ * the GitHub swap's `update-failed.json`.
  */
 export type ForkUpdateInstall =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "failed"; message: string; logPath?: string }
+  | { kind: "failed"; message: string; logPath?: string; startedAt?: string }
   | { kind: "rolledBack" };
 
 /** The last GitHub-mode Restart that did not finish (the desktop app's `update-failed.json`). */
@@ -239,7 +241,7 @@ export type ForkUpdateCard =
   | { kind: "macDownloadFailed"; logPath?: string; actions: ForkUpdateCardAction[] }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
   | { kind: "installing"; actions: ForkUpdateCardAction[] }
-  | { kind: "installFailed"; logPath?: string; actions: ForkUpdateCardAction[] }
+  | { kind: "installFailed"; logPath?: string; startedAt?: string; actions: ForkUpdateCardAction[] }
   // A GitHub-mode update that did not start; no Restart until a newer build lands.
   | { kind: "rolledBack"; actions: ForkUpdateCardAction[] };
 
@@ -263,6 +265,7 @@ export function describeForkUpdateCard(input: {
       return {
         kind: "installFailed",
         logPath: input.install.logPath,
+        startedAt: input.install.startedAt,
         actions: ["whatsNew", "restart"],
       };
     }
@@ -303,7 +306,9 @@ export function describeForkUpdateCard(input: {
 
 /**
  * The key a closed error card is remembered by on this device: that failure of that build. A
- * newer build or another kind of failure shows the card again. The other cards cannot be closed.
+ * newer build or another kind of failure shows the card again, and so does a Restart tapped
+ * again that stops again: the owner asked for it and waits for the answer. The other cards
+ * cannot be closed.
  */
 export function forkUpdateCardDismissalKey(
   card: ForkUpdateCard,
@@ -313,8 +318,11 @@ export function forkUpdateCardDismissalKey(
   switch (card.kind) {
     case "downloadFailed":
       return `fork-update:${newestBuildId}:downloadFailed:${card.failure.kind}`;
-    case "macDownloadFailed":
     case "installFailed":
+      return card.startedAt
+        ? `fork-update:${newestBuildId}:installFailed:${card.startedAt}`
+        : `fork-update:${newestBuildId}:installFailed`;
+    case "macDownloadFailed":
     case "rolledBack":
       return `fork-update:${newestBuildId}:${card.kind}`;
     default:

@@ -224,6 +224,20 @@ describe("closing an error card", () => {
     expect(forkUpdateCardDismissalKey(macCard({ kind: "running" }), "b1")).toBeNull();
   });
 
+  it("shows a Restart that stops again after its earlier stop was closed", () => {
+    const tapped = (startedAt: string) =>
+      macCard({ kind: "failed", message: "smoke launch failed", startedAt });
+    const closed = new Set([
+      forkUpdateCardDismissalKey(tapped("2026-12-08T10:00:00Z"), "b1") ?? "",
+    ]);
+    expect(shows(closed, forkUpdateCardDismissalKey(tapped("2026-12-08T10:00:00Z"), "b1"))).toBe(
+      false,
+    );
+    expect(shows(closed, forkUpdateCardDismissalKey(tapped("2026-12-08T10:05:00Z"), "b1"))).toBe(
+      true,
+    );
+  });
+
   it("tells the phone's too-large download apart from a failed one", () => {
     const phoneCard = (failure: { kind: "error" } | { kind: "tooLarge"; maxFileMb: number }) => {
       const card = describeForkUpdateCard({

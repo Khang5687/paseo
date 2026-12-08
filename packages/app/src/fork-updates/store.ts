@@ -238,6 +238,8 @@ async function restartForForkUpdate(): Promise<void> {
   const kind = get().install.kind;
   if (kind === "running" || kind === "rolledBack") return;
   set({ install: { kind: "running" } });
+  // A Restart that stops shows its card even when an earlier stop was closed.
+  const startedAt = new Date().toISOString();
   try {
     let run = await invokeDesktopCommand<DesktopForkUpdateRun>("install_fork_update");
     // A run that works quits this window; one that stops early says why.
@@ -248,12 +250,16 @@ async function restartForForkUpdate(): Promise<void> {
     set({
       install:
         run.status === "failed"
-          ? { kind: "failed", message: run.message ?? "", logPath: run.logPath }
+          ? { kind: "failed", message: run.message ?? "", logPath: run.logPath, startedAt }
           : { kind: "idle" },
     });
   } catch (error) {
     set({
-      install: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
+      install: {
+        kind: "failed",
+        message: error instanceof Error ? error.message : String(error),
+        startedAt,
+      },
     });
   }
 }
