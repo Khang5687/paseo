@@ -74,6 +74,7 @@ function plugin(): InstalledPlugin {
     timelineRenderers: [],
     skins: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
   };
 }
 

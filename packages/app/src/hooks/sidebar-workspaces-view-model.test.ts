@@ -77,38 +77,6 @@ describe("createSidebarWorkspaceEntry forge threading", () => {
   });
 });
 
-describe("createSidebarWorkspaceEntry waiting", () => {
-  function entryFor(
-    status: WorkspaceDescriptor["status"],
-    waiting?: WorkspaceDescriptor["waiting"],
-  ) {
-    const descriptor = workspaceWithForge(undefined, "https://github.com/acme/repo/pull/42");
-    return createSidebarWorkspaceEntry({
-      serverId: "srv",
-      workspace: { ...descriptor, status, waiting },
-    });
-  }
-
-  it("reads a settled chat that only waits on its jobs or subagents as running and waiting", () => {
-    const jobs = { backgroundTaskCount: 1, subagentCount: 0 };
-    expect(entryFor("running", jobs)).toMatchObject({ statusBucket: "running", waiting: jobs });
-    const subagents = { backgroundTaskCount: 0, subagentCount: 2 };
-    expect(entryFor("done", subagents)).toMatchObject({
-      statusBucket: "running",
-      waiting: subagents,
-    });
-    expect(entryFor("attention", subagents)).toMatchObject({
-      statusBucket: "running",
-      waiting: subagents,
-    });
-  });
-
-  it("keeps the old look when the host does not say it waits", () => {
-    expect(entryFor("running")).toMatchObject({ statusBucket: "running", waiting: null });
-    expect(entryFor("attention")).toMatchObject({ statusBucket: "attention", waiting: null });
-  });
-});
-
 describe("createSidebarWorkspaceEntry new main agent", () => {
   function entryWith(agents: Agent[]) {
     return createSidebarWorkspaceEntry({
@@ -225,6 +193,7 @@ function workspace(input: {
   projectDisplayName: string;
   status?: WorkspaceDescriptor["status"];
   statusEnteredAt?: Date | null;
+  waitingOn?: number;
 }): WorkspaceDescriptor {
   return {
     createdAt: null,
@@ -239,6 +208,7 @@ function workspace(input: {
     name: input.name,
     status: input.status ?? "done",
     statusEnteredAt: input.statusEnteredAt ?? null,
+    ...(input.waitingOn !== undefined ? { waitingOn: input.waitingOn } : {}),
     archivingAt: null,
     diffStat: null,
     scripts: [],
@@ -579,6 +549,95 @@ describe("shared sidebar workspace model", () => {
 
     expect(nextEntries.get("srv:one")).toBe(previousEntries.get("srv:one"));
     expect(nextEntries.get("srv:two")).not.toBe(previousEntries.get("srv:two"));
+  });
+
+  it("reads the waiting count from the workspace descriptor, and shows none for an older daemon", () => {
+    const model = buildSidebarWorkspacePlacementModel({
+      projects: [project({ projectKey: "project", workspaceKeys: ["srv:lead", "srv:old"] })],
+    });
+    const entries = buildSidebarWorkspaceEntries({
+      placements: model.workspaces,
+      sessions: [
+        {
+          serverId: "srv",
+          workspaceAgentActivity: new Map(),
+          workspaces: new Map([
+            [
+              "lead",
+              workspace({
+                id: "lead",
+                name: "lead",
+                projectId: "project",
+                projectDisplayName: "project",
+                status: "waiting",
+                waitingOn: 3,
+              }),
+            ],
+            [
+              "old",
+              workspace({
+                id: "old",
+                name: "old",
+                projectId: "project",
+                projectDisplayName: "project",
+              }),
+            ],
+          ]),
+        },
+      ],
+    });
+
+    expect(entries.get("srv:lead")).toMatchObject({ statusBucket: "waiting", waitingOn: 3 });
+    expect(entries.get("srv:old")).toMatchObject({ waitingOn: 0 });
+  });
+
+  it("gives a row a new identity when its own count changes and keeps its neighbours'", () => {
+    const model = buildSidebarWorkspacePlacementModel({
+      projects: [project({ projectKey: "project", workspaceKeys: ["srv:one", "srv:two"] })],
+    });
+    const two = workspace({
+      id: "two",
+      name: "two",
+      projectId: "project",
+      projectDisplayName: "project",
+      status: "waiting",
+      waitingOn: 2,
+    });
+    const build = (
+      oneWaitingOn: number,
+      previousEntries?: ReturnType<typeof buildSidebarWorkspaceEntries>,
+    ) =>
+      buildSidebarWorkspaceEntries({
+        placements: model.workspaces,
+        sessions: [
+          {
+            serverId: "srv",
+            workspaceAgentActivity: new Map(),
+            workspaces: new Map([
+              [
+                "one",
+                workspace({
+                  id: "one",
+                  name: "one",
+                  projectId: "project",
+                  projectDisplayName: "project",
+                  status: "running",
+                  waitingOn: oneWaitingOn,
+                }),
+              ],
+              ["two", two],
+            ]),
+          },
+        ],
+        previousEntries,
+      });
+
+    const before = build(1);
+    const after = build(2, before);
+
+    expect(after.get("srv:one")).not.toBe(before.get("srv:one"));
+    expect(after.get("srv:one")?.waitingOn).toBe(2);
+    expect(after.get("srv:two")).toBe(before.get("srv:two"));
   });
 
   it("keeps the collection when a running agent's update leaves its workspace running", () => {
@@ -1176,10 +1235,7 @@ describe("countProjectWorkspaceStatuses", () => {
               projectWorkspace("ws-4", "failed"),
               projectWorkspace("ws-5", "done"),
               // Its turn ended and only a subagent runs: waiting, not working.
-              {
-                ...projectWorkspace("ws-6", "done"),
-                waiting: { backgroundTaskCount: 0, subagentCount: 1 },
-              },
+              projectWorkspace("ws-6", "waiting"),
             ],
           }),
           other: sessionWith({ workspaces: [projectWorkspace("ws-9", "needs_input")] }),
@@ -1210,10 +1266,7 @@ describe("listProjectStatusChats", () => {
           projectWorkspace("working", "done"),
           projectWorkspace("done-opened", "done"),
           projectWorkspace("asking", "needs_input"),
-          {
-            ...projectWorkspace("waiting-subagents", "done"),
-            waiting: { backgroundTaskCount: 0, subagentCount: 5 },
-          },
+          projectWorkspace("waiting-subagents", "waiting"),
           projectWorkspace("failed", "failed"),
           projectWorkspace("done-unseen", "attention"),
           projectWorkspace("asking-2", "needs_input"),
@@ -1261,10 +1314,7 @@ describe("listProjectStatusChats", () => {
     const byKey = new Map(listProjectStatusChats(input).map((chat) => [chat.workspaceKey, chat]));
     expect(byKey.get("srv:working")?.steps).toEqual({ completed: 3, total: 7 });
     expect(byKey.get("srv:waiting-job")).toMatchObject({ waitingOn: "Fork build", steps: null });
-    expect(byKey.get("srv:waiting-subagents")).toMatchObject({
-      waitingOn: null,
-      wait: { backgroundTaskCount: 0, subagentCount: 5 },
-    });
+    expect(byKey.get("srv:waiting-subagents")).toMatchObject({ waitingOn: null });
   });
 
   describe("hidden", () => {

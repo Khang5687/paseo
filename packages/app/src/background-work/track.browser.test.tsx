@@ -117,14 +117,14 @@ async function click(element: Element): Promise<void> {
 
 function Track({
   items,
-  waits = false,
+  bucket = "running",
 }: {
   items: PaseoAgentBackgroundWorkItem[];
-  waits?: boolean;
+  bucket?: "running" | "waiting";
 }) {
   const model = useMemo(() => createModel(items), [items]);
   const summary = useMemo(() => ({ count: items.length, runningCount: 0 }), [items]);
-  return <BackgroundWorkTrack model={model} summary={summary} waits={waits} />;
+  return <BackgroundWorkTrack model={model} summary={summary} bucket={bucket} />;
 }
 
 async function openRow(items: PaseoAgentBackgroundWorkItem[], rowId: string): Promise<void> {
@@ -152,7 +152,7 @@ describe("background work rows", () => {
 
   it("lists watches as watching, never as waiting on or running work", async () => {
     const second = { ...WATCH, id: `${WATCH.id}-2`, stopToken: "stop-watch-2" };
-    await mount(<Track items={[WATCH, second]} waits />);
+    await mount(<Track items={[WATCH, second]} bucket="waiting" />);
 
     await vi.waitFor(() =>
       expect(byTestID("background-work")?.textContent).toContain("Watching 2"),

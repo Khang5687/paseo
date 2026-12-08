@@ -1,5 +1,5 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
-import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
+import { isAgentBusy, isAgentTurnRunning } from "@getpaseo/protocol/agent-state-bucket";
 import { memo, useCallback, useMemo, useRef, type ReactElement } from "react";
 import type { View } from "react-native";
 import {
@@ -16,7 +16,7 @@ import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
 import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
-import { useSessionStore } from "@/stores/session-store";
+import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { useShallow } from "zustand/shallow";
 import {
   useArchiveFinishedSubagents,
@@ -33,7 +33,6 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { openPreferredWorkspaceTarget } from "@/workspace-tabs/open-beside";
 import { openComposerChanges } from "@/workspace-tabs/open-supporting-view";
-import { deriveSidebarStateBucket } from "@/utils/sidebar-agent-state";
 
 /**
  * The pane's ambient context — workspace changes, subagents, and tasks — as a row of pills above
@@ -109,6 +108,15 @@ export const AgentTracks = memo(function AgentTracks({
     todoProgress.completed !== undefined && todoProgress.total !== undefined
       ? formatTodoSteps({ completed: todoProgress.completed, total: todoProgress.total })
       : undefined;
+  // The same turn state the tab reads, so a follow-up being sent turns both marks to running.
+  const backgroundWorkBucket = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+    const turnRunning =
+      selectAgentTurnPresentation(session, agentId).isActive ||
+      isAgentTurnRunning({ status: agent?.status });
+    return !turnRunning && agent && isAgentBusy(agent) ? "waiting" : "running";
+  });
   const backgroundModel = useMemo(
     () => createHostBackgroundWorkModel(serverId, agentId),
     [serverId, agentId],
@@ -119,22 +127,6 @@ export const AgentTracks = memo(function AgentTracks({
   const canDetachSubagents = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.agentDetach === true,
   );
-  // The chat waits when its own turn ended and nothing in it is for you: the jobs and subagents
-  // still running are what it waits on, so their pills show the hourglass instead of the ring.
-  // Same rule as the sidebar's root activity: an open turn is the agent working, whatever the
-  // lifecycle says while a turn closes.
-  const waits = useSessionStore((state) => {
-    const agent = state.sessions[serverId]?.agents.get(agentId);
-    if (!agent || agent.turn.phase === "open" || agent.status === "initializing") return false;
-    const bucket = deriveSidebarStateBucket({
-      status: agent.status === "running" ? "idle" : agent.status,
-      pendingPermissionCount: agent.pendingPermissions.length,
-      requiresAttention: agent.requiresAttention,
-      attentionReason: agent.attentionReason,
-      openQuestionCount: countUnheldQuestions(agent.openQuestions),
-    });
-    return bucket !== "needs_input" && bucket !== "failed";
-  });
   const archiveSubagent = useArchiveSubagent();
   const detachSubagent = useDetachSubagent();
   const openSubagentTarget = useCallback(
@@ -194,7 +186,7 @@ export const AgentTracks = memo(function AgentTracks({
       <BackgroundWorkTrack
         model={backgroundModel}
         summary={backgroundWork}
-        waits={waits}
+        bucket={backgroundWorkBucket}
         steps={steps}
       />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
@@ -202,7 +194,6 @@ export const AgentTracks = memo(function AgentTracks({
       <SubagentsTrack
         serverId={serverId}
         rows={subagentRows}
-        waits={waits}
         onOpenSubagent={handleOpenSubagent}
         onOpenProviderSubagent={handleOpenProviderSubagent}
         sheetTabFor={sheetTabFor}

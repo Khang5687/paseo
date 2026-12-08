@@ -21,7 +21,7 @@ export interface ArchiveFinishedOutcome {
 
 export type ManagedSubagentSnapshot = Pick<
   Agent,
-  "id" | "status" | "parentAgentId" | "archivedAt" | "backgroundWork"
+  "id" | "status" | "parentAgentId" | "archivedAt" | "backgroundWork" | "waitingOn"
 >;
 
 export interface ArchiveFinishedSubagentsDeps {
@@ -49,9 +49,13 @@ function isArchivableManagedStatus(status: ManagedSubagentSnapshot["status"]): b
   return status === "idle" || status === "error" || status === "closed";
 }
 
+// Anything still listed as background work, and any agent it waits to hear from, keeps it live.
+function hasNothingPending(agent: Pick<ManagedSubagentSnapshot, "backgroundWork" | "waitingOn">) {
+  return (agent.backgroundWork?.count ?? 0) === 0 && (agent.waitingOn ?? 0) === 0;
+}
+
 export function isFinishedSubagent(row: SubagentRow): boolean {
-  if (row.kind === "paseo")
-    return isArchivableManagedStatus(row.status) && (row.backgroundWork?.count ?? 0) === 0;
+  if (row.kind === "paseo") return isArchivableManagedStatus(row.status) && hasNothingPending(row);
   return row.status === "completed" || row.status === "failed" || row.status === "canceled";
 }
 
@@ -63,7 +67,7 @@ function canArchiveManagedSubagent(
     agent &&
     !agent.archivedAt &&
     isInScope(agent) &&
-    (agent.backgroundWork?.count ?? 0) === 0 &&
+    hasNothingPending(agent) &&
     isArchivableManagedStatus(agent.status),
   );
 }

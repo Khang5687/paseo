@@ -1,11 +1,23 @@
 # Changelog
 
-Not released yet. These changes are on `main` but not in 0.20.0; the next release entry includes them.
+Not released yet. These changes are on `main` but not in 0.20.2; the next release entry includes them.
 
 Added:
 
 - Agents can ask another agent questions with `ask_agent` without interrupting it: a hidden read-only copy of its conversation answers and stays open for follow-ups with the returned `threadId`, up to a round cap, then closes after the last round, on idle, on archive, or when the asker closes it. The copy cannot call mutating Paseo tools. Works on the same host or a connected one for Claude, Codex, OpenCode, and OMP agents; limits are set under `agents.askAgent` in `config.json`; `list_agents` now includes each agent's `workspaceId`
 - Agents can answer another agent's question boxes with `respond_to_permission` `answers` keyed by question header; `list_pending_permissions` filters by `agentId`, and both reach agents on connected hosts with `serverId`. The `paseo` skill now covers finding, asking, messaging, and unblocking other agents
+
+## 0.20.2 - 2026-12-08
+
+### Fixed
+
+- Fixed agents in supervised modes (such as Claude `auto`, `default`, or `acceptEdits`) being blocked from creating Pi or cross-provider agents through MCP tools, leaving cross-agent approval to the caller's harness while keeping self-escalation blocked ([#12446](https://github.com/getpaseo/paseo/pull/12446))
+
+## 0.20.1 - 2026-12-07
+
+### Fixed
+
+- Fixed Docker installs failing to list Paseo MCP tools due to mismatched `zod` versions across published packages ([#12399](https://github.com/getpaseo/paseo/pull/12399))
 
 ## 0.20.0 - 2026-12-07
 

@@ -1,11 +1,23 @@
 # Changelog
 
-尚未发布。以下变更已合入 `main`，但不包含在 0.20.0 中；下一个版本的条目会包含它们。
+尚未发布。以下变更已合入 `main`，但不包含在 0.20.2 中；下一个版本的条目会包含它们。
 
 新增：
 
 - Agent 可用 `ask_agent` 向另一个 Agent 提问而不打断它：由它对话的一个隐藏只读副本回答，并通过返回的 `threadId` 保持开启以便追问，直到轮数上限；最后一轮后、空闲超时、任一方被归档或提问方主动关闭时副本即被删除。副本不能调用会修改状态的 Paseo 工具。支持同一主机或已连接的主机上的 Claude、Codex、OpenCode 和 OMP Agent；限制项在 `config.json` 的 `agents.askAgent` 中设置；`list_agents` 现在会返回每个 Agent 的 `workspaceId`
 - Agent 可用 `respond_to_permission` 的 `answers`（按问题 header）回答另一个 Agent 的提问框；`list_pending_permissions` 可按 `agentId` 过滤，两者都可通过 `serverId` 用于已连接主机上的 Agent。`paseo` 技能新增查找、询问、发消息和解除其他 Agent 阻塞的说明
+
+## 0.20.2 - 2026-12-08
+
+### 修复
+
+- 修复处于受控模式（如 Claude `auto`、`default` 或 `acceptEdits`）的 Agent 通过 MCP 工具创建 Pi 或跨提供商 Agent 时被拦截的问题，将跨 Agent 授权交由调用方自身权限机制处理，同时继续阻止 Agent 自我提权 ([#12446](https://github.com/getpaseo/paseo/pull/12446))
+
+## 0.20.1 - 2026-12-07
+
+### 修复
+
+- 修复 Docker 安装因已发布包之间的 `zod` 版本不一致而无法列出 Paseo MCP 工具的问题 ([#12399](https://github.com/getpaseo/paseo/pull/12399))
 
 ## 0.20.0 - 2026-12-07
 

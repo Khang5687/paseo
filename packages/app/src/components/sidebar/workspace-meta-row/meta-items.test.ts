@@ -90,22 +90,17 @@ describe("selectMetaRowItems", () => {
     ).toEqual([]);
   });
 
-  it("leads with what a settled chat waits on whatever the row toggles say", () => {
+  it("leads with the job a blocked turn waits on whatever the row toggles say", () => {
     const visible = {
       ...DEFAULT_SIDEBAR_ROW_ITEMS,
       changeRequest: false,
       services: false,
       labels: false,
     };
-    const wait = { backgroundTaskCount: 1, subagentCount: 2 };
-    expect(select({ waitingFor: wait, visible, checksDisplay: "none" })).toEqual([
-      { kind: "waitingFor", wait },
-      { kind: "host" },
+    expect(kinds(select({ waitingOn: "npm test", visible, checksDisplay: "none" }))).toEqual([
+      "waiting",
+      "host",
     ]);
-    // A turn blocked on a named job says that instead.
-    expect(
-      kinds(select({ waitingOn: "npm test", waitingFor: wait, visible, checksDisplay: "none" })),
-    ).toEqual(["waiting", "host"]);
   });
 
   it("only draws identity badges when enabled and available", () => {

@@ -368,7 +368,10 @@ interface ToolCallBase {
   [key: string]: unknown;
   type: "tool_call";
   callId: string;
+  /** The provider's own name for the tool. */
   name: string;
+  /** Set when the call is to an MCP tool. */
+  mcp?: McpToolIdentity;
   detail: ToolCallDetail;
   metadata?: Record<string, unknown>;
 }
@@ -562,6 +565,8 @@ export interface AgentPermissionRequest {
   id: string;
   provider: AgentProvider;
   name: string;
+  /** Set when the request is for an MCP tool. */
+  mcp?: McpToolIdentity;
   kind: AgentPermissionRequestKind;
   title?: string;
   description?: string;
@@ -632,10 +637,17 @@ export type JsonValue =
 
 export type ProviderOptions = Record<string, unknown>;
 
-export interface McpToolRef {
-  kind: "mcp";
+/**
+ * Which MCP server and tool a call goes to. Providers spell this differently in tool names, so each
+ * one reads it at its own edge. `server` is the name the server is configured under.
+ */
+export interface McpToolIdentity {
   server: string;
   tool: string;
+}
+
+export interface McpToolRef extends McpToolIdentity {
+  kind: "mcp";
 }
 
 export interface ToolPolicy {

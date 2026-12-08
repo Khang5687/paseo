@@ -128,6 +128,7 @@ function createPluginFilePanel(
     attachmentSources: [],
     themes: [],
     skins: [],
+    chatFooterItems: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],

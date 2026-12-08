@@ -51,6 +51,7 @@ function makeEntry(id: string): SidebarWorkspaceEntry {
     currentBranch: id,
     statusBucket: "done",
     statusEnteredAt: null,
+    waitingOn: 0,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -60,10 +61,9 @@ function makeEntry(id: string): SidebarWorkspaceEntry {
     scripts: [],
     hasRunningScripts: false,
     nextRunAt: null,
-    waitingOn: null,
+    waitingOnJob: null,
     archiveHasUncommittedChanges: null,
     archiveUnpushedCommitCount: null,
-    waiting: null,
   };
 }
 

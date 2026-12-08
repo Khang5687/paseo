@@ -18,8 +18,9 @@ function agent(input: {
   labels?: Record<string, string>;
   background?: boolean;
   nextRunAt?: string;
-  waitingOn?: string;
+  waitingOnJob?: string;
   pausedAt?: string;
+  waitingOn?: number;
 }): Agent {
   return {
     serverId: "host-a",
@@ -72,10 +73,11 @@ function agent(input: {
     ...(input.nextRunAt
       ? { backgroundWork: { count: 1, runningCount: 0, nextRunAt: input.nextRunAt } }
       : {}),
-    ...(input.waitingOn !== undefined
-      ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOn } } }
+    ...(input.waitingOnJob !== undefined
+      ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOnJob } } }
       : {}),
     ...(input.pausedAt ? { pausedAt: input.pausedAt } : {}),
+    waitingOn: input.waitingOn,
   };
 }
 
@@ -146,6 +148,25 @@ describe("workspace agent activity index", () => {
 
     expect(result.get("workspace-open")?.status).toBe("running");
     expect(result.get("workspace-error")?.status).toBe("failed");
+  });
+
+  it("shows an agent waiting only on agents it started as waiting", () => {
+    const result = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "lead",
+          agent({
+            id: "lead",
+            workspaceId: "workspace-lead",
+            status: "idle",
+            waitingOn: 3,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+        ],
+      ]),
+    );
+
+    expect(result.get("workspace-lead")?.status).toBe("waiting");
   });
 
   it("keeps the latest active root agent for each workspace", () => {
@@ -579,7 +600,7 @@ describe("workspace agent activity index", () => {
               workspaceId: "workspace-a",
               status,
               updatedAt: "2026-06-01T10:00:00.000Z",
-              waitingOn: "fork build",
+              waitingOnJob: "fork build",
             }),
           ],
         ]),

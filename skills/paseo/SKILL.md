@@ -9,7 +9,7 @@ Paseo is a remote daemon that manages coding agents, terminals. Control it throu
 
 Call `list_hosts` to discover the calling daemon (`self`) and its registered destinations (`hosts`). Use a destination's `serverId` for tool calls; labels are display names.
 
-`create_workspace`, `list_workspaces`, `update_workspace`, `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, `ask_agent`, `list_pending_permissions`, `respond_to_permission`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
+`create_workspace`, `list_workspaces`, `inspect_workspace`, `update_workspace`, `create_agent`, `send_agent_prompt`, `get_agent_status`, `get_agent_activity`, `ask_agent`, `list_pending_permissions`, `respond_to_permission`, and `list_agents` accept `serverId`. Omit it for the calling daemon. Other MCP tools operate on the calling daemon.
 
 Keep an agent's `{ serverId, agentId }` together. For example, call `send_agent_prompt` with:
 
@@ -17,7 +17,7 @@ Keep an agent's `{ serverId, agentId }` together. For example, call `send_agent_
 { "serverId": "srv_build", "agentId": "agent_123", "prompt": "Continue", "notifyOnFinish": true }
 ```
 
-Remote paths and workspace IDs belong to the destination. Remote `list_agents` has no caller-directory default; pass `cwd` to filter it.
+Remote paths and workspace IDs belong to the destination. `list_agents` searches the whole target host unless you pass `cwd` or `workspaceId`.
 
 Manage registrations through the CLI; use the returned `registrationId` for updates and removal:
 
@@ -48,7 +48,9 @@ For a local daemon, `project create` defaults to the current directory and resol
 
 Choose `baseBranch` explicitly: `origin/main` selects the remote-tracking branch; `refs/heads/main` selects local main. Bare `main` prefers local main when it exists, otherwise origin/main. Paseo retains the resolved ref for workspace comparisons, even after rebasing the branch or changing its PR target.
 
-**`list_workspaces`** — list active workspaces (including `metadata`) newest first, excluding background workspaces unless `includeBackground: true`. Filter with `query` (title or cwd substring), `projectId`, or `cwd`; `limit` defaults to 20 and the result carries `more` when truncated.
+**`list_workspaces`** — list active workspaces as compact rows without inline `metadata` (up to `limit`, default `20`, max `100`, with `totalCount` and `hasMore`). Filter by `query`, `projectId`, or `cwd` (expands `~`); set `includeBackground: true` to include background workspaces.
+
+**`inspect_workspace`** — `{ workspaceId?, serverId? }`. Inspect one active workspace in full detail, including `metadata`, branches, labels, status, and timestamps. Omit `workspaceId` on the calling daemon to inspect your current workspace.
 
 **`update_workspace`** — `{ workspaceId?, title?, metadata? }`. Update a workspace's user-visible title (`null` clears it back to the derived name) and/or patch its structured metadata. Omit `workspaceId` to update your current workspace on the calling daemon (pass `workspaceId` when targeting a remote `serverId`). `metadata` is a top-level JSON patch: keys replace their values, and `null` removes a key. Common keys include `issues` (array of issue URLs or refs) and `body`/`summary`/`notes`, alongside any custom JSON keys.
 
@@ -88,9 +90,9 @@ Agent-scoped `create_agent` defaults `notifyOnFinish` to true. Set it to `false`
 
 **`update_agent`** — `{ agentId, name?, labels?, settings? }`. Use `settings` for runtime changes on an existing agent: `modeId`, `model`, `thinkingOptionId`, and provider-specific `features`. For Codex fast mode, pass `settings: { features: { "fast_mode": true } }`.
 
-**`list_agents`** — filter by `query` (title substring), `cwd`, `statuses`, `sinceHours`, `includeArchived`; set `includeBackground: true` to include agents in background workspaces. `limit` defaults to 20 and the result carries `more` when truncated.
+**`list_agents`** — list compact agent rows across the host (up to `limit`, default `20`, max `100`, with `totalCount` and `hasMore`). Filter by `query`, `workspaceId`, `cwd` (expands `~`), `statuses`, `labels`, `includeArchived`, or `includeBackground`. Omitting `cwd` searches the whole host, and `sinceHours` is removed.
 
-List and status tools (`list_agents`, `get_agent_status`, `list_workspaces`, `list_terminals`, `list_schedules`, `list_providers`, `list_models`, `inspect_provider`, `create_agent`, `create_workspace`) return compact items by default: empty fields are omitted, labels collapse to `parentId` and `labelCount`. Pass `detail: "full"` for the complete payload.
+`list_agents` and `list_workspaces` always return compact rows. Other list and status tools (`get_agent_status`, `list_terminals`, `list_schedules`, `list_providers`, `list_models`, `inspect_provider`, `create_agent`, `create_workspace`) return compact items by default: empty fields are omitted, labels collapse to `parentId` and `labelCount`. Pass `detail: "full"` for the complete payload.
 
 **`ask_agent`** — `{ agentId, question, threadId?, close?, status? }`. Ask another agent something only it knows (its progress, decisions, or context) without interrupting it. A hidden read-only copy of its whole conversation answers and stays open for follow-ups: the first call returns `threadId`; pass it to continue, and the copy remembers earlier rounds. A copy duplicates the whole session, so a big session costs more. A thread closes at the round cap (10 by default), after 10 minutes idle, or with `close: true`; `status: true` reports rounds left without asking. Replies are cut at 4000 characters, and the result says when the copy is nearly full or when the agent has done more turns since the copy was made. The agent never sees the exchange. To make the agent do something, use `send_agent_prompt`. To find an agent by the workspace name the user sees, match `list_workspaces` titles to the `workspaceId` in `list_agents`. Works for Claude, Codex, OpenCode, and OMP agents.
 

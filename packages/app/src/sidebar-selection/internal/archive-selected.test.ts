@@ -25,6 +25,7 @@ function makeEntry(
     currentBranch: overrides.workspaceId,
     statusBucket: "done",
     statusEnteredAt: null,
+    waitingOn: 0,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -34,10 +35,9 @@ function makeEntry(
     scripts: [],
     hasRunningScripts: false,
     nextRunAt: null,
-    waitingOn: null,
+    waitingOnJob: null,
     archiveHasUncommittedChanges: null,
     archiveUnpushedCommitCount: null,
-    waiting: null,
     ...overrides,
   };
 }

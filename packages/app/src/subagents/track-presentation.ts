@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 import type { ComposerTrackPillSegment } from "@/composer/tracks";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { isAgentRunning } from "@getpaseo/protocol/agent-state-bucket";
+import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 import { STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
@@ -23,11 +23,12 @@ function presentationStatus(row: SubagentRow) {
  */
 export function deriveSubagentStatusBucket(
   status: AgentLifecycleStatus,
-  backgroundWork?: AgentBackgroundWorkSummary | null,
+  waiting?: { backgroundWork?: AgentBackgroundWorkSummary | null; waitingOn?: number | null },
 ): SidebarStateBucket {
   if (status === "error") return "failed";
-  if (isAgentRunning({ status, backgroundWork })) return "running";
-  return "done";
+  // Running, waiting and done come from the shared rule, so the track cannot disagree with the
+  // sidebar about a child that has ended its turn with background work still alive.
+  return deriveAgentStateBucket({ status, ...waiting });
 }
 
 export interface SubagentRowPresentationData {
@@ -56,7 +57,9 @@ export function buildSubagentRowPresentationData(row: SubagentRow): SubagentRowP
     titleState: label ? "ready" : "loading",
     statusBucket: deriveSubagentStatusBucket(
       status,
-      row.kind === "paseo" ? row.backgroundWork : undefined,
+      row.kind === "paseo"
+        ? { backgroundWork: row.backgroundWork, waitingOn: row.waitingOn }
+        : undefined,
     ),
   };
 }
@@ -88,49 +91,34 @@ export interface SubagentPillPresentation {
  * "1 failed" over a child that is still working says the fan-out has stopped. Every state present
  * gets its own mark and its own count, in the order the sidebar's status groups list them.
  *
- * It stays one line because subagent rows only ever reach three states — see
- * `buildSubagentRowPresentationData`, which reports no attention of its own — so the pill is two
+ * It stays one line because subagent rows only ever reach four states — see
+ * `buildSubagentRowPresentationData`, which reports no attention of its own — so the pill is three
  * segments at worst, and falls back to naming what it opens once nothing is happening.
- *
- * `waits` is the chat's own turn having ended with nothing in it for you while children still
- * work. The working count then reads "Waiting on N subagents" beside an hourglass, the same mark
- * the sidebar row shows: the chat is not working, it waits on them.
  */
 export function buildSubagentPillPresentation(
   t: TFunction,
   rows: readonly SubagentRow[],
-  options: { waits: boolean },
 ): SubagentPillPresentation {
   const counts = summarizeSubagentStatus(rows);
   if (counts.length === 0) {
     const label = totalLabel(t, rows.length);
     return { segments: [{ bucket: null, text: label }], accessibilityLabel: label };
   }
-  const labels = counts.map(({ bucket, count }) => statusLabel(t, bucket, count, options.waits));
+  const labels = counts.map(({ bucket, count }) => statusLabel(t, bucket, count));
   return {
-    segments: counts.map(({ bucket }, index) => {
-      const segment: ComposerTrackPillSegment = { bucket, text: labels[index] ?? "" };
-      if (bucket === "running" && options.waits) segment.waiting = true;
-      return segment;
-    }),
+    segments: counts.map(({ bucket }, index) => ({ bucket, text: labels[index] ?? "" })),
     // Marks separate the segments on screen; a screen reader needs the pause spelled out.
     accessibilityLabel: labels.join(", "),
   };
 }
 
 /** Wording comes from the sidebar's status groups — one name per state across the whole app. */
-function statusLabel(
-  t: TFunction,
-  bucket: ActiveStatusBucket,
-  count: number,
-  waits: boolean,
-): string {
+function statusLabel(t: TFunction, bucket: ActiveStatusBucket, count: number): string {
   switch (bucket) {
     case "running":
-      if (!waits) return t("subagents.pillLabelWorking", { count });
-      return count === 1
-        ? t("message.backgroundWork.waitingOnSubagentsOne")
-        : t("message.backgroundWork.waitingOnSubagentsMany", { count });
+      return t("subagents.pillLabelWorking", { count });
+    case "waiting":
+      return t("subagents.pillLabelWaiting", { count });
     case "failed":
       return t("subagents.pillLabelFailed", { count });
     case "needs_input":

@@ -54,13 +54,13 @@ function keepEarliest(
 }
 
 /**
- * Only an open turn can be blocked on a provider job; idle background work alone keeps the
- * running ring. A settled chat whose script job runs waits on that job by name
+ * Only an open turn can be blocked on a provider job; idle background work alone shows the
+ * waiting ring. A settled chat whose script job runs waits on that job by name
  * (docs/script-jobs.md).
  */
 function waitingOnTitle(agent: Agent, status: WorkspaceDescriptor["status"]): string | null {
   if (agent.turn.phase === "open") return agent.backgroundWork?.waitingOn?.title ?? null;
-  if (status !== "running") return null;
+  if (status !== "running" && status !== "waiting") return null;
   return agent.backgroundWork?.scriptJobs?.find((job) => job.running)?.title ?? null;
 }
 
@@ -110,6 +110,7 @@ export function buildWorkspaceAgentActivityIndex(
     const status = deriveSidebarStateBucket({
       status: workspaceAgentStatus(agent),
       backgroundWork: agent.backgroundWork,
+      waitingOn: agent.waitingOn,
       pendingPermissionCount: agent.pendingPermissions.length,
       requiresAttention: agent.requiresAttention,
       attentionReason: agent.attentionReason,

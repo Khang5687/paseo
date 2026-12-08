@@ -31,6 +31,7 @@ function makeWorkspace(
     currentBranch: null,
     statusBucket,
     statusEnteredAt: null,
+    waitingOn: 0,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -39,8 +40,7 @@ function makeWorkspace(
     scripts: [],
     hasRunningScripts: false,
     nextRunAt: null,
-    waitingOn: null,
-    waiting: null,
+    waitingOnJob: null,
     labels,
   };
   return { placement, entry };

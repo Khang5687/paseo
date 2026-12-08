@@ -30,7 +30,6 @@ import {
 import { CheckIndicator } from "./check-indicator";
 import type { CheckSummary, CheckSummaryState } from "./check-summary";
 import { selectMetaRowItems, type MetaRowItem } from "./meta-items";
-import { formatWaitingOnLabel, type WaitCounts } from "@/workspace-status/waiting-label";
 import { workspaceServiceLabelKey, type WorkspaceServiceSummary } from "./service-summary";
 
 export {
@@ -87,7 +86,6 @@ export function WorkspaceMetaRow({
   steps = null,
   paused = false,
   labels = EMPTY_LABELS,
-  waitingFor = null,
   workspace = null,
   backdrop,
 }: {
@@ -105,15 +103,12 @@ export function WorkspaceMetaRow({
   /** A chat here is paused after its turn (docs/spend.md). Previews have none. */
   paused?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
-  /** What a settled chat waits on, said in words on the line (phones; desktop uses a tooltip). */
-  waitingFor?: WaitCounts | null;
   /** The real workspace behind the row; previews leave it out and get no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
   backdrop: SidebarSurfaceBackdrop;
 }) {
   const { rowItems, checksDisplay } = useSidebarMetaPreferences();
   const items = selectMetaRowItems({
-    waitingFor,
     currentBranch,
     projectName,
     hasHostBadge: hostBadge !== null,
@@ -166,9 +161,6 @@ function MetaItemNode({
   /** First on the line, so this item's ink sets the rail the title above it already uses. */
   leading: boolean;
 }): ReactNode {
-  if (item.kind === "waitingFor") {
-    return <WaitingForItem wait={item.wait} />;
-  }
   if (item.kind === "branch") {
     return <IdentityItem kind="branch" name={item.name} />;
   }
@@ -228,24 +220,6 @@ function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string
       </View>
       <Text style={styles.identityText} numberOfLines={1}>
         {name}
-      </Text>
-    </View>
-  );
-}
-
-/**
- * What a settled chat waits on: "Waiting on 1 background task and 2 subagents". It leads the line
- * on a phone, where there is no hover to explain the hourglass in the status slot. Muted text
- * with no glyph: the hourglass beside it already carries the state.
- */
-function WaitingForItem({ wait }: { wait: WaitCounts }) {
-  const { t } = useTranslation();
-  const label = formatWaitingOnLabel(t, wait);
-  if (!label) return null;
-  return (
-    <View style={styles.waitingItem} testID="sidebar-workspace-waiting-for">
-      <Text style={styles.waitingForText} numberOfLines={1}>
-        {label}
       </Text>
     </View>
   );
@@ -480,12 +454,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   itemPressed: {
     opacity: 0.82,
-  },
-  waitingForText: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    lineHeight: 16,
-    flexShrink: 1,
   },
   separator: {
     color: theme.colors.foregroundExtraMuted,

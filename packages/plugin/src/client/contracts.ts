@@ -497,6 +497,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
    * to load.
    */
   applySkin(id: string): Promise<void>;
+  addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -632,6 +633,17 @@ export interface PluginSidebarContribution<Text extends PluginText = string> {
   title: Text;
   icon: PluginIcon;
   surface: string;
+}
+
+/** A per-agent surface at the bottom of the scrolling chat, before Paseo's turn status. */
+export interface PluginChatFooterItemProps extends PluginHostProps {
+  agentId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginChatFooterItemContribution {
+  id: string;
+  Component: ComponentType<PluginChatFooterItemProps>;
 }
 
 export type PluginTimelineTransformerContribution<

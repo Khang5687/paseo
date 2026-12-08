@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TOOL_COMPACTORS, omitEmpty, selectWorkspaceSummaries } from "./paseo-tool-compaction.js";
+import { TOOL_COMPACTORS, omitEmpty } from "./paseo-tool-compaction.js";
 
 function compact(tool: string, structured: Record<string, unknown>, input: unknown = {}) {
   const compactor = TOOL_COMPACTORS[tool];
@@ -16,53 +16,15 @@ describe("omitEmpty", () => {
   });
 });
 
-describe("selectWorkspaceSummaries", () => {
-  const summaries = Array.from({ length: 25 }, (_, index) => ({
-    workspaceId: `ws-${index}`,
-    projectId: index < 5 ? "project-a" : "project-b",
-    cwd: `/work/repo-${index}`,
-    title: index === 3 ? "Needle" : null,
-    isolation: "local",
-  }));
-
-  it("keeps caller order and reports how many matches were cut", () => {
-    const page = selectWorkspaceSummaries(summaries, {});
-    expect(page.items.map((item) => item.workspaceId)).toEqual(
-      summaries.slice(0, 20).map((item) => item.workspaceId),
-    );
-    expect(page.more).toBe(5);
-  });
-
-  it("filters by query over title and cwd, projectId and cwd, before limiting", () => {
-    expect(selectWorkspaceSummaries(summaries, { query: "needle" }).items).toHaveLength(1);
-    expect(selectWorkspaceSummaries(summaries, { query: "REPO-2" })).toMatchObject({
-      items: expect.arrayContaining([expect.objectContaining({ workspaceId: "ws-24" })]),
-      more: 0,
-    });
-    expect(selectWorkspaceSummaries(summaries, { projectId: "project-a", limit: 2 })).toMatchObject(
-      { more: 3 },
-    );
-    expect(selectWorkspaceSummaries(summaries, { cwd: "/work/repo-7" }).items).toEqual([
-      expect.objectContaining({ workspaceId: "ws-7" }),
-    ]);
-  });
-});
-
 describe("tool compactors", () => {
-  it("keeps unrelated top-level keys such as serverId and truncation notes", () => {
-    const result = compact("list_workspaces", {
+  it("keeps unrelated top-level keys such as serverId", () => {
+    const result = compact("get_agent_status", {
       serverId: "remote",
-      more: 3,
-      note: "3 more not shown",
-      workspaces: [
-        { workspaceId: "w", projectId: "p", cwd: "/c", isolation: "local", title: null },
-      ],
+      snapshot: { id: "a", title: "T", status: "idle", labels: {} },
     });
     expect(result).toEqual({
       serverId: "remote",
-      more: 3,
-      note: "3 more not shown",
-      workspaces: [{ workspaceId: "w", cwd: "/c", projectId: "p" }],
+      snapshot: { id: "a", title: "T", status: "idle", labelCount: 0 },
     });
   });
 

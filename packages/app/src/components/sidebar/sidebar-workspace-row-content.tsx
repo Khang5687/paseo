@@ -28,6 +28,8 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useWorkspaceHasUnsentDraft } from "@/hooks/use-workspace-has-unsent-draft";
 import { useWorkspaceNoteBadge } from "@/notes/chat-badges-store";
 import { SidebarNoteBadge } from "@/components/sidebar/sidebar-note-badge";
+import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
+import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
@@ -39,6 +41,7 @@ import {
 } from "@/utils/status-indicator-geometry";
 import { shouldRenderSyncedStatusLoader } from "@/utils/status-loader";
 import { StatusRing } from "@/components/status-ring";
+import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { resolveSidebarWorkspacePrimaryLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { SCRIM_WIDTH, TrailingActionScrim } from "@/components/ui/trailing-action-scrim";
@@ -50,9 +53,6 @@ import {
 import { SidebarWorkspaceCopyAgentIdButton } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { formatWaitingOnLabel, type WaitCounts } from "@/workspace-status/waiting-label";
-import type { TFunction } from "i18next";
 
 const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
@@ -189,9 +189,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
   const isNew = workspace.isNew === true;
-  const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
-  const { isWaiting, waitingLabel, waitingFor } = describeRowWaiting(t, workspace, isCompact);
+  // The working chat is blocked on a background job: an hourglass, not the moving ring.
+  const isWaiting = workspace.statusBucket === "running" && workspace.waitingOnJob !== null;
   const workspaceBranchTextStyle = useMemo(
     () => [
       styles.workspaceBranchText,
@@ -237,7 +236,6 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
         workspaceKind={workspace.workspaceKind}
         loading={isLoading}
         waiting={isWaiting}
-        waitingLabel={waitingLabel}
         hasUnsentDraft={hasUnsentDraft}
         reserveIdleSpace={reserveIdleStatusIndicatorSpace}
       />
@@ -262,7 +260,10 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               </Text>
             )}
             <LastOpenTag show={lastOpen} editing={titleEditor !== null} />
-            <View style={sidebarWorkspaceRowStyles.rowRight}>
+            <WorkspaceTitleTrailing
+              workspaceKey={workspace.workspaceKey}
+              waitingOn={workspace.waitingOn}
+            >
               {isNew ? (
                 <NewAgentBadge testID={`sidebar-workspace-new-${workspace.workspaceKey}`} />
               ) : null}
@@ -271,7 +272,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
                 testID={`sidebar-workspace-note-badge-${workspace.workspaceKey}`}
               />
               {children}
-            </View>
+            </WorkspaceTitleTrailing>
           </View>
           <View style={metaWrapperStyle}>
             <WorkspaceMetaRow
@@ -282,11 +283,10 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               prHint={workspace.prHint}
               serviceSummary={serviceSummary}
               nextRunAt={workspace.nextRunAt}
-              waitingOn={workspace.waitingOn}
+              waitingOn={workspace.waitingOnJob}
               steps={workspace.steps}
               paused={workspace.paused}
               labels={labels}
-              waitingFor={waitingFor}
               workspace={workspace}
             />
           </View>
@@ -316,6 +316,30 @@ function LastOpenTagLabel() {
   );
 }
 
+/** The right end of the title line: the waiting count, then the slot for the time or diff. */
+function WorkspaceTitleTrailing({
+  workspaceKey,
+  waitingOn,
+  children,
+}: {
+  workspaceKey: string;
+  waitingOn: number;
+  children?: ReactNode;
+}) {
+  const { waitingCount: showWaitingCount } = useSidebarRowItems();
+  return (
+    <View style={styles.workspaceTitleTrailing}>
+      {showWaitingCount && waitingOn > 0 ? (
+        <WorkspaceWaitingCount
+          count={waitingOn}
+          testID={`sidebar-workspace-waiting-count-${workspaceKey}`}
+        />
+      ) : null}
+      <View style={sidebarWorkspaceRowStyles.rowRight}>{children}</View>
+    </View>
+  );
+}
+
 function WorkspaceSelectionCheckbox({
   checked,
   workspaceKey,
@@ -332,44 +356,19 @@ function WorkspaceSelectionCheckbox({
   );
 }
 
-/**
- * Whether the row shows the hourglass, and what it waits on in words: the hourglass's tooltip on
- * desktop, the meta line on a phone, where there is no hover.
- */
-function describeRowWaiting(
-  t: TFunction,
-  workspace: SidebarWorkspaceEntry,
-  isCompact: boolean,
-): { isWaiting: boolean; waitingLabel: string | null; waitingFor: WaitCounts | null } {
-  const isWaiting =
-    workspace.statusBucket === "running" &&
-    (workspace.waitingOn !== null || workspace.waiting !== null);
-  return {
-    isWaiting,
-    waitingLabel: workspace.waiting ? formatWaitingOnLabel(t, workspace.waiting) : null,
-    waitingFor: isCompact && isWaiting ? workspace.waiting : null,
-  };
-}
-
 function WorkspaceStatusIndicator({
   bucket,
   workspaceKind,
   loading = false,
   waiting = false,
-  waitingLabel = null,
   reserveIdleSpace = true,
   hasUnsentDraft,
 }: {
   bucket: SidebarWorkspaceEntry["statusBucket"];
   workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
-  /**
-   * The chat waits rather than works: its turn is blocked on a job, or it ended and only its
-   * background jobs or subagents run. An hourglass, not the moving ring.
-   */
+  /** The working chat is blocked on a background job: an hourglass, not the moving ring. */
   waiting?: boolean;
-  /** What it waits on in words, for the hourglass's tooltip on desktop. */
-  waitingLabel?: string | null;
   reserveIdleSpace?: boolean;
   hasUnsentDraft: boolean;
 }) {
@@ -386,32 +385,24 @@ function WorkspaceStatusIndicator({
   }
 
   if (waiting && bucket === "running") {
-    const hourglass = (
-      <View
-        style={styles.workspaceStatusDot}
-        testID="workspace-status-indicator-waiting"
-        accessibilityLabel={waitingLabel ?? undefined}
-        aria-label={waitingLabel ?? undefined}
-      >
+    return (
+      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-blocked">
         <ThemedHourglass size={STATUS_INDICATOR_ALERT_SIZE} uniProps={waitingColorMapping} />
       </View>
-    );
-    if (!waitingLabel) return hourglass;
-    return (
-      <Tooltip delayDuration={300} enabledOnDesktop enabledOnMobile={false}>
-        <TooltipTrigger asChild>{hourglass}</TooltipTrigger>
-        <TooltipContent side="right" align="center" offset={8}>
-          <Text style={styles.waitingTooltipText} testID="workspace-status-waiting-tooltip">
-            {waitingLabel}
-          </Text>
-        </TooltipContent>
-      </Tooltip>
     );
   }
   if (shouldRenderSyncedStatusLoader({ bucket })) {
     return (
       <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-running">
         <StatusRing />
+      </View>
+    );
+  }
+
+  if (bucket === "waiting") {
+    return (
+      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-waiting">
+        <StatusWaitingRing />
       </View>
     );
   }
@@ -493,6 +484,7 @@ function getStatusDotColorStyle(bucket: SidebarStateBucket) {
     case "failed":
       return styles.statusDotFailed;
     case "running":
+    case "waiting":
       return styles.statusDotRunning;
     case "attention":
       return styles.statusDotAttention;
@@ -849,6 +841,13 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.medium,
     lineHeight: 16,
   },
+  // The waiting count and the slot for the time or diff, six pixels apart.
+  workspaceTitleTrailing: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 6,
+    flexShrink: 0,
+  },
   shortcutBadgeOverlay: {
     position: "absolute",
     top: 1,
@@ -862,10 +861,6 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     alignItems: "center",
     justifyContent: "center",
-  },
-  waitingTooltipText: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
   },
   selectionCheckbox: {
     width: bySizing({ touch: 18, pointer: 15 }),

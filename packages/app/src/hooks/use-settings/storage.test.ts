@@ -102,6 +102,8 @@ describe("loadAppSettingsFromStorage", () => {
     expect(result.sendBehavior).toBe(DEFAULT_CLIENT_SETTINGS.sendBehavior);
     expect(result.alternateSendBehavior).toBe("queue");
     expect(result.sidebarRowItems.host).toBe(false);
+    // Settings saved before the item existed show the count.
+    expect(result.sidebarRowItems.waitingCount).toBe(true);
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toEqual(stored);
   });
 

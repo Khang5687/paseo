@@ -196,7 +196,20 @@ export const PASEO_TOOL_CATALOG = {
   list_agents: {
     label: "List agents",
     completedLabel: "Listed agents",
-    detail: { inputOrder: ["cwd", "statuses", "sinceHours", "limit", "includeArchived"] },
+    context: field("query", "workspaceId", "cwd"),
+    detail: {
+      inputOrder: [
+        "query",
+        "workspaceId",
+        "cwd",
+        "statuses",
+        "labels",
+        "includeArchived",
+        "includeBackground",
+        "limit",
+        "serverId",
+      ],
+    },
   },
   search_agents: {
     label: "Search agents",
@@ -275,7 +288,20 @@ export const PASEO_TOOL_CATALOG = {
     detail: { inputOrder: WORKSPACE_FIELDS, outputFields: ["workspaceId", "projectId"] },
   },
   list_hosts: { label: "List hosts", completedLabel: "Listed hosts" },
-  list_workspaces: { label: "List workspaces", completedLabel: "Listed workspaces" },
+  list_workspaces: {
+    label: "List workspaces",
+    completedLabel: "Listed workspaces",
+    context: field("query", "projectId", "cwd"),
+    detail: {
+      inputOrder: ["query", "projectId", "cwd", "includeBackground", "limit", "serverId"],
+    },
+  },
+  inspect_workspace: {
+    label: "Inspect workspace",
+    completedLabel: "Inspected workspace",
+    context: field("workspaceId"),
+    detail: { inputOrder: ["workspaceId", "serverId"] },
+  },
   rename_workspace: {
     label: "Rename workspace",
     completedLabel: "Renamed workspace",

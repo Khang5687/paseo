@@ -32,7 +32,7 @@ function useNow(active: boolean): number {
 function jobSegment(
   title: string,
   progress: ScriptJobProgress,
-  waits: boolean,
+  bucket: "running" | "waiting",
 ): ComposerTrackPillSegment {
   const name =
     title.length > WAITING_SHORT_TITLE_CHARS
@@ -42,8 +42,7 @@ function jobSegment(
   if (progress.state === "ok") return { bucket: "attention", text };
   if (progress.state === "failed") return { bucket: "failed", text };
   return {
-    bucket: "running",
-    waiting: waits,
+    bucket,
     text,
     ...(progress.fraction === null
       ? {}
@@ -55,12 +54,18 @@ function jobSegment(
  * One script job (a fork build the agent started) above the composer: its name, a bar and the
  * time left. Tapping it opens its log. See docs/script-jobs.md.
  */
-export function ScriptJobPill({ item, waits }: { item: ScriptJobItem; waits: boolean }) {
+export function ScriptJobPill({
+  item,
+  bucket,
+}: {
+  item: ScriptJobItem;
+  bucket: "running" | "waiting";
+}) {
   const running = item.job.status === "running";
   const now = useNow(running);
   const progress = scriptJobProgress(item, now);
   const title = item.description ?? "";
-  const segment = jobSegment(title, progress, waits);
+  const segment = jobSegment(title, progress, bucket);
   return (
     <ComposerTrackPill
       testID="script-job"

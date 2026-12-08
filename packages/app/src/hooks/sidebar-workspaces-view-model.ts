@@ -1,4 +1,4 @@
-import { deriveEffectiveWorkspaceStatus, type WorkspaceWait } from "@/workspace-status";
+import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
 import equal from "fast-deep-equal";
 import type { PrHint } from "@/git/pr-hint";
 import { selectPrHintFromStatus } from "@/git/pr-hint";
@@ -36,6 +36,8 @@ export interface SidebarWorkspacePlacement {
 export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlacement {
   statusBucket: SidebarStateBucket;
   statusEnteredAt: Date | null;
+  /** Everything the workspace's agents wait on, from the descriptor. 0 from an older daemon. */
+  waitingOn: number;
 }
 
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
@@ -58,14 +60,11 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   /** When a heartbeat on one of its chats next fires. */
   nextRunAt: string | null;
   /** The job its working chat waits on ("" when unnamed); null when it is not waiting. */
-  waitingOn: string | null;
+  waitingOnJob: string | null;
   /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
   steps?: { completed: number; total: number } | null;
   /** A chat here is paused after its turn (docs/spend.md). */
   paused?: boolean;
-  // The background jobs and subagents a settled chat waits on: the row reads running with an
-  // hourglass. Null while the chat works, asks you, or has nothing running.
-  waiting: WorkspaceWait | null;
   // A new main agent here that the user has not opened yet: the row shows a "New" tag.
   isNew?: boolean;
 }
@@ -184,6 +183,7 @@ export function createSidebarWorkspaceEntry(input: {
     currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
+    waitingOn: input.workspace.waitingOn ?? 0,
     archivingAt: input.workspace.archivingAt,
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(
@@ -195,16 +195,15 @@ export function createSidebarWorkspaceEntry(input: {
     scripts: input.workspace.scripts,
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),
     ...activityFields(activity),
-    waiting: effectiveStatus.waiting,
   };
 }
 
 function activityFields(
   activity: WorkspaceAgentActivity | undefined,
-): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOn" | "steps" | "paused" | "isNew"> {
+): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "isNew"> {
   return {
     nextRunAt: activity?.nextRunAt ?? null,
-    waitingOn: activity?.waitingOn ?? null,
+    waitingOnJob: activity?.waitingOn ?? null,
     steps: activity?.steps ?? null,
     paused: activity?.paused === true,
     isNew: activity?.hasUnseenAgent ?? false,
@@ -266,10 +265,8 @@ interface ProjectWorkspaceStatus {
   serverId: string;
   workspace: WorkspaceDescriptor;
   status: SidebarStateBucket;
-  /** Running, but the chat waits: on the job its turn is blocked on, or on its jobs and subagents. */
+  /** Running, but its turn is blocked on a job. */
   waiting: boolean;
-  /** The background jobs and subagents a settled chat waits on. */
-  wait: WorkspaceWait | null;
   activity: WorkspaceAgentActivity | undefined;
 }
 
@@ -288,8 +285,7 @@ function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWork
       serverId,
       workspace,
       status: effective.status,
-      waiting: effective.status === "running" && (blockedOnJob || effective.waiting !== null),
-      wait: effective.waiting,
+      waiting: effective.status === "running" && blockedOnJob,
       activity,
     });
   });
@@ -366,7 +362,7 @@ export interface ProjectStatusCounts {
   attention: number;
   /** Working on its own turn. */
   running: number;
-  /** Running, but only waiting on background jobs or subagents. */
+  /** Waiting on background jobs or subagents, or running with its turn blocked on a job. */
   waiting: number;
 }
 
@@ -405,6 +401,8 @@ function projectStatusKind(entry: ProjectWorkspaceStatus): ProjectStatusKind | n
       return "attention";
     case "running":
       return entry.waiting ? "waiting" : "running";
+    case "waiting":
+      return "waiting";
     default:
       return null;
   }
@@ -436,8 +434,6 @@ export interface ProjectStatusChat {
   steps: { completed: number; total: number } | null;
   /** The job its turn is blocked on ("" when unnamed); null when it is not blocked on one. */
   waitingOn: string | null;
-  /** The background jobs and subagents a settled chat waits on. */
-  wait: WorkspaceWait | null;
   /**
    * Its row is not on screen in the sidebar list: folded under its parent chat's row, or its
    * project row is collapsed.
@@ -470,7 +466,6 @@ export function listProjectStatusChats(input: ProjectStatusChatsInput): ProjectS
       kind,
       steps: kind === "running" ? (entry.activity?.steps ?? null) : null,
       waitingOn: kind === "waiting" ? (entry.activity?.waitingOn ?? null) : null,
-      wait: kind === "waiting" ? entry.wait : null,
       hidden:
         input.projectCollapsed === true ||
         isFoldedUnderThread({

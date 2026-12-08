@@ -15,7 +15,6 @@ import {
 } from "@/hooks/use-sidebar-workspaces-list";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { formatWaitingOnLabel } from "@/workspace-status/waiting-label";
 import { ProjectStatusKindDot } from "./project-status-dots";
 
 const KIND_LABEL_KEYS: Record<ProjectStatusChat["kind"], string> = {
@@ -27,8 +26,8 @@ const KIND_LABEL_KEYS: Record<ProjectStatusChat["kind"], string> = {
 };
 
 /**
- * A chat's state in a few words: "Asks you", "Working · 3 of 7 steps", "Waiting: Fork build",
- * "Waiting on 5 subagents". The same words its sidebar row shows.
+ * A chat's state in a few words: "Asks you", "Working · 3 of 7 steps", "Waiting: Fork build".
+ * The same words its sidebar row shows.
  */
 export function describeProjectStatusChat(t: TFunction, chat: ProjectStatusChat): string {
   if (chat.kind === "running" && chat.steps) {
@@ -36,8 +35,6 @@ export function describeProjectStatusChat(t: TFunction, chat: ProjectStatusChat)
   }
   if (chat.kind === "waiting") {
     if (chat.waitingOn !== null) return formatWaitingLabel(chat.waitingOn);
-    const label = chat.wait ? formatWaitingOnLabel(t, chat.wait) : null;
-    if (label) return label;
   }
   return t(KIND_LABEL_KEYS[chat.kind]);
 }

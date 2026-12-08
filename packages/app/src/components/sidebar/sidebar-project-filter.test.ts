@@ -21,6 +21,7 @@ function workspace(workspaceId: string, projectViewKey: string): SidebarWorkspac
     currentBranch: "main",
     statusBucket: "done",
     statusEnteredAt: null,
+    waitingOn: 0,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -29,8 +30,7 @@ function workspace(workspaceId: string, projectViewKey: string): SidebarWorkspac
     scripts: [],
     hasRunningScripts: false,
     nextRunAt: null,
-    waitingOn: null,
-    waiting: null,
+    waitingOnJob: null,
   };
 }
 

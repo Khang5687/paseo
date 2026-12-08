@@ -46,24 +46,14 @@ function detailsPageId(item: PaseoAgentBackgroundWorkItem): string {
   return `background-work:${item.id}`;
 }
 
-/** A chat that waits on its jobs says so beside an hourglass; one still working counts them. */
+/** Running jobs: the running ring while the turn runs, the waiting ring once only they are alive. */
 function runningJobsSegment(
   t: TFunction,
   running: number,
-  waits: boolean,
+  bucket: "running" | "waiting",
 ): ComposerTrackPillSegment {
-  if (waits) {
-    return {
-      bucket: "running",
-      waiting: true,
-      text:
-        running === 1
-          ? t("message.backgroundWork.waitingOnTasksOne")
-          : t("message.backgroundWork.waitingOnTasksMany", { count: running }),
-    };
-  }
   return {
-    bucket: "running",
+    bucket,
     text:
       running === 1
         ? t("message.backgroundWork.pillOne")
@@ -74,13 +64,13 @@ function runningJobsSegment(
 export function BackgroundWorkTrack({
   model,
   summary,
-  waits = false,
+  bucket,
   steps,
 }: {
   model: BackgroundWorkModel;
   summary: AgentBackgroundWorkSummary;
-  /** The chat's turn ended and nothing in it is for you: its running jobs are what it waits on. */
-  waits?: boolean;
+  /** `running` while the agent's turn runs; `waiting` once only its background work is alive. */
+  bucket: "running" | "waiting";
   /** "3 of 7 steps" from the agent's to-do list, said on the waiting pill. */
   steps?: string;
 }) {
@@ -97,12 +87,12 @@ export function BackgroundWorkTrack({
   );
   const rows = [...(items ?? []), ...missing.map((entry) => entry.item)];
   const jobPills = scriptJobs.map((item) => (
-    <ScriptJobPill key={item.id} item={item} waits={waits} />
+    <ScriptJobPill key={item.id} item={item} bucket={bucket} />
   ));
   if (otherSummary.count === 0 && rows.length === 0) return jobPills;
   const tally = tallyBackgroundWork(items?.length ? items : null, otherSummary);
   const segments: ComposerTrackPillSegment[] = [];
-  if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, waits));
+  if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, bucket));
   if (tally.nextRunAt) {
     const next = formatNextRunLabel(tally.nextRunAt);
     segments.push({

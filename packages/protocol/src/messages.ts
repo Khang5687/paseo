@@ -723,11 +723,17 @@ const AgentPermissionDraftSchema: z.ZodType<AgentPermissionDraft> = z.object({
   updatedAt: z.number(),
 });
 
+const McpToolIdentitySchema = z.object({
+  server: z.string(),
+  tool: z.string(),
+});
+
 export const AgentPermissionRequestPayloadSchema: z.ZodType<AgentPermissionRequest, unknown> =
   z.object({
     id: z.string(),
     provider: AgentProviderSchema,
     name: z.string(),
+    mcp: McpToolIdentitySchema.optional(),
     kind: z.enum(["tool", "plan", "question", "mode", "other"]),
     title: z.string().optional(),
     description: z.string().optional(),
@@ -882,6 +888,7 @@ const ToolCallBasePayloadSchema = z.object({
   type: z.literal("tool_call"),
   callId: z.string(),
   name: z.string(),
+  mcp: McpToolIdentitySchema.optional(),
   detail: ToolCallDetailPayloadSchema,
   metadata: z.record(z.string(), z.unknown()).optional(),
 });
@@ -1230,6 +1237,11 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUserMessageAt: z.string().nullable(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  /**
+   * What the agent is waiting on: counted background work plus the agents it awaits a finish
+   * notification from. Absent from a daemon that predates it; clients then use `backgroundWork`.
+   */
+  waitingOn: z.number().int().nonnegative().optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
   capabilities: AgentCapabilityFlagsSchema,
   currentModeId: z.string().nullable(),
@@ -1289,6 +1301,11 @@ export const AgentListItemPayloadSchema = z.object({
   effectiveThinkingOptionId: z.string().nullable().optional(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  /**
+   * What the agent is waiting on: counted background work plus the agents it awaits a finish
+   * notification from. Absent from a daemon that predates it; clients then use `backgroundWork`.
+   */
+  waitingOn: z.number().int().nonnegative().optional(),
   cwd: z.string(),
   /** Match against list_workspaces to find an agent by its sidebar workspace name. */
   workspaceId: z.string().optional(),
@@ -1343,6 +1360,9 @@ export const AudioPlayedMessageSchema = z.object({
 });
 
 const AgentDirectoryFilterSchema = z.object({
+  query: z.string().optional(),
+  workspaceId: z.string().optional(),
+  cwd: z.string().optional(),
   labels: z.record(z.string(), z.string()).optional(),
   projectKeys: z.array(z.string()).optional(),
   statuses: z.array(AgentStatusSchema).optional(),
@@ -1877,6 +1897,8 @@ export const FetchAgentsRequestMessageSchema = z.object({
   scope: z.enum(["active"]).optional(),
   includeBackground: z.boolean().optional(),
   filter: AgentDirectoryFilterSchema.optional(),
+  // COMPAT(discoveryQuery): added in v0.20.x, remove optional after 2027-06-06.
+  order: z.enum(["updated_at", "attention"]).optional(),
   sort: z
     .array(
       z.object({
@@ -1904,6 +1926,7 @@ const WorkspaceStateBucketSchema = z.enum([
   "needs_input",
   "failed",
   "running",
+  "waiting",
   "attention",
   "done",
 ]);
@@ -1916,6 +1939,7 @@ export const FetchWorkspacesRequestMessageSchema = z.object({
     .object({
       query: z.string().optional(),
       projectId: z.string().optional(),
+      cwd: z.string().optional(),
       // Unused: accepted so older clients still parse, but the server does not filter on it.
       idPrefix: z.string().optional(),
       // Retained for wire parsing of older requests.
@@ -1944,6 +1968,12 @@ export const FetchWorkspacesRequestMessageSchema = z.object({
     .optional(),
   // COMPAT(directorySync): added in v0.3.x, remove optional after 2027-02-12.
   sync: DirectorySyncRequestSchema.optional(),
+});
+
+export const FetchWorkspaceRequestMessageSchema = z.object({
+  type: z.literal("fetch_workspace_request"),
+  requestId: z.string(),
+  workspaceId: z.string(),
 });
 
 export const ProjectListRequestMessageSchema = z.object({
@@ -4572,6 +4602,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentHistoryRequestMessageSchema,
   FetchRecentProviderSessionsRequestMessageSchema,
   FetchWorkspacesRequestMessageSchema,
+  FetchWorkspaceRequestMessageSchema,
   ProjectListRequestMessageSchema,
   ProjectSuggestionsRequestSchema,
   FetchAgentRequestMessageSchema,
@@ -5274,6 +5305,8 @@ export const ServerInfoStatusPayloadSchema = z
         "terminal-size-ownership": z.boolean().optional(),
         // COMPAT(terminalPaletteOwnership): added in v0.18.0, remove gate after 2027-06-01.
         "terminal-palette-ownership": z.boolean().optional(),
+        // COMPAT(discoveryQuery): added in v0.20.x, remove gate after 2027-06-06.
+        discoveryQuery: z.boolean().optional(),
         // COMPAT(terminalGraphemeWidths): added in v0.15.0, remove gate after 2027-05-01.
         "terminal-grapheme-widths": z.boolean().optional(),
         // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.
@@ -5813,6 +5846,8 @@ export const WorkspaceDescriptorPayloadSchema = z
     // its input and offer a "reset to branch name" action. Null means the name
     // is derived from the branch/directory.
     title: z.string().nullable().optional(),
+    branch: z.string().nullable().optional(),
+    baseBranch: z.string().nullable().optional(),
     // COMPAT(workspacePinning): added in v0.1.107, remove optional after 2027-01-12.
     pinnedAt: z.string().nullable().optional(),
     // COMPAT(workspaceLabels): added in v0.5.0, remove optional after 2027-08-14.
@@ -5823,6 +5858,8 @@ export const WorkspaceDescriptorPayloadSchema = z
     background: z.boolean().optional(),
     archivingAt: z.string().nullable().optional().default(null),
     status: WorkspaceStateBucketSchema,
+    /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
+    waitingOn: z.number().int().nonnegative().optional(),
     // Best-effort workspace status entry timestamp. Old daemons omit the
     // field; old clients treat missing and null equivalently. The transform
     // coerces a missing field to `null` so downstream code never has to
@@ -5831,22 +5868,12 @@ export const WorkspaceDescriptorPayloadSchema = z
       .string()
       .nullish()
       .transform((value) => value ?? null),
-    // Running subagents under the workspace's root agents. Omitted when none run,
-    // and by daemons that predate it; those let subagents mask a waiting root as
-    // running.
+    // Busy subagents under the workspace's root agents. Omitted when none are busy,
+    // and by daemons that predate it. A root whose turn ended waits on them.
     runningSubagentCount: z.number().int().nonnegative().optional(),
-    // The workspace waits: no root agent's own turn runs and nothing is for the user, but
-    // background jobs or subagents still run for it. `status` keeps its older meaning for
-    // clients that predate this field (running while jobs run, done or attention while only
-    // subagents run). Omitted when the workspace does not wait, and by older daemons.
-    waiting: z
-      .object({
-        backgroundTaskCount: z.number().int().nonnegative(),
-        subagentCount: z.number().int().nonnegative(),
-      })
-      .optional(),
     activityAt: z.string().nullable(),
     createdAt: z.string().optional(),
+    updatedAt: z.string().optional(),
     lastUserMessageAt: z.string().nullable().optional(),
     diffStat: z
       .object({
@@ -5957,6 +5984,7 @@ const AgentDirectoryPageInfoSchema = z.object({
   nextCursor: z.string().nullable(),
   prevCursor: z.string().nullable(),
   hasMore: z.boolean(),
+  totalCount: z.number().int().nonnegative().optional(),
 });
 
 export const FetchAgentsResponseMessageSchema = z.object({
@@ -6036,8 +6064,18 @@ export const FetchWorkspacesResponseMessageSchema = z.object({
       nextCursor: z.string().nullable(),
       prevCursor: z.string().nullable(),
       hasMore: z.boolean(),
+      totalCount: z.number().int().nonnegative().optional(),
     }),
     sync: DirectorySyncMetadataSchema.optional(),
+  }),
+});
+
+export const FetchWorkspaceResponseMessageSchema = z.object({
+  type: z.literal("fetch_workspace_response"),
+  payload: z.object({
+    requestId: z.string(),
+    workspace: WorkspaceDescriptorPayloadSchema.nullable(),
+    error: z.string().nullable(),
   }),
 });
 
@@ -8685,6 +8723,8 @@ export const ProviderUsageWindowSchema = z.object({
 export const ProviderUsageBalanceSchema = z.object({
   id: z.string(),
   label: z.string(),
+  /** Like a window's `shortLabel`: names the balance where space is tight, e.g. "cr". */
+  shortLabel: z.string().optional(),
   used: z.number().nullable().optional(),
   remaining: z.number().nullable().optional(),
   limit: z.number().nullable().optional(),
@@ -8798,6 +8838,16 @@ export const UsageReportEntrySchema = z.object({
   report: UsageEntryReportSchema,
   // Successful completion time; fetchedAt remains the attempt timestamp for ordering.
   successfulAt: z.string().optional(),
+  /**
+   * Present while an automatic refresh is transiently deferred (e.g. a vendor rate limit within
+   * the grace window) and `report` continues to serve the last successful snapshot.
+   */
+  refreshDeferred: z
+    .object({
+      reason: z.string(),
+      retryAt: z.iso.datetime(),
+    })
+    .optional(),
   lastSuccessful: z
     .object({ fetchedAt: z.string(), report: AvailableUsageReportSchema })
     .optional(),
@@ -9520,6 +9570,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentHistoryResponseMessageSchema,
   FetchRecentProviderSessionsResponseMessageSchema,
   FetchWorkspacesResponseMessageSchema,
+  FetchWorkspaceResponseMessageSchema,
   ProjectAddResponseSchema,
   ProjectCreateDirectoryResponseSchema,
   OpenProjectResponseMessageSchema,
@@ -9796,6 +9847,7 @@ export type FetchRecentProviderSessionsResponseMessage = z.infer<
   typeof FetchRecentProviderSessionsResponseMessageSchema
 >;
 export type FetchWorkspacesResponseMessage = z.infer<typeof FetchWorkspacesResponseMessageSchema>;
+export type FetchWorkspaceResponseMessage = z.infer<typeof FetchWorkspaceResponseMessageSchema>;
 export type ProjectAddResponse = z.infer<typeof ProjectAddResponseSchema>;
 export type ProjectCreateDirectoryResponse = z.infer<typeof ProjectCreateDirectoryResponseSchema>;
 export type ScriptStatusUpdateMessage = z.infer<typeof ScriptStatusUpdateMessageSchema>;
@@ -10005,6 +10057,7 @@ export type FetchRecentProviderSessionsRequestMessage = z.infer<
   typeof FetchRecentProviderSessionsRequestMessageSchema
 >;
 export type FetchWorkspacesRequestMessage = z.infer<typeof FetchWorkspacesRequestMessageSchema>;
+export type FetchWorkspaceRequestMessage = z.infer<typeof FetchWorkspaceRequestMessageSchema>;
 export type ProjectListRequestMessage = z.infer<typeof ProjectListRequestMessageSchema>;
 export type ProjectSuggestionsRequest = z.infer<typeof ProjectSuggestionsRequestSchema>;
 export type ProjectSuggestion = z.infer<typeof ProjectSuggestionSchema>;

@@ -114,6 +114,7 @@ function makePlugin(
     attachmentSources: [],
     themes: [],
     skins: [],
+    chatFooterItems: [],
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],

@@ -21,47 +21,62 @@ export interface AgentStateBucketInput {
    * chat, so a settled agent stays waiting on the user until answered.
    */
   openQuestionCount?: number;
+  waitingOn?: number | null;
 }
 
-/** Background jobs that run now; scheduled work (heartbeats) waits for a time and is not counted. */
-export function countRunningBackgroundWork(
-  backgroundWork: AgentBackgroundWorkSummary | null | undefined,
-): number {
+interface AgentActivityInput {
+  status: AgentLifecycleStatus | null | undefined;
+  backgroundWork?: AgentBackgroundWorkSummary | null;
+  waitingOn?: number | null;
+}
+
+/** A turn is running. Background work alone does not make this true. */
+export function isAgentTurnRunning(input: Pick<AgentActivityInput, "status">): boolean {
+  return input.status === "running";
+}
+
+/** The background work that counts toward waiting: running items, or all of them when not split. */
+export function countedBackgroundWork(backgroundWork?: AgentBackgroundWorkSummary | null): number {
   return backgroundWork?.runningCount ?? backgroundWork?.count ?? 0;
 }
 
-export function isAgentRunning(input: {
-  status: AgentLifecycleStatus | null | undefined;
-  backgroundWork?: AgentBackgroundWorkSummary | null;
-}): boolean {
-  return input.status === "running" || countRunningBackgroundWork(input.backgroundWork) > 0;
+/**
+ * What the agent is waiting on. The daemon sends the number; a daemon that predates it sends only
+ * background work, so that is the fallback.
+ */
+export function getAgentWaitingOn(
+  input: Pick<AgentActivityInput, "backgroundWork" | "waitingOn">,
+): number {
+  return input.waitingOn ?? countedBackgroundWork(input.backgroundWork);
+}
+
+function isWaitingOnAnything(input: Pick<AgentActivityInput, "backgroundWork" | "waitingOn">) {
+  return getAgentWaitingOn(input) > 0;
+}
+
+/** Running a turn, or waiting on something it started after the turn ended. */
+export function isAgentBusy(input: AgentActivityInput): boolean {
+  return isAgentTurnRunning(input) || isWaitingOnAnything(input);
 }
 
 /**
- * The agent's own turn ended, it has nothing for the user, and its background jobs or subagents
- * still run: it waits on them. A turn in progress is working, not waiting; a question, a
- * permission or an unread error wins over the wait.
+ * @deprecated COMPAT(isAgentRunning): added in v0.21.0, remove after 2027-06-06.
+ * Published in 0.20.x, so outside importers still resolve it. It means a running turn or counted
+ * background work; use `isAgentTurnRunning` or `isAgentBusy` instead.
  */
-export function isAgentWaiting(
-  input: AgentStateBucketInput & { runningSubagentCount?: number },
+export function isAgentRunning(
+  input: Pick<AgentActivityInput, "status" | "backgroundWork">,
 ): boolean {
-  if (input.status === "running" || input.status === "initializing") {
-    return false;
-  }
-  const bucket = deriveAgentStateBucket(input);
-  // A settled agent is running only while its background jobs run.
-  if (bucket === "running") {
-    return true;
-  }
-  return (bucket === "attention" || bucket === "done") && (input.runningSubagentCount ?? 0) > 0;
+  return isAgentTurnRunning(input) || countedBackgroundWork(input.backgroundWork) > 0;
 }
 
 const WORKSPACE_STATE_BUCKET_PRIORITY = {
   needs_input: 0,
   failed: 1,
   running: 2,
-  attention: 3,
-  done: 4,
+  waiting: 3,
+  attention: 4,
+  done: 5,
 } as const satisfies Record<WorkspaceStateBucket, number>;
 
 // An error is a notification like a finish: once the user has seen it, the agent stops showing as
@@ -78,18 +93,18 @@ export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceS
     return "failed";
   }
   // A turn in progress is working, even with questions open: the agent may be reading the answers.
-  if (input.status === "running") {
+  if (isAgentTurnRunning(input)) {
     return "running";
   }
-  // A finished turn that asks the user waits on the user, even while its background jobs run.
+  // A finished turn that asks the user waits on the user, even while it waits on other work.
   if (input.requiresAttention && input.awaitingAnswer) {
     return "needs_input";
   }
   if ((input.openQuestionCount ?? 0) > 0) {
     return "needs_input";
   }
-  if (isAgentRunning(input)) {
-    return "running";
+  if (isWaitingOnAnything(input)) {
+    return "waiting";
   }
   if (input.requiresAttention) {
     return "attention";
@@ -108,7 +123,8 @@ export function getAgentStatusPriority(input: AgentStateBucketInput): number {
   if (hasUnreadError(input)) {
     return 1;
   }
-  if (isAgentRunning(input)) {
+  // Lists keep every busy agent together; running versus waiting is a display distinction.
+  if (isAgentBusy(input)) {
     return 2;
   }
   if (input.status === "initializing") {
