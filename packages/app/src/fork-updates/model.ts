@@ -60,12 +60,14 @@ export function phoneDownloadAfterSave(
 /**
  * The Mac's Restart: the install script runs, then the window restarts. `rolledBack`: a GitHub-mode
  * update was installed but did not start, the old app came back, and that build is not offered
- * again.
+ * again. `message` is the end of the run's log (Settings › About shows it); `logPath` is the log.
+ * `startedAt`: when this window's Restart started the run; none for a failure read back from
+ * the GitHub swap's `update-failed.json`.
  */
 export type ForkUpdateInstall =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "failed"; message: string }
+  | { kind: "failed"; message: string; logPath?: string; startedAt?: string }
   | { kind: "rolledBack" };
 
 /** The last GitHub-mode Restart that did not finish (the desktop app's `update-failed.json`). */
@@ -103,14 +105,14 @@ export type ForkUpdatePrefetch =
   | { kind: "none" }
   | { kind: "downloading" }
   | { kind: "ready" }
-  | { kind: "failed"; message: string };
+  | { kind: "failed"; message: string; logPath?: string };
 
 /** What the desktop app says about its background download (packages/desktop fork-update.ts). */
 export interface DesktopForkPrefetch {
   run:
     | { status: "unavailable" | "idle" }
     | { status: "running" | "done"; buildId: string }
-    | { status: "failed"; buildId: string; message: string };
+    | { status: "failed"; buildId: string; message: string; logPath?: string };
   ready: { sha: string } | null;
 }
 
@@ -137,7 +139,10 @@ export function nextMacStep(input: {
   if (run.status === "unavailable") return { prefetch: { kind: "none" }, start: false };
   if (run.status === "running") return { prefetch: { kind: "downloading" }, start: false };
   if (run.status === "failed" && run.buildId === newest.id && !input.retry) {
-    return { prefetch: { kind: "failed", message: run.message }, start: false };
+    return {
+      prefetch: { kind: "failed", message: run.message, logPath: run.logPath },
+      start: false,
+    };
   }
   if (!input.retry && !input.autoDownload) return { prefetch: { kind: "none" }, start: false };
   return { prefetch: { kind: "downloading" }, start: true };
@@ -233,16 +238,17 @@ export type ForkUpdateCard =
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; failure: ForkDownloadFailure; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
-  | { kind: "macDownloadFailed"; message: string; actions: ForkUpdateCardAction[] }
+  | { kind: "macDownloadFailed"; logPath?: string; actions: ForkUpdateCardAction[] }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
   | { kind: "installing"; actions: ForkUpdateCardAction[] }
-  | { kind: "installFailed"; message: string; actions: ForkUpdateCardAction[] }
+  | { kind: "installFailed"; logPath?: string; startedAt?: string; actions: ForkUpdateCardAction[] }
   // A GitHub-mode update that did not start; no Restart until a newer build lands.
   | { kind: "rolledBack"; actions: ForkUpdateCardAction[] };
 
 /**
- * The sidebar card. It shows while an update waits and has no close button: it leaves when this
- * app runs the newest build.
+ * The sidebar card. It shows while an update waits: it leaves when this app runs the newest
+ * build. Only the error cards can be closed (`forkUpdateCardDismissalKey`). They say one plain
+ * line and where the log is; Settings › About shows the end of the log.
  */
 export function describeForkUpdateCard(input: {
   platform: ForkUpdatePlatform;
@@ -258,7 +264,8 @@ export function describeForkUpdateCard(input: {
     if (input.install.kind === "failed") {
       return {
         kind: "installFailed",
-        message: input.install.message,
+        logPath: input.install.logPath,
+        startedAt: input.install.startedAt,
         actions: ["whatsNew", "restart"],
       };
     }
@@ -269,7 +276,7 @@ export function describeForkUpdateCard(input: {
         // Restart still works: it fetches and tests the build itself.
         return {
           kind: "macDownloadFailed",
-          message: input.prefetch.message,
+          logPath: input.prefetch.logPath,
           actions: ["retry", "restart"],
         };
       case "ready":
@@ -293,6 +300,32 @@ export function describeForkUpdateCard(input: {
         actions: ["whatsNew", "retry"],
       };
     case "none":
+      return null;
+  }
+}
+
+/**
+ * The key a closed error card is remembered by on this device: that failure of that build. A
+ * newer build or another kind of failure shows the card again, and so does a Restart tapped
+ * again that stops again: the owner asked for it and waits for the answer. The other cards
+ * cannot be closed.
+ */
+export function forkUpdateCardDismissalKey(
+  card: ForkUpdateCard,
+  newestBuildId: string | null,
+): string | null {
+  if (!newestBuildId) return null;
+  switch (card.kind) {
+    case "downloadFailed":
+      return `fork-update:${newestBuildId}:downloadFailed:${card.failure.kind}`;
+    case "installFailed":
+      return card.startedAt
+        ? `fork-update:${newestBuildId}:installFailed:${card.startedAt}`
+        : `fork-update:${newestBuildId}:installFailed`;
+    case "macDownloadFailed":
+    case "rolledBack":
+      return `fork-update:${newestBuildId}:${card.kind}`;
+    default:
       return null;
   }
 }
