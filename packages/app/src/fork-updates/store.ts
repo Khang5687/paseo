@@ -224,6 +224,7 @@ export async function startForkUpdate(): Promise<void> {
 interface DesktopForkUpdateRun {
   status: "idle" | "running" | "failed";
   message?: string;
+  logPath?: string;
 }
 
 const INSTALL_POLL_MS = 3_000;
@@ -246,7 +247,9 @@ async function restartForForkUpdate(): Promise<void> {
     }
     set({
       install:
-        run.status === "failed" ? { kind: "failed", message: run.message ?? "" } : { kind: "idle" },
+        run.status === "failed"
+          ? { kind: "failed", message: run.message ?? "", logPath: run.logPath }
+          : { kind: "idle" },
     });
   } catch (error) {
     set({

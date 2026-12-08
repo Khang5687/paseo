@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
+import { selectActiveSidebarCallout } from "@/contexts/sidebar-callout-state";
 import {
   describeForkBuilds,
   describeForkUpdateCard,
+  forkUpdateCardDismissalKey,
   formatForkBuildLabel,
   macInstallAfterGithubCheck,
   nextMacStep,
@@ -10,6 +12,7 @@ import {
   phoneDownloadAfterSave,
   pickForkUpdateSource,
   type DesktopForkPrefetch,
+  type ForkUpdateInstall,
   type ForkUpdatePrefetch,
 } from "./model";
 
@@ -133,9 +136,9 @@ describe("fork update card", () => {
       });
     expect(card({ kind: "idle" })?.actions).toEqual(["whatsNew", "restart"]);
     expect(card({ kind: "running" })).toEqual({ kind: "installing", actions: [] });
-    expect(card({ kind: "failed", message: "dirty tree" })).toMatchObject({
+    expect(card({ kind: "failed", message: "dirty tree", logPath: "/p/update.log" })).toEqual({
       kind: "installFailed",
-      message: "dirty tree",
+      logPath: "/p/update.log",
       actions: ["whatsNew", "restart"],
     });
   });
@@ -166,11 +169,79 @@ describe("fork update card", () => {
       actions: ["whatsNew"],
     });
     expect(card({ kind: "ready" })?.actions).toEqual(["whatsNew", "restart"]);
-    expect(card({ kind: "failed", message: "ssh: timed out" })).toEqual({
-      kind: "macDownloadFailed",
-      message: "ssh: timed out",
-      actions: ["retry", "restart"],
+    expect(card({ kind: "failed", message: "ssh: timed out", logPath: "/p/prefetch.log" })).toEqual(
+      {
+        kind: "macDownloadFailed",
+        logPath: "/p/prefetch.log",
+        actions: ["retry", "restart"],
+      },
+    );
+  });
+});
+
+describe("closing an error card", () => {
+  const macCard = (install: ForkUpdateInstall, prefetch: ForkUpdatePrefetch = { kind: "none" }) => {
+    const card = describeForkUpdateCard({
+      platform: "mac",
+      updateAvailable: true,
+      download: { kind: "none" },
+      install,
+      prefetch,
     });
+    if (!card) throw new Error("expected a card");
+    return card;
+  };
+  const shows = (closed: ReadonlySet<string>, dismissalKey: string | null) =>
+    selectActiveSidebarCallout({
+      callouts: [
+        {
+          id: "fork-update",
+          title: "",
+          dismissalKey: dismissalKey ?? undefined,
+          order: 1,
+          priority: 300,
+          token: 1,
+        },
+      ],
+      dismissedKeys: closed,
+      dismissalStorageLoaded: true,
+    }) !== null;
+
+  it("hides it until a newer build or another failure, and never closes the ready card", () => {
+    const stopped = macCard({ kind: "failed", message: "smoke launch failed" });
+    const closed = new Set([forkUpdateCardDismissalKey(stopped, "b1") ?? ""]);
+
+    const again = macCard({ kind: "failed", message: "smoke launch failed at 10:02" });
+    expect(shows(closed, forkUpdateCardDismissalKey(again, "b1"))).toBe(false);
+    expect(shows(closed, forkUpdateCardDismissalKey(again, "b2"))).toBe(true);
+    const downloadFailed = macCard({ kind: "idle" }, { kind: "failed", message: "ssh" });
+    expect(shows(closed, forkUpdateCardDismissalKey(downloadFailed, "b1"))).toBe(true);
+    expect(shows(closed, forkUpdateCardDismissalKey(macCard({ kind: "rolledBack" }), "b1"))).toBe(
+      true,
+    );
+
+    expect(forkUpdateCardDismissalKey(macCard({ kind: "idle" }), "b1")).toBeNull();
+    expect(forkUpdateCardDismissalKey(macCard({ kind: "running" }), "b1")).toBeNull();
+  });
+
+  it("tells the phone's too-large download apart from a failed one", () => {
+    const phoneCard = (failure: { kind: "error" } | { kind: "tooLarge"; maxFileMb: number }) => {
+      const card = describeForkUpdateCard({
+        platform: "android",
+        updateAvailable: true,
+        download: { kind: "failed", path: "/a.apk", failure },
+        install: { kind: "idle" },
+        prefetch: { kind: "none" },
+      });
+      if (!card) throw new Error("expected a card");
+      return card;
+    };
+    const closed = new Set([forkUpdateCardDismissalKey(phoneCard({ kind: "error" }), "b1") ?? ""]);
+    expect(shows(closed, forkUpdateCardDismissalKey(phoneCard({ kind: "error" }), "b1"))).toBe(
+      false,
+    );
+    const tooLarge = phoneCard({ kind: "tooLarge", maxFileMb: 500 });
+    expect(shows(closed, forkUpdateCardDismissalKey(tooLarge, "b1"))).toBe(true);
   });
 });
 

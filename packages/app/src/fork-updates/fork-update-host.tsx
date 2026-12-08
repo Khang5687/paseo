@@ -1,16 +1,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useEffect, useMemo } from "react";
-import { AppState, Text } from "react-native";
+import { AppState, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { StyleSheet } from "react-native-unistyles";
-import type { SidebarCalloutAction } from "@/components/sidebar-callout";
+import {
+  SidebarCalloutDescriptionText,
+  type SidebarCalloutAction,
+} from "@/components/sidebar-callout";
 import { useSidebarCallouts } from "@/contexts/sidebar-callout-context";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import {
   describeForkUpdateCard,
   formatForkBuildLabel,
+  forkUpdateCardDismissalKey,
   FORK_UPDATE_CALLOUT_ID,
   type ForkUpdateCard,
   type ForkUpdateCardAction,
@@ -121,6 +125,7 @@ function useForkUpdateCallout() {
   const summary = useForkBuildSummary();
   // GitHub mode (a fork Mac that is not the owner's): Restart stops the agents with the app.
   const github = useForkUpdatesStore((state) => state.source?.serverId === null);
+  const newestBuildId = useForkUpdatesStore((state) => state.source?.status.newest?.id ?? null);
 
   const card = useMemo(
     () =>
@@ -138,10 +143,16 @@ function useForkUpdateCallout() {
 
   useEffect(() => {
     if (!card) return;
+    // Only the error cards close; a closed one stays closed for that failure of that build.
+    const dismissalKey = forkUpdateCardDismissalKey(card, newestBuildId);
+    const line = cardDescription(card, summary ?? "", github, t);
+    const logPath =
+      card.kind === "installFailed" || card.kind === "macDownloadFailed" ? card.logPath : undefined;
     return callouts.show({
       id: FORK_UPDATE_CALLOUT_ID,
       priority: CALLOUT_PRIORITY,
-      dismissible: false,
+      dismissible: dismissalKey !== null,
+      dismissalKey: dismissalKey ?? undefined,
       variant:
         card.kind === "downloadFailed" ||
         card.kind === "macDownloadFailed" ||
@@ -150,11 +161,20 @@ function useForkUpdateCallout() {
           ? "error"
           : "default",
       title: cardTitle(card, github, t),
-      description: cardDescription(card, summary ?? "", github, t),
+      description: logPath ? (
+        <View style={styles.description}>
+          <SidebarCalloutDescriptionText>{line}</SidebarCalloutDescriptionText>
+          <Text style={styles.logPath} selectable testID="fork-update-log-path">
+            {t("forkUpdates.card.logPath", { path: logPath })}
+          </Text>
+        </View>
+      ) : (
+        line
+      ),
       actions: card.actions.map((action, index) => cardAction(action, index, t)),
       testID: "fork-update-callout",
     });
-  }, [callouts, card, github, summary, t]);
+  }, [callouts, card, github, newestBuildId, summary, t]);
 }
 
 function cardTitle(card: ForkUpdateCard, github: boolean, t: TFunction): string {
@@ -201,18 +221,17 @@ function cardDescription(
       return t("forkUpdates.card.downloading", { summary, percent: card.percent });
     case "installing":
       return github ? t("forkUpdates.card.installingGithub") : t("forkUpdates.card.installing");
+    // The error cards say one plain line; the log tail is in Settings › About and the log file.
     case "rolledBack":
-      return `${summary}\n${t("forkUpdates.card.rolledBack")}`;
-    case "downloadFailed": {
-      const reason =
-        card.failure.kind === "tooLarge"
-          ? t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb })
-          : t("forkUpdates.card.downloadFailed");
-      return `${summary}\n${reason}`;
-    }
+      return t("forkUpdates.card.rolledBack");
+    case "downloadFailed":
+      return card.failure.kind === "tooLarge"
+        ? t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb })
+        : t("forkUpdates.card.downloadFailed");
     case "macDownloadFailed":
+      return t("forkUpdates.card.macDownloadFailed");
     case "installFailed":
-      return `${summary}\n${card.message}`;
+      return t("forkUpdates.card.installFailed");
     case "waitingWifi":
     case "waitingTap":
     case "macDownloading":
@@ -270,5 +289,13 @@ const styles = StyleSheet.create((theme) => ({
   toastText: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  description: {
+    gap: theme.spacing[1],
+  },
+  logPath: {
+    color: theme.colors.foregroundMuted,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
   },
 }));
