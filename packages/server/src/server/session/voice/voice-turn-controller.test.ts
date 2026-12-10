@@ -96,10 +96,11 @@ function createFakeSttProvider(
   };
 }
 
+/** Lets the controller's serial queue run, including turns delivered one after another. */
 async function settleSerialQueue(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let tick = 0; tick < 10; tick += 1) {
+    await Promise.resolve();
+  }
 }
 
 function createControllerHarness(options?: { sttLanguage?: string }) {
