@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 
 // The Saved screen on a phone: type chips, the sort menu with its Group by choice, folding project
 // sections, and select mode with Unpin and Delete plus Undo.
@@ -75,14 +76,15 @@ test("the Saved screen filters, sorts, groups and acts on many files", async ({ 
     for (const name of names) await saveLinkOffline(page, name);
 
     await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
-    const sidebarRow = page.locator('[data-testid="sidebar-saved"]:visible').first();
+    // On the phone Saved is a row of the sidebar's More sheet.
+    const sidebarRow = (await openPhoneMoreSheet(page)).getByTestId("sidebar-saved");
     await sidebarRow.tap();
     const library = page.getByTestId("saved-library");
     const rows = library.getByTestId("offline-files-row");
     await expect(rows).toHaveCount(4, { timeout: 15_000 });
     await expect(library.getByTestId("saved-section-day:today")).toContainText("Today");
-    // Screenshots wait for the drawer to finish sliding away.
-    await expect(sidebarRow).not.toBeInViewport();
+    // Screenshots wait for the sheet and the drawer to close.
+    await expect(sidebarRow).toBeHidden();
     await expect.poll(async () => (await library.boundingBox())?.x).toBe(0);
     await page.screenshot({ path: test.info().outputPath("saved-browser-phone.png") });
 

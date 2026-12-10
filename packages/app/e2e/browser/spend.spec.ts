@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { openAgentRoute } from "../support/helpers/mock-agent";
+import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 
@@ -60,7 +61,9 @@ async function runSpendPageFlow(page: Page, width: Width, press: Press): Promise
     await expect(page.getByText("Costly thing done.")).toBeVisible({ timeout: 30_000 });
 
     await openSidebar(page, width, press);
-    await page.getByTestId("sidebar-spend")[press]();
+    // On the phone Spend is a row of the sidebar's More sheet.
+    const spendScope = width === "phone" ? await openPhoneMoreSheet(page) : page;
+    await spendScope.getByTestId("sidebar-spend")[press]();
     await expect(page.getByTestId("spend-screen")).toBeVisible({ timeout: 30_000 });
 
     // Other specs share this daemon, so the totals are theirs too; this project's row is ours.

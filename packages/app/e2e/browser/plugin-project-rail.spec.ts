@@ -51,7 +51,7 @@ export default function contribute(client) {
 const RAIL_BUTTON = `plugin-project-rail-${PLUGIN_ID}-accounts`;
 const TASKS_ROW = `plugin-sidebar-${PLUGIN_ID}-tasks`;
 
-test("plugin rail buttons open their screen, badges show on the rail and the phone's icon row, and items see the open chat", async ({
+test("plugin rail buttons open their screen, badges show on the rail and the phone's Plugins group, and items see the open chat", async ({
   page,
 }, info) => {
   test.setTimeout(150_000);
@@ -105,18 +105,20 @@ test("plugin rail buttons open their screen, badges show on the rail and the pho
       const row = page.getByTestId(TASKS_ROW);
       await expect(page.getByTestId(`${TASKS_ROW}-badge`)).toHaveText("2");
       await page.getByTestId(`sidebar-workspace-row-${getServerId()}:${alpha.workspaceId}`).click();
-      await expect(row).toContainText(`Tasks in ${alpha.workspaceId}`);
+      // The row's label sits beside its press target, so the label is read from the button's name.
+      await expect(row).toHaveAttribute("aria-label", `Tasks in ${alpha.workspaceId}, 2`);
     });
 
-    await test.step("the phone's icon row draws the badge on the button's corner", async () => {
+    await test.step("the phone's Plugins group shows the row with its badge", async () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await openMobileAgentSidebar(page);
-      const button = page.getByTestId(TASKS_ROW);
+      const group = page.locator('[data-testid="sidebar-plugins"]:visible');
+      const button = group.getByTestId(TASKS_ROW);
       await expect(button).toHaveAttribute("aria-label", `Tasks in ${alpha.workspaceId}, 2`);
-      await expect(page.getByTestId(`${TASKS_ROW}-badge`)).toHaveText("2");
+      await expect(group.getByTestId(`${TASKS_ROW}-badge`)).toHaveText("2");
       // Phones have no rail.
       await expect(page.getByTestId(RAIL_BUTTON)).toHaveCount(0);
-      await page.screenshot({ path: info.outputPath("compact-icon-row.png") });
+      await page.screenshot({ path: info.outputPath("compact-plugins-group.png") });
     });
   } finally {
     await client.removePlugin(PLUGIN_ID).catch(() => undefined);
