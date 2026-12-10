@@ -575,8 +575,11 @@ function summaryLabel(t: TFunction, summary: SpeechSiteSummary): string {
         summary.missingKey ? t("settings.voice.openai.missingKey") : summary.model
       }`;
     case "elevenlabs":
-      return summary.missingKey
-        ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.openai.missingKey")}`
+      if (summary.missingKey) {
+        return `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.openai.missingKey")}`;
+      }
+      return summary.route === "openrouter"
+        ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.elevenlabs.route.openrouter")}`
         : t("settings.voice.providers.elevenlabs");
     case "unknown":
       return t("settings.voice.unknownProvider", { provider: summary.provider });

@@ -2,7 +2,7 @@ import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import React, { memo, useCallback, useMemo, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Hourglass } from "lucide-react-native";
+import Hourglass from "lucide-react-native/icons/hourglass";
 import { SPACING, type Theme } from "@/styles/theme";
 import type { TurnTiming } from "@/timeline/turn-time";
 import { getAssistantReply, getStreamItemMessageId, type StreamItem } from "@/types/stream";

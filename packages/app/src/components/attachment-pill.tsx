@@ -1,9 +1,8 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from "react";
 import { Image, Pressable, Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { X } from "lucide-react-native";
-import { isNative } from "@/constants/platform";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import X from "lucide-react-native/icons/x";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import type { Theme } from "@/styles/theme";
@@ -47,11 +46,10 @@ export function AttachmentPill({
   testID,
   children,
 }: AttachmentPillProps) {
-  const isCompact = useIsCompactFormFactor();
   const size = useAttachmentPillSize();
   const [isBodyHovered, setIsBodyHovered] = useState(false);
   const [isCloseHovered, setIsCloseHovered] = useState(false);
-  const alwaysShow = isNative || isCompact;
+  const alwaysShow = useRevealsWithoutHover();
   const showRemove = alwaysShow || isBodyHovered || isCloseHovered;
   const closeButtonStyle = useMemo(
     () => [
@@ -166,6 +164,12 @@ export function AttachmentLabel({ icon, title, subtitle }: AttachmentLabelProps)
   );
 }
 
+/** Holds a thumbnail's space while its image loads. */
+export function AttachmentThumbnailPlaceholder() {
+  const isTile = useAttachmentPillSize() === "tile";
+  return <View style={isTile ? styles.tileThumbnailPlaceholder : styles.thumbnailPlaceholder} />;
+}
+
 /** Square image preview pill body. `badge` (e.g. "#1") names the image's inline token. */
 export function AttachmentThumbnail({
   metadata,
@@ -181,7 +185,7 @@ export function AttachmentThumbnail({
   const body = source ? (
     <Image source={source} style={isTile ? styles.tileThumbnail : styles.thumbnail} />
   ) : (
-    <View style={isTile ? styles.tileThumbnailPlaceholder : styles.thumbnailPlaceholder} />
+    <AttachmentThumbnailPlaceholder />
   );
   if (!badge) return body;
   return (

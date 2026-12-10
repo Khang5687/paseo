@@ -1,5 +1,4 @@
 import * as ImagePicker from "expo-image-picker";
-import { File } from "expo-file-system";
 import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import {
   RASTER_IMAGE_FILE_EXTENSIONS,
@@ -8,7 +7,8 @@ import {
   getVideoMimeTypeFromPath,
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
-import { readDesktopFileBytes } from "@/attachments/selected-file";
+import { uploadSourceFromNativeUri } from "@/attachments/native-upload-source";
+import { uploadSourceFromBlob, uploadSourceFromDesktopPath } from "@/attachments/upload-source";
 import {
   deleteAttachments,
   persistAttachmentFromBlob,
@@ -68,9 +68,9 @@ export async function toVoiceMediaItems(
         fileName,
         mimeType: asset.mimeType || getVideoMimeTypeFromPath(fileName) || "video/mp4",
         size: asset.fileSize ?? file?.size ?? null,
-        readBytes: file
-          ? async () => new Uint8Array(await file.arrayBuffer())
-          : () => new File(asset.uri).bytes(),
+        openSource: file
+          ? async () => uploadSourceFromBlob(file)
+          : async () => uploadSourceFromNativeUri(asset.uri),
       });
     } else {
       imageAssets.push(asset);
@@ -110,7 +110,7 @@ async function pickWithDesktopDialog(): Promise<VoiceMediaItem[] | null> {
       fileName: fileName ?? "video",
       mimeType: getVideoMimeTypeFromPath(path) ?? `video/${getFileExtension(path).slice(1)}`,
       size: null,
-      readBytes: () => readDesktopFileBytes(path),
+      openSource: () => uploadSourceFromDesktopPath(path),
     };
   });
 }

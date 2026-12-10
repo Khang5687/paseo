@@ -1,7 +1,8 @@
 import { create } from "zustand";
+import type { CommandCenterActiveSublist } from "@/command-center/sublist";
 import type { CommandCenterTab } from "@/command-center/tabs";
 import type { JumpTarget } from "@/components/sidebar/jump-targets";
-import type { ShortcutBadgeTarget } from "@/keyboard/keyboard-shortcuts";
+import type { ShortcutBadgeTarget } from "@/keyboard/shortcut-badges";
 import type {
   SidebarShortcutProjectTarget,
   SidebarShortcutWorkspaceTarget,
@@ -9,10 +10,17 @@ import type {
 
 const SHORTCUT_BADGE_DELAY_MS = 150;
 
+export interface CommandCenterOpenOptions {
+  tab?: CommandCenterTab;
+  sublistId?: string;
+}
+
 interface KeyboardShortcutsState {
   commandCenterOpen: boolean;
-  /** The tab the open command center shows. Every opening starts on the tab it asks for. */
+  /** The root tab the open command center shows. Every opening starts on the tab it asks for. */
   commandCenterTab: CommandCenterTab;
+  /** Active drill-down sub-list, or null at the root view. Cleared on close. */
+  commandCenterSublist: CommandCenterActiveSublist | null;
   shortcutsDialogOpen: boolean;
   capturingShortcut: boolean;
   /** The number-badge group whose modifiers are held right now. */
@@ -25,20 +33,16 @@ interface KeyboardShortcutsState {
   sidebarShortcutProjects: SidebarShortcutProjectTarget[];
   /** Workspaces waiting on you in every project, the one that waited longest first. */
   waitingWorkspaces: JumpTarget[];
-  /** `serverId:workspaceId` of every workspace the sidebar lists, filters aside. */
-  listedWorkspaceKeys: ReadonlySet<string>;
 
-  setCommandCenterOpen: (open: boolean, tab?: CommandCenterTab) => void;
+  setCommandCenterOpen: (open: boolean, options?: CommandCenterOpenOptions) => void;
   setCommandCenterTab: (tab: CommandCenterTab) => void;
+  setCommandCenterSublist: (sublist: CommandCenterActiveSublist | null) => void;
   setShortcutsDialogOpen: (open: boolean) => void;
   setCapturingShortcut: (capturing: boolean) => void;
   setHeldBadgeTarget: (target: ShortcutBadgeTarget | null) => void;
   setSidebarShortcutWorkspaceTargets: (targets: SidebarShortcutWorkspaceTarget[]) => void;
   setSidebarShortcutProjects: (projects: SidebarShortcutProjectTarget[]) => void;
-  setJumpTargets: (input: {
-    waitingWorkspaces: JumpTarget[];
-    listedWorkspaceKeys: ReadonlySet<string>;
-  }) => void;
+  setJumpTargets: (input: { waitingWorkspaces: JumpTarget[] }) => void;
   resetModifiers: () => void;
 }
 
@@ -67,6 +71,7 @@ function updateBadgeTimer(
 export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, get) => ({
   commandCenterOpen: false,
   commandCenterTab: "all",
+  commandCenterSublist: null,
   shortcutsDialogOpen: false,
   capturingShortcut: false,
   heldBadgeTarget: null,
@@ -74,11 +79,16 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   sidebarShortcutWorkspaceTargets: [],
   sidebarShortcutProjects: [],
   waitingWorkspaces: [],
-  listedWorkspaceKeys: new Set(),
 
-  setCommandCenterOpen: (open, tab = "all") =>
-    set({ commandCenterOpen: open, commandCenterTab: open ? tab : "all" }),
+  setCommandCenterOpen: (open, options) =>
+    set({
+      commandCenterOpen: open,
+      commandCenterTab: open ? (options?.tab ?? "all") : "all",
+      commandCenterSublist:
+        open && options?.sublistId ? { id: options.sublistId, openedDirectly: true } : null,
+    }),
   setCommandCenterTab: (tab) => set({ commandCenterTab: tab }),
+  setCommandCenterSublist: (sublist) => set({ commandCenterSublist: sublist }),
   setShortcutsDialogOpen: (open) => set({ shortcutsDialogOpen: open }),
   setCapturingShortcut: (capturing) => set({ capturingShortcut: capturing }),
   setHeldBadgeTarget: (target) => {
@@ -89,8 +99,7 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   setSidebarShortcutWorkspaceTargets: (targets) =>
     set({ sidebarShortcutWorkspaceTargets: targets }),
   setSidebarShortcutProjects: (projects) => set({ sidebarShortcutProjects: projects }),
-  setJumpTargets: ({ waitingWorkspaces, listedWorkspaceKeys }) =>
-    set({ waitingWorkspaces, listedWorkspaceKeys }),
+  setJumpTargets: ({ waitingWorkspaces }) => set({ waitingWorkspaces }),
   resetModifiers: () => {
     set({ heldBadgeTarget: null });
     updateBadgeTimer(set, get);

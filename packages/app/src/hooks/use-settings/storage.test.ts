@@ -102,6 +102,9 @@ describe("loadAppSettingsFromStorage", () => {
     expect(result.sendBehavior).toBe(DEFAULT_CLIENT_SETTINGS.sendBehavior);
     expect(result.alternateSendBehavior).toBe("queue");
     expect(result.sidebarRowItems.host).toBe(false);
+    // Settings saved before the item existed show the count.
+    expect(result.sidebarRowItems.waitingCount).toBe(true);
+    expect(result.sidebarRowItems.heartbeats).toBe(true);
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toEqual(stored);
   });
 
@@ -515,6 +518,26 @@ describe("loadAppSettingsFromStorage", () => {
     const result = await loadAppSettingsFromStorage(deps);
 
     expect(result.workspaceTitleSource).toBe("title");
+  });
+
+  it("keeps a chosen file upload limit and drops anything off the list back to 500 MB", async () => {
+    const GIB = 1024 * 1024 * 1024;
+    const load = async (stored: unknown) =>
+      (
+        await loadAppSettingsFromStorage(
+          makeDeps({
+            storage: createInMemoryKeyValueStorage({
+              [APP_SETTINGS_KEY]: JSON.stringify({ fileUploadLimitBytes: stored }),
+            }),
+          }),
+        )
+      ).fileUploadLimitBytes;
+
+    expect(await load(undefined)).toBe(500 * 1024 * 1024);
+    expect(await load(10 * GIB)).toBe(10 * GIB);
+    expect(await load(10 * GIB + 1)).toBe(500 * 1024 * 1024);
+    expect(await load(20 * GIB)).toBe(500 * 1024 * 1024);
+    expect(await load("1 GB")).toBe(500 * 1024 * 1024);
   });
 
   it("normalizes terminal scrollback lines from storage", async () => {

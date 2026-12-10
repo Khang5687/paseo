@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
+import type {
+  AgentBackgroundWorkItemPayload,
+  AgentBackgroundWorkSummary,
+} from "@getpaseo/protocol/messages";
+
+/** A registered script's state on its item (see script-jobs/). */
+export type AgentBackgroundWorkJob = NonNullable<AgentBackgroundWorkItemPayload["job"]>;
 
 export interface AgentBackgroundWorkInput {
   id: string;
@@ -15,14 +21,19 @@ export interface AgentBackgroundWorkInput {
 }
 
 export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
+  /** The page the work is about, when it has one (a watched pull request). */
+  url?: string;
   startedAt: string;
   nextRunAt?: string;
+  /** Listed, not running; see `countsAsRunning`. */
+  idle?: boolean;
   stopToken?: string;
+  job?: AgentBackgroundWorkJob;
 }
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "heartbeat" | "change-request-watch";
+  namespace: "heartbeat" | "change-request-watch" | "script-job";
   id: string;
 }
 
@@ -32,12 +43,19 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   startedAt: string;
   /** Scheduled work: when it next fires. */
   nextRunAt?: string;
+  url?: string;
+  /** What the work delivered so far, oldest first, at most 20. */
+  outputTail?: string[];
   countsAsRunning?: boolean;
+  /** False for work the daemon cannot stop itself; absent means it can. */
+  canStop?: boolean;
+  job?: AgentBackgroundWorkJob;
   stop: () => Promise<void>;
 }
 
 interface DaemonBackgroundWork {
   item: AgentBackgroundWorkItem;
+  namespace: DaemonBackgroundWorkKey["namespace"];
   countsAsRunning: boolean;
   stop: DaemonBackgroundWorkInput["stop"];
 }
@@ -105,11 +123,16 @@ export class AgentBackgroundWorkStore {
   setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): AgentBackgroundWorkItem[] | null {
     const {
       agentId,
+      namespace,
       kind,
       description,
       startedAt,
       nextRunAt,
+      url,
+      outputTail,
       countsAsRunning = true,
+      canStop = true,
+      job,
       stop,
     } = input;
     const id = daemonItemId(input);
@@ -119,12 +142,15 @@ export class AgentBackgroundWorkStore {
       id,
       kind,
       description,
+      ...(url ? { url } : {}),
+      ...(outputTail?.length ? { outputTail } : {}),
       startedAt,
       ...(nextRunAt ? { nextRunAt } : {}),
-      canStop: true,
-      stopToken: previous?.item.stopToken ?? randomUUID(),
+      ...(countsAsRunning ? {} : { idle: true }),
+      ...(canStop ? { canStop: true, stopToken: previous?.item.stopToken ?? randomUUID() } : {}),
+      ...(job ? { job } : {}),
     };
-    items.set(id, { item, countsAsRunning, stop });
+    items.set(id, { item, namespace, countsAsRunning, stop });
     this.daemonItems.set(agentId, items);
     return previous?.countsAsRunning === countsAsRunning && sameItems([previous.item], [item])
       ? null
@@ -169,18 +195,18 @@ export class AgentBackgroundWorkStore {
     if (!items && !daemonItems) return undefined;
 
     const count = (items?.length ?? 0) + (daemonItems?.size ?? 0);
-    let runningCount = items?.length ?? 0;
-    let nextRunAt: string | undefined;
-    for (const work of daemonItems?.values() ?? []) {
-      if (work.countsAsRunning) runningCount++;
-      const at = work.item.nextRunAt;
-      if (at && (!nextRunAt || Date.parse(at) < Date.parse(nextRunAt))) nextRunAt = at;
-    }
+    const { runningCount, heartbeatCount, nextRunAt } = daemonWorkTally(
+      items?.length ?? 0,
+      daemonItems,
+    );
     const summary: AgentBackgroundWorkSummary = { count };
     if (runningCount !== count) summary.runningCount = runningCount;
+    if (heartbeatCount > 0) summary.heartbeatCount = heartbeatCount;
     if (nextRunAt) summary.nextRunAt = nextRunAt;
     const waitingOn = waitingOnSummary(items);
     if (waitingOn) summary.waitingOn = waitingOn;
+    const scriptJobs = scriptJobsSummary(daemonItems);
+    if (scriptJobs.length > 0) summary.scriptJobs = scriptJobs;
     return summary;
   }
 
@@ -190,6 +216,23 @@ export class AgentBackgroundWorkStore {
   }
 }
 
+/** Running, heartbeat and soonest next-run counts over the daemon's own items. */
+function daemonWorkTally(
+  providerRunningCount: number,
+  daemonItems: ReadonlyMap<string, DaemonBackgroundWork> | undefined,
+): { runningCount: number; heartbeatCount: number; nextRunAt: string | undefined } {
+  let runningCount = providerRunningCount;
+  let heartbeatCount = 0;
+  let nextRunAt: string | undefined;
+  for (const work of daemonItems?.values() ?? []) {
+    if (work.countsAsRunning) runningCount++;
+    if (work.namespace === "heartbeat") heartbeatCount++;
+    const at = work.item.nextRunAt;
+    if (at && (!nextRunAt || Date.parse(at) < Date.parse(nextRunAt))) nextRunAt = at;
+  }
+  return { runningCount, heartbeatCount, nextRunAt };
+}
+
 /** The first job the provider says the agent's turn is blocked on. */
 function waitingOnSummary(
   items: readonly AgentBackgroundWorkItem[] | undefined,
@@ -197,6 +240,25 @@ function waitingOnSummary(
   const waited = items?.find((item) => item.waitedOn);
   if (!waited) return undefined;
   return { itemId: waited.id, title: waited.description ?? waited.command ?? "" };
+}
+
+/** Script jobs, newest first: the sidebar and the chat name the newest running one. */
+function scriptJobsSummary(
+  daemonItems: ReadonlyMap<string, DaemonBackgroundWork> | undefined,
+): NonNullable<AgentBackgroundWorkSummary["scriptJobs"]> {
+  const jobs: { itemId: string; title: string; running: boolean; startedAt: number }[] = [];
+  for (const { item } of daemonItems?.values() ?? []) {
+    if (!item.job) continue;
+    jobs.push({
+      itemId: item.id,
+      title: item.description ?? "",
+      running: item.job.status === "running",
+      startedAt: Date.parse(item.startedAt),
+    });
+  }
+  return jobs
+    .sort((left, right) => right.startedAt - left.startedAt)
+    .map(({ itemId, title, running }) => ({ itemId, title, running }));
 }
 
 function sameItems(
@@ -212,14 +274,32 @@ function sameItems(
         item.kind === other.kind &&
         item.description === other.description &&
         item.command === other.command &&
+        item.url === other.url &&
         item.canStop === other.canStop &&
         item.stopToken === other.stopToken &&
         item.startedAt === other.startedAt &&
         item.nextRunAt === other.nextRunAt &&
         item.waitedOn === other.waitedOn &&
+        item.idle === other.idle &&
+        sameJob(item.job, other.job) &&
         sameLines(item.outputTail, other.outputTail)
       );
     })
+  );
+}
+
+function sameJob(
+  left: AgentBackgroundWorkJob | undefined,
+  right: AgentBackgroundWorkJob | undefined,
+) {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.logPath === right.logPath &&
+    left.estimateMs === right.estimateMs &&
+    left.status === right.status &&
+    left.endedAt === right.endedAt &&
+    left.summary === right.summary
   );
 }
 

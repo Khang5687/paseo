@@ -13,13 +13,8 @@ import {
   type DaemonInstance,
 } from "@getpaseo/server/daemon-control";
 import {
-  appendAttachmentBytes,
-  copyAttachmentFileToManagedStorage,
-  deleteManagedAttachmentFile,
-  garbageCollectManagedAttachmentFiles,
-  readManagedFileBase64,
-  writeAttachmentBase64,
-  writeAttachmentBytes,
+  createDesktopAttachmentManager,
+  type DesktopAttachmentManager,
 } from "../features/attachments.js";
 import {
   checkForAppUpdate,
@@ -27,6 +22,14 @@ import {
   type AppUpdateCheckIntent,
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
+import {
+  chooseForkUpdateMode,
+  createForkUpdater,
+  readForkBuild,
+  readForkFeedUrl,
+  type ForkUpdater,
+} from "../features/fork-update.js";
+import { createForkGithubUpdater, type ForkGithubUpdater } from "../features/fork-github-update.js";
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
@@ -135,6 +138,55 @@ function parseDesktopDaemonStopReason(
 
 function getPaseoHome(): string {
   return resolvePaseoHome(process.env);
+}
+
+// Fork-only: the window's Restart button for fork builds (docs/fork-updates.md). The mode is
+// chosen once: the owner's Mac runs the fork-update.sh launchers; any other fork Mac reads the
+// GitHub feed its build names.
+let forkUpdater: ForkUpdater | null = null;
+let forkGithubUpdater: ForkGithubUpdater | null = null;
+function getForkUpdater(): ForkUpdater {
+  if (forkUpdater) return forkUpdater;
+  const home = getPaseoHome();
+  const build = app.isPackaged ? readForkBuild(process.resourcesPath) : null;
+  const feedUrl = build ? readForkFeedUrl(process.resourcesPath) : null;
+  if (build && feedUrl && chooseForkUpdateMode({ home, feedUrl }) === "github") {
+    forkGithubUpdater = createForkGithubUpdater({
+      home,
+      feedUrl,
+      build,
+      // .../Paseo.app/Contents/MacOS/Paseo
+      bundlePath: path.resolve(process.execPath, "..", "..", ".."),
+      pid: process.pid,
+      // Agents stop here and resume after the restart, as with a stock Paseo update.
+      quit: async () => {
+        await stopDesktopDaemon("app_update").catch((error: unknown) => {
+          log.warn("[fork-update] stopping the daemon before the swap failed", error);
+        });
+        app.quit();
+      },
+    });
+    forkUpdater = forkGithubUpdater;
+  } else {
+    forkUpdater = createForkUpdater({ home });
+  }
+  return forkUpdater;
+}
+
+/** The new build tells the swap script it started once its daemon is up (GitHub mode only). */
+function markForkLaunched(status: DesktopDaemonStatus): DesktopDaemonStatus {
+  if (status.status === "running") {
+    getForkUpdater();
+    forkGithubUpdater?.markLaunched();
+  }
+  return status;
+}
+
+/** The local credential, only when `listen` is the daemon this desktop app manages. */
+export async function readDesktopManagedLocalCredential(listen: string): Promise<string | null> {
+  const instance = await readDaemonInstance(getPaseoHome());
+  if (!instance?.desktopManaged) return null;
+  return readLocalCredentialForTarget(getPaseoHome(), listen);
 }
 
 function logFilePath(): string {
@@ -515,20 +567,23 @@ async function resolveRequestedReleaseChannel(
 // IPC registration
 // ---------------------------------------------------------------------------
 
-export function createDaemonCommandHandlers(): Record<string, DesktopCommandHandler> {
+export function createDaemonCommandHandlers(options?: {
+  attachments?: DesktopAttachmentManager;
+}): Record<string, DesktopCommandHandler> {
+  const attachments = options?.attachments ?? createDesktopAttachmentManager();
   return {
     ...createDesktopSettingsCommandHandlers({ settingsStore: getDesktopSettingsStore() }),
     desktop_get_runtime_info: () => ({
       appVersion: resolveDesktopAppVersion(),
       runningUnderARM64Translation: isRunningUnderARM64Translation(),
     }),
-    desktop_daemon_status: () => resolveDesktopDaemonStatus(),
-    desktop_local_credential: async (args) => {
-      const instance = await readDaemonInstance(getPaseoHome());
-      if (!instance?.desktopManaged || typeof args?.listen !== "string") return null;
-      return readLocalCredentialForTarget(getPaseoHome(), args.listen);
-    },
-    start_desktop_daemon: () => startDaemon(),
+    // Fork-only: a running daemon also tells a GitHub-mode swap that this build started.
+    desktop_daemon_status: async () => markForkLaunched(await resolveDesktopDaemonStatus()),
+    desktop_local_credential: async (args) =>
+      typeof args?.listen === "string"
+        ? await readDesktopManagedLocalCredential(args.listen)
+        : null,
+    start_desktop_daemon: async () => markForkLaunched(await startDaemon()),
     stop_desktop_daemon: (args) =>
       stopDesktopDaemon(
         parseDesktopDaemonStopReason(args),
@@ -547,13 +602,22 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     desktop_update_diagnostics: () => getDesktopUpdaterDiagnostics(),
     desktop_get_system_idle_time: () => powerMonitor.getSystemIdleTime() * 1000,
     cli_daemon_status: () => getCliDaemonStatus(),
-    write_attachment_base64: (args) => writeAttachmentBase64(args ?? {}),
-    write_attachment_bytes: (args) => writeAttachmentBytes(args ?? {}),
-    append_attachment_bytes: (args) => appendAttachmentBytes(args ?? {}),
-    copy_attachment_file: (args) => copyAttachmentFileToManagedStorage(args ?? {}),
-    read_file_base64: (args) => readManagedFileBase64(args ?? {}),
-    delete_attachment_file: (args) => deleteManagedAttachmentFile(args ?? {}),
-    garbage_collect_attachment_files: (args) => garbageCollectManagedAttachmentFiles(args ?? {}),
+    write_attachment_base64: (args, context) =>
+      attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
+    write_attachment_bytes: (args, context) =>
+      attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    append_attachment_bytes: (args, context) =>
+      attachments.appendAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    copy_attachment_file: (args, context) =>
+      attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
+    read_file_base64: (args, context) =>
+      attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    read_file_range: (args, context) =>
+      attachments.readManagedFileRange(args ?? {}, context?.senderWebContentsId),
+    delete_attachment_file: (args, context) =>
+      attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
+    garbage_collect_attachment_files: (args, context) =>
+      attachments.garbageCollectManagedAttachmentFiles(args ?? {}, context?.senderWebContentsId),
     open_local_daemon_transport: async (args) => await openLocalTransportSession(args),
     send_local_daemon_transport_message: async (args) => {
       await sendLocalTransportMessage(
@@ -586,6 +650,22 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
         },
       );
     },
+    // Fork-only (docs/fork-updates.md): which fork build this app is, its Restart button, and
+    // the background download that makes Restart quick.
+    get_fork_build: () => (app.isPackaged ? readForkBuild(process.resourcesPath) : null),
+    install_fork_update: () => getForkUpdater().install(),
+    get_fork_update_state: () => getForkUpdater().state(),
+    prefetch_fork_update: (args) =>
+      typeof args?.buildId === "string" && args.buildId
+        ? getForkUpdater().prefetch(args.buildId)
+        : getForkUpdater().prefetchState(),
+    get_fork_prefetch_state: () => getForkUpdater().prefetchState(),
+    // GitHub mode only (any fork Mac but the owner's): what the `mac-updates` feed says. Null in
+    // script mode, so the app keeps asking the build host alone.
+    get_fork_github_status: async () => {
+      getForkUpdater();
+      return forkGithubUpdater ? await forkGithubUpdater.status() : null;
+    },
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),
     uninstall_cli: () => uninstallCli(),
@@ -595,17 +675,14 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
   };
 }
 
-export function registerDaemonManager(): void {
-  const handlers = createDaemonCommandHandlers();
+export function registerDaemonManager(options?: { attachments?: DesktopAttachmentManager }): void {
+  const handlers = createDaemonCommandHandlers(options);
 
-  ipcMain.handle(
-    "paseo:invoke",
-    async (_event, command: string, args?: Record<string, unknown>) => {
-      const handler = handlers[command];
-      if (!handler) {
-        throw new Error(`Unknown desktop command: ${command}`);
-      }
-      return await handler(args);
-    },
-  );
+  ipcMain.handle("paseo:invoke", async (event, command: string, args?: Record<string, unknown>) => {
+    const handler = handlers[command];
+    if (!handler) {
+      throw new Error(`Unknown desktop command: ${command}`);
+    }
+    return await handler(args, { senderWebContentsId: event.sender.id });
+  });
 }

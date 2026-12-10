@@ -815,7 +815,7 @@ Settings → Agents → Default style edits the daemon-wide `output_style`; its 
 `output_style` takes a style name: `default`, `Proactive`, `Concise`, `Explanatory`, `Learning`, or a custom style file. Paseo reads custom styles in Claude Code's format from `$CLAUDE_CONFIG_DIR/output-styles` (default `~/.claude/output-styles`) and from every `.claude/output-styles` between the agent's cwd and its git root; the closest file wins a name clash, and a custom style named like a built-in replaces it. Plugin styles are not read.
 
 - **Claude** passes the name as `settings.outputStyle`, so Claude Code resolves the style, built-ins included. Changing it mid-session applies from the next message on Claude Code 2.1.251 and later.
-- **OMP** has no output-style setting, so Paseo appends the style's text to `--append-system-prompt`. Claude Code's built-in text ships inside its CLI and is not copied, so OMP's `Proactive`, `Concise`, `Explanatory`, and `Learning` use Paseo's own instructions with the same intent (`packages/server/src/server/agent/output-styles.ts`). Changing the style relaunches OMP on the same session file, so wait for the current turn to end.
+- **OMP** has no output-style setting, so Paseo adds the style's text to the system prompt its OMP integration extension appends. Claude Code's built-in text ships inside its CLI and is not copied, so OMP's `Proactive`, `Concise`, `Explanatory`, and `Learning` use Paseo's own instructions with the same intent (`packages/server/src/server/agent/output-styles.ts`). Changing the style relaunches OMP on the same session file, so wait for the current turn to end.
 
 ### Claude settings.json model discovery
 

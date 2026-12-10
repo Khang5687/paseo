@@ -244,7 +244,7 @@ Paseo uses these paths under the configured OpenAI base URL:
 
 ## ElevenLabs Voice Option
 
-ElevenLabs can read answers aloud in a fast cloud voice (model `eleven_flash_v2_5`). It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
+ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
 
 Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"elevenlabs"` (or `PASEO_VOICE_TTS_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
 
@@ -258,10 +258,10 @@ Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.vo
 }
 ```
 
-- **The key lives in the host's environment.** Paseo reads `ELEVENLABS_API_KEY` and never saves it in `config.json` or shows it in the app. Settings shows "API key missing" when the daemon cannot find it. For a systemd daemon, put `ELEVENLABS_API_KEY=...` in a file, point the unit at it with a drop-in (`EnvironmentFile=`) and restart the daemon.
-- **`voice`** is an ElevenLabs voice ID. Leave it empty for the default voice. `ELEVENLABS_VOICE_ID` overrides it.
-- **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from the service), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
-- **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
+- **The key lives in the host's environment, and it picks the route.** Paseo reads `ELEVENLABS_API_KEY` (direct to ElevenLabs) or `OPENROUTER_API_KEY` (the same voice through OpenRouter) and never saves either in `config.json` or shows it in the app. If both are set, the ElevenLabs key wins, because it skips a hop. Settings says which route is in use ("Direct to ElevenLabs" or "via OpenRouter") and shows "API key missing" when the daemon finds neither. For a systemd daemon, put `ELEVENLABS_API_KEY=...` or `OPENROUTER_API_KEY=...` in a file, point the unit at it with a drop-in (`EnvironmentFile=`) and restart the daemon.
+- **`voice`** is an ElevenLabs voice ID on the direct route; leave it empty for the default voice. On the OpenRouter route it is a voice name (`george`, `sarah`, `adam`, `alice`, `bella`, `bill`, `brian`, `callum`, `charlie`, `chris`, `daniel`, `eric`, `harry`, `jessica`, `laura`, `liam`, `lily`, `matilda`, `river`, `roger`, `will`), which Settings offers as a list, and anything else, a voice ID included, reads as `sarah`, the same voice as the direct default. `ELEVENLABS_VOICE_ID` overrides it on both routes. The list appears once ElevenLabs is the saved voice: choose it, save, and open Speaking again.
+- **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from ElevenLabs or OpenRouter), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
+- **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x on both routes. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
 
 ## What Voice Reads Aloud
 
@@ -289,7 +289,7 @@ Keys and base URLs follow the fallback rule above.
 - `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)
-- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, ElevenLabs key, voice and endpoint (voice mode TTS only). The key is only read from the environment.
+- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, ElevenLabs and OpenRouter keys, voice and endpoints (voice mode TTS only). The keys are only read from the environment.
 - `PASEO_LOCAL_MODELS_DIR`, local model storage directory
 - `PASEO_DICTATION_LOCAL_STT_MODEL`, local dictation STT model ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`, `PASEO_VOICE_LOCAL_TTS_MODEL`, local voice STT/TTS model IDs

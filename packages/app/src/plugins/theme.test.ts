@@ -74,8 +74,11 @@ function installed(serverId: string, themes: PluginThemeContribution[]): Install
     projectRailItems: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [],
@@ -84,6 +87,7 @@ function installed(serverId: string, themes: PluginThemeContribution[]): Install
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
   };
 }
 

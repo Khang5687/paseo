@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { StickyNotePlus } from "lucide-react-native";
+import StickyNotePlus from "lucide-react-native/icons/sticky-note-plus";
 import { useChatFindSearch } from "@/agent-stream/chat-find";
 import { Button } from "@/components/ui/button";
 import { useRetainedPanelActive } from "@/components/retained-panel";

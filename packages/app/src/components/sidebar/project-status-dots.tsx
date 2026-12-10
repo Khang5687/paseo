@@ -107,6 +107,19 @@ const PROJECT_STATUS_ORDER: ReadonlyArray<[ProjectStatusDot, keyof ProjectStatus
   ["waiting", "waiting"],
 ];
 
+const DOT_BY_KIND: Record<keyof ProjectStatusCounts, ProjectStatusDot> = {
+  needsInput: "needs_input",
+  failed: "failed",
+  attention: "attention",
+  running: "running",
+  waiting: "waiting",
+};
+
+/** One chat's dot in a list of the chats behind the dots: the same color, held still. */
+export function ProjectStatusKindDot({ kind }: { kind: keyof ProjectStatusCounts }) {
+  return <PlainDot dot={DOT_BY_KIND[kind]} />;
+}
+
 /** The exact counts, for the open rail, in the dots' order: a dot and a number per status. */
 export function ProjectStatusCountList({ counts }: { counts: ProjectStatusCounts }) {
   const entries = PROJECT_STATUS_ORDER.filter(([, key]) => counts[key] > 0);
@@ -162,7 +175,7 @@ const styles = StyleSheet.create((theme) => ({
     height: DOT_SIZE,
     borderRadius: DOT_SIZE / 2,
   },
-  // The one asking purple every needs_input mark uses (getStatusDotColor).
+  // The one signature color every needs_input mark uses (getStatusDotColor).
   needsInput: {
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
   },

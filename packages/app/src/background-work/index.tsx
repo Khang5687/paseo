@@ -13,18 +13,25 @@ import {
 import type { MenuPageDefinition } from "@/components/ui/menu";
 import { LiveElapsed } from "@/components/message";
 import { Button } from "@/components/ui/button";
+import { openExternalUrl } from "@/utils/open-external-url";
 import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { createHostBackgroundWorkModel } from "./host";
 import {
+  backgroundWorkCount,
   backgroundWorkText,
   formatNextRunLabel,
   formatWaitingLabel,
+  listedBackgroundWork,
   tallyBackgroundWork,
   WAITING_SHORT_TITLE_CHARS,
+  type BackgroundWorkTally,
 } from "./presentation";
+import { isScriptJobItem, type ScriptJobItem } from "./script-job";
+import { ScriptJobPill } from "./script-job-pill";
 export { createHostBackgroundWorkModel } from "./host";
 export { formatNextRunLabel, formatWaitingLabel } from "./presentation";
+export { formatTodoSteps } from "./script-job";
 
 type BackgroundWorkModel = ReturnType<typeof createHostBackgroundWorkModel>;
 
@@ -33,8 +40,8 @@ const NO_OUTPUT: readonly string[] = [];
 
 type BackgroundWorkStops = ReturnType<BackgroundWorkModel["getSnapshot"]>["stops"];
 
-function kindKey(kind: string): "shell" | "monitor" | "heartbeat" | "other" {
-  if (kind === "shell" || kind === "monitor" || kind === "heartbeat") return kind;
+function kindKey(kind: string): "shell" | "monitor" | "other" {
+  if (kind === "shell" || kind === "monitor") return kind;
   return "other";
 }
 
@@ -42,24 +49,14 @@ function detailsPageId(item: PaseoAgentBackgroundWorkItem): string {
   return `background-work:${item.id}`;
 }
 
-/** A chat that waits on its jobs says so beside an hourglass; one still working counts them. */
+/** Running jobs: the running ring while the turn runs, the waiting ring once only they are alive. */
 function runningJobsSegment(
   t: TFunction,
   running: number,
-  waits: boolean,
+  bucket: "running" | "waiting" | null,
 ): ComposerTrackPillSegment {
-  if (waits) {
-    return {
-      bucket: "running",
-      waiting: true,
-      text:
-        running === 1
-          ? t("message.backgroundWork.waitingOnTasksOne")
-          : t("message.backgroundWork.waitingOnTasksMany", { count: running }),
-    };
-  }
   return {
-    bucket: "running",
+    bucket,
     text:
       running === 1
         ? t("message.backgroundWork.pillOne")
@@ -67,30 +64,15 @@ function runningJobsSegment(
   };
 }
 
-export function BackgroundWorkTrack({
-  model,
-  summary,
-  waits = false,
-}: {
-  model: BackgroundWorkModel;
-  summary: AgentBackgroundWorkSummary;
-  /** The chat's turn ended and nothing in it is for you: its running jobs are what it waits on. */
-  waits?: boolean;
-}) {
-  const { t } = useTranslation();
-  const { items, status, stops } = useSyncExternalStore(
-    model.subscribe,
-    model.getSnapshot,
-    model.getSnapshot,
-  );
-  const missing = Object.values(stops ?? {}).filter(
-    (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
-  );
-  const rows = [...(items ?? []), ...missing.map((entry) => entry.item)];
-  if (summary.count === 0 && rows.length === 0) return null;
-  const tally = tallyBackgroundWork(items?.length ? items : null, summary);
+/** The pill's segments: running jobs, the next scheduled run, and watches. */
+function backgroundWorkSegments(
+  t: TFunction,
+  tally: BackgroundWorkTally,
+  visibleCount: number,
+  bucket: "running" | "waiting" | null,
+): ComposerTrackPillSegment[] {
   const segments: ComposerTrackPillSegment[] = [];
-  if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, waits));
+  if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, bucket));
   if (tally.nextRunAt) {
     const next = formatNextRunLabel(tally.nextRunAt);
     segments.push({
@@ -102,34 +84,87 @@ export function BackgroundWorkTrack({
           : t("message.backgroundWork.scheduledMany", { count: tally.scheduled, next }),
     });
   }
+  if (tally.idle > 0) {
+    segments.push({
+      bucket: "done",
+      text:
+        tally.idle === 1
+          ? t("message.backgroundWork.watchingOne")
+          : t("message.backgroundWork.watchingMany", { count: tally.idle }),
+    });
+  }
+  // Before the list arrives, or with only stopped rows left, the pill still says how many.
+  if (segments.length === 0) segments.push(runningJobsSegment(t, visibleCount, bucket));
+  return segments;
+}
+
+export function BackgroundWorkTrack({
+  model,
+  summary,
+  bucket,
+  steps,
+}: {
+  model: BackgroundWorkModel;
+  summary: AgentBackgroundWorkSummary | undefined;
+  /**
+   * `running` while the agent's turn runs; `waiting` once only its counted background work is
+   * alive; `null` when nothing listed is running.
+   */
+  bucket: "running" | "waiting" | null;
+  /** "3 of 7 steps" from the agent's to-do list, said on the waiting pill. */
+  steps?: string;
+}) {
+  const { t } = useTranslation();
+  const {
+    items: allItems,
+    status,
+    stops,
+  } = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const { scriptJobs, items } = splitScriptJobs(allItems);
+  const otherSummary = summary && withoutScriptJobs(summary);
+  // Heartbeats have their own pill (`AgentHeartbeatsTrack`).
+  const listed = items && listedBackgroundWork(items);
+  const missing = Object.values(stops ?? {}).filter(
+    (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
+  );
+  const rows = [...(listed ?? []), ...missing.map((entry) => entry.item)];
+  // A running script job is counted work, so the agent is busy and `bucket` is set.
+  const jobPills = scriptJobs.map((item) => (
+    <ScriptJobPill key={item.id} item={item} bucket={bucket ?? "waiting"} />
+  ));
+  const visibleCount =
+    backgroundWorkCount({ listed, status, summary: otherSummary }) || rows.length;
+  if (visibleCount === 0) return jobPills;
+  const tally = tallyBackgroundWork(listed, otherSummary ?? { count: 0 });
+  const segments = backgroundWorkSegments(t, tally, visibleCount, bucket);
   const ready = status === "ready";
-  // Running jobs open a details page; heartbeats say all they have on the row.
-  const pages: MenuPageDefinition[] = (items ?? [])
-    .filter((item) => !item.nextRunAt)
-    .map((item) => ({
-      id: detailsPageId(item),
-      title: backgroundWorkText(item, t(`message.backgroundWork.${kindKey(item.kind)}`)).title,
-      hoverIntent: false,
-      content: (
-        <BackgroundWorkDetails
-          item={item}
-          model={model}
-          ready={ready}
-          stopStatus={stops?.[item.stopToken ?? ""]?.status}
-        />
-      ),
-    }));
+  // Every live row opens its details; a row that is gone has nothing left to show.
+  const pages: MenuPageDefinition[] = (listed ?? []).map((item) => ({
+    id: detailsPageId(item),
+    title: backgroundWorkText(item, t(`message.backgroundWork.${kindKey(item.kind)}`)).title,
+    hoverIntent: false,
+    content: (
+      <BackgroundWorkDetails
+        item={item}
+        model={model}
+        ready={ready}
+        stopStatus={stops?.[item.stopToken ?? ""]?.status}
+      />
+    ),
+  }));
   return (
     <>
-      {summary.waitingOn ? (
+      {summary?.waitingOn ? (
         <BackgroundWorkWaitingPill
           waitingOn={summary.waitingOn}
           item={items?.find((item) => item.id === summary.waitingOn?.itemId) ?? null}
           model={model}
           ready={ready}
           stops={stops}
+          steps={steps}
         />
       ) : null}
+      {jobPills}
       <ComposerTrackPill
         testID="background-work"
         panelTitle={t("message.backgroundWork.title")}
@@ -164,7 +199,7 @@ export function BackgroundWorkTrack({
               model={model}
               live={live}
               ready={ready}
-              opensPage={live && !item.nextRunAt ? detailsPageId(item) : undefined}
+              opensPage={live ? detailsPageId(item) : undefined}
               stopStatus={stops?.[item.stopToken ?? ""]?.status}
             />
           );
@@ -172,6 +207,33 @@ export function BackgroundWorkTrack({
       </ComposerTrackPill>
     </>
   );
+}
+
+/**
+ * Script jobs get a pill each (docs/script-jobs.md); the Background pill counts the rest. Running
+ * jobs lead, newest first, so the live one is not pushed off a phone's track by an ended one.
+ */
+function splitScriptJobs(items: PaseoAgentBackgroundWorkItem[] | null): {
+  scriptJobs: ScriptJobItem[];
+  items: PaseoAgentBackgroundWorkItem[] | null;
+} {
+  if (!items) return { scriptJobs: [], items: null };
+  const scriptJobs = items.filter(isScriptJobItem).sort((left, right) => {
+    const running = Number(right.job.status === "running") - Number(left.job.status === "running");
+    return running || Date.parse(right.startedAt) - Date.parse(left.startedAt);
+  });
+  return { scriptJobs, items: items.filter((item) => !isScriptJobItem(item)) };
+}
+
+/** The summary without the agent's script jobs, which have pills of their own. */
+function withoutScriptJobs(summary: AgentBackgroundWorkSummary): AgentBackgroundWorkSummary {
+  const jobs = summary.scriptJobs ?? [];
+  if (jobs.length === 0) return summary;
+  const running = jobs.filter((job) => job.running).length;
+  const { scriptJobs: _scriptJobs, ...rest } = summary;
+  const count = summary.count - jobs.length;
+  const runningCount = (summary.runningCount ?? summary.count) - running;
+  return { ...rest, count, ...(runningCount !== count ? { runningCount } : {}) };
 }
 
 /**
@@ -184,21 +246,24 @@ function BackgroundWorkWaitingPill({
   model,
   ready,
   stops,
+  steps,
 }: {
   waitingOn: NonNullable<AgentBackgroundWorkSummary["waitingOn"]>;
   item: PaseoAgentBackgroundWorkItem | null;
   model: BackgroundWorkModel;
   ready: boolean;
   stops: BackgroundWorkStops;
+  steps?: string;
 }) {
   const { t } = useTranslation();
   const label = formatWaitingLabel(waitingOn.title, WAITING_SHORT_TITLE_CHARS);
+  const withSteps = (text: string) => (steps ? `${text} · ${steps}` : text);
   return (
     <ComposerTrackPill
       testID="background-work-waiting"
       panelTitle={formatWaitingLabel(waitingOn.title)}
-      accessibilityLabel={formatWaitingLabel(waitingOn.title)}
-      segments={[{ bucket: "running", waiting: true, text: label }]}
+      accessibilityLabel={withSteps(formatWaitingLabel(waitingOn.title))}
+      segments={[{ bucket: "running", waiting: true, text: withSteps(label) }]}
     >
       {item ? (
         <BackgroundWorkDetails
@@ -356,11 +421,24 @@ function BackgroundWorkDetails({
   const copyOutput = useCallback(() => {
     void Clipboard.setStringAsync(output.join("\n")).then(() => setCopied(true));
   }, [output]);
+  const openLink = useCallback(() => {
+    if (item.url) void openExternalUrl(item.url);
+  }, [item.url]);
   return (
     <View testID="background-work-details">
       {item.description ? (
-        <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsWhy")}>
-          <Text style={styles.title}>{item.description}</Text>
+        <BackgroundWorkDetailsSection
+          label={t("message.backgroundWork.detailsWhy")}
+          onPress={item.url ? openLink : undefined}
+          accessibilityLabel={item.url ? item.description : undefined}
+        >
+          {item.url ? (
+            <Text style={styles.link} testID="background-work-details-link">
+              {item.description}
+            </Text>
+          ) : (
+            <Text style={styles.title}>{item.description}</Text>
+          )}
         </BackgroundWorkDetailsSection>
       ) : null}
       {item.command ? (
@@ -373,23 +451,31 @@ function BackgroundWorkDetails({
       <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsStarted")}>
         <Text style={styles.facts}>
           {startedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} ·{" "}
-          {t("message.backgroundWork.detailsRunning")}{" "}
-          <LiveElapsed startedAt={startedAt} active style={styles.facts} />
+          {item.nextRunAt ? (
+            formatNextRunLabel(item.nextRunAt)
+          ) : (
+            <>
+              {t("message.backgroundWork.detailsRunning")}{" "}
+              <LiveElapsed startedAt={startedAt} active style={styles.facts} />
+            </>
+          )}
         </Text>
       </BackgroundWorkDetailsSection>
-      <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsOutput")}>
-        {output.length ? (
-          <Text
-            style={[styles.output, styles.outputBlock]}
-            selectable
-            testID="background-work-details-output"
-          >
-            {output.join("\n")}
-          </Text>
-        ) : (
-          <Text style={styles.facts}>{t("message.backgroundWork.detailsNoOutput")}</Text>
-        )}
-      </BackgroundWorkDetailsSection>
+      {item.nextRunAt ? null : (
+        <BackgroundWorkDetailsSection label={t("message.backgroundWork.detailsOutput")}>
+          {output.length ? (
+            <Text
+              style={[styles.output, styles.outputBlock]}
+              selectable
+              testID="background-work-details-output"
+            >
+              {output.join("\n")}
+            </Text>
+          ) : (
+            <Text style={styles.facts}>{t("message.backgroundWork.detailsNoOutput")}</Text>
+          )}
+        </BackgroundWorkDetailsSection>
+      )}
       <ComposerTrackRow>
         <View style={styles.actions}>
           <BackgroundWorkStopButton
@@ -417,9 +503,23 @@ function BackgroundWorkDetails({
   );
 }
 
-function BackgroundWorkDetailsSection({ label, children }: { label: string; children: ReactNode }) {
+function BackgroundWorkDetailsSection({
+  label,
+  onPress,
+  accessibilityLabel,
+  children,
+}: {
+  label: string;
+  onPress?: () => void;
+  accessibilityLabel?: string;
+  children: ReactNode;
+}) {
   return (
-    <ComposerTrackRow>
+    <ComposerTrackRow
+      onPress={onPress}
+      closeOnSelect={false}
+      accessibilityLabel={accessibilityLabel}
+    >
       <View style={styles.row}>
         <Text style={styles.sectionLabel}>{label}</Text>
         {children}
@@ -460,4 +560,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: theme.spacing[0.5],
   },
   actions: { flexDirection: "row", gap: theme.spacing[2] },
+  link: {
+    fontSize: theme.fontSize.base,
+    color: theme.colors.accent,
+    textDecorationLine: "underline",
+  },
 }));

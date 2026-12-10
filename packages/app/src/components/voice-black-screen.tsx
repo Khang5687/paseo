@@ -60,7 +60,7 @@ export function VoiceBlackScreen({ onWake, label }: VoiceBlackScreenProps) {
     },
     [onWake],
   );
-  const setOverlayScope = useOverlayRegistration({
+  const { ref: setOverlayScope } = useOverlayRegistration({
     keys: ["Escape"],
     active: true,
     layer: modalLayer,

@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { Text, View } from "react-native";
-import { Download, Share2 } from "lucide-react-native";
+import Download from "lucide-react-native/icons/download";
+import Share2 from "lucide-react-native/icons/share-2";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";

@@ -29,6 +29,10 @@ function workspace(projectKey: string, workspaceId: string): SidebarWorkspaceEnt
     currentBranch: null,
     statusBucket: "done",
     statusEnteredAt: null,
+    waitingOn: 0,
+    heartbeatCount: 0,
+    createdAt: null,
+    lastUserMessageAt: null,
     archivingAt: null,
     diffStat: null,
     prHint: null,
@@ -37,8 +41,7 @@ function workspace(projectKey: string, workspaceId: string): SidebarWorkspaceEnt
     scripts: [],
     hasRunningScripts: false,
     nextRunAt: null,
-    waitingOn: null,
-    waiting: null,
+    waitingOnJob: null,
   };
 }
 

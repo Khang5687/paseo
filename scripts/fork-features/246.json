@@ -1,0 +1,5 @@
+{
+  "pr": 246,
+  "title": "fix(app): name the fork builds row in About \"Fork builds\"",
+  "tests": ["packages/app/src/i18n/resources.test.ts"]
+}

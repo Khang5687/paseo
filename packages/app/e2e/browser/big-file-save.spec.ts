@@ -5,9 +5,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { expect, test as baseTest } from "../support/fixtures";
-import { clickSessionRow, openSessions } from "../support/helpers/archive-tab";
-import { addConnectedHostAndReload, waitForConnectedHost } from "../support/helpers/hosts";
+import {
+  addConnectedHostAndReload,
+  openHostWorkspaceFromSidebar,
+  waitForConnectedHost,
+} from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { seedWorkspace } from "../support/helpers/seed-client";
 
 // A 300 MB file saved on purpose goes to the phone as it arrives. The browser's memory stays far
@@ -177,8 +181,10 @@ test.describe("Big files", () => {
         serverId: mac.serverId,
         endpoint: `localhost:${mac.port}`,
       });
-      await openSessions(page);
-      await clickSessionRow(page, "Big file");
+      await openHostWorkspaceFromSidebar(page, {
+        serverId: mac.serverId,
+        workspaceId: workspace.workspaceId,
+      });
       await page.setViewportSize({ width: 390, height: 844 });
 
       await longPress(page, FILE);
@@ -228,7 +234,7 @@ test.describe("Big files", () => {
       await page.context().setOffline(true);
 
       await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
-      const row = page.locator('[data-testid="sidebar-saved"]:visible').first();
+      const row = (await openPhoneMoreSheet(page)).getByTestId("sidebar-saved");
       await expect(row).toContainText("Saved on this device");
       await expect(row).toBeInViewport({ ratio: 1 });
       await row.tap();

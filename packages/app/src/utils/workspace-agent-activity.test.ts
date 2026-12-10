@@ -18,7 +18,9 @@ function agent(input: {
   labels?: Record<string, string>;
   background?: boolean;
   nextRunAt?: string;
-  waitingOn?: string;
+  waitingOnJob?: string;
+  pausedAt?: string;
+  waitingOn?: number;
 }): Agent {
   return {
     serverId: "host-a",
@@ -71,13 +73,46 @@ function agent(input: {
     ...(input.nextRunAt
       ? { backgroundWork: { count: 1, runningCount: 0, nextRunAt: input.nextRunAt } }
       : {}),
-    ...(input.waitingOn !== undefined
-      ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOn } } }
+    ...(input.waitingOnJob !== undefined
+      ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOnJob } } }
       : {}),
+    ...(input.pausedAt ? { pausedAt: input.pausedAt } : {}),
+    waitingOn: input.waitingOn,
   };
 }
 
 describe("workspace agent activity index", () => {
+  it("marks a workspace paused when any of its root chats is paused, not only the latest", () => {
+    const index = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "paused",
+          agent({
+            id: "paused",
+            workspaceId: "workspace-a",
+            pausedAt: "2026-06-01T10:30:00.000Z",
+            updatedAt: "2026-06-01T10:00:00.000Z",
+          }),
+        ],
+        [
+          "newer",
+          agent({
+            id: "newer",
+            workspaceId: "workspace-a",
+            status: "running",
+            updatedAt: "2026-06-01T11:00:00.000Z",
+          }),
+        ],
+        [
+          "other",
+          agent({ id: "other", workspaceId: "workspace-b", updatedAt: "2026-06-01T11:00:00.000Z" }),
+        ],
+      ]),
+    );
+    expect(index.get("workspace-a")).toMatchObject({ agentId: "newer", paused: true });
+    expect(index.get("workspace-b")?.paused).toBeUndefined();
+  });
+
   it("uses turn liveness for running while preserving protocol lifecycle states", () => {
     const result = buildWorkspaceAgentActivityIndex(
       new Map([
@@ -113,6 +148,25 @@ describe("workspace agent activity index", () => {
 
     expect(result.get("workspace-open")?.status).toBe("running");
     expect(result.get("workspace-error")?.status).toBe("failed");
+  });
+
+  it("shows an agent waiting only on agents it started as waiting", () => {
+    const result = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "lead",
+          agent({
+            id: "lead",
+            workspaceId: "workspace-lead",
+            status: "idle",
+            waitingOn: 3,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          }),
+        ],
+      ]),
+    );
+
+    expect(result.get("workspace-lead")?.status).toBe("waiting");
   });
 
   it("keeps the latest active root agent for each workspace", () => {
@@ -400,6 +454,61 @@ describe("workspace agent activity index", () => {
     expect(next.get("workspace-a")?.enteredAt).toEqual(new Date("2026-06-01T10:00:00.000Z"));
   });
 
+  it("keeps the entry time while another agent in the same status becomes the latest", () => {
+    const running = (id: string, updatedAt: string) =>
+      agent({ id, workspaceId: "workspace-a", status: "running", updatedAt });
+    const previous = buildWorkspaceAgentActivityIndex(
+      new Map([
+        ["first", running("first", "2026-06-01T10:00:00.000Z")],
+        ["second", running("second", "2026-06-01T10:01:00.000Z")],
+      ]),
+    );
+
+    const next = buildWorkspaceAgentActivityIndex(
+      new Map([
+        ["first", running("first", "2026-06-01T10:02:00.000Z")],
+        ["second", running("second", "2026-06-01T10:01:00.000Z")],
+      ]),
+      previous,
+    );
+
+    expect(next.get("workspace-a")).toMatchObject({
+      agentId: "first",
+      status: "running",
+      enteredAt: new Date("2026-06-01T10:01:00.000Z"),
+    });
+  });
+
+  it("records a new entry time when another agent raises attention in the same status", () => {
+    const attention = (id: string, at: string) =>
+      agent({
+        id,
+        workspaceId: "workspace-a",
+        updatedAt: at,
+        attentionTimestamp: at,
+        requiresAttention: true,
+        attentionReason: "finished",
+      });
+    const previous = buildWorkspaceAgentActivityIndex(
+      new Map([["first", attention("first", "2026-06-01T10:00:00.000Z")]]),
+    );
+
+    const next = buildWorkspaceAgentActivityIndex(
+      new Map([
+        ["first", attention("first", "2026-06-01T10:00:00.000Z")],
+        ["second", attention("second", "2026-06-01T10:05:00.000Z")],
+      ]),
+      previous,
+    );
+
+    expect(previous.get("workspace-a")?.status).toBe("attention");
+    expect(next.get("workspace-a")).toMatchObject({
+      agentId: "second",
+      status: "attention",
+      enteredAt: new Date("2026-06-01T10:05:00.000Z"),
+    });
+  });
+
   it("records a new entry time when an agent changes status", () => {
     const previous = buildWorkspaceAgentActivityIndex(
       new Map([
@@ -491,7 +600,7 @@ describe("workspace agent activity index", () => {
               workspaceId: "workspace-a",
               status,
               updatedAt: "2026-06-01T10:00:00.000Z",
-              waitingOn: "fork build",
+              waitingOnJob: "fork build",
             }),
           ],
         ]),
@@ -499,5 +608,23 @@ describe("workspace agent activity index", () => {
 
     expect(waiting("running")).toBe("fork build");
     expect(waiting("idle")).toBeNull();
+  });
+
+  it("names a settled chat's running script job, and stops once the job ends", () => {
+    const waiting = (running: boolean) => {
+      const root: Agent = {
+        ...agent({ id: "root", workspaceId: "workspace-a", updatedAt: "2026-06-01T10:00:00.000Z" }),
+        backgroundWork: {
+          count: 1,
+          ...(running ? {} : { runningCount: 0 }),
+          scriptJobs: [{ itemId: "daemon:script-job:job_1", title: "Fork build", running }],
+        },
+      };
+      return buildWorkspaceAgentActivityIndex(new Map([["root", root]])).get("workspace-a")
+        ?.waitingOn;
+    };
+
+    expect(waiting(true)).toBe("Fork build");
+    expect(waiting(false)).toBeNull();
   });
 });

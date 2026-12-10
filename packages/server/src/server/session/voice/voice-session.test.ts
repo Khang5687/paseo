@@ -26,7 +26,10 @@ import {
   type VoiceHelperAction,
 } from "./voice-helper-actions.js";
 import type { ManagedAgent } from "../../agent/agent-manager.js";
-import type { AgentSessionConfig } from "../../agent/agent-sdk-types.js";
+import type { AgentPermissionRequest, AgentSessionConfig } from "../../agent/agent-sdk-types.js";
+import { answerFromToolPolicy } from "../../agent/tool-policy.js";
+import { buildVoiceModeToolPolicy } from "../../voice-config.js";
+import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage } from "../../messages.js";
 import type {
   SpeechToTextProvider,
@@ -94,7 +97,6 @@ interface FakeVoiceHost extends VoiceSessionHost {
   readonly emitted: SessionOutboundMessage[];
   readonly spokenInput: Array<{ agentId: string; text: string }>;
   readonly reloadedAgentIds: string[];
-  speakUnavailable: string | null;
   readonly speakToolReady: boolean[];
   readonly reloads: Array<Partial<AgentSessionConfig>>;
   /** Starts or ends the agent's run; ending it releases every waitForAgentIdle. */
@@ -121,7 +123,6 @@ function createFakeHost(): FakeVoiceHost {
     emitted,
     spokenInput,
     reloadedAgentIds,
-    speakUnavailable: null,
     speakToolReady,
     reloads,
     spokenAttachments,
@@ -139,7 +140,6 @@ function createFakeHost(): FakeVoiceHost {
         provider: "omp",
         config: { systemPrompt: undefined },
       }) as unknown as ManagedAgent,
-    speakToolUnavailableReason: () => host.speakUnavailable,
     reloadAgentSession: async (agentId, overrides) => {
       reloadedAgentIds.push(agentId);
       reloads.push(overrides);
@@ -597,6 +597,148 @@ describe("VoiceSession streaming transcription", () => {
 
     await voiceSession.cleanup();
   });
+
+  test("rejects set_voice_mode and cleans up voice bridge when speak capability check fails", async () => {
+    const events: string[] = [];
+    const host = createFakeHost();
+    const reloadOptions: Array<unknown> = [];
+    host.reloadAgentSession = async (_agentId, _overrides, options) => {
+      reloadOptions.push(options);
+      throw new Error(
+        "Voice mode is unavailable for provider 'pi': the session does not expose Paseo's 'speak' tool",
+      );
+    };
+    const voiceSession = new VoiceSession({
+      host,
+      logger: pino({ level: "silent" }),
+      sessionId: "voice-capability-reject-test",
+      sttLanguage: "en",
+      tts: null,
+      stt: { id: "local", createSession: vi.fn(() => new FakeVoiceSttSession()) },
+      voice: {
+        turnDetection: {
+          id: "local",
+          createSession: vi.fn(() => new FakeVoiceTurnDetectionSession()),
+        },
+      },
+      voiceBridge: {
+        registerVoiceSpeakHandler: (id) => events.push(`register-speak:${id}`),
+        unregisterVoiceSpeakHandler: (id) => events.push(`unregister-speak:${id}`),
+        registerVoiceCallerContext: (id) => events.push(`register-ctx:${id}`),
+        unregisterVoiceCallerContext: (id) => events.push(`unregister-ctx:${id}`),
+      },
+    });
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-voice-1");
+
+    expect(reloadOptions).toEqual([{ requireVoiceSpeak: true }]);
+    expect(events).toEqual([
+      `register-speak:${VOICE_AGENT_ID}`,
+      `register-ctx:${VOICE_AGENT_ID}`,
+      `unregister-speak:${VOICE_AGENT_ID}`,
+      `unregister-ctx:${VOICE_AGENT_ID}`,
+    ]);
+    expect(voiceSession.isActiveForAgent(VOICE_AGENT_ID)).toBe(false);
+    expect(host.emitted).toContainEqual({
+      type: "set_voice_mode_response",
+      payload: {
+        requestId: "req-voice-1",
+        enabled: false,
+        agentId: null,
+        accepted: false,
+        error:
+          "Voice mode is unavailable for provider 'pi': the session does not expose Paseo's 'speak' tool",
+      },
+    });
+  });
+
+  test("unregisters voice bridge before reloading when disabling voice mode", async () => {
+    const order: string[] = [];
+    const host = createFakeHost();
+    host.reloadAgentSession = async (agentId) => {
+      order.push(`reload:${agentId}`);
+      return { id: agentId } as unknown as ManagedAgent;
+    };
+    const voiceSession = new VoiceSession({
+      host,
+      logger: pino({ level: "silent" }),
+      sessionId: "voice-disable-order-test",
+      sttLanguage: "en",
+      tts: null,
+      stt: { id: "local", createSession: vi.fn(() => new FakeVoiceSttSession()) },
+      voice: {
+        turnDetection: {
+          id: "local",
+          createSession: vi.fn(() => new FakeVoiceTurnDetectionSession()),
+        },
+      },
+      voiceBridge: {
+        registerVoiceSpeakHandler: () => order.push("register-speak"),
+        unregisterVoiceSpeakHandler: () => order.push("unregister-speak"),
+        registerVoiceCallerContext: () => order.push("register-ctx"),
+        unregisterVoiceCallerContext: () => order.push("unregister-ctx"),
+      },
+    });
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-on");
+    order.length = 0;
+
+    await voiceSession.handleSetVoiceMode(false, VOICE_AGENT_ID, "req-off");
+
+    expect(order).toEqual(["unregister-speak", "unregister-ctx", `reload:${VOICE_AGENT_ID}`]);
+  });
+
+  const ownPolicy: ToolPolicy = {
+    // The caller's own speak approval has to survive voice mode.
+    preapproved: [
+      { kind: "mcp", server: "paseo", tool: "speak" },
+      { kind: "tool", name: "Read" },
+    ],
+    unmatched: "deny",
+  };
+
+  test.each([
+    ["its own policy", ownPolicy],
+    ["a policy left over from an unfinished voice session", buildVoiceModeToolPolicy(ownPolicy)],
+  ])("preapproves speak during voice mode and restores an agent with %s", async (_, stored) => {
+    const reloads: Array<Partial<AgentSessionConfig> | undefined> = [];
+    const { voiceSession, host } = createVoiceSession();
+    host.loadAgent = async (agentId) =>
+      ({ id: agentId, config: { toolPolicy: stored } }) as unknown as ManagedAgent;
+    host.reloadAgentSession = async (agentId, overrides) => {
+      reloads.push(overrides);
+      return { id: agentId } as unknown as ManagedAgent;
+    };
+    const request = (input: Partial<AgentPermissionRequest>): AgentPermissionRequest => ({
+      id: "permission",
+      provider: "claude",
+      kind: "tool",
+      name: "speak",
+      ...input,
+    });
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "req-on");
+    const voicePolicy = reloads[0]?.toolPolicy;
+
+    const speakRequests = [
+      request({ name: "mcp__paseo__speak", mcp: { server: "paseo", tool: "speak" } }),
+      request({ name: "speak" }),
+      request({ name: "paseo_speak" }),
+    ];
+    for (const speak of speakRequests) {
+      expect(answerFromToolPolicy(voicePolicy, speak)).toEqual({ behavior: "allow" });
+    }
+    expect(
+      answerFromToolPolicy(
+        voicePolicy,
+        request({ name: "mcp__other__speak", mcp: { server: "other", tool: "speak" } }),
+      ),
+    ).toMatchObject({ behavior: "deny" });
+
+    await voiceSession.handleSetVoiceMode(false, VOICE_AGENT_ID, "req-off");
+
+    expect(reloads[1]?.toolPolicy).toEqual(ownPolicy);
+  });
 });
 
 describe("VoiceSession stop words while the agent speaks", () => {
@@ -840,30 +982,6 @@ describe("VoiceSession stop words while the agent speaks", () => {
     const isWakeCue = (message: SessionOutboundMessage) =>
       message.type === "audio_output" && message.payload.audio === wakeCue;
     await vi.waitFor(() => expect(host.emitted.some(isWakeCue)).toBe(true));
-    await voiceSession.cleanup();
-  });
-});
-
-describe("VoiceSession start", () => {
-  test("refuses voice mode with the reason when the agent would have no speak tool", async () => {
-    const { voiceSession, host, speak } = createVoiceSession();
-    host.speakUnavailable = "Voice mode needs Paseo tools so the agent can speak.";
-
-    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, "voice-request-1");
-
-    expect(host.emitted).toContainEqual({
-      type: "set_voice_mode_response",
-      payload: {
-        requestId: "voice-request-1",
-        enabled: false,
-        agentId: null,
-        accepted: false,
-        error: "Voice mode needs Paseo tools so the agent can speak.",
-      },
-    });
-    expect(host.reloadedAgentIds).toEqual([]);
-    expect(() => speak({ text: "hello" })).toThrow("Voice speak handler not registered");
-
     await voiceSession.cleanup();
   });
 });

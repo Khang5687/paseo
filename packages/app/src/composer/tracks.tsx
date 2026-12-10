@@ -2,27 +2,33 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Pressable, Text, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Clock, Hourglass } from "lucide-react-native";
+import Clock from "lucide-react-native/icons/clock";
+import Hourglass from "lucide-react-native/icons/hourglass";
 import {
   MENU_ITEM_HEIGHT,
+  MenuLabel,
   MenuRoot,
   MenuSeparator,
   MenuSurface,
   MenuTrigger,
   useMenuContext,
   useMenuDepth,
+  useMenuSurface,
   type MenuPageDefinition,
   type MenuTriggerState,
 } from "@/components/ui/menu";
 import { StatusRing } from "@/components/status-ring";
+import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { bySizing } from "@/components/ui/control-geometry";
 import {
   HorizontalScrollBoundaryShades,
@@ -39,7 +45,8 @@ import {
 } from "@/utils/status-indicator-geometry";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { Theme } from "@/styles/theme";
-import { COMPOSER_PILL_CLEARANCE, composerPillStyles, useComposerPillBody } from "./pill-styles";
+import { pillStyles } from "@/components/ui/pill";
+import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
 import { useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
@@ -63,7 +70,13 @@ const waitingIconMapping = (theme: Theme) => ({
  * and go every turn do not move the transcript. Inside a `ComposerStatusLine` (the phone) it is
  * part of the composer's layout instead, and needs no inset.
  */
-export function ComposerTrackBar({ children }: { children: ReactNode }): ReactElement {
+export function ComposerTrackBar({
+  children,
+  trackViewportRef,
+}: {
+  children: ReactNode;
+  trackViewportRef?: RefObject<View | null>;
+}): ReactElement {
   const scrollGesture = usePanelAwareHorizontalScrollGesture();
   const scrollBoundary = useHorizontalScrollBoundary();
   // In the phone's status line the bar is part of the composer's layout, not an overlay, and it
@@ -84,7 +97,7 @@ export function ComposerTrackBar({ children }: { children: ReactNode }): ReactEl
       dataSet={statusLine ? undefined : CHAT_COLUMN_RAIL_DATASET}
       pointerEvents="box-none"
     >
-      <View style={styles.trackViewport} pointerEvents="box-none">
+      <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView
             testID="composer-track-scroll"
@@ -130,6 +143,8 @@ export interface ComposerTrackPillSegment {
    * than working.
    */
   waiting?: boolean;
+  /** A small bar after the text, for work that knows how far along it is (a script job). */
+  progress?: ComposerTrackProgressProps;
 }
 
 export interface ComposerTrackPillProps {
@@ -139,7 +154,7 @@ export interface ComposerTrackPillProps {
    * of them is hidden behind the others.
    */
   segments: readonly ComposerTrackPillSegment[];
-  /** Sheet header on compact. Popovers never show one. */
+  /** Sheet header on compact; on wide screens the popover's title row, followed by the segments. */
   panelTitle: string;
   testID: string;
   /** Spell out anything the segments abbreviate — a bare count reads as nothing out loud. */
@@ -148,6 +163,11 @@ export interface ComposerTrackPillProps {
   children: ReactNode;
   /** Pages a row can open in place of the list (`ComposerTrackRow` `opensPage`). */
   pages?: readonly MenuPageDefinition[];
+  /**
+   * Said after the title on wide screens in place of the segments' text, when they repeat it;
+   * null says the title alone (the panel body carries the status).
+   */
+  panelStatus?: string | null;
 }
 
 /**
@@ -160,11 +180,34 @@ const PANEL_MIN_WIDTH = 280;
 const PANEL_MAX_WIDTH = 620;
 const PANEL_MAX_HEIGHT = 440;
 /**
- * Gap between the pill and its panel. Wider than a dropdown's, because the panel is not a menu
- * hanging off a control — it is a surface parked over the composer, and it needs to read as
- * separate from the pill that opened it.
+ * Gap between the pill and its panel. Small, because the panel's title row already says what it
+ * is; a wider gap made it read as a stray card instead of the pill's own list.
  */
-const PANEL_OFFSET = 12;
+const PANEL_OFFSET = 6;
+
+/**
+ * The popover's title row: the panel title and the pill's own text, "Subagents · 1 working". The
+ * sheet already draws `sheetTitle` in its header, so it gets no second one.
+ */
+function ComposerTrackPanelTitle({
+  title,
+  segments,
+  status,
+  testID,
+}: {
+  title: string;
+  segments: readonly ComposerTrackPillSegment[];
+  status?: string | null;
+  testID: string;
+}): ReactElement | null {
+  const { presentation } = useMenuContext("ComposerTrackPill");
+  if (presentation === "sheet") {
+    return null;
+  }
+  let after = segments.map((segment) => segment.text);
+  if (status !== undefined) after = status === null ? [] : [status];
+  return <MenuLabel testID={testID}>{[title, ...after].join(" · ")}</MenuLabel>;
+}
 
 export function ComposerTrackPill({
   segments,
@@ -173,6 +216,7 @@ export function ComposerTrackPill({
   accessibilityLabel,
   children,
   pages,
+  panelStatus,
 }: ComposerTrackPillProps): ReactElement {
   return (
     <MenuRoot compactMode="sheet">
@@ -193,6 +237,12 @@ export function ComposerTrackPill({
         scrollable
         testID={`${testID}-panel`}
       >
+        <ComposerTrackPanelTitle
+          title={panelTitle}
+          segments={segments}
+          status={panelStatus}
+          testID={`${testID}-panel-title`}
+        />
         {children}
       </MenuSurface>
     </MenuRoot>
@@ -217,14 +267,11 @@ function ComposerTrackPillTrigger({
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
-      (hovered || pressed || isOpen) && composerPillStyles.bodyActive,
+      (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
     [pillBody],
   );
-  const labelStyle = useMemo(
-    () => [composerPillStyles.label, open && composerPillStyles.labelActive],
-    [open],
-  );
+  const labelStyle = useMemo(() => [pillStyles.label, open && pillStyles.labelActive], [open]);
 
   return (
     <MenuTrigger
@@ -250,6 +297,7 @@ function ComposerTrackPillTrigger({
             <Text style={labelStyle} numberOfLines={1}>
               {segment.text}
             </Text>
+            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
           </View>
         ))}
       </View>
@@ -325,8 +373,14 @@ export function ComposerTrackRow({
   testID,
 }: ComposerTrackRowProps): ReactElement {
   const { selectItem, openSub } = useMenuContext("ComposerTrackRow");
+  const { registerSubAnchor } = useMenuSurface("ComposerTrackRow");
   const depth = useMenuDepth();
   const [hovered, setHovered] = useState(false);
+  // A page opens beside its row on a popover, so the surface has to know where the row is.
+  const anchorRef = useRef<View>(null);
+  useEffect(() => {
+    if (opensPage) registerSubAnchor(opensPage, anchorRef);
+  }, [opensPage, registerSubAnchor]);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
   const handleSelect = useCallback(() => {
@@ -360,7 +414,12 @@ export function ComposerTrackRow({
   }
 
   return (
-    <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
+    <View
+      ref={anchorRef}
+      collapsable={false}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
+    >
       <Pressable
         accessibilityRole="menuitem"
         dataSet={itemDataSet}
@@ -371,6 +430,46 @@ export function ComposerTrackRow({
       >
         {renderPressed}
       </Pressable>
+    </View>
+  );
+}
+
+export interface ComposerTrackProgressProps {
+  /** 0 to 1. */
+  fraction: number;
+  /** Past its expected end: the bar is full and striped instead of growing. */
+  striped?: boolean;
+  /** The panel's full-width bar instead of the pill's short one. */
+  wide?: boolean;
+  testID?: string;
+}
+
+const PROGRESS_STRIPES = 10;
+const STRIPED_DATASET = { striped: "true" } as const;
+const PLAIN_DATASET = { striped: "false" } as const;
+
+/** How far along a piece of work is, in the running blue. Shared by the pill and its panel. */
+export function ComposerTrackProgress({
+  fraction,
+  striped = false,
+  wide = false,
+  testID,
+}: ComposerTrackProgressProps): ReactElement {
+  const width = `${Math.round(Math.min(1, Math.max(0, fraction)) * 100)}%` as const;
+  return (
+    <View
+      style={wide ? styles.progressWide : styles.progress}
+      testID={testID}
+      dataSet={striped ? STRIPED_DATASET : PLAIN_DATASET}
+    >
+      {striped ? (
+        Array.from({ length: PROGRESS_STRIPES }, (_, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: fixed stripes that never reorder.
+          <View key={index} style={index % 2 === 0 ? styles.stripe : styles.stripeFaint} />
+        ))
+      ) : (
+        <View style={[styles.progressFill, { width }]} />
+      )}
     </View>
   );
 }
@@ -411,10 +510,17 @@ export function ComposerTrackMark({
       </View>
     );
   }
+  if (bucket === "waiting") {
+    return (
+      <View style={styles.ringMark}>
+        <StatusWaitingRing />
+      </View>
+    );
+  }
   return <View style={dotColorStyle(bucket)} />;
 }
 
-function dotColorStyle(bucket: Exclude<SidebarStateBucket, "running">) {
+function dotColorStyle(bucket: Exclude<SidebarStateBucket, "running" | "waiting">) {
   switch (bucket) {
     case "needs_input":
       return styles.dotNeedsInput;
@@ -430,7 +536,7 @@ function dotColorStyle(bucket: Exclude<SidebarStateBucket, "running">) {
 const styles = StyleSheet.create((theme) => {
   // Colours come from the one bucket-to-colour map so the pill cannot drift from the status dots
   // everywhere else, and are baked into each variant so the style prop stays a stable object.
-  const statusDot = (bucket: Exclude<SidebarStateBucket, "running">) => ({
+  const statusDot = (bucket: Exclude<SidebarStateBucket, "running" | "waiting">) => ({
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,
     height: STATUS_INDICATOR_FILLED_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
@@ -515,5 +621,27 @@ const styles = StyleSheet.create((theme) => {
     dotFailed: statusDot("failed"),
     dotAttention: statusDot("attention"),
     dotDone: statusDot("done"),
+    progress: {
+      flexDirection: "row",
+      width: 40,
+      height: 4,
+      borderRadius: theme.borderRadius.full,
+      overflow: "hidden",
+      backgroundColor: theme.colors.border,
+    },
+    progressWide: {
+      flexDirection: "row",
+      alignSelf: "stretch",
+      height: 6,
+      borderRadius: theme.borderRadius.full,
+      overflow: "hidden",
+      backgroundColor: theme.colors.border,
+    },
+    progressFill: {
+      height: "100%",
+      backgroundColor: theme.colors.statusDotRunning,
+    },
+    stripe: { flex: 1, backgroundColor: theme.colors.statusDotRunning },
+    stripeFaint: { flex: 1, backgroundColor: theme.colors.statusDotRunning, opacity: 0.35 },
   };
 });

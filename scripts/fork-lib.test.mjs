@@ -116,6 +116,18 @@ test("a spec file fails if any test in any nested describe failed", () => {
   assert.deepEqual([...results.values()], [false, true]);
 });
 
+test("one e2e shard leaves the specs of other shards out instead of failing them", () => {
+  const report = { suites: [{ file: "skins.spec.ts", specs: [{ ok: true }] }] };
+  const files = [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/skins.spec.ts",
+  ];
+  const whole = playwrightFileResults(report, "packages/app/e2e/browser", files);
+  assert.deepEqual([...whole.values()], [false, true]);
+  const shard = playwrightFileResults(report, "packages/app/e2e/browser", files, { partial: true });
+  assert.deepEqual([...shard], [["packages/app/e2e/browser/skins.spec.ts", true]]);
+});
+
 test("a feature fails when any guard fails and is not-run when none ran", () => {
   const results = new Map([
     [queue.tests[0], true],

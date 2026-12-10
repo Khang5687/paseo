@@ -1,4 +1,4 @@
-import { deriveEffectiveWorkspaceStatus, type WorkspaceWait } from "@/workspace-status";
+import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
 import equal from "fast-deep-equal";
 import type { PrHint } from "@/git/pr-hint";
 import { selectPrHintFromStatus } from "@/git/pr-hint";
@@ -9,7 +9,10 @@ import type {
   WorkspaceStructureHostPlacement,
   WorkspaceStructureProject,
 } from "@/projects/workspace-structure";
-import { projectDisplayNameFromProjectId } from "@/utils/project-display-name";
+import {
+  normalizeCurrentBranch,
+  projectNameForWorkspace,
+} from "@/components/sidebar/workspace-meta-row/workspace-meta-facts";
 import { aggregateSidebarStateBuckets } from "@/utils/sidebar-agent-state";
 import { shortenPath } from "@/utils/shorten-path";
 import type { WorkspaceAgentActivity } from "@/utils/workspace-agent-activity";
@@ -36,9 +39,16 @@ export interface SidebarWorkspacePlacement {
 export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlacement {
   statusBucket: SidebarStateBucket;
   statusEnteredAt: Date | null;
+  /** Everything the workspace's agents wait on, from the descriptor. 0 from an older daemon. */
+  waitingOn: number;
+  /** The workspace's active heartbeats, from the descriptor. 0 from an older daemon. */
+  heartbeatCount: number;
 }
 
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
+  // The times the Created and Last prompt sorts order by. Null from a host that predates them.
+  createdAt: Date | null;
+  lastUserMessageAt: Date | null;
   workspaceDirectory: string;
   workspaceDirectoryLabel: string;
   // Raw user-set title (null when the name is derived from branch/directory).
@@ -58,10 +68,11 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   /** When a heartbeat on one of its chats next fires. */
   nextRunAt: string | null;
   /** The job its working chat waits on ("" when unnamed); null when it is not waiting. */
-  waitingOn: string | null;
-  // The background jobs and subagents a settled chat waits on: the row reads running with an
-  // hourglass. Null while the chat works, asks you, or has nothing running.
-  waiting: WorkspaceWait | null;
+  waitingOnJob: string | null;
+  /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). */
+  paused?: boolean;
   // A new main agent here that the user has not opened yet: the row shows a "New" tag.
   isNew?: boolean;
 }
@@ -134,22 +145,6 @@ export function areSidebarWorkspaceSessionsEqual(
   return true;
 }
 
-function projectNameForWorkspace(workspace: WorkspaceDescriptor): string {
-  return (
-    workspace.projectCustomName ??
-    workspace.projectDisplayName ??
-    projectDisplayNameFromProjectId(workspace.projectId)
-  );
-}
-
-function normalizeCurrentBranch(currentBranch: string | null | undefined): string | null {
-  if (!currentBranch) {
-    return null;
-  }
-  const trimmed = currentBranch.trim();
-  return trimmed.length === 0 || trimmed === "HEAD" ? null : trimmed;
-}
-
 export function createSidebarWorkspaceEntry(input: {
   serverId: string;
   workspace: WorkspaceDescriptor;
@@ -180,6 +175,10 @@ export function createSidebarWorkspaceEntry(input: {
     currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
+    waitingOn: input.workspace.waitingOn ?? 0,
+    heartbeatCount: input.workspace.heartbeatCount ?? 0,
+    createdAt: input.workspace.createdAt,
+    lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(
@@ -190,9 +189,18 @@ export function createSidebarWorkspaceEntry(input: {
     archiveUnpushedCommitCount: input.workspace.gitRuntime?.aheadOfOrigin ?? null,
     scripts: input.workspace.scripts,
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),
+    ...activityFields(activity),
+  };
+}
+
+function activityFields(
+  activity: WorkspaceAgentActivity | undefined,
+): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "isNew"> {
+  return {
     nextRunAt: activity?.nextRunAt ?? null,
-    waitingOn: activity?.waitingOn ?? null,
-    waiting: effectiveStatus.waiting,
+    waitingOnJob: activity?.waitingOn ?? null,
+    steps: activity?.steps ?? null,
+    paused: activity?.paused === true,
     isNew: activity?.hasUnseenAgent ?? false,
   };
 }
@@ -202,6 +210,8 @@ const EMPTY_WORKSPACE_LABELS: string[] = [];
 export interface ProjectStatusSession {
   workspaces: Map<string, WorkspaceDescriptor>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  /** Subagent workspace id -> its parent's workspace id; only the chat list reads it. */
+  workspaceParents?: ReadonlyMap<string, string>;
 }
 
 export interface ProjectStatusInput {
@@ -247,9 +257,12 @@ function forEachKnownProjectWorkspace(
 }
 
 interface ProjectWorkspaceStatus {
+  serverId: string;
+  workspace: WorkspaceDescriptor;
   status: SidebarStateBucket;
-  /** Running, but the chat waits: on the job its turn is blocked on, or on its jobs and subagents. */
+  /** Running, but its turn is blocked on a job. */
   waiting: boolean;
+  activity: WorkspaceAgentActivity | undefined;
 }
 
 function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWorkspaceStatus[] {
@@ -261,11 +274,14 @@ function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWork
       pendingCreateAttempts: input.pendingCreateAttempts,
       workspaceAgentActivity: session.workspaceAgentActivity,
     });
-    const blockedOnJob =
-      (session.workspaceAgentActivity.get(workspace.id)?.waitingOn ?? null) !== null;
+    const activity = session.workspaceAgentActivity.get(workspace.id);
+    const blockedOnJob = (activity?.waitingOn ?? null) !== null;
     statuses.push({
+      serverId,
+      workspace,
       status: effective.status,
-      waiting: effective.status === "running" && (blockedOnJob || effective.waiting !== null),
+      waiting: effective.status === "running" && blockedOnJob,
+      activity,
     });
   });
   return statuses;
@@ -341,8 +357,50 @@ export interface ProjectStatusCounts {
   attention: number;
   /** Working on its own turn. */
   running: number;
-  /** Running, but only waiting on background jobs or subagents. */
+  /** Waiting on background jobs or subagents, or running with its turn blocked on a job. */
   waiting: number;
+}
+
+const PROJECT_STATUS_COUNT_KEYS = [
+  "needsInput",
+  "failed",
+  "attention",
+  "running",
+  "waiting",
+] as const satisfies readonly (keyof ProjectStatusCounts)[];
+
+// Listing every key through `satisfies` keeps a new count from being forgotten here;
+// the type below fails to compile when a key is missing.
+type MissingCountKeys = Exclude<
+  keyof ProjectStatusCounts,
+  (typeof PROJECT_STATUS_COUNT_KEYS)[number]
+>;
+const assertAllCountKeys: [MissingCountKeys] extends [never] ? true : never = true;
+void assertAllCountKeys;
+
+export function sameProjectStatusCounts(a: ProjectStatusCounts, b: ProjectStatusCounts): boolean {
+  return PROJECT_STATUS_COUNT_KEYS.every((key) => a[key] === b[key]);
+}
+
+/** The dotted status a project status count tallies. */
+export type ProjectStatusKind = keyof ProjectStatusCounts;
+
+/** Which dot a workspace gets on the project strip; null for a done chat already opened. */
+function projectStatusKind(entry: ProjectWorkspaceStatus): ProjectStatusKind | null {
+  switch (entry.status) {
+    case "needs_input":
+      return "needsInput";
+    case "failed":
+      return "failed";
+    case "attention":
+      return "attention";
+    case "running":
+      return entry.waiting ? "waiting" : "running";
+    case "waiting":
+      return "waiting";
+    default:
+      return null;
+  }
 }
 
 export function countProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectStatusCounts {
@@ -353,14 +411,94 @@ export function countProjectWorkspaceStatuses(input: ProjectStatusInput): Projec
     running: 0,
     waiting: 0,
   };
-  for (const { status, waiting } of collectProjectWorkspaceStatuses(input)) {
-    if (status === "needs_input") counts.needsInput += 1;
-    else if (status === "failed") counts.failed += 1;
-    else if (status === "attention") counts.attention += 1;
-    else if (status === "running" && waiting) counts.waiting += 1;
-    else if (status === "running") counts.running += 1;
+  for (const entry of collectProjectWorkspaceStatuses(input)) {
+    const kind = projectStatusKind(entry);
+    if (kind) counts[kind] += 1;
   }
   return counts;
+}
+
+/** One chat behind a project's status dots: what the project menu and the rail peek list. */
+export interface ProjectStatusChat {
+  workspaceKey: string;
+  serverId: string;
+  workspaceId: string;
+  name: string;
+  kind: ProjectStatusKind;
+  /** "3 of 7 steps" while it works through its own to-do list. */
+  steps: { completed: number; total: number } | null;
+  /** The job its turn is blocked on ("" when unnamed); null when it is not blocked on one. */
+  waitingOn: string | null;
+  /**
+   * Its row is not on screen in the sidebar list: folded under its parent chat's row, or its
+   * project row is collapsed.
+   */
+  hidden: boolean;
+}
+
+export interface ProjectStatusChatsInput extends ProjectStatusInput {
+  /** Threads whose subagent rows the user unfolded; every other thread folds them. */
+  expandedThreadKeys?: ReadonlySet<string>;
+  projectCollapsed?: boolean;
+}
+
+/**
+ * The chats behind a project's status dots, in dot order: asking you, failed, done, working,
+ * waiting. Built from the same pass as `countProjectWorkspaceStatuses`, so the list and the dots
+ * never disagree.
+ */
+export function listProjectStatusChats(input: ProjectStatusChatsInput): ProjectStatusChat[] {
+  const projectWorkspaceKeys = new Set(input.workspaces.map((entry) => entry.workspaceKey));
+  const chats: ProjectStatusChat[] = [];
+  for (const entry of collectProjectWorkspaceStatuses(input)) {
+    const kind = projectStatusKind(entry);
+    if (!kind) continue;
+    chats.push({
+      workspaceKey: `${entry.serverId}:${entry.workspace.id}`,
+      serverId: entry.serverId,
+      workspaceId: entry.workspace.id,
+      name: entry.workspace.name,
+      kind,
+      steps: kind === "running" ? (entry.activity?.steps ?? null) : null,
+      waitingOn: kind === "waiting" ? (entry.activity?.waitingOn ?? null) : null,
+      hidden:
+        input.projectCollapsed === true ||
+        isFoldedUnderThread({
+          serverId: entry.serverId,
+          workspaceId: entry.workspace.id,
+          parents: input.sessions[entry.serverId]?.workspaceParents,
+          projectWorkspaceKeys,
+          expandedThreadKeys: input.expandedThreadKeys,
+        }),
+    });
+  }
+  // Array sort is stable, so chats of one status keep the sidebar's order.
+  return chats.sort(
+    (a, b) => PROJECT_STATUS_COUNT_KEYS.indexOf(a.kind) - PROJECT_STATUS_COUNT_KEYS.indexOf(b.kind),
+  );
+}
+
+/**
+ * Whether the sidebar folds this workspace's row under a thread row: some parent up its chain is
+ * in the same project and not unfolded. The same rule as `createWorkspaceRowNester`.
+ */
+function isFoldedUnderThread(input: {
+  serverId: string;
+  workspaceId: string;
+  parents: ReadonlyMap<string, string> | undefined;
+  projectWorkspaceKeys: ReadonlySet<string>;
+  expandedThreadKeys: ReadonlySet<string> | undefined;
+}): boolean {
+  const seen = new Set<string>([input.workspaceId]);
+  let parentId = input.parents?.get(input.workspaceId);
+  while (parentId !== undefined && !seen.has(parentId)) {
+    const parentKey = `${input.serverId}:${parentId}`;
+    if (!input.projectWorkspaceKeys.has(parentKey)) return false;
+    if (!input.expandedThreadKeys?.has(parentKey)) return true;
+    seen.add(parentId);
+    parentId = input.parents?.get(parentId);
+  }
+  return false;
 }
 
 /** One bounded projection per sidebar; unchanged placements survive project reordering. */

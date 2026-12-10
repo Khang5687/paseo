@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -9,7 +9,8 @@ import Animated, {
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useTranslation } from "react-i18next";
-import { ChevronUp, SquareTerminal } from "lucide-react-native";
+import ChevronUp from "lucide-react-native/icons/chevron-up";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
 import { Button } from "@/components/ui/button";
@@ -24,6 +25,7 @@ import {
   lastPrintedLine,
   PHONE_DRAWER_BAR_HEIGHT,
   phoneDrawerSnapHeight,
+  resolveShownPhoneDrawerSnap,
   settlePhoneDrawerDrag,
   type PhoneDrawerSnap,
 } from "./model";
@@ -58,7 +60,26 @@ export function PhoneTerminalDrawer({
   const { t } = useTranslation();
   const { view, setPhoneSnap } = drawer;
   const [containerHeight, setContainerHeight] = useState(0);
-  const snap: PhoneDrawerSnap | null = open ? view.phoneSnap : null;
+  const topOverlayInset = useStreamTopOverlayInset();
+  const space = useMemo(
+    () => ({ containerHeight, topInset: topOverlayInset }),
+    [containerHeight, topOverlayInset],
+  );
+
+  // The keyboard state at its boundaries, never per frame: `layoutShift` stays up until a
+  // closing keyboard is gone, so the half split never comes back into a keyboard still on screen.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const { layoutShift } = useKeyboardShift();
+  useAnimatedReaction(
+    () => layoutShift.value > 0,
+    (shown, previous) => {
+      if (shown !== previous) scheduleOnRN(setKeyboardOpen, shown);
+    },
+  );
+
+  const snap: PhoneDrawerSnap | null = open
+    ? resolveShownPhoneDrawerSnap({ snap: view.phoneSnap, keyboardOpen, drawerFocused: focused })
+    : null;
   const sheetHeight = useSharedValue(0);
   const dragStartHeight = useSharedValue(0);
 
@@ -67,30 +88,9 @@ export function PhoneTerminalDrawer({
   }, []);
 
   useEffect(() => {
-    const target =
-      snap === null || snap === "chat" ? 0 : phoneDrawerSnapHeight(snap, containerHeight);
+    const target = snap === null || snap === "chat" ? 0 : phoneDrawerSnapHeight(snap, space);
     sheetHeight.value = withTiming(target, SNAP_ANIMATION);
-  }, [containerHeight, sheetHeight, snap]);
-
-  // The composer rides up with the keyboard. With the sheet at half height there is no room for
-  // both, so the side the person touched last keeps the screen: the terminal goes full screen,
-  // the chat folds the terminal to its bar.
-  const focusedRef = useRef(focused);
-  focusedRef.current = focused;
-  const snapRef = useRef(snap);
-  snapRef.current = snap;
-  const handleKeyboardShown = useCallback(() => {
-    if (snapRef.current !== "half") return;
-    setPhoneSnap(focusedRef.current ? "full" : "bar");
-  }, [setPhoneSnap]);
-  const { layoutShift } = useKeyboardShift();
-  useAnimatedReaction(
-    () => layoutShift.value > 0,
-    (shown, previous) => {
-      if (shown && previous === false) scheduleOnRN(handleKeyboardShown);
-    },
-    [handleKeyboardShown],
-  );
+  }, [sheetHeight, snap, space]);
 
   const dragFrom = snap === "bar" || snap === "full" ? snap : "half";
   const dragGesture = useMemo(
@@ -102,22 +102,23 @@ export function PhoneTerminalDrawer({
         })
         .onUpdate((event) => {
           const next = dragStartHeight.value - event.translationY;
-          sheetHeight.value = Math.min(containerHeight, Math.max(PHONE_DRAWER_BAR_HEIGHT, next));
+          sheetHeight.value = Math.min(
+            phoneDrawerSnapHeight("full", space),
+            Math.max(PHONE_DRAWER_BAR_HEIGHT, next),
+          );
         })
         .onEnd((event) => {
           const settled = settlePhoneDrawerDrag({
             from: dragFrom,
             height: sheetHeight.value,
             velocityY: event.velocityY,
-            containerHeight,
+            space,
+            keyboardOpen,
           });
-          sheetHeight.value = withTiming(
-            phoneDrawerSnapHeight(settled, containerHeight),
-            SNAP_ANIMATION,
-          );
+          sheetHeight.value = withTiming(phoneDrawerSnapHeight(settled, space), SNAP_ANIMATION);
           scheduleOnRN(setPhoneSnap, settled);
         }),
-    [containerHeight, dragFrom, dragStartHeight, setPhoneSnap, sheetHeight],
+    [dragFrom, dragStartHeight, keyboardOpen, setPhoneSnap, sheetHeight, space],
   );
   const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }));
   let chatInset = 0;
@@ -125,10 +126,9 @@ export function PhoneTerminalDrawer({
     chatInset = PHONE_DRAWER_BAR_HEIGHT;
   } else if (snap === "half" || snap === "full") {
     // Full screen covers the chat; it keeps its half-height layout underneath.
-    chatInset = phoneDrawerSnapHeight("half", containerHeight);
+    chatInset = phoneDrawerSnapHeight("half", space);
   }
 
-  const topOverlayInset = useStreamTopOverlayInset();
   const handleShowChat = useCallback(() => setPhoneSnap("chat"), [setPhoneSnap]);
   const handleShowTerminal = useCallback(() => setPhoneSnap("full"), [setPhoneSnap]);
   const handleExpand = useCallback(() => setPhoneSnap("half"), [setPhoneSnap]);

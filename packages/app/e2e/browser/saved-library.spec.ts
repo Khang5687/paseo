@@ -2,13 +2,17 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
-import { clickSessionRow, openSessions } from "../support/helpers/archive-tab";
-import { addConnectedHostAndReload, waitForConnectedHost } from "../support/helpers/hosts";
+import {
+  addConnectedHostAndReload,
+  openHostWorkspaceFromSidebar,
+  waitForConnectedHost,
+} from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { seedWorkspace } from "../support/helpers/seed-client";
 
 // A file opened once on the phone lands in "Saved on this device" without asking. With its host
-// asleep and the browser offline, the sidebar row lists it and it opens from the saved copy.
+// asleep and the browser offline, the sidebar's More sheet lists it and it opens from the saved copy.
 test.use({ hasTouch: true });
 
 const PLAN = "notes/plan.md";
@@ -50,8 +54,10 @@ test.describe("Saved on this device", () => {
         serverId: mac.serverId,
         endpoint: `localhost:${mac.port}`,
       });
-      await openSessions(page);
-      await clickSessionRow(page, "Saved library");
+      await openHostWorkspaceFromSidebar(page, {
+        serverId: mac.serverId,
+        workspaceId: workspace.workspaceId,
+      });
       await page.setViewportSize({ width: 390, height: 844 });
       const link = page.getByTestId("assistant-message").getByText(PLAN, { exact: true });
       await expect(link).toBeVisible({ timeout: 60_000 });
@@ -66,10 +72,11 @@ test.describe("Saved on this device", () => {
       await page.context().setOffline(true);
 
       await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
-      const row = page.locator('[data-testid="sidebar-saved"]:visible').first();
+      const sheet = await openPhoneMoreSheet(page);
+      const row = sheet.getByTestId("sidebar-saved");
       await expect(row).toContainText("Saved on this device");
-      await expect(page.locator('[data-testid="sidebar-saved-count"]:visible')).toHaveText("1");
-      // Screenshots wait for the drawer to finish sliding.
+      await expect(sheet.getByTestId("sidebar-saved-count")).toHaveText("1");
+      // Screenshots wait for the sheet to finish sliding.
       await expect(row).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: test.info().outputPath("sidebar-saved-row.png") });
 
@@ -78,7 +85,7 @@ test.describe("Saved on this device", () => {
       const savedRow = library.getByTestId("offline-files-row").filter({ hasText: "plan.md" });
       // The row names the device the file came from; the folder stays on the file's own page.
       await expect(savedRow).toContainText("Mac box", { timeout: 15_000 });
-      await expect(row).not.toBeInViewport();
+      await expect(row).toBeHidden();
       await page.screenshot({ path: test.info().outputPath("saved-library-list.png") });
 
       await savedRow.tap();

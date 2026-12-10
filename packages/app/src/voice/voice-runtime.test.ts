@@ -6,11 +6,16 @@ import type {
   WakeWordDetector,
   WakeWordDetectorOptions,
 } from "@/voice/wake-word/wake-word-detector-types";
+import { loadThinkingCue } from "@/voice/thinking-cue";
 import { REALTIME_VOICE_VAD_CONFIG } from "@/voice/realtime-voice-config";
 
 const CUE_MIME_TYPE = "audio/pcm;rate=16000;bits=16";
 const THINKING_TONE_MIN_SILENCE_MS = 1500;
 const SEGMENT_MIME_TYPE = "audio/pcm;rate=24000;bits=16";
+
+// Resolved before fake timers install so cue loading never waits on real module IO.
+const preloadedCue = await loadThinkingCue();
+const loadPreloadedCue = async () => preloadedCue;
 
 function createAudioEngineMock(): AudioEngine {
   return {
@@ -77,15 +82,17 @@ function createRuntime(options?: {
   wakeWordDetector?: WakeWordDetector;
 }) {
   const engine = options?.engine ?? createAudioEngineMock();
+  const deactivateKeepAwake = vi.fn().mockResolvedValue(undefined);
   const runtime = createVoiceRuntime({
     engine,
     getServerInfo: options?.getServerInfo ?? (() => createServerInfo()),
     activateKeepAwake: vi.fn().mockResolvedValue(undefined),
-    deactivateKeepAwake: vi.fn().mockResolvedValue(undefined),
+    deactivateKeepAwake,
     wakeWordDetector: options?.wakeWordDetector,
+    loadThinkingCue: loadPreloadedCue,
   });
 
-  return { runtime, engine };
+  return { runtime, engine, deactivateKeepAwake };
 }
 
 describe("voice runtime", () => {
@@ -636,6 +643,21 @@ describe("voice runtime", () => {
     expect(engine.stopCapture).toHaveBeenCalled();
     expect(runtime.getSnapshot().phase).toBe("disabled");
     expect(runtime.shouldPlayVoiceAudio("server-1")).toBe(false);
+  });
+
+  it("releases the microphone and wake lock when the daemon rejects stopping voice mode", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime, engine, deactivateKeepAwake } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    vi.mocked(adapter.setVoiceMode).mockRejectedValue(new Error("socket closed"));
+
+    await expect(runtime.stopVoice()).rejects.toThrow("socket closed");
+
+    expect(engine.stopCapture).toHaveBeenCalled();
+    expect(deactivateKeepAwake).toHaveBeenCalled();
+    expect(runtime.getSnapshot().phase).toBe("disabled");
   });
 
   it("rolls daemon voice mode back when capture fails after enabling it", async () => {

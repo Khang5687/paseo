@@ -24,6 +24,8 @@ export type PluginWorkspaceTabTarget =
       pluginId: string;
       panelId: string;
       context: "workspace";
+      params?: Record<string, string | number>;
+      identityKey?: string;
     }
   | {
       kind: "plugin";
@@ -31,11 +33,19 @@ export type PluginWorkspaceTabTarget =
       panelId: string;
       context: "agent";
       agentId: string;
+      params?: Record<string, string | number>;
+      identityKey?: string;
     };
 
 export type WorkspaceTabTarget =
   | { kind: "new_tab" }
-  | { kind: "draft"; draftId: string; setup?: WorkspaceDraftTabSetup }
+  | {
+      kind: "draft";
+      draftId: string;
+      setup?: WorkspaceDraftTabSetup;
+      /** Applied to the agent the draft creates on Send. */
+      labels?: Record<string, string>;
+    }
   | { kind: "agent"; agentId: string }
   | { kind: "provider_subagent"; parentAgentId: string; subagentId: string }
   | { kind: "terminal"; terminalId: string }
@@ -66,4 +76,18 @@ export function buildWorkspaceTabPersistenceKey(input: {
     return null;
   }
   return `${serverId}:${workspaceId}`;
+}
+
+/** The inverse of {@link buildWorkspaceTabPersistenceKey}. Server ids contain no colon. */
+export function parseWorkspaceTabPersistenceKey(
+  workspaceKey: string,
+): { serverId: string; workspaceId: string } | null {
+  const separator = workspaceKey.indexOf(":");
+  if (separator <= 0 || separator === workspaceKey.length - 1) {
+    return null;
+  }
+  return {
+    serverId: workspaceKey.slice(0, separator),
+    workspaceId: workspaceKey.slice(separator + 1),
+  };
 }

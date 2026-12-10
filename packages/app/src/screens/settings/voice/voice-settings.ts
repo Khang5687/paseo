@@ -1,12 +1,19 @@
-import type {
-  LocalSpeechModel,
-  SpeechSettings,
-  SpeechSettingsPatch,
+import {
+  DEFAULT_OPENROUTER_ELEVENLABS_VOICE,
+  OPENROUTER_ELEVENLABS_VOICES,
+  type LocalSpeechModel,
+  type SpeechSettings,
+  type SpeechSettingsPatch,
 } from "@getpaseo/protocol/speech/rpc-schemas";
 
 // What the Voice page needs to know about speech providers and models, kept free of React
 // so the option lists and model states are testable on their own.
 
+/**
+ * Which key the host holds for ElevenLabs: `direct` is ELEVENLABS_API_KEY, `openrouter` is
+ * OPENROUTER_API_KEY. Absent from hosts that predate the OpenRouter route.
+ */
+export type ElevenLabsRoute = "direct" | "openrouter";
 export type SpeechProvider = "local" | "openai" | "elevenlabs";
 export type SpeechModelKind = "stt" | "tts";
 
@@ -49,7 +56,13 @@ export type SpeechSite =
       language?: string;
       voice?: string;
     }
-  | { provider: "elevenlabs"; hasApiKey: boolean; voice?: string; language?: undefined }
+  | {
+      provider: "elevenlabs";
+      hasApiKey: boolean;
+      route?: ElevenLabsRoute;
+      voice?: string;
+      language?: undefined;
+    }
   | { provider: "unknown"; id: string };
 
 type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["voiceMode"]["tts"];
@@ -83,6 +96,8 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
     return {
       provider: "elevenlabs",
       hasApiKey: settings.hasApiKey === true,
+      route:
+        settings.route === "direct" || settings.route === "openrouter" ? settings.route : undefined,
       voice: text(settings.voice),
     };
   }
@@ -161,6 +176,18 @@ export function buildOpenAiVoiceOptions(selected: string): SpeechModelOption[] {
   );
 }
 
+/** The voice the OpenRouter route speaks: a saved name it knows, else Sarah. */
+export function resolveOpenRouterVoice(voice: string | undefined): string {
+  const name = voice?.toLowerCase();
+  return (
+    OPENROUTER_ELEVENLABS_VOICES.find((candidate) => candidate === name) ??
+    DEFAULT_OPENROUTER_ELEVENLABS_VOICE
+  );
+}
+
+export const OPENROUTER_VOICE_OPTIONS: readonly SpeechModelOption[] =
+  OPENROUTER_ELEVENLABS_VOICES.map((voice) => ({ value: voice, label: voice }));
+
 function withSelected(options: SpeechModelOption[], selected: string): SpeechModelOption[] {
   if (!selected || options.some((option) => option.value === selected)) return options;
   return [...options, { value: selected, label: selected }];
@@ -170,7 +197,7 @@ function withSelected(options: SpeechModelOption[], selected: string): SpeechMod
 export type SpeechSiteSummary =
   | { kind: "local"; model: string | null }
   | { kind: "openai"; model: string; missingKey: boolean }
-  | { kind: "elevenlabs"; missingKey: boolean }
+  | { kind: "elevenlabs"; missingKey: boolean; route?: ElevenLabsRoute }
   | { kind: "unknown"; provider: string };
 
 export function summarizeSpeechSite(input: {
@@ -193,7 +220,7 @@ export function summarizeSpeechSite(input: {
         missingKey: !site.hasApiKey && !input.envOverrides[speechSiteFieldPath(siteId, "apiKey")],
       };
     case "elevenlabs":
-      return { kind: "elevenlabs", missingKey: !site.hasApiKey };
+      return { kind: "elevenlabs", missingKey: !site.hasApiKey, route: site.route };
     case "unknown":
       return { kind: "unknown", provider: site.id };
   }

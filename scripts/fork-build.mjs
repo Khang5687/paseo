@@ -5,8 +5,10 @@
 //   node scripts/fork-build.mjs --pr 81 --pr 83   sync upstream, merge those PRs in that order,
 //                                                 check once, push, then build everything
 //   node scripts/fork-build.mjs                   no PRs: sync and build what main has
-//   --no-e2e       check without the Playwright specs
+//   --no-e2e       check without the Playwright specs (always local)
+//   --no-github    check here instead of on GitHub Actions
 //   --no-android   skip the APK
+//   --no-mac-publish   do not put the Mac app on the GitHub `mac-updates` release
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
 //
 // 1. Free disk must be at least 8 GB.
@@ -15,14 +17,22 @@
 //    build goes on without the sync.
 // 3. Merge each PR with `git merge --no-ff origin/<branch> -m "Merge #N: <title>"`. Drafts, closed
 //    PRs and conflicting ones are skipped and listed.
-// 4. fork-prepare (install/build only what changed), then ONE fork-check (e2e included) on the
-//    merged result. Main is pushed only when it passes; when it fails nothing is pushed and the
-//    merges stay on local main for inspection.
+// 4. The check on the merged result: typecheck, lint, unit tests and e2e specs run on GitHub Actions
+//    (fork-check-github.mjs, .github/workflows/fork-check.yml: the merged commit goes to a throwaway
+//    branch fork-check/<time>, deleted afterwards) while fork-prepare runs here. Actions off, the
+//    workflow missing from main, GitHub unreachable or the run too slow fall back to the local
+//    `fork-check --e2e`, and the summary says so. Main is pushed only when it passes; when it fails
+//    nothing is pushed and the merges stay on local main for inspection.
 // 5. Desktop build (fork-update.sh --build-only), remote daemon builds and the APK
 //    (fork-android-apk.mjs) at the same time; the APK waits for the desktop build when the disk
 //    cannot hold both. Nothing is installed and no daemon is restarted. On Linux the desktop build
 //    is the Mac app tarball (fork-mac-app.mjs), written to the log dir for the Mac to fetch, and a
 //    `local` line in ~/.paseo-fork-remotes builds this machine's own fork daemon.
+// 6. The update feed (scripts/fork-updates-feed.mjs, docs/fork-updates.md): one record per built
+//    main, so phones and Mac windows offer the build. Test-only builds publish no app.
+// 7. A record that offers the Mac app also goes to the GitHub release `mac-updates`
+//    (scripts/fork-mac-publish.mjs) for Macs that cannot reach this host. A failure is one
+//    summary line, never a failed build.
 //
 // Logs and the summary go to ~/.paseo-fork-build/<time>/. Exit codes: 0 pushed and every build
 // passed, 1 something failed (see the summary), 4 not enough disk. When PASEO_FORK_BUILD_RESULT
@@ -42,13 +52,19 @@ import {
   gitRoot,
   MIN_FREE_GB,
   planBuilds,
+  GITHUB_CHECK_WORKFLOW,
 } from "./fork-build-lib.mjs";
+import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
+import { loadFeatures } from "./fork-lib.mjs";
+import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
 
 const { values: args } = parseArgs({
   options: {
     pr: { type: "string", multiple: true, default: [] },
     "no-e2e": { type: "boolean", default: false },
     "no-android": { type: "boolean", default: false },
+    "no-github": { type: "boolean", default: false },
+    "no-mac-publish": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -237,29 +253,70 @@ for (const pr of prs) {
 if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
 for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
-// 4. One check, then push.
+// 4. One check, then push. The e2e check runs on GitHub Actions (fork-check.yml, 8 shards) while
+// fork-prepare runs here for the builds in step 5; any reason it cannot run there falls back to the
+// local fork-check, as before. --no-e2e and --no-github check locally.
 const changed = synced || last !== null;
 const checkReport = path.join(logDir, "fork-check.md");
+const useGithub = !args["no-e2e"] && !args["no-github"];
 if (dryRun) {
   step("prepare", "node", ["scripts/fork-prepare.mjs", "--dry-run"]);
-  timer.record("fork-check", 0, `would run${args["no-e2e"] ? " (no e2e)" : " with e2e"}`);
+  let plan = "would run locally (no e2e)";
+  if (!args["no-e2e"]) {
+    plan = useGithub
+      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, 8 e2e shards), delete the branch; local fork-check --e2e if GitHub cannot run it`
+      : "would run locally with e2e (--no-github)";
+  }
+  timer.record("fork-check", 0, plan);
+  summary.push(`- Check: ${plan}.`);
 } else if (!changed) {
   timer.record("fork-check", 0, "skipped: main unchanged since it was pushed");
   summary.push(
     `- Check: skipped, nothing merged; main ${startSha} was checked when it was pushed.`,
   );
 } else {
+  const mergedSha = git(["rev-parse", "HEAD"]).out;
+  const githubStart = useGithub
+    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log })
+    : null;
+  // The throwaway branch and a running check never outlive this process, whatever finish() does.
+  if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);
   if (step("prepare", "node", ["scripts/fork-prepare.mjs"]) !== 0) {
     summary.push("- Stopped: fork-prepare failed (see above). Nothing pushed.");
     finish(1);
   }
-  const checkArgs = ["scripts/fork-check.mjs", "--report", checkReport];
-  // A failed unit check already means nothing is pushed; the e2e run would only add time.
-  if (!args["no-e2e"]) checkArgs.push("--e2e", "--bail");
-  const status = step("fork-check", "node", checkArgs);
-  const report = existsSync(checkReport)
-    ? readFileSync(checkReport, "utf8").trim()
-    : `fork-check crashed (exit ${status}).`;
+
+  let status = null;
+  let report = null;
+  let fallbackReason = githubStart?.kind === "fallback" ? githubStart.reason : null;
+  if (githubStart?.kind === "started") {
+    const waitStart = Date.now();
+    const result = await waitGithubCheck(githubStart.handle, {
+      features: loadFeatures(root),
+      logDir,
+      head: git(["log", "-1", "--format=%h %s"]).out,
+    });
+    timer.record("fork-check (GitHub)", (Date.now() - waitStart) / 1000, result.runUrl ?? "");
+    if (result.kind === "done") {
+      status = result.ok ? 0 : 1;
+      report = result.report.trim();
+    } else {
+      fallbackReason = result.reason;
+    }
+  }
+  if (status === null) {
+    if (fallbackReason !== null) {
+      log(`GitHub check not used: ${fallbackReason}; running the check here`);
+      summary.push(`- Check: GitHub Actions not used (${fallbackReason}); ran the local check.`);
+    }
+    const checkArgs = ["scripts/fork-check.mjs", "--report", checkReport];
+    // A failed unit check already means nothing is pushed; the e2e run would only add time.
+    if (!args["no-e2e"]) checkArgs.push("--e2e", "--bail");
+    status = step("fork-check", "node", checkArgs);
+    report = existsSync(checkReport)
+      ? readFileSync(checkReport, "utf8").trim()
+      : `fork-check crashed (exit ${status}).`;
+  }
   summary.push("", report, "");
   if (status !== 0) {
     summary.push(
@@ -331,14 +388,20 @@ function build(name, command, commandArgs, env = {}) {
 }
 
 // On Linux the Mac app tarball goes beside this run's logs; the Mac's fork-update.sh fetches it.
+// PASEO_FORK_BUILD_ID is baked into both apps, so each knows which feed record it is.
 const desktop = build("desktop", "scripts/fork-update.sh", ["--build-only"], {
   PASEO_FORK_MAC_APP_OUT: logDir,
+  PASEO_FORK_BUILD_ID: stamp,
 });
 const jobs = [
   desktop,
   ...hosts.map((host) => build(`remote ${host}`, "scripts/fork-remote-daemon.sh", [host, "build"])),
 ];
-const apk = () => build("android", "node", ["scripts/fork-android-apk.mjs"]);
+const apkPath = path.join(os.homedir(), "Downloads", "paseo-fork-main.apk");
+const apk = () =>
+  build("android", "node", ["scripts/fork-android-apk.mjs", "--out", apkPath], {
+    PASEO_FORK_BUILD_ID: stamp,
+  });
 if (plan.android === "parallel") jobs.push(apk());
 if (plan.android === "after-desktop") jobs.push(desktop.then(apk));
 const results = await Promise.all(jobs);
@@ -352,6 +415,48 @@ for (const result of results) {
     detail = `ok, Mac app ${path.join(logDir, "Paseo-mac-arm64.tgz")}`;
   }
   summary.push(`  - ${result.name}: ${detail} (log ${result.logPath})`);
+}
+
+// 6. The update feed.
+const built = (name) => results.some((result) => result.name === name && result.ok);
+let feedRecord = null;
+try {
+  feedRecord = await publishBuild({
+    root,
+    feedPath: defaultFeedPath(os.homedir()),
+    id: stamp,
+    builtAt: new Date().toISOString(),
+    apk: built("android") ? apkPath : null,
+    apkCopy: path.join(logDir, "Paseo-android-arm64.apk"),
+    mac:
+      built("desktop") && process.platform === "linux"
+        ? path.join(logDir, "Paseo-mac-arm64.tgz")
+        : null,
+  });
+  summary.push(
+    feedRecord
+      ? `- Update feed: phone ${feedRecord.phone ? "offered" : "not offered (no app change or no APK)"}, Mac ${feedRecord.mac ? "offered" : "not offered (no shipped change or no tarball)"}; ${feedRecord.changes.length} changes.`
+      : "- Update feed: this main was already published; unchanged.",
+  );
+} catch (error) {
+  summary.push(`- Update feed: NOT written: ${error instanceof Error ? error.message : error}`);
+}
+
+// 7. The Mac app on GitHub, for Macs that cannot reach this host (docs/fork-updates.md). A failure
+// is one summary line and never fails the build.
+if (feedRecord?.mac && !args["no-mac-publish"]) {
+  const publishLog = path.join(logDir, "mac-publish.log");
+  const published = spawnSync("node", ["scripts/fork-mac-publish.mjs", "--build", stamp], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  writeFileSync(publishLog, `${published.stdout ?? ""}${published.stderr ?? ""}`);
+  summary.push(
+    published.status === 0
+      ? `- Mac app on GitHub: published to the mac-updates release.`
+      : `- Mac app on GitHub: NOT published (${(published.stderr ?? "").trim().split("\n").pop() || published.error}); see ${publishLog}.`,
+  );
 }
 summary.push(
   "",

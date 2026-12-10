@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createOfflineFileSession, withSavedCopy } from "@/offline-files/session";
 import type { OfflineFile } from "@/offline-files/store";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { createDaemonFileSession } from "./daemon-session";
 import { FileHandle, type FileHandleSnapshot, type FileSession, type FileTarget } from "./handle";
@@ -17,7 +18,7 @@ export function useFileHandle(input: {
   offlineCopy?: OfflineFile | null;
 }): FileHandle | null {
   const { serverId, target, absolutePath, observing, offlineCopy = null } = input;
-  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
+  const client = useHostRuntimeClient(serverId);
   // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
   const workspaceFileEditing = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.workspaceFileEditing === true,

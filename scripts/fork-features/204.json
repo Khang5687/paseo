@@ -5,7 +5,7 @@
     "packages/protocol/src/question-withdraw.test.ts",
     "packages/server/src/server/agent/text-questions.test.ts",
     "packages/server/src/server/agent/agent-manager.test.ts",
-    "packages/app/src/questions/withdrawn-lines.test.ts",
+    "packages/app/src/questions/question-lines.test.ts",
     "packages/app/src/questions/answer-store.test.ts"
   ],
   "e2e": ["packages/app/e2e/browser/withdrawn-questions.spec.ts"]

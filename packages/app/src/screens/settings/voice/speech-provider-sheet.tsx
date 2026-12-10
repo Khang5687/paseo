@@ -10,7 +10,10 @@ import { Text, View, type PressableStateCallbackType } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Check, Download, Languages, Trash2 } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import Download from "lucide-react-native/icons/download";
+import Languages from "lucide-react-native/icons/languages";
+import Trash2 from "lucide-react-native/icons/trash";
 import type { LocalSpeechModel, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import {
@@ -45,6 +48,7 @@ import {
   speechProvidersFor,
   buildOpenAiModelOptions,
   buildOpenAiVoiceOptions,
+  OPENROUTER_VOICE_OPTIONS,
   formatLanguages,
   formatModelSize,
   getLocalModelState,
@@ -228,18 +232,42 @@ function ElevenLabsFields({ state, model }: FormProps) {
   return (
     <>
       {state.elevenLabsKeyMissing ? (
-        <Alert size="md" variant="warning" title={t("settings.voice.openai.missingKey")} />
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.elevenlabs.missingKeyHint")}
+        />
       ) : null}
       <SettingsCard>
-        <SettingsInput
-          label={t("settings.voice.elevenlabs.voiceId")}
-          labelAccessory={info}
-          hint={setByHint(t, state.fields.voice)}
-          initialValue={state.elevenLabsVoice}
-          onChangeText={model.setElevenLabsVoice}
-          placeholder={t("settings.voice.elevenlabs.voiceIdPlaceholder")}
-          disabled={state.fields.voice.readOnly}
-        />
+        {state.elevenLabsRoute ? (
+          <SettingsRow
+            label={t(`settings.voice.elevenlabs.route.${state.elevenLabsRoute}`)}
+            hint={t(`settings.voice.elevenlabs.routeHint.${state.elevenLabsRoute}`)}
+            testID="voice-elevenlabs-route"
+          />
+        ) : null}
+        {state.elevenLabsRoute === "openrouter" ? (
+          <SettingsSelect
+            label={t("settings.voice.voice")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            value={state.elevenLabsVoice}
+            options={OPENROUTER_VOICE_OPTIONS}
+            onValueChange={model.setElevenLabsVoice}
+            disabled={state.fields.voice.readOnly}
+          />
+        ) : (
+          <SettingsInput
+            label={t("settings.voice.elevenlabs.voiceId")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            initialValue={state.elevenLabsVoice}
+            onChangeText={model.setElevenLabsVoice}
+            placeholder={t("settings.voice.elevenlabs.voiceIdPlaceholder")}
+            disabled={state.fields.voice.readOnly}
+          />
+        )}
       </SettingsCard>
     </>
   );

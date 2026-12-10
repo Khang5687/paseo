@@ -3,16 +3,14 @@ import { ScrollView, Text, View, type PressableStateCallbackType } from "react-n
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import {
-  Check,
-  CheckCircle2,
-  Clock,
-  MoreVertical,
-  NotebookPen,
-  Pencil,
-  RotateCcw,
-  Trash2,
-} from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import CheckCircle2 from "lucide-react-native/icons/circle-check";
+import Clock from "lucide-react-native/icons/clock";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
+import Pencil from "lucide-react-native/icons/pencil";
+import RotateCcw from "lucide-react-native/icons/rotate-ccw";
+import Trash2 from "lucide-react-native/icons/trash";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { MenuHeader } from "@/components/headers/menu-header";
 import {

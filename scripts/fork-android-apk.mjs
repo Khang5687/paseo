@@ -84,6 +84,14 @@ const env = {
     (linux ? miseInstall("android-sdk") : path.join(os.homedir(), "Library/Android/sdk")),
   APP_VARIANT: "development",
   NODE_ENV: "production",
+  // The fork build this APK is (app.config.js extra.forkBuild), for the update feed
+  // (docs/fork-updates.md). fork-build.mjs passes its run's id.
+  PASEO_FORK_BUILD_SHA: execFileSync("git", ["rev-parse", "HEAD"], {
+    cwd: root,
+    encoding: "utf8",
+  }).trim(),
+  PASEO_FORK_BUILD_ID: process.env.PASEO_FORK_BUILD_ID ?? "",
+  PASEO_FORK_BUILD_TIME: new Date().toISOString(),
 };
 // Gradle installs the platform, build tools and NDK the app needs into ANDROID_HOME, but only
 // once their licenses are accepted there. mise's SDK starts with cmdline-tools alone.

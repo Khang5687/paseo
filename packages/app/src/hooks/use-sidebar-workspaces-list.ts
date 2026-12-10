@@ -1,4 +1,4 @@
-import { useHostFeatureMap } from "@/runtime/host-features";
+import { useHostFeatureAvailabilityMap } from "@/runtime/host-features";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -7,16 +7,21 @@ import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
 import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import { useWorkspaceStructure } from "@/stores/session-store-hooks";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
+import { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import {
   createSidebarWorkspacePlacementSelector,
   computeSidebarOrderUpdates,
   countProjectWorkspaceStatuses,
   deriveProjectActivity,
+  listProjectStatusChats,
+  type ProjectStatusChat,
   deriveProjectStatus,
   deriveSidebarLoadingState,
   type ProjectStatusCounts,
+  sameProjectStatusCounts,
   type ProjectStatusSession,
   type ProjectStatusSummary,
   type SidebarProjectEntry,
@@ -37,6 +42,7 @@ export {
   deriveProjectStatus,
   deriveSidebarLoadingState,
   shouldShowSidebarHostLabels,
+  type ProjectStatusChat,
   type ProjectStatusCounts,
   type ProjectStatusSummary,
   type SidebarLoadingState,
@@ -115,16 +121,36 @@ export function useSidebarProjectStatusCounts(
     [pendingCreateAttempts, workspaces],
   );
 
-  return useStoreWithEqualityFn(useSessionStore, selector, sameStatusCounts);
+  return useStoreWithEqualityFn(useSessionStore, selector, sameProjectStatusCounts);
 }
 
-function sameStatusCounts(a: ProjectStatusCounts, b: ProjectStatusCounts) {
-  return (
-    a.needsInput === b.needsInput &&
-    a.failed === b.failed &&
-    a.attention === b.attention &&
-    a.running === b.running
+/**
+ * The chats behind a project's status dots, for the project menu and the rail peek. Mount it only
+ * while one of those is open: unlike the counts it rebuilds a list on every session update.
+ */
+export function useSidebarProjectStatusChats(project: SidebarProjectEntry): ProjectStatusChat[] {
+  const pendingCreateAttempts = useStoreWithEqualityFn(
+    useCreateFlowStore,
+    (state) => state.pendingByDraftId,
+    workspaceEqualityFns.deep,
   );
+  const expandedThreadKeys = useSidebarCollapsedSectionsStore((state) => state.expandedThreadKeys);
+  const projectCollapsed = useSidebarCollapsedSectionsStore((state) =>
+    state.collapsedProjectKeys.has(project.viewKey),
+  );
+  const { workspaces } = project;
+  const selector = useCallback(
+    (state: { sessions: Record<string, ProjectStatusSession | undefined> }) =>
+      listProjectStatusChats({
+        workspaces,
+        sessions: state.sessions,
+        pendingCreateAttempts,
+        expandedThreadKeys,
+        projectCollapsed,
+      }),
+    [expandedThreadKeys, pendingCreateAttempts, projectCollapsed, workspaces],
+  );
+  return useStoreWithEqualityFn(useSessionStore, selector, workspaceEqualityFns.deep);
 }
 
 const QUIET_CLOCK_TICK_MS = 60 * 60 * 1000;
@@ -249,11 +275,13 @@ export function useSidebarWorkspacesList(options?: {
 
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
-  const sortSupport = useHostFeatureMap(directoryServerIds, "workspaceSortTimes");
-  const workspaceSortSupported = [...sortSupport.values()].every(Boolean);
+  const sortSupport = useHostFeatureAvailabilityMap(directoryServerIds, "workspaceSortTimes");
+  // Cached workspaces are visible before their host sends server info.
+  const workspaceSortSupported = ![...sortSupport.values()].includes(false);
+  const projectSort = resolveProjectSort(workspaceSort);
   const sort =
-    groupMode === "project" && (workspaceSort === "manual" || workspaceSortSupported)
-      ? workspaceSort
+    groupMode === "project" && (projectSort === "manual" || workspaceSortSupported)
+      ? projectSort
       : undefined;
   const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
 
@@ -301,19 +329,35 @@ export function useSidebarWorkspacesList(options?: {
     }
   }, [isActive, runtime, serverIds]);
 
-  const loadingState = deriveSidebarLoadingState({
+  const { isLoading, isInitialLoad, isRevalidating } = deriveSidebarLoadingState({
     isActive,
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0,
   });
 
-  return {
-    workspaceSortSupported,
-    workspacePlacements,
-    projects,
-    projectNamesByViewKey,
-    ...loadingState,
-    refreshAll,
-  };
+  // The sidebar model spreads this into the value every sidebar surface reads, so it changes only
+  // when one of its fields does.
+  return useMemo(
+    () => ({
+      workspaceSortSupported,
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    }),
+    [
+      workspaceSortSupported,
+      workspacePlacements,
+      projects,
+      projectNamesByViewKey,
+      isLoading,
+      isInitialLoad,
+      isRevalidating,
+      refreshAll,
+    ],
+  );
 }

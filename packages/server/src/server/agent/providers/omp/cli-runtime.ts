@@ -9,6 +9,10 @@ import {
   type JsonlRpcLaunch,
 } from "../jsonl-rpc-process.js";
 import { writeOmpConfigOverlay } from "./config-overlay.js";
+import {
+  createOmpIntegrationExtensionFile,
+  type OmpIntegrationExtensionFile,
+} from "./integration-extension.js";
 import { establishOmpProtocol } from "./protocol-session.js";
 import {
   buildOmpLaunch,
@@ -54,8 +58,9 @@ const DEFAULT_OMP_COMMAND: [string, ...string[]] = [process.env.OMP_COMMAND ?? "
 const DEFAULT_COMMANDS_RPC_NAME = "get_available_commands";
 // OMP's builtin that rediscovers skills and file slash commands. Paseo runs it for OMP builds
 // without `refresh_commands`, and drops its confirmation line so it never reaches the timeline.
+// The line is dropped by position, not text: OMP rewords it between releases ("Plugins
+// reloaded." before 19.x, "Reloaded plugin skills and slash commands. ..." in 19.x).
 const RELOAD_PLUGINS_COMMAND = "reload-plugins";
-const RELOAD_PLUGINS_OUTPUT = "Plugins reloaded.";
 
 export interface OmpCliRuntimeOptions {
   logger: Logger;
@@ -79,16 +84,55 @@ export class OmpCliRuntime implements OmpRuntime {
   }
 
   async startSession(input: OmpStartSessionInput): Promise<OmpRuntimeSession> {
+    const integrationExtension = await createOmpIntegrationExtensionFile(
+      input.systemPrompt?.trim(),
+    );
+    let env: Record<string, string>;
+    let process: JsonlRpcProcess;
+    try {
+      input.signal?.throwIfAborted();
+      ({ env, process } = this.spawnOmp(input, integrationExtension.path));
+    } catch (error) {
+      await integrationExtension.cleanup();
+      throw error;
+    }
+    const handleAbort = () => void process.close(input.signal?.reason).catch(() => undefined);
+    input.signal?.addEventListener("abort", handleAbort, { once: true });
+    try {
+      await establishOmpProtocol(process, this.options.logger, {
+        readyTimeoutMs: this.options.readyTimeoutMs,
+        requestTimeoutMs: this.options.requestTimeoutMs,
+      });
+      input.signal?.throwIfAborted();
+      return new OmpCliRuntimeSession(process, this.commandsRpcName, env, integrationExtension);
+    } catch (error) {
+      const startupError = error instanceof Error ? error : new Error(String(error));
+      await process.close(startupError);
+      await integrationExtension.cleanup();
+      throw startupError;
+    } finally {
+      input.signal?.removeEventListener("abort", handleAbort);
+    }
+  }
+
+  private spawnOmp(
+    input: OmpStartSessionInput,
+    extensionPath: string,
+  ): { env: Record<string, string>; process: JsonlRpcProcess } {
     const launch = buildOmpLaunch({
       command: this.command,
       runtimeSettings: this.options.runtimeSettings,
-      session: input,
+      session: {
+        ...input,
+        extraArgs: [...(input.extraArgs ?? []), "--extension", extensionPath],
+      },
     });
     launch.argv.push("--config", writeOmpConfigOverlay());
-    launch.env = createProviderEnv({
+    const env = createProviderEnv({
       baseEnv: globalThis.process.env,
       overlays: [launch.env],
     });
+    launch.env = env;
     const [command, ...args] = launch.argv;
     const processLaunch: JsonlRpcLaunch = {
       command,
@@ -98,43 +142,30 @@ export class OmpCliRuntime implements OmpRuntime {
       wrap: launch.wrap,
     };
     const spawn = this.spawnProcess;
-    const processOptions = {
+    const process = new JsonlRpcProcess({
       launch: processLaunch,
       logger: this.options.logger,
       diagnosticName: "OMP RPC",
       defaultRequestTimeoutMs: this.options.requestTimeoutMs,
       ...(spawn ? { spawn: () => spawn(launch) } : {}),
-    };
-    const process = new JsonlRpcProcess(processOptions);
-    const handleAbort = () => void process.close(input.signal?.reason).catch(() => undefined);
-    input.signal?.addEventListener("abort", handleAbort, { once: true });
-    try {
-      await establishOmpProtocol(process, this.options.logger, {
-        readyTimeoutMs: this.options.readyTimeoutMs,
-        requestTimeoutMs: this.options.requestTimeoutMs,
-      });
-      input.signal?.throwIfAborted();
-      return new OmpCliRuntimeSession(process, this.commandsRpcName, launch.env);
-    } catch (error) {
-      const startupError = error instanceof Error ? error : new Error(String(error));
-      await process.close(startupError);
-      throw startupError;
-    } finally {
-      input.signal?.removeEventListener("abort", handleAbort);
-    }
+    });
+    return { env, process };
   }
 }
 
 class OmpCliRuntimeSession implements OmpRuntimeSession {
   private readonly subscribers = new Set<(event: OmpRuntimeEvent) => void>();
   private refreshCommandsUnsupported = false;
-  private silentReloads = 0;
+  // One entry per silent `/reload-plugins` still waiting for its response; `outputDropped` flips
+  // once that reload's own command_output has been swallowed.
+  private readonly silentReloads: Array<{ outputDropped: boolean }> = [];
   activeBranchEntryId?: string;
 
   constructor(
     private readonly process: JsonlRpcProcess,
     private readonly commandsRpcName: "get_available_commands",
     private readonly launchEnvironment: Record<string, string>,
+    private readonly integrationExtension: OmpIntegrationExtensionFile,
   ) {
     process.onMessage((message) => {
       const event = parseOmpRuntimeEvent(message);
@@ -142,18 +173,23 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
         return;
       }
       // OMP writes the builtin's output before its prompt response, so it lands while the reload
-      // is still pending.
-      if (
-        this.silentReloads > 0 &&
-        event.type === "command_output" &&
-        event.text === RELOAD_PLUGINS_OUTPUT
-      ) {
-        return;
+      // is still pending. Drop one command_output per silent reload, whatever its text; anything
+      // past that, or outside the window, reaches the chat.
+      if (event.type === "command_output") {
+        const reload = this.silentReloads.find((pending) => !pending.outputDropped);
+        if (reload) {
+          reload.outputDropped = true;
+          return;
+        }
       }
       this.emit(event);
     });
-    process.onExit(({ error }) => {
-      this.emit({ type: "process_exit", error: error.message });
+    process.onExit(({ error, stopTimedOut }) => {
+      this.emit({
+        type: "process_exit",
+        error: error.message,
+        ...(stopTimedOut ? { stopTimedOut } : {}),
+      });
     });
   }
 
@@ -198,8 +234,8 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     return OmpGoalCommandResultSchema.parse(result).state;
   }
 
-  async abort(): Promise<void> {
-    await this.requestStopWork({ type: "abort" });
+  async abort(canRetire?: () => boolean): Promise<void> {
+    await this.requestStopWork({ type: "abort" }, canRetire);
   }
 
   async getState(): Promise<OmpSessionState> {
@@ -293,11 +329,12 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     ) {
       return known;
     }
-    this.silentReloads += 1;
+    const reload = { outputDropped: false };
+    this.silentReloads.push(reload);
     try {
       await this.request({ type: "prompt", message: `/${RELOAD_PLUGINS_COMMAND}` });
     } finally {
-      this.silentReloads -= 1;
+      this.silentReloads.splice(this.silentReloads.indexOf(reload), 1);
     }
     return await this.getCommands();
   }
@@ -363,15 +400,19 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
   }
 
   async close(): Promise<void> {
-    await this.process.close(new Error("OMP RPC session is closed"));
+    try {
+      await this.process.close(new Error("OMP RPC session is closed"));
+    } finally {
+      await this.integrationExtension.cleanup();
+    }
   }
 
   private request(command: OmpRpcCommand, timeoutMs?: number | null): Promise<unknown> {
     return this.process.request(OmpRpcCommandSchema.parse(command), timeoutMs);
   }
 
-  private requestStopWork(command: OmpRpcCommand): Promise<void> {
-    return this.process.requestStopWork(OmpRpcCommandSchema.parse(command));
+  private requestStopWork(command: OmpRpcCommand, canRetire?: () => boolean): Promise<void> {
+    return this.process.requestStopWork(OmpRpcCommandSchema.parse(command), { canRetire });
   }
 
   private emit(event: OmpRuntimeEvent): void {

@@ -421,9 +421,13 @@ export const OmpAgentSessionEventSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("agent_end"),
       messages: z.array(OmpAgentMessageSchema).optional(),
-      // OMP marks an end that still has a queued continuation or async delivery
-      // as non-terminal. The final end is the one that owns the idle wait.
+      // OMP marks an end that still has a scheduled continuation (todo or plan
+      // reminder, queued steer, IRC) as non-terminal: the same run goes on.
       isTerminal: z.boolean().optional(),
+      // A non-terminal end that only background work will resume (an `async`
+      // bash or eval job still running, or a subagent). The run itself is over; the
+      // job's result starts a new run when it arrives.
+      awaitingAsyncWork: z.boolean().optional(),
     })
     .passthrough(),
 ]);
@@ -538,6 +542,8 @@ const OmpExtensionUiRequestSchema = z
     message: z.string().optional(),
     options: z.array(z.string()).optional(),
     optionDetails: z.unknown().optional(),
+    statusKey: z.string().optional(),
+    statusText: z.string().optional(),
     placeholder: z.string().optional(),
     prefill: z.string().optional(),
     url: z.string().optional(),
@@ -590,7 +596,13 @@ export const OmpRuntimeEventSchema = z.discriminatedUnion("type", [
       error: z.object({ message: z.string() }).passthrough().optional(),
     })
     .passthrough(),
-  z.object({ type: z.literal("process_exit"), error: z.string() }).passthrough(),
+  z
+    .object({
+      type: z.literal("process_exit"),
+      error: z.string(),
+      stopTimedOut: z.boolean().optional(),
+    })
+    .passthrough(),
   OmpSubagentLifecycleEventSchema,
   OmpSubagentProgressEventSchema,
   OmpSubagentEventSchema,

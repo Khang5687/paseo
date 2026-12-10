@@ -1,8 +1,5 @@
 {
   "pr": 81,
   "title": "fix(queue): keep inline attachment labels on queued messages",
-  "tests": [
-    "packages/server/src/server/daemon-e2e/message-queue.e2e.test.ts",
-    "packages/app/src/composer/daemon-queue.test.ts"
-  ]
+  "tests": ["packages/server/src/server/agent/agent-messages/delivery.test.ts"]
 }

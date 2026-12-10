@@ -1,6 +1,10 @@
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import * as Clipboard from "expo-clipboard";
-import { Copy, Download, ExternalLink, FolderOpen, Send } from "lucide-react-native";
+import Copy from "lucide-react-native/icons/copy";
+import Download from "lucide-react-native/icons/download";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import FolderOpen from "lucide-react-native/icons/folder-open";
+import Send from "lucide-react-native/icons/send";
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
 import {

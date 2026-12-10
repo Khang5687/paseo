@@ -118,6 +118,8 @@ describe("notification open", () => {
     const terminals: unknown[] = [];
     const openedNotes: { serverId: string; noteId: string }[] = [];
     const sentFiles: { serverId: string; path: string }[] = [];
+    const forkUpdates: { serverId: string; buildId: string }[] = [];
+    const paused: { serverId: string; agentId: string }[] = [];
     const router = createNotificationOpenRouter({
       source,
       openAgent: (target) => {
@@ -143,10 +145,52 @@ describe("notification open", () => {
       openSentFile: async (target) => {
         sentFiles.push(target);
       },
+      openForkUpdate: async (target) => {
+        forkUpdates.push(target);
+      },
+      pauseAgent: async (target) => {
+        paused.push(target);
+      },
       whenReadyToNavigate,
     });
-    return { source, agents, routes, terminals, openedNotes, sentFiles, router };
+    return {
+      source,
+      agents,
+      routes,
+      terminals,
+      openedNotes,
+      sentFiles,
+      forkUpdates,
+      paused,
+      router,
+    };
   }
+
+  it("the spend warning's Pause it button pauses the chat, then opens it; a plain tap only opens", async () => {
+    const { source, agents, paused, router } = setup();
+    const stop = router.start();
+    await flush();
+    source.tap({
+      id: "spend-pause",
+      data: { serverId: "host", workspaceId: "ws", agentId: "spender", reason: "finished" },
+      action: "pause",
+    });
+    await flush();
+    source.tap({
+      id: "spend-open",
+      data: { serverId: "host", workspaceId: "ws", agentId: "other", reason: "finished" },
+      action: "open",
+    });
+    await flush();
+    expect(paused).toEqual([{ serverId: "host", agentId: "spender" }]);
+    expect(agents).toEqual([
+      { serverId: "host", agentId: "agent" },
+      { serverId: "host", agentId: "spender" },
+      { serverId: "host", agentId: "other" },
+    ]);
+    expect(source.acknowledged).toEqual(["one", "spend-pause", "spend-open"]);
+    stop();
+  });
 
   it("takes the launch tap once across remounts", async () => {
     const { source, agents, router } = setup();
@@ -262,6 +306,17 @@ describe("notification open", () => {
     expect(routes).toEqual([]);
     expect(agents).not.toContainEqual({ serverId: "host", agentId: "ignored" });
     expect(source.acknowledged).toContain("file");
+    stop();
+  });
+
+  it("starts the fork update from 'Paseo update ready' instead of opening the host", async () => {
+    const { source, forkUpdates, routes, router } = setup();
+    const stop = router.start();
+    source.tap({ id: "update", data: { serverId: "omen", forkUpdate: "2026-11-30T015750Z" } });
+    await flush();
+    expect(forkUpdates).toEqual([{ serverId: "omen", buildId: "2026-11-30T015750Z" }]);
+    expect(routes).toEqual([]);
+    expect(source.acknowledged).toContain("update");
     stop();
   });
 

@@ -4,15 +4,11 @@ import path from "node:path";
 import type { Dialog } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import {
-  createMockIdleAgent,
-  expectSessionRowArchived,
-  openSessions,
-} from "../support/helpers/archive-tab";
+import { createMockIdleAgent } from "../support/helpers/archive-tab";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { expectWorkspaceAbsentFromSidebar } from "../support/helpers/sidebar";
-import { restoreWorkspaceFromHistory } from "../support/helpers/workspace-recovery";
+import { unarchiveWorkspaceFromSidebar } from "../support/helpers/workspace-recovery";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const SCRATCH_DIR = path.resolve(__dirname, "../../../../.scratch");
@@ -47,12 +43,12 @@ function archiveButton(page: Page, workspace: SeededWorkspace) {
 }
 
 test.describe("Sidebar workspace archive button", () => {
-  test("asks before archiving from the hovered row, then restores from History", async ({
+  test("asks before archiving from the hovered row, then restores from Archived", async ({
     page,
   }, testInfo) => {
     const workspace = await seedWorkspace({ repoPrefix: "sidebar-archive-button-" });
     try {
-      const agent = await createMockIdleAgent(workspace.client, {
+      await createMockIdleAgent(workspace.client, {
         cwd: workspace.workspaceDirectory,
         workspaceId: workspace.workspaceId,
         title: `archive-button-${randomUUID().slice(0, 8)}`,
@@ -76,7 +72,7 @@ test.describe("Sidebar workspace archive button", () => {
       await archiveButton(page, workspace).click();
       expect(cancelled().type()).toBe("confirm");
       expect(cancelled().message()).toContain("Archive workspace");
-      expect(cancelled().message()).toContain("You can restore it from History.");
+      expect(cancelled().message()).toContain("You can restore it from Archived.");
       await expect(row).toBeVisible();
 
       await row.hover();
@@ -88,9 +84,7 @@ test.describe("Sidebar workspace archive button", () => {
       // also clash with the archived workspace screen the restore helper looks for.
       await expect(page.getByTestId("app-toast-message")).toHaveCount(0, { timeout: 30_000 });
 
-      await openSessions(page);
-      await expectSessionRowArchived(page, agent.title);
-      await restoreWorkspaceFromHistory(page, getServerId(), agent.id);
+      await unarchiveWorkspaceFromSidebar(page, workspace.workspaceId, getServerId());
       await expect(workspaceRow(page, workspace)).toBeVisible({ timeout: 30_000 });
     } finally {
       await workspace.cleanup();
@@ -127,7 +121,7 @@ test.describe("Sidebar workspace archive button", () => {
         await saveScreenshot(page, "archive-confirm-compact-menu");
         const cancelled = await answerNextDialog(page, "dismiss");
         await item.tap();
-        expect(cancelled().message()).toContain("You can restore it from History.");
+        expect(cancelled().message()).toContain("You can restore it from Archived.");
         await expect(workspaceRow(page, workspace)).toBeVisible();
 
         await kebab.tap();

@@ -1,15 +1,11 @@
 import type { Page, WebSocketRoute } from "@playwright/test";
 import { daemonWsRoutePattern } from "./daemon-port";
+import { parseWsJsonFrame } from "./ws-frames";
 
 type WebSocketMessage = string | Buffer;
 
-/**
- * Every client request that puts a prompt in front of the agent: a composer
- * send, or send-now on a daemon-queued entry (the daemon dispatches that one,
- * so the request carries the entry id instead of the text).
- */
 interface SendAgentMessageRequest {
-  type: "send_agent_message_request" | "agent.queue.send_now.request";
+  type: "send_agent_message_request";
   requestId: string;
   text: unknown;
   attachments: unknown;
@@ -19,33 +15,28 @@ interface SendAgentMessageRequest {
 }
 
 function readSendRequest(message: WebSocketMessage): SendAgentMessageRequest | null {
-  if (typeof message !== "string") return null;
-  try {
-    const envelope = JSON.parse(message) as {
-      type?: unknown;
-      message?: Record<string, unknown>;
-    };
-    const request = envelope.type === "session" ? envelope.message : null;
-    if (
-      (request?.type !== "send_agent_message_request" &&
-        request?.type !== "agent.queue.send_now.request") ||
-      typeof request.requestId !== "string" ||
-      typeof request.agentId !== "string"
-    ) {
-      return null;
-    }
-    return {
-      type: request.type,
-      requestId: request.requestId,
-      text: request.text,
-      attachments: request.attachments,
-      agentId: request.agentId,
-      activeTurnBehavior:
-        typeof request.activeTurnBehavior === "string" ? request.activeTurnBehavior : undefined,
-    };
-  } catch {
+  const envelope = parseWsJsonFrame<{
+    type?: unknown;
+    message?: Record<string, unknown>;
+  }>(message);
+  if (!envelope) return null;
+  const request = envelope.type === "session" ? envelope.message : null;
+  if (
+    request?.type !== "send_agent_message_request" ||
+    typeof request.requestId !== "string" ||
+    typeof request.agentId !== "string"
+  ) {
     return null;
   }
+  return {
+    type: "send_agent_message_request",
+    requestId: request.requestId,
+    text: request.text,
+    attachments: request.attachments,
+    agentId: request.agentId,
+    activeTurnBehavior:
+      typeof request.activeTurnBehavior === "string" ? request.activeTurnBehavior : undefined,
+  };
 }
 
 export async function gateNextAgentMessage(page: Page) {

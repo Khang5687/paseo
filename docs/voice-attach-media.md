@@ -18,7 +18,7 @@ The app cannot pause its mic on Android: the picker is another activity, and the
 - Pictures go the image button's way: `normalizePickedImageAssets` (downscale and re-encode on native), stored, uploaded with `role: "image"`. The voice send resolves its prompt with `resolveAgentPrompt`, like a typed send, so the agent gets real image blocks.
 - Videos go the file button's way: uploaded as plain `uploaded_file`. The agent opens the path with its own tools. No provider here takes video input as a content block, so this is the whole path; it needed no protocol or provider change.
 - With picks, the voice send labels them the way the composer does (`spokenAttachmentRefs`: `Image #1`, `File #2`) and passes a `messageId`, so the daemon records the message itself, as for a typed one: the chat shows the photo's thumbnail and a chip with the video's path, and the prompt carries a `[File #2]: <path>` note.
-- The 50 MB limit (`FILE_UPLOAD_MAX_BYTES`) is checked in the app. A video over it is checked by `fileSize` before it is read, so a long clip is never loaded into memory. The names left out come back in `tooLarge`; the daemon says the limit, and the app shows a toast per file.
+- The upload limit chosen in Settings > General is checked in the app. A video over it is refused by `fileSize` before it is opened, and an allowed one is read in ranges as it uploads, so a long clip never sits whole in memory. The names left out come back in `tooLarge`; the daemon says "over the upload limit" with no number, since each device has its own limit, and the app shows a toast per file with the size.
 
 ## Platforms
 

@@ -154,6 +154,27 @@ describe("buildSideHelperContext", () => {
       ["c3", "Release beta", "asked Q12 Ship the beta tonight?"],
     ]);
   });
+
+  test("held questions are not waiting on the owner; the list says how many and why", () => {
+    const hold = { reason: "after the demo page", heldAt: "2026-11-29T00:00:00.000Z" };
+    const chats = buildSideHelperChats(directory, [
+      {
+        id: RELEASE_ID,
+        status: "idle",
+        openQuestions: [
+          { label: "Q742", title: "How you land", hold },
+          { label: "Q743", title: "The way back", hold },
+          { label: "Q744", title: "One Bible", hold },
+        ],
+        pendingPermissions: [],
+      },
+    ]);
+    const release = chats.find((chat) => chat.agentId === RELEASE_ID)!;
+    expect([release.waiting, release.onHold]).toEqual([null, "3 questions: after the demo page"]);
+    const context = buildSideHelperContext({ now: 0, currentAgentId: null, chats, timelines: [] });
+    expect(context).toContain("on hold, not waiting on you: 3 questions: after the demo page");
+    expect(context).not.toContain("waiting on you: asked");
+  });
 });
 
 test("a model setting without a provider falls back to the default", () => {

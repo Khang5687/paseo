@@ -1,7 +1,8 @@
 import { useCallback, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Paperclip, X } from "lucide-react-native";
+import Paperclip from "lucide-react-native/icons/paperclip";
+import X from "lucide-react-native/icons/x";
 import { useTranslation } from "react-i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { Button } from "@/components/ui/button";

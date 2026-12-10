@@ -9,7 +9,12 @@ import {
 } from "react-native";
 import { Image } from "expo-image";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { Ban, ImagePlus, Info, MoreVertical, Pencil, Trash2 } from "lucide-react-native";
+import Ban from "lucide-react-native/icons/ban";
+import ImagePlus from "lucide-react-native/icons/image-plus";
+import Info from "lucide-react-native/icons/info";
+import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import Pencil from "lucide-react-native/icons/pencil";
+import Trash2 from "lucide-react-native/icons/trash";
 import { useTranslation } from "react-i18next";
 import {
   DropdownMenu,

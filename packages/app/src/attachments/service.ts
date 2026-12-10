@@ -1,5 +1,8 @@
 import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
-import { collectRetainedAttachmentIds } from "@/attachments/gc-retention";
+import {
+  collectRetainedAttachmentIds,
+  retainAttachmentForGarbageCollection,
+} from "@/attachments/gc-retention";
 import { getAttachmentStore } from "@/attachments/store";
 import { downscaleAttachmentForSend } from "@/attachments/image-codec";
 import type { EncodedImage } from "@/attachments/image-codec.types";
@@ -10,8 +13,8 @@ import type {
   OpenAttachmentWriterInput,
   SaveAttachmentInput,
 } from "@/attachments/types";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
-import { i18n } from "@/i18n/i18next";
+import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
+import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
 
 const activePersistence = new Set<Promise<AttachmentMetadata>>();
 const persistedDuringGarbageCollection = new Set<string>();
@@ -103,6 +106,25 @@ export async function persistAttachmentFromFileUri(input: {
   });
 }
 
+export async function withRetainedAttachments<T>(
+  attachments: readonly AttachmentMetadata[] | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
+  if (!attachments || attachments.length === 0) {
+    return await run();
+  }
+  const releases = attachments.map((attachment) =>
+    retainAttachmentForGarbageCollection(attachment.id),
+  );
+  try {
+    return await run();
+  } finally {
+    for (const release of releases) {
+      release();
+    }
+  }
+}
+
 // Decoding a 12 MP photo holds ~48 MB of pixels; a few at a time keeps a 100-picture send in memory.
 const RESIZE_CONCURRENCY = 3;
 
@@ -135,25 +157,31 @@ export async function encodeAttachmentsForSend(
     return undefined;
   }
 
-  const store = await getAttachmentStore();
-  const encoded = await mapWithConcurrency(attachments, RESIZE_CONCURRENCY, async (attachment) => {
-    try {
-      return await downscaleAttachmentForSend({
-        attachment,
-        readBase64: () => store.encodeBase64({ attachment }),
-      });
-    } catch (error) {
-      console.error("[attachments] Failed to encode attachment for send", {
-        id: attachment.id,
-        error,
-      });
-      return null;
-    }
-  });
+  return await withRetainedAttachments(attachments, async () => {
+    const store = await getAttachmentStore();
+    const encoded = await mapWithConcurrency(
+      attachments,
+      RESIZE_CONCURRENCY,
+      async (attachment) => {
+        try {
+          return await downscaleAttachmentForSend({
+            attachment,
+            readBase64: () => store.encodeBase64({ attachment }),
+          });
+        } catch (error) {
+          console.error("[attachments] Failed to encode attachment for send", {
+            id: attachment.id,
+            error,
+          });
+          return null;
+        }
+      },
+    );
 
-  const valid = encoded.filter((entry): entry is EncodedImage => entry !== null);
-  assertAttachmentsFitMessage(valid);
-  return valid.length > 0 ? valid : undefined;
+    const valid = encoded.filter((entry): entry is EncodedImage => entry !== null);
+    assertAttachmentsFitMessage(valid);
+    return valid.length > 0 ? valid : undefined;
+  });
 }
 
 /**
@@ -185,7 +213,7 @@ function resolveUploadedImageFileName(attachment: AttachmentMetadata): string {
 }
 
 export interface ImageUploadClient {
-  uploadFile: (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => Promise<{
+  uploadFile: (input: FileUploadInput) => Promise<{
     requestId: string;
     file: UploadedFileAttachment | null;
     error: string | null;
@@ -220,28 +248,31 @@ export async function uploadImageAttachments(input: {
     return undefined;
   }
 
-  const uploaded: UploadedFileAttachment[] = [];
-  for (const attachment of input.images) {
-    const fileName = resolveUploadedImageFileName(attachment);
-    const bytes = await readAttachmentBytes(attachment);
-    if (bytes.byteLength > FILE_UPLOAD_MAX_BYTES) {
-      throw new Error(i18n.t("composer.errors.fileTooLarge", { size: "50MB", fileName }));
+  return await withRetainedAttachments(input.images, async () => {
+    const uploaded: UploadedFileAttachment[] = [];
+    const limitBytes = await getFileUploadLimitBytes();
+    for (const attachment of input.images ?? []) {
+      const fileName = resolveUploadedImageFileName(attachment);
+      const bytes = await readAttachmentBytes(attachment);
+      if (bytes.byteLength > limitBytes) {
+        throw new Error(fileTooLargeMessage(fileName, limitBytes));
+      }
+      const response = await input.client.uploadFile({
+        fileName,
+        mimeType: attachment.mimeType,
+        bytes,
+      });
+      if (response.error || !response.file) {
+        throw new Error(response.error ?? "Upload failed.");
+      }
+      uploaded.push({
+        ...response.file,
+        role: "image",
+      });
     }
-    const response = await input.client.uploadFile({
-      fileName,
-      mimeType: attachment.mimeType,
-      bytes,
-    });
-    if (response.error || !response.file) {
-      throw new Error(response.error ?? "Upload failed.");
-    }
-    uploaded.push({
-      ...response.file,
-      role: "image",
-    });
-  }
 
-  return uploaded;
+    return uploaded;
+  });
 }
 
 /**

@@ -21,6 +21,7 @@ import { DirectoryPluginSourceSchema, PluginIdSchema } from "@getpaseo/protocol/
 import { TerminalProfileSchema } from "@getpaseo/protocol/terminal-profile";
 import { PaseoServicePortAllocationSchema } from "@getpaseo/protocol/paseo-config-schema";
 import { ProviderFeatureDefaultsSchema } from "@getpaseo/protocol/provider-config";
+import { SpendWarningConfigSchema } from "@getpaseo/protocol/spend/schemas";
 
 // config.json rejects unknown keys so a typo fails at load. The shapes it shares with the
 // protocol are wire schemas there, which ignore unknown keys, so tighten them here.
@@ -145,7 +146,8 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
       voice: z.string().trim().min(1).optional(),
     })
     .strict(),
-  // The API key comes from ELEVENLABS_API_KEY in the daemon environment, never from this file.
+  // The API keys come from ELEVENLABS_API_KEY or OPENROUTER_API_KEY in the daemon environment,
+  // never from this file.
   z
     .object({
       provider: z.literal("elevenlabs"),
@@ -319,6 +321,7 @@ export const PersistedConfigSchema = z
           .describe(
             'Express trusted proxy setting for X-Forwarded-* headers. Defaults to ["loopback"]. Use true only when the final trusted proxy overwrites client-supplied forwarded headers.',
           ),
+        // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
         mcp: z
           .object({
             enabled: z.boolean().optional(),
@@ -326,7 +329,23 @@ export const PersistedConfigSchema = z
           })
           .passthrough()
           .optional(),
+        tools: z
+          .object({
+            enabled: z.boolean().optional(),
+            groups: z
+              .object({
+                orchestration: z.boolean().optional(),
+                schedules: z.boolean().optional(),
+                changeRequests: z.boolean().optional(),
+                browser: z.boolean().optional(),
+              })
+              .strict()
+              .optional(),
+          })
+          .strict()
+          .optional(),
         usage: z.object({ enabled: z.boolean().optional() }).optional(),
+        // COMPAT(legacyToolsConfig): added in v0.18.2, remove after 2027-06-01.
         browserTools: z
           .object({
             enabled: z.boolean().optional(),
@@ -358,7 +377,7 @@ export const PersistedConfigSchema = z
               .boolean()
               .optional()
               .describe(
-                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to false; older clients still connect while it is off.",
+                "Admit only relay clients that negotiate protected endpoint security (replay protection). Defaults to true; set to false to allow legacy relay clients.",
               ),
             endpoint: z.string().optional(),
             publicEndpoint: z.string().optional(),
@@ -367,30 +386,28 @@ export const PersistedConfigSchema = z
           })
           .strict()
           .optional(),
+        // COMPAT(serviceProxyRemoved): added in v0.19.0, remove after 2027-06-01.
+        // Parsed and ignored so existing config.json files do not fail strict validation on boot.
         serviceProxy: z
           .object({
-            // COMPAT(serviceProxyEnabled): added 2026-06-02, remove after 2026-12-02.
-            // Parsed only to suppress optional public/listen layers for old configs;
-            // localhost service proxying remains always enabled.
             enabled: z
               .boolean()
               .optional()
-              .describe(
-                "Compatibility shim. false suppresses optional service proxy listen/public layers only; localhost proxying remains enabled.",
-              ),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
             listen: z
               .string()
               .optional()
-              .describe(
-                "Optional service-only listener address. Presence enables the standalone service proxy listener.",
-              ),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
             publicBaseUrl: z
               .url()
               .optional()
-              .describe("Optional public base URL for service host aliases."),
+              .describe("Deprecated and ignored. Removed in favor of tunnel providers."),
           })
           .strict()
-          .optional(),
+          .optional()
+          .describe(
+            "Deprecated and ignored. Removed in favor of tunnel providers such as Cloudflare Tunnel and Tailscale Funnel.",
+          ),
         auth: DaemonAuthSchema.optional(),
       })
       .strict()
@@ -453,6 +470,8 @@ export const PersistedConfigSchema = z
         providers: z.preprocess(normalizeAgentProviders, ProviderOverridesSchema).optional(),
         idleRuntimeCleanup: z.boolean().optional(),
         draftHistoryRetentionDays: z.number().int().positive().max(3650).optional(),
+        // Fork (docs/spend.md): one push when a chat spends fast. Defaults: on, $5 in 60 min.
+        spendWarning: SpendWarningConfigSchema.strict().optional(),
         resumeOnStartup: z.boolean().optional(),
         resumePrompt: z.string().optional(),
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),

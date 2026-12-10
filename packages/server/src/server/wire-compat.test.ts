@@ -1,7 +1,6 @@
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
 import {
-  createAgentMessageQueueStub,
   createMessageReceiptsStub,
   createTestCreationService,
 } from "./test-utils/session-stubs.js";
@@ -23,7 +22,7 @@ import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
 import { createProviderSnapshotManagerStub } from "./test-utils/session-stubs.js";
 import type { AgentTimelineRow } from "./agent/agent-manager.js";
-import { InMemoryAgentTimelineStore } from "./agent/agent-timeline-store.js";
+import { AgentTimeline } from "./agent/timeline/index.js";
 import type { AgentTimelineFetchOptions } from "./agent/agent-timeline-store-types.js";
 import { handleCreatePaseoWorktreeRequest } from "./worktree-session.js";
 import { createPersistedProjectRecord } from "./workspace-registry.js";
@@ -61,14 +60,18 @@ interface SessionInternals {
 }
 
 class InMemoryAgentManager {
-  private readonly timeline = new InMemoryAgentTimelineStore();
+  private readonly timeline = new AgentTimeline();
 
   constructor(rows: AgentTimelineRow[]) {
-    this.timeline.initialize("agent-1", {
-      epoch: "epoch-1",
-      rows,
-      nextSeq: (rows.at(-1)?.seq ?? 0) + 1,
-    });
+    // The timeline runs operations in call order, so every fetch observes this seed.
+    void this.timeline.create(
+      { agentId: "agent-1" },
+      {
+        epoch: "epoch-1",
+        rows,
+        nextSeq: (rows.at(-1)?.seq ?? 0) + 1,
+      },
+    );
   }
 
   getAgent() {
@@ -100,9 +103,8 @@ class InMemoryAgentManager {
       pendingPermissions: new Map(),
       bufferedPermissionResolutions: new Map(),
       inFlightPermissionResponses: new Set(),
-      pendingReplacement: false,
+      pendingTurnClaim: null,
       persistence: null,
-      historyPrimed: true,
       lastUsage: undefined,
       lastError: undefined,
       attention: { requiresAttention: false, attentionReason: null, attentionTimestamp: null },
@@ -112,8 +114,6 @@ class InMemoryAgentManager {
       session: null,
       activeForegroundTurnId: null,
       labels: {},
-      queuedMessages: [],
-      queuePaused: false,
     };
   }
 
@@ -121,8 +121,12 @@ class InMemoryAgentManager {
     return undefined;
   }
 
+  getAgentWaitingOn() {
+    return 0;
+  }
+
   fetchTimeline(_agentId: string, options?: AgentTimelineFetchOptions) {
-    return this.timeline.fetch("agent-1", options);
+    return this.timeline.fetch({ agentId: "agent-1" }, options);
   }
 
   listAgents() {
@@ -239,7 +243,6 @@ function createSessionForWireCompatTest(options?: {
   const session = new Session({
     workspaceRuntimeStore: createWorkspaceRuntimeStore(),
     messageReceipts: createMessageReceiptsStub(),
-    agentMessageQueue: createAgentMessageQueueStub(),
     agentMessages: createAgentMessageDeliveryStub(),
     creationService: createTestCreationService(),
     clientId: "wire-compat-client",
@@ -497,6 +500,26 @@ describe("wire compatibility", () => {
 
     const currentParsed = FetchAgentTimelineResponseMessageSchema.parse(response);
     expect(currentParsed.payload.entries[0]?.collapsed).toContain("reasoning_merge");
+  });
+
+  test("serves each entry with the provider that wrote it, the agent's when the row has none", async () => {
+    const response = await emitTimelineResponse({
+      rows: [
+        {
+          seq: 1,
+          timestamp: "2026-05-02T00:00:00.000Z",
+          provider: "claude",
+          item: { type: "user_message", text: "prompt" },
+        },
+        {
+          seq: 2,
+          timestamp: "2026-05-02T00:00:01.000Z",
+          item: { type: "assistant_message", text: "done" },
+        },
+      ],
+    });
+
+    expect(response.payload.entries.map((entry) => entry.provider)).toEqual(["claude", "codex"]);
   });
 
   test("carries canonical turn IDs to new clients while legacy schemas ignore them", async () => {

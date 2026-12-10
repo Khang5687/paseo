@@ -1,6 +1,9 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import { Laptop, Monitor, Smartphone, type LucideIcon } from "lucide-react-native";
+import type { LucideIcon } from "lucide-react-native";
+import Laptop from "lucide-react-native/icons/laptop";
+import Monitor from "lucide-react-native/icons/monitor";
+import Smartphone from "lucide-react-native/icons/smartphone";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import {

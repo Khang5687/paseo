@@ -221,4 +221,40 @@ describe("speech provider form with ElevenLabs", () => {
         .elevenLabsKeyMissing,
     ).toBe(false);
   });
+
+  describe("on a host that reaches ElevenLabs through OpenRouter", () => {
+    const site = (voice?: string) =>
+      ({ provider: "elevenlabs", hasApiKey: true, route: "openrouter", voice }) as const;
+
+    it("shows the voice names' default, Sarah, when nothing or an ElevenLabs voice id is saved", () => {
+      expect(open({ ...tts, site: site() }).getState()).toMatchObject({
+        elevenLabsRoute: "openrouter",
+        elevenLabsVoice: "sarah",
+        canSave: false,
+      });
+      expect(open({ ...tts, site: site("EXAVITQu4vr4xnSDxMaL") }).getState()).toMatchObject({
+        elevenLabsVoice: "sarah",
+        canSave: false,
+      });
+    });
+
+    it("saves the voice name that was picked", async () => {
+      const form = open({ ...tts, site: site("sarah") });
+      form.setElevenLabsVoice("george");
+      expect(await savedPatch(form)).toEqual({
+        voiceMode: { tts: { provider: "elevenlabs", voice: "george" } },
+      });
+    });
+
+    it("keeps the free voice id field on the direct route", () => {
+      const direct = open({
+        ...tts,
+        site: { provider: "elevenlabs", hasApiKey: true, route: "direct", voice: "abc" },
+      });
+      expect(direct.getState()).toMatchObject({
+        elevenLabsRoute: "direct",
+        elevenLabsVoice: "abc",
+      });
+    });
+  });
 });

@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
-import { expandUserPath, isSameOrDescendantPath } from "../../path-utils.js";
 
 /**
  * Agent-facing tool output stays in the caller's context for every later turn, so list/create
@@ -14,9 +13,6 @@ export const ToolDetailInputSchema = z
   .describe(
     'Output size. Default "compact" returns only the fields agents usually need; "full" returns the complete payload.',
   );
-
-export const DEFAULT_LIST_LIMIT = 20;
-export const MAX_LIST_LIMIT = 200;
 
 type JsonRecord = Record<string, unknown>;
 
@@ -38,47 +34,6 @@ export function omitEmpty(record: JsonRecord): JsonRecord {
 
 export function isFullDetail(input: unknown): boolean {
   return isRecord(input) && input.detail === "full";
-}
-
-export function moreNote(more: number, hint: string): { more: number; note: string } {
-  return { more, note: `${more} more not shown; ${hint}` };
-}
-
-export interface PageResult<T> {
-  items: T[];
-  more: number;
-}
-
-export interface WorkspaceSummaryLike {
-  workspaceId: string;
-  projectId: string;
-  cwd: string;
-  title?: string | null;
-  isolation: string;
-  background?: boolean;
-}
-
-/** Filters then truncates. Callers sort first; this keeps their order (newest first). */
-export function selectWorkspaceSummaries<T extends WorkspaceSummaryLike>(
-  summaries: readonly T[],
-  options: { query?: string; projectId?: string; cwd?: string; limit?: number },
-): PageResult<T> {
-  const query = options.query?.trim().toLowerCase();
-  const cwd = options.cwd?.trim() ? expandUserPath(options.cwd) : undefined;
-  const matches = summaries.filter((summary) => {
-    if (options.projectId && summary.projectId !== options.projectId) return false;
-    if (cwd && !isSameOrDescendantPath(cwd, summary.cwd)) return false;
-    if (
-      query &&
-      !(summary.title ?? "").toLowerCase().includes(query) &&
-      !summary.cwd.toLowerCase().includes(query)
-    ) {
-      return false;
-    }
-    return true;
-  });
-  const limit = options.limit ?? DEFAULT_LIST_LIMIT;
-  return { items: matches.slice(0, limit), more: Math.max(0, matches.length - limit) };
 }
 
 function countUserLabels(labels: unknown): number {
@@ -111,11 +66,8 @@ function compactAgentCore(agent: JsonRecord): JsonRecord {
     providerUnavailable: agent.providerUnavailable,
     // An idle agent can still own a running background shell; the parent needs to see it.
     backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
   };
-}
-
-export function compactAgentListItem(agent: unknown): unknown {
-  return isRecord(agent) ? omitEmpty(compactAgentCore(agent)) : agent;
 }
 
 export function compactAgentSnapshot(snapshot: unknown): unknown {
@@ -204,14 +156,12 @@ function mapArray(structured: JsonRecord, key: string, map: (item: unknown) => u
 
 export type ToolCompactor = (structured: JsonRecord, input: unknown) => JsonRecord;
 
-/** Compactors by tool name. Each preserves unknown top-level keys such as `serverId` and `more`. */
+/** Compactors by tool name. Each preserves unknown top-level keys such as `serverId`. `list_agents` and `list_workspaces` build their own compact rows. */
 export const TOOL_COMPACTORS: Readonly<Record<string, ToolCompactor>> = {
-  list_agents: (structured) => mapArray(structured, "agents", compactAgentListItem),
   get_agent_status: (structured) =>
     "snapshot" in structured
       ? { ...structured, snapshot: compactAgentSnapshot(structured.snapshot) }
       : structured,
-  list_workspaces: (structured) => mapArray(structured, "workspaces", compactWorkspace),
   create_workspace: (structured) => compactWorkspace(structured) as JsonRecord,
   create_agent: (structured) => {
     const { availableModes: _availableModes, ...rest } = structured;

@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
-import { Plus, Trash2 } from "lucide-react-native";
+import Plus from "lucide-react-native/icons/plus";
+import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, Text, View } from "react-native";
@@ -7,21 +8,17 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { AgentModelDefinition } from "@getpaseo/protocol/agent-types";
 import type { ProviderProfileModel } from "@getpaseo/protocol/provider-config";
 import { compareMatchScores, scoreTextFields } from "@getpaseo/protocol/search/text-match";
-import {
-  AdaptiveModalSheet,
-  AdaptiveTextInput,
-  type SheetHeader,
-} from "@/components/adaptive-modal-sheet";
+import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { SettingsRow, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { CheckboxRow } from "@/components/ui/checkbox";
 import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
+import { Field, FormTextInput } from "@/components/ui/form-field";
 import { IndependentScrollBoundary } from "@/components/ui/independent-scroll-boundary";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { SearchField } from "@/components/ui/search-field";
 import { Switch } from "@/components/ui/switch";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isWeb } from "@/constants/platform";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
@@ -38,9 +35,6 @@ import { useShownModelsEditor, type ShownModelsEditor } from "./use-shown-models
 
 const ThemedTrash = withUnistyles(Trash2);
 const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
-const ThemedTextInput = withUnistyles(AdaptiveTextInput, (theme: Theme) => ({
-  placeholderTextColor: theme.colors.foregroundMuted,
-}));
 
 function rankModels<T>(items: T[], query: string, fields: (item: T) => string[]): T[] {
   if (!query) return items;
@@ -339,7 +333,7 @@ export function ProviderModels({
               value={query}
               onChangeText={setQuery}
               placeholder={t("settings.providers.models.searchPlaceholder")}
-              clearAccessibilityLabel={t("sessions.actions.clearSearch")}
+              clearAccessibilityLabel={t("providerCatalog.clearSearch")}
               fullWidth
               testID="provider-settings-search"
             />
@@ -632,20 +626,20 @@ function AddCustomModelSheet({
       testID="add-custom-model-sheet"
     >
       <View style={styles.formGroup}>
-        <Text style={styles.formLabel}>{t("settings.providers.models.modelId")}</Text>
-        <ThemedTextInput
-          initialValue={input}
-          resetKey={`add-custom-${visible}`}
-          onChangeText={setInput}
-          onSubmitEditing={handleAdd}
-          placeholder={t("settings.providers.models.modelIdPlaceholder")}
-          autoCapitalize="none"
-          autoCorrect={false}
-          returnKeyType="done"
-          // @ts-expect-error - outlineStyle is web-only
-          style={[styles.formInput, isWeb && { outlineStyle: "none" }]}
-        />
-        {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        <Field label={t("settings.providers.models.modelId")} error={error}>
+          <FormTextInput
+            initialValue={input}
+            resetKey={`add-custom-${visible}`}
+            onChangeText={setInput}
+            onSubmitEditing={handleAdd}
+            placeholder={t("settings.providers.models.modelIdPlaceholder")}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            invalid={error !== null}
+            testID="add-custom-model-input"
+          />
+        </Field>
         <View style={styles.formActions}>
           <Button variant="secondary" onPress={onClose} disabled={saving}>
             {t("common.actions.cancel")}
@@ -713,31 +707,16 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
   },
+  errorText: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.destructive,
+  },
   sectionError: {
     marginBottom: theme.spacing[2],
     marginLeft: theme.spacing[1],
   },
   formGroup: {
     gap: theme.spacing[3],
-  },
-  formLabel: {
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.medium,
-    color: theme.colors.foreground,
-  },
-  formInput: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.lg,
-    paddingHorizontal: theme.spacing[4],
-    paddingVertical: theme.spacing[3],
-    color: theme.colors.foreground,
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    fontSize: theme.fontSize.base,
-  },
-  errorText: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
   },
   formActions: {
     flexDirection: "row",

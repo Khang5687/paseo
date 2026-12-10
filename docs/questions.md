@@ -19,29 +19,49 @@ The daemon turns each one into an open question on the agent, so every client co
 - The daemon parses the reply that ends a turn, and only when no user message came after it. A turn that ends without text would otherwise re-read an older reply and reopen questions the user has answered.
 - A question asked again replaces its earlier copy. An agent keeps at most 50 open questions; the oldest go first.
 - A line that starts with `✖️` withdraws one of the agent's own open questions: `✖️ Q630 → Q653: folded into "When the pause ends"` or `✖️ Q640: dropped, no longer needed`. The same parse rules apply: line start only, only the reply that ends a turn, and only when no user message came after it. A reply may hold several. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-withdraw.ts`.
+- A line that starts with `⏸️` puts the agent's own open questions on hold: `⏸️ Q742 Q743 Q744: after the demo page`. Same parse rules as `✖️`. The questions stay open with `hold: { reason, heldAt }`; asking a label again with `❓` clears its hold. The parser is shared with the app: `packages/protocol/src/question-hold.ts`.
+- A line that starts with `✅` closes the agent's own open questions the owner answered in plain words that name no label: `✅ Q818: answered, you said "q828 yes"`, or `✅ Q818 Q819: answered, …`. Same parse rules as `✖️`, with one difference in use: it belongs in the reply right after the owner's message, which is the reply the daemon reads (the newest reply after the last user message). It closes held questions too. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-answered.ts`.
 - Internal and background agents raise no attention and track no questions: they report to their creator.
 
 ## What closes a question
 
-A question closes when a user message answers it or when the agent withdraws it. Either way it leaves `openQuestions`, so the purple count, Needs you, the questions bar and the rail peek drop it on every device at once, and the stored record keeps it closed through a restart.
+A question closes when a user message answers it, when the agent withdraws it, or when the agent says the owner answered it (a `✅` line). Either way it leaves `openQuestions`, so the purple count, Needs you, the questions bar and the rail peek drop it on every device at once, and the stored record keeps it closed through a restart.
 
 A user message answers:
 
 - every open question whose label it names (`Q12 yes`, `Q1 a Q2 b`);
-- with no label named, a short blanket answer (`gwr`, `yes`, `ok go`, 120 characters at most) answers the questions from the latest reply that asked any. `gwr for all` answers all of them. These are the owner's answer words (agent-home `GLOSSARY.md`: gwr, "a plain yes takes your pick");
+- with no label named, a short blanket answer (`gwr`, `yes`, `ok go`, 120 characters at most) answers the unheld questions from the latest reply that asked any. `gwr for all` answers every unheld question. A held question closes only when a message names its label. These are the owner's answer words (agent-home `GLOSSARY.md`: gwr, "a plain yes takes your pick");
 - a question without a label, whatever the message says, since nothing can name it.
 
 Anything else leaves labelled questions open. Messages from other agents arrive as user messages too; only the user's own words answer.
 
 ## Status
 
-An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked.
+An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked. Held questions do not count: `openQuestionCount` comes from `countUnheldQuestions`, so an agent that only holds questions is not waiting on you.
 
 ## Withdrawn questions
 
 A `✖️` line shows in the chat as one small gray line, "Q630 withdrawn → Q653", without the agent's reason; the old `❓` question keeps its words. Tapping a line that names a replacement jumps to the newest loaded reply that asks it: on web to the question's own line, which flashes once; on native to the top of that reply. A replacement that is not in the loaded chat shows a toast. Hosts without `features.questionWithdraw` do not close withdrawn questions, so the app shows their `✖️` lines as plain Markdown.
 
 A withdrawn question's half answer goes with it. The host refuses `agent.question.answer.set` for a question that is not open, so a late write from another device cannot reopen it, and each device drops its own copy once the question leaves `openQuestions` (`packages/app/src/questions/answer-store.ts`), so the same label asked again starts empty.
+
+## Answered lines
+
+The owner often answers in words that carry no label ("the round ones, and the new port"), so the daemon's label rules close nothing. The agent knows which questions the words answer and says so with a `✅` line. The chat shows it as one small gray line, "Q818 · Q820 answered", without the agent's note (owner decision Q291); the note stays in the reply's source for whoever reads it. The line is not a control. Consecutive `✅` lines in one reply share one gray line. Hosts without `features.questionAnswered` do not close the questions, so the app shows their `✅` lines as plain Markdown.
+
+To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and `npx vitest run src/server/agent/agent-manager.test.ts -t "✅ line"` from `packages/server`; `npx vitest run src/question-answered.test.ts` from `packages/protocol`; `npx vitest run src/questions/question-lines.test.ts` from `packages/app`; `npx playwright test --project=browser e2e/browser/answered-questions.spec.ts` from `packages/app`. The spec seeds a mock agent that asks Q818-Q821, then answers two and then the rest with `✅` lines after owner messages that name no label, and saves phone and desktop screenshots under `test-results/`.
+
+## Questions on hold
+
+An agent holds a question when it cannot be answered yet: it waits on a demo, a fact or a build (owner decision Q244). The question stays open, so nothing is lost, but nothing asks you for it: no purple count, no Needs you card, no rail peek, and voice says it is on hold instead of waiting. When the thing is ready, the agent asks it again with `❓` and the same label, and it is a normal open question again.
+
+- **Chat:** each `⏸️` line shows as one small gray line, "Q742 · Q743 · Q744 on hold: after the demo page", keeping the reason because it says what the questions wait on. Each `❓` line whose question is held now gets a small "on hold" tag.
+- **Questions bar:** with only held questions the pill is gray, "3 on hold · after the demo page", and its panel lists them in gray with nothing to answer. Beside open questions the purple pill counts only the open ones, and the held ones are listed in gray under the cards; Send and Copy answers skip them.
+- **Needs you:** one gray line per chat at the bottom, "On hold: project › chat · 3 · after the demo page" (the phone drops the reason). Tapping it opens the chat.
+
+Hosts without `features.questionHold` keep held questions open and waiting, so the app shows their `⏸️` lines as plain Markdown.
+
+To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and `npx vitest run src/server/agent/agent-manager.test.ts -t "⏸️"` from `packages/server`; `npx vitest run src/questions/question-lines.test.ts src/needs-you/model.test.ts` from `packages/app`; `npx playwright test --project=browser e2e/browser/held-questions.spec.ts` from `packages/app`. The spec seeds a mock agent that asks Q742-Q744, holds them, then asks Q742 again, and saves phone and desktop screenshots under `test-results/`.
 
 ## The questions bar
 

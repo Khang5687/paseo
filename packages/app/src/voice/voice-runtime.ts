@@ -8,10 +8,7 @@ import type {
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import type { AudioEngine } from "@/audio";
-import {
-  THINKING_TONE_NATIVE_PCM_BASE64,
-  THINKING_TONE_NATIVE_PCM_DURATION_MS,
-} from "@/utils/thinking-tone.native-pcm";
+import type { ThinkingCue } from "@/voice/thinking-cue";
 import { createWakeWordController } from "@/voice/wake-word/wake-word-controller";
 import { createWakeWordDetector } from "@/voice/wake-word/wake-word-detector";
 import type { WakeWordDetector } from "@/voice/wake-word/wake-word-detector-types";
@@ -119,6 +116,7 @@ export interface VoiceRuntimeDeps {
   getServerInfo(serverId: string): DaemonServerInfo | null;
   activateKeepAwake(tag: string): Promise<void>;
   deactivateKeepAwake(tag: string): Promise<void>;
+  loadThinkingCue(): Promise<ThinkingCue>;
   /** "Hey Jarvis" on this device; defaults to the platform detector. */
   wakeWordDetector?: WakeWordDetector;
 }
@@ -293,14 +291,14 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     controller: null,
     timeout: null,
   };
-  const cuePcm16 = Uint8Array.from(Buffer.from(THINKING_TONE_NATIVE_PCM_BASE64, "base64"));
-  const cueSource = {
-    size: cuePcm16.byteLength,
-    type: "audio/pcm;rate=16000;bits=16",
-    async arrayBuffer() {
-      return cuePcm16.buffer.slice(cuePcm16.byteOffset, cuePcm16.byteOffset + cuePcm16.byteLength);
-    },
-  };
+  let cueLoad: Promise<ThinkingCue> | null = null;
+  function loadCue(): Promise<ThinkingCue> {
+    cueLoad ??= deps.loadThinkingCue().catch((error) => {
+      cueLoad = null;
+      throw error;
+    });
+    return cueLoad;
+  }
   const wakeWordSettings = new Map<string, WakeWordSettings>();
   const wakeWord = createWakeWordController({
     detector: deps.wakeWordDetector ?? createWakeWordDetector(),
@@ -592,8 +590,12 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
       if (controller.signal.aborted) {
         return;
       }
-      void deps.engine
-        .play(cueSource, controller.signal)
+      let repeatDelayMs = THINKING_TONE_REPEAT_GAP_MS;
+      void loadCue()
+        .then((thinkingCue) => {
+          repeatDelayMs += thinkingCue.durationMs;
+          return deps.engine.play(thinkingCue.source, controller.signal);
+        })
         .catch((error) => {
           if (controller.signal.aborted) {
             return;
@@ -604,10 +606,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
           if (controller.signal.aborted) {
             return;
           }
-          cue.timeout = setTimeout(
-            playNext,
-            THINKING_TONE_NATIVE_PCM_DURATION_MS + THINKING_TONE_REPEAT_GAP_MS,
-          );
+          cue.timeout = setTimeout(playNext, repeatDelayMs);
         });
     };
 
@@ -933,11 +932,15 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         deps.engine.stop();
         deps.engine.clearQueue();
         activeSession?.adapter.setAssistantAudioPlaying(false);
-        if (activeSession) {
-          await activeSession.adapter.setVoiceMode(false);
+        try {
+          if (activeSession) {
+            await activeSession.adapter.setVoiceMode(false);
+          }
+        } finally {
+          // An unreachable daemon must not keep the microphone or the screen wake lock held.
+          await deps.engine.stopCapture().catch(() => undefined);
+          await deps.deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
         }
-        await deps.engine.stopCapture();
-        await deps.deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => undefined);
       } finally {
         if (state.generation === generation) {
           resetToDisabledState();

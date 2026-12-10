@@ -28,7 +28,7 @@ import type {
   OmpSessionState,
   OmpSessionStats,
 } from "../rpc-types.js";
-import { FakeOmp, type FakeOmpSession } from "./fake-omp.js";
+import { FakeOmp, type FakeOmpBackgroundJob, type FakeOmpSession } from "./fake-omp.js";
 
 const CWD = "/tmp/paseo-omp-agent-test";
 
@@ -340,6 +340,33 @@ export class OmpHarness {
     return { completion };
   }
 
+  /**
+   * The run ends while a background job still runs: OMP is idle, the job will
+   * wake it later, and the end is non-terminal with `awaitingAsyncWork`.
+   */
+  async startPromptAwaitingAsyncWork(
+    input: string,
+    output: string,
+  ): Promise<{ completion: Promise<unknown> }> {
+    const session = this.requireSession();
+    const promptStarted = this.omp.latestSession().nextPrompt();
+    const completion = session.run(input);
+    await promptStarted;
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.streamAssistantText(output);
+    runtime.state = {
+      ...runtime.state,
+      isStreaming: false,
+      isCompacting: false,
+      hasPendingAsyncWork: true,
+      isSettled: false,
+    };
+    runtime.finishTurn(undefined, { isTerminal: false, awaitingAsyncWork: true });
+    return { completion };
+  }
+
   waitForProviderStateChecks(count: number): Promise<void> {
     return this.omp.latestSession().waitForStateRequests(count);
   }
@@ -528,6 +555,17 @@ export class OmpHarness {
     return this.events.map((event) => event.type);
   }
 
+  turnLifecycle(): Array<{ type: AgentStreamEvent["type"]; turnId: string | undefined }> {
+    return this.events.flatMap((event) =>
+      event.type === "turn_started" ||
+      event.type === "turn_completed" ||
+      event.type === "turn_failed" ||
+      event.type === "turn_canceled"
+        ? [{ type: event.type, turnId: event.turnId }]
+        : [],
+    );
+  }
+
   acceptFastOnNextRuntime(): void {
     this.omp.queueSessionSetup((runtime) => {
       runtime.fastModeResult = { enabled: true, active: true };
@@ -622,8 +660,35 @@ export class OmpHarness {
     return this.omp.recordedLaunches;
   }
 
+  runtimeSystemPrompts() {
+    return this.omp.recordedSystemPrompts;
+  }
+
   runtimeSessions() {
     return this.omp.allSessions();
+  }
+
+  // Starts a turn whose model loop stops while these jobs run, so the turn waits on them.
+  async startTurnWaitingOnJobs(input: string, jobs: FakeOmpBackgroundJob[]): Promise<void> {
+    await this.requireStartTurn(input);
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.streamAssistantText("Started the background job.");
+    runtime.pauseForBackgroundJobs(jobs);
+    await waitForImmediate();
+  }
+
+  publishBackgroundJobs(jobs: FakeOmpBackgroundJob[]): void {
+    this.omp.latestSession().publishBackgroundJobs(jobs);
+  }
+
+  stopBackgroundWork(id: string): Promise<void> {
+    return this.requireSession().stopBackgroundWork(id);
+  }
+
+  backgroundWorkUpdates() {
+    return this.events.flatMap((event) => (event.type === "background_work" ? [event.items] : []));
   }
 
   processExit(error: string): void {

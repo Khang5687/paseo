@@ -48,6 +48,42 @@ describe("AgentBackgroundWorkStore", () => {
     expect(store.summary("agent-a")).toBeUndefined();
   });
 
+  test("counts the heartbeats among daemon work, apart from what counts as running", () => {
+    const store = new AgentBackgroundWorkStore();
+    const stop = async () => {};
+    const heartbeat = (id: string) => ({
+      agentId: "agent-a",
+      namespace: "heartbeat" as const,
+      id,
+      kind: "heartbeat",
+      description: null,
+      startedAt: T0,
+      countsAsRunning: false,
+      stop,
+    });
+    store.apply("agent-a", [{ id: "bash-1", kind: "shell", description: null }], T0);
+    store.setDaemonBackgroundWork(heartbeat("hb-1"));
+    store.setDaemonBackgroundWork(heartbeat("hb-2"));
+    store.setDaemonBackgroundWork({
+      agentId: "agent-a",
+      namespace: "change-request-watch",
+      id: "pr-1",
+      kind: "change-request-watch",
+      description: null,
+      startedAt: T0,
+      countsAsRunning: false,
+      stop,
+    });
+
+    expect(store.summary("agent-a")).toEqual({ count: 4, runningCount: 1, heartbeatCount: 2 });
+
+    store.removeDaemonBackgroundWork({ agentId: "agent-a", namespace: "heartbeat", id: "hb-1" });
+    expect(store.summary("agent-a")).toEqual({ count: 3, runningCount: 1, heartbeatCount: 1 });
+
+    store.removeDaemonBackgroundWork({ agentId: "agent-a", namespace: "heartbeat", id: "hb-2" });
+    expect(store.summary("agent-a")).toEqual({ count: 2, runningCount: 1 });
+  });
+
   test("keeps the first occurrence of a duplicated id", () => {
     const store = new AgentBackgroundWorkStore();
 
@@ -145,4 +181,23 @@ test("publishes command changes without replacing a live item's identity", () =>
     startedAt: T0,
     stopToken: first.stopToken,
   });
+});
+
+test("a watch that does not count as running is marked idle on its item and in the summary", () => {
+  const store = new AgentBackgroundWorkStore();
+  const base = {
+    agentId: "agent-a",
+    namespace: "change-request-watch",
+    kind: "monitor",
+    description: "Watch PR 1",
+    startedAt: T0,
+    stop: async () => {},
+  } as const;
+  store.setDaemonBackgroundWork({ ...base, id: "w1", countsAsRunning: false });
+  const items = store.setDaemonBackgroundWork({ ...base, id: "w2" });
+  expect(items?.map((item) => [item.id, item.idle])).toEqual([
+    ["daemon:change-request-watch:w1", true],
+    ["daemon:change-request-watch:w2", undefined],
+  ]);
+  expect(store.summary("agent-a")).toMatchObject({ count: 2, runningCount: 1 });
 });

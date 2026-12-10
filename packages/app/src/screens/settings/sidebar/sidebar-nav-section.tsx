@@ -1,25 +1,29 @@
 import { SidebarViewPicker } from "@/plugins/sidebar-view";
-import { useCallback, useMemo, type ReactElement } from "react";
+import { useCallback, useMemo, type ComponentType, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { ArrowDown, ArrowUp } from "lucide-react-native";
+import type { TFunction } from "i18next";
+import ArrowDown from "lucide-react-native/icons/arrow-down";
+import ArrowUp from "lucide-react-native/icons/arrow-up";
+import Blocks from "lucide-react-native/icons/blocks";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Switch } from "@/components/ui/switch";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
+import { useShortcutKeys } from "@/keyboard";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import {
+  builtinSidebarNavIcon,
+  builtinSidebarNavLabelKey,
   builtinSidebarNavShortcutAction,
+  sidebarPlaces,
+  useSidebarArrangement,
+  useSidebarLayout,
   type SidebarNavItem,
-  type SidebarSection,
-} from "@/sidebar-nav/model";
-import {
-  sidebarNavItemIcon,
-  sidebarNavItemLabel,
-  type SidebarNavIconComponent,
-} from "@/sidebar-nav/item-presentation";
-import { useSidebarNavItems } from "@/sidebar-nav/use-sidebar-nav-items";
+  type SidebarPlace,
+  type SidebarPlaceEntry,
+} from "@/sidebar-nav";
+import { pluginIconComponent } from "@/plugins/icons";
 import { settingsStyles } from "@/styles/settings";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
@@ -31,11 +35,25 @@ const ThemedArrowDown = withUnistyles(ArrowDown);
 const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
 const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} uniProps={mutedColorMapping} />;
 
-function NavIcon({ Icon, color = "" }: { Icon: SidebarNavIconComponent; color?: string }) {
+/** Plugin items register no icon, so they share this one; a legacy `addSidebarItem` keeps its own. */
+const PLUGIN_ICON = Blocks;
+
+type NavIconComponent = ComponentType<{ size: number; color: string }>;
+
+function NavIcon({ Icon, color = "" }: { Icon: NavIconComponent; color?: string }) {
   return <Icon size={ICON_SIZE.md} color={color} />;
 }
 
 const ThemedNavIcon = withUnistyles(NavIcon);
+
+function navItemIcon(item: SidebarNavItem): NavIconComponent {
+  if (item.kind === "builtin") return builtinSidebarNavIcon(item.id);
+  return item.group.kind === "legacy" ? pluginIconComponent(item.group.icon) : PLUGIN_ICON;
+}
+
+function navItemLabel(t: TFunction, item: SidebarNavItem): string {
+  return item.kind === "builtin" ? t(builtinSidebarNavLabelKey(item.id)) : item.group.title;
+}
 
 /** Own component so the row can stay hook-free about which items have a shortcut. */
 function NavItemShortcut({ item }: { item: SidebarNavItem }): ReactElement | null {
@@ -46,28 +64,29 @@ function NavItemShortcut({ item }: { item: SidebarNavItem }): ReactElement | nul
 }
 
 interface SidebarNavRowProps {
-  item: SidebarNavItem;
+  place: SidebarPlace;
+  entry: SidebarPlaceEntry;
   isFirst: boolean;
-  isLast: boolean;
-  onMove: (key: string, direction: "up" | "down") => void;
-  onSetVisible: (key: string, visible: boolean) => void;
+  onMove: (place: SidebarPlace, item: SidebarNavItem, direction: "up" | "down") => void;
+  onSetVisible: (place: SidebarPlace, item: SidebarNavItem, visible: boolean) => void;
 }
 
 function SidebarNavRow({
-  item,
+  place,
+  entry,
   isFirst,
-  isLast,
   onMove,
   onSetVisible,
 }: SidebarNavRowProps): ReactElement {
   const { t } = useTranslation();
-  const label = sidebarNavItemLabel(t, item);
+  const { item, move } = entry;
+  const label = navItemLabel(t, item);
 
-  const handleMoveUp = useCallback(() => onMove(item.key, "up"), [item.key, onMove]);
-  const handleMoveDown = useCallback(() => onMove(item.key, "down"), [item.key, onMove]);
+  const handleMoveUp = useCallback(() => onMove(place, item, "up"), [item, onMove, place]);
+  const handleMoveDown = useCallback(() => onMove(place, item, "down"), [item, onMove, place]);
   const handleVisibleChange = useCallback(
-    (visible: boolean) => onSetVisible(item.key, visible),
-    [item.key, onSetVisible],
+    (visible: boolean) => onSetVisible(place, item, visible),
+    [item, onSetVisible, place],
   );
 
   const rowStyle = useMemo(
@@ -78,29 +97,33 @@ function SidebarNavRow({
   return (
     <View style={rowStyle} testID={`sidebar-nav-item-${item.key}`}>
       <View style={styles.rowMain}>
-        <ThemedNavIcon Icon={sidebarNavItemIcon(item)} uniProps={mutedColorMapping} />
+        <ThemedNavIcon Icon={navItemIcon(item)} uniProps={mutedColorMapping} />
         <Text style={settingsStyles.rowTitle} numberOfLines={1}>
           {label}
         </Text>
         <NavItemShortcut item={item} />
       </View>
       <View style={styles.rowActions}>
-        <Button
-          variant="ghost"
-          leftIcon={moveUpIcon}
-          onPress={handleMoveUp}
-          disabled={isFirst}
-          accessibilityLabel={t("settings.appearance.sidebar.moveUp")}
-          testID={`sidebar-nav-move-up-${item.key}`}
-        />
-        <Button
-          variant="ghost"
-          leftIcon={moveDownIcon}
-          onPress={handleMoveDown}
-          disabled={isLast}
-          accessibilityLabel={t("settings.appearance.sidebar.moveDown")}
-          testID={`sidebar-nav-move-down-${item.key}`}
-        />
+        {move ? (
+          <>
+            <Button
+              variant="ghost"
+              leftIcon={moveUpIcon}
+              onPress={handleMoveUp}
+              disabled={!move.up}
+              accessibilityLabel={t("settings.appearance.sidebar.moveUp")}
+              testID={`sidebar-nav-move-up-${item.key}`}
+            />
+            <Button
+              variant="ghost"
+              leftIcon={moveDownIcon}
+              onPress={handleMoveDown}
+              disabled={!move.down}
+              accessibilityLabel={t("settings.appearance.sidebar.moveDown")}
+              testID={`sidebar-nav-move-down-${item.key}`}
+            />
+          </>
+        ) : null}
         <Switch
           value={item.visible}
           onValueChange={handleVisibleChange}
@@ -112,36 +135,27 @@ function SidebarNavRow({
   );
 }
 
-const SECTION_COPY = {
-  header: {
-    title: "settings.appearance.sidebar.header.title",
-    info: "settings.appearance.sidebar.header.description",
-  },
-  footer: {
-    title: "settings.appearance.sidebar.footer.title",
-    info: "settings.appearance.sidebar.footer.description",
-  },
-} as const satisfies Record<SidebarSection, { title: string; info: string }>;
-
-function SidebarItemsCard({ section }: { section: SidebarSection }): ReactElement {
+function SidebarPlaceCard({
+  place,
+  onMove,
+  onSetVisible,
+}: Omit<SidebarNavRowProps, "entry" | "isFirst">): ReactElement {
   const { t } = useTranslation();
-  const { items, setVisible, move } = useSidebarNavItems(section);
-
   return (
     <SettingsSection
-      title={t(SECTION_COPY[section].title)}
-      info={t(SECTION_COPY[section].info)}
-      testID={`sidebar-nav-section-${section}`}
+      title={t(place.title)}
+      info={place.info ? t(place.info) : undefined}
+      testID={`sidebar-nav-section-${place.id}`}
     >
       <View style={settingsStyles.card}>
-        {items.map((item, index) => (
+        {place.entries.map((entry, index) => (
           <SidebarNavRow
-            key={item.key}
-            item={item}
+            key={entry.item.key}
+            place={place}
+            entry={entry}
             isFirst={index === 0}
-            isLast={index === items.length - 1}
-            onMove={move}
-            onSetVisible={setVisible}
+            onMove={onMove}
+            onSetVisible={onSetVisible}
           />
         ))}
       </View>
@@ -149,13 +163,18 @@ function SidebarItemsCard({ section }: { section: SidebarSection }): ReactElemen
   );
 }
 
-/** Settings > Sidebar: one card per section. The footer's bottom line is fixed and not listed. */
+/**
+ * Settings › Sidebar: one card per place of the layout on screen that holds something, listing
+ * what the user can switch and order there.
+ */
 export function SidebarNavSection(): ReactElement {
+  const { arrangement, setVisible, move } = useSidebarArrangement(useSidebarLayout());
   return (
     <>
       <SidebarViewPicker />
-      <SidebarItemsCard section="header" />
-      <SidebarItemsCard section="footer" />
+      {sidebarPlaces(arrangement).map((place) => (
+        <SidebarPlaceCard key={place.id} place={place} onMove={move} onSetVisible={setVisible} />
+      ))}
     </>
   );
 }

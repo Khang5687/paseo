@@ -4,7 +4,7 @@ import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
@@ -61,8 +61,7 @@ import {
   useWorkspaceDraftSubmissionStore,
   type PendingWorkspaceDraftSetup,
 } from "@/stores/workspace-draft-submission-store";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
+import { useActionHandler, useActionScope } from "@/actions";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -201,12 +200,9 @@ interface NewWorkspaceScreenProps {
 const NO_TERMINAL_ATTACHMENTS: UserComposerAttachment[] = [];
 function noopChangeAttachments() {}
 function noopClearDraft() {}
+const getTerminalDraftRevision = () => 0;
 
-// Stable reference so the keyboard-action handler doesn't re-register each render.
-const PROJECT_PICK_ACTIONS: readonly KeyboardActionId[] = [
-  "workspace.project.pick",
-  "workspace.new",
-];
+const PROJECT_PICK_ACTIONS = ["paseo/workspace.project.pick", "paseo/workspace.new"] as const;
 
 interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
@@ -1004,7 +1000,6 @@ export function NewWorkspaceScreen({
   const isDraftHandoffActive = useIsNewWorkspaceDraftHandoffActive({ draftId, selectedServerId });
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
   const isScreenFocused = useIsFocused();
-  const projectPickHandlerId = useId();
 
   // Launch target: what the composer submits to (chat agent, or a terminal
   // profile). Mirrors useWorkspaceIsolation's pattern below: the derived
@@ -1204,9 +1199,12 @@ export function NewWorkspaceScreen({
     withConnectedClient,
   });
 
+  const workspaceStart = forkDraftSetup ? "fork" : "fresh";
   const baseItem = useMemo(
-    () => selectedItem ?? (checkoutStatus ? defaultBasePickerItem(checkoutStatus) : null),
-    [checkoutStatus, selectedItem],
+    () =>
+      selectedItem ??
+      (checkoutStatus ? defaultBasePickerItem(checkoutStatus, workspaceStart) : null),
+    [checkoutStatus, selectedItem, workspaceStart],
   );
   const { options, itemById, selectedOptionId }: PickerOptionData = useMemo(
     () =>
@@ -1292,19 +1290,13 @@ export function NewWorkspaceScreen({
     setProjectPickerOpen(true);
   }, []);
 
-  // On this screen, both project-pick and new-workspace open the chooser.
-  // Take precedence over global new-workspace navigation to preserve the draft.
-  const handleProjectPick = useCallback(() => {
-    openProjectPicker();
-    return true;
-  }, [openProjectPicker]);
-  useKeyboardActionHandler({
-    handlerId: `new-workspace-project-pick:${projectPickHandlerId}`,
-    actions: PROJECT_PICK_ACTIONS,
-    enabled: isScreenFocused,
-    isActive: isStillOnCreateScreen,
-    priority: 10,
-    handle: handleProjectPick,
+  // On this screen, both project-pick and new-workspace open the chooser. The
+  // screen's scope takes them ahead of global new-workspace navigation, which
+  // would drop the draft.
+  const actionScope = useActionScope("paseo/new-workspace", { active: isScreenFocused });
+  useActionHandler(PROJECT_PICK_ACTIONS, openProjectPicker, {
+    scope: actionScope,
+    enabled: isStillOnCreateScreen,
   });
 
   const openIsolationPicker = useCallback(() => {
@@ -1362,7 +1354,7 @@ export function NewWorkspaceScreen({
         ? checkoutRequestOrExplain(
             () =>
               setup.checkoutRequestFor(
-                selectedItem ?? defaultBasePickerItem(checkoutStatusForCreate),
+                selectedItem ?? defaultBasePickerItem(checkoutStatusForCreate, workspaceStart),
               ),
             t,
           )
@@ -1406,6 +1398,7 @@ export function NewWorkspaceScreen({
       t,
       withConnectedClient,
       workingDirectory,
+      workspaceStart,
     ],
   );
 
@@ -1669,7 +1662,7 @@ export function NewWorkspaceScreen({
     },
   });
 
-  const importSession = useImportSession({ serverId: selectedServerId });
+  const importSession = useImportSession({ serverId: selectedServerId, newWorkspace: true });
 
   const isComposerFullscreen = composerEditing.isFullscreen(isTerminalLaunch);
   const composer = isTerminalLaunch ? (
@@ -1696,6 +1689,7 @@ export function NewWorkspaceScreen({
       attachments={NO_TERMINAL_ATTACHMENTS}
       onChangeAttachments={noopChangeAttachments}
       cwd={workingDirectory ?? ""}
+      getDraftRevision={getTerminalDraftRevision}
       clearDraft={noopClearDraft}
       autoFocus={terminalTakesPrompt}
       autoFocusKey={launchFocusKey}
@@ -1727,6 +1721,7 @@ export function NewWorkspaceScreen({
       onForgeChangeRequestDetected={handleForgeChangeRequestDetected}
       onForgeChangeRequestAutoAttach={handleForgeChangeRequestAutoAttach}
       cwd={workingDirectory ?? ""}
+      getDraftRevision={chatDraft.getRevision}
       clearDraft={handleClearDraft}
       autoFocus
       autoFocusKey={launchFocusKey}

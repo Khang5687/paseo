@@ -1,4 +1,6 @@
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { isQuestionHeld, parseHoldLine } from "@getpaseo/protocol/question-hold";
+import { parseAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseWithdrawLine } from "@getpaseo/protocol/question-withdraw";
 
 /**
@@ -133,29 +135,45 @@ export function mergeAskedQuestions(
 
 /**
  * The open questions after one turn-ending reply: its ✖️ lines withdraw the agent's own open
- * questions, then its ❓ questions are added. A label the same reply asks again stays open, since
- * the ❓ is the newer word; an unknown label withdraws nothing.
+ * questions, its ✅ lines close the ones the owner answered in plain words (held ones too), its
+ * ⏸️ lines put them on hold, then its ❓ questions are added. A label the same reply asks again
+ * stays open and unheld, since the ❓ is the newer word and replaces the earlier copy; an unknown
+ * label withdraws, closes or holds nothing.
  */
 export function applyReplyQuestions(
   open: readonly AgentOpenQuestion[],
   reply: string | null | undefined,
   askedAt: string,
 ): AgentOpenQuestion[] {
-  const withdrawn = new Set(
-    (reply ?? "").split("\n").flatMap((line) => parseWithdrawLine(line)?.label ?? []),
-  );
-  const kept = withdrawn.size
-    ? open.filter((question) => !question.label || !withdrawn.has(question.label))
+  const lines = (reply ?? "").split("\n");
+  const closed = new Set(lines.flatMap((line) => parseWithdrawLine(line)?.label ?? []));
+  for (const line of lines) {
+    for (const label of parseAnsweredLine(line)?.labels ?? []) closed.add(label);
+  }
+  const holds = new Map<string, string>();
+  for (const line of lines) {
+    const hold = parseHoldLine(line);
+    for (const label of hold?.labels ?? []) holds.set(label, hold?.reason ?? "");
+  }
+  const kept = closed.size
+    ? open.filter((question) => !question.label || !closed.has(question.label))
     : open;
-  return mergeAskedQuestions(kept, parseTextQuestions(reply, askedAt));
+  const held = holds.size
+    ? kept.map((question) => {
+        const reason = question.label ? holds.get(question.label) : undefined;
+        return reason === undefined ? question : { ...question, hold: { reason, heldAt: askedAt } };
+      })
+    : kept;
+  return mergeAskedQuestions(held, parseTextQuestions(reply, askedAt));
 }
 
 /**
  * The open questions a user message leaves open.
  *
- * - A message that names labels ("Q12 yes", "Q1 a Q2 b") answers those.
- * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the questions from the
- *   latest reply that asked any; "gwr for all" answers every open question.
+ * - A message that names labels ("Q12 yes", "Q1 a Q2 b") answers those, held or not.
+ * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the unheld questions
+ *   from the latest reply that asked any; "gwr for all" answers every unheld question. A held
+ *   question is not waiting on the user, so only its label answers it.
  * - A question without a label cannot be named, so any message answers it.
  * - Anything else leaves labelled questions open: the user wrote about something else.
  */
@@ -173,12 +191,13 @@ export function answerTextQuestions(
   if (text.length > BLANKET_ANSWER_MAX_CHARS || !BLANKET_ANSWER.test(text)) {
     return labelled;
   }
-  if (FOR_ALL.test(text)) return [];
+  if (FOR_ALL.test(text)) return labelled.filter(isQuestionHeld);
   const latest = labelled.reduce(
-    (newest, question) => (question.askedAt > newest ? question.askedAt : newest),
+    (newest, question) =>
+      !isQuestionHeld(question) && question.askedAt > newest ? question.askedAt : newest,
     "",
   );
-  return labelled.filter((question) => question.askedAt !== latest);
+  return labelled.filter((question) => isQuestionHeld(question) || question.askedAt !== latest);
 }
 
 /**

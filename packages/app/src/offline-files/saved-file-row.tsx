@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { Text, View, type GestureResponderEvent } from "react-native";
-import { Check, Pin } from "lucide-react-native";
+import Check from "lucide-react-native/icons/check";
+import Pin from "lucide-react-native/icons/pin";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { MaterialFileIcon } from "@/components/material-file-icon";
 import { PressHighlight } from "@/components/ui/press-highlight";

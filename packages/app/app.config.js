@@ -5,6 +5,8 @@ const withAndroidAsyncStorageSize = require("./plugins/with-android-async-storag
 const withAndroidIgnoreBoldText = require("./plugins/with-android-ignore-bold-text");
 const withAndroidOptionalCamera = require("./plugins/with-android-optional-camera");
 const withAndroidProfileable = require("./plugins/with-android-profileable");
+const withAndroidSplashWindowBackground = require("./plugins/with-android-splash-window-background");
+const withAndroidTransparentNavigationBar = require("./plugins/with-android-transparent-navigation-bar");
 const withFdroidAutolinking = require("./plugins/with-fdroid-autolinking");
 const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
@@ -105,8 +107,11 @@ const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
 // Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
 // Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
 // project, not getpaseo's. ./.secrets/eas.json ({ "projectId", "owner" }, gitignored) holds it;
-// without the file the config is upstream's.
+// without the file the config is upstream's. Only native builds read it: the web export (the
+// desktop app's bundle, built with PASEO_WEB_PLATFORM set) never uses push tokens, and would
+// inline the ids into its JS.
 const forkEasProject = (() => {
+  if (process.env.PASEO_WEB_PLATFORM) return null;
   const file = path.resolve(__dirname, "./.secrets/eas.json");
   if (!fs.existsSync(file)) return null;
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -127,6 +132,7 @@ export default {
     userInterfaceStyle: "automatic",
     newArchEnabled: true,
     ios: {
+      icon: "./assets/images/Paseo.icon",
       supportsTablet: true,
       infoPlist: {
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
@@ -146,6 +152,7 @@ export default {
       adaptiveIcon: {
         backgroundColor: "#000000",
         foregroundImage: "./assets/images/android-icon-foreground.png",
+        monochromeImage: "./assets/images/android-icon-monochrome.png",
       },
       edgeToEdgeEnabled: true,
       predictiveBackGestureEnabled: false,
@@ -188,6 +195,8 @@ export default {
           },
         },
       ],
+      withAndroidSplashWindowBackground,
+      withAndroidTransparentNavigationBar,
       ...buildProfile.notificationPlugins,
       "expo-audio",
       [
@@ -224,6 +233,15 @@ export default {
       installPackages,
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
+      // Fork-only: the fork build this APK is, so the app can tell when the update feed has a
+      // newer one (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
+      forkBuild: process.env.PASEO_FORK_BUILD_SHA
+        ? {
+            id: process.env.PASEO_FORK_BUILD_ID || null,
+            sha: process.env.PASEO_FORK_BUILD_SHA,
+            builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
+          }
+        : null,
       router: {},
       eas: {
         projectId: forkEasProject?.projectId ?? "0e7f65ce-0367-46c8-a238-2b65963d235a",

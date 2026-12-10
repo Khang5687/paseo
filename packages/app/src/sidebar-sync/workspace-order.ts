@@ -4,7 +4,7 @@ import {
   mergeSidebarWorkspaceOrder,
   newerSidebarWorkspaceOrderEntries,
 } from "@getpaseo/protocol/sidebar-workspace-order";
-import type { WorkspaceSort } from "@/projects/workspace-structure";
+import { SIDEBAR_SORTS, type SidebarSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 
@@ -125,10 +125,8 @@ export class WorkspaceOrderSync {
   }
 }
 
-const WORKSPACE_SORTS: readonly WorkspaceSort[] = ["manual", "created", "lastPrompt", "urgent"];
-
-function isWorkspaceSort(value: string): value is WorkspaceSort {
-  return (WORKSPACE_SORTS as readonly string[]).includes(value);
+function isSidebarSort(value: string): value is SidebarSort {
+  return (SIDEBAR_SORTS as readonly string[]).includes(value);
 }
 
 function storeHydrated(store: {
@@ -162,7 +160,7 @@ export const sidebarWorkspaceOrderLocal: WorkspaceOrderLocal = {
   apply(host) {
     useSidebarOrderStore.getState().applySyncedWorkspaceOrders(host.projects);
     // A sort this app does not know stays on the host for the apps that do.
-    if (host.sort && isWorkspaceSort(host.sort.value)) {
+    if (host.sort && isSidebarSort(host.sort.value)) {
       useSidebarViewStore.getState().applySyncedWorkspaceSort(host.sort.value, host.sort.updatedAt);
     }
   },

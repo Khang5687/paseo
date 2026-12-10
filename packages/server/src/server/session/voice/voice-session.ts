@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import type pino from "pino";
+import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type {
   SessionInboundMessage,
@@ -18,7 +19,12 @@ import {
   type DictationStreamOutboundMessage,
 } from "../../dictation/dictation-stream-manager.js";
 import { createVoiceTurnController, type VoiceTurnController } from "./voice-turn-controller.js";
-import { buildVoiceModeSystemPrompt, stripVoiceModeSystemPrompt } from "../../voice-config.js";
+import {
+  buildVoiceModeSystemPrompt,
+  buildVoiceModeToolPolicy,
+  stripVoiceModeSystemPrompt,
+  stripVoiceModeToolPolicy,
+} from "../../voice-config.js";
 import { VOICE_ACTIVE_ELSEWHERE_REASON_CODE } from "@getpaseo/protocol/voice";
 import { VoiceModeAlreadyActiveError } from "../../voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
@@ -26,7 +32,6 @@ import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
-  AgentProvider,
   AgentSessionConfig,
 } from "../../agent/agent-sdk-types.js";
 import { prepareTextForSpeech } from "./speech-text.js";
@@ -117,6 +122,7 @@ type ProcessingPhase = "idle" | "transcribing";
 
 interface VoiceModeBaseConfig {
   systemPrompt?: string;
+  toolPolicy?: ToolPolicy;
 }
 
 /** A project whose chat names were read out, waiting for the pick. */
@@ -279,10 +285,10 @@ export interface VoiceSessionHost {
   emit(msg: SessionOutboundMessage): void;
   loadAgent(agentId: string): Promise<ManagedAgent>;
   /** Why an agent of this provider would have no `speak` tool, or null when it has one. */
-  speakToolUnavailableReason(provider: AgentProvider): string | null;
   reloadAgentSession(
     agentId: string,
     overrides: Partial<AgentSessionConfig>,
+    options?: { requireVoiceSpeak?: boolean },
   ): Promise<ManagedAgent>;
   respondToPermission(
     agentId: string,
@@ -823,18 +829,16 @@ export class VoiceSession {
       "enableVoiceModeForAgent.ensureAgentLoaded.done",
     );
 
-    // Voice mode answers only through `speak`; without it the agent would stay silent.
-    const speakUnavailable = this.host.speakToolUnavailableReason(existing.provider);
-    if (speakUnavailable) throw new Error(speakUnavailable);
-
     this.registerVoiceBridgeForAgent(agentId);
 
     const baseConfig: VoiceModeBaseConfig = {
       systemPrompt: stripVoiceModeSystemPrompt(existing.config.systemPrompt),
+      toolPolicy: stripVoiceModeToolPolicy(existing.config.toolPolicy),
     };
     this.voiceModeBaseConfig = baseConfig;
     const refreshOverrides: Partial<AgentSessionConfig> = {
       systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, true),
+      toolPolicy: buildVoiceModeToolPolicy(baseConfig.toolPolicy),
     };
 
     if (this.host.hasActiveAgentRun(agentId)) {
@@ -859,7 +863,9 @@ export class VoiceSession {
         { agentId, elapsedMs: Date.now() - startedAt },
         "enableVoiceModeForAgent.reloadAgentSession.start",
       );
-      const refreshed = await this.host.reloadAgentSession(agentId, refreshOverrides);
+      const refreshed = await this.host.reloadAgentSession(agentId, refreshOverrides, {
+        requireVoiceSpeak: true,
+      });
       this.sessionLogger.info(
         { agentId, refreshedAgentId: refreshed.id, elapsedMs: Date.now() - startedAt },
         "enableVoiceModeForAgent.reloadAgentSession.done",
@@ -902,12 +908,16 @@ export class VoiceSession {
     }
 
     this.deferredVoicePrompt?.abort();
+    this.unregisterVoiceSpeakHandler?.(agentId);
+    this.unregisterVoiceCallerContext?.(agentId);
+
     // Restoring the prompt reloads the session, and a reload cancels a run in flight.
     // A prompt that never reached the agent needs no restoring.
     if (restoreAgentConfig && this.voiceModeBaseConfig && !this.deferredVoicePrompt) {
       const baseConfig = this.voiceModeBaseConfig;
       const restoring = this.reloadAgentWhenIdle(agentId, {
         systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
+        toolPolicy: baseConfig.toolPolicy,
       }).catch((error) => {
         this.sessionLogger.warn(
           { err: error, agentId },
@@ -919,8 +929,6 @@ export class VoiceSession {
     }
     this.deferredVoicePrompt = null;
 
-    this.unregisterVoiceSpeakHandler?.(agentId);
-    this.unregisterVoiceCallerContext?.(agentId);
     this.voiceModeBaseConfig = null;
     this.voiceModeAgentId = null;
   }

@@ -1,11 +1,11 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import path from "node:path";
 import { EventEmitter } from "node:events";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { PassThrough } from "node:stream";
 import pino from "pino";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { OmpCliRuntime } from "./cli-runtime.js";
 import type { OmpRuntimeLaunch } from "./runtime.js";
@@ -52,6 +52,20 @@ function createOmpChild(options?: {
   return child;
 }
 
+const spawnedLaunches: OmpRuntimeLaunch[] = [];
+
+// Tests that never close their session would otherwise leave the generated extension behind.
+afterEach(async () => {
+  await Promise.all(
+    spawnedLaunches.splice(0).map(({ argv }) => {
+      const extensionPath = argv[argv.indexOf("--extension") + 1];
+      return extensionPath
+        ? rm(path.dirname(extensionPath), { recursive: true, force: true })
+        : undefined;
+    }),
+  );
+});
+
 function createRuntime(
   child: OmpChild,
   launches: OmpRuntimeLaunch[] = [],
@@ -64,6 +78,7 @@ function createRuntime(
     requestTimeoutMs: options?.requestTimeoutMs,
     spawnProcess: (launch) => {
       launches.push(launch);
+      spawnedLaunches.push(launch);
       return child;
     },
   });
@@ -194,6 +209,37 @@ describe("OMP CLI runtime", () => {
     await expect(result).rejects.toThrow("rejected");
     await session.close();
   });
+  test("launches OMP with the background work extension and removes it on close", async () => {
+    const child = createOmpChild();
+    const launches: OmpRuntimeLaunch[] = [];
+    const session = await createRuntime(child, launches).startSession({
+      cwd: "/workspace/project",
+      extraArgs: ["--approval-mode", "write"],
+    });
+    const argv = launches[0]?.argv ?? [];
+    const extensionPath = argv[argv.indexOf("--extension") + 1];
+    expect(argv.slice(-6, -2)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
+    await expect(access(extensionPath!)).resolves.toBeUndefined();
+
+    await session.close();
+    await expect(access(extensionPath!)).rejects.toThrow();
+  });
+
+  test("does not start OMP when the start was aborted before the extension was written", async () => {
+    const child = createOmpChild();
+    const launches: OmpRuntimeLaunch[] = [];
+    const controller = new AbortController();
+    controller.abort(new Error("daemon shutting down"));
+
+    await expect(
+      createRuntime(child, launches).startSession({
+        cwd: "/workspace/project",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("daemon shutting down");
+    expect(launches).toEqual([]);
+  });
+
   test("sends the prompt streamingBehavior only when one is given", async () => {
     const child = createOmpChild();
     const session = await createRuntime(child, []).startSession({ cwd: "/workspace/project" });
@@ -449,53 +495,93 @@ describe("OMP CLI runtime", () => {
     ]);
   });
 
-  test("rediscovers commands through /reload-plugins when OMP does not support refresh_commands", async () => {
+  test.each([
+    ["OMP before 19.x", "Plugins reloaded."],
+    [
+      "OMP 19.x",
+      "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart omp to apply their changes.",
+    ],
+  ])(
+    "rediscovers commands through a silent /reload-plugins on %s",
+    async (_version, reloadText) => {
+      const child = createOmpChild();
+      const requests: string[] = [];
+      let reloaded = false;
+      const reply = (id: unknown, command: unknown, response: Record<string, unknown>) =>
+        child.stdout.write(`${JSON.stringify({ id, type: "response", command, ...response })}\n`);
+      onOmpCommand(child, (command) => {
+        requests.push(
+          command.type === "prompt" ? `prompt ${command.message}` : String(command.type),
+        );
+        if (command.type === "refresh_commands") {
+          reply(command.id, command.type, {
+            success: false,
+            error: "Unknown command: refresh_commands",
+          });
+          return;
+        }
+        if (command.type === "prompt") {
+          reloaded = true;
+          child.stdout.write(`${JSON.stringify({ type: "command_output", text: reloadText })}\n`);
+          reply(command.id, command.type, { success: true, data: { agentInvoked: false } });
+          return;
+        }
+        const commands = [{ name: "reload-plugins", source: "builtin" }];
+        if (reloaded) commands.push({ name: "skill:deploy", source: "skill" });
+        reply(command.id, command.type, { success: true, data: { commands } });
+      });
+      const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+      const events: unknown[] = [];
+      session.onEvent((event) => events.push(event));
+
+      await expect(session.refreshCommands()).resolves.toEqual([
+        { name: "reload-plugins", source: "builtin" },
+        { name: "skill:deploy", source: "skill" },
+      ]);
+      expect(requests).toEqual([
+        "refresh_commands",
+        "get_available_commands",
+        "prompt /reload-plugins",
+        "get_available_commands",
+      ]);
+      expect(events).toEqual([]);
+
+      // The user's own /reload-plugins runs outside the silent window, so its output shows.
+      await session.prompt({ message: "/reload-plugins" });
+      expect(events).toEqual([{ type: "command_output", text: reloadText }]);
+    },
+  );
+
+  test("drops only the silent reload's own output, not a second command_output in the window", async () => {
     const child = createOmpChild();
-    const requests: string[] = [];
-    let reloaded = false;
-    const reply = (id: unknown, command: unknown, response: Record<string, unknown>) =>
-      child.stdout.write(`${JSON.stringify({ id, type: "response", command, ...response })}\n`);
     onOmpCommand(child, (command) => {
-      requests.push(command.type === "prompt" ? `prompt ${command.message}` : String(command.type));
+      const reply = (response: Record<string, unknown>) =>
+        child.stdout.write(
+          `${JSON.stringify({ id: command.id, type: "response", command: command.type, ...response })}\n`,
+        );
       if (command.type === "refresh_commands") {
-        reply(command.id, command.type, {
-          success: false,
-          error: "Unknown command: refresh_commands",
-        });
+        reply({ success: false, error: "Unknown command: refresh_commands" });
         return;
       }
       if (command.type === "prompt") {
-        reloaded = true;
         child.stdout.write(
           `${JSON.stringify({ type: "command_output", text: "Plugins reloaded." })}\n`,
         );
-        reply(command.id, command.type, { success: true, data: { agentInvoked: false } });
+        child.stdout.write(
+          `${JSON.stringify({ type: "command_output", text: "Session saved." })}\n`,
+        );
+        reply({ success: true, data: { agentInvoked: false } });
         return;
       }
-      const commands = [{ name: "reload-plugins", source: "builtin" }];
-      if (reloaded) commands.push({ name: "skill:deploy", source: "skill" });
-      reply(command.id, command.type, { success: true, data: { commands } });
+      reply({ success: true, data: { commands: [{ name: "reload-plugins", source: "builtin" }] } });
     });
     const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
     const events: unknown[] = [];
     session.onEvent((event) => events.push(event));
 
-    await expect(session.refreshCommands()).resolves.toEqual([
-      { name: "reload-plugins", source: "builtin" },
-      { name: "skill:deploy", source: "skill" },
-    ]);
-    expect(requests).toEqual([
-      "refresh_commands",
-      "get_available_commands",
-      "prompt /reload-plugins",
-      "get_available_commands",
-    ]);
-    expect(events).toEqual([]);
+    await session.refreshCommands();
 
-    child.stdout.write(
-      `${JSON.stringify({ type: "command_output", text: "Plugins reloaded." })}\n`,
-    );
-    expect(events).toEqual([{ type: "command_output", text: "Plugins reloaded." }]);
+    expect(events).toEqual([{ type: "command_output", text: "Session saved." }]);
   });
 
   test("surfaces refresh_commands failures other than an unknown command", async () => {
@@ -683,7 +769,9 @@ describe("OMP CLI runtime", () => {
 
   test("rejects startup when OMP exits before advertising readiness", async () => {
     const child = createOmpChild({ emitReady: false });
-    const startup = createRuntime(child).startSession({ cwd: "/workspace/project" });
+    const launches: OmpRuntimeLaunch[] = [];
+    const startup = createRuntime(child, launches).startSession({ cwd: "/workspace/project" });
+    await vi.waitFor(() => expect(launches).toHaveLength(1));
 
     child.stderr.write("startup exploded");
     child.emit("exit", 7, null);
@@ -782,6 +870,24 @@ describe("OMP CLI runtime", () => {
     expect(environment).toBeDefined();
 
     await expect(session.abort()).resolves.toBeUndefined();
+  });
+
+  test("abort without Stop ownership preserves the configured RPC timeout", async () => {
+    vi.useFakeTimers();
+    const child = createOmpChild();
+    const session = await createRuntime(child, [], { requestTimeoutMs: 100 }).startSession({
+      cwd: "/workspace/project",
+    });
+    try {
+      const result = expect(session.abort()).rejects.toThrow(
+        "phase=abort elapsedMs=100 timeoutMs=100",
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      await result;
+    } finally {
+      vi.useRealTimers();
+      await session.close();
+    }
   });
 
   test("abort resolves when the OMP process exits while the abort is in flight", async () => {

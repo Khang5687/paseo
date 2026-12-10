@@ -164,6 +164,7 @@ function useAgentOptions(
 
 /** Every terminal on the host, the note's own workspace first. */
 function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefined) {
+  const { t } = useTranslation();
   const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const query = useFetchQuery(
     {
@@ -172,7 +173,7 @@ function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefi
       dataShape: "list",
       staleTimeMs: TERMINALS_STALE_MS,
       queryFn: async () => {
-        if (!client) throw new Error("Host is offline");
+        if (!client) throw new Error(t("notes.offline"));
         return client.listTerminals();
       },
     },

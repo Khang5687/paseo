@@ -153,3 +153,99 @@ describe("applyReplyQuestions", () => {
     expect(applyReplyQuestions(open, "Done.", LATER)).toEqual(open);
   });
 });
+
+describe("✅ answered lines", () => {
+  const open = parseTextQuestions(
+    ["❓ **Q1** - **A**: a?", "❓ **Q2** - **B**: b?", "❓ **Q3** - **C**: c?"].join("\n"),
+    AT,
+  );
+
+  it("closes every labelled question it names and ignores an unknown label", () => {
+    const reply = ['✅ Q1 Q3: answered, you said "the first and third"', "✅ Q9: never asked"].join(
+      "\n",
+    );
+    expect(applyReplyQuestions(open, reply, LATER).map((question) => question.id)).toEqual(["Q2"]);
+  });
+
+  it("keeps a question the same reply asks again", () => {
+    const reply = ["✅ Q2: answered", "❓ **Q2** - **B**: b, reworded?"].join("\n");
+    const next = applyReplyQuestions(open, reply, LATER);
+    expect(next.map((question) => question.id)).toEqual(["Q1", "Q3", "Q2"]);
+    expect(next.at(-1)?.askedAt).toBe(LATER);
+  });
+
+  it("closes a held question too", () => {
+    const held = applyReplyQuestions(open, "⏸️ Q1 Q2: after the demo", AT);
+    expect(held.every((question) => question.id === "Q3" || question.hold)).toBe(true);
+    expect(applyReplyQuestions(held, "✅ Q1: answered", LATER).map((q) => q.id)).toEqual([
+      "Q2",
+      "Q3",
+    ]);
+  });
+
+  it("leaves a ✅ in prose or a bullet alone", () => {
+    expect(applyReplyQuestions(open, "- ✅ Q1 done\nTests ✅ Q2 pass", LATER)).toEqual(open);
+  });
+});
+
+describe("questions on hold", () => {
+  const open = parseTextQuestions(
+    ["❓ **Q742** - **How you land**: dim?", "❓ **Q743** - **The way back**: back?"].join("\n"),
+    AT,
+  );
+  const HOLD_REPLY = [
+    "OK, making a demo page first.",
+    "⏸️ Q742 Q743 Q999: after the demo page",
+  ].join("\n");
+
+  it("holds every named open question with the reason and ignores an unknown label", () => {
+    const next = applyReplyQuestions(open, HOLD_REPLY, LATER);
+    expect(next.map((question) => [question.id, question.hold])).toEqual([
+      ["Q742", { reason: "after the demo page", heldAt: LATER }],
+      ["Q743", { reason: "after the demo page", heldAt: LATER }],
+    ]);
+    expect(next.map((question) => question.title)).toEqual(["How you land", "The way back"]);
+  });
+
+  it("clears the hold when a later reply asks the label again", () => {
+    const held = applyReplyQuestions(open, HOLD_REPLY, LATER);
+    const next = applyReplyQuestions(
+      held,
+      "Demo ready.\n\n❓ **Q742** - **How you land**: dim?",
+      AT,
+    );
+    expect(next.map((question) => [question.id, question.hold ?? null])).toEqual([
+      ["Q743", { reason: "after the demo page", heldAt: LATER }],
+      ["Q742", null],
+    ]);
+  });
+
+  it("keeps a question open and unheld when the same reply holds and asks it", () => {
+    const reply = ["⏸️ Q742: later", "❓ **Q742** - **How you land**: now?"].join("\n");
+    expect(applyReplyQuestions(open, reply, LATER).every((question) => !question.hold)).toBe(true);
+  });
+
+  it("closes a held question when the user answers it by label, not with a blanket yes", () => {
+    const held = applyReplyQuestions(open, HOLD_REPLY, LATER);
+    expect(answerTextQuestions(held, "Q742 the dim").map((question) => question.id)).toEqual([
+      "Q743",
+    ]);
+    expect(answerTextQuestions(held, "yes").map((question) => question.id)).toEqual([
+      "Q742",
+      "Q743",
+    ]);
+    expect(answerTextQuestions(held, "gwr for all").map((question) => question.id)).toEqual([
+      "Q742",
+      "Q743",
+    ]);
+  });
+
+  it("lets a blanket yes answer the unheld questions beside held ones", () => {
+    const held = applyReplyQuestions(open, HOLD_REPLY, LATER);
+    const mixed = mergeAskedQuestions(held, parseTextQuestions("❓ **Q800** - **New**: n?", AT));
+    expect(answerTextQuestions(mixed, "gwr").map((question) => question.id)).toEqual([
+      "Q742",
+      "Q743",
+    ]);
+  });
+});

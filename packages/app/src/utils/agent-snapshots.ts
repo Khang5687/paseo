@@ -27,13 +27,20 @@ function normalizeTurn(
   lastUserMessageAt: Date | null,
 ): TurnLiveness {
   const activeTurn = normalizeActiveTurn(snapshot, lastUserMessageAt);
-  return activeTurn
-    ? { phase: "open", ...activeTurn, cancellationRequestId: null }
-    : TURN_LIVENESS_IDLE;
+  if (activeTurn) {
+    return { phase: "open", ...activeTurn, cancellationRequestId: null };
+  }
+  if (snapshot.nextTurnPending) {
+    return { phase: "pending_next", cancellationRequestId: null };
+  }
+  return TURN_LIVENESS_IDLE;
 }
 
-function projectActiveTurn(agent: Agent): Pick<AgentSnapshotPayload, "activeTurn"> {
+function projectActiveTurn(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "activeTurn" | "nextTurnPending"> {
   if (agent.turn.phase === "idle") return { activeTurn: null };
+  if (agent.turn.phase === "pending_next") return { activeTurn: null, nextTurnPending: true };
   if (agent.turn.turnId === null) return {};
   return {
     activeTurn: {
@@ -72,6 +79,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     lastUserMessageAt: agent.lastUserMessageAt?.toISOString() ?? null,
     status: agent.status,
     backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
     ...projectActiveTurn(agent),
     capabilities: agent.capabilities,
     currentModeId: agent.currentModeId,
@@ -88,19 +96,20 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
-    ...projectQueue(agent),
-    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
   };
 }
 
-function projectQueue(
+/** What the daemon reads out of the agent's replies and its to-do list. */
+function projectReplyLists(
   agent: Agent,
-): Pick<AgentSnapshotPayload, "queuedMessages" | "queuePaused" | "queuePauseReason"> {
+): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "todoProgress"> {
   return {
-    ...(agent.queuedMessages ? { queuedMessages: agent.queuedMessages } : {}),
-    ...(agent.queuePaused ? { queuePaused: agent.queuePaused } : {}),
-    ...(agent.queuePauseReason ? { queuePauseReason: agent.queuePauseReason } : {}),
+    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
+    ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
   };
 }
 
@@ -137,6 +146,7 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     provider: snapshot.provider,
     status: snapshot.status,
     backgroundWork: snapshot.backgroundWork,
+    waitingOn: snapshot.waitingOn,
     turn,
     createdAt,
     updatedAt,
@@ -166,13 +176,14 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     background: snapshot.background === true,
     parentAgentId,
     labels: snapshot.labels,
-    queuedMessages: snapshot.queuedMessages ?? [],
-    // COMPAT(messageQueueControls): added in v0.11.x, remove gate after 2027-10-24.
-    queuePaused: snapshot.queuePaused ?? false,
-    // COMPAT(queuePauseReason): added in v0.13.x, remove gate after 2027-10-27.
-    queuePauseReason: snapshot.queuePauseReason ?? null,
     metadata: snapshot.metadata,
     // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
     openQuestions: snapshot.openQuestions,
+    // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
+    ownerTodos: snapshot.ownerTodos,
+    // COMPAT(todoProgress): fork; absent on upstream daemons.
+    todoProgress: snapshot.todoProgress,
+    // COMPAT(spend): fork; absent on daemons without `features.spend`.
+    pausedAt: snapshot.pausedAt,
   };
 }

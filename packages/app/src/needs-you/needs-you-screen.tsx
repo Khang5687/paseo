@@ -10,6 +10,8 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PermissionRequestCard } from "@/agent-stream/view";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { resolveSendNowBehavior } from "@/composer/input/state";
@@ -29,8 +31,9 @@ import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { formatCompactTimeAgo } from "@/utils/time";
-import type { NeedsYouChat } from "./model";
-import { useNeedsYouChats } from "./use-needs-you";
+import type { HeldQuestionsChat, NeedsYouChat } from "./model";
+import { OwnerTodosSection } from "./owner-todos";
+import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
 
 type AnswerFor = (
   serverId: string,
@@ -78,10 +81,11 @@ export function NeedsYouScreen(): ReactElement {
 function NeedsYouScreenContent(): ReactElement {
   const { t } = useTranslation();
   const chats = useNeedsYouChats();
+  const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
-  const empty = chats.length === 0 && pluginCount === 0;
+  const empty = chats.length === 0 && todos.length === 0 && pluginCount === 0;
 
   return (
     <View style={styles.container} testID="needs-you-screen">
@@ -97,12 +101,57 @@ function NeedsYouScreenContent(): ReactElement {
         {chats.map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
+        {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
         <PluginNeedsYouItems />
+        <HeldQuestionLines />
       </ScrollView>
       {total > 0 ? (
         <NeedsYouFooter chats={chats} answerFor={answerFor} total={total} answered={answered} />
       ) : null}
     </View>
+  );
+}
+
+/**
+ * One gray line per chat that holds questions for later (owner decision Q244): not waiting, not
+ * counted, but named so the questions coming back are no surprise. Tapping opens the chat.
+ */
+function HeldQuestionLines(): ReactElement | null {
+  const chats = useHeldQuestionChats();
+  if (chats.length === 0) return null;
+  return (
+    <View style={styles.heldList} testID="needs-you-held">
+      {chats.map((chat) => (
+        <HeldQuestionLine key={chat.key} chat={chat} />
+      ))}
+    </View>
+  );
+}
+
+function HeldQuestionLine({ chat }: { chat: HeldQuestionsChat }): ReactElement {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const handleOpen = useCallback(() => {
+    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
+  }, [chat.serverId, chat.workspaceId]);
+  const values = { chat: `${chat.projectName} › ${chat.title}`, count: chat.count };
+  // A phone has no room for the reason; the chat's own pill says it.
+  const text =
+    chat.reason && !isCompact
+      ? t("needsYou.heldReason", { ...values, reason: chat.reason })
+      : t("needsYou.held", values);
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      onPress={handleOpen}
+      style={styles.heldLine}
+      highlightStyle={styles.heldLinePressed}
+      testID={`needs-you-held-${chat.workspaceId}`}
+    >
+      <Text style={styles.heldText} numberOfLines={1}>
+        {text}
+      </Text>
+    </PressHighlight>
   );
 }
 
@@ -346,6 +395,23 @@ const styles = StyleSheet.create((theme) => ({
   },
   footerText: {
     flexShrink: 1,
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  heldList: {
+    gap: theme.spacing[1],
+  },
+  heldLine: {
+    minHeight: 32,
+    justifyContent: "center",
+    paddingHorizontal: theme.spacing[2],
+    marginHorizontal: -theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+  },
+  heldLinePressed: {
+    backgroundColor: theme.colors.surface2,
+  },
+  heldText: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },

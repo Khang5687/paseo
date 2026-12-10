@@ -8,7 +8,6 @@ function agent(overrides = {}) {
     title: "Fixer",
     status: "idle",
     pendingPermissions: [],
-    queuedMessages: [],
     ...overrides,
   };
 }
@@ -47,19 +46,16 @@ test("a pending permission is busy even when the agent is idle", () => {
   assert.deepEqual(busyReasons(state), ["agent Fixer waits on 1 permission request(s)"]);
 });
 
-test("an unpaused queue on an idle agent is about to drain", () => {
-  const queued = [{ id: "q1" }, { id: "q2" }];
-  assert.deepEqual(busyReasons({ ...empty, agents: [agent({ queuedMessages: queued })] }), [
+test("a queue that is not held on an idle agent is about to drain", () => {
+  const queue = { held: false, count: 2 };
+  assert.deepEqual(busyReasons({ ...empty, agents: [agent({ queue })] }), [
     "agent Fixer has 2 queued message(s) about to send",
   ]);
-  // A paused queue waits for a person; an errored agent's queue does not drain.
+  // A held queue waits for a person; an errored agent's queue does not drain.
   assert.deepEqual(
     busyReasons({
       ...empty,
-      agents: [
-        agent({ queuedMessages: queued, queuePaused: true }),
-        agent({ queuedMessages: queued, status: "error" }),
-      ],
+      agents: [agent({ queue: { held: true, count: 2 } }), agent({ queue, status: "error" })],
     }),
     [],
   );

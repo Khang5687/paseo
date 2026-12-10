@@ -1,6 +1,6 @@
 import { useCallback, useContext, useMemo, useState } from "react";
 import { View } from "react-native";
-import { Play } from "lucide-react-native";
+import Play from "lucide-react-native/icons/play";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
@@ -71,8 +71,11 @@ export function isRunnableTaggedShellFence(
   return hasRunRequest(info.request) && shellFenceCommand(info.language, code) !== null;
 }
 
-/** The host and folder a fence's `host=`/`cwd=` point at, as the app sees that host now. */
-function useCodeRunTarget(chatScope: CodeRunScope, request: FenceRunRequest): CodeRunTarget {
+/**
+ * The host and folder a fence's `host=`/`cwd=` point at, as the app sees that host now. Needs
+ * you's to-do rows use it too, so their Run lands where the chat's would.
+ */
+export function useCodeRunTarget(chatScope: CodeRunScope, request: FenceRunRequest): CodeRunTarget {
   const hosts = useHosts();
   const host = useMemo(() => {
     if (request.host !== null) return matchCodeRunHost(request.host, hosts);

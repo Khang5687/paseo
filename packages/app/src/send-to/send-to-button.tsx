@@ -1,5 +1,5 @@
 import { useCallback, type ReactElement } from "react";
-import { Send } from "lucide-react-native";
+import Send from "lucide-react-native/icons/send";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { useSendToAction } from "./use-send-to";

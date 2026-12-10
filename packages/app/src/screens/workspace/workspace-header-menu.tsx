@@ -1,17 +1,15 @@
 import type { WorkspaceCompactHeaderActions } from "./adaptive-workspace-chrome";
-import React, { useCallback, useMemo } from "react";
+import React, { useCallback, useMemo, type ReactElement } from "react";
 import { View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import {
-  Archive,
-  Copy,
-  Ellipsis,
-  ExternalLink,
-  Globe,
-  Import as ImportIcon,
-  Settings,
-} from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
+import Copy from "lucide-react-native/icons/copy";
+import Ellipsis from "lucide-react-native/icons/ellipsis";
+import ExternalLink from "lucide-react-native/icons/external-link";
+import Globe from "lucide-react-native/icons/globe";
+import ImportIcon from "lucide-react-native/icons/import";
+import Settings from "lucide-react-native/icons/settings";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import {
@@ -28,6 +26,7 @@ import {
   iconButtonChromeStyle,
   useIconButtonChromeStyle,
 } from "@/components/ui/icon-button-chrome";
+import { useArchivedAgentsMenu } from "@/archived-agents";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -43,6 +42,7 @@ import {
 } from "@/screens/workspace/scripts";
 import { usePluginWorkspaceMenu } from "@/plugins";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { ChatSpendMenuItems, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedArchive = withUnistyles(Archive);
@@ -101,6 +101,11 @@ export interface WorkspaceHeaderWorkspaceActions {
   onOpenSetupTab: () => void;
 }
 
+interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
+  /** The row leading to the workspace's archived agents, when its host can list them. */
+  archivedAgentsTrigger: ReactElement | null;
+}
+
 function WorkspaceHeaderWorkspaceActionItems({
   currentBranchName,
   showWorkspaceSetup,
@@ -110,7 +115,8 @@ function WorkspaceHeaderWorkspaceActionItems({
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
-}: WorkspaceHeaderWorkspaceActions) {
+  archivedAgentsTrigger,
+}: WorkspaceHeaderWorkspaceActionItemsProps) {
   const { t } = useTranslation();
   return (
     <>
@@ -139,6 +145,7 @@ function WorkspaceHeaderWorkspaceActionItems({
       >
         {t("workspace.header.actions.importSession")}
       </DropdownMenuItem>
+      {archivedAgentsTrigger}
       {showWorkspaceSetup ? (
         <>
           <DropdownMenuSeparator />
@@ -170,8 +177,26 @@ function workspaceHeaderMenuButtonStyle({
 /**
  * Wide layouts make tabs from the tab strip's `+` menu, so this one carries workspace actions only.
  */
-export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceActions) {
+export interface WorkspaceHeaderMenuDesktopProps extends WorkspaceHeaderWorkspaceActions {
+  normalizedServerId: string;
+  normalizedWorkspaceId: string;
+  /** The chat in the active tab: its spend and Pause sit at the top of the menu. */
+  activeChat: SpendMenuChat | null;
+}
+
+export function WorkspaceHeaderMenuDesktop({
+  normalizedServerId,
+  normalizedWorkspaceId,
+  activeChat,
+  ...workspaceActions
+}: WorkspaceHeaderMenuDesktopProps) {
   const { t } = useTranslation();
+  const archivedAgents = useArchivedAgentsMenu(
+    useMemo(
+      () => ({ serverId: normalizedServerId, workspaceId: normalizedWorkspaceId }),
+      [normalizedServerId, normalizedWorkspaceId],
+    ),
+  );
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -182,8 +207,17 @@ export function WorkspaceHeaderMenuDesktop(props: WorkspaceHeaderWorkspaceAction
       >
         <WorkspaceHeaderMenuTriggerIcon />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" width={220} testID="workspace-header-menu">
-        <WorkspaceHeaderWorkspaceActionItems {...props} />
+      <DropdownMenuContent
+        align="start"
+        width={260}
+        testID="workspace-header-menu"
+        pages={archivedAgents.pages}
+      >
+        <ChatSpendMenuItems chat={activeChat} />
+        <WorkspaceHeaderWorkspaceActionItems
+          {...workspaceActions}
+          archivedAgentsTrigger={archivedAgents.trigger}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );
@@ -220,7 +254,7 @@ function HeaderMenuProfileItem({
   );
 }
 
-export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderWorkspaceActions {
+export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDesktopProps {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
   normalizedServerId: string;
@@ -253,6 +287,7 @@ export function WorkspaceHeaderMenuMobile({
   onCreateBrowser,
   pane,
   onExitFocusMode,
+  activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const paneId = pane?.id;
@@ -285,9 +320,15 @@ export function WorkspaceHeaderMenuMobile({
   }, [archive]);
   const scriptsMenu = useWorkspaceScriptsMenuPages(scripts);
   const pluginMenu = usePluginWorkspaceMenu(normalizedServerId, normalizedWorkspaceId);
+  const archivedAgents = useArchivedAgentsMenu(
+    useMemo(
+      () => ({ serverId: normalizedServerId, workspaceId: normalizedWorkspaceId }),
+      [normalizedServerId, normalizedWorkspaceId],
+    ),
+  );
   const pages = useMemo(
-    () => [...scriptsMenu.pages, ...pluginMenu.pages],
-    [scriptsMenu.pages, pluginMenu.pages],
+    () => [...scriptsMenu.pages, ...pluginMenu.pages, ...archivedAgents.pages],
+    [scriptsMenu.pages, pluginMenu.pages, archivedAgents.pages],
   );
 
   return (
@@ -316,6 +357,7 @@ export function WorkspaceHeaderMenuMobile({
         pages={pages}
         sheetTitle={t("workspace.header.actions.workspaceActions")}
       >
+        <ChatSpendMenuItems chat={activeChat} />
         {taskUrl ? (
           <DropdownMenuItem
             testID="workspace-header-open-task"
@@ -361,7 +403,10 @@ export function WorkspaceHeaderMenuMobile({
             {t("workspace.header.actions.newBrowser")}
           </DropdownMenuItem>
         ) : null}
-        <WorkspaceHeaderWorkspaceActionItems {...workspaceActions} />
+        <WorkspaceHeaderWorkspaceActionItems
+          {...workspaceActions}
+          archivedAgentsTrigger={archivedAgents.trigger}
+        />
         <DropdownMenuSeparator />
         <DropdownMenuItem
           testID="workspace-header-archive-workspace"

@@ -1,6 +1,7 @@
 import React, { act, useCallback, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, Text, View } from "react-native";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
@@ -33,7 +34,7 @@ function mount(node: ReactNode): HTMLDivElement {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  act(() => root.render(node));
+  act(() => root.render(<CoreRegistriesProvider>{node}</CoreRegistriesProvider>));
   mounted.push({ root, container });
   return container;
 }
@@ -195,6 +196,28 @@ describe("composer track panel", () => {
     });
     expect(select).toHaveBeenCalledTimes(1);
     expect(isPanelOpen()).toBe(false);
+  });
+
+  it("titles the popover with the panel title and the pill's own text", () => {
+    mount(
+      <ComposerTrackPill
+        testID="pill"
+        segments={[
+          { bucket: "running", text: "1 working" },
+          { bucket: "failed", text: "2 failed" },
+        ]}
+        panelTitle="Subagents"
+      >
+        <ComposerTrackRow accessibilityLabel="Subagent one" testID="row">
+          <Text>Subagent one</Text>
+        </ComposerTrackRow>
+      </ComposerTrackPill>,
+    );
+
+    expect(row("pill-panel-title")).toBeNull();
+    openPanel();
+
+    expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
   });
 });
 

@@ -6,11 +6,12 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
 import {
+  AgentAttachmentSchema,
   AgentFeatureSchema,
   AgentMetricSchema,
   AgentOptionControlSchema,
   AgentOpenQuestionSchema,
-  AgentQueuedMessagePayloadSchema,
+  AgentOwnerTodoSchema,
   AgentStatusSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
@@ -31,8 +32,13 @@ const SERIALIZABLE_CONFIG_SCHEMA = z
     toolPolicy: z
       .object({
         preapproved: z.array(
-          z.object({ kind: z.literal("mcp"), server: z.string(), tool: z.string() }).strict(),
+          z.discriminatedUnion("kind", [
+            z.object({ kind: z.literal("mcp"), server: z.string(), tool: z.string() }).strict(),
+            z.object({ kind: z.literal("tool"), name: z.string() }).strict(),
+          ]),
         ),
+        unmatched: z.enum(["ask", "deny"]).optional(),
+        denyMessage: z.string().optional(),
       })
       .strict()
       .nullable()
@@ -43,15 +49,14 @@ const SERIALIZABLE_CONFIG_SCHEMA = z
   .nullable()
   .optional();
 
-const PERSISTENCE_HANDLE_SCHEMA = z
-  .object({
-    provider: z.string(),
-    sessionId: z.string(),
-    nativeHandle: z.any().optional(),
-    metadata: z.record(z.string(), z.any()).optional(),
-  })
-  .nullable()
-  .optional();
+const PERSISTENCE_HANDLE_OBJECT_SCHEMA = z.object({
+  provider: z.string(),
+  sessionId: z.string(),
+  nativeHandle: z.any().optional(),
+  metadata: z.record(z.string(), z.any()).optional(),
+});
+
+const PERSISTENCE_HANDLE_SCHEMA = PERSISTENCE_HANDLE_OBJECT_SCHEMA.nullable().optional();
 
 const STORED_DRAFT_ATTACHMENT_SCHEMA = z.object({
   kind: z.string(),
@@ -105,6 +110,7 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01. Read-only; becomes controls.
   features: z.array(AgentFeatureSchema).optional(),
   persistence: PERSISTENCE_HANDLE_SCHEMA,
+  previousSessions: z.array(PERSISTENCE_HANDLE_OBJECT_SCHEMA).optional(),
   sessionMetrics: z.array(AgentMetricSchema).optional(),
   lastError: z.string().nullable().optional(),
   requiresAttention: z.boolean().optional(),
@@ -112,14 +118,13 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   attentionTimestamp: z.string().nullable().optional(),
   awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
-  // Daemon-owned message queue. Full payloads (image bytes, attachments) so the
-  // daemon can replay a queued message without the client that queued it.
-  queuedMessages: z.array(AgentQueuedMessagePayloadSchema).optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
-  // Stops the automatic drain; absent = not paused.
-  queuePaused: z.boolean().optional(),
-  // Why the daemon paused the queue after a failed send; absent = no reason.
-  queuePauseReason: z.string().optional(),
+  ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
+  ownerTodosDone: z.array(z.string()).optional(),
+  // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
+  // theirs or Resume. Absent = not paused.
+  pausedAt: z.string().optional(),
   background: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   owner: AgentOwnerSchema.optional(),
@@ -155,9 +160,21 @@ export type StoredAgentDraft = z.infer<typeof STORED_DRAFT_SCHEMA>;
 export type StoredAgentDraftSnapshot = z.infer<typeof STORED_DRAFT_SNAPSHOT_SCHEMA>;
 export type StoredAgentDraftFields = Pick<StoredAgentRecord, "draft" | "draftHistory">;
 
+// COMPAT(daemonOwnedToolPolicy): added in v0.21.0, remove after 2027-06-08.
+// A daemon-owned agent stored without `unmatched` was refused everything it had not been granted.
+function foldDaemonOwnedToolPolicy(record: RawStoredAgentRecord): RawStoredAgentRecord["config"] {
+  const { config, owner } = record;
+  if (owner?.kind !== "daemon" || config?.toolPolicy?.unmatched) return config;
+  return {
+    ...config,
+    toolPolicy: { preapproved: [], ...config?.toolPolicy, unmatched: "deny" },
+  };
+}
+
 // COMPAT(featureValues): added in v0.15.0, remove after 2027-05-01.
 function foldLegacyRecordFields(record: RawStoredAgentRecord): StoredAgentRecord {
-  const { features, config, controls, ...rest } = record;
+  const { features, config: _config, controls, ...rest } = record;
+  const config = foldDaemonOwnedToolPolicy(record);
   return {
     ...rest,
     ...(config ? { config: foldFeatureValues(config) } : { config }),
@@ -168,6 +185,32 @@ function foldLegacyRecordFields(record: RawStoredAgentRecord): StoredAgentRecord
 const STORED_AGENT_SCHEMA = RAW_STORED_AGENT_SCHEMA.transform(foldLegacyRecordFields);
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
+}
+
+// COMPAT(forkQueueImport): added with the move to upstream's message queue, remove after
+// 2027-06-01. Fork daemons kept each chat's queue on its agent record; the daemon reads it once at
+// startup, moves it into the message queue (importForkQueuedMessages) and rewrites the record.
+const FORK_QUEUED_MESSAGE_SCHEMA = z.object({
+  id: z.string(),
+  text: z.string(),
+  createdAt: z.string(),
+  images: z.array(z.object({ data: z.string(), mimeType: z.string() })),
+  attachments: z.array(AgentAttachmentSchema),
+});
+const FORK_QUEUE_SCHEMA = z.object({
+  queuedMessages: z.array(FORK_QUEUED_MESSAGE_SCHEMA).optional(),
+  queuePaused: z.boolean().optional(),
+});
+export type ForkQueuedMessage = z.infer<typeof FORK_QUEUED_MESSAGE_SCHEMA>;
+export interface ForkQueue {
+  messages: ForkQueuedMessage[];
+  paused: boolean;
+}
+
+function readForkQueue(value: unknown): ForkQueue | null {
+  const parsed = FORK_QUEUE_SCHEMA.safeParse(value);
+  if (!parsed.success || !parsed.data.queuedMessages?.length) return null;
+  return { messages: parsed.data.queuedMessages, paused: parsed.data.queuePaused === true };
 }
 
 const SEARCHABLE_MESSAGE_MAX_CHARS = 2000;
@@ -199,6 +242,77 @@ function mergeSearchableMessages(
   };
 }
 
+type StoredPersistenceHandle = z.infer<typeof PERSISTENCE_HANDLE_OBJECT_SCHEMA>;
+
+/** Appends a prior persistence handle to `previousSessions`, deduplicating by provider + id. */
+export function appendUniquePreviousSession(
+  previousSessions: readonly StoredPersistenceHandle[] | undefined,
+  handle: StoredPersistenceHandle | null | undefined,
+): StoredPersistenceHandle[] | undefined {
+  const existing = previousSessions ? [...previousSessions] : [];
+  if (!handle) return existing.length > 0 ? existing : undefined;
+  const alreadyPresent = existing.some(
+    (entry) =>
+      entry.provider === handle.provider &&
+      entry.sessionId === handle.sessionId &&
+      entry.nativeHandle === handle.nativeHandle,
+  );
+  if (!alreadyPresent) existing.push(handle);
+  return existing;
+}
+
+function resolveSnapshotFields(
+  agent: ManagedAgent,
+  existing: StoredAgentRecord | null | undefined,
+  overrides: {
+    hasTitleOverride: boolean;
+    hasInternalOverride: boolean;
+    options?: { title?: string | null; internal?: boolean };
+  },
+) {
+  const title = overrides.hasTitleOverride
+    ? (overrides.options?.title ?? null)
+    : (existing?.title ?? null);
+  const internal = overrides.hasInternalOverride
+    ? overrides.options?.internal
+    : (agent.internal ?? existing?.internal);
+  return { title, createdAt: existing?.createdAt, internal };
+}
+
+function mergeStoredAgentSnapshot(
+  agent: ManagedAgent,
+  existing: StoredAgentRecord | null | undefined,
+  overrides: {
+    hasTitleOverride: boolean;
+    hasInternalOverride: boolean;
+    hasPreviousSessionsOverride: boolean;
+    options?: {
+      title?: string | null;
+      internal?: boolean;
+      previousSessions?: StoredPersistenceHandle[];
+      messages?: { firstUserMessage: string | null; lastAssistantMessage: string | null };
+    };
+  },
+): StoredAgentRecord {
+  const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
+  if (existing && existing.archivedAt !== undefined) {
+    record.archivedAt = existing.archivedAt;
+  }
+  if (existing?.background) {
+    record.background = true;
+  }
+  const previousSessions = overrides.hasPreviousSessionsOverride
+    ? overrides.options?.previousSessions
+    : existing?.previousSessions;
+  if (previousSessions && previousSessions.length > 0) {
+    record.previousSessions = previousSessions;
+  }
+  Object.assign(record, mergeSearchableMessages(existing ?? null, overrides.options?.messages));
+  record.resumeOnStartup =
+    Boolean(existing?.resumeOnStartup) && agent.lifecycle !== "idle" && agent.lifecycle !== "error";
+  return record;
+}
+
 export class AgentStorage {
   private cache: Map<string, StoredAgentRecord> = new Map();
   private pathById: Map<string, string> = new Map();
@@ -212,6 +326,8 @@ export class AgentStorage {
   private readonly activeIds = new Set<string>();
   private readonly promptTimeByAgent = new Map<string, string>();
   private readonly promptTimes = new Map<string, string>();
+  // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
+  private readonly forkQueues = new Map<string, ForkQueue>();
   private loaded = false;
   private baseDir: string;
   private loadPromise: Promise<void> | null = null;
@@ -347,13 +463,17 @@ export class AgentStorage {
   async listByProviderSession(
     provider: string,
     providerHandleId: string,
+    options?: { includePreviousSessions?: boolean },
   ): Promise<StoredAgentRecord[]> {
     await this.load();
+    const includePrevious = options?.includePreviousSessions === true;
+    const matchesHandle = (handle: StoredPersistenceHandle | null | undefined) =>
+      handle?.provider === provider &&
+      (handle.sessionId === providerHandleId || handle.nativeHandle === providerHandleId);
     return Array.from(this.cache.values()).filter(
       (record) =>
-        record.persistence?.provider === provider &&
-        (record.persistence.sessionId === providerHandleId ||
-          record.persistence.nativeHandle === providerHandleId),
+        matchesHandle(record.persistence) ||
+        (includePrevious && (record.previousSessions?.some(matchesHandle) ?? false)),
     );
   }
 
@@ -464,6 +584,11 @@ export class AgentStorage {
     this.deleting.add(agentId);
   }
 
+  /** Ends a delete that did not happen; the agent's record takes writes again. */
+  abandonDelete(agentId: string): void {
+    this.deleting.delete(agentId);
+  }
+
   async remove(agentId: string): Promise<void> {
     await this.load();
     this.beginDelete(agentId);
@@ -505,6 +630,7 @@ export class AgentStorage {
       title?: string | null;
       internal?: boolean;
       messages?: { firstUserMessage: string | null; lastAssistantMessage: string | null };
+      previousSessions?: StoredPersistenceHandle[];
     },
   ): Promise<void> {
     await this.load();
@@ -512,26 +638,16 @@ export class AgentStorage {
       options !== undefined && Object.prototype.hasOwnProperty.call(options, "title");
     const hasInternalOverride =
       options !== undefined && Object.prototype.hasOwnProperty.call(options, "internal");
-    await this.queueRecordMutation(agent.id, (existing) => {
-      const record = toStoredAgentRecord(agent, {
-        title: hasTitleOverride ? (options?.title ?? null) : (existing?.title ?? null),
-        createdAt: existing?.createdAt,
-        internal: hasInternalOverride ? options?.internal : (agent.internal ?? existing?.internal),
-      });
-
-      // Preserve soft-delete/archive status across snapshot flushes. The
-      // projection runs inside the per-agent write queue so it cannot commit a
-      // stale pre-archive record after the archive mutation.
-      if (existing && existing.archivedAt !== undefined) {
-        record.archivedAt = existing.archivedAt;
-      }
-      Object.assign(record, mergeSearchableMessages(existing, options?.messages));
-      // Background is fixed at creation; a runtime opened without it cannot clear it.
-      if (existing?.background) record.background = true;
-      record.resumeOnStartup =
-        existing?.resumeOnStartup && agent.lifecycle !== "idle" && agent.lifecycle !== "error";
-      return record;
-    });
+    const hasPreviousSessionsOverride =
+      options !== undefined && Object.prototype.hasOwnProperty.call(options, "previousSessions");
+    await this.queueRecordMutation(agent.id, (existing) =>
+      mergeStoredAgentSnapshot(agent, existing, {
+        hasTitleOverride,
+        hasInternalOverride,
+        hasPreviousSessionsOverride,
+        options,
+      }),
+    );
   }
 
   async setTitle(agentId: string, title: string): Promise<void> {
@@ -548,6 +664,19 @@ export class AgentStorage {
     await this.load().catch(() => undefined);
     const writes = Array.from(this.pendingWrites.values());
     await Promise.allSettled(writes);
+  }
+
+  /** COMPAT(forkQueueImport): queues fork daemons left on agent records, by agent id. */
+  async listForkQueues(): Promise<ReadonlyMap<string, ForkQueue>> {
+    await this.load();
+    return new Map(this.forkQueues);
+  }
+
+  /** COMPAT(forkQueueImport): rewrites the record without the queue fields, once imported. */
+  async dropForkQueue(agentId: string): Promise<void> {
+    await this.load();
+    if (!this.forkQueues.delete(agentId)) return;
+    await this.queueRecordMutation(agentId, (existing) => existing);
   }
 
   private async load(): Promise<void> {
@@ -567,6 +696,7 @@ export class AgentStorage {
     this.pathById.clear();
     this.pathsById.clear();
     this.daemonAgentIdsByExecution.clear();
+    this.forkQueues.clear();
     this.daemonExecutionKeysByAgentId.clear();
 
     try {
@@ -635,8 +765,11 @@ export class AgentStorage {
   private async readRecordFile(filePath: string): Promise<StoredAgentRecord | null> {
     try {
       const content = await fs.readFile(filePath, "utf8");
-      const parsed = JSON.parse(content);
-      return parseStoredAgentRecord(parsed);
+      const parsed: unknown = JSON.parse(content);
+      const record = parseStoredAgentRecord(parsed);
+      const forkQueue = readForkQueue(parsed);
+      if (forkQueue) this.forkQueues.set(record.id, forkQueue);
+      return record;
     } catch (error) {
       this.logger.error({ err: error, filePath }, "Skipping invalid agent record");
       return null;

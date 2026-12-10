@@ -17,8 +17,9 @@ export interface VoiceMediaPick {
 /** How long the picker may stay open before voice stops waiting and listens again. */
 export const MEDIA_PICK_TIMEOUT_MS = 10 * 60 * 1000;
 
-/** The upload limit the app enforces (`FILE_UPLOAD_MAX_BYTES`), said when a file is over it. */
-const UPLOAD_LIMIT_SPEECH = "50 megabytes";
+// Said when a file is over the upload limit. Each device picks its own limit in Settings, so the
+// daemon says it without a number; the app's toast shows the size.
+const UPLOAD_LIMIT_SPEECH = "the upload limit";
 
 export const OPENING_PICKER_SPEECH = "Opening photos.";
 export const NOTHING_ATTACHED_SPEECH = "No photos attached.";

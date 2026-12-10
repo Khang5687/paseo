@@ -1,10 +1,14 @@
 import { useCallback, useRef } from "react";
 import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import { isWeb } from "@/constants/platform";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
-import { readDesktopFileBytes, type SelectedFile } from "@/attachments/selected-file";
+import {
+  selectedFileFromDesktopPath,
+  selectedFileFromWebFile,
+  type SelectedFile,
+} from "@/attachments/selected-file";
+import { uploadSourceFromNativeUri } from "@/attachments/native-upload-source";
 
 async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
   const dialog = getDesktopHost()?.dialog;
@@ -31,8 +35,7 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
 
   for (const filePath of paths) {
     const fileName = filePath.split("/").pop() ?? filePath.split("\\").pop() ?? filePath;
-    const mimeType = getMimeTypeFromPath(filePath);
-    result.push({ fileName, mimeType, readBytes: () => readDesktopFileBytes(filePath) });
+    result.push(selectedFileFromDesktopPath(filePath, fileName));
   }
 
   return result;
@@ -52,15 +55,7 @@ function pickFilesWithWebInput(): Promise<SelectedFile[] | null> {
         return;
       }
 
-      const result: SelectedFile[] = [];
-      for (const file of files) {
-        result.push({
-          fileName: file.name,
-          mimeType: file.type || getMimeTypeFromPath(file.name),
-          readBytes: async () => new Uint8Array(await file.arrayBuffer()),
-        });
-      }
-      resolve(result);
+      resolve(files.map(selectedFileFromWebFile));
     });
 
     input.addEventListener("cancel", () => {
@@ -90,7 +85,7 @@ async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
   return result.assets.map((asset) => ({
     fileName: asset.name,
     mimeType: asset.mimeType ?? getMimeTypeFromPath(asset.name),
-    readBytes: () => new File(asset.uri).bytes(),
+    openSource: async () => uploadSourceFromNativeUri(asset.uri),
   }));
 }
 

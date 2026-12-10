@@ -5,41 +5,8 @@ export interface JumpTarget {
   workspaceId: string;
 }
 
-export const RECENT_WORKSPACES_LIMIT = 20;
-
 function sameTarget(left: JumpTarget, right: JumpTarget): boolean {
   return left.serverId === right.serverId && left.workspaceId === right.workspaceId;
-}
-
-/** `recent` with `target` moved to the front, capped. Returns `recent` when it is already first. */
-export function pushRecentWorkspace(
-  recent: readonly JumpTarget[],
-  target: JumpTarget,
-  limit: number = RECENT_WORKSPACES_LIMIT,
-): readonly JumpTarget[] {
-  if (recent[0] && sameTarget(recent[0], target)) return recent;
-  const rest = recent.filter((entry) => !sameTarget(entry, target));
-  return [{ serverId: target.serverId, workspaceId: target.workspaceId }, ...rest].slice(0, limit);
-}
-
-/**
- * The list a recent-workspaces walk steps through: the open workspace first, then the rest of the
- * visit history, skipping workspaces the sidebar does not list right now. A host that has not
- * loaded yet lists nothing, so its entries sit out this walk instead of being forgotten.
- */
-export function buildRecentWalk(input: {
-  recent: readonly JumpTarget[];
-  current: JumpTarget | null;
-  isListed: (target: JumpTarget) => boolean;
-}): JumpTarget[] {
-  const history = input.current ? pushRecentWorkspace(input.recent, input.current) : input.recent;
-  return history.filter(
-    (entry, index) => (index === 0 && input.current !== null) || input.isListed(entry),
-  );
-}
-
-export function stepWalkIndex(index: number, delta: 1 | -1, length: number): number {
-  return (((index + delta) % length) + length) % length;
 }
 
 /** Every workspace waiting on you, the one that has waited longest first. */

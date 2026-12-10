@@ -8,7 +8,7 @@ import {
 import type { QueryClient } from "@tanstack/react-query";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
-import type { SidebarNavPreference } from "@/sidebar-nav/model";
+import type { SidebarNavPreference } from "@/sidebar-nav";
 import {
   DEFAULT_USAGE_PREFERENCES,
   UsagePreferencesSchema,
@@ -25,10 +25,22 @@ import {
 } from "@/components/sidebar/display-preferences/row-items";
 import { isNative } from "@/constants/platform";
 import {
+  initialContentFontSize,
+  initialUiBaseFontSize,
+  resolvePresentationCapabilities,
+  usesMobileContentFontMigration,
+} from "@/constants/presentation";
+import {
+  DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
+  isFileUploadLimitChoice,
+} from "@/attachments/upload-limit";
+import {
+  DEFAULT_SIGNATURE_COLOR,
   DEFAULT_CONTENT_MAX_WIDTH,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
+  type SignatureColorName,
   type ThemePreference,
 } from "@/styles/theme";
 import { z } from "zod";
@@ -67,17 +79,19 @@ export const OFFLINE_FILE_LIMITS = {
   maxFileMb: { default: 10, min: 1, max: 64 },
 } as const;
 export function defaultUiBaseFontSize(native: boolean): number {
-  return native ? 15 : FONT_SIZE.base;
+  return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
+    .initialUiBaseFontSize;
 }
 
-export const DEFAULT_UI_BASE_FONT_SIZE = defaultUiBaseFontSize(isNative);
+export const DEFAULT_UI_BASE_FONT_SIZE = initialUiBaseFontSize;
 export const MIN_UI_BASE_FONT_SIZE = 10;
 export const MAX_UI_BASE_FONT_SIZE = 21;
 export function defaultContentFontSize(native: boolean): number {
-  return native ? 16 : FONT_SIZE.content;
+  return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
+    .initialContentFontSize;
 }
 
-export const DEFAULT_CONTENT_FONT_SIZE = defaultContentFontSize(isNative);
+export const DEFAULT_CONTENT_FONT_SIZE = initialContentFontSize;
 export const MIN_CONTENT_FONT_SIZE = 10;
 export const MAX_CONTENT_FONT_SIZE = 21;
 export const DEFAULT_CODE_FONT_SIZE = 12; // == FONT_SIZE.code
@@ -110,6 +124,8 @@ export interface AppSettings {
   /** Numbers preserve widths saved before presets were introduced. */
   contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
+  /** Which color the app's purple marks (questions, Needs you, New dot) paint. */
+  signatureColor: SignatureColorName;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -139,6 +155,11 @@ export interface AppSettings {
   offlineFilesMaxTotalMb: number;
   offlineFilesMaxFileMb: number;
   /**
+   * Fork builds only (docs/fork-updates.md): download a new fork build in the background. Off,
+   * nothing downloads until the owner taps Download now, Try again, or Restart.
+   */
+  forkUpdatesAutoDownload: boolean;
+  /**
    * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
    * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
    * Android folder below. A browser decides for itself and ignores this.
@@ -147,6 +168,8 @@ export interface AppSettings {
   /** Android: the folder picked the first time a download needs one while asking is off. */
   downloadFolderUri: string | null;
   notifications: NotificationPreferences;
+  /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
+  fileUploadLimitBytes: number;
 }
 
 export type AppSettingsUpdate =
@@ -189,6 +212,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentWidth: "default",
   syntaxTheme: "one",
+  signatureColor: DEFAULT_SIGNATURE_COLOR,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -210,9 +234,11 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   offlineFilesRetentionDays: OFFLINE_FILE_LIMITS.retentionDays.default,
   offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
   offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
+  forkUpdatesAutoDownload: false,
   downloadAskWhere: true,
   downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+  fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -245,6 +271,8 @@ const SidebarRowItemsSchema = z
     changeRequest: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.changeRequest),
     services: z.boolean().optional().catch(undefined),
     labels: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.labels),
+    waitingCount: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.waitingCount),
+    heartbeats: z.boolean().catch(DEFAULT_SIDEBAR_ROW_ITEMS.heartbeats),
     // COMPAT(sidebarRowItemsChecks): migrated in v0.3.0, remove after 2027-08-05.
     checks: z.boolean().optional().catch(undefined),
     // COMPAT(sidebarRowItemsScripts): migrated in v0.3.0, remove after 2027-08-05.
@@ -271,7 +299,7 @@ const StoredAppSettingsSchema = z
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     pluginThemeId: z.string().nullable().catch(null),
     language: z
-      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"])
+      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"])
       .catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
     // COMPAT(alternateSendBehavior): derived for settings saved before v0.14, remove after 2027-10-29.
@@ -301,6 +329,7 @@ const StoredAppSettingsSchema = z
     // COMPAT(contentMaxWidth): preserve the previous numeric preference.
     contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
+    signatureColor: z.enum(["purple", "orange"]).catch(DEFAULT_SIGNATURE_COLOR),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,
@@ -354,12 +383,17 @@ const StoredAppSettingsSchema = z
     offlineFilesRetentionDays: offlineFileLimit("retentionDays"),
     offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
     offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
+    forkUpdatesAutoDownload: z.boolean().catch(false),
     downloadAskWhere: z.boolean().catch(true),
     downloadFolderUri: z.string().nullable().catch(null),
     notifications: z
       .unknown()
       .transform((value) => normalizeNotificationPreferences(value))
       .catch(DEFAULT_NOTIFICATION_PREFERENCES),
+    fileUploadLimitBytes: z
+      .number()
+      .refine(isFileUploadLimitChoice)
+      .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.
@@ -463,7 +497,9 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
       await writeAppSettings(deps.storage, read.stored, read.settings);
     }
     const { needsWrite: _needsWrite, ...stored } = read.stored;
-    return await migrateAppSettings(read.settings, deps.storage, stored, { native: isNative });
+    return await migrateAppSettings(read.settings, deps.storage, stored, {
+      native: usesMobileContentFontMigration,
+    });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);
     throw error;

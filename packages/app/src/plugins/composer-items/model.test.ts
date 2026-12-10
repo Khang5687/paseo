@@ -36,10 +36,13 @@ function installed(): InstalledPlugin {
     sidebarViews: [],
     filePanels: [],
     composerItems: [],
+    composerPillItems: [],
     newWorkspaceItems: [],
     workspaceRowBadgeItems: [],
     projectRailItems: [],
     workspacePanels: [],
+    actions: [],
+    keybindings: [],
     commandCenterItems: [],
     clientSlashCommands: [],
     attachmentSources: [
@@ -61,6 +64,7 @@ function installed(): InstalledPlugin {
     timelineRenderers: [],
     skins: [],
     notificationOpenHandlers: [],
+    chatFooterItems: [],
   };
 }
 

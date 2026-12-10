@@ -43,6 +43,7 @@ const theme = {
   colors: {
     accent: "#20744A",
     borderAccent: "#2F3534",
+    borderFocus: "#424645",
   },
   fontSize: {
     xs: 10,
@@ -128,11 +129,11 @@ describe("toolbar glyphs and spacing", () => {
     expect(toolbarSlot()).toEqual({ width: TOOLBAR_DISC_SIZE, height: TOOLBAR_DISC_SIZE });
   });
 
-  it("paints touch toolbar glyphs at the header icons' 20pt and 1.5px stroke and leaves pointer unchanged", () => {
+  it("paints touch toolbar glyphs at the header icons' 20pt and touch stroke and leaves pointer unchanged", () => {
     const pointerGlyph = { size: 16, strokeWidth: 1.5, tone: "muted" };
     expect(toolbarGlyphsFor("touch").icon).toEqual({
       size: 20,
-      strokeWidth: 1.5,
+      strokeWidth: 1.75,
       tone: "foreground",
     });
     expect(toolbarGlyphsFor("pointer")).toEqual({ icon: pointerGlyph, label: pointerGlyph });
@@ -146,7 +147,7 @@ describe("toolbar glyphs and spacing", () => {
   it("keeps a touch glyph beside a label at the label's 20pt scale", () => {
     expect(toolbarGlyphsFor("touch").label).toEqual({
       size: 20,
-      strokeWidth: 1.5,
+      strokeWidth: 1.75,
       tone: "muted",
     });
     expect(TOOLBAR_GLYPH_SIZES.label).toEqual({ xs: 20, md: 16 });
@@ -200,7 +201,7 @@ describe("control geometry", () => {
       borderColor: "#2F3534",
     });
     expect(geometry.controlActive).toEqual({
-      borderColor: "#2F3534",
+      borderColor: "#424645",
       outlineColor: "#20744A",
       outlineOffset: 1,
       outlineStyle: "solid",
@@ -249,17 +250,38 @@ describe("control geometry", () => {
           borderWidth * 2,
       ).toBe(geometry.fieldControlMd.minHeight[layout]);
     }
+
+    // Inline actions (clear, password reveal) take the full touch target on touch without
+    // adding height beyond the field's text line box.
+    expect(geometry.fieldInlineActionMd.width).toEqual({ xs: TOUCH_TARGET, md: 24 });
+    expect(geometry.fieldInlineActionMd.height).toEqual({ xs: TOUCH_TARGET, md: 24 });
+    expect(
+      geometry.fieldInlineActionMd.height.xs + geometry.fieldInlineActionMd.marginVertical.xs * 2,
+    ).toBe(geometry.fieldTextMd.lineHeight);
+    expect(geometry.fieldInlineActionSm.width).toEqual({ xs: 32, md: 20 });
+    expect(geometry.fieldInlineActionSm.height).toEqual({ xs: 32, md: 20 });
+    expect(
+      geometry.fieldInlineActionSm.height.xs + geometry.fieldInlineActionSm.marginVertical.xs * 2,
+    ).toBe(geometry.fieldTextSm.lineHeight);
   });
 
-  it("keeps segmented controls ghost with button-radius segments in a button-sized track", () => {
+  it("keeps segmented controls in an inset pill track sized to match buttons", () => {
     const geometry = createControlGeometry(theme);
 
-    expect(geometry.segmentedContainerSm.padding).toBe(0);
-    expect(geometry.segmentedContainerMd.padding).toBe(0);
+    expect(geometry.segmentedContainerSm.padding).toBe(2);
+    expect(geometry.segmentedContainerMd.padding).toBe(2);
+    expect(geometry.segmentedContainerSm.gap).toBe(2);
+    expect(geometry.segmentedContainerMd.gap).toBe(2);
+    expect(geometry.segmentedContainerSm.borderRadius).toBe(geometry.buttonSm.borderRadius);
+    expect(geometry.segmentedContainerMd.borderRadius).toBe(geometry.buttonMd.borderRadius);
     expect(geometry.segmentedSegmentSm.borderRadius).toBe(geometry.buttonSm.borderRadius);
     expect(geometry.segmentedSegmentMd.borderRadius).toBe(geometry.buttonMd.borderRadius);
     expect(geometry.segmentedContainerSm.minHeight).toEqual(geometry.buttonSm.minHeight);
     expect(geometry.segmentedContainerMd.minHeight).toEqual(geometry.buttonMd.minHeight);
+    expect(geometry.segmentedPillsContainerSm.minHeight).toEqual(CONTROL_HEIGHTS.sm);
+    expect(geometry.segmentedPillsContainerMd.minHeight).toEqual(CONTROL_HEIGHTS.md);
+    expect(geometry.segmentedPillsContainerSm.paddingHorizontal).toBe(0);
+    expect(geometry.segmentedPillsContainerSm.paddingVertical).toBe(0);
     expect(geometry.segmentedSegmentSm.minHeight).toEqual({ xs: 28, md: 24 });
     expect(geometry.segmentedSegmentMd.minHeight).toEqual({ xs: 40, md: 28 });
   });

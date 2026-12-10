@@ -6,8 +6,10 @@ import {
   lastPrintedLine,
   neighborDrawerTerminalId,
   PHONE_DRAWER_BAR_HEIGHT,
+  phoneDrawerSnapHeight,
   resolveActiveDrawerTerminalId,
   resolveDrawerToggle,
+  resolveShownPhoneDrawerSnap,
   selectChatTerminals,
   settlePhoneDrawerDrag,
   type DrawerTerminal,
@@ -64,9 +66,9 @@ describe("chat terminal drawer model", () => {
   });
 
   it("settles a slow phone drag on the nearest snap", () => {
-    const containerHeight = 800;
+    const space = { containerHeight: 800, topInset: 0 };
     const settle = (height: number) =>
-      settlePhoneDrawerDrag({ from: "half", height, velocityY: 0, containerHeight });
+      settlePhoneDrawerDrag({ from: "half", height, velocityY: 0, space, keyboardOpen: false });
 
     expect(settle(PHONE_DRAWER_BAR_HEIGHT + 20)).toBe("bar");
     expect(settle(420)).toBe("half");
@@ -74,17 +76,56 @@ describe("chat terminal drawer model", () => {
   });
 
   it("moves a flicked phone sheet one snap from where the drag started", () => {
-    const containerHeight = 800;
+    const space = { containerHeight: 800, topInset: 0 };
+    const flick = (from: "bar" | "half" | "full", height: number, velocityY: number) =>
+      settlePhoneDrawerDrag({ from, height, velocityY, space, keyboardOpen: false });
 
+    expect(flick("half", 390, -1200)).toBe("full");
+    expect(flick("half", 410, 1200)).toBe("bar");
+    expect(flick("bar", 44, 1200)).toBe("bar");
+  });
+
+  it("stops the phone sheet under the floating header", () => {
+    // The pane runs under the 60-point header; a full sheet that filled the pane hid its tabs.
+    const space = { containerHeight: 800, topInset: 60 };
+
+    expect(phoneDrawerSnapHeight("full", space)).toBe(740);
+    expect(phoneDrawerSnapHeight("half", space)).toBe(370);
     expect(
-      settlePhoneDrawerDrag({ from: "half", height: 390, velocityY: -1200, containerHeight }),
+      settlePhoneDrawerDrag({
+        from: "half",
+        height: 735,
+        velocityY: 0,
+        space,
+        keyboardOpen: false,
+      }),
     ).toBe("full");
+  });
+
+  it("never shows the half split with the keyboard up", () => {
+    const shown = (snap: "bar" | "half" | "full" | "chat", drawerFocused: boolean) =>
+      resolveShownPhoneDrawerSnap({ snap, keyboardOpen: true, drawerFocused });
+
+    // Typing in the terminal fills the screen with it; typing in the composer folds it away.
+    expect(shown("half", true)).toBe("full");
+    expect(shown("half", false)).toBe("bar");
+    expect(shown("bar", true)).toBe("bar");
+    expect(shown("chat", true)).toBe("chat");
+    // The stored snap is untouched, so the split returns once the keyboard closes.
     expect(
-      settlePhoneDrawerDrag({ from: "half", height: 410, velocityY: 1200, containerHeight }),
-    ).toBe("bar");
-    expect(
-      settlePhoneDrawerDrag({ from: "bar", height: 44, velocityY: 1200, containerHeight }),
-    ).toBe("bar");
+      resolveShownPhoneDrawerSnap({ snap: "half", keyboardOpen: false, drawerFocused: true }),
+    ).toBe("half");
+  });
+
+  it("drags between the bar and full screen while the keyboard is up", () => {
+    const space = { containerHeight: 800, topInset: 60 };
+    const settle = (from: "bar" | "full", height: number, velocityY: number) =>
+      settlePhoneDrawerDrag({ from, height, velocityY, space, keyboardOpen: true });
+
+    expect(settle("full", 420, 0)).toBe("full");
+    expect(settle("full", 300, 0)).toBe("bar");
+    expect(settle("full", 600, 1200)).toBe("bar");
+    expect(settle("bar", 100, -1200)).toBe("full");
   });
 
   it("shows the last line with text in the thin bar", () => {

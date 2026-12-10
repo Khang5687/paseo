@@ -39,8 +39,8 @@ An unarchived agent may be `closed` without being deleted or archived. Closing r
 processes and subscriptions while retaining its Paseo identity, persistence handle, timeline,
 workspace, labels, title, usage, attention, timestamps, and parent relationship. Opening or prompting
 the agent runs through `ensureAgentLoaded()`, which resumes the durable provider session under the
-same Paseo agent ID. Provider history is not appended again when the canonical timeline is already
-primed.
+same Paseo agent ID. Resume does not read provider history when the agent already has a timeline;
+see [owned history](timeline-sync.md#owned-history).
 
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
@@ -121,68 +121,13 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
-### Queued messages
+### Paused chats
 
-The daemon owns the queue. Each agent record carries `queuedMessages` in the encoded wire form (text,
-base64 images, agent attachments), so the daemon can replay an entry without the client that queued
-it and the queue survives a restart. `AgentMessageQueueDispatcher`
-(`packages/server/src/server/agent/agent-message-queue.ts`) pops the head on every transition to
-`idle` and sends it through the same path as `send_agent_message`, one entry per turn. Adding while
-the agent is already idle dispatches immediately. `send_now` pops a specific entry and sends it into
-the active turn with the caller's steer/interrupt behavior.
-
-An entry is never dropped. The pop is persisted before the send, so a send that throws before the
-provider admitted the prompt (load failure, refused steer, provider error) puts the same entry, id
-and bytes included, back at the head in one write. After an automatic drain the daemon also pauses
-the queue with the error as `queuePauseReason`, writes a `[System Error]` row to the timeline, and
-flags the agent with `error` attention: nobody may be watching, and retrying on every idle would
-loop. A failed `send_now` only restores the entry; its caller already gets the error. Once
-`sendPromptToAgent` returns, the prompt belongs to the provider: a run-start wait that times out or
-fails is treated as sent, because requeueing would deliver it twice (a rejected start already shows
-as a rejected message in the timeline).
-
-A queue must drain without a client. After start, the daemon loads every non-archived stored agent
-whose queue is non-empty and not paused, one at a time and in the background, and drains it. Idle
-runtime cleanup does not unload an agent whose queue would drain, since unloading strands it until
-something loads the agent again; a paused queue does not pin the runtime.
-
-`queuePaused` on the record stops the automatic drain and survives a restart; `send_now` still
-works while paused, and resuming drains the head if the agent is idle. Pausing or resuming clears
-`queuePauseReason`; the reason only exists for a pause the daemon made.
-
-Snapshots carry summaries only (`id`, `text`, counts, `createdAt`) plus `queuePaused` and
-`queuePauseReason` when set; the
-bytes stay on the record. Every client renders the same list from its agent subscription and edits
-it through the `agent.queue.*` RPCs: `add`, `update`, `remove`, `move`, `clear`, `set_paused`,
-`send_now`. `remove` returns the full entry so the caller can put it back in a composer. `move`
-clamps the target index to the end of the list.
-
-The app keeps a per-client mirror of the entries it queued itself, keyed by the daemon's id
-(`packages/app/src/composer/daemon-queue.ts`). The daemon holds the wire form, which cannot be turned
-back into forge, workspace-file, or plugin composer attachments; a same-client edit restores from the
-mirror instead. Cross-client edits restore text, images, and uploaded files and drop the rest.
-
-The mirror is also the only thing that keeps queued images on this client. Attachment cleanup
-deletes image bytes no draft, mirror entry, or timeline row references, and the composer clears its
-draft before the `add` RPC answers, so `queueMessageOnDaemon` retains the images until its mirror
-entry exists. The daemon never echoes images on user messages, so a dispatched entry's row shows
-images only if this client hands its copy over. The queue snapshot drops the entry before that row
-arrives: the mirror keeps it until a timeline row with the entry id appears, then hands its images to
-that row. An entry with no row after `DISPATCH_ECHO_WAIT_MS` was removed on another client and is
-dropped.
-
-The composer shows a reorder before the daemon confirms it. The optimistic order holds only while the
-daemon still lists the order it was applied over, not until the RPC resolves: the `move` response and
-the snapshot that carries the new order can arrive in either order, and unrelated agent updates
-resend an unchanged queue. Once the daemon lists any other order, the optimistic one is dropped for
-good. A failed `move` reverts and toasts. On phones the row menu is the reorder path; the drag handle
-(long press on native) is a shortcut.
-
-Hosts without `features.messageQueue` fall back to the client-local queue the app shipped before
-(`// COMPAT(messageQueue)` marks both branches). Hosts without `features.messageQueueControls` lack
-`move`, `clear`, and `set_paused`; the app hides those controls (`// COMPAT(messageQueueControls)`).
-Older hosts never send `queuePauseReason`, so the queue header shows a reason only when one arrives
-and needs no feature gate (`// COMPAT(queuePauseReason)`).
+`pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
+nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
+a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
+see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+and [The queue track](#the-queue-track).
 
 ## Relationships
 
@@ -217,17 +162,17 @@ Users can also detach an existing subagent from the subagents track. After creat
 
 `notifyOnFinish` defaults to `true` for agent-scoped creation (`false` when `detached`) and prompt follow-ups because most delegated work needs to report back to the creating agent. Set it to `false` for explicit reporting or no completion callback.
 
-Agent-originated messages and automatic notifications share a recipient-daemon delivery module. A queued receipt acknowledges admission before provider dispatch. The module keeps one ordered queue per recipient, and the recipient reads its prompts in the order the daemon admitted them. Nothing overtakes an older queued message. A prompt takes its place when the daemon admits it, even while the provider is still starting an earlier turn, and a message stays in the queue until the turn that carries it starts. The turn has started when the agent manager acknowledges the run start; a turn that fails after that point is not delivered again.
+Agent-originated messages and automatic notifications share a recipient-daemon delivery module. The daemon saves a queued message, then acknowledges it with a receipt, before provider dispatch. The module keeps one ordered queue per recipient, and the recipient reads its prompts in the order the daemon admitted them. Nothing overtakes an older queued message. A prompt takes its place when the daemon admits it, even while the provider is still starting an earlier turn, and a message stays in the queue until the turn that carries it starts. The turn has started when the agent manager acknowledges the run start; a turn that fails after that point is not delivered again.
 
-Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Agent senders default to `queue`; non-agent senders (app, CLI, plugins, Hub, top-level MCP) default to `interrupt`. Each kind of prompt is released this way:
+Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Agent senders and finish notifications default to `steer` (falling back to `queue` on providers without `steerActiveTurn`); non-agent senders (app, CLI, plugins, Hub, top-level MCP) default to `interrupt` (or `steer` in composer settings). Each kind of prompt is released this way:
 
-- **`queue`** waits for any running or starting turn (including compaction) to end on its own or fail, then delivers the queued prompts together. The daemon releases it when it observes the recipient settle; a two-second timer also retries. On an idle recipient, agent messages wait two quiet seconds (steady arrivals cannot hold that window open past ten seconds); a non-agent queued message skips that quiet window and starts a turn at once. A non-agent queued message is sent unwrapped when dispatched alone, and in a `kind="user-message"` envelope when it shares a prompt with other messages. Finish notifications and change-request updates always queue.
-- **`steer`** waits for neither the quiet window nor the turn. It is dispatched at admission as one prompt that enters the running turn: the messages queued before it, then the steer. A provider that cannot steer, or that refuses this steer, gets the prompt as a replacing turn instead, the same as a person's steer.
-- **`interrupt`** is dispatched at admission the same way, as one prompt that replaces the running turn. An older queued message cannot start a turn after the newer `interrupt` that countermands it.
-- **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) is dispatched directly and takes the queue along the same way: the messages admitted before it first, then the person's text, in one provider prompt. Messages admitted after it follow it. The person's text keeps its own transcript row. When the turn does not start, the messages return to the queue in their place. That covers a start the provider rejects and a start that is not acknowledged within 60 seconds; a provider that starts the turn after those 60 seconds receives the messages twice.
-- **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. They go ahead of the recipient's next prompt, in that prompt's turn: a person's prompt, or an agent message or notification admitted after the Stop. A held steer or interrupt no longer enters the turn; it waits like a queued message. A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
+- **`queue`** waits for any running or starting turn (including compaction) to end on its own or fail, then delivers the queued prompts together. The daemon releases it when it observes the recipient settle; a two-second timer also retries. On an idle recipient, agent messages wait two quiet seconds (steady arrivals cannot hold that window open past ten seconds); a non-agent queued message skips that quiet window and starts a turn at once. A non-agent queued message is sent unwrapped when dispatched alone, and in a `kind="user-message"` envelope when it shares a prompt with other messages.
+- **`steer`** from an agent sender enters the running turn without cutting it, carrying earlier agent-queued messages ahead of it while leaving human-queued items untouched in the queue. Finish notifications batch across the two-second quiet window before steering so parallel completions arrive together. If the provider cannot steer (`canSteer` is false, e.g., ACP agents) or rejects steering mid-turn without ending the turn, the daemon keeps the message queued until the turn ends rather than interrupting it.
+- **`interrupt`** is dispatched at admission the same way, replacing the running turn and carrying earlier non-human-queued messages ahead of it.
+- **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends.
+- **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. Held items wait until reopened by a direct non-command prompt, a newly admitted message, or explicit Send now (`promote`). A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
 
-The queued receipt carries the applied behavior and guidance text for the sender. The text comes from two facts known at admission: whether the recipient has a running turn, and whether its provider can steer (`AgentManager.canSteer`, which is true when the session offers `steerActiveTurn`). It does not wait for the outcome. Guidance for a message queued behind a running turn tells the sender to send a short `steer` or `interrupt` follow-up instead of resending, because the follow-up carries the queued message ahead of it and a resend would be read twice. The MCP tool, the WebSocket `send_agent_message_response`, the CLI, and the connected-host path all relay this one text.
+The queued receipt carries the applied behavior and guidance text for the sender. The text comes from two facts known at admission: whether the recipient has a running turn, and whether its provider can steer (`AgentManager.canSteer`, which is true when the session offers `steerActiveTurn`). It does not wait for the outcome. Guidance for a message queued behind a running turn tells the sender to send a short `steer` or `interrupt` follow-up instead of resending, because an agent follow-up carries earlier agent-queued messages ahead of it. On non-steering providers, queued `steer` reports as `queue` and notes that `steer` waits until the turn ends. The MCP tool, the WebSocket `send_agent_message_response`, the CLI, and the connected-host path all relay this one text.
 
 Older CLIs and connected hosts send an explicit `steer` for every default agent send. The daemon reads an agent sender's `steer` as `queue` unless the client advertises the `agent_active_turn_behaviors` capability. A new client talking to a daemon without `server_info.features.agentActiveTurnBehaviors` sends no behavior for `queue` and refuses a `steer`. A new client talking to a daemon without `server_info.features.nonAgentMessageQueue` refuses a non-agent `queue` before sending.
 
@@ -235,52 +180,98 @@ A command the provider accepts out of band is the one exception to admission ord
 
 One provider prompt has one session mode. A batch released by a steer, an interrupt, or a person's prompt uses the latest explicit choice in it, the person's own first. Queued messages with conflicting choices keep separate ordered dispatches.
 
-The pending message window is in memory. Clean shutdown flushes it, held messages included, before
-closing agents; an abrupt crash can lose queued prompts. A durable send receipt remains pending until actual dispatch
-acknowledgment, so a lost window never becomes a completed receipt. Completion waits cover queued
-admission within their original timeout and cancellation scope, and return at permission
-checkpoints and when a Stop holds the queue.
+A provider switch can wait in the queue too (`agent.provider.switch.request` with
+`activeTurnBehavior: "queue"`). The message carries the target provider and settings, shares a prompt
+with nothing, and divides the queue: what is ahead of it goes to the current provider, and it and
+what follows go to the target. A direct provider switch queues right behind any items queued for
+the current provider so those items dispatch first. Promoting the switch cuts the running turn once the target is known to be usable. A chat
+already on the target takes the message and its settings as a plain prompt. A switch that fails keeps
+the message and holds the queue; the reason is in the daemon log.
+
+The queue is saved in `$PASEO_HOME/paseo.db` ([data model](data-model.md#agent-message-queues)),
+and a message is saved before its receipt is sent. Inline images are first saved as uploads, so the
+queue holds references. The labels that tie them to the text (`[Image #1]: <path>`) live in daemon
+memory only: a message still queued across a restart is sent with its images but without those
+labels. An empty message is refused, and a recipient holds at most 100 messages.
+
+A message is marked `dispatching` before the provider can receive it and removed when the provider
+admits it. A dispatch that fails transiently (busy/non-steering turn, run-start timeout, mode/RPC
+error, or rejected start) returns the batch to the queue rather than deleting it; non-busy failures
+also hold the queue until the next prompt reopens it. Only pre-dispatch unresolvable payloads (such
+as missing local attachments) or rejected out-of-band commands are discarded so they do not block later messages.
+
+Shutdown does not send the queue. It waits only for dispatches already in flight, and everything
+else stays saved, held messages included. Closing an idle runtime keeps the queue. Archiving or
+deleting the agent clears it.
+
+Bootstrap restores queues before restart recovery resumes agents, and before finish subscriptions,
+change-request watches, and ingress start. A held queue stays held. Other queues are sent, after the
+resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
+`dispatching`, so the daemon looks for it in the recipient's history: a message found there is
+removed, and one not found, or whose history cannot be read, is sent again.
+
+On its first start the fork's daemon moves each agent's old `queuedMessages` (from the agent's JSON
+record, written by the fork's retired queue) into this queue, in order. A paused old queue arrives
+held. Imported messages keep their images but not their inline labels
+(`packages/server/src/server/agent/fork-queue-import.ts`).
+
+A client that retries a queued message with the same `messageId` is acknowledged again at once. The
+completed send receipt is written after dispatch, and a different request under that `messageId`
+conflicts. Completion waits cover queued admission within their original timeout and cancellation
+scope, and return at permission checkpoints and when the queue is held.
 
 Finish notification intent has a separate daemon-owned lifetime. The finish-subscriptions module
 persists caller, child, host, and ownership policy through an injectable store; its JSON adapter uses
 `$PASEO_HOME/finish-subscriptions.json`. Registration must commit before creation or queued-prompt
 acknowledgment promises a notification. A pending replacement retains its predecessor until dispatch
-accepts; rejected dispatch removes only the candidate. Recovery coalesces registrations for the same
-caller, child, and host into one watch.
+accepts; rejected dispatch removes only the candidate. The record keeps the prompt's `messageId`, so
+withdrawing that message removes the subscription, also after a restart. Recovery coalesces
+registrations for the same caller, child, and host into one watch.
 
 Bootstrap restores these watches after repairing stale running records to `closed` and before opening
 ingress. Reading a closed child's result does not load its provider. A finish notification reports that
 the child has settled (see below); the parent decides whether its task is complete. A child chosen for restart
 recovery is observed only after its resume was sent, so the parent never hears that it was closed
-in between. Archived or deleted parents suppress delivery;
+in between. A subscription whose prompt is still queued stays pending until that prompt is
+dispatched, so a held follow-up reports nothing. Archived or deleted parents suppress delivery;
 parent-owned creation watches also stop
 reporting after detachment.
 
 Intent remains stored until the parent's notification dispatch is acknowledged. Dispatch failure
 retries the captured notification; it does not change the child's reported outcome. Remote host loss
-follows the [connected-host observation policy](connected-hosts.md#delegating-agents). Shutdown stops observation before flushing message delivery, retaining
-outstanding intent. A crash after successful dispatch but before removal commits can repeat the
-notification. Clean shutdown can also flush an already queued callback while retaining its intent,
-so that callback can repeat after restart. This is an at-least-once wakeup, without turn attribution or exactly-once delivery.
+follows the [connected-host observation policy](connected-hosts.md#delegating-agents). Shutdown stops
+observation and retains outstanding intent. A final or permission notice has an id derived from its
+subscription, so observing the same outcome again while the notice is queued adds nothing. A crash
+after successful dispatch but before removal commits can repeat the notification. This is an
+at-least-once wakeup, without turn attribution or exactly-once delivery.
 
 A turn end is not always a settled child. A child can end its turn with work that will start its next
 turn by itself: a running turn, queued messages, a pending provider wake-up
 (`AgentSession.hasPendingWakeup`: Claude background tasks, task notifications, and one-shot
-wake-ups), or the child's own outstanding finish subscriptions as a caller. Heartbeats, recurring
-crons, change-request watches, and other daemon background items never count: they are external
-triggers, not work the caller is waiting for.
+wake-ups), or the child's own outstanding finish subscriptions as a caller. Queued finish notices
+(`agent-notification`) and turns started only by finish notices do not count as pending work
+unless a real prompt is batched into or steered into the turn. Heartbeats, recurring crons,
+change-request watches, and other daemon background items never count: they are external triggers,
+not work the caller is waiting for.
 
-Every turn end reports `finished` at once. When work is still pending, the notice names it and the
-subscription follows the child: each later turn end reports `finished` again, and the child settling
-with nothing pending sends a final `finished` and removes the subscription, even when the work
-drains without another turn. Reporting at once keeps a long-lived task, such as a dev server, from
-leaving the caller without the child's reply. Following is what lets the caller hear the reply a
-background task wakes up later ([#6346](https://github.com/getpaseo/paseo/issues/6346)). A work change
-that leaves work pending sends nothing. Errors, permission requests, and closes report as they
-happen. `followingSince` is stored when following starts, so a restart keeps following instead of
-waiting for another turn end. After 24 hours of following, the caller gets a final `finished` with
-the child's last reply and the subscription ends. Remote children and providers without the probe
-report their first turn end as a settled `finished`.
+Every turn end reports `finished` at once, unless the child already sent an agent message to its
+caller during that turn and started no further tool work afterwards. In that case the child's
+message already delivered its reply, so the redundant `finished` notice is skipped: a settled watch
+ends silently, and a watch with pending work keeps following silently until a later turn starts or
+the work drains. Starting another non-reporting tool call or a new turn clears that mark (plain text output after the
+message does not), and errors, permission requests, cancellations, and closes are never suppressed. When work is still
+pending on an unreported turn end, the notice names it and the subscription follows the child: each
+later turn end reports `finished` again, except that a turn started only by finish notices while
+already following keeps following without another interim notice; the child settling with nothing
+pending still sends the final `finished` and removes the subscription, even when the work drains without another turn. Reporting
+at once keeps a long-lived task, such as a dev server, from leaving the caller without the child's
+reply. Following is what lets the caller hear the reply a background task wakes up later
+([#6346](https://github.com/getpaseo/paseo/issues/6346)). A work change that leaves work pending
+sends nothing. Errors, permission requests, and closes report as they happen. `followingSince` is
+stored when following starts, so a restart keeps following instead of waiting for another turn end.
+After 24 hours of following, the caller gets a final `finished` with the child's last reply and the
+subscription ends. Remote children and providers without the probe report their first turn end as a
+settled `finished`.
 
 Permission requests are notification checkpoints, not the end of that subscription. The caller is notified again after a permission response when the child finishes, errors, or requests another permission.
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
@@ -380,7 +371,8 @@ host's idle timeout closes it.
 Archive is a **soft delete**: the agent record stays on disk with `archivedAt` set, the runtime is closed, and the agent disappears from active lists. Archive is **global** — it lives on the server and propagates to every connected client.
 
 Archive sets `archivedAt`, invokes the provider's native archive hook, and cascades to managed
-children.
+children. The timeline and the provider children stay, so an archived chat reads them without its
+provider; deleting the agent removes them.
 
 `create_agent_request` can opt an agent into `autoArchive`. In that mode the daemon archives the agent after the first terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). When the agent owns an isolated workspace, auto-archive archives that workspace too; the managed worktree is removed when its final workspace reference is gone.
 
@@ -396,7 +388,7 @@ Cascade is what keeps subagent fleets from outliving their orchestrator.
 
 Workspace archive is a separate lifecycle. Archiving or removing a worktree can close a surviving
 agent record without setting the agent's `archivedAt`, while its `workspaceId` still points at the
-archived workspace. History navigation must not infer workspace lifecycle from `agent.archivedAt`
+archived workspace. Agent navigation must not infer workspace lifecycle from `agent.archivedAt`
 or mutate either lifecycle. The workspace route asks the daemon for authoritative recovery state;
 the route exposes explicit Unarchive and Restore actions.
 
@@ -421,7 +413,7 @@ hides the row by the latest local intent, so a late remove or upsert from a supe
 does not flip it back. Tabs and layout are purged only once the undo window closes with the
 archive committed.
 
-History navigation opens the selected agent without changing either archive state. Workspace
+Opening an archived agent shows it without changing either archive state. Workspace
 **Unarchive**, **Restore**, Undo, and reopening the directory recover the agents closed by that
 workspace archive, including
 after a daemon restart or after the toast expires. Agents archived individually beforehand stay
@@ -446,7 +438,7 @@ only. Search reads records and loaded timelines; it never resumes a provider ses
 Opening an agent is a navigation choice, independent of whether its details are cached. The
 layout retains that choice across reload while the panel fetches the agent from the daemon.
 Once the daemon reports the agent active, its tab follows normal archive propagation again.
-An empty active list cannot cancel an explicit History selection. Agent-detail loading does
+An empty active list cannot cancel an explicit agent selection. Agent-detail loading does
 not own selection or release the explicit open.
 
 Persisted resume, native restore, and both live and stored-only archive enter the same per-agent
@@ -490,7 +482,7 @@ Workspace status is an aggregate activity signal computed **per `workspaceId`**.
 
 Running same-workspace descendants and running provider-native subagents count toward the workspace that owns their nearest workspace root. The descriptor carries that count as `runningSubagentCount`.
 
-A workspace whose root agents' turns ended, with nothing for you, but whose background jobs or subagents still run, waits on them. The daemon sends that as the optional descriptor field `waiting` (`backgroundTaskCount`, `subagentCount`; `applyWorkspaceWaiting` in `workspace-directory.ts`). A working turn or working terminal agent, a question, a permission and a failure all win over it. `status` keeps its older meaning so older apps keep their look: `running` while jobs run, `done` or `attention` while only subagents run. The app reads a waiting workspace as `running` and draws a blue hourglass instead of the moving ring (`deriveEffectiveWorkspaceStatus`). The ring means the agent itself writes or thinks. What it waits on reads "Waiting on 1 background task and 2 subagents": in the hourglass's tooltip on desktop, on the row's second line on a phone. The chat footer says the same on its own pills ("Waiting on 1 background task", "Waiting on 2 subagents"), counted from the open agent's own jobs and subagents track; the sidebar counts the whole workspace. The subagents' other states (attention, permission, error, completed, canceled) stay in the parent's subagents track.
+A workspace whose root agent's turn ended, with nothing for you, but whose background jobs or subagents are still busy, has status `waiting`: a dashed ring in the sidebar, and the descriptor's `waitingOn` counts what its agents wait on. The status follows the root agent alone (`computeStatusAggregation` and `applySubagentContributions` in `packages/server/src/server/workspace-directory.ts`): busy subagents turn a `done` or `attention` root into `waiting`, never into `running`, and a question, an awaited answer, a permission and a failure all win over it. The moving ring means the agent itself writes or thinks.
 
 The sidebar uses the same ownership to place workspaces. Workspace W renders as an indented child row under workspace P when every unarchived workspace-root agent in W (an agent whose parent is not in W) is a subagent of an unarchived agent in P. W's own same-workspace helpers do not count. A root agent in W, or subagents of a second workspace, keep W at the top level. Detach and parent archive (which detaches cross-workspace children) return it there without user action. Nesting chains, and a parent cycle still places every row once. The client derives this from its agent list (`packages/app/src/subagents/workspace-parents.ts`); the daemon sends no relationship field.
 
@@ -509,6 +501,8 @@ Detached children have no parent label, so they are top-level rows like any othe
 Unfolded, the rows are a tree (`buildThreadChildTree`): an agent sits under the agent that spawned it (`paseo.parent-agent-id`), and a provider subagent under the agent that owns it. A row whose parent is not a row here (a root agent, archived, elsewhere) renders at the top level, so nothing is hidden. Indent stops growing after two levels so rows keep their width on a phone. The fold count is the total across every depth; the chat footer chip counts only an agent's direct children, so the two numbers differ for a deep tree.
 
 The fold row's kebab holds **Archive finished (N)** for the whole thread: every idle or errored Paseo subagent at any depth plus every finished provider row, after a confirm that states N. It reuses the track's `archive-finished` engine with a thread scope (`useArchiveFinishedThread`). Running agents are never archived, and subagent workspaces that nest under the thread are not touched (they are rows of their own).
+
+Only the parent's current runtime makes a provider child running. A child's stored status is the last report about it, and that report can come from provider history or from a runtime an earlier daemon ran, so a stored `running` child does not make the workspace running or keep the parent's runtime alive. It counts again once the live session reports it running. Closing a runtime cancels the children that runtime reported running; children it never reported keep their stored status.
 
 A finished or failed workspace can be marked unread after it has been reviewed. The daemon restores
 attention on its newest eligible workspace-root agent, `error` for an agent whose lifecycle is
@@ -563,10 +557,20 @@ Background work is what an agent keeps going outside its turn: provider shells a
 daemon watches, and heartbeats. The daemon keeps one list per agent
 (`packages/server/src/server/agent/background-work/`) and puts a summary on the agent payload;
 the app shows it as the Background pill above the composer (`packages/app/src/background-work/`).
-A running job row opens a details page: why the agent started it, the command, its run time, and
-its last 20 output lines, with Stop and Copy output. Providers that stream output send it as the
-item's `outputTail`. Output changes the list every second, so the session sends the agent payload
-again only when the summary changed (`forwardBackgroundWork` in `session.ts`).
+Every row opens a details page (a flyout beside the list on wide screens, a page of the sheet on
+compact ones): why the agent started it, the command, its run time, and its last 20 output lines,
+with Stop and Copy output. Providers that stream output send it as the item's `outputTail`. Output
+changes the list every second, so the session sends the agent payload again only when the summary
+changed (`forwardBackgroundWork` in `session.ts`).
+
+A daemon item can carry a `url`, the page it is about. A PR/MR watch (`subscribe_change_request`,
+`change-request-watches/`) publishes its link that way and, as its `outputTail`, the updates it has
+delivered to the agent so far (failed and passed checks, comments, reviews), newest last. A watch
+ends when its PR does, so the closing update never shows.
+It records them when the 30-second digest reaches the agent's queue; the list is held in memory, so
+a daemon restart starts it empty. The details page shows the link as the "Why" and no output
+until the first update. A heartbeat's page shows its next run in place of the run time and has no
+output section.
 
 Work that runs now and work that waits for a time look different. A shell counts as running and
 draws the running ring. A heartbeat is `countsAsRunning: false` and carries `nextRunAt`, so the
@@ -583,6 +587,11 @@ ring. The app reads `waitingOn` only while the turn is open; when the turn moves
 back. The "why" on the details page is the tool call's `intent`, which OMP sends only when intent
 tracing is on; without it the page starts at the command.
 
+A script job is a long script an agent started outside its provider (a fork build), registered with
+`paseo job start`. It is a daemon item with a `job` field and gets its own pill with a progress bar
+instead of a row in the Background pill; a settled chat waits on it by name. See
+[script-jobs.md](script-jobs.md).
+
 OMP jobs come from its RPC events with no OMP change (`providers/omp/background-jobs.ts`). A
 `bash` or `eval` call with `async: true` ends with `details.async = {state: "running", jobId}`,
 then keeps sending `tool_execution_update` frames under the same tool call id, with the output so
@@ -591,9 +600,56 @@ blocks on every 500 ms. Stop sends `/jobs kill <id>` as a prompt; OMP answers wi
 `command_output`, which the provider swallows so it does not land in the chat. `task` jobs are
 subagents and stay in the subagents track.
 
+## The queue track
+
+The queue track is the list above the composer of the messages the host holds for the open agent
+(`packages/app/src/composer/queue/`). One list covers every sender, in the order the host sends
+them: your queued prompts, agent messages, finish notifications, and change-request updates.
+
+The host owns the [queue](#relationships). `packages/app/src/agent-queue/` reads it as the open
+agent's `agent.queue` synced collection through `packages/app/src/sync/`, subscribed while the
+agent's panel is visible. A hidden panel keeps its last rows and releases the subscription. When you
+return or the host reconnects, the client sends its cursor and gets back only the rows added,
+changed, or removed since. A queued message therefore survives a reload, is sent with
+every client closed, and shows on every client that views the agent. Files upload to the host before
+the message is queued, so any device can open a row's attachments.
+
+Rows take these commands:
+
+- **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
+- **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
+  draft with its text and attachments, and stages the row's provider switch again. If the host
+  already started sending the row, the draft stays as it is.
+- **Cancel** withdraws the row.
+
+A message you send directly (`steer` or `interrupt`) runs right away without sweeping the queue track;
+queued rows stay visible in place and dispatch after the turn ends (unless held by Stop).
+
+A message sent mid-turn with a staged provider switch is queued whatever the send behavior, and its
+row names the target.
+
+A row the host is `dispatching` takes no command. A held queue shows a paused notice. The notice
+does not name Stop, because a refused turn start holds the queue too.
+
+A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
+
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
+  path). The host hands the seqs in use out again in the new order, so a later Send now still
+  takes everything above the row. A `dispatching` row cannot move.
+- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+  prompt you send still releases it; Resume releases it without one and saves that, so a restart
+  does not hold it again.
+- **Clear** in the header asks first, then withdraws every row the host has not started sending.
+- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
+  app-only.
+
+A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
+Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running
+turn.
+
 ## The subagents track
 
-The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
+The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. The popover opens 6 px above the pill and starts with a small gray title row repeating the pill's text ("Subagents · 1 working"), so it reads as the pill's own list; the sheet shows the panel title in its header instead. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
 
 The rows combine two kinds of children:
 
