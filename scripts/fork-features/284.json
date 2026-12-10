@@ -1,0 +1,5 @@
+{
+  "pr": 284,
+  "title": "fix(server): keep voice turns that are still waiting for their transcript",
+  "tests": ["packages/server/src/server/session/voice/voice-turn-controller.test.ts"]
+}
