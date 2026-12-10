@@ -114,15 +114,47 @@ describe("auto mode", () => {
     expect(sent).toEqual(["Run the tests."]);
   });
 
-  test("new words in the hold send the held message first, then start their own", async () => {
+  test("talk in the hold joins the held message and the hold starts over", async () => {
     const { gate, sent, cues } = createGate();
     await say(gate, "Fix the bug.");
     await vi.advanceTimersByTimeAsync(500);
     await say(gate, "And add a test.");
-    expect(sent).toEqual(["Fix the bug."]);
+    expect(sent).toEqual([]);
     expect(cues()).toBe(2);
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS - 1);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sent).toEqual(["Fix the bug. And add a test."]);
+  });
+
+  test("talk whose transcript lands after the hold window still joins", async () => {
+    const { gate, sent } = createGate();
+    await say(gate, "I think we should");
+    await vi.advanceTimersByTimeAsync(1500);
+    gate.handleSpeechStarted();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(sent).toEqual([]);
+    expect(await gate.settleHeldMessage("move the button to the top.")).toBe(true);
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
-    expect(sent).toEqual(["Fix the bug.", "And add a test."]);
+    expect(sent).toEqual(["I think we should move the button to the top."]);
+  });
+
+  test("'cancel' after joined talk drops the whole message", async () => {
+    const { gate, sent, spoken } = createGate();
+    await say(gate, "Delete the branch.");
+    await say(gate, "And the tag.");
+    await say(gate, "Cancel.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(sent).toEqual([]);
+    expect(spoken).toEqual([CANCELLED_SPEECH]);
+  });
+
+  test("a voice command in the hold sends the held message first", async () => {
+    const { gate, sent } = createGate();
+    await say(gate, "Fix the bug.");
+    gate.handleSpeechStarted();
+    expect(await gate.settleHeldMessage("go to fitup", { command: true })).toBe(false);
+    expect(sent).toEqual(["Fix the bug."]);
   });
 
   test("a sentence that only contains 'cancel' is sent as text", async () => {
@@ -211,6 +243,13 @@ describe("over mode", () => {
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(sent).toEqual([]);
     expect(spoken).toEqual([CANCELLED_SPEECH]);
+  });
+
+  test("new words after 'over' send the held message and start the next one", async () => {
+    const { gate, sent } = createGate("over");
+    await say(gate, "Fix the bug, over.");
+    await say(gate, "Then the docs.");
+    expect(sent).toEqual(["Fix the bug"]);
   });
 
   test("expects short words while text waits for 'over' and while a message is held", async () => {
