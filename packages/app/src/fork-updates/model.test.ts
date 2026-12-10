@@ -4,6 +4,7 @@ import { selectActiveSidebarCallout } from "@/contexts/sidebar-callout-state";
 import {
   describeForkBuilds,
   describeForkUpdateCard,
+  describeForkUpdateFailure,
   forkUpdateCardDismissalKey,
   formatForkBuildLabel,
   macInstallAfterGithubCheck,
@@ -138,6 +139,7 @@ describe("fork update card", () => {
     expect(card({ kind: "running" })).toEqual({ kind: "installing", actions: [] });
     expect(card({ kind: "failed", message: "dirty tree", logPath: "/p/update.log" })).toEqual({
       kind: "installFailed",
+      message: "dirty tree",
       logPath: "/p/update.log",
       actions: ["whatsNew", "restart"],
     });
@@ -172,10 +174,43 @@ describe("fork update card", () => {
     expect(card({ kind: "failed", message: "ssh: timed out", logPath: "/p/prefetch.log" })).toEqual(
       {
         kind: "macDownloadFailed",
+        message: "ssh: timed out",
         logPath: "/p/prefetch.log",
         actions: ["retry", "restart"],
       },
     );
+  });
+});
+
+describe("why an update stopped", () => {
+  it("shows the offline text and the last log line for a network failure", () => {
+    const line =
+      "fatal: unable to access 'https://github.com/Khang5687/paseo.git/': Could not resolve host: github.com";
+    expect(describeForkUpdateFailure(`fetching\n${line}\n\n`)).toEqual({
+      reason: line,
+      offline: true,
+    });
+  });
+
+  it("shows only the last line for another failure, trimmed", () => {
+    expect(describeForkUpdateFailure("starting\nerror: dirty tree\n")).toEqual({
+      reason: "error: dirty tree",
+      offline: false,
+    });
+    const long = describeForkUpdateFailure("x".repeat(500));
+    expect(long.reason).toHaveLength(200);
+    expect(describeForkUpdateFailure("  \n")).toEqual({ reason: null, offline: false });
+  });
+
+  it("carries the log tail on both Mac failure cards", () => {
+    const install = describeForkUpdateCard({
+      platform: "mac",
+      updateAvailable: true,
+      download: { kind: "none" },
+      install: { kind: "failed", message: "a\nb" },
+      prefetch: { kind: "none" },
+    });
+    expect(install).toMatchObject({ kind: "installFailed", message: "a\nb" });
   });
 });
 

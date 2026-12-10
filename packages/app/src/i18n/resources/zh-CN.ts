@@ -2741,6 +2741,7 @@ export const zhCN: TranslationResources = {
       installing: "你的智能体继续运行。",
       installFailedTitle: "更新已停止",
       installFailed: "更新未完成。当前版本仍在运行。",
+      installFailedOffline: "这台 Mac 无法连接互联网。请检查 Wi-Fi 或 VPN，然后点按重新启动。",
       macDownloadFailed: "下载失败。重启仍会重新获取。",
       logPath: "日志：{{path}}",
       macReadyGithub: "{{summary}}。智能体会停止，重启后继续运行。",

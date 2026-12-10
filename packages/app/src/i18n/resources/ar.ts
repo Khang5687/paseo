@@ -2770,6 +2770,8 @@ export const ar: TranslationResources = {
       installing: "يستمر وكلاؤك في العمل.",
       installFailedTitle: "توقف التحديث",
       installFailed: "لم يكتمل التحديث. لا يزال إصدارك يعمل.",
+      installFailedOffline:
+        "تعذّر على هذا الـ Mac الوصول إلى الإنترنت. تحقق من Wi-Fi أو VPN ثم اضغط إعادة التشغيل.",
       macDownloadFailed: "فشل التنزيل. إعادة التشغيل تجلبه مع ذلك.",
       logPath: "السجل: {{path}}",
       macReadyGithub: "{{summary}}. تتوقف الوكلاء ثم تستأنف بعد إعادة التشغيل.",
