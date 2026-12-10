@@ -3681,6 +3681,9 @@ export const es: TranslationResources = {
         sendBeep: "Pitido de envío",
         sendBeepHint:
           'Un tono suave antes de enviar tu mensaje. Apagado mantiene la espera corta, así que "cancel" sigue funcionando.',
+        traceAudio: "Guardar el audio de cada turno",
+        traceAudioHint:
+          "Guarda lo que oyó el micrófono en cada turno junto al registro de voz en este host, para revisar después un turno perdido. Se guarda 14 días, como máximo 5 GB. Nunca se sube.",
         thinkingSound: "Sonido de espera",
         thinkingSoundHint:
           "Un suave latido que se repite mientras el agente trabaja y esperas en modo de voz. Apagado mantiene la espera en silencio.",

@@ -107,6 +107,9 @@ export const SpeechSettingsSchema = z
         // detector score (0-1) that wakes it; no settings row sets it.
         wakeWord: z.boolean().optional(),
         wakeWordThreshold: z.number().optional(),
+        // COMPAT(voiceTraceAudio): added after v0.18.1; older daemons omit it.
+        // `false` stops saving each voice turn's audio next to the voice trace.
+        traceAudio: z.boolean().optional(),
       })
       .passthrough(),
   })
@@ -205,6 +208,7 @@ export const SpeechSettingsPatchSchema = z
         sideHelperModel: z.string().nullable().optional(),
         wakeWord: z.boolean().nullable().optional(),
         wakeWordThreshold: z.number().nullable().optional(),
+        traceAudio: z.boolean().nullable().optional(),
       })
       .passthrough()
       .optional(),

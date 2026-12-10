@@ -3660,6 +3660,9 @@ export const ptBR: TranslationResources = {
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        traceAudio: "Guardar o áudio de cada turno",
+        traceAudioHint:
+          "Salva o que o microfone ouviu em cada turno junto ao registro de voz neste host, para conferir depois um turno perdido. Fica 14 dias, no máximo 5 GB. Nunca é enviado.",
         thinkingSound: "Som de espera",
         thinkingSoundHint:
           "Uma batida suave que se repete enquanto o agente trabalha e você espera no modo de voz. Desligado, a espera fica em silêncio.",

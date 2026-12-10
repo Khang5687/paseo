@@ -3692,6 +3692,9 @@ export const ko: TranslationResources = {
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',
+        traceAudio: "턴 오디오 보관",
+        traceAudioHint:
+          "각 턴에 마이크가 들은 소리를 이 호스트의 음성 기록 옆에 저장해, 놓친 턴을 나중에 확인할 수 있습니다. 14일, 최대 5GB까지 보관하며 업로드하지 않습니다.",
         thinkingSound: "대기 소리",
         thinkingSoundHint:
           "음성 모드에서 에이전트가 작업하는 동안 반복해서 나는 작은 심장 박동 소리입니다. 끄면 기다리는 동안 조용합니다.",

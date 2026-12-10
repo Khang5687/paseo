@@ -3648,6 +3648,9 @@ export const ja: TranslationResources = {
         sendBeep: "送信ビープ音",
         sendBeepHint:
           "メッセージを送る前に鳴る小さな音です。オフでも短い待ち時間は残るので、「cancel」で取り消せます。",
+        traceAudio: "各ターンの音声を保存",
+        traceAudioHint:
+          "各ターンでマイクが聞いた音を、このホストの音声トレースの横に保存します。聞き逃したターンを後で確認できます。14日間、最大5 GBまで保存し、アップロードはしません。",
         thinkingSound: "待機音",
         thinkingSoundHint:
           "音声モードでエージェントの作業を待つ間、繰り返し鳴る小さな鼓動のような音です。オフにすると待ち時間は無音になります。",

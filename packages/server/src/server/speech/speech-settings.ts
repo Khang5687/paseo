@@ -35,6 +35,7 @@ function readVoiceModeChoices(voiceMode: PersistedVoiceMode | undefined) {
     smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
     wakeWord: voiceMode?.wakeWord ?? true,
     wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
+    traceAudio: voiceMode?.traceAudio ?? true,
   } as const;
 }
 

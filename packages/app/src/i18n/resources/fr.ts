@@ -3689,6 +3689,9 @@ export const fr: TranslationResources = {
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        traceAudio: "Garder l'audio de chaque tour",
+        traceAudioHint:
+          "Enregistre ce que le micro a entendu à chaque tour, à côté du journal vocal sur cet hôte, pour vérifier plus tard un tour manqué. Gardé 14 jours, 5 Go au plus. Jamais envoyé.",
         thinkingSound: "Son d'attente",
         thinkingSoundHint:
           "Un doux battement de cœur qui se répète pendant que l'agent travaille et que vous attendez en mode vocal. Désactivé, l'attente reste silencieuse.",

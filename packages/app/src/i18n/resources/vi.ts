@@ -3687,6 +3687,9 @@ export const vi: TranslationResources = {
         sendBeep: "Tiếng bíp khi gửi",
         sendBeepHint:
           'Một âm nhẹ trước khi tin nhắn được gửi. Khi tắt vẫn giữ khoảng chờ ngắn nên "cancel" vẫn dùng được.',
+        traceAudio: "Giữ âm thanh từng lượt nói",
+        traceAudioHint:
+          "Lưu những gì mic nghe được ở mỗi lượt, cạnh nhật ký giọng nói trên máy chủ này, để kiểm tra lại lượt bị mất. Giữ 14 ngày, tối đa 5 GB. Không bao giờ tải lên.",
         thinkingSound: "Âm thanh khi suy nghĩ",
         thinkingSoundHint:
           "Một âm nhịp tim nhẹ lặp lại khi agent làm việc và bạn chờ trong chế độ giọng nói. Khi tắt, lúc chờ sẽ im lặng.",

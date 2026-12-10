@@ -28,6 +28,7 @@ import {
 import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentPermissionRequest, AgentSessionConfig } from "../../agent/agent-sdk-types.js";
 import { answerFromToolPolicy } from "../../agent/tool-policy.js";
+import type { VoiceTraceAudio, VoiceTraceRecord, VoiceTraceStore } from "./voice-trace.js";
 import { buildVoiceModeToolPolicy } from "../../voice-config.js";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage } from "../../messages.js";
@@ -177,6 +178,7 @@ function createVoiceSession(
     navMemory?: VoiceNavMemory;
     listenMode?: () => VoiceListenMode;
     replyWindowMs?: () => number;
+    trace?: VoiceTraceStore;
   } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
@@ -210,6 +212,7 @@ function createVoiceSession(
       smartEnd: options.smartEnd,
       listenMode: options.listenMode,
       replyWindowMs: options.replyWindowMs,
+      trace: options.trace,
     },
     navMemory: options.navMemory,
   });
@@ -290,6 +293,29 @@ async function sayTurn(
     isLowConfidence: false,
   });
   await settle();
+}
+
+/** Keeps the trace in memory; audio is "saved" under a made-up name. */
+class MemoryTraceStore implements VoiceTraceStore {
+  readonly records: VoiceTraceRecord[] = [];
+  readonly audio: VoiceTraceAudio[] = [];
+
+  append(record: VoiceTraceRecord): void {
+    this.records.push(record);
+  }
+
+  audioEnabled(): boolean {
+    return true;
+  }
+
+  saveTurnAudio(audio: VoiceTraceAudio): string | null {
+    this.audio.push(audio);
+    return `${audio.turn}.wav`;
+  }
+
+  all(event: string): VoiceTraceRecord[] {
+    return this.records.filter((record) => record.event === event);
+  }
 }
 
 describe("VoiceSession streaming transcription", () => {
@@ -862,6 +888,31 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
+  test("the trace names the stop word, what was heard, and why the agent's voice stopped", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    const { voiceSession, detector } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Wait, run");
+    await agent.playback;
+
+    expect(trace.all("vad.speech_start")).toEqual([
+      expect.objectContaining({ agentId: VOICE_AGENT_ID, overAgentVoice: true }),
+    ]);
+    expect(trace.all("stop_word")).toEqual([
+      expect.objectContaining({ phrase: "wait", heard: "Wait, run", heardIn: "partial" }),
+    ]);
+    expect(trace.all("tts.stop")).toEqual([
+      expect.objectContaining({ source: "speak tool", reason: "speech detected" }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
   test("the agent's own words heard back are not a stop word", async () => {
     vi.useFakeTimers();
     const setup = createVoiceSession(playedTts);
@@ -1062,6 +1113,67 @@ describe("VoiceSession send words", () => {
       },
     ]);
     expect(host.emitted.filter(isBeep)).toHaveLength(2);
+    await voiceSession.cleanup();
+  });
+
+  test("the trace shows each turn: its words, the beep sent and played, the join, and the send", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "So the thing is that I think we should", "segment-1");
+    await vi.advanceTimersByTimeAsync(500);
+    await sayTurn(detector, sttSession, "make a local site for the recording.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    const turns = trace.all("vad.speech_start").map((record) => record.turn);
+    expect(turns).toHaveLength(2);
+    expect(trace.all("stt.final")).toEqual([
+      expect.objectContaining({ turn: turns[0], text: "So the thing is that I think we should" }),
+      expect.objectContaining({ turn: turns[1], text: "make a local site for the recording." }),
+    ]);
+    // The second turn started 500 ms after the first stopped.
+    expect(trace.all("vad.speech_start")[1]?.pauseMs).toBe(500);
+    const sent = trace.all("beep.sent");
+    expect(sent.map((record) => record.turn)).toEqual(turns);
+    expect(trace.all("beep.played").map((record) => record.audioId)).toEqual(
+      sent.map((record) => record.audioId),
+    );
+    expect(trace.all("beep.unplayed")).toEqual([]);
+    expect(trace.all("gate.join")).toEqual([expect.objectContaining({ turn: turns[1] })]);
+    expect(trace.all("gate.send")).toEqual([
+      expect.objectContaining({ turn: turns[1], why: "hold ended" }),
+    ]);
+    expect(trace.all("agent.send")).toEqual([
+      expect.objectContaining({
+        agentId: VOICE_AGENT_ID,
+        text: "So the thing is that I think we should make a local site for the recording.",
+      }),
+    ]);
+    expect(trace.records.every((record) => record.agentId === VOICE_AGENT_ID)).toBe(true);
+    await voiceSession.cleanup();
+  });
+
+  test("a beep the app never plays shows in the trace as sent and not played", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession, detector, sttSession } = createVoiceSession(playedTts, { trace });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Fix the login bug.", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(trace.all("beep.sent")).toHaveLength(1);
+    expect(trace.all("beep.played")).toEqual([]);
+
+    // The next turn stops playback, which releases the beep still waiting for its ack.
+    detector.emit("speech_started");
+    await settle();
+    expect(trace.all("beep.unplayed")).toEqual([
+      expect.objectContaining({ reason: "speech detected" }),
+    ]);
     await voiceSession.cleanup();
   });
 

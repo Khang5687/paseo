@@ -3,6 +3,7 @@ import type {
   StreamingTranscriptionEvent,
   TranscriptionResult,
 } from "../../speech-provider.js";
+import type { SmartEndVerdict } from "../../turn-detection-provider.js";
 import type { LocalSpeechWorkerBytes } from "./worker-bytes.js";
 
 export interface LocalSpeechWorkerConfig {
@@ -117,6 +118,11 @@ export type LocalSpeechWorkerEvent =
   | {
       type: "session.speech_stopped";
       sessionId: string;
+    }
+  | {
+      type: "session.smart_end_verdict";
+      sessionId: string;
+      verdict: SmartEndVerdict;
     }
   | {
       type: "session.error";

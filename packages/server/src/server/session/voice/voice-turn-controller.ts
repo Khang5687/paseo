@@ -9,7 +9,10 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
 } from "../../speech/speech-provider.js";
-import type { TurnDetectionProvider } from "../../speech/turn-detection-provider.js";
+import type {
+  SmartEndVerdict,
+  TurnDetectionProvider,
+} from "../../speech/turn-detection-provider.js";
 
 // The final transcript of a turn can take a while: local STT decodes the whole turn at once after
 // speech stops, so the wait grows with how long the user spoke. The timeout is a safety net for a
@@ -66,10 +69,12 @@ type VoiceInputState =
     };
 
 export interface VoiceTurnControllerCallbacks {
-  onSpeechStarted(): Promise<void>;
-  onSpeechStopped(): Promise<void>;
+  onSpeechStarted(input: { turnId: string }): Promise<void>;
+  onSpeechStopped(input: { turnId: string; speechMs: number }): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
   onFinalTranscript(input: VoiceFinalTranscript): Promise<void>;
+  /** The end-of-talk model's call on a pause (smart end only). */
+  onSmartEndVerdict?(input: { turnId: string | null } & SmartEndVerdict): void;
   onError(error: Error): void;
 }
 
@@ -95,13 +100,23 @@ interface TranscriptSegmentMeta {
   isLowConfidence?: boolean;
 }
 
-interface VoiceFinalTranscript {
+export interface VoiceFinalTranscript {
   segmentId: string;
   transcript: string;
   language?: string;
   avgLogprob?: number;
   isLowConfidence?: boolean;
   durationMs: number;
+  turnId: string;
+  speechMs: number;
+  /** From the end of speech to delivery. */
+  waitMs: number;
+  partialCount: number;
+  /** "timeout": delivered without every final transcript. */
+  outcome: "complete" | "timeout";
+  usedPartial: boolean;
+  /** What speech-to-text heard for this turn, when `captureAudio` was on at its start. */
+  audio?: { pcm16: Buffer[]; sampleRate: number };
 }
 
 // A turn whose speech has stopped and whose final transcript is still on its way. Several can be
@@ -110,6 +125,7 @@ interface VoiceFinalTranscript {
 interface FinalizingVoiceTurn {
   turnId: string;
   startedAt: number;
+  endedAt: number;
   // The segment partials came from while capturing, before any commit was acknowledged.
   activeSegmentId: string | null;
   committedSegmentIds: string[];
@@ -117,6 +133,8 @@ interface FinalizingVoiceTurn {
   finalTranscriptSegmentIds: Set<string>;
   transcriptMetaBySegmentId: Map<string, TranscriptSegmentMeta>;
   partialsBySegmentId: Map<string, string>;
+  partialCount: number;
+  audio: { pcm16: Buffer[]; sampleRate: number } | null;
   timeoutMs: number;
   timeout: ReturnType<typeof setTimeout>;
   // Set once the turn may be delivered; delivery still waits for every older turn.
@@ -128,6 +146,8 @@ export function createVoiceTurnController(params: {
   turnDetection: TurnDetectionProvider;
   stt: SpeechToTextProvider;
   sttLanguage?: string;
+  /** Keep each turn's speech-to-text audio for the voice trace; read at every speech start. */
+  captureAudio?: () => boolean;
   callbacks: VoiceTurnControllerCallbacks;
 }): VoiceTurnController {
   const detector = params.turnDetection.createSession({
@@ -149,6 +169,9 @@ export function createVoiceTurnController(params: {
   const sealedTranscriptSegmentIds = new Set<string>();
   // Newest partial per segment for the turn being captured, handed to its finalizing turn.
   let capturingPartialsBySegmentId = new Map<string, string>();
+  let capturingPartialCount = 0;
+  // The turn's speech-to-text audio, kept for the voice trace when `captureAudio` is on.
+  let capturingAudio: Buffer[] | null = null;
   let finalizingTurns: FinalizingVoiceTurn[] = [];
   // Segments of turns delivered on timeout; a final that shows up later is logged, not lost silently.
   const timedOutSegmentIds = new Set<string>();
@@ -211,10 +234,7 @@ export function createVoiceTurnController(params: {
     return [...new Set([...turn.finalTranscriptSegmentIds, ...turn.partialsBySegmentId.keys()])];
   }
 
-  function assembleFinalTranscript(turn: FinalizingVoiceTurn): {
-    finalTranscript: VoiceFinalTranscript;
-    usedPartial: boolean;
-  } {
+  function assembleFinalTranscript(turn: FinalizingVoiceTurn): VoiceFinalTranscript {
     const orderedSegmentIds = getOrderedSegmentIds(turn);
     const orderedFinalSegmentIds = orderedSegmentIds.filter((segmentId) =>
       turn.finalTranscriptSegmentIds.has(segmentId),
@@ -245,23 +265,28 @@ export function createVoiceTurnController(params: {
       orderedFinalMeta.length > 0 &&
       orderedFinalMeta.every((meta) => meta.isLowConfidence === true);
 
+    const now = Date.now();
     return {
-      finalTranscript: {
-        segmentId: turn.committedSegmentIds[0] ?? orderedSegmentIds[0] ?? turn.turnId,
-        transcript,
-        ...(language ? { language } : {}),
-        ...(singleSegmentMeta?.avgLogprob !== undefined
-          ? { avgLogprob: singleSegmentMeta.avgLogprob }
-          : {}),
-        ...(allLowConfidence ? { isLowConfidence: true } : {}),
-        durationMs: Math.max(0, Date.now() - turn.startedAt),
-      },
+      segmentId: turn.committedSegmentIds[0] ?? orderedSegmentIds[0] ?? turn.turnId,
+      transcript,
+      ...(language ? { language } : {}),
+      ...(singleSegmentMeta?.avgLogprob !== undefined
+        ? { avgLogprob: singleSegmentMeta.avgLogprob }
+        : {}),
+      ...(allLowConfidence ? { isLowConfidence: true } : {}),
+      durationMs: Math.max(0, now - turn.startedAt),
+      turnId: turn.turnId,
+      speechMs: Math.max(0, turn.endedAt - turn.startedAt),
+      waitMs: Math.max(0, now - turn.endedAt),
+      partialCount: turn.partialCount,
+      outcome: turn.outcome === "timeout" ? "timeout" : "complete",
       usedPartial,
+      ...(turn.audio ? { audio: turn.audio } : {}),
     };
   }
 
   function deliverFinalTranscript(turn: FinalizingVoiceTurn): void {
-    const { finalTranscript, usedPartial } = assembleFinalTranscript(turn);
+    const finalTranscript = assembleFinalTranscript(turn);
     if (turn.outcome === "timeout") {
       for (const segmentId of turn.committedSegmentIds) {
         if (!turn.finalTranscriptSegmentIds.has(segmentId)) {
@@ -274,7 +299,7 @@ export function createVoiceTurnController(params: {
           committedSegments: turn.committedSegmentIds.length,
           receivedFinals: turn.finalTranscriptSegmentIds.size,
           timeoutMs: turn.timeoutMs,
-          usedPartial,
+          usedPartial: finalTranscript.usedPartial,
           transcriptLength: finalTranscript.transcript.length,
         },
         "voice_turn.final_transcript_timeout",
@@ -374,10 +399,11 @@ export function createVoiceTurnController(params: {
     }
 
     if (state.status !== "capturing" || sealedTranscriptSegmentIds.has(event.segmentId)) {
-      getFinalizingTurnForSegment(event.segmentId)?.partialsBySegmentId.set(
-        event.segmentId,
-        transcript,
-      );
+      const turn = getFinalizingTurnForSegment(event.segmentId);
+      if (turn) {
+        turn.partialsBySegmentId.set(event.segmentId, transcript);
+        turn.partialCount += 1;
+      }
       return;
     }
 
@@ -387,6 +413,7 @@ export function createVoiceTurnController(params: {
 
     activeTranscriptSegmentId = event.segmentId;
     capturingPartialsBySegmentId.set(event.segmentId, transcript);
+    capturingPartialCount += 1;
 
     if (isFillerOnlyPartial(transcript)) {
       return;
@@ -506,7 +533,8 @@ export function createVoiceTurnController(params: {
       return;
     }
 
-    await params.callbacks.onSpeechStarted();
+    const turnId = uuidv4();
+    await params.callbacks.onSpeechStarted({ turnId });
 
     const startedAt = Date.now();
     // A turn still waiting for its transcript keeps waiting: speaking again never discards it.
@@ -514,9 +542,11 @@ export function createVoiceTurnController(params: {
     lastPartialTranscript = null;
     reconnectAttemptedForTurn = false;
     capturingPartialsBySegmentId = new Map();
+    capturingPartialCount = 0;
+    capturingAudio = params.captureAudio?.() && sttSession ? [] : null;
     state = {
       status: "capturing",
-      utteranceId: uuidv4(),
+      utteranceId: turnId,
       startedAt,
     };
     const preroll = sttPreroll;
@@ -524,6 +554,7 @@ export function createVoiceTurnController(params: {
     sttPrerollBytes = 0;
     for (const pcm16 of preroll) {
       appendToStt(pcm16);
+      capturingAudio?.push(pcm16);
     }
     params.logger.info(
       {
@@ -548,12 +579,18 @@ export function createVoiceTurnController(params: {
     const finalizingTurn: FinalizingVoiceTurn = {
       turnId,
       startedAt,
+      endedAt,
       activeSegmentId: activeTranscriptSegmentId,
       committedSegmentIds: [],
       transcriptsBySegmentId: new Map(),
       finalTranscriptSegmentIds: new Set(),
       transcriptMetaBySegmentId: new Map(),
       partialsBySegmentId: capturingPartialsBySegmentId,
+      partialCount: capturingPartialCount,
+      audio:
+        capturingAudio && sttSession
+          ? { pcm16: capturingAudio, sampleRate: sttSession.requiredSampleRate }
+          : null,
       timeoutMs,
       timeout: setTimeout(() => {
         markTurnReady(finalizingTurn, "timeout");
@@ -561,6 +598,7 @@ export function createVoiceTurnController(params: {
       outcome: null,
     };
     capturingPartialsBySegmentId = new Map();
+    capturingAudio = null;
     finalizingTurns.push(finalizingTurn);
 
     detector.reset();
@@ -570,7 +608,7 @@ export function createVoiceTurnController(params: {
       handleSttError(error);
     }
 
-    await params.callbacks.onSpeechStopped();
+    await params.callbacks.onSpeechStopped({ turnId, speechMs: Math.max(0, endedAt - startedAt) });
 
     params.logger.info(
       {
@@ -587,6 +625,12 @@ export function createVoiceTurnController(params: {
     void runSerial(handleSpeechStopped);
   });
   detector.on("error", fail);
+  detector.on("smart_end_verdict", (verdict: SmartEndVerdict) => {
+    params.callbacks.onSmartEndVerdict?.({
+      turnId: state.status === "capturing" ? state.utteranceId : null,
+      ...verdict,
+    });
+  });
 
   return {
     async start(): Promise<void> {
@@ -607,6 +651,7 @@ export function createVoiceTurnController(params: {
         sttResampler = null;
         sttSession = null;
         timedOutSegmentIds.clear();
+        capturingAudio = null;
         sttPreroll = [];
         sttPrerollBytes = 0;
         state = { status: "idle" };
@@ -668,6 +713,7 @@ export function createVoiceTurnController(params: {
         }
         if (state.status === "capturing") {
           appendToStt(sttPcm16);
+          capturingAudio?.push(sttPcm16);
           return;
         }
         sttPreroll.push(sttPcm16);

@@ -40,6 +40,8 @@ export interface VoiceSendGateDeps {
   /** `true` while a short word ("over", "cancel") may come next. */
   setExpectingShortWord(expecting: boolean): void;
   onSendError(error: unknown): void;
+  /** One line in the voice trace (`voice-trace.ts`): what the gate did and why. */
+  trace?(event: string, fields?: Record<string, unknown>): void;
 }
 
 interface HeldMessage {
@@ -98,18 +100,21 @@ export class VoiceSendGate {
     const held = this.held;
     if (!held) return this.settleWordHold(transcript);
     if (isCancelCommand(transcript)) {
+      this.trace("gate.cancel", { what: "held" });
       this.dropHeld();
       this.deps.speak(CANCELLED_SPEECH);
       return true;
     }
     if (!transcript.trim()) {
+      this.trace("gate.noise", { holdOver: held.expired });
       held.heardSpeech = false;
-      if (held.expired) await this.release();
+      if (held.expired) await this.release("hold ended");
       return true;
     }
     if (!options.command && this.deps.getMode() === "auto") {
       // One long talk is one message: words after a pause join the held message, which then
       // waits out a new hold (and beeps again) or a word hold.
+      this.trace("gate.join", { heldChars: held.text.length });
       clearTimeout(held.timer);
       this.held = null;
       this.waiting.push(held.text);
@@ -117,7 +122,7 @@ export class VoiceSendGate {
       return true;
     }
     // Over mode already had its "over", and a command acts on its own: the message goes now.
-    await this.release();
+    await this.release(options.command ? "voice command" : "new words in over mode");
     return false;
   }
 
@@ -127,10 +132,12 @@ export class VoiceSendGate {
     if (!text) return;
     if (isCancelCommand(text)) {
       if (this.waiting.length > 0) {
+        this.trace("gate.cancel", { what: "waiting" });
         this.waiting = [];
         this.clearWordHold();
         this.deps.speak(CANCELLED_SPEECH);
       } else {
+        this.trace("gate.cancel", { what: "nothing" });
         this.deps.speak(NOTHING_TO_CANCEL_SPEECH);
       }
       this.refreshShortWord();
@@ -145,6 +152,7 @@ export class VoiceSendGate {
         this.hold(this.takeWaiting());
         return;
       }
+      this.trace("gate.waiting_over", { parts: this.waiting.length });
       this.refreshShortWord();
       return;
     }
@@ -158,6 +166,7 @@ export class VoiceSendGate {
         return;
       }
       if (!over && endsUnfinished(rest)) {
+        this.trace("gate.word_hold", { parts: this.waiting.length });
         this.startWordHold();
         return;
       }
@@ -178,7 +187,7 @@ export class VoiceSendGate {
   async flush(): Promise<void> {
     this.waiting = [];
     this.clearWordHold();
-    if (this.held) await this.release();
+    if (this.held) await this.release("voice off");
     this.refreshShortWord();
   }
 
@@ -188,6 +197,7 @@ export class VoiceSendGate {
    * beep announced a second ago is not worth sending behind their back.
    */
   discard(): void {
+    if (this.held || this.waiting.length > 0) this.trace("gate.discard");
     this.waiting = [];
     this.dropHeld();
   }
@@ -222,6 +232,7 @@ export class VoiceSendGate {
   /** Nothing more came: the words said so far are the message. */
   private endWordHold(): void {
     this.clearWordHold();
+    this.trace("gate.word_hold_end", { parts: this.waiting.length });
     if (this.waiting.length > 0) this.hold(this.takeWaiting());
     else this.refreshShortWord();
   }
@@ -245,11 +256,15 @@ export class VoiceSendGate {
     const held: HeldMessage = { text, timer: undefined, expired: false, heardSpeech: false };
     held.timer = setTimeout(() => {
       held.expired = true;
-      if (this.held === held && !held.heardSpeech) {
-        this.release().catch((error) => this.deps.onSendError(error));
+      if (this.held !== held) return;
+      if (held.heardSpeech) {
+        this.trace("gate.hold_waits_for_transcript");
+        return;
       }
+      this.release("hold ended").catch((error) => this.deps.onSendError(error));
     }, VOICE_SEND_HOLD_MS);
     this.held = held;
+    this.trace("gate.hold", { chars: text.length });
     this.deps.playSendCue();
     this.refreshShortWord();
   }
@@ -260,11 +275,12 @@ export class VoiceSendGate {
     this.refreshShortWord();
   }
 
-  private async release(): Promise<void> {
+  private async release(why: string): Promise<void> {
     const held = this.held;
     if (!held) return;
     clearTimeout(held.timer);
     this.held = null;
+    this.trace("gate.send", { why, chars: held.text.length });
     // The short-word window ends once the send is done, so the mic flow goes from listening
     // straight to asleep instead of opening a reply window for the length of the send.
     try {
@@ -272,6 +288,10 @@ export class VoiceSendGate {
     } finally {
       this.refreshShortWord();
     }
+  }
+
+  private trace(event: string, fields?: Record<string, unknown>): void {
+    this.deps.trace?.(event, fields);
   }
 
   private refreshShortWord(): void {

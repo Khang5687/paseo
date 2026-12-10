@@ -1,5 +1,12 @@
 import type pino from "pino";
 
+/** Smart end-of-talk's call on one pause: `done` ends the turn. */
+export interface SmartEndVerdict {
+  probability: number;
+  done: boolean;
+  audioMs: number;
+}
+
 export interface TurnDetectionSession {
   /**
    * Required PCM16LE sample rate for `appendPcm16()`.
@@ -27,6 +34,8 @@ export interface TurnDetectionSession {
   on(event: "speech_started", handler: () => void): unknown;
   on(event: "speech_stopped", handler: () => void): unknown;
   on(event: "error", handler: (err: unknown) => void): unknown;
+  /** Smart end-of-talk judged a pause. Only sessions with `setSmartEnd` emit it. */
+  on(event: "smart_end_verdict", handler: (verdict: SmartEndVerdict) => void): unknown;
 }
 
 export interface TurnDetectionProvider {

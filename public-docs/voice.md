@@ -296,6 +296,13 @@ Keys and base URLs follow the fallback rule above.
 - `PASEO_DICTATION_LANGUAGE`, dictation STT language
 - `PASEO_VOICE_LANGUAGE`, voice mode STT language; falls back to `PASEO_DICTATION_LANGUAGE` when unset
 - `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`, `PASEO_VOICE_LOCAL_TTS_SPEED`, `PASEO_VOICE_LOCAL_TTS_THREADS`, optional local voice TTS tuning
+- `PASEO_VOICE_TRACE_DIR`, where the voice trace is written (default `~/.local/state/paseo/voice-trace`)
+
+## The Voice Trace
+
+The host writes down each voice turn: what it heard, how long you paused, whether the beep played, and where your words went. Run `paseo voice trace <agentId>` on the host to see it, one row per turn, or `paseo voice events <agentId>` for every step. It keeps 14 days and never leaves the host.
+
+By default it also keeps the audio of each turn, so a turn that came out wrong can be played back. Turn that off with **Settings > Voice > Keep turn audio**, or set `features.voiceMode.traceAudio` to `false`. Audio is capped at 5 GB, oldest first. The row appears once the host runs a version that supports it.
 
 ## Operational Notes
 
