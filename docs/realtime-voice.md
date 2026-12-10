@@ -146,7 +146,7 @@ Check route: start voice on an Android emulator or phone and tap the mic button.
 
 ## Failed dictation
 
-When the message box mic records audio but gets no text back, the message box shows the failed state with Retry and X. The audio is then kept on the device until it is sent (Retry gets text, which goes into the box like any dictation) or discarded (X), so closing the app, leaving the chat or restarting the phone does not lose it. The composer for that chat shows it again with Retry and X when it opens.
+When the message box mic records audio but gets no text back, the message box shows the failed state with the reason, Retry and X. The bar grows up over the chat to fit a reason of up to three lines. The audio and the reason are then kept on the device until the audio is sent (Retry gets text, which goes into the box like any dictation) or discarded (X), so closing the app, leaving the chat or restarting the phone does not lose it. The composer for that chat shows it again with the reason, Retry and X when it opens. A Retry that fails again stores its new reason.
 
 - Storage: a JSON file per dictation under the app's document folder on iOS and Android (`expo-file-system`), IndexedDB on web and desktop. localStorage is too small: 3 minutes of audio is about 7.7 MB of base64. The code is in `packages/app/src/dictation/kept/`.
 - One kept dictation per composer: the host plus the chat's agent id, or the draft's key before the chat exists. Only the newest 5 are kept across all chats.
