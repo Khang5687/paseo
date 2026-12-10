@@ -222,4 +222,29 @@ describe("paseo voice recover", () => {
       ),
     ).rejects.toMatchObject({ code: "NO_LOST_TURN" });
   });
+
+  it("says plainly when the kept clip fails again", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "voice-recover-"));
+    try {
+      await writeFile(join(dir, "quiet.wav"), wav(Buffer.alloc(32000), 16000));
+      const fake = fakeClient("");
+      fake.client.finishDictationStream = async () => {
+        throw new Error("The mic sent only silence for 1 s. Check the mic or headset.");
+      };
+
+      await expect(
+        runVoiceRecoverCommand(
+          { dir, agentId: AGENT, records: [lostRecord("aaaa1111", "quiet.wav")], options: {} },
+          async () => fake.client,
+        ),
+      ).rejects.toEqual({
+        code: "RECOVER_FAILED",
+        message:
+          "Speech-to-text failed on the kept clip: The mic sent only silence for 1 s. Check the mic or headset.",
+        details: `Play the clip to hear what it holds: ${join(dir, "quiet.wav")}`,
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -13,12 +13,7 @@ import type {
 } from "../speech/speech-provider.js";
 import { toResolver, type Resolvable } from "../speech/provider-resolver.js";
 import { parsePcmRateFromFormat, pcm16lePeakAbs } from "../speech/audio.js";
-import {
-  MicLevelMeter,
-  VoiceTrace,
-  shortTurnId,
-  type VoiceTraceStore,
-} from "../session/voice/voice-trace.js";
+import { MicLevelMeter, VoiceTrace, type VoiceTraceStore } from "../session/voice/voice-trace.js";
 
 const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
@@ -36,6 +31,14 @@ const DICTATION_SILENCE_PEAK_THRESHOLD = Number.parseInt(
 const DICTATION_EMPTY_IS_ERROR_SECONDS = 2;
 /** The trace file for dictation in a draft box that has no agent yet. */
 const DICTATION_TRACE_STEM = "dictation";
+
+/**
+ * The dictation's turn in the trace and its clip name. App ids are `msg_<time>_<random>`, so the
+ * start (what `shortTurnId` keeps) is the same for every dictation over days; the end is not.
+ */
+function dictationTurnId(dictationId: string): string {
+  return dictationId.slice(-8);
+}
 
 function parseNonNegativeNumber(value: string | undefined): number | null {
   if (value === undefined) {
@@ -257,6 +260,9 @@ export class DictationStreamManager {
     // Under the agent the box belongs to, or "dictation" for a draft with no agent yet.
     const traceAgentId = options.agentId ?? DICTATION_TRACE_STEM;
     const trace = new VoiceTrace(this.traceStore, () => traceAgentId);
+    // Every event joins the dictation's turn, so `paseo voice trace` shows it as one row.
+    const turn = dictationTurnId(dictationId);
+    trace.turn = turn;
 
     this.streams.set(dictationId, {
       dictationId,
@@ -291,7 +297,7 @@ export class DictationStreamManager {
       finalSeq: null,
       finalTimeout: null,
       trace,
-      turn: shortTurnId(dictationId),
+      turn,
       micLevel: new MicLevelMeter(),
       audioBytes: 0,
       maxPeak: 0,

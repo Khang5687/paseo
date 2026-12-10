@@ -88,6 +88,24 @@ export function pickLostTurn(lost: VoiceLostTurn[], turn: string | undefined): V
   return picked;
 }
 
+// A clip that fails again (silence, no words) is a plain CLI error, not a stack trace.
+async function finishRecovery(
+  client: RecoverClient,
+  dictationId: string,
+  finalSeq: number,
+  clip: string,
+): Promise<string> {
+  try {
+    return (await client.finishDictationStream(dictationId, finalSeq)).text;
+  } catch (error) {
+    throw {
+      code: "RECOVER_FAILED",
+      message: `Speech-to-text failed on the kept clip: ${error instanceof Error ? error.message : String(error)}`,
+      details: `Play the clip to hear what it holds: ${clip}`,
+    } satisfies CommandError;
+  }
+}
+
 export async function runVoiceRecoverCommand(
   input: {
     dir: string;
@@ -119,7 +137,7 @@ export async function runVoiceRecoverCommand(
       client.sendDictationStreamChunk(dictationId, seq, chunk.toString("base64"), format);
       seq += 1;
     }
-    const { text } = await client.finishDictationStream(dictationId, seq - 1);
+    const text = await finishRecovery(client, dictationId, seq - 1, join(input.dir, lost.audio));
     if (input.options.send && text) await client.sendAgentMessage(input.agentId, text);
     return {
       type: "single",

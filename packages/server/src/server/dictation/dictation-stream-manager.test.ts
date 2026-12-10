@@ -8,6 +8,7 @@ import pino from "pino";
 import { DictationStreamManager } from "./dictation-stream-manager.js";
 import { loadPersistedConfig } from "../persisted-config.js";
 import { resolveSpeechConfig } from "../speech/speech-config-resolver.js";
+import { summarizeVoiceTurns } from "../session/voice/voice-trace-read.js";
 import type {
   SpeechToTextProvider,
   StreamingTranscriptionSession,
@@ -724,5 +725,22 @@ describe("DictationStreamManager (a long dictation never ends empty without a wo
     expect(records.find((record) => record.event === "stt.final")).toEqual(
       expect.objectContaining({ text: "hello world", audioMs: 2000, audio: "d-traced.wav" }),
     );
+    // `paseo voice trace` shows the whole dictation as one row.
+    expect(summarizeVoiceTurns(records)).toEqual([
+      expect.objectContaining({ text: "hello world", speechMs: 2000, outcome: "dictation" }),
+    ]);
+  });
+
+  // App ids share their start for days: two dictations once showed as one row in the trace.
+  it("shows each app dictation as its own row in the trace", async () => {
+    const { records, manager } = setup();
+    for (const id of ["msg_1796908689938_2fkmou608", "msg_1796908722930_b209oc2p6"]) {
+      await manager.handleStart(id, FORMAT, { agentId: "agent-1" });
+      await sendSeconds(manager, id, 200, 3);
+      await manager.handleFinish(id, 2);
+      await tick();
+    }
+
+    expect(summarizeVoiceTurns(records).map((row) => row.turn)).toEqual(["fkmou608", "209oc2p6"]);
   });
 });
