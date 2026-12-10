@@ -688,7 +688,10 @@ describe("relay external socket reconnect behavior", () => {
         const relaySocket = new MockSocket();
         await server.attachExternalSocket(relaySocket, { transport: "relay" });
         relaySocket.emit("message", helloWithLocalCredential(`relay-${label}`));
-        await vi.waitFor(() => expect(relaySocket.readyState).toBe(3));
+        // Fork #57: a relay rejection waits for the peer to read it before the daemon closes.
+        await vi.waitFor(() => expect(relaySocket.sent.length).toBeGreaterThan(0));
+        await vi.advanceTimersByTimeAsync(RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
+        expect(relaySocket.readyState).toBe(3);
         expect(sentServerInfoEnvelopes(relaySocket)).toHaveLength(0);
         expect(relaySocket.sent).toContain(
           JSON.stringify({
