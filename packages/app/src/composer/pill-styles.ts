@@ -1,4 +1,5 @@
 import { StyleSheet } from "react-native-unistyles";
+import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
 import { SPACING } from "@/styles/theme";
 import { COMPOSER_STATUS_LINE_HEIGHT, useComposerStatusLine } from "./status-line";
 
@@ -6,7 +7,6 @@ export const COMPOSER_PILL_CLEARANCE = {
   compact: SPACING[2],
   wide: 10,
 } as const;
-export const COMPOSER_PILL_MIN_HEIGHT = 32;
 
 export function resolveComposerPillClearance(isCompact: boolean): number {
   return isCompact ? COMPOSER_PILL_CLEARANCE.compact : COMPOSER_PILL_CLEARANCE.wide;
@@ -15,32 +15,17 @@ export function resolveComposerPillClearance(isCompact: boolean): number {
 export function resolveComposerTrackTailClearance(isCompact: boolean): number {
   const composerClearance = resolveComposerPillClearance(isCompact);
   const transcriptClearance = isCompact ? SPACING[6] : 20;
-  return transcriptClearance + COMPOSER_PILL_MIN_HEIGHT + composerClearance;
+  return transcriptClearance + PILL_HEIGHT + composerClearance;
 }
 
 export function resolveComposerTrackControlClearance(isCompact: boolean): number {
   const clearance = resolveComposerPillClearance(isCompact);
-  return clearance + COMPOSER_PILL_MIN_HEIGHT + clearance;
+  return clearance + PILL_HEIGHT + clearance;
 }
 
-/** Shared visual contract for the compact pills immediately above the composer. */
-export const composerPillStyles = StyleSheet.create((theme) => ({
-  body: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    minHeight: COMPOSER_PILL_MIN_HEIGHT,
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[1],
-    // Match the composer's 16px tangent point. The 32px floor prevents short labels from
-    // clamping the radius and pulling the point where the curve meets the straight edge inward.
-    borderRadius: theme.borderRadius["2xl"],
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.borderAccent,
-    backgroundColor: theme.colors.surface1,
-  },
-  // Inside the phone's status line the line is the chrome: a pill is its mark and label, and the
-  // hover and press fill is its only shape.
+// Inside the phone's status line the line is the chrome: a pill is its mark and label, and the
+// hover and press fill is its only shape.
+const statusLineStyles = StyleSheet.create((theme) => ({
   bodyLine: {
     flexDirection: "row",
     alignItems: "center",
@@ -48,21 +33,13 @@ export const composerPillStyles = StyleSheet.create((theme) => ({
     minHeight: COMPOSER_STATUS_LINE_HEIGHT,
     paddingHorizontal: theme.spacing[2],
     borderRadius: theme.borderRadius.full,
+    // Drawn over `pillStyles.body` where a `Pill` adds it as `style`: drop the pill's border.
+    borderWidth: 0,
     backgroundColor: "transparent",
-  },
-  bodyActive: {
-    backgroundColor: theme.colors.surface2,
-  },
-  label: {
-    fontSize: theme.fontSize.sm,
-    color: theme.colors.foregroundMuted,
-  },
-  labelActive: {
-    color: theme.colors.foreground,
   },
 }));
 
 /** The pill body for where the pill draws: the bordered pill, or its status-line form. */
 export function useComposerPillBody() {
-  return useComposerStatusLine() ? composerPillStyles.bodyLine : composerPillStyles.body;
+  return useComposerStatusLine() ? statusLineStyles.bodyLine : pillStyles.body;
 }

@@ -93,6 +93,7 @@ interface ComposerQueueTrackProps {
   /** The user's send behavior setting. Send now interrupts only when it is `interrupt`; otherwise it steers. */
   sendBehavior: SendBehavior;
   providerLabel: (provider: string) => string;
+  onMessageSent?: () => void;
   onRestore: (message: RestoredQueuedMessage) => void;
   onAlreadySending: () => void;
   onError: (error: unknown) => void;
@@ -104,6 +105,7 @@ export function ComposerQueueTrack({
   agentId,
   sendBehavior,
   providerLabel,
+  onMessageSent,
   onRestore,
   onAlreadySending,
   onError,
@@ -115,14 +117,20 @@ export function ComposerQueueTrack({
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   const canControl = useHostFeature(serverId, "agentQueueControls");
   const titles = useSessionStore(useShallow(selectSenderTitles(queue.items, serverId)));
+  const deliveredIds = useSessionStore((state) =>
+    queue.items.length > 0
+      ? state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId)
+      : undefined,
+  );
   const view = useMemo(
     () =>
       presentQueue(queue, {
         t,
         agentTitle: (senderId) => titles[senderId] ?? null,
         providerLabel,
+        deliveredIds,
       }),
-    [providerLabel, queue, t, titles],
+    [deliveredIds, providerLabel, queue, t, titles],
   );
 
   const handleEdit = useCallback(
@@ -144,9 +152,26 @@ export function ComposerQueueTrack({
   );
   const handleSendNow = useCallback(
     (messageId: string) => {
-      sendQueuedMessageNow({ model, messageId, sendBehavior }).catch(onError);
+      const subscribeDelivered = (onDelivered: () => void) => {
+        const before = useSessionStore
+          .getState()
+          .sessions[serverId]?.observedDeliveredQueueIds.get(agentId);
+        return useSessionStore.subscribe((state) => {
+          const current = state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId);
+          if (current && current !== before) {
+            onDelivered();
+          }
+        });
+      };
+      sendQueuedMessageNow({
+        model,
+        messageId,
+        sendBehavior,
+        subscribeDelivered,
+        onMessageSent,
+      }).catch(onError);
     },
-    [model, sendBehavior, onError],
+    [agentId, model, onError, onMessageSent, sendBehavior, serverId],
   );
   const handleMove = useCallback(
     (messageId: string, toIndex: number) => {

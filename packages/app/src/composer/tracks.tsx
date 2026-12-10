@@ -45,7 +45,8 @@ import {
 } from "@/utils/status-indicator-geometry";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { Theme } from "@/styles/theme";
-import { COMPOSER_PILL_CLEARANCE, composerPillStyles, useComposerPillBody } from "./pill-styles";
+import { pillStyles } from "@/components/ui/pill";
+import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
 import { useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
@@ -266,14 +267,11 @@ function ComposerTrackPillTrigger({
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
-      (hovered || pressed || isOpen) && composerPillStyles.bodyActive,
+      (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
     [pillBody],
   );
-  const labelStyle = useMemo(
-    () => [composerPillStyles.label, open && composerPillStyles.labelActive],
-    [open],
-  );
+  const labelStyle = useMemo(() => [pillStyles.label, open && pillStyles.labelActive], [open]);
 
   return (
     <MenuTrigger

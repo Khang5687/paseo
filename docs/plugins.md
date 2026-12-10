@@ -13,6 +13,7 @@ the daemon. `init` only writes the project files; it does not run the package ma
 
 ```bash
 paseo plugin init /absolute/path/to/my-plugin
+# Or add --server-only for a daemon-only plugin without client UI or React dependencies.
 cd /absolute/path/to/my-plugin
 npm install
 npm run typecheck
@@ -455,7 +456,8 @@ track is never mounted. The embed publishes itself as a viewer with `useViewedAg
 workspace sheet uses, so the tab and every embed of one agent share the sync's single observation.
 `controls: "none"` is the composer's `message` input mode (`composer/input-mode.ts`). Key focus
 follows the pane rule: the embed the user last pressed owns Escape and send, while its pane or
-screen is in front.
+screen is in front. Cmd+L reaches an embed that has not been pressed yet: `EmbeddedAgentComposer`
+registers a fallback outside the composer's scope that claims focus and focuses its input.
 
 Command Center callbacks use the selected host's existing `PaseoApi` for normal Paseo operations.
 They use typed plugin RPC only for plugin-specific backend work. Surface and panel navigation
@@ -589,14 +591,23 @@ Server plugins call `server.notifications.send(input)` over the `notification.se
 `packages/server/src/server/plugins/notifications.ts` trims and truncates `title` (<= 160 chars)
 and `body` (<= 500 chars), validates `key` (<= 128 chars), `open` (IDs <= 256 chars, serialized
 <= 1,024 UTF-8 bytes), and `data` (<= 1,024 UTF-8 bytes so APNs and FCM envelopes stay within
-4 KiB), drops duplicate `(pluginId, key)` pairs for 60 seconds, and enforces a per-plugin token
-bucket (burst 10, refill 1 per 6 seconds). Stopping a plugin clears its deduplication and
-rate-limit state.
+4 KiB), drops duplicate keys for 60 seconds, and enforces a token bucket (burst 10, refill 1 per
+6 seconds). A send takes its token before delivery and records its key only when delivered, so a
+focus-suppressed send is rate limited and leaves the key free.
+
+Deduplication and the bucket are scoped to `(pluginId, agent)` when `open.type === "agent"` and to
+the plugin otherwise, so one agent cannot suppress or starve another's notifications. All agent
+sends from a plugin also draw on one ceiling (burst 60, refill 1 per second), because `agentId` is
+not checked against real agents. A send takes a token from both buckets or from neither. A scope
+with no admitted send for 60 seconds is forgotten, which changes no result, and the ceiling keeps
+the number of tracked scopes small. Stopping a plugin clears all of this state.
 
 `WebSocketServer.sendPluginNotification` stamps the runtime `pluginId`, `serverId`, and
 `notificationId`, runs `computeNotificationPlan` (using `open.agentId` as the focus target when
 `open.type === "agent"`), filters Expo pushes per token with `{ kind: "plugin", pluginId }`, and
-publishes `plugin.notification` to sessions subscribed to that event category. Clients gate their
+publishes `plugin.notification` to sessions subscribed to that event category. Only those sessions
+count as watching the agent, and native apps do not subscribe. A suppressed notification is still
+published, with `shouldNotify: false`. Clients gate their
 `"plugin.notification"` subscription on `server_info.features.pluginNotifications` (`COMPAT(pluginNotifications)`).
 See [notifications.md](notifications.md) for tap routing and cold-launch catalog readiness, and the
 [public notifications reference](../public-docs/plugins/reference.md#notifications) for the author
@@ -767,9 +778,9 @@ one section's order from built-ins, plugin groups, and the section's preference
   `pluginScreensHostKey(pluginId)`, which the screen's host switcher and the item's `openScreen`
   set. One key per plugin: switching host on any of its screens moves all its items.
 - `SidebarRow.badge` goes through `readPluginBadge` (`plugins/badge.ts`), so a malformed value
-  draws nothing instead of throwing. It is drawn by `SidebarHeaderRow`, not the kit, because the
-  phone's icon row swaps the row for `SidebarNavIconButton` there; see
-  [the phone's top buttons](sidebar-project-strip.md#the-phones-top-buttons).
+  draws nothing instead of throwing. It is drawn by `SidebarHeaderRow`, after the label, so desktop
+  and phone rows draw it the same way; see
+  [the phone's sidebar](sidebar-project-strip.md#the-phones-sidebar).
 - `active` comes from `usePluginActiveRefs` (`plugins/active-refs.ts`), the same value sidebar views
   get. It is the app's open chat on any host, not only the item's host, so a plugin that keys data
   by host checks `active.workspace.hostId` itself.
@@ -786,9 +797,9 @@ The [public reference](../public-docs/plugins/reference.md#workspace-row-badge-i
 The host lives in `packages/app/src/plugins/workspace-row-badge-items/`; `WorkspaceMetaRow` draws a host's
 items after its own.
 
-- Plugin items render with no wrapper view. The meta line spaces children with `gap`, so an empty
-  wrapper would leave a gap on rows the plugin has nothing to say about. That is also why
-  the row adds no separator around plugin items; a plugin renders its slot.
+- Plugin items render with no wrapper view. The meta line spaces its own items and plugin items
+  with one `gap` and draws nothing between them, so an empty wrapper would leave a gap on rows the
+  plugin has nothing to say about.
 - A row only renders items from plugins on its own host. The Show menu coalesces items across hosts
   by `<pluginId>/<itemId>`, the key in the `sidebarPluginRowBadgeItems` setting, and places them in
   their own group below a separator. A missing key is visible.

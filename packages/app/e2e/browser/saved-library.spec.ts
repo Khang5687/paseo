@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
-import { clickSessionRow, openSessions } from "../support/helpers/archive-tab";
-import { addConnectedHostAndReload, waitForConnectedHost } from "../support/helpers/hosts";
+import {
+  addConnectedHostAndReload,
+  openHostWorkspaceFromSidebar,
+  waitForConnectedHost,
+} from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { seedWorkspace } from "../support/helpers/seed-client";
 
@@ -50,8 +53,10 @@ test.describe("Saved on this device", () => {
         serverId: mac.serverId,
         endpoint: `localhost:${mac.port}`,
       });
-      await openSessions(page);
-      await clickSessionRow(page, "Saved library");
+      await openHostWorkspaceFromSidebar(page, {
+        serverId: mac.serverId,
+        workspaceId: workspace.workspaceId,
+      });
       await page.setViewportSize({ width: 390, height: 844 });
       const link = page.getByTestId("assistant-message").getByText(PLAN, { exact: true });
       await expect(link).toBeVisible({ timeout: 60_000 });

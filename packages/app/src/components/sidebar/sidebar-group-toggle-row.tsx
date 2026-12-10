@@ -6,6 +6,10 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
 import { StyleSheet } from "react-native-unistyles";
 import { isWeb } from "@/constants/platform";
+import {
+  SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ROW_PADDING,
+} from "@/components/sidebar/sidebar-metrics";
 import { sidebarWorkspaceRowStyles } from "@/components/sidebar/sidebar-workspace-row-content";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { density, densityIconBox } from "@/styles/density";
@@ -17,16 +21,12 @@ const COLLAPSED_STATE = { expanded: false } as const;
  * The row that ends a truncated group. It is a workspace row that happens to say "Show more", so
  * it takes the workspace row's geometry — height, padding, radius, and both fills — rather than a
  * set of its own. Sitting under a column of rows, anything it does differently reads as a mistake
- * rather than as a distinction.
- *
- * `indented` because the two groupings disagree: status rows sit on their header's label rail and
- * project rows sit flush, so the caller says which list this row is ending. The indent itself is
- * the workspace row's, imported rather than re-derived.
+ * rather than as a distinction. The nesting indent is the workspace row's, imported rather than
+ * re-derived.
  */
 export function SidebarGroupToggleRow({
   expanded,
   onPress,
-  indented = false,
   indentLevel,
   label: labelOverride,
   testID,
@@ -34,8 +34,7 @@ export function SidebarGroupToggleRow({
 }: {
   expanded: boolean;
   onPress: () => void;
-  indented?: boolean;
-  /** Nesting steps, for a fold row under a thread row; overrides `indented`. */
+  /** Nesting steps, for a fold row under a thread row. */
   indentLevel?: number;
   /** What the row folds, instead of "Show more" / "Show less". */
   label?: string;
@@ -50,11 +49,10 @@ export function SidebarGroupToggleRow({
   const rowStyle = useCallback(
     ({ hovered = false, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       styles.row,
-      indented && sidebarWorkspaceRowStyles.rowIndented,
       indentLevel !== undefined && sidebarWorkspaceRowStyles.rowNested(indentLevel),
       hovered && !pressed && styles.rowHovered,
     ],
-    [indented, indentLevel],
+    [indentLevel],
   );
 
   return (
@@ -91,9 +89,9 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     minHeight: density.rowHeight,
     marginBottom: theme.spacing[0.5],
-    paddingVertical: theme.spacing[2],
+    paddingVertical: SIDEBAR_ROW_PADDING,
     paddingLeft: theme.spacing[2],
-    paddingRight: theme.spacing[3],
+    paddingRight: SIDEBAR_CONTENT_END_INSET,
     borderRadius: theme.borderRadius.lg,
     flexDirection: "row",
     alignItems: "center",

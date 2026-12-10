@@ -13,7 +13,8 @@ import {
 import type { MenuTriggerState } from "@/components/ui/menu";
 import type { Theme } from "@/styles/theme";
 import { formatTimeAgo } from "@/utils/time";
-import { composerPillStyles, useComposerPillBody } from "../pill-styles";
+import { pillStyles } from "@/components/ui/pill";
+import { useComposerPillBody } from "../pill-styles";
 
 export interface DraftHistoryControlProps {
   history: AgentDraftSnapshotSummary[];
@@ -36,7 +37,7 @@ export function DraftHistoryControl({
     ({ hovered, pressed, open }: MenuTriggerState) => [
       pillBody,
       styles.trigger,
-      (hovered || pressed || open) && composerPillStyles.bodyActive,
+      (hovered || pressed || open) && pillStyles.bodyActive,
     ],
     [pillBody],
   );
@@ -54,7 +55,7 @@ export function DraftHistoryControl({
         style={triggerStyle}
       >
         <ThemedHistory size={14} uniProps={iconMutedMapping} />
-        <Text style={composerPillStyles.label} numberOfLines={1}>
+        <Text style={pillStyles.label} numberOfLines={1}>
           {label}
         </Text>
       </DropdownMenuTrigger>

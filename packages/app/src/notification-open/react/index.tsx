@@ -13,6 +13,7 @@ import { findNote } from "@/notes/find-note";
 import { openNote } from "@/notes/open-note";
 import { useSendToStore } from "@/send-to/store";
 import { openForkUpdateFromPush } from "@/fork-updates/store";
+import { clearSettingsSidebarVisit } from "@/navigation/settings-presentation/session";
 import { createNotificationOpenRouter } from "../model";
 import { createNotificationOpenSource } from "../source";
 
@@ -21,6 +22,7 @@ const waiters = new Set<() => void>();
 
 function navigateFromNotification(route: string): void {
   if (!route.startsWith("/settings")) {
+    clearSettingsSidebarVisit();
     if (router.canDismiss()) {
       router.dismissAll();
     }
@@ -56,7 +58,12 @@ const notificationRouter = createNotificationOpenRouter({
           .some((host) => host.serverId === targetServerId),
       focusHost: (targetServerId) => useSidebarViewStore.getState().focusHost(targetServerId),
     }),
-  openRoute: (route) => router.navigate(route as Href),
+  openRoute: (route) => {
+    if (!route.startsWith("/settings")) {
+      clearSettingsSidebarVisit();
+    }
+    router.navigate(route as Href);
+  },
   resolveNote: ({ serverId, noteId }) => findNote(serverId, noteId),
   openNote,
   openSentFile: async (target) => useSendToStore.getState().tap(target),

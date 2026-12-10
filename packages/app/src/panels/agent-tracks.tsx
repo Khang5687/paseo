@@ -16,6 +16,7 @@ import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
 import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
+import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { useShallow } from "zustand/shallow";
 import {
@@ -27,6 +28,7 @@ import {
 } from "@/subagents";
 import { ParentAgentPill } from "@/subagents/parent";
 import { SubagentsTrack } from "@/subagents/track";
+import { isInOtherWorkspace } from "@/subagents/workspace-meta";
 import type { TodoEntry } from "@/types/stream";
 import { confirmArchive } from "@/utils/archive-confirm";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
@@ -79,6 +81,7 @@ export const AgentTracks = memo(function AgentTracks({
         count: summary?.count ?? 0,
         runningCount: summary?.runningCount,
         nextRunAt: summary?.nextRunAt,
+        heartbeatCount: summary?.heartbeatCount,
         waitingOnItemId: summary?.waitingOn?.itemId,
         waitingOnTitle: summary?.waitingOn?.title,
         // A string, so a new array with the same jobs does not re-render the track.
@@ -115,7 +118,8 @@ export const AgentTracks = memo(function AgentTracks({
     const turnRunning =
       selectAgentTurnPresentation(session, agentId).isActive ||
       isAgentTurnRunning({ status: agent?.status });
-    return !turnRunning && agent && isAgentBusy(agent) ? "waiting" : "running";
+    if (turnRunning) return "running";
+    return agent && isAgentBusy(agent) ? "waiting" : null;
   });
   const backgroundModel = useMemo(
     () => createHostBackgroundWorkModel(serverId, agentId),
@@ -147,8 +151,12 @@ export const AgentTracks = memo(function AgentTracks({
       const agent = session?.agents.get(subagentId) ?? session?.agentDetails.get(subagentId);
       // A subagent in another workspace lives in that workspace's tabs.
       if (
-        targetServerId !== serverId ||
-        (agent?.workspaceId && agent.workspaceId !== workspaceId)
+        isInOtherWorkspace({
+          serverId,
+          workspaceId,
+          rowServerId: targetServerId,
+          rowWorkspaceId: agent?.workspaceId,
+        })
       ) {
         navigateToAgent({ serverId: targetServerId, agentId: subagentId });
         return;
@@ -189,10 +197,12 @@ export const AgentTracks = memo(function AgentTracks({
         bucket={backgroundWorkBucket}
         steps={steps}
       />
+      <AgentHeartbeatsTrack serverId={serverId} agentId={agentId} />
       {parentAgentId ? <ParentAgentPill serverId={serverId} parentAgentId={parentAgentId} /> : null}
       <AgentTaskList tasks={tasks} />
       <SubagentsTrack
         serverId={serverId}
+        workspaceId={workspaceId}
         rows={subagentRows}
         onOpenSubagent={handleOpenSubagent}
         onOpenProviderSubagent={handleOpenProviderSubagent}

@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { backgroundWorkText, formatWaitingLabel, tallyBackgroundWork } from "./presentation";
+import {
+  backgroundWorkCount,
+  backgroundWorkText,
+  formatWaitingLabel,
+  listedBackgroundWork,
+  tallyBackgroundWork,
+} from "./presentation";
 
 test("shows descriptions and commands once, with useful fallbacks", () => {
   expect(
@@ -71,4 +77,40 @@ test("a watch is listed but never counts as running", () => {
     nextRunAt: null,
   });
   expect(tallyBackgroundWork([{}, watch], { count: 2, runningCount: 1 }).running).toBe(1);
+});
+
+test("before the list loads, heartbeats the summary names stay out of the tally", () => {
+  expect(
+    tallyBackgroundWork(null, {
+      count: 3,
+      runningCount: 1,
+      heartbeatCount: 1,
+      nextRunAt: "2026-06-06T09:00:00.000Z",
+    }),
+  ).toEqual({ running: 1, scheduled: 0, idle: 1, nextRunAt: null });
+});
+
+const heartbeat = { kind: "heartbeat" };
+const watch = { kind: "monitor" };
+
+test("keeps a PR watch listed and leaves heartbeats to their own pill", () => {
+  expect(listedBackgroundWork([heartbeat, watch])).toEqual([watch]);
+});
+
+test("counts the list once it has arrived, whatever the agent's summary says", () => {
+  // A daemon that does not count PR watches as running.
+  const summary = { count: 1, runningCount: 0 };
+  expect(backgroundWorkCount({ listed: [watch], status: "ready", summary })).toBe(1);
+  expect(backgroundWorkCount({ listed: [], status: "ready", summary })).toBe(0);
+});
+
+test("before the list arrives, counts only work that cannot be a heartbeat", () => {
+  const waiting = { count: 2, runningCount: 0 };
+  expect(backgroundWorkCount({ listed: null, status: "loading", summary: waiting })).toBe(0);
+  expect(backgroundWorkCount({ listed: null, status: "loading", summary: { count: 2 } })).toBe(2);
+});
+
+test("keeps the pill, and so Retry, when the list fails to load", () => {
+  const summary = { count: 1, runningCount: 0 };
+  expect(backgroundWorkCount({ listed: null, status: "error", summary })).toBe(1);
 });

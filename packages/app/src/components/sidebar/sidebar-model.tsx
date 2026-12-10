@@ -86,6 +86,7 @@ export function SidebarModelProvider({
   const list = useSidebarWorkspacesList({ enabled: modelActive });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const labelFilter = useSidebarViewStore((state) => state.labelFilter);
   const projectFilters = useSidebarViewStore((state) => state.projectFilters);
   const reconcileLabelFilter = useSidebarViewStore((state) => state.reconcileLabelFilter);
@@ -98,6 +99,9 @@ export function SidebarModelProvider({
   );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
   const expandedThreadKeys = useSidebarCollapsedSectionsStore((state) => state.expandedThreadKeys);
+  const workspacesCollapsed = useSidebarCollapsedSectionsStore(
+    (state) => state.collapsedWorkspaces,
+  );
   const pinnedWorkspaceOrder = useSidebarOrderStore((state) => state.pinnedWorkspaceOrder);
   const toggleProjectCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.toggleProjectCollapsed,
@@ -173,7 +177,6 @@ export function SidebarModelProvider({
     const included = new Set(resolvedProjectFilters);
     return displayProjects.filter((project) => included.has(project.viewKey));
   }, [displayProjects, hasActiveProjectFilter, resolvedProjectFilters]);
-  const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   // Urgent first reorders by live status, which only the hydrated entries carry.
   const orderedProjects = useMemo(
     () =>
@@ -231,7 +234,10 @@ export function SidebarModelProvider({
       workspaceEntriesByKey: filteredWorkspaceEntriesByKey,
       projectNamesByViewKey: list.projectNamesByViewKey,
       groupMode,
+      workspaceSort,
+      workspaceSortSupported: list.workspaceSortSupported,
       pinnedCollapsed,
+      workspacesCollapsed,
       collapsedProjectKeys,
       collapsedWorkspaceGroupKeys,
       parentKeyByWorkspaceKey,
@@ -243,9 +249,12 @@ export function SidebarModelProvider({
       collapsedProjectKeys,
       collapsedWorkspaceGroupKeys,
       groupMode,
+      workspaceSort,
+      list.workspaceSortSupported,
       list.projectNamesByViewKey,
       listFold.projects,
       pinnedCollapsed,
+      workspacesCollapsed,
       pinnedKeys,
       pinnedWorkspaceOrder,
       filteredWorkspaceEntriesByKey,

@@ -574,9 +574,15 @@ export class WorkspaceDirectory {
       const holder = aggregation.statusHolders.get(workspaceId);
       descriptor.status = holder?.status ?? "done";
       descriptor.statusEnteredAt = enteredAtByWorkspaceId.get(workspaceId) ?? null;
-      descriptor.waitingOn = (
-        aggregation.contributingAgentsByWorkspaceId.get(workspaceId) ?? []
-      ).reduce((total, agent) => total + getAgentWaitingOn(agent), 0);
+      const contributingAgents = aggregation.contributingAgentsByWorkspaceId.get(workspaceId) ?? [];
+      descriptor.waitingOn = contributingAgents.reduce(
+        (total, agent) => total + getAgentWaitingOn(agent),
+        0,
+      );
+      descriptor.heartbeatCount = contributingAgents.reduce(
+        (total, agent) => total + (agent.backgroundWork?.heartbeatCount ?? 0),
+        0,
+      );
       if (holder?.runningSubagentCount) {
         descriptor.runningSubagentCount = holder.runningSubagentCount;
       }

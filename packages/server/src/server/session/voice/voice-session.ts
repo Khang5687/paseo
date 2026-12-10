@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 import { z } from "zod";
 import type pino from "pino";
+import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type {
   SessionInboundMessage,
@@ -18,7 +19,12 @@ import {
   type DictationStreamOutboundMessage,
 } from "../../dictation/dictation-stream-manager.js";
 import { createVoiceTurnController, type VoiceTurnController } from "./voice-turn-controller.js";
-import { buildVoiceModeSystemPrompt, stripVoiceModeSystemPrompt } from "../../voice-config.js";
+import {
+  buildVoiceModeSystemPrompt,
+  buildVoiceModeToolPolicy,
+  stripVoiceModeSystemPrompt,
+  stripVoiceModeToolPolicy,
+} from "../../voice-config.js";
 import { VOICE_ACTIVE_ELSEWHERE_REASON_CODE } from "@getpaseo/protocol/voice";
 import { VoiceModeAlreadyActiveError } from "../../voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../../voice-types.js";
@@ -116,6 +122,7 @@ type ProcessingPhase = "idle" | "transcribing";
 
 interface VoiceModeBaseConfig {
   systemPrompt?: string;
+  toolPolicy?: ToolPolicy;
 }
 
 /** A project whose chat names were read out, waiting for the pick. */
@@ -826,10 +833,12 @@ export class VoiceSession {
 
     const baseConfig: VoiceModeBaseConfig = {
       systemPrompt: stripVoiceModeSystemPrompt(existing.config.systemPrompt),
+      toolPolicy: stripVoiceModeToolPolicy(existing.config.toolPolicy),
     };
     this.voiceModeBaseConfig = baseConfig;
     const refreshOverrides: Partial<AgentSessionConfig> = {
       systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, true),
+      toolPolicy: buildVoiceModeToolPolicy(baseConfig.toolPolicy),
     };
 
     if (this.host.hasActiveAgentRun(agentId)) {
@@ -908,6 +917,7 @@ export class VoiceSession {
       const baseConfig = this.voiceModeBaseConfig;
       const restoring = this.reloadAgentWhenIdle(agentId, {
         systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
+        toolPolicy: baseConfig.toolPolicy,
       }).catch((error) => {
         this.sessionLogger.warn(
           { err: error, agentId },

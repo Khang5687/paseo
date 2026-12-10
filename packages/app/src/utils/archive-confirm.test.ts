@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { buildArchiveConfirmDialog } from "@/utils/archive-confirm";
 
 describe("buildArchiveConfirmDialog", () => {
-  it("names the agent and points at History", () => {
+  it("names the agent and points at Archived", () => {
     expect(buildArchiveConfirmDialog({ subject: "agent", name: "  Fix login  " })).toEqual({
       title: "Archive “Fix login”?",
-      message: "You can restore it from History.",
+      message: "You can restore it from Archived.",
       confirmLabel: "Archive",
       cancelLabel: "Cancel",
       destructive: true,

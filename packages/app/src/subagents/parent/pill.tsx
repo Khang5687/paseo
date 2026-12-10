@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { composerPillStyles, useComposerPillBody } from "@/composer/pill-styles";
+import { useComposerPillBody } from "@/composer/pill-styles";
+import { pillStyles } from "@/components/ui/pill";
 import { ComposerTrackMark } from "@/composer/tracks";
 import type { Theme } from "@/styles/theme";
 import { useParentAgent } from "./use-parent-agent";
@@ -32,11 +33,11 @@ export function ParentAgentPill({
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
   const pillBody = useComposerPillBody();
   const bodyStyle = useMemo(
-    () => [pillBody, styles.body, isHovered && composerPillStyles.bodyActive],
+    () => [pillBody, styles.body, isHovered && pillStyles.bodyActive],
     [isHovered, pillBody],
   );
   const labelStyle = useMemo(
-    () => [composerPillStyles.label, styles.label, isHovered && composerPillStyles.labelActive],
+    () => [pillStyles.label, styles.label, isHovered && pillStyles.labelActive],
     [isHovered],
   );
   const label = parent.label ?? t("subagents.parent.backToParent");
@@ -50,7 +51,7 @@ export function ParentAgentPill({
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={bodyStyle}
-      highlightStyle={composerPillStyles.bodyActive}
+      highlightStyle={pillStyles.bodyActive}
     >
       <ThemedChevronLeft
         size={14}

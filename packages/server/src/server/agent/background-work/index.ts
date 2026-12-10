@@ -55,6 +55,7 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
 
 interface DaemonBackgroundWork {
   item: AgentBackgroundWorkItem;
+  namespace: DaemonBackgroundWorkKey["namespace"];
   countsAsRunning: boolean;
   stop: DaemonBackgroundWorkInput["stop"];
 }
@@ -122,6 +123,7 @@ export class AgentBackgroundWorkStore {
   setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): AgentBackgroundWorkItem[] | null {
     const {
       agentId,
+      namespace,
       kind,
       description,
       startedAt,
@@ -148,7 +150,7 @@ export class AgentBackgroundWorkStore {
       ...(canStop ? { canStop: true, stopToken: previous?.item.stopToken ?? randomUUID() } : {}),
       ...(job ? { job } : {}),
     };
-    items.set(id, { item, countsAsRunning, stop });
+    items.set(id, { item, namespace, countsAsRunning, stop });
     this.daemonItems.set(agentId, items);
     return previous?.countsAsRunning === countsAsRunning && sameItems([previous.item], [item])
       ? null
@@ -193,15 +195,13 @@ export class AgentBackgroundWorkStore {
     if (!items && !daemonItems) return undefined;
 
     const count = (items?.length ?? 0) + (daemonItems?.size ?? 0);
-    let runningCount = items?.length ?? 0;
-    let nextRunAt: string | undefined;
-    for (const work of daemonItems?.values() ?? []) {
-      if (work.countsAsRunning) runningCount++;
-      const at = work.item.nextRunAt;
-      if (at && (!nextRunAt || Date.parse(at) < Date.parse(nextRunAt))) nextRunAt = at;
-    }
+    const { runningCount, heartbeatCount, nextRunAt } = daemonWorkTally(
+      items?.length ?? 0,
+      daemonItems,
+    );
     const summary: AgentBackgroundWorkSummary = { count };
     if (runningCount !== count) summary.runningCount = runningCount;
+    if (heartbeatCount > 0) summary.heartbeatCount = heartbeatCount;
     if (nextRunAt) summary.nextRunAt = nextRunAt;
     const waitingOn = waitingOnSummary(items);
     if (waitingOn) summary.waitingOn = waitingOn;
@@ -214,6 +214,23 @@ export class AgentBackgroundWorkStore {
     if (!this.providerItems.delete(agentId)) return null;
     return this.list(agentId);
   }
+}
+
+/** Running, heartbeat and soonest next-run counts over the daemon's own items. */
+function daemonWorkTally(
+  providerRunningCount: number,
+  daemonItems: ReadonlyMap<string, DaemonBackgroundWork> | undefined,
+): { runningCount: number; heartbeatCount: number; nextRunAt: string | undefined } {
+  let runningCount = providerRunningCount;
+  let heartbeatCount = 0;
+  let nextRunAt: string | undefined;
+  for (const work of daemonItems?.values() ?? []) {
+    if (work.countsAsRunning) runningCount++;
+    if (work.namespace === "heartbeat") heartbeatCount++;
+    const at = work.item.nextRunAt;
+    if (at && (!nextRunAt || Date.parse(at) < Date.parse(nextRunAt))) nextRunAt = at;
+  }
+  return { runningCount, heartbeatCount, nextRunAt };
 }
 
 /** The first job the provider says the agent's turn is blocked on. */

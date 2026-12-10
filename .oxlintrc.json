@@ -563,7 +563,7 @@
     {
       "files": [
         "packages/app/src/components/ui/text-input/**/*.{ts,tsx}",
-        "packages/app/src/agent-stream/scroll-keyboard-dismiss/use-scroll-keyboard-dismiss.ts"
+        "packages/app/src/keyboard/flick-dismiss/internal/use-flick-keyboard-dismiss.ts"
       ],
       "rules": {
         // These files may import raw TextInput; the Lucide rule still applies.
@@ -621,7 +621,7 @@
       }
     },
     // Press feedback is owned by the primitives in components/ui. Raw pressable burn-down:
-    // 86 files. They may only leave this list.
+    // 82 files. They may only leave this list.
     {
       "files": [
         "packages/app/src/**/*.{test,spec}.{ts,tsx}",
@@ -660,8 +660,6 @@
         "packages/app/src/components/sidebar-resize-handle.tsx",
         "packages/app/src/components/sidebar-workspace-list.tsx",
         "packages/app/src/components/sidebar/sidebar-group-toggle-row.tsx",
-        "packages/app/src/components/sidebar/sidebar-header-row.tsx",
-        "packages/app/src/components/sidebar/sidebar-section-header.tsx",
         "packages/app/src/components/sidebar/sidebar-status-list.tsx",
         "packages/app/src/components/sidebar/workspace-meta-row/index.tsx",
         "packages/app/src/components/terminal-copy-paste-actions.tsx",

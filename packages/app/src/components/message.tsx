@@ -1323,6 +1323,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       workspaceRoot={workspaceRoot}
       serverId={serverId}
       messageAt={timestamp}
+      occurrenceKey={occurrenceKey && key ? `${occurrenceKey}:${key}` : occurrenceKey}
+      itemTimestampMs={phase === "complete" ? timestamp : undefined}
     />
   );
   const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;

@@ -18,11 +18,14 @@ import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 import { createHostBackgroundWorkModel } from "./host";
 import {
+  backgroundWorkCount,
   backgroundWorkText,
   formatNextRunLabel,
   formatWaitingLabel,
+  listedBackgroundWork,
   tallyBackgroundWork,
   WAITING_SHORT_TITLE_CHARS,
+  type BackgroundWorkTally,
 } from "./presentation";
 import { isScriptJobItem, type ScriptJobItem } from "./script-job";
 import { ScriptJobPill } from "./script-job-pill";
@@ -37,8 +40,8 @@ const NO_OUTPUT: readonly string[] = [];
 
 type BackgroundWorkStops = ReturnType<BackgroundWorkModel["getSnapshot"]>["stops"];
 
-function kindKey(kind: string): "shell" | "monitor" | "heartbeat" | "other" {
-  if (kind === "shell" || kind === "monitor" || kind === "heartbeat") return kind;
+function kindKey(kind: string): "shell" | "monitor" | "other" {
+  if (kind === "shell" || kind === "monitor") return kind;
   return "other";
 }
 
@@ -50,7 +53,7 @@ function detailsPageId(item: PaseoAgentBackgroundWorkItem): string {
 function runningJobsSegment(
   t: TFunction,
   running: number,
-  bucket: "running" | "waiting",
+  bucket: "running" | "waiting" | null,
 ): ComposerTrackPillSegment {
   return {
     bucket,
@@ -61,36 +64,13 @@ function runningJobsSegment(
   };
 }
 
-export function BackgroundWorkTrack({
-  model,
-  summary,
-  bucket,
-  steps,
-}: {
-  model: BackgroundWorkModel;
-  summary: AgentBackgroundWorkSummary;
-  /** `running` while the agent's turn runs; `waiting` once only its background work is alive. */
-  bucket: "running" | "waiting";
-  /** "3 of 7 steps" from the agent's to-do list, said on the waiting pill. */
-  steps?: string;
-}) {
-  const { t } = useTranslation();
-  const {
-    items: allItems,
-    status,
-    stops,
-  } = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
-  const { scriptJobs, items } = splitScriptJobs(allItems);
-  const otherSummary = withoutScriptJobs(summary);
-  const missing = Object.values(stops ?? {}).filter(
-    (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
-  );
-  const rows = [...(items ?? []), ...missing.map((entry) => entry.item)];
-  const jobPills = scriptJobs.map((item) => (
-    <ScriptJobPill key={item.id} item={item} bucket={bucket} />
-  ));
-  if (otherSummary.count === 0 && rows.length === 0) return jobPills;
-  const tally = tallyBackgroundWork(items?.length ? items : null, otherSummary);
+/** The pill's segments: running jobs, the next scheduled run, and watches. */
+function backgroundWorkSegments(
+  t: TFunction,
+  tally: BackgroundWorkTally,
+  visibleCount: number,
+  bucket: "running" | "waiting" | null,
+): ComposerTrackPillSegment[] {
   const segments: ComposerTrackPillSegment[] = [];
   if (tally.running > 0) segments.push(runningJobsSegment(t, tally.running, bucket));
   if (tally.nextRunAt) {
@@ -113,9 +93,53 @@ export function BackgroundWorkTrack({
           : t("message.backgroundWork.watchingMany", { count: tally.idle }),
     });
   }
+  // Before the list arrives, or with only stopped rows left, the pill still says how many.
+  if (segments.length === 0) segments.push(runningJobsSegment(t, visibleCount, bucket));
+  return segments;
+}
+
+export function BackgroundWorkTrack({
+  model,
+  summary,
+  bucket,
+  steps,
+}: {
+  model: BackgroundWorkModel;
+  summary: AgentBackgroundWorkSummary | undefined;
+  /**
+   * `running` while the agent's turn runs; `waiting` once only its counted background work is
+   * alive; `null` when nothing listed is running.
+   */
+  bucket: "running" | "waiting" | null;
+  /** "3 of 7 steps" from the agent's to-do list, said on the waiting pill. */
+  steps?: string;
+}) {
+  const { t } = useTranslation();
+  const {
+    items: allItems,
+    status,
+    stops,
+  } = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const { scriptJobs, items } = splitScriptJobs(allItems);
+  const otherSummary = summary && withoutScriptJobs(summary);
+  // Heartbeats have their own pill (`AgentHeartbeatsTrack`).
+  const listed = items && listedBackgroundWork(items);
+  const missing = Object.values(stops ?? {}).filter(
+    (entry) => !items?.some((item) => item.stopToken === entry.item.stopToken),
+  );
+  const rows = [...(listed ?? []), ...missing.map((entry) => entry.item)];
+  // A running script job is counted work, so the agent is busy and `bucket` is set.
+  const jobPills = scriptJobs.map((item) => (
+    <ScriptJobPill key={item.id} item={item} bucket={bucket ?? "waiting"} />
+  ));
+  const visibleCount =
+    backgroundWorkCount({ listed, status, summary: otherSummary }) || rows.length;
+  if (visibleCount === 0) return jobPills;
+  const tally = tallyBackgroundWork(listed, otherSummary ?? { count: 0 });
+  const segments = backgroundWorkSegments(t, tally, visibleCount, bucket);
   const ready = status === "ready";
   // Every live row opens its details; a row that is gone has nothing left to show.
-  const pages: MenuPageDefinition[] = (items ?? []).map((item) => ({
+  const pages: MenuPageDefinition[] = (listed ?? []).map((item) => ({
     id: detailsPageId(item),
     title: backgroundWorkText(item, t(`message.backgroundWork.${kindKey(item.kind)}`)).title,
     hoverIntent: false,
@@ -130,7 +154,7 @@ export function BackgroundWorkTrack({
   }));
   return (
     <>
-      {summary.waitingOn ? (
+      {summary?.waitingOn ? (
         <BackgroundWorkWaitingPill
           waitingOn={summary.waitingOn}
           item={items?.find((item) => item.id === summary.waitingOn?.itemId) ?? null}

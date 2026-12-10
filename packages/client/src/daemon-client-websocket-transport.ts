@@ -4,6 +4,7 @@ import type {
   WebSocketLike,
 } from "./daemon-client-transport-types.js";
 import { isLocalWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
+import { DaemonConnectionError } from "./daemon-connection-error.js";
 import { extractRelayMessage } from "./daemon-client-transport-utils.js";
 
 type GlobalWebSocketConstructor = new (
@@ -59,7 +60,10 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
       local: isLocalWebSocketUrl(url),
       send: (data) => {
         if (typeof ws.readyState === "number" && ws.readyState !== 1) {
-          throw new Error(`WebSocket not open (readyState=${ws.readyState})`);
+          throw new DaemonConnectionError(
+            `WebSocket not open (readyState=${ws.readyState})`,
+            "DAEMON_CONNECTION_LOST",
+          );
         }
         ws.send(data);
         let buffered = ws.bufferedAmount ?? 0;
@@ -67,7 +71,12 @@ export function createWebSocketTransportFactory(factory: WebSocketFactory): Daem
           return new Promise<void>((resolve, reject) => {
             const drain = () => {
               if (ws.readyState !== 1) {
-                reject(new Error("WebSocket closed while draining"));
+                reject(
+                  new DaemonConnectionError(
+                    "WebSocket closed while draining",
+                    "DAEMON_CONNECTION_LOST",
+                  ),
+                );
                 return;
               }
               const remaining = ws.bufferedAmount ?? 0;

@@ -31,6 +31,18 @@ import {
   setFooterItemVisible,
 } from "../support/helpers/sidebar-nav-settings";
 import { seedWorkspace } from "../support/helpers/seed-client";
+import {
+  expectPhoneListOrder,
+  expectPhonePluginsFolded,
+  openPhoneMoreSheet,
+  togglePhonePlugins,
+} from "../support/helpers/phone-sidebar";
+import {
+  closeMobileAgentSidebar,
+  openMobileAgentSidebar,
+  pinWorkspaceFromSidebar,
+  selectSidebarGrouping,
+} from "../support/helpers/sidebar";
 import { getServerId } from "../support/helpers/server-id";
 import { installUsageReportsFixture } from "../support/helpers/usage-reports";
 import { claudeAndCodexReports } from "../support/helpers/usage-sidebar-item";
@@ -68,17 +80,8 @@ async function expectFooterRow(page: Page, row: Locator) {
     .toEqual({ aboveBottomLine: true, alignedLeft: true, alignedRight: true });
 }
 
-function botRowTestId(rowId: string): string {
-  return `plugin-sidebar-${BOTS_PLUGIN_ID}-bots-${rowId}`;
-}
-
 function botRow(page: Page, rowId: string): Locator {
-  return visibleTestId(page, botRowTestId(rowId));
-}
-
-/** A button the phone's icon row had no room for, as a row of its More sheet. */
-function moreItem(page: Page, buttonTestId: string): Locator {
-  return visibleTestId(page, `sidebar-nav-more-item-${buttonTestId}`);
+  return headerRow(page, BOTS_PLUGIN_ID, `bots-${rowId}`);
 }
 
 async function boxOf(locator: Locator) {
@@ -203,36 +206,88 @@ test.describe("Plugin sidebar items", () => {
     await cleanup();
   });
 
-  test("a short compact sidebar keeps its buttons on one line and the rest in More", async ({
+  test("a phone's list reads Usage, Plugins, Pinned, then Workspaces, and Plugins folds", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 390, height: 600 });
     await gotoAppShell(page);
     await approveSidebarPluginsInUi(page);
-    await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
-    const workspace = visibleTestId(page, `sidebar-workspace-row-${getServerId()}:${workspaceId}`);
-    await expect(workspace).toBeInViewport({ ratio: 1 });
+    await pinWorkspaceFromSidebar(page, workspaceId);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openMobileAgentSidebar(page);
 
-    await test.step("the last plugin button opens from More without moving workspaces", async () => {
-      const before = await boxOf(workspace);
-      const row = await boxOf(visibleTestId(page, "sidebar-nav-icon-row"));
-      const more = visibleTestId(page, "sidebar-nav-more");
-      expect(row.height).toBeLessThan(60);
-      await expect(botRow(page, "status")).toHaveCount(0);
-      await more.click();
-      await moreItem(page, botRowTestId("status")).click();
-      await expect(page.getByText("Bot status details", { exact: true })).toBeVisible();
-      await page.getByRole("button", { name: "Close bot status", exact: true }).click();
-      await expect(workspace).toBeInViewport({ ratio: 1 });
-      expect((await boxOf(workspace)).y).toBe(before.y);
+    await expectPhoneListOrder(page, [
+      "sidebar-usage",
+      "sidebar-plugins-header",
+      "sidebar-plugins",
+      "sidebar-pinned-section-header",
+      "sidebar-workspaces-section-header",
+    ]);
+
+    await test.step("folding Plugins hides its rows and keeps the sections below in order", async () => {
+      await togglePhonePlugins(page);
+      await expectPhonePluginsFolded(page, true);
+      await expectPhoneListOrder(page, [
+        "sidebar-usage",
+        "sidebar-plugins-header",
+        "sidebar-pinned-section-header",
+        "sidebar-workspaces-section-header",
+      ]);
     });
 
-    await test.step("the workspace still opens and closes the sidebar", async () => {
-      await workspace.click();
-      await expect(
-        page.getByRole("button", { name: "Open menu", exact: true }).first(),
-      ).toBeVisible();
+    await test.step("the fold holds when the sidebar opens again", async () => {
+      await closeMobileAgentSidebar(page);
+      await openMobileAgentSidebar(page);
+      await expectPhonePluginsFolded(page, true);
+    });
+
+    await test.step("unfolding shows the rows again", async () => {
+      await togglePhonePlugins(page);
+      await expectPhonePluginsFolded(page, false);
+      await expect(botRow(page, "status")).toBeVisible();
+    });
+  });
+
+  test("on a phone the nav rows scroll with the workspace list", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 420 });
+    await gotoAppShell(page);
+    await approveSidebarPluginsInUi(page);
+    await openMobileAgentSidebar(page);
+    await expect(botRow(page, "status")).toBeAttached();
+    const workspace = visibleTestId(page, `sidebar-workspace-row-${getServerId()}:${workspaceId}`);
+    // Usage leads the phone list; New workspace floats over it.
+    const firstNavRow = visibleTestId(page, "sidebar-usage");
+
+    async function scrollFromNavRowsToWorkspaces() {
+      await expect(firstNavRow).toBeInViewport({ ratio: 1 });
+      // The nav rows take no cap of their own, so they push the workspaces below this short phone.
       await expect(workspace).not.toBeInViewport();
+      await firstNavRow.hover();
+      await page.mouse.wheel(0, 5000);
+      await expect(workspace).toBeInViewport({ ratio: 1 });
+      await expect(firstNavRow).not.toBeInViewport();
+    }
+
+    await test.step("one scroll reaches the workspaces and takes the nav rows along", async () => {
+      await scrollFromNavRowsToWorkspaces();
+    });
+
+    await test.step("the list keeps its place while the sidebar is closed", async () => {
+      await workspace.click();
+      await expect(workspace).not.toBeInViewport();
+      await openMobileAgentSidebar(page);
+      await expect(workspace).toBeInViewport({ ratio: 1 });
+      await expect(firstNavRow).not.toBeInViewport();
+    });
+
+    await test.step("status grouping scrolls the nav rows the same way", async () => {
+      await selectSidebarGrouping(page, "status");
+      await scrollFromNavRowsToWorkspaces();
+    });
+
+    await test.step("a nav row still works from inside the list", async () => {
+      await botRow(page, "status").scrollIntoViewIfNeeded();
+      await botRow(page, "status").click();
+      await expect(page.getByText("Bot status details", { exact: true })).toBeVisible();
     });
   });
 
@@ -371,20 +426,17 @@ test.describe("Plugin sidebar items", () => {
       await closeScreen(page);
     });
 
-    await test.step("on a compact layout the popover is a bottom sheet", async () => {
+    await test.step("on a phone the footer item is a More row whose popover is a bottom sheet", async () => {
       await page.setViewportSize(COMPACT);
       await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
+      const compactDeploys = headerRow(page, SHOWCASE_PLUGIN_ID, "deploys");
+      await compactDeploys.scrollIntoViewIfNeeded();
+      await expect(compactDeploys).toBeInViewport();
+      await qaScreenshot(page, "phase2-compact-sidebar");
+      await openPhoneMoreSheet(page);
       const compactSync = footerItem(page, SHOWCASE_PLUGIN_ID, "sync");
       await expect(compactSync).toBeInViewport();
-      await expectFooterRow(page, compactSync);
-      // The phone row stays one line; Deploys is past what fits, so it waits in More.
-      await expect(headerRow(page, SHOWCASE_PLUGIN_ID, "deploys")).toHaveCount(0);
-      await visibleTestId(page, "sidebar-nav-more").click();
-      await expect(moreItem(page, `plugin-sidebar-${SHOWCASE_PLUGIN_ID}-deploys`)).toBeVisible();
-      await page.getByRole("button", { name: "Bottom sheet backdrop", exact: true }).click();
-      await expect(moreItem(page, `plugin-sidebar-${SHOWCASE_PLUGIN_ID}-deploys`)).toHaveCount(0);
-      await qaScreenshot(page, "phase2-compact-sidebar");
-      await qaScreenshot(page, "phase5-compact-footer", sidebarFooter(page));
+      await qaScreenshot(page, "phase5-compact-more");
       await compactSync.click();
       await expect(page.getByText("Presentation: compact", { exact: true })).toBeVisible();
       const sheet = await popoverBox(page);
@@ -458,12 +510,15 @@ test.describe("Plugin sidebar items", () => {
     await approveSidebarPluginsInUi(page);
     const entry = headerRow(page, LEGACY_PLUGIN_ID, "entry");
     await expect(entry).toBeVisible({ timeout: 30_000 });
+    // The entry is the row's press target, which lies under its content, so the icon is a
+    // sibling of it inside the row.
+    const entryIconLocator = entry.locator("xpath=..").locator("svg");
     let entryIcon = "";
 
     await test.step("the saved order and visibility still apply", async () => {
       await expect(entry).toHaveAccessibleName("Legacy entry");
-      await expect(entry.locator("svg")).toHaveCount(1);
-      entryIcon = await entry.locator("svg").innerHTML();
+      await expect(entryIconLocator).toHaveCount(1);
+      entryIcon = await entryIconLocator.innerHTML();
       await expect(headerRow(page, LEGACY_PLUGIN_ID, "hidden")).toHaveCount(0);
       const entryBox = (await entry.boundingBox())!;
       const newWorkspaceBox = (await visibleTestId(
@@ -529,8 +584,14 @@ test.describe("Plugin sidebar items", () => {
         "phase5-settings-sidebar-footer",
         page.getByTestId("sidebar-nav-section-footer"),
       );
+      // On a phone the page lists the phone's places: the footer item is in the More menu.
       await page.setViewportSize(COMPACT);
-      await expect(page.getByTestId("sidebar-nav-section-footer").first()).toBeAttached();
+      await expect(page.getByTestId("sidebar-nav-section-footer")).toHaveCount(0);
+      await expect(
+        page
+          .getByTestId("sidebar-nav-section-more")
+          .getByTestId(`sidebar-nav-item-plugin:${SHOWCASE_PLUGIN_ID}:sync`),
+      ).toBeVisible();
       await qaScreenshot(page, "phase2-compact-settings-sidebar");
     });
   });
@@ -612,12 +673,11 @@ test.describe("Plugin sidebar items", () => {
       await leaveSettings(page);
     });
 
-    await test.step("the compact sidebar lists the same group in More", async () => {
+    await test.step("the compact sidebar shows the same group", async () => {
       await page.setViewportSize(COMPACT);
       await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
-      await visibleTestId(page, "sidebar-nav-more").click();
-      await expect(moreItem(page, botRowTestId("bot-1"))).toBeInViewport();
-      await expect(moreItem(page, botRowTestId("status"))).toBeInViewport();
+      await expect(botRow(page, "bot-1")).toBeInViewport();
+      await expect(botRow(page, "status")).toBeInViewport();
       await qaScreenshot(page, "phase6-compact-sidebar-bots");
     });
   });

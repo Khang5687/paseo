@@ -1,6 +1,30 @@
 import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
+import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { i18n } from "@/i18n/i18next";
 import { formatResetTime } from "@/usage/format";
+
+/** Heartbeats have their own pill: the agent is not doing them between runs. */
+export function listedBackgroundWork<T extends { kind: string }>(items: readonly T[]): T[] {
+  return items.filter((item) => item.kind !== "heartbeat");
+}
+
+/**
+ * What the pill counts. The agent's summary cannot tell a heartbeat from a PR watch, so only the
+ * list can leave heartbeats out. Until it arrives, count running work, which never includes one.
+ * If it fails, count everything so the pill and its Retry stay reachable.
+ */
+export function backgroundWorkCount({
+  listed,
+  status,
+  summary,
+}: {
+  listed: readonly unknown[] | null;
+  status: "loading" | "stale" | "ready" | "error";
+  summary: AgentBackgroundWorkSummary | undefined;
+}): number {
+  if (listed) return listed.length;
+  return status === "error" ? (summary?.count ?? 0) : countedBackgroundWork(summary);
+}
 
 export function backgroundWorkText(
   item: { description: string | null; command?: string },
@@ -45,7 +69,8 @@ export interface BackgroundWorkTally {
 }
 
 /**
- * Splits an agent's background work into what runs now and what waits for a time. The live list
+ * Splits an agent's listed background work (heartbeats left out, see `listedBackgroundWork`) into
+ * what runs now and what waits for a time. The live list
  * decides once it has loaded; until then the agent summary stands in. Whatever it does not count
  * as running is idle daemon work, and it is called scheduled only when the summary names a next run.
  */
@@ -70,7 +95,11 @@ export function tallyBackgroundWork(
     return { running: items.length - scheduled - idle, scheduled, idle, nextRunAt };
   }
   const running = summary.runningCount ?? summary.count;
-  const rest = summary.count - running;
-  if (!summary.nextRunAt) return { running, scheduled: 0, idle: rest, nextRunAt: null };
+  // Heartbeats have their own pill. A daemon that counts them names them, and its `nextRunAt`
+  // may be theirs, so what is left is idle; an older one leaves them in as scheduled work.
+  const rest = summary.count - running - (summary.heartbeatCount ?? 0);
+  if (!summary.nextRunAt || summary.heartbeatCount) {
+    return { running, scheduled: 0, idle: rest, nextRunAt: null };
+  }
   return { running, scheduled: rest, idle: 0, nextRunAt: summary.nextRunAt };
 }

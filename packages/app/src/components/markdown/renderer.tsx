@@ -43,6 +43,7 @@ import {
 import { MarkdownStreamingContext } from "./streaming-context";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
 import { useChatNoteContextMenuItems } from "@/chat-notes/context";
+import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
 import { CodeFence, isRunnableShellFence, isRunnableTaggedShellFence } from "@/code-run/fence";
 import { useCodeRunScope } from "@/code-run/scope";
@@ -99,6 +100,8 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
    * after that time instead of fetching the file again (`offline-files/link-copy.ts`).
    */
   messageAt?: number;
+  /** Stable occurrence identity for workspace image acquisitions across virtualization remounts. */
+  occurrenceKey?: string;
 }
 
 /** All Markdown surfaces share the same engine and source adaptation. */
@@ -106,7 +109,9 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
   const [split] = useState(createStreamingMarkdownSplitter);
   const [stabilizeTail] = useState(() => createStreamingMarkdownStabilizer().stabilize);
   // Head and tail are one message: an image keeps its acquisition when its block moves into the head.
-  const imageOccurrence = useId();
+  const ownOccurrence = useId();
+  const occurrenceContext = useMarkdownOccurrenceContext();
+  const imageOccurrence = props.occurrenceKey ?? occurrenceContext.occurrenceKey ?? ownOccurrence;
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
   const { head, tail } = props.streaming ? split(props.text) : { head: [], tail: "" };
   // Without a head, the whole message is the first part.
@@ -224,6 +229,7 @@ const MarkdownPart = memo(function MarkdownPart({
   softBreaks = "break",
   messageAt,
   commandHints = null,
+  occurrenceKey: _occurrenceKey,
   imageOccurrence,
   ...imageContext
 }: MarkdownPartProps & { commandHints?: CommandHints | null }) {

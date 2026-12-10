@@ -1,5 +1,15 @@
 import { constants } from "node:fs";
-import { mkdir, open, realpath, stat, statfs, writeFile, type FileHandle } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  realpath,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 
 import { FileTransferOpcode, type FileTransferFrame } from "@getpaseo/protocol/binary-frames/index";
@@ -231,6 +241,7 @@ export class FileUploadStore {
   }
 
   private async startWriting(upload: PendingUpload): Promise<void> {
+    if (upload.location) throw new Error("Upload begin frame repeated.");
     if (upload.size > MAX_UPLOAD_BYTES) {
       throw new Error(
         `${upload.fileName} is larger than the host's ${formatGiB(MAX_UPLOAD_BYTES)} upload limit.`,
@@ -272,6 +283,7 @@ export class FileUploadStore {
   }
 
   private async completeUpload(upload: PendingUpload): Promise<FileUploadResponse> {
+    if (!upload.location) throw new Error("Upload ended before file begin.");
     this.clearPendingUpload(upload);
     await this.closeHandle(upload);
     if (upload.receivedBytes !== upload.size) {
@@ -281,6 +293,7 @@ export class FileUploadStore {
         `Upload size mismatch: expected ${upload.size}, received ${upload.receivedBytes}.`,
       );
     }
+    await assertUploadedFileMatches(upload.location, upload.size);
     upload.completed = true;
     return buildUploadResponse(upload, null);
   }
@@ -327,7 +340,10 @@ export class FileUploadStore {
 
   private async removeUploadedFile(upload: PendingUpload): Promise<void> {
     await this.closeHandle(upload);
-    if (upload.location) await removeUploadFile(this.paseoHome, upload.location.id);
+    if (!upload.location) return;
+    // Something may have replaced the file with a folder before the end frame.
+    await rm(upload.location.path, { recursive: true, force: true });
+    await removeUploadFile(this.paseoHome, upload.location.id);
   }
 
   private async closeHandle(upload: PendingUpload): Promise<void> {
@@ -386,4 +402,14 @@ function buildUploadResponse(upload: PendingUpload, error: string | null): FileU
 function formatGiB(bytes: number): string {
   const gib = bytes / (1024 * 1024 * 1024);
   return `${Number.isInteger(gib) ? gib : gib.toFixed(1)} GB`;
+}
+
+// lstat, not stat: the receipt must describe the path itself, not whatever a link points to.
+async function assertUploadedFileMatches(location: UploadFile, size: number): Promise<void> {
+  const stats = await lstat(location.path).catch(() => null);
+  if (!stats) throw new Error("Uploaded file is missing on disk.");
+  if (!stats.isFile()) throw new Error("Uploaded file is not a regular file.");
+  if (stats.size !== size) {
+    throw new Error(`Uploaded file size mismatch: expected ${size}, found ${stats.size} on disk.`);
+  }
 }
