@@ -3,11 +3,16 @@
 // client. It sits well below speech level (RMS about -26 dBFS against Kokoro's -22): high pure
 // tones read as louder than they measure, so the notes are low-mid and fade in and out smoothly.
 //
+// The send beep starts with SEND_CUE_LEAD_SILENCE_MS of silence. Bluetooth earbuds can drop the
+// first few hundred milliseconds of a sound that starts after quiet while their audio link wakes,
+// which would swallow the 180 ms of notes whole.
+//
 // The wake cue is its quieter sibling (about -30 dBFS): a lower rise that says "listening again"
 // when the wake word or a tap opens a sleeping mic.
 
 const SAMPLE_RATE = 24000;
 export const SEND_CUE_FORMAT = `pcm;rate=${SAMPLE_RATE}`;
+export const SEND_CUE_LEAD_SILENCE_MS = 400;
 
 interface Note {
   hz: number;
@@ -24,7 +29,8 @@ const WAKE_NOTES: Note[] = [
 ];
 const FADE_MS = 25;
 
-function buildCue(notes: Note[], amplitude: number): Buffer {
+function buildCue(notes: Note[], amplitude: number, leadSilenceMs = 0): Buffer {
+  const lead = Buffer.alloc(Math.round((SAMPLE_RATE * leadSilenceMs) / 1000) * 2);
   const fade = Math.round((SAMPLE_RATE * FADE_MS) / 1000);
   const parts = notes.map(({ hz, ms }) => {
     const samples = Math.round((SAMPLE_RATE * ms) / 1000);
@@ -38,15 +44,15 @@ function buildCue(notes: Note[], amplitude: number): Buffer {
     }
     return pcm;
   });
-  return Buffer.concat(parts);
+  return Buffer.concat([lead, ...parts]);
 }
 
 let sendCue: Buffer | null = null;
 let wakeCue: Buffer | null = null;
 
-/** 16-bit mono PCM at 24 kHz, 180 ms. */
+/** 16-bit mono PCM at 24 kHz: 400 ms of silence, then 180 ms of notes. */
 export function sendCuePcm(): Buffer {
-  sendCue ??= buildCue(SEND_NOTES, 0.08);
+  sendCue ??= buildCue(SEND_NOTES, 0.08, SEND_CUE_LEAD_SILENCE_MS);
   return sendCue;
 }
 

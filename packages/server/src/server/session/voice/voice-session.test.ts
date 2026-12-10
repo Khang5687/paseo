@@ -1043,6 +1043,28 @@ describe("VoiceSession send words", () => {
     await voiceSession.cleanup();
   });
 
+  test("talk that starts in the hold joins the held message: one long talk is one message", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "So the thing is that I think we should", "segment-1");
+    await vi.advanceTimersByTimeAsync(500);
+    await sayTurn(detector, sttSession, "make a local site for the recording.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    expect(host.spokenInput).toEqual([
+      {
+        agentId: VOICE_AGENT_ID,
+        text: "So the thing is that I think we should make a local site for the recording.",
+      },
+    ]);
+    expect(host.emitted.filter(isBeep)).toHaveLength(2);
+    await voiceSession.cleanup();
+  });
+
   test("over mode sends only after the word 'over', without the word", async () => {
     vi.useFakeTimers();
     const { voiceSession, detector, sttSession, host } = createVoiceSession(null, {

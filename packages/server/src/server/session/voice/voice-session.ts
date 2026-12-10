@@ -1519,8 +1519,9 @@ export class VoiceSession {
       return;
     }
 
-    // A message waiting out its hold: "cancel" drops it, other words send it first.
-    if (await this.sendGate.settleHeldMessage(text)) {
+    // A message waiting out its hold: "cancel" drops it, talk joins it (auto mode), and a command
+    // sends it first so it reaches the chat it was spoken in.
+    if (await this.sendGate.settleHeldMessage(text, { command: this.isVoiceCommand(text) })) {
       await this.flushPendingAudioSegments("held message settled");
       return;
     }
@@ -1568,6 +1569,26 @@ export class VoiceSession {
 
     await this.sendGate.handleUtterance(text);
     await this.flushPendingAudioSegments("transcription complete");
+  }
+
+  /**
+   * True when `routeUtterance` would hand these words to something other than the agent's chat:
+   * a helper reply, "Paseo, ...", "attach a photo", navigation, a question card or a permission
+   * prompt. Reads state only; the handlers below still decide.
+   */
+  private isVoiceCommand(text: string): boolean {
+    return (
+      this.helperPending !== null ||
+      this.sideHelperWoken ||
+      (this.host.askSideHelper !== undefined && parseSideHelperCall(text) !== null) ||
+      (this.attachMediaEnabled && isAttachMediaCommand(text)) ||
+      (this.navigationEnabled &&
+        (parseVoiceNavCommand(text) !== null ||
+          this.pendingChatPick !== null ||
+          this.pendingHostPick !== null)) ||
+      this.pendingQuestion !== null ||
+      this.pendingPermissionIds.size > 0
+    );
   }
 
   private setNavigation(options: {

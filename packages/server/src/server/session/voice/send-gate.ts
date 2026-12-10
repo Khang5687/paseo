@@ -5,7 +5,8 @@ import { isCancelCommand, takeOverWord, type VoiceSendMode } from "./send-words.
  * How long a finished message waits after the send beep before it goes to the agent. Saying
  * "cancel" in this window drops it. 2 s covers hearing the beep (~0.3 s), starting to speak
  * (~0.5-1 s) and the short-word speech confirm (0.3 s); speech that starts inside the window
- * holds the message until that speech is transcribed, so a slow STT never sends it early.
+ * holds the message until that speech is transcribed, so a slow STT never sends it early. In auto
+ * mode that speech joins the held message and the hold starts over.
  */
 export const VOICE_SEND_HOLD_MS = 2000;
 
@@ -86,9 +87,14 @@ export class VoiceSendGate {
 
   /**
    * First look at every transcript, before question cards or chat. Returns true when the
-   * transcript is used up: "cancel" dropped the held message, or it was noise.
+   * transcript is used up: "cancel" dropped the held message, it was noise, or (auto mode) it
+   * joined the held message. `command` marks words that are a voice command, not talk: they send
+   * the held message first and go on to their own handler.
    */
-  async settleHeldMessage(transcript: string): Promise<boolean> {
+  async settleHeldMessage(
+    transcript: string,
+    options: { command?: boolean } = {},
+  ): Promise<boolean> {
     const held = this.held;
     if (!held) return this.settleWordHold(transcript);
     if (isCancelCommand(transcript)) {
@@ -101,7 +107,16 @@ export class VoiceSendGate {
       if (held.expired) await this.release();
       return true;
     }
-    // New words while the message waits: the message goes now, the new words start the next one.
+    if (!options.command && this.deps.getMode() === "auto") {
+      // One long talk is one message: words after a pause join the held message, which then
+      // waits out a new hold (and beeps again) or a word hold.
+      clearTimeout(held.timer);
+      this.held = null;
+      this.waiting.push(held.text);
+      await this.handleUtterance(transcript);
+      return true;
+    }
+    // Over mode already had its "over", and a command acts on its own: the message goes now.
     await this.release();
     return false;
   }
