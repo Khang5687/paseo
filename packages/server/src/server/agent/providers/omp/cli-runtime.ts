@@ -58,8 +58,9 @@ const DEFAULT_OMP_COMMAND: [string, ...string[]] = [process.env.OMP_COMMAND ?? "
 const DEFAULT_COMMANDS_RPC_NAME = "get_available_commands";
 // OMP's builtin that rediscovers skills and file slash commands. Paseo runs it for OMP builds
 // without `refresh_commands`, and drops its confirmation line so it never reaches the timeline.
+// The line is dropped by position, not text: OMP rewords it between releases ("Plugins
+// reloaded." before 19.x, "Reloaded plugin skills and slash commands. ..." in 19.x).
 const RELOAD_PLUGINS_COMMAND = "reload-plugins";
-const RELOAD_PLUGINS_OUTPUT = "Plugins reloaded.";
 
 export interface OmpCliRuntimeOptions {
   logger: Logger;
@@ -155,7 +156,9 @@ export class OmpCliRuntime implements OmpRuntime {
 class OmpCliRuntimeSession implements OmpRuntimeSession {
   private readonly subscribers = new Set<(event: OmpRuntimeEvent) => void>();
   private refreshCommandsUnsupported = false;
-  private silentReloads = 0;
+  // One entry per silent `/reload-plugins` still waiting for its response; `outputDropped` flips
+  // once that reload's own command_output has been swallowed.
+  private readonly silentReloads: Array<{ outputDropped: boolean }> = [];
   activeBranchEntryId?: string;
 
   constructor(
@@ -170,13 +173,14 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
         return;
       }
       // OMP writes the builtin's output before its prompt response, so it lands while the reload
-      // is still pending.
-      if (
-        this.silentReloads > 0 &&
-        event.type === "command_output" &&
-        event.text === RELOAD_PLUGINS_OUTPUT
-      ) {
-        return;
+      // is still pending. Drop one command_output per silent reload, whatever its text; anything
+      // past that, or outside the window, reaches the chat.
+      if (event.type === "command_output") {
+        const reload = this.silentReloads.find((pending) => !pending.outputDropped);
+        if (reload) {
+          reload.outputDropped = true;
+          return;
+        }
       }
       this.emit(event);
     });
@@ -325,11 +329,12 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     ) {
       return known;
     }
-    this.silentReloads += 1;
+    const reload = { outputDropped: false };
+    this.silentReloads.push(reload);
     try {
       await this.request({ type: "prompt", message: `/${RELOAD_PLUGINS_COMMAND}` });
     } finally {
-      this.silentReloads -= 1;
+      this.silentReloads.splice(this.silentReloads.indexOf(reload), 1);
     }
     return await this.getCommands();
   }
