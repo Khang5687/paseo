@@ -1,4 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
+import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
+import { queryClient } from "@/data/query-client";
+import { DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
+import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
+import { readUploadSourceBytes, uploadSourceFromBytes } from "@/attachments/upload-source";
+import { FILE_UPLOAD_LIMIT_CHOICES } from "@/attachments/upload-limit";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
@@ -198,10 +204,10 @@ function createFakeSendClient(
   } = {},
 ): ComposerSendClient & {
   calls: FakeSendCall[];
-  uploadCalls: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }>;
+  uploadCalls: FileUploadInput[];
 } {
   const calls: FakeSendCall[] = [];
-  const uploadCalls: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
+  const uploadCalls: FileUploadInput[] = [];
   return {
     calls,
     uploadCalls,
@@ -225,7 +231,7 @@ function createFakeSendClient(
           id: `upload_${uploadCalls.length}`,
           fileName: input.fileName,
           mimeType: input.mimeType,
-          size: input.bytes.byteLength,
+          size: input.source?.size ?? input.bytes?.byteLength ?? 0,
           path: `/home/user/.paseo/uploads/upload_${uploadCalls.length}/${input.fileName}`,
         },
         error: null,
@@ -762,6 +768,7 @@ describe("enqueueComposerAgentMessage", () => {
         mimeType: "image/png",
       });
       const client = createFakeSendClient();
+      const uploadedBytes: number[][] = [];
 
       await enqueueComposerAgentMessage({
         client: {
@@ -771,6 +778,14 @@ describe("enqueueComposerAgentMessage", () => {
               // Draft has already been cleared before the queue action runs.
               await garbageCollectAttachments({ referencedIds: new Set() });
             }
+            // Uploads read their bytes lazily, so read them while the upload runs.
+            uploadedBytes.push(
+              Array.from(
+                input.source
+                  ? await readUploadSourceBytes(input.source)
+                  : new Uint8Array(input.bytes ?? new Uint8Array()),
+              ),
+            );
             return await client.uploadFile(input);
           },
         },
@@ -782,7 +797,7 @@ describe("enqueueComposerAgentMessage", () => {
         ],
       });
 
-      expect(client.uploadCalls.map(({ bytes }) => Array.from(bytes))).toEqual([[1], [2]]);
+      expect(uploadedBytes).toEqual([[1], [2]]);
       expect(client.calls[0]?.options).toMatchObject({
         activeTurnBehavior: "queue",
         attachments: [{ role: "image" }, { role: "image" }],
@@ -814,6 +829,7 @@ describe("enqueueComposerAgentMessage", () => {
         options: {
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
+          attachmentRefs: [{ attachmentIndex: 1, label: "Image #1" }],
           attachments: [
             review.attachment,
             expect.objectContaining({
@@ -1321,28 +1337,30 @@ describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
 });
 
 describe("file upload preparation", () => {
-  it("waits for file bytes and daemon acknowledgement before returning the attachment", async () => {
-    let resolveRead!: (bytes: Uint8Array) => void;
-    const read = new Promise<Uint8Array>((resolve) => {
-      resolveRead = resolve;
-    });
+  it("hands the file's source to the upload and waits for daemon acknowledgement", async () => {
     let acknowledge!: (result: Awaited<ReturnType<ComposerSendClient["uploadFile"]>>) => void;
     const response = new Promise<Awaited<ReturnType<ComposerSendClient["uploadFile"]>>>(
       (resolve) => {
         acknowledge = resolve;
       },
     );
-    const sent: string[] = [];
+    const sent: Array<{ fileName: string; bytes: Uint8Array | null }> = [];
     const upload = uploadFileAttachments({
       client: {
         uploadFile: async (file) => {
-          sent.push(file.fileName);
-          expect(file.bytes).toEqual(new Uint8Array([1, 2]));
+          sent.push({
+            fileName: file.fileName,
+            bytes: file.source ? await readUploadSourceBytes(file.source) : null,
+          });
           return response;
         },
       },
       files: [
-        { fileName: "sample.bin", mimeType: "application/octet-stream", readBytes: () => read },
+        {
+          fileName: "sample.bin",
+          mimeType: "application/octet-stream",
+          openSource: async () => uploadSourceFromBytes(new Uint8Array([1, 2])),
+        },
       ],
     });
     let completed = false;
@@ -1350,10 +1368,9 @@ describe("file upload preparation", () => {
       completed = true;
       return undefined;
     });
-    expect(sent).toEqual([]);
-    resolveRead(new Uint8Array([1, 2]));
-    await Promise.resolve();
-    expect(sent).toEqual(["sample.bin"]);
+    await vi.waitFor(() =>
+      expect(sent).toEqual([{ fileName: "sample.bin", bytes: new Uint8Array([1, 2]) }]),
+    );
     expect(completed).toBe(false);
     const file = {
       type: "uploaded_file" as const,
@@ -1383,13 +1400,13 @@ describe("file upload preparation", () => {
             {
               fileName: "valid.bin",
               mimeType: "application/octet-stream",
-              readBytes: async () => new Uint8Array([1]),
+              openSource: async () => uploadSourceFromBytes(new Uint8Array([1])),
             },
             {
               fileName: "missing.bin",
               mimeType: "application/octet-stream",
-              readBytes: async () => {
-                if (failure === "oversized") return new Uint8Array(50 * 1024 * 1024 + 1);
+              openSource: async () => {
+                if (failure === "oversized") return sizedSource(10 * 1024 * 1024 * 1024 + 1);
                 throw new Error("read failed");
               },
             },
@@ -1399,4 +1416,53 @@ describe("file upload preparation", () => {
       expect(sends).toBe(0);
     },
   );
+
+  it("refuses files over the limit chosen in Settings and sends files at it", async () => {
+    const MIB = 1024 * 1024;
+    const cases = [
+      { limit: 50 * MIB, size: 50 * MIB + 1, error: "big.bin is too large (max 50 MB)" },
+      { limit: 50 * MIB, size: 50 * MIB, error: null },
+      { limit: 500 * MIB, size: 300 * MIB, error: null },
+      { limit: 10 * 1024 * MIB, size: 10 * 1024 * MIB + 1, error: "(max 10 GB)" },
+    ];
+    try {
+      for (const { limit, size, error } of cases) {
+        expect(FILE_UPLOAD_LIMIT_CHOICES).toContain(limit);
+        queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+          ...DEFAULT_CLIENT_SETTINGS,
+          fileUploadLimitBytes: limit,
+        });
+        const client = createFakeSendClient();
+        const upload = uploadFileAttachments({
+          client,
+          files: [
+            {
+              fileName: "big.bin",
+              mimeType: "application/octet-stream",
+              openSource: async () => sizedSource(size),
+            },
+          ],
+        });
+        if (error) {
+          await expect(upload).rejects.toThrow(error);
+          expect(client.uploadCalls).toEqual([]);
+        } else {
+          await expect(upload).resolves.toHaveLength(1);
+          expect(client.uploadCalls.map((call) => call.source?.size)).toEqual([size]);
+        }
+      }
+    } finally {
+      queryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+    }
+  });
 });
+
+/** A file of `size` bytes that is never read: limits are decided on size alone. */
+function sizedSource(size: number) {
+  return {
+    size,
+    read: async (): Promise<Uint8Array> => {
+      throw new Error("the limit check must not read the file");
+    },
+  };
+}

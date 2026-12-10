@@ -16,15 +16,22 @@ import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { shouldPublishBrowserShortcutPolicy } from "@/keyboard/internal/sources/electron-browser";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { useStableEvent } from "@/hooks/use-stable-event";
+import {
+  type ShortcutBadgeGroups,
+  heldModifiersAfter,
+  isBadgeModifierKey,
+  resolveShortcutBadgeTarget,
+} from "./shortcut-badges";
 
 export interface KeyboardShortcutsOptions {
   enabled: boolean;
   isMobile: boolean;
   /**
-   * The `KeyboardEvent.key` whose hold reveals the sidebar's workspace number
-   * badges, or `null` when no badges should appear.
+   * The modifiers whose hold reveals each group of number badges (project
+   * strip, sidebar rows); a `null` group never shows badges. Keep the object
+   * stable across renders: a new one clears the held badges.
    */
-  badgeModifierKey: string | null;
+  badgeGroups: ShortcutBadgeGroups;
   /** Sees each key down before the bindings do. `true` consumes the key. */
   claimKeyDown: (event: KeyboardInputEvent) => boolean;
   keyUp: (event: KeyboardInputEvent) => void;
@@ -39,7 +46,7 @@ export interface KeyboardShortcutsOptions {
  * and browser-pane key policies in step with the effective bindings.
  */
 export function useKeyboardShortcuts(options: KeyboardShortcutsOptions) {
-  const { enabled, isMobile, badgeModifierKey } = options;
+  const { enabled, isMobile, badgeGroups } = options;
   const keybindings = useKeybindingRegistry();
   const scopes = useActionScopeStore();
   const bindings = useKeybindings();
@@ -71,19 +78,17 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions) {
     });
   }, [bindings, enabled, isMac, keybindings]);
 
-  // A modifier held while the jump binding changes could never be released,
-  // so clear the badges when it changes.
+  // A modifier held while the jump bindings change could leave its badges up
+  // until a blur. Clear them when the groups change.
   useEffect(() => {
     resetModifiers();
-  }, [badgeModifierKey, resetModifiers]);
+  }, [badgeGroups, resetModifiers]);
 
-  const setBadgeModifierDown = (down: boolean) => {
-    const state = useKeyboardShortcutsStore.getState();
-    if (usesDesktopBindings) {
-      state.setCmdOrCtrlDown(down);
-    } else {
-      state.setAltDown(down);
-    }
+  const updateHeldBadgeTarget = (event: KeyboardInputEvent, down: boolean) => {
+    if (!isBadgeModifierKey(event)) return;
+    useKeyboardShortcutsStore
+      .getState()
+      .setHeldBadgeTarget(resolveShortcutBadgeTarget(heldModifiersAfter(event, down), badgeGroups));
   };
 
   const getContext = useStableEvent(() => ({
@@ -98,15 +103,8 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions) {
     if (key === "Escape" && pathname.startsWith("/settings") && !isMobile && hasActiveOverlay()) {
       return false;
     }
-    if (key === badgeModifierKey && !event.shiftKey) {
-      setBadgeModifierDown(true);
-    }
-    if (key === "Shift") {
-      const state = useKeyboardShortcutsStore.getState();
-      if (state.altDown || state.cmdOrCtrlDown) {
-        state.resetModifiers();
-      }
-    }
+    updateHeldBadgeTarget(event, true);
+
     return true;
   });
   const handled = useStableEvent((result: KeybindingDispatchResult) => options.handled(result));
@@ -148,10 +146,7 @@ export function useKeyboardShortcuts(options: KeyboardShortcutsOptions) {
   const handleKeyUp = useStableEvent((event: KeyboardInputEvent) => {
     heldModifiers.handleKeyUp(event);
     options.keyUp(event);
-    const key = event.key ?? "";
-    if (key === badgeModifierKey) {
-      setBadgeModifierDown(false);
-    }
+    updateHeldBadgeTarget(event, false);
   });
 
   const handleBlur = useStableEvent(() => {

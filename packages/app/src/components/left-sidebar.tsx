@@ -113,10 +113,15 @@ import {
   useOpenSidebarUsage,
   useUsageInSidebar,
 } from "@/usage";
+import { SavedSidebarItem } from "@/offline-files/sidebar-item";
+import { useOfflineFiles } from "@/offline-files/store";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
+import { ForkUpdateSidebarSlot } from "@/fork-updates/sidebar-slot";
 import { PhoneSidebarChrome, type PhoneMoreActions } from "./sidebar/phone";
 import { SidebarWorkspaceList } from "./sidebar-workspace-list";
+import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./sidebar/project-strip";
+import { NextWaitingButton } from "./sidebar/next-waiting-button";
 
 type SidebarTheme = ReturnType<typeof useUnistyles>["theme"];
 
@@ -140,6 +145,7 @@ interface SidebarSharedProps {
   groupMode: SidebarGroupMode;
   collapsedProjectKeys: ReadonlySet<string>;
   shortcutIndexByWorkspaceKey: Map<string, number>;
+  nestingDepthByWorkspaceKey: ReadonlyMap<string, number>;
   toggleProjectCollapsed: (projectViewKey: string) => void;
   handleRefresh: () => void;
   handleOpenProject: () => void;
@@ -202,6 +208,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     toggleProjectCollapsed,
     groupMode,
     shortcutModel,
+    nestingDepthByWorkspaceKey,
   } = useSidebarModel();
   const { shortcutIndexByWorkspaceKey } = shortcutModel;
 
@@ -278,6 +285,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     groupMode,
     collapsedProjectKeys,
     shortcutIndexByWorkspaceKey,
+    nestingDepthByWorkspaceKey,
     toggleProjectCollapsed,
     handleRefresh,
     labels,
@@ -539,19 +547,26 @@ function SidebarUsageIcon({ label }: { label: string }) {
   );
 }
 
-/** A row for each built-in item of the footer. */
-const FOOTER_BUILTIN_ROWS: Record<BuiltinSidebarItemId<"footer">, ComponentType> = {
+/** A row for each built-in item of the footer. Saved on this device takes its count, so it has its own branch. */
+const FOOTER_BUILTIN_ROWS: Record<
+  Exclude<BuiltinSidebarItemId<"footer">, "saved">,
+  ComponentType
+> = {
   usage: UsageSidebarItem,
 };
 
 /**
- * The footer rows in the user's `sidebarFooterItems` order: the Usage item and plugin rows. Each
- * row the user keeps on is there from the first frame, whatever its data.
+ * The footer rows in the user's `sidebarFooterItems` order: Saved on this device, the Usage item
+ * and plugin rows. Each row the user keeps on is there from the first frame, whatever its data,
+ * except Saved, which is left out while nothing is saved.
  */
 function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void }) {
   const { arrangement } = useSidebarArrangement("wide");
+  const savedCount = useOfflineFiles()?.length ?? 0;
   const rowsRef = useRef<View | null>(null);
-  const visibleItems = shownSidebarItems(arrangement.footer);
+  const visibleItems = shownSidebarItems(arrangement.footer).filter(
+    (item) => item.kind === "plugin" || item.id !== "saved" || savedCount > 0,
+  );
   if (visibleItems.length === 0) return null;
   return (
     <>
@@ -564,6 +579,15 @@ function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void
                 group={item.group}
                 section="footer"
                 fallbackAnchorRef={rowsRef}
+                onBeforeNavigate={onBeforeNavigate}
+              />
+            );
+          }
+          if (item.id === "saved") {
+            return (
+              <SavedSidebarItem
+                key={item.key}
+                count={savedCount}
                 onBeforeNavigate={onBeforeNavigate}
               />
             );
@@ -593,6 +617,7 @@ function MobileSidebar({
   groupMode,
   collapsedProjectKeys,
   shortcutIndexByWorkspaceKey,
+  nestingDepthByWorkspaceKey,
   toggleProjectCollapsed,
   handleRefresh,
   handleOpenProject,
@@ -653,6 +678,16 @@ function MobileSidebar({
     ],
   );
 
+  // Fork: the project chip row (with Needs you), the next-waiting button and the update card lead
+  // the list after the Plugins group, so they scroll with it.
+  const phoneExtras = (
+    <>
+      <SidebarProjectChipRow closeGestureRef={closeGestureRef} />
+      <NextWaitingButton onNavigate={closeSidebar} />
+      <ForkUpdateSidebarSlot />
+    </>
+  );
+
   // What stands in for the list has no scroller to put the leading rows in, so they sit above it.
   const renderList = (top: ReactNode) => (
     <SidebarViewSlot dismiss={handleWorkspacePress} aboveReplacement={top}>
@@ -670,6 +705,7 @@ function MobileSidebar({
             collapsedProjectKeys={collapsedProjectKeys}
             onToggleProjectCollapsed={toggleProjectCollapsed}
             shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
+            nestingDepthByWorkspaceKey={nestingDepthByWorkspaceKey}
             groupMode={groupMode}
             workspaceGroups={workspaceGroups}
             projectIconTargets={projectIconTargets}
@@ -700,7 +736,7 @@ function MobileSidebar({
     >
       <View style={styles.sidebarContent}>
         <WindowChromeSafeArea placement="below" />
-        <PhoneSidebarChrome closeButton={closeButton} actions={moreActions}>
+        <PhoneSidebarChrome closeButton={closeButton} extras={phoneExtras} actions={moreActions}>
           {renderList}
         </PhoneSidebarChrome>
       </View>
@@ -760,6 +796,7 @@ function DesktopSidebar({
   groupMode,
   collapsedProjectKeys,
   shortcutIndexByWorkspaceKey,
+  nestingDepthByWorkspaceKey,
   toggleProjectCollapsed,
   handleRefresh,
   handleOpenProject,
@@ -908,55 +945,59 @@ function DesktopSidebar({
               />
             ) : null}
           </View>
-          {hasNavRows ? (
-            <SidebarNavScroll closeGestureRef={closeGestureRef}>
-              <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={closeSidebar} />
-            </SidebarNavScroll>
-          ) : null}
+          <SidebarProjectRailLayout>
+            {hasNavRows ? (
+              <SidebarNavScroll closeGestureRef={closeGestureRef}>
+                <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={closeSidebar} />
+              </SidebarNavScroll>
+            ) : null}
 
-          <SidebarViewSlot dismiss={closeSidebar}>
-            <SidebarToastRegion active={active}>
-              {isInitialLoad && !hasActiveHostFilter ? (
-                <SidebarToastStage>
-                  <SidebarAgentListSkeleton />
-                </SidebarToastStage>
-              ) : (
-                <SidebarWorkspaceList
-                  collapsedProjectKeys={collapsedProjectKeys}
-                  onToggleProjectCollapsed={toggleProjectCollapsed}
-                  shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
-                  groupMode={groupMode}
-                  workspaceGroups={workspaceGroups}
-                  projectIconTargets={projectIconTargets}
-                  pinnedGroups={pinnedGroups}
-                  projects={projects}
-                  hasProjectsBeforeFilter={hasProjectsBeforeFilter}
-                  hasActiveProjectFilter={hasActiveProjectFilter}
+            <SidebarViewSlot dismiss={closeSidebar}>
+              <SidebarToastRegion active={active}>
+                {isInitialLoad && !hasActiveHostFilter ? (
+                  listSkeletonElement
+                ) : (
+                  <SidebarWorkspaceList
+                    collapsedProjectKeys={collapsedProjectKeys}
+                    onToggleProjectCollapsed={toggleProjectCollapsed}
+                    shortcutIndexByWorkspaceKey={shortcutIndexByWorkspaceKey}
+                    nestingDepthByWorkspaceKey={nestingDepthByWorkspaceKey}
+                    groupMode={groupMode}
+                    workspaceGroups={workspaceGroups}
+                    projectIconTargets={projectIconTargets}
+                    pinnedGroups={pinnedGroups}
+                    projects={projects}
+                    hasProjectsBeforeFilter={hasProjectsBeforeFilter}
+                    hasActiveProjectFilter={hasActiveProjectFilter}
+                    workspaceEntriesByKey={workspaceEntriesByKey}
+                    isRefreshing={isManualRefresh && isRevalidating}
+                    onRefresh={handleRefresh}
+                    onAddProject={handleOpenProject}
+                    onImportSession={handleImportSession}
+                    onWorkspacePress={closeSidebar}
+                    parentGestureRef={closeGestureRef}
+                    dragGestureHostActive={active}
+                  />
+                )}
+                <SidebarSelectionHost
+                  active={active}
                   workspaceEntriesByKey={workspaceEntriesByKey}
-                  isRefreshing={isManualRefresh && isRevalidating}
-                  onRefresh={handleRefresh}
-                  onAddProject={handleOpenProject}
-                  onImportSession={handleImportSession}
-                  onWorkspacePress={closeSidebar}
-                  parentGestureRef={closeGestureRef}
-                  dragGestureHostActive={active}
                 />
-              )}
-              <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
-            </SidebarToastRegion>
-          </SidebarViewSlot>
+              </SidebarToastRegion>
+            </SidebarViewSlot>
 
-          <SidebarCalloutSlot />
+            <SidebarCalloutSlot />
 
-          <SidebarFooter
-            handleOpenProject={handleOpenProject}
-            handleSettings={handleSettings}
-            labels={labels}
-            handleAddHost={handleAddHost}
-            handleManageHosts={handleManageHosts}
-            handleOpenHostSettings={handleOpenHostSettings}
-            onBeforeNavigate={closeSidebar}
-          />
+            <SidebarFooter
+              handleOpenProject={handleOpenProject}
+              handleSettings={handleSettings}
+              labels={labels}
+              handleAddHost={handleAddHost}
+              handleManageHosts={handleManageHosts}
+              handleOpenHostSettings={handleOpenHostSettings}
+              onBeforeNavigate={closeSidebar}
+            />
+          </SidebarProjectRailLayout>
 
           {!overlay && divisionLayout === null ? (
             <SidebarResizeHandle
@@ -971,6 +1012,14 @@ function DesktopSidebar({
     </MobilePanelOverlay>
   );
 }
+
+// Fork: the desktop list sits one level deeper (inside the project rail layout), so the skeleton is
+// a stable element of its own to keep the tree within the JSX depth limit.
+const listSkeletonElement = (
+  <SidebarToastStage>
+    <SidebarAgentListSkeleton />
+  </SidebarToastStage>
+);
 
 // Static styles for Animated.Views — must NOT use Unistyles dynamic theme to
 // avoid the "Unable to find node on an unmounted component" crash when Unistyles
@@ -1006,7 +1055,7 @@ const styles = StyleSheet.create((theme) => ({
   desktopSidebarBorder: (hasDivision: boolean) => ({
     borderRightWidth: hasDivision ? 0 : 1,
     borderRightColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   }),
   sidebarDragArea: {
     position: "relative",

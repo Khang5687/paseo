@@ -30,6 +30,7 @@ import {
   phoneFloatingControlsInsets,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
+import { PhoneButtonsSheet } from "./internal/buttons-sheet";
 import { PhonePluginsGroup } from "./internal/plugins-group";
 
 export type { PhoneMoreActions };
@@ -42,16 +43,19 @@ export type { PhoneMoreActions };
  */
 export function PhoneSidebarChrome({
   closeButton,
+  extras,
   actions,
   children,
 }: {
   closeButton: ReactNode;
+  /** Fork: the project chip row, Needs you and the update card, after the Plugins group. */
+  extras?: ReactNode;
   actions: PhoneMoreActions;
   /** Renders the list, led by `top`, or what a plugin puts in the list's place, under `top`. */
   children: (top: ReactNode) => ReactNode;
 }) {
   const insets = useSafeAreaInsets();
-  const { arrangement } = useSidebarArrangement("compact");
+  const { arrangement, setVisible } = useSidebarArrangement("compact");
   const top = useMemo(
     () => ({
       leading: shownSidebarItems(arrangement.listTop),
@@ -59,6 +63,7 @@ export function PhoneSidebarChrome({
     }),
     [arrangement],
   );
+  const choosable = useMemo(() => [arrangement.plugins, arrangement.more], [arrangement]);
   const bottomInsets = useMemo<SidebarListBottomInsets>(
     () => phoneFloatingControlsInsets(insets.bottom),
     [insets.bottom],
@@ -67,6 +72,7 @@ export function PhoneSidebarChrome({
     <PhoneListTopView
       top={top}
       closeButton={closeButton}
+      extras={extras}
       rightInset={insets.right}
       onBeforeNavigate={actions.closeSidebar}
     />
@@ -81,6 +87,7 @@ export function PhoneSidebarChrome({
         actions={actions}
         bottomSafeArea={insets.bottom}
       />
+      <PhoneButtonsSheet places={choosable} setVisible={setVisible} />
     </UsageSidebarRoot>
   );
 }
@@ -110,11 +117,13 @@ const CLOSE_BUTTON_SIZE = TOUCH_TARGET;
 function PhoneListTopView({
   top,
   closeButton,
+  extras,
   rightInset,
   onBeforeNavigate,
 }: {
   top: ListTopItems;
   closeButton: ReactNode;
+  extras: ReactNode;
   rightInset: number;
   onBeforeNavigate: () => void;
 }) {
@@ -143,6 +152,7 @@ function PhoneListTopView({
           onBeforeNavigate={onBeforeNavigate}
         />
       ) : null}
+      {extras}
       {hasLeading || hasPlugins ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
       {/* Drawn after the row it sits over, so it takes the presses there. */}
       <View style={styles.closeSlot(rightInset)}>{closeButton}</View>

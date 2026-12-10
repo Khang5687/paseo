@@ -1,5 +1,8 @@
+import type { PluginBadge } from "@getpaseo/plugin/client";
 import {
+  createContext,
   useCallback,
+  useContext,
   useMemo,
   useState,
   type ComponentType,
@@ -19,6 +22,7 @@ import {
 } from "@/components/sidebar/sidebar-metrics";
 import { densityIconBox, type DensityIconSizes } from "@/styles/density";
 import type { ShortcutKey } from "@/utils/format-shortcut";
+import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "@/components/sidebar/sidebar-badge";
 
 type SidebarHeaderRowVariant = "header" | "compact" | "inline";
 
@@ -48,8 +52,16 @@ interface SidebarHeaderRowProps {
    * press on the slot presses the row; a button inside it presses on its own.
    */
   trailing?: ReactNode;
+  /** Fork: a plugin row's count or dot, after the label. */
+  badge?: PluginBadge | null;
   rowRef?: Ref<View>;
 }
+
+/**
+ * Fork: what a long press on a row does, set by the group the rows sit in. The phone's Plugins
+ * group opens "Buttons to show" with it. Unset, a long press does nothing.
+ */
+export const SidebarRowLongPressContext = createContext<(() => void) | null>(null);
 
 export function SidebarHeaderRow({
   icon,
@@ -62,8 +74,10 @@ export function SidebarHeaderRow({
   variant = "header",
   shortcutKeys = null,
   trailing,
+  badge,
   rowRef,
 }: SidebarHeaderRowProps) {
+  const onLongPress = useContext(SidebarRowLongPressContext) ?? undefined;
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
@@ -100,12 +114,13 @@ export function SidebarHeaderRow({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onPress={onPress}
+        onLongPress={onLongPress}
         hitSlop={SIDEBAR_ITEM_HIT_SLOP}
         pressTestID={testID}
         nativeID={nativeID}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel ?? label}
+        accessibilityLabel={sidebarBadgeAccessibilityLabel(accessibilityLabel ?? label, badge)}
         accessibilityState={isActive ? SELECTED_STATE : undefined}
         aria-selected={isActive}
         pressTargetStyle={styles.pressTarget}
@@ -119,6 +134,7 @@ export function SidebarHeaderRow({
           iconSize={iconSize}
           isHighlighted={isHighlighted}
         />
+        <SidebarBadge badge={badge} placement="inline" ownerTestID={testID} />
       </PressRow>
     </View>
   );

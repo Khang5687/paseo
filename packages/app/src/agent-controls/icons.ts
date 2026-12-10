@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import Bot from "lucide-react-native/icons/bot";
 import Brain from "lucide-react-native/icons/brain";
 import ListTodo from "lucide-react-native/icons/list-todo";
+import MessageSquareText from "lucide-react-native/icons/message-square-text";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import Shield from "lucide-react-native/icons/shield";
 import ShieldAlert from "lucide-react-native/icons/shield-alert";
@@ -38,6 +39,7 @@ const MODE_ICONS: Record<string, AgentControlIcon> = {
 
 const FEATURE_ICONS: Record<string, AgentControlIcon> = {
   "list-todo": ListTodo,
+  "message-square-text": MessageSquareText,
   "shield-check": ShieldCheck,
   zap: Zap,
 };

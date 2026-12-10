@@ -18,7 +18,12 @@ import {
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
-import { buildNewWorkspaceRoute, buildSchedulesRoute } from "@/utils/host-routes";
+import {
+  buildNewWorkspaceRoute,
+  buildNotesRoute,
+  buildSchedulesRoute,
+  buildSpendRoute,
+} from "@/utils/host-routes";
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -162,9 +167,52 @@ function SidebarSchedulesRow({ onBeforeNavigate }: SidebarNavRowProps) {
   );
 }
 
+// Fork: Notes and Spend rows.
+function SidebarNotesRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildNotesRoute());
+  }, [onBeforeNavigate]);
+
+  return (
+    <SidebarHeaderRow
+      icon={builtinSidebarNavIcon("notes")}
+      label={t(builtinSidebarNavLabelKey("notes"))}
+      onPress={handlePress}
+      isActive={pathname === buildNotesRoute()}
+      testID="sidebar-notes"
+      variant="compact"
+    />
+  );
+}
+
+function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildSpendRoute());
+  }, [onBeforeNavigate]);
+
+  return (
+    <SidebarHeaderRow
+      icon={builtinSidebarNavIcon("spend")}
+      label={t(builtinSidebarNavLabelKey("spend"))}
+      onPress={handlePress}
+      isActive={pathname === buildSpendRoute()}
+      testID="sidebar-spend"
+      variant="compact"
+    />
+  );
+}
+
 /** A row for each built-in item of the header. */
 const BUILTIN_ROWS: Record<BuiltinSidebarItemId<"header">, ComponentType<SidebarNavRowProps>> = {
   "new-workspace": SidebarNewWorkspaceRow,
   search: SidebarSearchRow,
   schedules: SidebarSchedulesRow,
+  notes: SidebarNotesRow,
+  spend: SidebarSpendRow,
 };

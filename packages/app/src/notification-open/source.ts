@@ -1,6 +1,8 @@
 export interface NotificationTap {
   id: string;
   data: Record<string, unknown> | undefined;
+  /** The action button the user pressed; absent for a plain tap on the notification. */
+  action?: string;
 }
 
 export interface NotificationOpenSource {

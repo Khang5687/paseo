@@ -63,6 +63,8 @@ function makeEntry(id: string): SidebarWorkspaceEntry {
     labels: [],
     scripts: [],
     hasRunningScripts: false,
+    nextRunAt: null,
+    waitingOnJob: null,
     archiveHasUncommittedChanges: null,
     archiveUnpushedCommitCount: null,
   };
@@ -122,6 +124,7 @@ function SelectableRowProbe({ entry }: { entry: SidebarWorkspaceEntry }) {
       workspace={entry}
       workspaceKey={entry.workspaceKey}
       enabled={!isSelectionMode}
+      draggable={false}
       accessibilityRole={isSelectionMode ? "checkbox" : "button"}
       aria-checked={isSelectionMode ? isBulkSelected : undefined}
       highlightStyle={undefined}

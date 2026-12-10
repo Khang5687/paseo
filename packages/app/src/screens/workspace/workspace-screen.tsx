@@ -11,6 +11,7 @@ import {
   type InlinePathTarget,
 } from "@/assistant-file-links";
 import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
+import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { useWorkspaceFileActions } from "@/workspace/file-actions";
 import { useWindowLayout, resolveWorkspaceActionPlacement } from "@/window-layout";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
@@ -147,6 +148,7 @@ import {
 import { useDesktopBrowserNewTabRequests } from "@/desktop/browser/new-tab-requests";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { useWorkspaceExplorerControls } from "@/screens/workspace/workspace-explorer-toggle";
+import { ChatTerminalDrawerToggle } from "@/terminal-drawer/header-toggle";
 import { WindowChromeRegion } from "@/utils/desktop-window";
 import {
   resolveWorkspaceHeaderRenderState,
@@ -216,7 +218,10 @@ import {
   WorkspaceHeaderMenuDesktop,
   WorkspaceHeaderMenuMobile,
 } from "@/screens/workspace/workspace-header-menu";
+import { useSpendMenuChat, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
 import { PluginHeaderButtons } from "@/plugins";
+import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
+import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
 import {
   createWorkspaceFileTabTarget,
   normalizeWorkspaceFileLocation,
@@ -458,6 +463,7 @@ interface WorkspaceHeaderTitleBarProps {
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
+  activeChat: SpendMenuChat | null;
 }
 
 function WorkspaceHeaderTitleBar({
@@ -475,6 +481,7 @@ function WorkspaceHeaderTitleBar({
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
+  activeChat,
 }: WorkspaceHeaderTitleBarProps) {
   const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
   return (
@@ -506,6 +513,7 @@ function WorkspaceHeaderTitleBar({
             onCopyWorkspacePath={onCopyWorkspacePath}
             onCopyBranchName={onCopyBranchName}
             onOpenSetupTab={onOpenSetupTab}
+            activeChat={activeChat}
           />
         </View>
       )}
@@ -876,6 +884,14 @@ function WorkspaceDocumentTitleEffectSlot({
       )}
     </WorkspaceTabPresentationResolver>
   );
+}
+
+/** The chat whose terminal drawer the header toggle drives, when the focused tab is a chat. */
+function resolveDrawerAgentId(
+  activeTab: { descriptor: WorkspaceTabDescriptor } | null | undefined,
+): string | null {
+  const target = activeTab?.descriptor.target;
+  return target?.kind === "agent" ? target.agentId : null;
 }
 
 /**
@@ -1936,18 +1952,7 @@ function WorkspaceScreenContent({
     [clearCloseHover, persistenceKey],
   );
 
-  const handleCopyAgentId = useCallback(
-    async (agentId: string) => {
-      if (!agentId) return;
-      try {
-        await Clipboard.setStringAsync(agentId);
-        toast.copied(t("workspace.tabs.toasts.agentIdCopiedLabel"));
-      } catch {
-        toast.error(t("workspace.tabs.toasts.copyFailed"));
-      }
-    },
-    [toast, t],
-  );
+  const handleCopyAgentId = useCopyAgentId();
 
   const handleCopyTerminalId = useCallback(
     async (terminalId: string) => {
@@ -2878,6 +2883,8 @@ function WorkspaceScreenContent({
     workspaceKey: persistenceKey,
   });
 
+  const agentTaskUrl = useAgentTaskUrl(normalizedServerId, activeTabDescriptor);
+  const activeSpendChat = useSpendMenuChat(normalizedServerId, activeTabDescriptor);
   const explorerControls = useWorkspaceExplorerControls({
     hasWorkspace: !!workspaceDirectory,
     compact: isMobile,
@@ -2885,9 +2892,32 @@ function WorkspaceScreenContent({
     expanded: isExplorerSidebarShowing,
     onToggle: handleToggleExplorerSidebar,
   });
+  const drawerAgentId = resolveDrawerAgentId(activeTab);
+  const chatTerminalToggle = useMemo(
+    () =>
+      drawerAgentId ? (
+        <ChatTerminalDrawerToggle
+          serverId={normalizedServerId}
+          workspaceId={normalizedWorkspaceId}
+          agentId={drawerAgentId}
+          mobile={isMobile}
+        />
+      ) : null,
+    [drawerAgentId, isMobile, normalizedServerId, normalizedWorkspaceId],
+  );
+  const compactHeaderActions = useMemo(
+    () => (
+      <>
+        {chatTerminalToggle}
+        {explorerControls.compactAction}
+      </>
+    ),
+    [chatTerminalToggle, explorerControls.compactAction],
+  );
   const headerRight = useMemo(
     () => (
       <View style={styles.headerRight}>
+        {agentTaskUrl ? <AgentTaskLinkButton url={agentTaskUrl} /> : null}
         {workspaceActionsInBar ? null : <HostRefusalHeaderButton serverId={normalizedServerId} />}
         <PluginHeaderButtons serverId={normalizedServerId} workspaceId={normalizedWorkspaceId} />
         {workspaceDescriptor && workspaceDescriptor.scripts.length > 0 ? (
@@ -2916,12 +2946,15 @@ function WorkspaceScreenContent({
               workspaceId={normalizedWorkspaceId}
               cwd={workspaceDirectory}
             />
+            {chatTerminalToggle}
             {workspaceActionsInBar ? null : explorerControls.headerAction}
           </>
         ) : null}
       </View>
     ),
     [
+      agentTaskUrl,
+      chatTerminalToggle,
       workspaceDescriptor,
       normalizedServerId,
       normalizedWorkspaceId,
@@ -2989,6 +3022,7 @@ function WorkspaceScreenContent({
                 onCopyWorkspacePath={handleCopyWorkspacePath}
                 onCopyBranchName={handleCopyBranchName}
                 onOpenSetupTab={handleOpenSetupTab}
+                activeChat={activeSpendChat}
               />
             </>
           }
@@ -2996,6 +3030,7 @@ function WorkspaceScreenContent({
         />
       ) : null,
     [
+      activeSpendChat,
       canOpenImportSheet,
       currentBranchName,
       handleCopyBranchName,
@@ -3086,7 +3121,7 @@ function WorkspaceScreenContent({
           isCompact={isMobile}
           tabSwitcher={tabSwitcher}
           inDesktopTitlebar={explorerControls.inDesktopTitlebar}
-          explorerAction={explorerControls.compactAction}
+          explorerAction={compactHeaderActions}
           isLoading={isWorkspaceHeaderLoading}
           title={workspaceHeaderTitle}
           subtitle={workspaceHeaderSubtitle}
@@ -3099,6 +3134,7 @@ function WorkspaceScreenContent({
             normalizedServerId={normalizedServerId}
             normalizedWorkspaceId={normalizedWorkspaceId}
             scripts={compactHeaderScripts}
+            taskUrl={agentTaskUrl}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
             showCreateBrowserTab={showCreateBrowserTab}
@@ -3111,14 +3147,17 @@ function WorkspaceScreenContent({
             onCopyWorkspacePath={handleCopyWorkspacePath}
             onCopyBranchName={handleCopyBranchName}
             onOpenSetupTab={handleOpenSetupTab}
+            activeChat={activeSpendChat}
           />
         </CompactWorkspaceHeader>
       );
     },
     [
+      activeSpendChat,
+      agentTaskUrl,
       renderWorkspaceTabSwitcher,
       explorerControls.inDesktopTitlebar,
-      explorerControls.compactAction,
+      compactHeaderActions,
       isFocusModeEnabled,
       toggleFocusMode,
       canOpenImportSheet,
@@ -3591,10 +3630,10 @@ function WorkspaceMarkdownLinks({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   containerWorkspaceBackground: {
-    backgroundColor: theme.colors.surfaceWorkspace,
+    backgroundColor: theme.colors.canvasWorkspace,
   },
   threePaneRow: {
     // Keep the Explorer overlay below the workspace sheet host on web as well as native.
@@ -3701,7 +3740,7 @@ const styles = StyleSheet.create((theme) => ({
   tabsContainer: {
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     flexDirection: "row",
     alignItems: "center",
   },
@@ -3785,7 +3824,7 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     flex: 1,
     minHeight: 0,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     position: "relative",
   },
   mobileMountedTabSlot: {
@@ -3794,7 +3833,7 @@ const styles = StyleSheet.create((theme) => ({
   contentPlaceholder: {
     flex: 1,
     minHeight: 0,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   postUnarchiveOverlayHost: {
     flex: 1,

@@ -46,6 +46,7 @@ import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
 import { ChatSection } from "@/screens/settings/chat/chat-section";
 import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
 import { SendingSection } from "@/screens/settings/general/sending-section";
+import { FileUploadLimitRow } from "@/screens/settings/general/file-upload-limit-row";
 import {
   useAppSettings,
   useSettings,
@@ -86,6 +87,7 @@ import { resolveAppVersion } from "@/utils/app-version";
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import { settingsStyles } from "@/styles/settings";
+import { ForkUpdateAboutRows } from "@/fork-updates/about-rows";
 import { loadThinkingCue } from "@/voice/thinking-cue";
 import { useVoiceAudioEngineOptional } from "@/contexts/voice-context";
 import {
@@ -362,6 +364,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
           </DropdownMenu>
         </View>
         {isNative ? null : <ShowSetupAgainRow />}
+        <FileUploadLimitRow />
         <PluginExecutionBypassRow />
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
@@ -584,6 +587,7 @@ function AboutSection({ appVersionText, isDesktopApp, diagnostics }: AboutSectio
             </View>
             <Text style={styles.aboutValue}>{appVersionText}</Text>
           </View>
+          <ForkUpdateAboutRows />
           <WhatsNewRow />
           {isDesktopApp ? <DesktopAppUpdateRow /> : null}
         </View>
@@ -1782,7 +1786,7 @@ export default function SettingsScreen({ view }: SettingsScreenProps) {
 const styles = StyleSheet.create((theme) => ({
   loadingContainer: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -1792,7 +1796,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   scrollView: {
     flex: 1,
@@ -1877,7 +1881,7 @@ const sidebarStyles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     borderRightWidth: 1,
     borderRightColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   },
   scrollBody: {
     flex: 1,

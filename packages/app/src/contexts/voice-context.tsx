@@ -18,6 +18,9 @@ import {
   type VoiceRuntimeSnapshot,
   type VoiceRuntimeTelemetrySnapshot,
 } from "@/voice/voice-runtime";
+import { resolveThinkingSoundEnabled } from "@/voice/thinking-sound";
+import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useHostFeature } from "@/runtime/host-features";
 import { loadThinkingCue } from "@/voice/thinking-cue";
 
 interface VoiceContextValue extends VoiceRuntimeSnapshot {
@@ -25,6 +28,8 @@ interface VoiceContextValue extends VoiceRuntimeSnapshot {
   stopVoice: () => Promise<void>;
   isVoiceModeForAgent: (serverId: string, agentId: string) => boolean;
   toggleMute: () => void;
+  /** Open a sleeping mic (`listenState` "asleep" or "waiting_for_wake"), or cut the agent's voice. */
+  wake: (source: string) => void;
 }
 
 const EMPTY_SNAPSHOT: VoiceRuntimeSnapshot = {
@@ -34,6 +39,7 @@ const EMPTY_SNAPSHOT: VoiceRuntimeSnapshot = {
   isMuted: false,
   activeServerId: null,
   activeAgentId: null,
+  listenState: null,
 };
 
 const EMPTY_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -79,6 +85,7 @@ export function useVoiceOptional(): VoiceContextValue | null {
       stopVoice: runtime.stopVoice,
       isVoiceModeForAgent: runtime.isVoiceModeForAgent,
       toggleMute: runtime.toggleMute,
+      wake: runtime.wake,
     };
   }, [snapshot, runtime]);
 }
@@ -166,7 +173,28 @@ export function VoiceProvider({ children }: VoiceProviderProps) {
 
   return (
     <VoiceAudioEngineContext.Provider value={engine}>
-      <VoiceRuntimeContext.Provider value={runtime}>{children}</VoiceRuntimeContext.Provider>
+      <VoiceRuntimeContext.Provider value={runtime}>
+        <VoiceThinkingSoundSync runtime={runtime} />
+        {children}
+      </VoiceRuntimeContext.Provider>
     </VoiceAudioEngineContext.Provider>
   );
+}
+
+/** Hands the active host's "Thinking sound" setting to the runtime, live as the setting changes. */
+function VoiceThinkingSoundSync({ runtime }: { runtime: VoiceRuntime }) {
+  const serverId = useSyncExternalStore(
+    runtime.subscribe,
+    () => runtime.getSnapshot().activeServerId,
+    () => runtime.getSnapshot().activeServerId,
+  );
+  const supported = useHostFeature(serverId, "voiceThinkingSound");
+  const { config } = useDaemonConfig(serverId);
+  const enabled = resolveThinkingSoundEnabled({ supported, config });
+
+  useEffect(() => {
+    runtime.setThinkingSoundEnabled(enabled);
+  }, [runtime, enabled]);
+
+  return null;
 }

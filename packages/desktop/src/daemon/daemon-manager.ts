@@ -23,6 +23,14 @@ import {
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
 import {
+  chooseForkUpdateMode,
+  createForkUpdater,
+  readForkBuild,
+  readForkFeedUrl,
+  type ForkUpdater,
+} from "../features/fork-update.js";
+import { createForkGithubUpdater, type ForkGithubUpdater } from "../features/fork-github-update.js";
+import {
   getBundledCliShimPath,
   getCliInstallStatus,
   installCli,
@@ -34,6 +42,10 @@ import {
   closeLocalTransportSession,
 } from "./local-transport.js";
 import { createNodeEntrypointInvocation, resolveDaemonRunnerEntrypoint } from "./runtime-paths.js";
+import {
+  resolveExternalDaemonLauncher,
+  runExternalDaemonLauncher,
+} from "./external-daemon-launcher.js";
 import {
   ExternalCliCommandError,
   runExternalCliJsonCommand,
@@ -126,6 +138,48 @@ function parseDesktopDaemonStopReason(
 
 function getPaseoHome(): string {
   return resolvePaseoHome(process.env);
+}
+
+// Fork-only: the window's Restart button for fork builds (docs/fork-updates.md). The mode is
+// chosen once: the owner's Mac runs the fork-update.sh launchers; any other fork Mac reads the
+// GitHub feed its build names.
+let forkUpdater: ForkUpdater | null = null;
+let forkGithubUpdater: ForkGithubUpdater | null = null;
+function getForkUpdater(): ForkUpdater {
+  if (forkUpdater) return forkUpdater;
+  const home = getPaseoHome();
+  const build = app.isPackaged ? readForkBuild(process.resourcesPath) : null;
+  const feedUrl = build ? readForkFeedUrl(process.resourcesPath) : null;
+  if (build && feedUrl && chooseForkUpdateMode({ home, feedUrl }) === "github") {
+    forkGithubUpdater = createForkGithubUpdater({
+      home,
+      feedUrl,
+      build,
+      // .../Paseo.app/Contents/MacOS/Paseo
+      bundlePath: path.resolve(process.execPath, "..", "..", ".."),
+      pid: process.pid,
+      // Agents stop here and resume after the restart, as with a stock Paseo update.
+      quit: async () => {
+        await stopDesktopDaemon("app_update").catch((error: unknown) => {
+          log.warn("[fork-update] stopping the daemon before the swap failed", error);
+        });
+        app.quit();
+      },
+    });
+    forkUpdater = forkGithubUpdater;
+  } else {
+    forkUpdater = createForkUpdater({ home });
+  }
+  return forkUpdater;
+}
+
+/** The new build tells the swap script it started once its daemon is up (GitHub mode only). */
+function markForkLaunched(status: DesktopDaemonStatus): DesktopDaemonStatus {
+  if (status.status === "running") {
+    getForkUpdater();
+    forkGithubUpdater?.markLaunched();
+  }
+  return status;
 }
 
 /** The local credential, only when `listen` is the daemon this desktop app manages. */
@@ -309,6 +363,18 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
   }
 
   const home = getPaseoHome();
+  const externalLauncher = resolveExternalDaemonLauncher(home);
+  if (externalLauncher) {
+    logDesktopDaemonLifecycle("starting daemon through external launcher", {
+      launcher: externalLauncher,
+    });
+    await runExternalDaemonLauncher({
+      launcher: externalLauncher,
+      env: process.env,
+      timeoutMs: 90_000,
+    });
+    return resolveDesktopDaemonStatus();
+  }
   const invocation = createNodeEntrypointInvocation({
     entrypoint: resolveDaemonRunnerEntrypoint(),
     argvMode: "node-script",
@@ -511,12 +577,13 @@ export function createDaemonCommandHandlers(options?: {
       appVersion: resolveDesktopAppVersion(),
       runningUnderARM64Translation: isRunningUnderARM64Translation(),
     }),
-    desktop_daemon_status: () => resolveDesktopDaemonStatus(),
+    // Fork-only: a running daemon also tells a GitHub-mode swap that this build started.
+    desktop_daemon_status: async () => markForkLaunched(await resolveDesktopDaemonStatus()),
     desktop_local_credential: async (args) =>
       typeof args?.listen === "string"
         ? await readDesktopManagedLocalCredential(args.listen)
         : null,
-    start_desktop_daemon: () => startDaemon(),
+    start_desktop_daemon: async () => markForkLaunched(await startDaemon()),
     stop_desktop_daemon: (args) =>
       stopDesktopDaemon(
         parseDesktopDaemonStopReason(args),
@@ -539,10 +606,14 @@ export function createDaemonCommandHandlers(options?: {
       attachments.writeAttachmentBase64(args ?? {}, context?.senderWebContentsId),
     write_attachment_bytes: (args, context) =>
       attachments.writeAttachmentBytes(args ?? {}, context?.senderWebContentsId),
+    append_attachment_bytes: (args, context) =>
+      attachments.appendAttachmentBytes(args ?? {}, context?.senderWebContentsId),
     copy_attachment_file: (args, context) =>
       attachments.copyAttachmentFileToManagedStorage(args ?? {}, context?.senderWebContentsId),
     read_file_base64: (args, context) =>
       attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
+    read_file_range: (args, context) =>
+      attachments.readManagedFileRange(args ?? {}, context?.senderWebContentsId),
     delete_attachment_file: (args, context) =>
       attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
     garbage_collect_attachment_files: (args, context) =>
@@ -578,6 +649,22 @@ export function createDaemonCommandHandlers(options?: {
           await stopDesktopDaemon("app_update");
         },
       );
+    },
+    // Fork-only (docs/fork-updates.md): which fork build this app is, its Restart button, and
+    // the background download that makes Restart quick.
+    get_fork_build: () => (app.isPackaged ? readForkBuild(process.resourcesPath) : null),
+    install_fork_update: () => getForkUpdater().install(),
+    get_fork_update_state: () => getForkUpdater().state(),
+    prefetch_fork_update: (args) =>
+      typeof args?.buildId === "string" && args.buildId
+        ? getForkUpdater().prefetch(args.buildId)
+        : getForkUpdater().prefetchState(),
+    get_fork_prefetch_state: () => getForkUpdater().prefetchState(),
+    // GitHub mode only (any fork Mac but the owner's): what the `mac-updates` feed says. Null in
+    // script mode, so the app keeps asking the build host alone.
+    get_fork_github_status: async () => {
+      getForkUpdater();
+      return forkGithubUpdater ? await forkGithubUpdater.status() : null;
     },
     get_local_daemon_version: () => getLocalDaemonVersion(),
     install_cli: () => installCli(),

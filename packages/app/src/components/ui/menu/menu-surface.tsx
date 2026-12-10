@@ -139,7 +139,10 @@ export interface MenuSurfaceProps {
   children: ReactNode;
   /** Sub pages, reachable from a `MenuSubTrigger` on the root page. */
   pages?: readonly MenuPageDefinition[];
-  /** Title shown on the sheet's root page. Sheets always have a header; popovers never do. */
+  /**
+   * Title shown on the sheet's root page. Sheets always have a header; a popover has none of its
+   * own, so a caller that wants a title there renders a `MenuLabel` as its first child.
+   */
   sheetTitle?: string;
   /** Controls on the right of the sheet's root title. */
   sheetTrailing?: ReactNode;
@@ -330,6 +333,7 @@ function MenuPopoverSurface({
               depth={depth}
               anchorRef={getAnchor(page.id)}
               minWidth={minWidth}
+              maxWidth={maxWidth}
               maxHeight={maxHeight}
               scrollable={scrollable}
               testID={testID ? `${testID}-${page.id}` : undefined}
@@ -351,6 +355,7 @@ function MenuFlyout({
   depth,
   anchorRef,
   minWidth,
+  maxWidth,
   maxHeight,
   scrollable,
   testID,
@@ -359,6 +364,7 @@ function MenuFlyout({
   depth: number;
   anchorRef: React.RefObject<View | null> | null;
   minWidth?: number;
+  maxWidth?: number;
   maxHeight?: number;
   scrollable?: boolean;
   testID?: string;
@@ -395,6 +401,7 @@ function MenuFlyout({
       align="start"
       offset={-SUBMENU_OVERLAP}
       minWidth={minWidth}
+      maxWidth={maxWidth}
       maxHeight={maxHeight}
       scrollable={Boolean(pageScrollable)}
       backdrop={false}

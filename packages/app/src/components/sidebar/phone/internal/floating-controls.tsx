@@ -22,8 +22,7 @@ import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import {
   builtinSidebarNavIcon,
   builtinSidebarNavLabelKey,
-  type PluginSidebarNavItem,
-  type SidebarPlace,
+  type SidebarArrangement,
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { PhoneMoreSheet, type PhoneMoreActions } from "./more-sheet";
@@ -51,7 +50,7 @@ export function PhoneFloatingControls({
   bottomSafeArea,
 }: {
   /** The More sheet's place. */
-  more: SidebarPlace<PluginSidebarNavItem>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   bottomSafeArea: number;
 }) {

@@ -3,9 +3,11 @@ import { z } from "zod";
 import type { PersistedConfig } from "../persisted-config.js";
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import { resolveLocalSpeechConfig } from "./providers/local/config.js";
+import { resolveElevenLabsSpeechConfig } from "./providers/elevenlabs/config.js";
 import { resolveOpenAiSpeechConfig } from "./providers/openai/config.js";
 import {
   SpeechProviderIdSchema,
+  VoiceTtsProviderIdSchema,
   type RequestedSpeechProvider,
   type RequestedSpeechProviders,
 } from "./speech-types.js";
@@ -15,6 +17,13 @@ const OptionalSpeechProviderSchema = z
   .trim()
   .toLowerCase()
   .pipe(SpeechProviderIdSchema)
+  .optional();
+
+const OptionalVoiceTtsProviderSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(VoiceTtsProviderIdSchema)
   .optional();
 
 const OptionalBooleanFlagSchema = z
@@ -40,7 +49,7 @@ const RequestedSpeechProvidersSchema = z.object({
   dictationStt: OptionalSpeechProviderSchema.default("local"),
   voiceTurnDetection: OptionalSpeechProviderSchema.default("local"),
   voiceStt: OptionalSpeechProviderSchema.default("local"),
-  voiceTts: OptionalSpeechProviderSchema.default("local"),
+  voiceTts: OptionalVoiceTtsProviderSchema.default("local"),
 });
 
 // Dictation is on unless turned off. Voice mode is opt-in: it downloads its own models and
@@ -115,10 +124,10 @@ function buildFeatureProviderInputs(params: {
   };
 }
 
-function buildRequestedFeatureProvider(
+function buildRequestedFeatureProvider<Id extends string>(
   inputs: FeatureProviderInputs,
-  parsedValue: z.infer<typeof SpeechProviderIdSchema>,
-): RequestedSpeechProvider {
+  parsedValue: Id,
+): RequestedSpeechProvider<Id> {
   return {
     provider: parsedValue,
     explicit: inputs.configuredValue !== undefined,
@@ -176,6 +185,12 @@ export function resolveSpeechConfig(params: {
     providers,
   });
 
+  const elevenlabs = resolveElevenLabsSpeechConfig({
+    env: params.env,
+    persisted: params.persisted,
+    providers,
+  });
+
   return {
     openai,
     speech: {
@@ -183,6 +198,7 @@ export function resolveSpeechConfig(params: {
       localModelsDir: local.modelsDir,
       sttLanguages: local.sttLanguages,
       ...(local.local ? { local: local.local } : {}),
+      ...(elevenlabs ? { elevenlabs } : {}),
     },
   };
 }

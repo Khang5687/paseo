@@ -83,6 +83,8 @@ vi.mock("@xterm/addon-ligatures", () => ({
 const RouterPassthrough = ({ children }: { children?: React.ReactNode }) => children;
 
 vi.mock("expo-router", () => ({
+  DefaultTheme: { dark: false, colors: {}, fonts: {} },
+  ThemeProvider: RouterPassthrough,
   Redirect: () => null,
   Stack: Object.assign(RouterPassthrough, {
     Screen: () => null,

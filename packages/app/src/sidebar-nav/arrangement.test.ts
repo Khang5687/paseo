@@ -70,15 +70,24 @@ function apply(
   return { ...from, preferences: { ...from.preferences, ...change } };
 }
 
+/** Fork: More's built-in rows, Notes (hidden until ticked on compact), Spend and Saved. */
+const MORE_BUILTIN_ROWS = [
+  { key: "notes", move: null },
+  { key: "spend", move: null },
+  { key: "saved", move: null },
+];
+
 describe("arrangeSidebarItems on compact", () => {
-  it("lists only Usage on a stock phone", () => {
+  it("lists Usage, and the fork's More rows, on a stock phone", () => {
     const stock = sources({});
     const arrangement = arrangeSidebarItems("compact", stock);
 
     expect(listed("compact", stock)).toEqual([
       { place: "listTop", rows: [{ key: "usage", move: null }] },
+      { place: "more", rows: MORE_BUILTIN_ROWS },
     ]);
     expect(shownKeys(arrangement.listTop)).toEqual(["usage"]);
+    expect(shownKeys(arrangement.more)).toEqual(["spend", "saved"]);
   });
 
   it("keeps Usage listed under Top of list when the user switches it off", () => {
@@ -87,8 +96,20 @@ describe("arrangeSidebarItems on compact", () => {
 
     expect(listed("compact", off)).toEqual([
       { place: "listTop", rows: [{ key: "usage", move: null }] },
+      { place: "more", rows: MORE_BUILTIN_ROWS },
     ]);
     expect(shownKeys(arrangement.listTop)).toEqual([]);
+  });
+
+  it("shows Notes in More once the user ticks it, and keeps it hidden on compact only by default", () => {
+    const ticked = sources({ header: [{ key: "notes", visible: true }] });
+
+    expect(shownKeys(arrangeSidebarItems("compact", ticked).more)).toEqual([
+      "notes",
+      "spend",
+      "saved",
+    ]);
+    expect(shownKeys(arrangeSidebarItems("wide", sources({})).header)).toContain("notes");
   });
 
   it("lists header plugins under Plugins and footer plugins under More, ordered among themselves", () => {
@@ -112,10 +133,10 @@ describe("arrangeSidebarItems on compact", () => {
           { key: deploysKey, move: [true, false] },
         ],
       },
-      { place: "more", rows: [{ key: linearKey, move: null }] },
+      { place: "more", rows: [...MORE_BUILTIN_ROWS, { key: linearKey, move: null }] },
     ]);
     expect(shownKeys(arrangement.plugins)).toEqual([inboxKey]);
-    expect(shownKeys(arrangement.more)).toEqual([linearKey]);
+    expect(shownKeys(arrangement.more)).toEqual(["spend", "saved", linearKey]);
   });
 
   it("gives no arrows to a place with nothing to reorder", () => {
@@ -124,12 +145,8 @@ describe("arrangeSidebarItems on compact", () => {
     expect(listed("compact", from)).toEqual([
       { place: "listTop", rows: [{ key: "usage", move: null }] },
       { place: "plugins", rows: [{ key: inboxKey, move: null }] },
-      { place: "more", rows: [{ key: linearKey, move: null }] },
+      { place: "more", rows: [...MORE_BUILTIN_ROWS, { key: linearKey, move: null }] },
     ]);
-    expect(listed("wide", sources({}))[1]).toEqual({
-      place: "footer",
-      rows: [{ key: "usage", move: null }],
-    });
   });
 
   it("types each place by what it holds", () => {
@@ -137,7 +154,6 @@ describe("arrangeSidebarItems on compact", () => {
 
     expectTypeOf(shownSidebarItems(arrangement.listTop)[0]!.id).toEqualTypeOf<"usage">();
     expectTypeOf(shownSidebarItems(arrangement.plugins)).toEqualTypeOf<PluginSidebarNavItem[]>();
-    expectTypeOf(shownSidebarItems(arrangement.more)).toEqualTypeOf<PluginSidebarNavItem[]>();
   });
 });
 
@@ -210,6 +226,8 @@ describe("moveSidebarItem", () => {
       "new-workspace",
       "schedules",
       "search",
+      "notes",
+      "spend",
       inboxKey,
     ]);
   });
@@ -229,7 +247,10 @@ describe("setSidebarItemVisible", () => {
 
     expect(change.header).toBeUndefined();
     expect(shownKeys(arrangeSidebarItems("compact", apply(from, change)).listTop)).toEqual([]);
-    expect(shownKeys(arrangeSidebarItems("wide", apply(from, change)).footer)).toEqual([linearKey]);
+    expect(shownKeys(arrangeSidebarItems("wide", apply(from, change)).footer)).toEqual([
+      "saved",
+      linearKey,
+    ]);
   });
 });
 
@@ -242,13 +263,16 @@ describe("arrangeSidebarItems on wide", () => {
           { key: "new-workspace", move: [false, true] },
           { key: "search", move: [true, true] },
           { key: "schedules", move: [true, true] },
+          { key: "notes", move: [true, true] },
+          { key: "spend", move: [true, true] },
           { key: inboxKey, move: [true, false] },
         ],
       },
       {
         place: "footer",
         rows: [
-          { key: "usage", move: [false, true] },
+          { key: "saved", move: [false, true] },
+          { key: "usage", move: [true, true] },
           { key: linearKey, move: [true, false] },
         ],
       },
@@ -261,7 +285,7 @@ describe("arrangeSidebarItems on wide", () => {
       sources({ header: [{ key: "schedules", visible: false }] }),
     );
 
-    expect(shownKeys(arrangement.header)).toEqual(["new-workspace", "search"]);
+    expect(shownKeys(arrangement.header)).toEqual(["new-workspace", "search", "notes", "spend"]);
   });
 
   it("types each place by its section", () => {

@@ -66,14 +66,15 @@ import { hasSoftwareKeyboard } from "@/keyboard";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useShallow } from "zustand/shallow";
 import ArrowRightLeft from "lucide-react-native/icons/arrow-right-left";
-import Square from "lucide-react-native/icons/square";
 import AudioLines from "lucide-react-native/icons/audio-lines";
 import CircleDot from "lucide-react-native/icons/circle-dot";
+import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
 import FileText from "lucide-react-native/icons/file-text";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import ImageIcon from "lucide-react-native/icons/image";
-import ClipboardPaste from "lucide-react-native/icons/clipboard-paste";
+import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Paperclip from "lucide-react-native/icons/paperclip";
+import Square from "lucide-react-native/icons/square";
 import * as Clipboard from "expo-clipboard";
 import { FOOTER_HEIGHT } from "@/constants/layout";
 import {
@@ -113,6 +114,14 @@ import {
   uploadFileAttachments,
   type AttachmentPersister,
 } from "@/composer/actions";
+import {
+  inlineRefLabels,
+  insertInlineRefTokens,
+  inlineRefId,
+  isInlineRefAttachment,
+  reconcileInlineRefEdit,
+  removeInlineRefs,
+} from "@/composer/attachments/inline-refs";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -144,7 +153,7 @@ import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { useIsInputLive } from "./input/use-input-live";
 import type { MessageInputKeyboardActionKind } from "./input/state";
-import { resolveActiveSendBehavior } from "./input/state";
+import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
@@ -162,7 +171,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { RenderProfile } from "@/utils/render-profiler";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
 import { isWeb, isNative } from "@/constants/platform";
-import type { ForgeSearchItem } from "@getpaseo/protocol/messages";
+import type { ActiveTurnBehavior, ForgeSearchItem } from "@getpaseo/protocol/messages";
 import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import type {
   AttachmentMetadata,
@@ -172,7 +181,10 @@ import type {
   WorkspaceComposerAttachment,
 } from "@/attachments/types";
 import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
-import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import {
+  applySendOriginalToImages,
+  resolveComposerAttachmentSubmitFormat,
+} from "@/composer/attachments/submit";
 import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
 import type { ComposerFocusOptions } from "@/composer/model";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -186,6 +198,7 @@ import { ComposerInputCap } from "@/composer/dock";
 import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
+import { AttachmentTray, resolveAttachmentTrayLayout } from "@/composer/attachments/tray";
 import { getFileTypeLabel } from "@/attachments/file-types";
 import { ComposerGithubPicker } from "./github-picker";
 import {
@@ -344,11 +357,10 @@ interface RenderLeftContentArgs {
   focusInput: () => void;
   isCompactLayout: boolean;
   showAgentControls: boolean;
-  showToolbar: boolean;
 }
 
 function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
-  const { agentControls, agentId, serverId, focusInput, isCompactLayout, showToolbar } = args;
+  const { agentControls, agentId, serverId, focusInput, isCompactLayout } = args;
   if (!args.showAgentControls) return null;
   if (resolveAgentControlsMode(agentControls) === "draft" && agentControls) {
     return (
@@ -358,7 +370,6 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
         draftId={agentId}
         serverId={serverId}
         isCompactLayout={isCompactLayout}
-        showToolbar={showToolbar}
       />
     );
   }
@@ -368,7 +379,6 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
       serverId={serverId}
       onDropdownClose={focusInput}
       isCompactLayout={isCompactLayout}
-      showToolbar={showToolbar}
     />
   );
 }
@@ -385,6 +395,8 @@ interface RenderAttachmentTrayArgs {
   isComposerLocked: boolean;
   handleOpenAttachment: (attachment: ComposerAttachment) => void;
   handleRemoveAttachment: (index: number) => void;
+  inlineRefsEnabled: boolean;
+  isCompact: boolean;
   labels: {
     openImage: string;
     removeImage: string;
@@ -402,16 +414,24 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
     isComposerLocked,
     handleOpenAttachment,
     handleRemoveAttachment,
+    inlineRefsEnabled,
+    isCompact,
     labels,
   } = args;
-  if (selectedAttachments.length === 0 && pendingFiles.length === 0) return null;
+  const count = selectedAttachments.length + pendingFiles.length;
+  if (count === 0) return null;
+  const refLabels = inlineRefsEnabled ? inlineRefLabels(selectedAttachments) : null;
   return (
-    <View style={styles.attachmentTray} testID="composer-attachment-tray">
+    <AttachmentTray
+      layout={resolveAttachmentTrayLayout({ compact: isCompact, count })}
+      count={count}
+    >
       {selectedAttachments.map((attachment, index) =>
         renderComposerAttachmentPill({
           serverId,
           attachment,
           index,
+          refNumber: refLabels?.get(index)?.replace(/^\S+ /, ""),
           disabled: isComposerLocked,
           onOpen: handleOpenAttachment,
           onRemove: handleRemoveAttachment,
@@ -427,7 +447,7 @@ function renderAttachmentTray(args: RenderAttachmentTrayArgs): ReactElement | nu
           />
         </AttachmentFrame>
       ))}
-    </View>
+    </AttachmentTray>
   );
 }
 
@@ -435,6 +455,7 @@ interface RenderComposerAttachmentPillArgs {
   serverId: string;
   attachment: ComposerAttachment;
   index: number;
+  refNumber?: string;
   disabled: boolean;
   onOpen: (attachment: ComposerAttachment) => void;
   onRemove: (index: number) => void;
@@ -442,13 +463,14 @@ interface RenderComposerAttachmentPillArgs {
 }
 
 function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): ReactElement {
-  const { attachment, index, disabled, onOpen, onRemove, labels } = args;
+  const { attachment, index, refNumber, disabled, onOpen, onRemove, labels } = args;
   if (attachment.kind === "image") {
     return (
       <ImageAttachmentPill
         key={attachment.metadata.id}
         attachment={attachment}
         index={index}
+        refNumber={refNumber}
         disabled={disabled}
         onOpen={onOpen}
         onRemove={onRemove}
@@ -463,6 +485,7 @@ function renderComposerAttachmentPill(args: RenderComposerAttachmentPillArgs): R
         key={attachment.attachment.id}
         attachment={attachment}
         index={index}
+        refNumber={refNumber}
         disabled={disabled}
         onRemove={onRemove}
         removeLabel={labels.removeFile}
@@ -663,6 +686,7 @@ function resolveMessageInputPassthroughAction(
 interface ImageAttachmentPillProps {
   attachment: Extract<ComposerAttachment, { kind: "image" }>;
   index: number;
+  refNumber: string | undefined;
   disabled: boolean;
   onOpen: (attachment: ComposerAttachment) => void;
   onRemove: (index: number) => void;
@@ -673,6 +697,7 @@ interface ImageAttachmentPillProps {
 function ImageAttachmentPill({
   attachment,
   index,
+  refNumber,
   disabled,
   onOpen,
   onRemove,
@@ -694,7 +719,7 @@ function ImageAttachmentPill({
       removeAccessibilityLabel={removeLabel}
       disabled={disabled}
     >
-      <AttachmentThumbnail metadata={attachment.metadata} />
+      <AttachmentThumbnail metadata={attachment.metadata} badge={refNumber} />
     </AttachmentPill>
   );
 }
@@ -754,6 +779,7 @@ function GithubAttachmentPill({
 interface FileAttachmentPillProps {
   attachment: Extract<ComposerAttachment, { kind: "file" }>;
   index: number;
+  refNumber: string | undefined;
   disabled: boolean;
   onRemove: (index: number) => void;
   removeLabel: string;
@@ -762,6 +788,7 @@ interface FileAttachmentPillProps {
 function FileAttachmentPill({
   attachment,
   index,
+  refNumber,
   disabled,
   onRemove,
   removeLabel,
@@ -783,7 +810,9 @@ function FileAttachmentPill({
       <AttachmentLabel
         icon={filePillIcon}
         title={fileName}
-        subtitle={getFileTypeLabel(fileName) ?? t("message.attachments.file")}
+        subtitle={[refNumber, getFileTypeLabel(fileName) ?? t("message.attachments.file")]
+          .filter(Boolean)
+          .join(" · ")}
       />
     </AttachmentPill>
   );
@@ -898,6 +927,8 @@ interface ComposerProps {
    * `inputMode`.
    */
   editingSession?: ComposerEditingSession;
+  /** Quiet controls drawn just above the input, inside the composer's width (hidden in fullscreen). */
+  topAccessory?: React.ReactNode;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
   error?: string | null;
 }
@@ -1048,14 +1079,13 @@ interface ComposerVoiceModeButtonProps {
   t: TFunction;
 }
 
-/** Whether voice mode can take the trailing disc; MessageInput decides when it does. */
+/** Whether voice mode is offered. It takes the trailing disc when idle, and sits beside Stop during a run. */
 function offersVoiceMode(input: {
   isVoiceModeForAgent: boolean;
   hasAgent: boolean;
-  isAgentRunning: boolean;
   showVoice: boolean;
 }): boolean {
-  return input.showVoice && !input.isVoiceModeForAgent && input.hasAgent && !input.isAgentRunning;
+  return input.showVoice && !input.isVoiceModeForAgent && input.hasAgent;
 }
 
 function ComposerVoiceModeButton({
@@ -1210,11 +1240,13 @@ function ComposerContentImpl({
   readOnly = false,
   submitLabel,
   placeholder,
+  topAccessory,
 }: ComposerContentProps) {
   const mode = resolveComposerInputMode(inputMode);
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
+  const supportsAgentFork = useHostFeature(serverId, "agentFork");
   const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
   const toast = useToast();
   const toastErrorRef = useRef(toast.error);
@@ -1551,7 +1583,11 @@ function ComposerContentImpl({
   /** Runs `text` as a client command when it is one; false sends it to the agent. */
   const runComposerClientCommand = useCallback(
     (text: string, hasAttachments: boolean): boolean => {
-      const clientSlashCommand = resolveClientSlashCommand({ text, hasAttachments });
+      const clientSlashCommand = resolveClientSlashCommand({
+        text,
+        hasAttachments,
+        supportsAgentFork,
+      });
       if (clientSlashCommand && runClientSlashCommand(clientSlashCommand)) return true;
       const pluginSlashCommand = resolvePluginClientSlashCommand({
         text,
@@ -1561,10 +1597,18 @@ function ComposerContentImpl({
       runPluginClientSlashCommand(pluginSlashCommand, hasAttachments);
       return true;
     },
-    [pluginClientSlashCommands, runClientSlashCommand, runPluginClientSlashCommand],
+    [
+      pluginClientSlashCommands,
+      runClientSlashCommand,
+      runPluginClientSlashCommand,
+      supportsAgentFork,
+    ],
   );
 
   const { pickImages } = useImageAttachmentPicker();
+  // "Send original size" from the attach menu: applies to the next message that carries pictures,
+  // then turns itself off. Off by default and never remembered across composers or restarts.
+  const [sendOriginalImages, setSendOriginalImages] = useState(false);
   const { pickFiles } = useFilePicker();
   const agentIdRef = useRef(agentId);
   const sendAgentMessageRef = useRef<
@@ -1578,21 +1622,77 @@ function ComposerContentImpl({
   >(null);
   const onSubmitMessageRef = useRef(onSubmitMessage);
 
+  // COMPAT(inlineAttachmentRefs): older hosts do not label attachments, so their drafts get no
+  // inline tokens.
+  const inlineRefsEnabled = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.inlineAttachmentRefs === true,
+  );
+  // Picks and pastes finish asynchronously; numbering reads the latest list, not a render's.
+  const latestAttachmentsRef = useRef(attachments);
+  latestAttachmentsRef.current = attachments;
+
+  const appendAttachments = useCallback(
+    (added: UserComposerAttachment[]) => {
+      const before = latestAttachmentsRef.current;
+      const after = [...before, ...added];
+      const input = messageInputRef.current;
+      if (inlineRefsEnabled && input) {
+        const labels = inlineRefLabels(after);
+        const addedLabels = added.flatMap((_, offset) => labels.get(before.length + offset) ?? []);
+        if (addedLabels.length > 0) {
+          const next = insertInlineRefTokens({ ...input.getInputSnapshot(), labels: addedLabels });
+          input.replaceText(next.text, next.selection);
+        }
+      }
+      latestAttachmentsRef.current = after;
+      setSelectedAttachments((prev) => [...prev, ...added]);
+    },
+    [inlineRefsEnabled, setSelectedAttachments],
+  );
+
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
-      setSelectedAttachments((prev) => [
-        ...prev,
-        ...images.map((metadata) => ({ kind: "image" as const, metadata })),
-      ]);
+      appendAttachments(images.map((metadata) => ({ kind: "image" as const, metadata })));
     },
-    [setSelectedAttachments],
+    [appendAttachments],
   );
 
   const addFiles = useCallback(
     (files: UserComposerAttachment[]) => {
-      setSelectedAttachments((prev) => [...prev, ...files]);
+      appendAttachments(files);
     },
-    [setSelectedAttachments],
+    [appendAttachments],
+  );
+
+  const reconcileTextEdit = useCallback(
+    (previous: string, next: string) => {
+      if (!inlineRefsEnabled) return null;
+      const reconciled = reconcileInlineRefEdit({
+        previous,
+        next,
+        attachments: latestAttachmentsRef.current,
+      });
+      if (!reconciled) return null;
+      const kept = new Set(reconciled.attachments);
+      const removed = latestAttachmentsRef.current.filter((attachment) => !kept.has(attachment));
+      if (removed.length > 0) {
+        void deleteAttachments(
+          removed.flatMap((attachment) =>
+            attachment.kind === "image" ? [attachment.metadata] : [],
+          ),
+        );
+        // The attachment store may hand back copies, so match on ids rather than identity.
+        const removedIds = new Set(removed.flatMap((attachment) => inlineRefId(attachment) ?? []));
+        const keep = (attachment: ComposerAttachment) => {
+          const id = inlineRefId(attachment);
+          return id === null || !removedIds.has(id);
+        };
+        latestAttachmentsRef.current = latestAttachmentsRef.current.filter(keep);
+        setSelectedAttachments((prev) => prev.filter(keep));
+      }
+      return { text: reconciled.text, selection: reconciled.selection };
+    },
+    [inlineRefsEnabled, setSelectedAttachments],
   );
 
   const focusInput = useCallback(() => {
@@ -1634,8 +1734,13 @@ function ComposerContentImpl({
     onFocusInput?.(focusInput);
   }, [focusInput, onFocusInput]);
 
+  const sendNowBehavior = resolveSendNowBehavior(appSettings);
   const submitMessage = useCallback(
-    async (text: string, submitAttachments: ComposerAttachment[]) => {
+    async (
+      text: string,
+      submitAttachments: ComposerAttachment[],
+      activeTurnBehavior: ActiveTurnBehavior = sendNowBehavior,
+    ) => {
       onMessageSent?.();
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
@@ -1648,10 +1753,10 @@ function ComposerContentImpl({
         agentIdRef.current,
         text,
         submitAttachments,
-        appSettings.sendBehavior === "steer" ? "steer" : "interrupt",
+        activeTurnBehavior,
       );
     },
-    [appSettings.sendBehavior, cwd, onMessageSent, t],
+    [sendNowBehavior, cwd, onMessageSent, t],
   );
 
   useEffect(() => {
@@ -1731,7 +1836,7 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [appSettings.sendBehavior, client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
+  }, [client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1759,6 +1864,13 @@ function ComposerContentImpl({
   const activeSendBehavior = resolveActiveSendBehavior(
     appSettings.sendBehavior,
     hasPendingPermission,
+    supportsQueue,
+  );
+  // The alternate send is a deliberate choice, so a pending permission does not turn its queue
+  // into an interrupt: the host holds the message until the turn ends, as upstream's Mod+Enter does.
+  const activeAlternateSendBehavior = resolveActiveSendBehavior(
+    appSettings.alternateSendBehavior,
+    false,
     supportsQueue,
   );
   const hasAgent = agentState.status !== null;
@@ -1792,6 +1904,7 @@ function ComposerContentImpl({
       outgoingMessage: string,
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
+      activeTurnBehavior?: ActiveTurnBehavior,
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -1814,7 +1927,7 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments);
+          await submitMessage(submitText, submitAttachments, activeTurnBehavior);
         },
         clearDraft,
         getDraftRevision,
@@ -1833,6 +1946,12 @@ function ComposerContentImpl({
         result,
         outgoingAttachments,
       });
+      if (
+        (result === "submitted" || result === "queued") &&
+        outgoingAttachments.some((attachment) => attachment.kind === "image")
+      ) {
+        setSendOriginalImages(false);
+      }
     },
     [
       allowEmptySubmit,
@@ -1855,13 +1974,21 @@ function ComposerContentImpl({
 
   const handleSubmit = useCallback(
     (payload: MessagePayload) => {
-      const outgoingAttachments = buildOutgoingAttachments(attachments);
+      const outgoingAttachments = applySendOriginalToImages(
+        buildOutgoingAttachments(attachments),
+        sendOriginalImages,
+      );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
       }
-      void sendMessageWithContent(payload.text, outgoingAttachments, payload.forceSend);
+      void sendMessageWithContent(
+        payload.text,
+        outgoingAttachments,
+        payload.forceSend,
+        payload.activeTurnBehavior,
+      );
     },
     [
       attachments,
@@ -1869,6 +1996,7 @@ function ComposerContentImpl({
       buildOutgoingAttachments,
       runComposerClientCommand,
       sendMessageWithContent,
+      sendOriginalImages,
     ],
   );
 
@@ -2022,11 +2150,30 @@ function ComposerContentImpl({
       if (didRemoveWorkspaceAttachment) {
         return;
       }
+      const input = messageInputRef.current;
+      const removedAttachment = latestAttachmentsRef.current[index];
+      if (
+        inlineRefsEnabled &&
+        input &&
+        removedAttachment &&
+        isInlineRefAttachment(removedAttachment)
+      ) {
+        const snapshot = input.getInputSnapshot();
+        const next = removeInlineRefs({
+          text: snapshot.text,
+          attachments: latestAttachmentsRef.current,
+          removed: new Set([index]),
+          caret: snapshot.selection.start,
+        });
+        if (next.text !== snapshot.text) {
+          input.replaceText(next.text, { start: next.caret, end: next.caret });
+        }
+      }
       setSelectedAttachments((prev) =>
         removeComposerAttachmentAtIndex({ attachments: prev, index, deleteAttachments }),
       );
     },
-    [removeAttachment, selectedAttachments, setSelectedAttachments],
+    [inlineRefsEnabled, removeAttachment, selectedAttachments, setSelectedAttachments],
   );
 
   const handleOpenAttachment = useCallback(
@@ -2169,7 +2316,6 @@ function ComposerContentImpl({
       offersVoiceMode({
         isVoiceModeForAgent,
         hasAgent,
-        isAgentRunning,
         showVoice: mode.showVoice,
       }) ? (
         <View style={styles.rightControls}>
@@ -2188,7 +2334,6 @@ function ComposerContentImpl({
       toolbarGlyph,
       handleToggleRealtimeVoice,
       hasAgent,
-      isAgentRunning,
       isConnected,
       isVoiceModeForAgent,
       isVoiceSwitching,
@@ -2279,6 +2424,16 @@ function ComposerContentImpl({
     }
     items.push(
       {
+        id: "send-original-size",
+        label: t("composer.attachments.sendOriginalSize"),
+        description: t("composer.attachments.sendOriginalSizeDescription"),
+        icon: <ThemedMaximize size={ICON_SIZE.md} uniProps={iconForegroundMutedMapping} />,
+        checked: sendOriginalImages,
+        onSelect: () => {
+          setSendOriginalImages((current) => !current);
+        },
+      },
+      {
         id: "github",
         label: t("composer.attachments.addIssueOrPr", {
           context: forgePresentation.changeRequestContext,
@@ -2305,6 +2460,7 @@ function ComposerContentImpl({
     handlePickFile,
     handlePickImage,
     pluginAttachments.menuItems,
+    sendOriginalImages,
     t,
   ]);
 
@@ -2331,7 +2487,6 @@ function ComposerContentImpl({
       focusInput,
       isCompactLayout,
       showAgentControls: mode.showAgentControls,
-      showToolbar: !isFullscreen,
     });
     return controls ? (
       <ComposerInputProvider value={composerInput}>{controls}</ComposerInputProvider>
@@ -2342,7 +2497,6 @@ function ComposerContentImpl({
     composerInput,
     focusInput,
     isCompactLayout,
-    isFullscreen,
     mode.showAgentControls,
     serverId,
   ]);
@@ -2418,6 +2572,8 @@ function ComposerContentImpl({
         isComposerLocked,
         handleOpenAttachment,
         handleRemoveAttachment,
+        inlineRefsEnabled,
+        isCompact: isCompactFormFactor,
         labels: {
           openImage: t("composer.attachments.openImage"),
           removeImage: t("composer.attachments.removeImage"),
@@ -2431,6 +2587,8 @@ function ComposerContentImpl({
     [
       handleOpenAttachment,
       handleRemoveAttachment,
+      inlineRefsEnabled,
+      isCompactFormFactor,
       isComposerLocked,
       serverId,
       selectedAttachments,
@@ -2561,6 +2719,7 @@ function ComposerContentImpl({
         submissionError={sendErrorNode}
         value={textSource.getSnapshot()}
         onChangeText={setUserInput}
+        reconcileTextEdit={reconcileTextEdit}
         onSubmit={handleSubmit}
         hasExternalContent={hasExternalContent}
         allowEmptySubmit={allowEmptySubmit}
@@ -2591,6 +2750,7 @@ function ComposerContentImpl({
         voiceAgentId={agentId}
         isAgentRunning={isAgentRunning}
         defaultSendBehavior={activeSendBehavior}
+        alternateSendBehavior={activeAlternateSendBehavior}
         sendShortcut={appSettings.sendShortcut}
         onQueue={supportsQueue ? handleQueue : undefined}
         onSubmitLoadingPress={submitLoadingPressHandler}
@@ -2640,6 +2800,7 @@ function ComposerContentImpl({
           onLayout={handleDockLayout}
         >
           <View style={inputAreaContentStyle}>
+            {isFullscreen ? null : topAccessory}
             {!isFullscreen && hasAgent && supportsQueue ? (
               <ComposerQueueTrack
                 serverId={serverId}
@@ -2802,11 +2963,6 @@ const styles = StyleSheet.create((theme: Theme) => ({
   discPressed: {
     opacity: 0.7,
   },
-  attachmentTray: {
-    flexDirection: "row",
-    gap: theme.spacing[2],
-    flexWrap: "wrap",
-  },
   tooltipRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -2853,6 +3009,7 @@ const ThemedCircleDot = withUnistyles(CircleDot);
 const ThemedAudioLines = withUnistyles(AudioLines);
 const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedImageIcon = withUnistyles(ImageIcon);
+const ThemedMaximize = withUnistyles(Maximize2);
 const ThemedClipboardPaste = withUnistyles(ClipboardPaste);
 const ThemedFileText = withUnistyles(FileText);
 const iconForegroundMapping = (theme: Theme) => ({ color: theme.colors.foreground });

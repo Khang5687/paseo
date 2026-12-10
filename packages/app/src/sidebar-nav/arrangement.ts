@@ -86,9 +86,15 @@ const ARRANGEMENTS = {
       title: "settings.appearance.sidebar.plugins.title",
       holdings: [pluginItems("header")],
     },
+    // Fork: Notes, Spend and Saved on this device sit in More with the footer plugins.
     more: {
       title: "settings.appearance.sidebar.more.title",
-      holdings: [pluginItems("footer")],
+      holdings: [
+        builtinItem("header", "notes"),
+        builtinItem("header", "spend"),
+        builtinItem("footer", "saved"),
+        pluginItems("footer"),
+      ],
     },
   },
   wide: {
@@ -142,12 +148,13 @@ export type SidebarPreferenceChange = Partial<Record<SidebarSection, SidebarNavP
 
 type Sections = { [Section in SidebarSection]: SidebarNavItem<Section>[] };
 
-function resolveSections(sources: SidebarItemSources): Sections {
+function resolveSections(sources: SidebarItemSources, layout: SidebarLayout): Sections {
   const resolve = <Section extends SidebarSection>(section: Section) =>
     resolveSidebarNavItems({
       section,
       pluginGroups: sources.pluginGroups[section],
       preferences: sources.preferences[section],
+      compact: layout === "compact",
     });
   return { header: resolve("header"), footer: resolve("footer") };
 }
@@ -177,7 +184,7 @@ export function arrangeSidebarItems<L extends SidebarLayout>(
   layout: L,
   sources: SidebarItemSources,
 ): SidebarArrangement<L> {
-  const sections = resolveSections(sources);
+  const sections = resolveSections(sources, layout);
   const places = Object.entries(placeDefinitions(layout)).map(
     ([id, definition]) => [id, arrangePlace(id, definition, sections)] as const,
   );
@@ -218,7 +225,7 @@ export function setSidebarItemVisible(input: {
   key: string;
   visible: boolean;
 }): SidebarPreferenceChange {
-  const sections = resolveSections(input.sources);
+  const sections = resolveSections(input.sources, input.layout);
   const found = findHeldItem(input.layout, sections, input.placeId, input.key);
   if (!found) return {};
   return {
@@ -242,7 +249,7 @@ export function moveSidebarItem(input: {
   key: string;
   direction: "up" | "down";
 }): SidebarPreferenceChange {
-  const sections = resolveSections(input.sources);
+  const sections = resolveSections(input.sources, input.layout);
   const found = findHeldItem(input.layout, sections, input.placeId, input.key);
   if (!found || !reorderable(found.holding, found.held)) return {};
   return {

@@ -1,11 +1,37 @@
 import * as Notifications from "expo-notifications";
+import { i18n } from "@/i18n/i18next";
+import { SPEND_WARNING_CATEGORY, SPEND_WARNING_PAUSE_ACTION } from "./model";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
 function toTap(response: Notifications.NotificationResponse): NotificationTap {
+  const action =
+    response.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER
+      ? undefined
+      : response.actionIdentifier;
   return {
     id: response.notification.request.identifier,
     data: response.notification.request.content.data,
+    ...(action ? { action } : {}),
   };
+}
+
+/**
+ * The spend warning's Open and Pause it buttons (docs/spend.md). Both bring the app forward: the
+ * pause needs the host connection, which only the running app has.
+ */
+function registerSpendWarningCategory(): void {
+  void Notifications.setNotificationCategoryAsync(SPEND_WARNING_CATEGORY, [
+    {
+      identifier: "open",
+      buttonTitle: i18n.t("spend.push.open", { defaultValue: "Open" }),
+      options: { opensAppToForeground: true },
+    },
+    {
+      identifier: SPEND_WARNING_PAUSE_ACTION,
+      buttonTitle: i18n.t("spend.push.pause", { defaultValue: "Pause it" }),
+      options: { opensAppToForeground: true },
+    },
+  ]).catch(() => {});
 }
 
 export function createNotificationOpenSource(): NotificationOpenSource {
@@ -18,6 +44,7 @@ export function createNotificationOpenSource(): NotificationOpenSource {
       shouldSetBadge: false,
     }),
   });
+  registerSpendWarningCategory();
   return {
     subscribe(onTap) {
       const subscription = Notifications.addNotificationResponseReceivedListener((response) =>

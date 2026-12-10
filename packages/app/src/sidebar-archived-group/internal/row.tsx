@@ -118,7 +118,7 @@ function ArchivedRowTrailing({
   const revealsWithoutHover = useRevealsWithoutHover();
   const kebab = useOpenKebabMenuVisibility((isHovered || revealsWithoutHover) && !unarchiving);
   return (
-    <SidebarWorkspaceTrailingActionSlot reserveWidth>
+    <SidebarWorkspaceTrailingActionSlot reserveWidth="content">
       {/* A touch screen shows the menu all the time, so the time steps aside for it. */}
       <View style={revealsWithoutHover ? styles.timeBesideMenu : undefined}>
         <SidebarWorkspaceTrailingActionBase presentation={unarchiving ? "hidden" : "visible"}>

@@ -23,6 +23,7 @@ import {
   isChecksHiddenByLegacyRowItem,
   type SidebarRowItems,
 } from "@/components/sidebar/display-preferences/row-items";
+import { isNative } from "@/constants/platform";
 import {
   initialContentFontSize,
   initialUiBaseFontSize,
@@ -30,10 +31,16 @@ import {
   usesMobileContentFontMigration,
 } from "@/constants/presentation";
 import {
+  DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
+  isFileUploadLimitChoice,
+} from "@/attachments/upload-limit";
+import {
+  DEFAULT_SIGNATURE_COLOR,
   DEFAULT_CONTENT_MAX_WIDTH,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
+  type SignatureColorName,
   type ThemePreference,
 } from "@/styles/theme";
 import { z } from "zod";
@@ -64,6 +71,13 @@ export const DEFAULT_THEME_PREFERENCE = "auto" satisfies ThemePreference;
 export const DEFAULT_TERMINAL_SCROLLBACK_LINES = 10_000;
 export const MIN_TERMINAL_SCROLLBACK_LINES = 0;
 export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
+/** Saved copies of chat files are bounded by these app-local limits. */
+export const OFFLINE_FILE_LIMITS = {
+  retentionDays: { default: 30, min: 1, max: 365 },
+  maxTotalMb: { default: 2048, min: 10, max: 10_000 },
+  // Only for files saved automatically. A file saved on purpose may be PINNED_FILE_MAX_MB.
+  maxFileMb: { default: 10, min: 1, max: 64 },
+} as const;
 export function defaultUiBaseFontSize(native: boolean): number {
   return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
     .initialUiBaseFontSize;
@@ -96,7 +110,10 @@ export interface AppSettings {
   /** Which contributed theme `theme: "plugin"` selects. */
   pluginThemeId: string | null;
   language: AppLanguage;
+  /** What Send does while the agent is running. */
   sendBehavior: SendBehavior;
+  /** What the alternate send (Mod+Enter, long-press on Send) does while the agent is running. */
+  alternateSendBehavior: SendBehavior;
   serviceUrlBehavior: ServiceUrlBehavior;
   terminalScrollbackLines: number;
   uiFontFamily: string; // "" = platform default UI stack
@@ -107,6 +124,8 @@ export interface AppSettings {
   /** Numbers preserve widths saved before presets were introduced. */
   contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
+  /** Which color the app's purple marks (questions, Needs you, New dot) paint. */
+  signatureColor: SignatureColorName;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -128,7 +147,29 @@ export interface AppSettings {
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
+  /** Save files mentioned in opened chats so they open while the host is offline. */
+  offlineFilesAutoSave: boolean;
+  /** Automatic saves wait for Wi-Fi or ethernet. */
+  offlineFilesWifiOnly: boolean;
+  offlineFilesRetentionDays: number;
+  offlineFilesMaxTotalMb: number;
+  offlineFilesMaxFileMb: number;
+  /**
+   * Fork builds only (docs/fork-updates.md): download a new fork build in the background. Off,
+   * nothing downloads until the owner taps Download now, Try again, or Restart.
+   */
+  forkUpdatesAutoDownload: boolean;
+  /**
+   * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
+   * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
+   * Android folder below. A browser decides for itself and ignores this.
+   */
+  downloadAskWhere: boolean;
+  /** Android: the folder picked the first time a download needs one while asking is off. */
+  downloadFolderUri: string | null;
   notifications: NotificationPreferences;
+  /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
+  fileUploadLimitBytes: number;
 }
 
 export type AppSettingsUpdate =
@@ -161,6 +202,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   pluginThemeId: null,
   language: "system",
   sendBehavior: "steer",
+  alternateSendBehavior: "queue",
   serviceUrlBehavior: "ask",
   terminalScrollbackLines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
   uiFontFamily: "",
@@ -170,6 +212,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentWidth: "default",
   syntaxTheme: "one",
+  signatureColor: DEFAULT_SIGNATURE_COLOR,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -186,7 +229,16 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
+  offlineFilesAutoSave: isNative,
+  offlineFilesWifiOnly: true,
+  offlineFilesRetentionDays: OFFLINE_FILE_LIMITS.retentionDays.default,
+  offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
+  offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
+  forkUpdatesAutoDownload: false,
+  downloadAskWhere: true,
+  downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+  fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -200,6 +252,11 @@ function clampedNumber(min: number, max: number) {
     .unknown()
     .transform((value) => parseClampedFontSize(value, { min, max }))
     .pipe(z.number());
+}
+
+function offlineFileLimit(key: keyof typeof OFFLINE_FILE_LIMITS) {
+  const limit = OFFLINE_FILE_LIMITS[key];
+  return clampedNumber(limit.min, limit.max).catch(limit.default);
 }
 
 function sanitizedFontFamily() {
@@ -242,9 +299,11 @@ const StoredAppSettingsSchema = z
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     pluginThemeId: z.string().nullable().catch(null),
     language: z
-      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"])
+      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"])
       .catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
+    // COMPAT(alternateSendBehavior): derived for settings saved before v0.14, remove after 2027-10-29.
+    alternateSendBehavior: z.enum(["interrupt", "steer", "queue"]).optional().catch("queue"),
     serviceUrlBehavior: z.enum(["ask", "in-app", "external"]).catch("ask"),
     terminalScrollbackLines: clampedNumber(
       MIN_TERMINAL_SCROLLBACK_LINES,
@@ -270,6 +329,7 @@ const StoredAppSettingsSchema = z
     // COMPAT(contentMaxWidth): preserve the previous numeric preference.
     contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
+    signatureColor: z.enum(["purple", "orange"]).catch(DEFAULT_SIGNATURE_COLOR),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,
@@ -318,22 +378,36 @@ const StoredAppSettingsSchema = z
         legacyPullRequestsInSidePane: undefined,
       }),
     pullRequestOpenLocation: z.enum(["main", "side", "explorer"]).optional(),
+    offlineFilesAutoSave: z.boolean().catch(isNative),
+    offlineFilesWifiOnly: z.boolean().catch(true),
+    offlineFilesRetentionDays: offlineFileLimit("retentionDays"),
+    offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
+    offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
+    forkUpdatesAutoDownload: z.boolean().catch(false),
+    downloadAskWhere: z.boolean().catch(true),
+    downloadFolderUri: z.string().nullable().catch(null),
     notifications: z
       .unknown()
       .transform((value) => normalizeNotificationPreferences(value))
       .catch(DEFAULT_NOTIFICATION_PREFERENCES),
+    fileUploadLimitBytes: z
+      .number()
+      .refine(isFileUploadLimitChoice)
+      .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.
     manageBuiltInDaemon: z.boolean().optional().catch(undefined),
     releaseChannel: z.enum(["stable", "beta"]).optional().catch(undefined),
   })
+  // oxlint-disable-next-line complexity
   .transform(({ contentMaxWidth, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;
     const needsWrite =
       contentMaxWidth !== undefined ||
       (stored.uiBaseFontSize === undefined && stored.uiFontSize !== undefined) ||
-      stored.contentFontSize === undefined;
+      stored.contentFontSize === undefined ||
+      stored.alternateSendBehavior === undefined;
     const uiBaseFontSize =
       stored.uiBaseFontSize ??
       (stored.uiFontSize === undefined
@@ -350,6 +424,10 @@ const StoredAppSettingsSchema = z
     const chatDisplay = stored.chatDisplay ?? (groupsToolCalls ? "collapseToolCalls" : "full");
     return {
       ...stored,
+      // COMPAT(alternateSendBehavior): before the setting existed the alternate queued, or sent
+      // now (interrupting) when Send itself queued.
+      alternateSendBehavior:
+        stored.alternateSendBehavior ?? (stored.sendBehavior === "queue" ? "interrupt" : "queue"),
       contentWidth: stored.contentWidth ?? contentMaxWidth ?? "default",
       openInSidePane,
       pullRequestOpenLocation:

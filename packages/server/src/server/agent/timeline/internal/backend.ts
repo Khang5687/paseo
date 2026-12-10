@@ -215,6 +215,18 @@ export interface AgentTimelineBackend {
   lastItem(scope: TimelineScope): MaybePromise<AgentTimelineItem | null>;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): MaybePromise<string | null>;
+  /** The latest assistant message, when no user message came after it. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /** The text of the earliest active user message, or null when there is none. */
+  firstUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. `visit`
+   * runs inside the read, so it must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): MaybePromise<void>;
 }
 
 /** The scope has no history: it was never created, or it was deleted. */

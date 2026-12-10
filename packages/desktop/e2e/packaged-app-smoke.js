@@ -527,6 +527,23 @@ function assertDarwinAdhocAddonLibraryValidation(appPath, { runSync, arch, log, 
   }
 }
 
+const DARWIN_NO_TEAM_ID_PATTERN = /^TeamIdentifier=not set$/m;
+
+// A bundle signed without a Team ID (the fork's self-signed certificate, or ad-hoc) runs without
+// Hardened Runtime: library validation would refuse Electron Framework, whose Team ID differs.
+// Without Hardened Runtime there is no library validation and entitlements do nothing, and the
+// fork's rcodesign signature embeds none. An unsigned bundle returns false and fails the asserts.
+function isDarwinSignedWithoutTeamId(appPath, runSync) {
+  const result = runSyncChecked(runSync, "codesign", ["-d", "-v", appPath], {
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  return (
+    result.status === 0 &&
+    DARWIN_NO_TEAM_ID_PATTERN.test(`${result.stderr ?? ""}\n${result.stdout ?? ""}`)
+  );
+}
+
 function assertDarwinSigningAndLibraryValidation(appPath, deps = {}) {
   if ((deps.platform ?? process.platform) !== "darwin") {
     return;
@@ -534,6 +551,12 @@ function assertDarwinSigningAndLibraryValidation(appPath, deps = {}) {
 
   const runSync = deps.spawnSync ?? spawnSync;
   const log = deps.log ?? console.log;
+  if (isDarwinSignedWithoutTeamId(appPath, runSync)) {
+    log(
+      `Packaged desktop smoke: ${appPath} is signed without a Team ID (self-signed or ad-hoc), so it runs without Hardened Runtime; skipping the Hardened Runtime, entitlement and Library Validation checks`,
+    );
+    return;
+  }
   assertDarwinBundleEntitlements(appPath, { runSync, log });
   assertDarwinAdhocAddonLibraryValidation(appPath, {
     runSync,

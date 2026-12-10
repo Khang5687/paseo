@@ -7,6 +7,7 @@ import type pino from "pino";
 
 import type {
   SpeechStreamResult,
+  SpeechSynthesisOptions,
   SpeechToTextProvider,
   StreamingTranscriptionSession,
   TextToSpeechProvider,
@@ -126,6 +127,8 @@ function summarizeWorkerRequest(message: LocalSpeechWorkerRequest): Record<strin
     case "session.clear":
     case "session.flush":
     case "session.reset":
+    case "session.confirm":
+    case "session.smart_end":
     case "session.close":
       return { sessionId: message.sessionId };
     case "stt.transcribe":
@@ -202,11 +205,15 @@ export class LocalSpeechWorkerClient {
     this.forkWorker = options.forkWorker ?? (() => forkLocalSpeechWorker());
   }
 
-  async synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
+  async synthesizeSpeech(
+    text: string,
+    options?: SpeechSynthesisOptions,
+  ): Promise<SpeechStreamResult> {
     const result = await this.sendRequest<LocalSpeechTtsResult>({
       type: "tts.synthesize",
       config: this.config,
       text,
+      ...(options?.speed !== undefined ? { speed: options.speed } : {}),
     });
     return {
       stream: Readable.from([workerBytesToBuffer(result.audio)]),
@@ -277,6 +284,18 @@ export class LocalSpeechWorkerClient {
 
   resetSession(sessionId: string): void {
     void this.sendRequest({ type: "session.reset", sessionId }).catch((err) => {
+      this.emitSessionError(sessionId, err);
+    });
+  }
+
+  setSessionSpeechConfirmMs(sessionId: string, confirmMs: number | null): void {
+    void this.sendRequest({ type: "session.confirm", sessionId, confirmMs }).catch((err) => {
+      this.emitSessionError(sessionId, err);
+    });
+  }
+
+  setSessionSmartEnd(sessionId: string, enabled: boolean): void {
+    void this.sendRequest({ type: "session.smart_end", sessionId, enabled }).catch((err) => {
       this.emitSessionError(sessionId, err);
     });
   }
@@ -601,8 +620,8 @@ export class LocalSpeechWorkerClient {
 export class WorkerBackedTextToSpeechProvider implements TextToSpeechProvider {
   constructor(private readonly client: LocalSpeechWorkerClient) {}
 
-  synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
-    return this.client.synthesizeSpeech(text);
+  synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult> {
+    return this.client.synthesizeSpeech(text, options);
   }
 }
 
@@ -751,6 +770,20 @@ class WorkerBackedTurnDetectionSession extends EventEmitter implements TurnDetec
     const sessionId = this.connectedSessionId;
     if (sessionId) {
       this.client.resetSession(sessionId);
+    }
+  }
+
+  setSpeechConfirmMs(ms: number | null): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSpeechConfirmMs(sessionId, ms);
+    }
+  }
+
+  setSmartEnd(enabled: boolean): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSmartEnd(sessionId, enabled);
     }
   }
 

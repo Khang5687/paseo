@@ -323,15 +323,20 @@ test("batches retain each sender's attachment context and image order", async ()
   clock.advance(2000);
   await Promise.all([first.dispatched, second.dispatched]);
   await delivery.close();
+  // Fork: each image is named with the path it was saved under (prompt-attachments).
   expect(prompt).toEqual([
     {
       type: "text",
-      text: 'First\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" length="5"/>',
+      text: expect.stringMatching(
+        /^First\n\n\[Image #1\]: \/\S+\/image-2\.png\n\n<paseo-message kind="agent-message" message-id="first" source-agent-id="one" length="\d+"\/>$/,
+      ),
     },
     firstImage,
     {
       type: "text",
-      text: 'Second\n\nGitHub Issue #42: Context\nhttps://example.com/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" length="66"/>',
+      text: expect.stringMatching(
+        /^Second\n\n\[Image #1\]: \/\S+\/image\.png\n\nGitHub Issue #42: Context\nhttps:\/\/example\.com\/42\n\nAttached\n\n<paseo-message kind="agent-message" message-id="second" source-agent-id="two" length="\d+"\/>$/,
+      ),
     },
     secondImage,
   ]);
@@ -342,6 +347,181 @@ test("batches retain each sender's attachment context and image order", async ()
         .join("\n"),
     )?.map((message) => message.source?.agentId),
   ).toEqual(["one", "two"]);
+});
+
+test("a queued message keeps its inline attachment labels when it is dispatched", async () => {
+  let prompt: AgentPromptInput = "";
+  const clock = createClock();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      prompt = request.prompt;
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const file = {
+    type: "uploaded_file" as const,
+    id: "upload-1",
+    fileName: "notes.md",
+    mimeType: "text/markdown",
+    size: 12,
+    path: "/uploads/notes.md",
+  };
+  const queued = await delivery.enqueue({
+    recipientId: "agent",
+    messageId: "labelled",
+    text: "Summarize [File #1]",
+    attachments: [file],
+    attachmentRefs: [{ label: "File #1", attachmentIndex: 0 }],
+  });
+  clock.advance(2000);
+  await queued.dispatched;
+  await delivery.close();
+  expect(prompt).toEqual([
+    { type: "text", text: "Summarize [File #1]", placeholders: ["[File #1]"] },
+    { type: "text", mimeType: "text/plain", text: "[File #1]: /uploads/notes.md" },
+  ]);
+});
+
+// Fork (docs/spend.md): a paused chat starts nothing until the owner resumes it.
+test("a paused chat keeps its queue until it is resumed", async () => {
+  const clock = createClock();
+  let paused = true;
+  const listeners = new Set<(recipientId: string) => void>();
+  const sent: string[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isPaused: () => paused,
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    dispatch: async (request) => {
+      sent.push(...request.messageIds);
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const queued = await delivery.enqueue({ recipientId: "chat", messageId: "next", text: "Next" });
+  clock.advance(10_000);
+  await Promise.resolve();
+  expect(sent).toEqual([]);
+  expect(delivery.hasPending("chat")).toBe(false);
+
+  paused = false;
+  for (const listener of listeners) listener("chat");
+  await queued.dispatched;
+  await delivery.close();
+  expect(sent).toEqual(["next"]);
+});
+
+// Fork: drag to reorder.
+test("a moved message is sent in its new place, and a dispatching one cannot move", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "c", source, text: "C" });
+  expect(await delivery.move("chat", "c", 0)).toBe("moved");
+  expect(await delivery.move("chat", "missing", 0)).toBe("not_found");
+  expect((await delivery.list("chat")).items.map((item) => item.id)).toEqual(["c", "a", "b"]);
+  clock.advance(2000);
+  await first.dispatched;
+  expect(sent).toEqual(["c,a,b"]);
+  expect(await delivery.move("chat", "a", 0)).not.toBe("moved");
+  await delivery.close();
+});
+
+// Fork: clear the queue.
+test("clear takes back every queued message but not one a dispatch has", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  let release!: () => void;
+  const inFlight = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      await inFlight;
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  clock.advance(2000);
+  await vi.waitFor(() => expect(sent).toEqual(["a"]));
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "c", source, text: "C" });
+
+  expect(await delivery.clear("chat")).toBe(2);
+  expect((await delivery.list("chat")).items.map((item) => item.id)).not.toContain("b");
+  release();
+  await first.dispatched;
+  clock.advance(2000);
+  expect(sent).toEqual(["a"]);
+  await delivery.close();
+});
+
+// Fork: pause and resume.
+test("a paused queue waits until it is resumed, and stays released after a restart", async () => {
+  const clock = createClock();
+  const sent: string[] = [];
+  const store = createMemoryAgentMessageQueueStore();
+  const delivery = createAgentMessageDelivery({
+    store,
+    schedule: clock.schedule,
+    dispatch: async (request) => {
+      sent.push(request.messageIds.join(","));
+      return "turn_started";
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  const source = { kind: "agent-message" as const, agentId: "worker" };
+  const first = await delivery.enqueue({ recipientId: "chat", messageId: "a", source, text: "A" });
+  await delivery.enqueue({ recipientId: "chat", messageId: "b", source, text: "B" });
+
+  expect(await delivery.setHeld("chat", true)).toBe(true);
+  expect((await delivery.list("chat")).held).toBe(true);
+  clock.advance(10_000);
+  expect(sent).toEqual([]);
+  await vi.waitFor(async () =>
+    expect((await store.listByRecipient("chat")).every((item) => item.held)).toBe(true),
+  );
+
+  expect(await delivery.setHeld("chat", false)).toBe(false);
+  expect((await delivery.list("chat")).held).toBe(false);
+  expect((await store.listByRecipient("chat")).some((item) => item.held)).toBe(false);
+  clock.advance(2000);
+  await first.dispatched;
+  expect(sent).toEqual(["a,b"]);
+  await delivery.close();
 });
 
 test("runtime safety sees queued messages until provider dispatch settles", async () => {

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { getDisplayPlatform, type KeyboardInputEvent, useKeybindings } from "@/keyboard";
 import { useKeyboardShortcuts } from "@/keyboard/use-shortcuts";
 import {
@@ -5,7 +6,7 @@ import {
   handleWorkspaceSwitcherBlur,
   handleWorkspaceSwitcherKeyUp,
 } from "@/workspace-switcher";
-import { getWorkspaceIndexJumpModifierKey } from "./workspace-keys";
+import { getIndexJumpBadgeGroups } from "./workspace-keys";
 
 const SIDEBAR_ACTION_PREFIX = "paseo/sidebar.";
 
@@ -25,13 +26,18 @@ export function useCoreKeyboardShortcuts(input: {
   exitFocusMode: () => void;
 }): void {
   const bindings = useKeybindings();
+  // Holding the modifiers of a digit jump reveals that group's number badges:
+  // the project strip for one group, the sidebar rows for the other. Derived
+  // from the effective bindings, so a jump the user unassigned or rebound to
+  // one digit never shows badges.
+  const badgeGroups = useMemo(
+    () => getIndexJumpBadgeGroups(getDisplayPlatform(), bindings),
+    [bindings],
+  );
   useKeyboardShortcuts({
     enabled: input.enabled,
     isMobile: input.isMobile,
-    // Only the modifier that performs the workspace-index jump on this runtime
-    // reveals the sidebar number badges. `null` when the user unassigned or
-    // rebound the jump, so the badges never appear.
-    badgeModifierKey: getWorkspaceIndexJumpModifierKey(getDisplayPlatform(), bindings),
+    badgeGroups,
     claimKeyDown: (event) => isEscape(event) && cancelWorkspaceSwitcherIfPending(),
     keyUp: handleWorkspaceSwitcherKeyUp,
     blur: handleWorkspaceSwitcherBlur,

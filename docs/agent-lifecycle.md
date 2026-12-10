@@ -56,6 +56,8 @@ started finishes. Re-enabling keeps the existing idle timestamps.
 Foreground runs, permissions and responses, queued deliveries, lifecycle operations, and working
 managed or native descendants prevent collection. Outstanding local or remote finish subscriptions
 also protect their caller, including registration, recovery and notification dispatch acknowledgment.
+A pending subscription to an unreachable host keeps the parent's runtime from idle cleanup until the
+host answers, the host is removed, or the parent is archived.
 An idle managed child can still own background work.
 
 The daemon baseline always applies. An optional provider `canStopRuntime()` adds a veto: false,
@@ -119,9 +121,17 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
+### Paused chats
+
+`pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
+nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
+a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
+see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+and [The queue track](#the-queue-track).
+
 ## Relationships
 
-Agents can launch other agents via the agent-scoped `create_agent` MCP tool. Agent-scoped creation is always asynchronous and always stamps `paseo.parent-agent-id`, pointing back at the caller. Omit `workspaceId` to use the caller's workspace, or pass an existing workspace ID returned by `create_workspace`. Placement never changes parentage.
+Agents can launch other agents via the agent-scoped `create_agent` MCP tool. Agent-scoped creation is always asynchronous and stamps `paseo.parent-agent-id`, pointing back at the caller, unless the call passes `detached: true`. Detached creation never writes the parent labels: the new agent is a root agent from the start and `notifyOnFinish` defaults to `false`. Without `workspaceId` it also mints a new local workspace in the caller's directory, because the sidebar shows one row per workspace and a root agent left in the caller's workspace would only be a tab there. Use it when the user asks for a separate or main agent; `fork_agent` is the tool for a new agent that needs the caller's conversation. Otherwise omit `workspaceId` to use the caller's workspace, or pass an existing workspace ID returned by `create_workspace`. Placement never changes parentage.
 
 - **Subagents** — exist as part of the creating agent's work, appear in that agent's subagent track, and are archived with it.
 - **Detached agents** — stand on their own after an explicit detach transition, do not appear in the former parent's subagent track, and are not archived with it.
@@ -148,9 +158,9 @@ Runtime ownership is resolved from explicit workspace ID and caller context, nev
 
 Setup belongs to the workspace, including combined workspace-plus-agent creation and the supported agent `worktree` request. Run setup through the workspace workflow before launching configured terminals or scripts. Setup output is read in the Setup panel from per-command snapshots; never produce setup chat timeline rows or concatenate command logs. Legacy agent `git`/`worktreeName` inputs and hidden MCP worktree placement are rejected with workspace-creation guidance. Existing wire schemas retain an empty combined-log string for parsing compatibility.
 
-Users can also detach an existing subagent from the subagents track. Detach is deliberately a manual lifecycle gesture, not an agent-facing MCP tool. It removes the parent and open-tab lifecycle labels: it does not stop, archive, move, or restart the agent. The agent keeps its current `cwd` and `workspaceId`, leaves the former parent's track, and behaves like a root agent for tab close, workspace activity, and future parent archive.
+Users can also detach an existing subagent from the subagents track. After creation, detach is a manual lifecycle gesture, not an agent-facing MCP tool. It removes the parent and open-tab lifecycle labels: it does not stop, archive, move, or restart the agent. The agent keeps its current `cwd` and `workspaceId`, leaves the former parent's track, and behaves like a root agent for tab close, workspace activity, and future parent archive.
 
-`notifyOnFinish` defaults to `true` for agent-scoped creation and prompt follow-ups because most delegated work needs to report back to the creating agent. Set it to `false` for explicit reporting or no completion callback.
+`notifyOnFinish` defaults to `true` for agent-scoped creation (`false` when `detached`) and prompt follow-ups because most delegated work needs to report back to the creating agent. Set it to `false` for explicit reporting or no completion callback.
 
 Agent-originated messages and automatic notifications share a recipient-daemon delivery module. The daemon saves a queued message, then acknowledges it with a receipt, before provider dispatch. The module keeps one ordered queue per recipient, and the recipient reads its prompts in the order the daemon admitted them. Nothing overtakes an older queued message. A prompt takes its place when the daemon admits it, even while the provider is still starting an earlier turn, and a message stays in the queue until the turn that carries it starts. The turn has started when the agent manager acknowledges the run start; a turn that fails after that point is not delivered again.
 
@@ -180,8 +190,9 @@ the message and holds the queue; the reason is in the daemon log.
 
 The queue is saved in `$PASEO_HOME/paseo.db` ([data model](data-model.md#agent-message-queues)),
 and a message is saved before its receipt is sent. Inline images are first saved as uploads, so the
-queue holds references. An empty message is refused, and a recipient holds at most 100
-messages.
+queue holds references. The labels that tie them to the text (`[Image #1]: <path>`) live in daemon
+memory only: a message still queued across a restart is sent with its images but without those
+labels. An empty message is refused, and a recipient holds at most 100 messages.
 
 A message is marked `dispatching` before the provider can receive it and removed when the provider
 admits it. A dispatch that fails transiently (busy/non-steering turn, run-start timeout, mode/RPC
@@ -198,6 +209,11 @@ change-request watches, and ingress start. A held queue stays held. Other queues
 resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
 `dispatching`, so the daemon looks for it in the recipient's history: a message found there is
 removed, and one not found, or whose history cannot be read, is sent again.
+
+On its first start the fork's daemon moves each agent's old `queuedMessages` (from the agent's JSON
+record, written by the fork's retired queue) into this queue, in order. A paused old queue arrives
+held. Imported messages keep their images but not their inline labels
+(`packages/server/src/server/agent/fork-queue-import.ts`).
 
 A client that retries a queued message with the same `messageId` is acknowledged again at once. The
 completed send receipt is written after dispatch, and a different request under that `messageId`
@@ -261,12 +277,6 @@ Permission requests are notification checkpoints, not the end of that subscripti
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
 
-## Provider-managed child agents
-
-Some providers can create their own child sessions inside one provider runtime. OMP's task tool reports these with `child_session` events; `AgentManager` imports the live provider handle, stamps `paseo.parent-agent-id`, and surfaces the result as a normal subagent in the parent's subagents track.
-
-The provider still owns the underlying runtime. Paseo keeps an agent record so the child can be opened, tracked, archived, and cascaded with the parent, but prompts and history hydration route through the provider adapter for that native child handle.
-
 ## Background visibility
 
 An agent is effectively background when it or its workspace is background:
@@ -311,6 +321,50 @@ Branch-name and commit-message generators still use private disposable internal 
 discovery and plugin hooks, and drops their timelines on archive. An archived helper retains
 its exact-ID result briefly to cover completion before a waiter attaches. This internal
 lifecycle is separate from public workspace visibility and is not a public creation option.
+
+### ask_agent copies
+
+`ask_agent` keeps an internal copy of the asked agent alive between rounds, one open thread per
+(asker, target). The copy is a normal internal agent: its agent record is never persisted and the
+idle-runtime reaper skips it, so `AskAgentThreads` (`agent/ask-agent.ts`) owns its lifetime
+instead. Only an identified asker (an agent id) gets a thread; a caller with no identity, such as
+an old client, gets a one-shot ask that deletes the copy after one round.
+A thread closes at the round cap, on idle, when the asker or target is archived, when the asker
+closes it, or when the daemon stops. Close deletes the copy and its provider fork. The thread
+answers "closed" from the moment a close starts but keeps its slot and its fork record until the
+fork is gone; a close that arrives while the copy is still being made waits for that and undoes it.
+
+A daemon that dies mid-thread cannot run that cleanup. The provider's fork is durable, so open
+fork handles are written to `$PASEO_HOME/ask-agent-open-forks.json` and deleted from their handles
+in the background at the next startup, bounded per record and given up on after five failed
+starts. That is why `AgentClient.discardNativeFork(handle)` exists beside
+`ForkedNativeSession.discard`; it validates the handle because the file is on disk. A fork whose
+`discard` fails at close keeps its record for the same retry.
+
+A copy keeps the same Paseo tool list as its source, because the tool list is part of the prompt
+cache prefix. Calls are refused at execution time instead: only the reads in
+`COPY_READ_ONLY_TOOLS` (`agent/tools/paseo-tools.ts`) work for a copy. Add a new read-only tool
+there if copies should have it; a new mutating tool is blocked with no change. The guard covers
+Paseo tools only: a copy still has the source's third-party MCP servers, and for those it relies on
+the provider's read-only mode and auto-denied approvals. A user's own allow rules can approve some
+of those calls.
+
+The limits (`maxRounds`, `maxOpenThreads`, `idleTimeoutMs`, `replyCharLimit`, `replyStoreChars`)
+come from `agents.askAgent` in `config.json` and apply at daemon start.
+
+A reply longer than `replyCharLimit` code points is saved whole in memory (`agent/ask-reply-store.ts`)
+and served in pages by an opaque cursor, with no model call and no round. Page boundaries are
+frozen when the reply is stored. Saved replies live 30 minutes from when the answer completes,
+independent of the thread: closing, compaction and idle close free the copy but not its replies,
+and reads never extend the 30 minutes. They are not persisted, so a daemon restart drops them.
+`replyStoreChars` bounds the stored text; the oldest replies go first. A cursor works only for the
+asker that got the reply (an anonymous one-shot caller is identified by its connection) and the
+same agent. Clients opt in with `replyPaging` on the request and gate cursor reads on
+`features.agentAskReplyPaging`; a client without it gets page 1 and a fixed note.
+
+A thread an agent here opens on another host is closed there (best effort) when that agent is
+archived. If the daemon stops, or the host is unreachable, the remote thread lives until the remote
+host's idle timeout closes it.
 
 ## Archive
 
@@ -367,6 +421,20 @@ archived. A failed worktree recreation leaves the workspace and its agents archi
 Each recovered agent runs the provider's native unarchive hook before interactive resume and
 history hydration.
 
+Agents unarchive another agent with the `unarchive_agent` tool; `paseo agent unarchive` and the
+`agent.unarchive.request` RPC do the same. Unlike the app's Unarchive it starts no turn and loads
+no runtime: it runs the native unarchive hook, clears `archivedAt`, and publishes the stored record
+so the agent reappears in every client's lists. It restores the agent's archived workspace first
+when the workspace directory exists. When the directory is gone it leaves the workspace archived,
+since workspace **Restore** can recreate a removed worktree, and returns a warning: the agent cannot
+run until its directory exists again.
+
+`search_agents` finds archived and active agents by their title, labels, first user message, and
+latest assistant message. The daemon keeps timelines only in memory, so the agent record carries
+truncated copies of those two messages (`firstUserMessage`, `lastAssistantMessage`), refreshed on
+every snapshot write. Agents last written before those fields existed match on title and labels
+only. Search reads records and loaded timelines; it never resumes a provider session.
+
 Opening an agent is a navigation choice, independent of whether its details are cached. The
 layout retains that choice across reload while the panel fetches the agent from the daemon.
 Once the daemon reports the agent active, its tab follows normal archive propagation again.
@@ -410,9 +478,29 @@ The asymmetry is intentional: a subagent's persistent relationship lives in the 
 
 Agent lifecycle status stays literal: a parent agent is `idle` when its own turn is idle, even if a child is running.
 
-Workspace status is an aggregate activity signal computed **per `workspaceId`**. Ownership is never derived from `cwd` — many workspaces may share one directory, and same-`cwd` siblings do not clump under one status. Root agents and cross-workspace subagents contribute their normal state bucket to their own workspace. Same-workspace descendants contribute `running` to the nearest ancestor in that workspace; their non-running attention, permission, and error states stay in the parent's subagents track. This makes a cross-workspace subagent behave like a detached agent for workspace visibility and status without removing its parent relationship.
+Workspace status is an aggregate activity signal computed **per `workspaceId`**. Ownership is never derived from `cwd` — many workspaces may share one directory, and same-`cwd` siblings do not clump under one status. Root agents and cross-workspace subagents contribute their normal state bucket to their own workspace. This makes a cross-workspace subagent behave like a detached agent for workspace visibility and status without removing its parent relationship.
 
-Running provider-native subagents contribute `running` to the workspace owned by their parent agent. Their completed, failed, and canceled states stay in the parent's subagents track.
+Running same-workspace descendants and running provider-native subagents count toward the workspace that owns their nearest workspace root. The descriptor carries that count as `runningSubagentCount`.
+
+A workspace whose root agent's turn ended, with nothing for you, but whose background jobs or subagents are still busy, has status `waiting`: a dashed ring in the sidebar, and the descriptor's `waitingOn` counts what its agents wait on. The status follows the root agent alone (`computeStatusAggregation` and `applySubagentContributions` in `packages/server/src/server/workspace-directory.ts`): busy subagents turn a `done` or `attention` root into `waiting`, never into `running`, and a question, an awaited answer, a permission and a failure all win over it. The moving ring means the agent itself writes or thinks.
+
+The sidebar uses the same ownership to place workspaces. Workspace W renders as an indented child row under workspace P when every unarchived workspace-root agent in W (an agent whose parent is not in W) is a subagent of an unarchived agent in P. W's own same-workspace helpers do not count. A root agent in W, or subagents of a second workspace, keep W at the top level. Detach and parent archive (which detaches cross-workspace children) return it there without user action. Nesting chains, and a parent cycle still places every row once. The client derives this from its agent list (`packages/app/src/subagents/workspace-parents.ts`); the daemon sends no relationship field.
+
+A child row keeps its own status, actions, and pin. It follows its parent's row: a collapsed project hides both, and pinning the parent brings its children into Pinned beneath it. A child pinned on its own stays a top-level row in Pinned when its parent is not. A child in a different project from its parent stays in its own project. Status grouping sorts only thread heads: a child row follows its parent into the parent's status group, whatever its own status, so a thread reads the same in both groupings. A subagent workspace's status does not roll up into its parent's row, so a folded child that needs input shows only once its thread is unfolded.
+
+### Sidebar thread children
+
+Every thread row in the sidebar carries its subagents behind one fold row ("3 subagents"), folded by default. Unfolding is remembered per thread in the sidebar's persisted collapse state (`expandedThreadKeys`); there is no global toggle. The count covers three kinds of children, all derived from state the client already holds:
+
+- Same-workspace Paseo subagents (and their descendants), using the root rule from [Workspace activity](#workspace-activity): an agent whose parent shares its workspace has no row of its own, so it shows here (`packages/app/src/subagents/thread-children.ts`). Tapping opens it as an agent tab.
+- Provider subagents of any agent in the workspace. They are read-only rows; tapping opens their transcript tab in the thread's workspace. The sidebar issues no list request of its own: a provider subagent shows once its parent has been listed (the subagents track lists the agent you open, and reconnects re-list it) or once the daemon announced it live. A thread whose parent you have not opened since the app started shows only the provider subagents that started meanwhile.
+- Subagent workspace rows nested under this one. They fold with the thread instead of rendering as indented rows.
+
+Detached children have no parent label, so they are top-level rows like any other agent.
+
+Unfolded, the rows are a tree (`buildThreadChildTree`): an agent sits under the agent that spawned it (`paseo.parent-agent-id`), and a provider subagent under the agent that owns it. A row whose parent is not a row here (a root agent, archived, elsewhere) renders at the top level, so nothing is hidden. Indent stops growing after two levels so rows keep their width on a phone. The fold count is the total across every depth; the chat footer chip counts only an agent's direct children, so the two numbers differ for a deep tree.
+
+The fold row's kebab holds **Archive finished (N)** for the whole thread: every idle or errored Paseo subagent at any depth plus every finished provider row, after a confirm that states N. It reuses the track's `archive-finished` engine with a thread scope (`useArchiveFinishedThread`). Running agents are never archived, and subagent workspaces that nest under the thread are not touched (they are rows of their own).
 
 Only the parent's current runtime makes a provider child running. A child's stored status is the last report about it, and that report can come from provider history or from a runtime an earlier daemon ran, so a stored `running` child does not make the workspace running or keep the parent's runtime alive. It counts again once the live session reports it running. Closing a runtime cancels the children that runtime reported running; children it never reported keep their stored status.
 
@@ -424,11 +512,37 @@ workspace is explicitly marked read.
 
 Attention is set by the agent finishing or failing and acknowledged by deliberate focus or
 interaction with its chat, including repeat clicks in an already focused pane. A completion
-arriving while focused stays unread until the next interaction; leaving does not acknowledge it. Loading an agent's runtime is
-neither, so resuming carries the stored attention and the stored last-activity time through
-untouched. Forging either makes a background resume look like the user read a workspace and like the
-agent worked in it just now, which rewrites the sidebar timestamp permanently — persisted
-`updatedAt` is what workspace `statusEnteredAt` is re-derived from on the next daemon start.
+arriving while focused stays unread until the next interaction; leaving does not acknowledge it.
+"Mark as read" in the sidebar row menu clears it for the whole workspace through
+`workspace.clear_attention`.
+
+When a turn ends with an assistant reply that has a line starting with `❓`, the daemon flags the
+finished attention with `awaitingAnswer` (`packages/server/src/server/agent/awaiting-answer.ts`) and
+the agent's bucket becomes `needs_input`, so the row shows the question icon instead of the unread
+dot. The flag lives and clears with the attention: reading the chat or "Mark as read" drops it, and a
+new turn outranks it until it finishes and the flag is recomputed. The workspace status carries the
+result, so older apps show it too. Marking a stored agent unread restores plain `finished`
+attention, because the stored reply is a truncated preview.
+
+The questions themselves outlive the attention. At the same turn end the daemon parses each `❓`
+question in the reply into an open question on the agent (`openQuestions` on the snapshot), and an
+idle agent with open questions stays `needs_input` after it is read, until a user message answers
+them. Parsing, and what counts as an answer, are in [questions.md](questions.md).
+
+A new main agent (labels `role=main`) also counts as unread until the user opens it. The daemon
+stamps the label `paseo.unseen=true` when it creates such an agent; internal agents, helpers and
+later `update_agent` label changes never get it. Any root agent carrying the label gives its
+workspace row a "New" badge and a bold title, on every form factor. Reading the chat drops the label
+through `clear_agent_attention`, and "Mark as read" drops it through `workspace.clear_attention`. An
+agent waiting on a permission loses only the label there, since its attention clears only when the
+permission is answered. The state is a label rather than a wire field so it persists and reloads with
+the agent, and old clients ignore it.
+
+Loading an agent's runtime neither sets nor clears attention, so resuming carries the stored
+attention and the stored last-activity time through untouched. Forging either makes a background
+resume look like the user read a workspace and like the agent worked in it just now, which rewrites
+the sidebar timestamp permanently — persisted `updatedAt` is what workspace `statusEnteredAt` is
+re-derived from on the next daemon start.
 
 The `failed` bucket follows unread `error` attention, not lifecycle status. An agent stays `error`
 until its next turn starts, so reading the chat dismisses the red dot the same way it dismisses the
@@ -436,6 +550,55 @@ green one. For the same reason every new failure raises `error` attention, inclu
 that leaves the lifecycle at `error`, and replaces unread `finished` attention; otherwise the failed
 agent would show the green dot or none. Subagents track marks are the exception: they follow the
 child's lifecycle, because the track is where a failed child stays visible.
+
+## Background work
+
+Background work is what an agent keeps going outside its turn: provider shells and monitors,
+daemon watches, and heartbeats. The daemon keeps one list per agent
+(`packages/server/src/server/agent/background-work/`) and puts a summary on the agent payload;
+the app shows it as the Background pill above the composer (`packages/app/src/background-work/`).
+Every row opens a details page (a flyout beside the list on wide screens, a page of the sheet on
+compact ones): why the agent started it, the command, its run time, and its last 20 output lines,
+with Stop and Copy output. Providers that stream output send it as the item's `outputTail`. Output
+changes the list every second, so the session sends the agent payload again only when the summary
+changed (`forwardBackgroundWork` in `session.ts`).
+
+A daemon item can carry a `url`, the page it is about. A PR/MR watch (`subscribe_change_request`,
+`change-request-watches/`) publishes its link that way and, as its `outputTail`, the updates it has
+delivered to the agent so far (failed and passed checks, comments, reviews), newest last. A watch
+ends when its PR does, so the closing update never shows.
+It records them when the 30-second digest reaches the agent's queue; the list is held in memory, so
+a daemon restart starts it empty. The details page shows the link as the "Why" and no output
+until the first update. A heartbeat's page shows its next run in place of the run time and has no
+output section.
+
+Work that runs now and work that waits for a time look different. A shell counts as running and
+draws the running ring. A heartbeat is `countsAsRunning: false` and carries `nextRunAt`, so the
+agent and its workspace stay idle, and the pill, its list row and the sidebar row show a clock and
+"next <time>" instead of a spinner. The schedule service republishes `nextRunAt` on every schedule
+write, so the time moves on after each run. The sidebar takes the earliest `nextRunAt` among the
+workspace's root agents from the client-side activity index, not from the workspace descriptor.
+
+An agent whose turn is blocked on a job is waiting, not working. The provider marks that item
+`waitedOn`, and the summary names it in `waitingOn`. The chat shows a Waiting pill with an
+hourglass that opens the job's details, the turn footer swaps its loader for the same hourglass
+and label, and the sidebar row shows an hourglass and "Waiting: <job>" in place of the running
+ring. The app reads `waitingOn` only while the turn is open; when the turn moves on, the ring comes
+back. The "why" on the details page is the tool call's `intent`, which OMP sends only when intent
+tracing is on; without it the page starts at the command.
+
+A script job is a long script an agent started outside its provider (a fork build), registered with
+`paseo job start`. It is a daemon item with a `job` field and gets its own pill with a progress bar
+instead of a row in the Background pill; a settled chat waits on it by name. See
+[script-jobs.md](script-jobs.md).
+
+OMP jobs come from its RPC events with no OMP change (`providers/omp/background-jobs.ts`). A
+`bash` or `eval` call with `async: true` ends with `details.async = {state: "running", jobId}`,
+then keeps sending `tool_execution_update` frames under the same tool call id, with the output so
+far and, last, a `completed`, `failed` or `cancelled` state. The `wait` tool reports the jobs it
+blocks on every 500 ms. Stop sends `/jobs kill <id>` as a prompt; OMP answers with
+`command_output`, which the provider swallows so it does not land in the chat. `task` jobs are
+subagents and stay in the subagents track.
 
 ## The queue track
 
@@ -468,13 +631,25 @@ row names the target.
 A row the host is `dispatching` takes no command. A held queue shows a paused notice. The notice
 does not name Stop, because a refused turn start holds the queue too.
 
+A host with `server_info.features.agentQueueControls` (the fork's daemon) adds four controls:
+
+- **Reorder.** Drag a row by its grip, or use the row menu (Move to top, up, down; the touch
+  path). The host hands the seqs in use out again in the new order, so a later Send now still
+  takes everything above the row. A `dispatching` row cannot move.
+- **Pause and Resume** in the `Queue · N` header. Pause is the same hold a Stop leaves, so the next
+  prompt you send still releases it; Resume releases it without one and saves that, so a restart
+  does not hold it again.
+- **Clear** in the header asks first, then withdraws every row the host has not started sending.
+- **Collapse.** Past three rows the track shows the first two and a Show N more toggle. This one is
+  app-only.
+
 A host without `server_info.features.agentMessageQueue` has no queue track. The composer offers no
 Queue action there, and a `queue` send behavior sends as `steer`, so it does not cut the running
 turn.
 
 ## The subagents track
 
-The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
+The track is a pill at the foot of an agent's pane (`packages/app/src/subagents/track.tsx`): a count you can read at a glance, and a panel behind it — a popover on wide screens, a sheet on compact ones — holding the rows. The popover opens 6 px above the pill and starts with a small gray title row repeating the pill's text ("Subagents · 1 working"), so it reads as the pill's own list; the sheet shows the panel title in its header instead. It floats over the transcript rather than sitting in a band above the composer, so the timeline scrolls underneath it; `packages/app/src/panels/agent-tracks.tsx` owns that placement, and the pill frame is shared with the task list in `packages/app/src/composer/tracks.tsx`.
 
 The rows combine two kinds of children:
 
@@ -484,7 +659,7 @@ The rows combine two kinds of children:
 parentAgentId === thisAgent.id  AND  !archivedAt
 ```
 
-- **Provider subagents** are child executions owned by Claude, Codex, or OpenCode. They are not inserted into `AgentManager` as managed agents. Providers emit a separate descriptor and timeline stream through `agent.provider_subagents.*`; the client keeps that state outside the normal agent store and merges only the presentation rows into the track. A descriptor's optional `parentSubagentId` identifies its direct provider-subagent parent; an absent value identifies a direct child of the managed agent.
+- **Provider subagents** are child executions owned by Claude, Codex, OpenCode, or OMP (its `task` tool, `packages/server/src/server/agent/providers/omp/subagent-index.ts`). They are not inserted into `AgentManager` as managed agents. Providers emit a separate descriptor and timeline stream through `agent.provider_subagents.*`; the client keeps that state outside the normal agent store and merges only the presentation rows into the track and the [sidebar thread](#sidebar-thread-children). A descriptor's optional `parentSubagentId` identifies its direct provider-subagent parent; an absent value identifies a direct child of the managed agent.
 
 Clicking either kind opens a workspace tab. On compact layouts it opens in a [sheet](explorer-sidebar.md#sheets) instead, replacing the subagents list in place (Back returns to the list); the sheet hides the composer and shows the agent's model and thinking as one line in its place (`PaneSubtitle`, the row provider subagents already use), and a Paseo subagent's sheet offers **Open as tab** (the full-screen glyph in the header) to get the composer back. A Paseo subagent tab is a normal interactive agent pane. A provider subagent tab is a read-only timeline pane with no composer, archive, detach, rewind, or fork actions. It shows its own direct children in a subagents track. Every subagent pane links back to its parent (`packages/app/src/subagents/parent/`): a pill above the composer when there is one, a parent box in the composer's place when there is not. Both panes use `AgentStreamView`, so message, reasoning, tool-call, and layout rendering stay identical.
 

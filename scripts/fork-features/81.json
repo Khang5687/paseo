@@ -1,0 +1,5 @@
+{
+  "pr": 81,
+  "title": "fix(queue): keep inline attachment labels on queued messages",
+  "tests": ["packages/server/src/server/agent/agent-messages/delivery.test.ts"]
+}

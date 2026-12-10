@@ -18,6 +18,7 @@ import { writeJsonFileAtomic } from "../../atomic-file.js";
 import { fingerprintRequest, type MessageReceipts } from "../../message-receipts/index.js";
 
 const DIGEST_WINDOW_MS = 30_000;
+const MAX_OUTPUT_LINES = 20;
 const LEGACY_DEFAULT_FORGE = "github";
 const LEGACY_INFERENCE_FORGES = ["github", "gitlab"] as const;
 const persistedDigestSchema = z.object({
@@ -78,6 +79,10 @@ interface Dependencies {
 
 function backgroundWorkKey(agentId: string, url: string): DaemonBackgroundWorkKey {
   return { agentId, namespace: "change-request-watch", id: url };
+}
+
+function deliveryKey(agentId: string, url: string): string {
+  return `${agentId}\n${url}`;
 }
 
 function digestMessageId(input: { digestId: string; recipientId: string }): string {
@@ -171,6 +176,8 @@ export function createChangeRequestWatches(deps: Dependencies) {
   const staleDigestUrls = new Set<string>();
   let closed = false;
   let recoveryError: unknown;
+  // What each watch has told its agent so far; the details page shows it as the watch's output.
+  const delivered = new Map<string, string[]>();
 
   function serialize<T>(action: () => Promise<T>): Promise<T> {
     const result = mutations.then(action);
@@ -184,6 +191,16 @@ export function createChangeRequestWatches(deps: Dependencies) {
   function stopObserving(url: string): void {
     observations.get(url)?.release();
     observations.delete(url);
+  }
+
+  function recordDelivery(agentId: string, url: string, events: string[]): void {
+    const group = groups.get(url);
+    const watcher = group?.watchers.find((entry) => entry.agentId === agentId);
+    if (!group || !watcher) return;
+    const key = deliveryKey(agentId, url);
+    const lines = [...(delivered.get(key) ?? []), ...events.flatMap((event) => event.split("\n"))];
+    delivered.set(key, lines.slice(-MAX_OUTPUT_LINES));
+    publishWatch(group.forge, url, watcher);
   }
 
   function buildPersistedRecords(input: {
@@ -273,6 +290,7 @@ export function createChangeRequestWatches(deps: Dependencies) {
           await admit();
         }
         enqueued += 1;
+        recordDelivery(recipientId, url, events);
       } catch (err) {
         failed.set(recipientId, events);
         deps.logger.warn({ err, url, recipientId }, "Could not enqueue change request update");
@@ -478,6 +496,23 @@ export function createChangeRequestWatches(deps: Dependencies) {
     }
   }
 
+  function publishWatch(forge: string, url: string, watcher: Watcher): void {
+    const output = delivered.get(deliveryKey(watcher.agentId, url));
+    deps.backgroundWork.setDaemonBackgroundWork({
+      ...backgroundWorkKey(watcher.agentId, url),
+      kind: "monitor",
+      // A watch waits on a finite change-request outcome, unlike a recurring heartbeat.
+      countsAsRunning: true,
+      description: describeWatch(forge, url),
+      url,
+      ...(output ? { outputTail: output } : {}),
+      startedAt: watcher.startedAt ?? new Date().toISOString(),
+      stop: async () => {
+        await unsubscribe(watcher.agentId, url, watcher);
+      },
+    });
+  }
+
   function syncBackgroundWork(
     { forge, url, watchers }: WatchGroup,
     previous: Watcher[] = [],
@@ -486,23 +521,13 @@ export function createChangeRequestWatches(deps: Dependencies) {
     const current = new Set(watchers);
     for (const watcher of previous) {
       if (!current.has(watcher)) {
+        delivered.delete(deliveryKey(watcher.agentId, url));
         deps.backgroundWork.removeDaemonBackgroundWork(backgroundWorkKey(watcher.agentId, url));
       }
     }
     const existing = new Set(previous);
     for (const watcher of watchers) {
-      if (existing.has(watcher)) continue;
-      deps.backgroundWork.setDaemonBackgroundWork({
-        ...backgroundWorkKey(watcher.agentId, url),
-        kind: "monitor",
-        // A watch waits on a finite change-request outcome, unlike a recurring heartbeat.
-        countsAsRunning: true,
-        description: describeWatch(forge, url),
-        startedAt: watcher.startedAt ?? new Date().toISOString(),
-        stop: async () => {
-          await unsubscribe(watcher.agentId, url, watcher);
-        },
-      });
+      if (!existing.has(watcher)) publishWatch(forge, url, watcher);
     }
   }
 
