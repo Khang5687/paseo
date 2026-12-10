@@ -200,6 +200,56 @@ export function answerTextQuestions(
   return labelled.filter((question) => isQuestionHeld(question) || question.askedAt !== latest);
 }
 
+/** One step of a stretch of chat: an agent reply, or a message in the owner's own words. */
+export type QuestionChatStep =
+  | { kind: "reply"; text: string; at: string }
+  | { kind: "owner"; text: string };
+
+/**
+ * The open questions after a stretch of chat, every reply in it, not only the last: the owner can
+ * write while the agent works, and the replies before that message still close, withdraw, hold
+ * and ask. Each reply applies as `applyReplyQuestions`. An owner message answers, as
+ * `answerTextQuestions`, only the questions the stretch asked before it: it answered the older
+ * ones when it arrived, and a reply before it must not reopen what it answered.
+ */
+export function applyChatQuestions(
+  open: readonly AgentOpenQuestion[],
+  steps: readonly QuestionChatStep[],
+): AgentOpenQuestion[] {
+  let current = [...open];
+  const askedHere = new Set<string>();
+  for (const step of steps) {
+    if (step.kind === "reply") {
+      current = applyReplyQuestions(current, step.text, step.at);
+      for (const question of parseTextQuestions(step.text, step.at)) askedHere.add(question.id);
+      continue;
+    }
+    const asked = current.filter((question) => askedHere.has(question.id));
+    if (asked.length === 0) continue;
+    const left = new Set(answerTextQuestions(asked, step.text).map((question) => question.id));
+    current = current.filter((question) => !askedHere.has(question.id) || left.has(question.id));
+  }
+  return current;
+}
+
+/**
+ * Closes the open questions with these labels, for a tool outside the chat. Returns the labels it
+ * closed; a label that is not open closes nothing.
+ */
+export function closeLabelledQuestions(
+  open: readonly AgentOpenQuestion[],
+  labels: readonly string[],
+): { open: AgentOpenQuestion[]; closed: string[] } {
+  const wanted = new Set(labels.map((label) => label.toUpperCase()));
+  const closed: string[] = [];
+  const kept = open.filter((question) => {
+    if (!question.label || !wanted.has(question.label)) return true;
+    closed.push(question.label);
+    return false;
+  });
+  return { open: kept, closed };
+}
+
 /**
  * Saves a half-written answer on one open question. Returns null when the question is not open
  * or a newer answer from another device already won (last write wins on `updatedAt`).

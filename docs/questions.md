@@ -16,16 +16,16 @@ The daemon turns each one into an open question on the agent, so every client co
 - The label (`Q12`), the bold title and the `➡️` pick are each optional. Without bold, the title runs to the first colon. A question without a label gets an id from its title.
 - The body runs to the `➡️` line. Without a pick nothing marks the end, so the body is the first paragraph only; the rest of a reply (Goal, Left to do) is not part of the question.
 - The pick runs to the next blank line, rule (`---`) or question, and keeps the agent's words. A leading "My pick:" is dropped.
-- The daemon parses the reply that ends a turn, and only when no user message came after it. A turn that ends without text would otherwise re-read an older reply and reopen questions the user has answered.
+- When a turn ends, the daemon parses every reply written since the last turn it read, the ones before a message the owner sent mid-turn included, in order with the owner's messages between them. It remembers how far it read as a timeline position per agent, in memory. An owner message in that stretch answers only the questions the stretch asked before it, so an earlier reply cannot reopen a question the owner answered after it; it answered the older questions when it arrived. A turn that fails is read with the next one. With no position to start from (the first turn after a daemon restart), the daemon reads only the reply that ends the turn, and only when no user message came after it, so a turn that ends without text cannot re-read an older reply and reopen answered questions.
 - A question asked again replaces its earlier copy. An agent keeps at most 50 open questions; the oldest go first.
-- A line that starts with `✖️` withdraws one of the agent's own open questions: `✖️ Q630 → Q653: folded into "When the pause ends"` or `✖️ Q640: dropped, no longer needed`. The same parse rules apply: line start only, only the reply that ends a turn, and only when no user message came after it. A reply may hold several. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-withdraw.ts`.
+- A line that starts with `✖️` withdraws one of the agent's own open questions: `✖️ Q630 → Q653: folded into "When the pause ends"` or `✖️ Q640: dropped, no longer needed`. The same parse rules apply: line start only, in every reply the daemon reads. A reply may hold several. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-withdraw.ts`.
 - A line that starts with `⏸️` puts the agent's own open questions on hold: `⏸️ Q742 Q743 Q744: after the demo page`. Same parse rules as `✖️`. The questions stay open with `hold: { reason, heldAt }`; asking a label again with `❓` clears its hold. The parser is shared with the app: `packages/protocol/src/question-hold.ts`.
-- A line that starts with `✅` closes the agent's own open questions the owner answered in plain words that name no label: `✅ Q818: answered, you said "q828 yes"`, or `✅ Q818 Q819: answered, …`. Same parse rules as `✖️`, with one difference in use: it belongs in the reply right after the owner's message, which is the reply the daemon reads (the newest reply after the last user message). It closes held questions too. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-answered.ts`.
+- A line that starts with `✅` closes the agent's own open questions the owner answered in plain words that name no label: `✅ Q818: answered, you said "q828 yes"`, or `✅ Q818 Q819: answered, …`. Same parse rules as `✖️`; it belongs in the first reply after the owner's message, even when the owner wrote mid-turn and the agent works on after it. It closes held questions too. An unknown label is ignored, and a label the same reply asks again with `❓` stays open. The parser is shared with the app: `packages/protocol/src/question-answered.ts`.
 - Internal and background agents raise no attention and track no questions: they report to their creator.
 
 ## What closes a question
 
-A question closes when a user message answers it, when the agent withdraws it, or when the agent says the owner answered it (a `✅` line). Either way it leaves `openQuestions`, so the purple count, Needs you, the questions bar and the rail peek drop it on every device at once, and the stored record keeps it closed through a restart.
+A question closes when a user message answers it, when the agent withdraws it, when the agent says the owner answered it (a `✅` line), or when a tool outside the chat closes it. Either way it leaves `openQuestions`, so the purple count, Needs you, the questions bar and the rail peek drop it on every device at once, and the stored record keeps it closed through a restart.
 
 A user message answers:
 
@@ -34,6 +34,20 @@ A user message answers:
 - a question without a label, whatever the message says, since nothing can name it.
 
 Anything else leaves labelled questions open. Messages from other agents arrive as user messages too; only the user's own words answer.
+
+### Closing from outside the chat
+
+A tool that tracks the owner's answers somewhere else (agent-home `q close`) closes questions with:
+
+```bash
+paseo agent question close <agent-id> Q12 Q13 [--json] [--host <host>]
+```
+
+It takes an ID, prefix or name, and `Q12`, `q12` or `12` for a label. It sends `agent.question.close.request` and prints the labels it closed and the ones that were not open; `--json` prints `{ "agentId", "closed", "notOpen" }`. An archived agent's record is closed too, without starting it. The daemon keeps no record of why a question closed, so the command takes no reason; the caller keeps its own. A host without `features.questionClose` makes the command fail with `DAEMON_UPDATE_REQUIRED`.
+
+A question asked in a reply of a turn that still runs is not open until the turn ends, so the command reports it under not open; close it again after the turn.
+
+To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mid-turn"` from `packages/server` covers the mid-turn read and the close. For the command, start a test daemon from `packages/server` with `createTestPaseoDaemon` and `createTestAgentClients` (`test-utils/`), create a codex agent, and run it with the prompt `respond with exactly: ❓ **Q12** - **Port**: 6769?`, which opens Q12. Then, from the repo root with `PASEO_HOME` set to a scratch folder, `npm run cli -- agent question close <id prefix> Q12 13 --host 127.0.0.1:<port> --json` prints `"closed": ["Q12"]` and `"notOpen": ["Q13"]`, and the agent's record under the daemon's `agents/` folder has no `openQuestions` left.
 
 ## Status
 

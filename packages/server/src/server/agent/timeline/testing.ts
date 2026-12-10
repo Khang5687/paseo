@@ -11,8 +11,10 @@ import type {
 } from "../agent-timeline-store-types.js";
 import type { ProjectedTimelineRow } from "../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js";
+import type { ChatMessage } from "../assistant-message.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   MaybePromise,
   RetiredChildSelector,
   TimelineBackendAppendResult,
@@ -203,6 +205,9 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   }
   lastAssistantMessageSinceUserMessage(scope: TimelineScope): Promise<string | null> {
     return this.defer(() => this.inner.lastAssistantMessageSinceUserMessage(scope));
+  }
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): Promise<ChatMessage[]> {
+    return this.defer(() => this.inner.chatMessages(scope, range));
   }
   firstUserMessage(scope: TimelineScope): Promise<string | null> {
     return this.defer(() => this.inner.firstUserMessage(scope));

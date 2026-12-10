@@ -4024,6 +4024,15 @@ export const AgentQuestionAnswerSetRequestSchema = z.object({
   answer: AgentQuestionAnswerSchema,
 });
 
+// COMPAT(questionClose): fork, gated on `features.questionClose`. Closes an agent's open questions
+// by label from outside the chat (`paseo agent question close`).
+export const AgentQuestionCloseRequestSchema = z.object({
+  type: z.literal("agent.question.close.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  labels: z.array(z.string()),
+});
+
 // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. Ticks off one owner to-do and sends
 // the chat `done: <text>`.
 export const AgentTodoDoneRequestSchema = z.object({
@@ -4847,6 +4856,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceClearAttentionRequestSchema,
   WorkspaceMarkUnreadRequestSchema,
   AgentQuestionAnswerSetRequestSchema,
+  AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   FileExplorerRequestSchema,
@@ -5534,6 +5544,9 @@ export const ServerInfoStatusPayloadSchema = z
         // open questions the owner answered in plain words. Without it the app shows that line as
         // plain text.
         questionAnswered: z.boolean().optional(),
+        // COMPAT(questionClose): fork. Closes an agent's open questions by label from outside the
+        // chat (agent.question.close). Without it, only the chat closes them.
+        questionClose: z.boolean().optional(),
         workspaceSortTimes: z.boolean().optional(),
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: z.boolean().optional(),
@@ -7153,6 +7166,17 @@ export const AgentQuestionAnswerSetResponseSchema = z.object({
     questionId: z.string(),
     // False when the question is no longer open or a newer answer already won.
     accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentQuestionCloseResponseSchema = z.object({
+  type: z.literal("agent.question.close.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    // The labels that were open and are closed now; a label that was not open is left out.
+    closed: z.array(z.string()),
     error: z.string().nullable(),
   }),
 });
@@ -9691,6 +9715,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceClearAttentionResponseSchema,
   WorkspaceMarkUnreadResponseSchema,
   AgentQuestionAnswerSetResponseSchema,
+  AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
   AgentPermissionDraftSetResponseSchema,
   SendAgentMessageResponseMessageSchema,

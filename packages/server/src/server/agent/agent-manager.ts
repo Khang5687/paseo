@@ -10,7 +10,7 @@ import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
 import { TimelineProjection } from "./timeline-projection.js";
-import { lastAssistantMessageText } from "./assistant-message.js";
+import { lastAssistantMessageText, type ChatMessage } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
@@ -111,7 +111,13 @@ import {
   type ProviderOptionsPatch,
 } from "./option-controls.js";
 import { replyAwaitsAnswer } from "./awaiting-answer.js";
-import { answerTextQuestions, applyReplyQuestions, setQuestionAnswer } from "./text-questions.js";
+import {
+  answerTextQuestions,
+  applyChatQuestions,
+  closeLabelledQuestions,
+  setQuestionAnswer,
+  type QuestionChatStep,
+} from "./text-questions.js";
 import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
 import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
@@ -224,6 +230,27 @@ const STORED_AGENT_CAPABILITIES: AgentCapabilityFlags = {
   supportsRewindFiles: false,
   supportsRewindBoth: false,
 };
+
+/** How far an agent's replies were read for questions and to-dos: a timeline position. */
+interface ReplyCursor {
+  epoch: string;
+  seq: number;
+}
+
+// Messages other agents send arrive as user messages too; only the user's own words answer.
+function ownerWords(text: string): string | null {
+  const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
+  if (message?.source) return null;
+  return message?.text ?? text;
+}
+
+function questionSteps(message: ChatMessage, now: string): QuestionChatStep[] {
+  if (message.role === "assistant") {
+    return [{ kind: "reply", text: message.text, at: message.timestamp || now }];
+  }
+  const words = ownerWords(message.text);
+  return words === null ? [] : [{ kind: "owner", text: words }];
+}
 
 type TimeoutResult = "completed" | "timed_out";
 
@@ -1448,6 +1475,9 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
+  // Per agent, where the next finished turn starts reading replies: each settle chains on the one
+  // before and hands on the timeline head it read through.
+  private readonly replyReadThrough = new Map<string, Promise<ReplyCursor | null>>();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -4762,6 +4792,35 @@ export class AgentManager {
   }
 
   /**
+   * Closes an agent's open questions by label from outside the chat (`paseo agent question
+   * close`), on every device, like a ✅ or ✖️ line would. Returns the labels it closed.
+   */
+  async closeOpenQuestions(agentId: string, labels: readonly string[]): Promise<string[]> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const result = closeLabelledQuestions(liveAgent.openQuestions ?? [], labels);
+      if (result.closed.length === 0) return [];
+      liveAgent.openQuestions = result.open.length > 0 ? result.open : undefined;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return result.closed;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record) return [];
+    const result = closeLabelledQuestions(record.openQuestions ?? [], labels);
+    if (result.closed.length === 0) return [];
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      openQuestions: result.open.length > 0 ? result.open : undefined,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return result.closed;
+  }
+
+  /**
    * Ticks off one of the owner's to-dos on every device. Returns the to-do, or null when it is no
    * longer listed. Its words are remembered so a later reply that still lists it does not bring it
    * back.
@@ -7632,6 +7691,7 @@ export class AgentManager {
     await this.timeline.settled({ agentId: agent.id });
     this.agents.delete(agent.id);
     this.previousStatuses.delete(agent.id);
+    this.replyReadThrough.delete(agent.id);
     if (agent.unsubscribeSession) {
       agent.unsubscribeSession();
       agent.unsubscribeSession = null;
@@ -8995,6 +9055,16 @@ export class AgentManager {
       return;
     }
 
+    // Read before the turn writes anything, so a daemon that never settled this agent still reads
+    // every reply of the turn. Later turns start where the last settle read through.
+    if (
+      currentStatus === "running" &&
+      previousStatus !== "running" &&
+      !this.replyReadThrough.has(agent.id)
+    ) {
+      this.replyReadThrough.set(agent.id, this.readReplyCursor(agent.id));
+    }
+
     if (previousStatus !== "error" && currentStatus === "error") {
       this.raiseErrorAttention(agent);
       return;
@@ -9002,14 +9072,14 @@ export class AgentManager {
 
     const finished = previousStatus === "running" && currentStatus === "idle";
     if (finished) {
-      this.trackBackgroundTask(this.settleFinishedReply(agent));
+      this.settleFinishedTurn(agent);
     }
 
     // Skip if already requires attention. An unread finish stays one unread signal, but its
     // question flag follows the newest reply: a turn started without the user reading (a queued
     // message, another agent's prompt) may end with or without a question. The notifier knows
     // whether the user was told about the unread finish. The flag itself is set once the reply is
-    // read (settleFinishedReply).
+    // read (settleFinishedReplies).
     if (agent.attention.requiresAttention) {
       if (finished && agent.attention.attentionReason === "finished") {
         agent.attention = this.finishedAttention(null, agent.attention.attentionTimestamp);
@@ -9024,34 +9094,75 @@ export class AgentManager {
     }
   }
 
-  // Reads the reply of the turn that just ended (the read is queued behind every write the turn
-  // made, so later writes cannot change what it sees) and records what it asks. Only a reply
-  // written after the last user message counts: a turn that ends without text must not reopen
-  // questions an earlier reply asked and the user has answered since. Its ✖️ lines withdraw open
-  // questions and its ❓ lines open new ones. Its `Left to do` section replaces the owner's
-  // to-dos; a reply without one leaves them. The unread-finish flag follows the newest reply.
-  private async settleFinishedReply(agent: ManagedAgent): Promise<void> {
+  // The head is read now, queued behind every write of the turn that ended and before any of the
+  // next turn's, so the settle reads exactly the replies written since the last one read. Settles
+  // run one after another; a turn that failed leaves its replies to the next settle.
+  private settleFinishedTurn(agent: ManagedAgent): void {
+    const head = this.readReplyCursor(agent.id);
+    const since = this.replyReadThrough.get(agent.id) ?? Promise.resolve(null);
+    const settled = since.then((cursor) => this.settleFinishedReplies(agent, cursor, head));
+    this.replyReadThrough.set(agent.id, settled);
+    this.trackBackgroundTask(settled.then(() => undefined));
+  }
+
+  private readReplyCursor(agentId: string): Promise<ReplyCursor | null> {
+    return this.timeline.describe({ agentId }).then(
+      (head) => (head ? { epoch: head.epoch, seq: head.seq } : null),
+      (err: unknown) => {
+        this.logger.warn({ err, agentId }, "agent.finished_reply.head_read_failed");
+        return null;
+      },
+    );
+  }
+
+  // Records what every reply since the last settle asks, in order with the owner's messages
+  // between them (docs/questions.md): the owner can write while the agent works, and the replies
+  // before that message still count. Their ✖️, ✅ and ⏸️ lines close, withdraw and hold, their ❓
+  // lines ask. A reply's `Left to do` section replaces the owner's to-dos; a reply without one
+  // leaves them. The unread-finish flag follows the newest reply. Returns the position the next
+  // settle starts from.
+  private async settleFinishedReplies(
+    agent: ManagedAgent,
+    since: ReplyCursor | null,
+    headRead: Promise<ReplyCursor | null>,
+  ): Promise<ReplyCursor | null> {
     const scope: TimelineScope = { agentId: agent.id };
-    let reply: string | null;
+    const head = await headRead;
+    if (!head) return since;
+    let messages: ChatMessage[];
     let lastReply: string | null;
     try {
-      if (!(await this.timeline.describe(scope))) return;
-      [reply, lastReply] = await Promise.all([
-        this.timeline.lastAssistantMessageSinceUserMessage(scope),
-        this.timeline.lastAssistantMessage(scope),
-      ]);
+      if (since?.epoch === head.epoch) {
+        [messages, lastReply] = await Promise.all([
+          this.timeline.chatMessages(scope, { afterSeq: since.seq, throughSeq: head.seq }),
+          this.timeline.lastAssistantMessage(scope),
+        ]);
+      } else {
+        // Nowhere to start from: only a reply after the last user message counts, so a turn that
+        // ends without text cannot reopen questions the user answered since.
+        let reply: string | null;
+        [reply, lastReply] = await Promise.all([
+          this.timeline.lastAssistantMessageSinceUserMessage(scope),
+          this.timeline.lastAssistantMessage(scope),
+        ]);
+        messages = reply ? [{ role: "assistant", text: reply, timestamp: "" }] : [];
+      }
     } catch (err) {
       this.logger.warn({ err, agentId: agent.id }, "agent.finished_reply.read_failed");
-      return;
+      return since;
     }
     const target = this.agents.get(agent.id) ?? agent;
+    const replies = messages.filter((message) => message.role === "assistant");
     let changed = false;
-    if (reply) {
+    if (replies.length > 0) {
       const now = new Date().toISOString();
-      const open = applyReplyQuestions(target.openQuestions ?? [], reply, now);
+      const steps = messages.flatMap((message) => questionSteps(message, now));
+      const open = applyChatQuestions(target.openQuestions ?? [], steps);
       target.openQuestions = open.length > 0 ? open : undefined;
-      const todos = await this.readOwnerTodos(target, scope, reply, now);
-      if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
+      for (const reply of replies) {
+        const todos = await this.readOwnerTodos(target, scope, reply.text, now);
+        if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
+      }
       changed = true;
     }
     const attention = target.attention;
@@ -9063,6 +9174,7 @@ export class AgentManager {
       }
     }
     if (changed) this.emitState(target);
+    return head;
   }
 
   // Null when the reply has no `Left to do` section or an older reply could not be read.
@@ -9086,13 +9198,12 @@ export class AgentManager {
     }
   }
 
-  // A user message answers the open questions it names (see text-questions.ts). Messages other
-  // agents send arrive as user messages too; only the user's own words answer.
+  // A user message answers the open questions it names (see text-questions.ts).
   private answerOpenQuestions(agent: ManagedAgent, text: string): void {
     if (!agent.openQuestions?.length) return;
-    const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
-    if (message?.source) return;
-    const open = answerTextQuestions(agent.openQuestions, message?.text ?? text);
+    const words = ownerWords(text);
+    if (words === null) return;
+    const open = answerTextQuestions(agent.openQuestions, words);
     agent.openQuestions = open.length > 0 ? open : undefined;
   }
 

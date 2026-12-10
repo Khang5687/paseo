@@ -13,8 +13,10 @@ import type {
 } from "../../agent-timeline-store-types.js";
 import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
+import type { ChatMessage } from "../../assistant-message.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   TimelineChild,
   TimelineEntry,
   TimelineHead,
@@ -459,6 +461,14 @@ export class AgentTimeline {
     return this.run(scope, () =>
       this.backendFor(scope).lastAssistantMessageSinceUserMessage(scope),
     );
+  }
+
+  /**
+   * The replies and user messages whose rows start in `(afterSeq, throughSeq]`, oldest first,
+   * each reply's chunks joined as `lastAssistantMessage` joins them.
+   */
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): Promise<ChatMessage[]> {
+    return this.run(scope, () => this.backendFor(scope).chatMessages(scope, range));
   }
 
   /** The text of the earliest active user message, or null when the history has none. */

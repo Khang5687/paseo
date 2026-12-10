@@ -3176,6 +3176,29 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
+  /**
+   * Closes an agent's open questions by label. Returns the agent's full ID and the labels that
+   * were open and are closed now. Needs `features.questionClose`.
+   */
+  async closeAgentQuestions(
+    input: { agentId: string; labels: string[] },
+    requestId?: string,
+  ): Promise<{ agentId: string; closed: string[] }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.question.close.response">({
+        requestId,
+        message: {
+          type: "agent.question.close.request",
+          agentId: input.agentId,
+          labels: input.labels,
+        },
+      });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return { agentId: response.agentId, closed: response.closed };
+  }
+
   /** Ticks off one owner to-do; the host sends the chat `done: <text>`. Needs `features.ownerTodos`. */
   async markAgentTodoDone(
     input: { agentId: string; todoId: string },
