@@ -7,8 +7,8 @@ import Server from "lucide-react-native/icons/server";
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type StyleProp, type ViewStyle } from "react-native";
-import { withUnistyles } from "react-native-unistyles";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHelpMenuItems } from "@/components/sidebar/sidebar-help-menu";
 import { SidebarHostPicker } from "@/components/sidebar/sidebar-host-picker";
 import { DensityIcon } from "@/components/ui/density-icon";
@@ -80,9 +80,12 @@ const MORE_BUILTIN_ROUTES = {
 
 function MoreBuiltinRow({
   id,
+  count,
   closeSidebar,
 }: {
   id: MoreBuiltinId;
+  /** Saved's file count, shown at the row's end as on the desktop footer row. */
+  count: number | null;
   closeSidebar: () => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -90,12 +93,26 @@ function MoreBuiltinRow({
     () => <DensityIcon icon={builtinSidebarNavIcon(id)} size="sm" color="foregroundMuted" />,
     [id],
   );
+  const trailing = useMemo(
+    () =>
+      count === null ? null : (
+        <Text style={styles.count} testID={`sidebar-${id}-count`}>
+          {count}
+        </Text>
+      ),
+    [count, id],
+  );
   const open = useCallback(() => {
     closeSidebar();
     router.push(MORE_BUILTIN_ROUTES[id]());
   }, [closeSidebar, id]);
   return (
-    <DropdownMenuItem testID={`sidebar-${id}`} leading={leading} onSelect={open}>
+    <DropdownMenuItem
+      testID={`sidebar-${id}`}
+      leading={leading}
+      trailing={trailing}
+      onSelect={open}
+    >
       {t(builtinSidebarNavLabelKey(id))}
     </DropdownMenuItem>
   );
@@ -197,7 +214,12 @@ export function PhoneMoreSheet({
           </DropdownMenuItem>
         )}
         {builtinItems.map((item) => (
-          <MoreBuiltinRow key={item.key} id={item.id} closeSidebar={closeSidebar} />
+          <MoreBuiltinRow
+            key={item.key}
+            id={item.id}
+            count={item.id === "saved" ? savedCount : null}
+            closeSidebar={closeSidebar}
+          />
         ))}
         {pluginItems.length > 0 ? (
           <>
@@ -253,3 +275,10 @@ export function PhoneMoreSheet({
     </DropdownMenu>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  count: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+}));

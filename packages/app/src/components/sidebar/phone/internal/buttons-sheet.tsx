@@ -21,13 +21,19 @@ const usePhoneButtonsSheetStore = create<PhoneButtonsSheetState>()((set) => ({
   setOpen: (open) => set({ open }),
 }));
 
-/**
- * Opens "Buttons to show". A long press on a Plugins row and the More sheet's row both call it.
- * On web the long press ends with a click; swallowing it keeps that click off the sheet's rows.
- */
+/** Opens "Buttons to show", from the More sheet's row. */
 export function openPhoneButtonsSheet(): void {
-  swallowTouchRelease();
   usePhoneButtonsSheetStore.getState().setOpen(true);
+}
+
+/**
+ * Opens "Buttons to show" from a long press on a Plugins row. On web the long press ends with a
+ * click; swallowing it keeps that click off the sheet's rows. A tap must not arm this: its click
+ * has already fired, so the swallow would eat the next tap instead.
+ */
+export function openPhoneButtonsSheetFromLongPress(): void {
+  swallowTouchRelease();
+  openPhoneButtonsSheet();
 }
 
 /**
@@ -131,6 +137,7 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "flex-start",
     gap: theme.spacing[3],
   },
 }));

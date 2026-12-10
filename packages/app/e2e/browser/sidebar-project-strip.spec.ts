@@ -100,13 +100,12 @@ async function expectStripIndex(
   await expect.poll(async () => (await stripOrder(page, prefix)).indexOf(key)).toBe(index);
 }
 
-/** Opens a project row's ⋯ menu; on desktop it shows on hover. */
+/** Opens a project row's menu; on desktop a pointer opens it by right-click (upstream #12255). */
 async function openProjectKebab(page: Page, project: SeededWorkspace): Promise<void> {
   const key = projectEquivalenceViewKey(project.projectKey);
   const row = page.getByTestId(`sidebar-project-row-${key}`);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  await row.hover();
-  await page.getByTestId(`sidebar-project-kebab-${key}`).click();
+  await row.click({ button: "right" });
 }
 
 /** Drags `from` onto `to` with the mouse: dnd-kit's pointer drag on web. */

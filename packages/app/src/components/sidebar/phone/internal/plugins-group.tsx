@@ -11,7 +11,7 @@ import { SIDEBAR_ITEM_GAP } from "@/components/sidebar/sidebar-metrics";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import type { PluginSidebarNavItem } from "@/sidebar-nav";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
-import { openPhoneButtonsSheet } from "./buttons-sheet";
+import { openPhoneButtonsSheetFromLongPress } from "./buttons-sheet";
 
 /**
  * The plugin header items under a "Plugins" header, one row each, with their icons on the avatar
@@ -44,7 +44,7 @@ export function PhonePluginsGroup({
       {collapsed ? null : (
         <SidebarSectionBody first="headerRow" last="headerRow">
           <View ref={rowsRef} collapsable={false} style={styles.rows} testID="sidebar-plugins">
-            <SidebarRowLongPressContext.Provider value={openPhoneButtonsSheet}>
+            <SidebarRowLongPressContext.Provider value={openPhoneButtonsSheetFromLongPress}>
               {items.map((item) => (
                 <PluginSidebarItem
                   key={item.key}
