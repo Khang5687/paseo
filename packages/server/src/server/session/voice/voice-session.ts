@@ -107,7 +107,9 @@ import {
 import type { LocalSpeechModelId } from "../../speech/providers/local/models.js";
 import { toResolver, type Resolvable } from "../../speech/provider-resolver.js";
 import type { SpeechReadinessSnapshot, SpeechReadinessState } from "../../speech/speech-runtime.js";
+import { parsePcmRateFromFormat } from "../../speech/audio.js";
 import {
+  MicLevelMeter,
   VoiceTrace,
   playbackStopReason,
   shortTurnId,
@@ -186,6 +188,26 @@ const RECENT_SPEECH_KEPT = 3;
  * words came back in a row; a one- or two-word answer often repeats an option it just read.
  */
 const ECHO_MIN_WORDS_AFTER_SPEECH = 3;
+/** Talk over the agent's voice shorter than this is noise, not a message. */
+const OVER_VOICE_MIN_WORDS = 3;
+/** Quiet after the agent's last clip before talk kept over its voice is sent. */
+const OVER_VOICE_SEND_AFTER_MS = 1_000;
+/** Said in the earbuds when 10 s of talk gave no words (`warnNoText`). */
+const NO_TEXT_WARNING_SPEECH = "I'm not getting your words.";
+/** A turn this long with no text was real talk, not a cough: the trace marks it lost. */
+const LOST_TURN_MIN_SPEECH_MS = 2_000;
+
+/** Why a turn's text never came, or null when it is not lost (it has text, or was too short to count). */
+function lostTurnReason(turn: {
+  text: string;
+  speechMs: number;
+  timedOut: boolean;
+  isLowConfidence: boolean | undefined;
+}): string | null {
+  if (turn.text || turn.speechMs < LOST_TURN_MIN_SPEECH_MS) return null;
+  if (turn.timedOut) return "speech-to-text timed out";
+  return turn.isLowConfidence ? "low confidence" : "no text";
+}
 
 /** The mic flow on this session's settings; "always" with the default window when none are set. */
 function createMicFlow(
@@ -225,6 +247,8 @@ interface VoiceTranscriptionResultPayload {
   byteLength?: number;
   format?: string;
   debugRecordingPath?: string;
+  /** The trace already has a `turn.lost` for this empty turn. */
+  lostTraced?: boolean;
 }
 
 interface VoiceFeatureUnavailableContext {
@@ -358,6 +382,8 @@ export interface VoiceSessionOptions {
     speechSpeed?: () => number;
     /** Whether the send beep plays, read at every utterance so a settings change applies at once. */
     sendBeep?: () => boolean;
+    /** Whether 10 s of talk with no words is spoken and buzzed (`warnNoText`); read each time. */
+    noTextWarning?: () => boolean;
     /** Where each voice turn is written down (`voice-trace.ts`); none: nothing is traced. */
     trace?: VoiceTraceStore;
     /**
@@ -469,6 +495,7 @@ export class VoiceSession {
   private appliedSpeechConfirmMs: number | null = null;
   private appliedSmartEnd: boolean | null = null;
   private readonly resolveSmartEnd: () => boolean;
+  private readonly resolveNoTextWarning: () => boolean;
   private readonly resolveSendMode: () => VoiceSendMode;
   /** "Paseo." was said alone; the next utterance is the side question. */
   private sideHelperWoken = false;
@@ -487,20 +514,44 @@ export class VoiceSession {
   private readonly trace: VoiceTrace;
   /** When the VAD last heard speech stop: the pause before the next turn. */
   private lastSpeechStoppedAt: number | null = null;
-  /** Send beeps not yet acknowledged by the app, by audio id: when sent, and for which turn. */
+  /** Send beeps and wake cues not yet acknowledged by the app, by audio id. */
   private readonly unplayedSendBeeps = new Map<
     string,
-    { sentAt: number; turn: string | null; released: boolean }
+    { cue: "beep" | "wake"; sentAt: number; turn: string | null; released: boolean }
   >();
+  /** The app shows the owner's words as he talks (`voice.live_text`). */
+  private liveTextEnabled = false;
+  private lastLiveText = "";
+  /** The app buzzes the phone on `voice.alert`. */
+  private alertsEnabled = false;
+  /** Mic level once a second for the trace, while the mic is open. */
+  private readonly micLevel = new MicLevelMeter();
   /** What the agent is saying now and just said, so its echo never counts as the owner's words. */
   private readonly speakingNow: string[] = [];
   private recentSpeech: string[] = [];
+  /** Talk over the agent's voice with no stop word, sent when the voice ends (`keepTalkOverVoice`). */
+  private heldOverVoice: string | null = null;
+  private heldOverVoiceTimer: ReturnType<typeof setTimeout> | undefined;
   /** The app opens its photo and video picker on "attach a photo". */
   private attachMediaEnabled = false;
   /** Set while the picker is open on the app: speech is dropped until it closes. */
   private mediaPick: object | null = null;
   /** Picked and uploaded; they go with the next spoken message. */
   private pendingMediaAttachments: UploadedFileAttachment[] = [];
+
+  private createDictationStreamManager(options: VoiceSessionOptions): DictationStreamManager {
+    const { dictation, voice } = options;
+    return new DictationStreamManager({
+      logger: this.sessionLogger,
+      sessionId: this.sessionId,
+      emit: (msg) => this.handleDictationManagerMessage(msg),
+      stt: dictation?.stt ?? null,
+      language: dictation?.sttLanguage,
+      finalTimeoutMs: dictation?.finalTimeoutMs,
+      onIdle: this.onIdle,
+      trace: voice?.trace,
+    });
+  }
 
   constructor(options: VoiceSessionOptions) {
     const { host, logger, sessionId, sttLanguage, tts, stt, voice, voiceBridge, dictation } =
@@ -526,17 +577,10 @@ export class VoiceSession {
     this.sttManager = new STTManager(this.sessionId, this.sessionLogger, stt, {
       language: sttLanguage,
     });
-    this.dictationStreamManager = new DictationStreamManager({
-      logger: this.sessionLogger,
-      sessionId: this.sessionId,
-      emit: (msg) => this.handleDictationManagerMessage(msg),
-      stt: dictation?.stt ?? null,
-      language: dictation?.sttLanguage,
-      finalTimeoutMs: dictation?.finalTimeoutMs,
-      onIdle: this.onIdle,
-    });
+    this.dictationStreamManager = this.createDictationStreamManager(options);
     this.resolveSendMode = voice?.sendMode ?? (() => "auto" as const);
     this.resolveSmartEnd = voice?.smartEnd ?? (() => false);
+    this.resolveNoTextWarning = voice?.noTextWarning ?? (() => true);
     this.sendGate = new VoiceSendGate({
       getMode: this.resolveSendMode,
       isSmartEnd: this.resolveSmartEnd,
@@ -607,7 +651,11 @@ export class VoiceSession {
       });
       return;
     }
-    await this.dictationStreamManager.handleStart(msg.dictationId, msg.format);
+    await this.dictationStreamManager.handleStart(
+      msg.dictationId,
+      msg.format,
+      msg.agentId ? { agentId: msg.agentId } : {},
+    );
   }
 
   private toVoiceFeatureUnavailableContext(
@@ -682,6 +730,8 @@ export class VoiceSession {
       micFlow?: boolean;
       arrival?: VoiceArrival;
       attachMedia?: boolean;
+      liveText?: boolean;
+      alerts?: boolean;
     } = {},
   ): Promise<void> {
     const startedAt = Date.now();
@@ -746,6 +796,8 @@ export class VoiceSession {
         this.setNavigation(options);
         this.stopListeningPending = false;
         this.startMicFlow(options.micFlow);
+        this.liveTextEnabled = options.liveText === true;
+        this.alertsEnabled = options.alerts === true;
         this.refreshSpeechConfirm();
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
@@ -780,6 +832,8 @@ export class VoiceSession {
       await this.disableVoiceModeForActiveAgent(true);
       this.trace.turn = null;
       this.isVoiceMode = false;
+      this.liveTextEnabled = false;
+      this.alertsEnabled = false;
       this.navigationEnabled = false;
       this.navigationHostsEnabled = false;
       this.stopListeningEnabled = false;
@@ -923,7 +977,10 @@ export class VoiceSession {
     this.pendingQuestion = null;
     this.pendingPermissionIds.clear();
     this.stopMicFlow();
+    this.dropHeldOverVoice("voice turned off before the agent's voice ended");
     await this.stopVoiceTurnController();
+    this.emitLiveText("");
+    this.micLevel.reset();
 
     const agentId = this.voiceModeAgentId;
     if (!agentId) {
@@ -1018,6 +1075,7 @@ export class VoiceSession {
           );
           const over = this.speechOverPlayback;
           if (over && !over.stopped) this.stopOnStopWord(over, transcript, "partial");
+          this.emitLiveText(transcript);
         },
         onSpeechStopped: async ({ turnId, speechMs }) => {
           this.lastSpeechStoppedAt = Date.now();
@@ -1058,6 +1116,10 @@ export class VoiceSession {
         }) => {
           const turn = shortTurnId(turnId);
           this.trace.turn = turn;
+          this.emitLiveText("");
+          const audioPath = audio
+            ? this.trace.saveTurnAudio(turn, audio.pcm16, audio.sampleRate)
+            : null;
           this.trace.event("stt.final", {
             text: transcript,
             speechMs,
@@ -1066,7 +1128,7 @@ export class VoiceSession {
             outcome,
             ...(usedPartial ? { usedPartial } : {}),
             ...(isLowConfidence ? { lowConfidence: true, avgLogprob } : {}),
-            audio: audio ? this.trace.saveTurnAudio(turn, audio.pcm16, audio.sampleRate) : null,
+            audio: audioPath,
           });
           const requestId = uuidv4();
           const transcriptText = isLowConfidence ? "" : transcript.trim();
@@ -1085,9 +1147,25 @@ export class VoiceSession {
             },
             "Transcription result",
           );
+          // Real talk that came back with no text: kept for `paseo voice recover`.
+          const lostReason = lostTurnReason({
+            text: transcriptText,
+            speechMs,
+            timedOut: outcome === "timeout",
+            isLowConfidence,
+          });
+          if (lostReason) {
+            this.trace.event("turn.lost", {
+              reason: lostReason,
+              speechMs,
+              text: transcript,
+              audio: audioPath,
+            });
+          }
           try {
-            const text = this.resolveSpeechOverPlayback(transcriptText);
-            if (text === null) return;
+            const resolved = this.resolveSpeechOverPlayback(transcriptText);
+            if (resolved === null) return;
+            const text = this.takeHeldOverVoice(resolved);
             await this.handleTranscriptionResultPayload({
               text,
               requestId,
@@ -1095,6 +1173,7 @@ export class VoiceSession {
               duration: durationMs,
               ...(avgLogprob !== undefined ? { avgLogprob } : {}),
               ...(isLowConfidence !== undefined ? { isLowConfidence } : {}),
+              ...(lostReason ? { lostTraced: true } : {}),
             });
           } finally {
             this.micFlow.ownerTurnEnded();
@@ -1102,6 +1181,23 @@ export class VoiceSession {
         },
         onError: (error) => {
           this.sessionLogger.error({ err: error }, "Voice turn controller failed");
+        },
+        onTurnLost: ({ turnId, reason, speechMs, partialText, audio }) => {
+          const turn = shortTurnId(turnId);
+          this.emitLiveText("");
+          this.trace.event(
+            "turn.lost",
+            {
+              reason,
+              speechMs,
+              text: partialText,
+              audio: audio ? this.trace.saveTurnAudio(turn, audio.pcm16, audio.sampleRate) : null,
+            },
+            { turn },
+          );
+        },
+        onNoText: ({ turnId, speechMs }) => {
+          this.warnNoText(turnId, speechMs);
         },
       },
     });
@@ -1184,7 +1280,17 @@ export class VoiceSession {
       throw new Error("Voice mode is enabled but the voice turn controller is not running");
     }
     // A sleeping mic hears nothing: no VAD, no transcript, no turn.
-    if (!this.micFlow.acceptsAudio()) return;
+    if (!this.micFlow.acceptsAudio()) {
+      this.micLevel.reset();
+      return;
+    }
+    if (chunkFormat.toLowerCase().includes("pcm")) {
+      const level = this.micLevel.add(
+        Buffer.from(msg.audio, "base64"),
+        parsePcmRateFromFormat(chunkFormat, 16000) ?? 16000,
+      );
+      if (level) this.trace.event("mic.level", { ...level }, { turn: null });
+    }
     const chunkBytes = Buffer.byteLength(msg.audio, "base64");
     this.voiceInputChunkCount += 1;
     this.voiceInputBytes += chunkBytes;
@@ -1444,9 +1550,11 @@ export class VoiceSession {
 
     if (!transcriptText) {
       this.sessionLogger.debug("Empty transcription (false positive), not aborting");
-      this.trace.event("turn.dropped", {
-        reason: result.isLowConfidence ? "low confidence" : "empty transcript",
-      });
+      if (!result.lostTraced) {
+        this.trace.event("turn.dropped", {
+          reason: result.isLowConfidence ? "low confidence" : "empty transcript",
+        });
+      }
       this.setPhase("idle");
       this.clearSpeechInProgress("empty transcription");
       // Detected speech stopped playback. The agent's run goes on, so its next spoken
@@ -2227,14 +2335,70 @@ export class VoiceSession {
     this.trace.event("wake", { source: source ?? null, wasSpeaking, opened }, { turn: null });
     if (!opened && !wasSpeaking) return;
     this.sessionLogger.info({ source: source ?? null, wasSpeaking }, "Voice mic woken");
+    this.sendAlert("wake");
+    let audioId: string | null = null;
     this.ttsManager
       .playAudio(
         wakeCuePcm(),
         SEND_CUE_FORMAT,
-        (msg) => this.emit(msg),
+        (msg) => {
+          if (msg.type === "audio_output" && audioId === null) {
+            audioId = msg.payload.groupId ?? msg.payload.id;
+            this.unplayedSendBeeps.set(audioId, {
+              cue: "wake",
+              sentAt: Date.now(),
+              turn: null,
+              released: false,
+            });
+            this.trace.event("wake.cue_sent", { audioId }, { turn: null });
+          }
+          this.emit(msg);
+        },
         this.abortController.signal,
       )
       .catch((error) => this.sessionLogger.warn({ err: error }, "Failed to play the wake cue"));
+  }
+
+  /** A short phone buzz on the app, when it asked for them (`set_voice_mode` `alerts`). */
+  private sendAlert(kind: "wake" | "no_text"): void {
+    if (!this.alertsEnabled) return;
+    this.emit({ type: "voice.alert", payload: { kind } });
+  }
+
+  /** The text of the turn being spoken, when the app asked for it (`set_voice_mode` `liveText`). */
+  private emitLiveText(text: string): void {
+    if (!this.liveTextEnabled || text === this.lastLiveText) return;
+    this.lastLiveText = text;
+    this.emit({ type: "voice.live_text", payload: { text } });
+  }
+
+  /**
+   * Ten seconds of talk and no words: the mic or speech-to-text is not working. The owner hears a
+   * short line and the phone buzzes, once per turn, so a long talk is not lost unnoticed.
+   */
+  private warnNoText(turnId: string, speechMs: number): void {
+    const warn = this.resolveNoTextWarning();
+    this.trace.event("warn.no_text", { speechMs, warned: warn }, { turn: shortTurnId(turnId) });
+    if (!warn) return;
+    this.sendAlert("no_text");
+    // The owner's speech stopped the last playback; the warning gets a signal of its own.
+    const signal = this.abortController.signal.aborted
+      ? this.createAbortController("no-text warning").signal
+      : this.abortController.signal;
+    this.ttsManager
+      .playSpeechClip(NO_TEXT_WARNING_SPEECH, (msg) => this.emit(msg), signal)
+      .catch((error) =>
+        this.sessionLogger.warn({ err: error }, "Failed to play the no-text warning"),
+      );
+  }
+
+  /** Talk kept over the agent's voice that voice ending throws away; the trace keeps its words. */
+  private dropHeldOverVoice(reason: string): void {
+    clearTimeout(this.heldOverVoiceTimer);
+    this.heldOverVoiceTimer = undefined;
+    const text = this.heldOverVoice;
+    this.heldOverVoice = null;
+    if (text) this.trace.event("turn.lost", { reason, text }, { turn: null });
   }
 
   /**
@@ -2257,7 +2421,12 @@ export class VoiceSession {
         (msg) => {
           if (msg.type === "audio_output" && audioId === null) {
             audioId = msg.payload.groupId ?? msg.payload.id;
-            this.unplayedSendBeeps.set(audioId, { sentAt: Date.now(), turn, released: false });
+            this.unplayedSendBeeps.set(audioId, {
+              cue: "beep",
+              sentAt: Date.now(),
+              turn,
+              released: false,
+            });
             this.trace.event("beep.sent", { audioId }, { turn });
           }
           this.emit(msg);
@@ -2404,6 +2573,7 @@ export class VoiceSession {
       this.speakingNow.splice(this.speakingNow.indexOf(text), 1);
       this.recentSpeech = [...this.recentSpeech, text].slice(-RECENT_SPEECH_KEPT);
       this.refreshSpeechConfirm();
+      this.scheduleHeldOverVoiceSend();
     };
   }
 
@@ -2606,17 +2776,17 @@ export class VoiceSession {
    */
   handleAudioPlayed(id: string): void {
     const [audioId] = id.split(":");
-    const beep = this.unplayedSendBeeps.get(audioId);
-    if (beep) {
+    const cue = this.unplayedSendBeeps.get(audioId);
+    if (cue) {
       this.unplayedSendBeeps.delete(audioId);
       this.trace.event(
-        "beep.played",
+        cue.cue === "wake" ? "wake.cue_played" : "beep.played",
         {
           audioId,
-          afterMs: Date.now() - beep.sentAt,
-          ...(beep.released ? { afterRelease: true } : {}),
+          afterMs: Date.now() - cue.sentAt,
+          ...(cue.released ? { afterRelease: true } : {}),
         },
-        { turn: beep.turn },
+        { turn: cue.turn },
       );
     }
     this.ttsManager.confirmAudioPlayed(id);
@@ -2695,12 +2865,58 @@ export class VoiceSession {
       this.trace.event("over_voice.reply", { note: "the agent's voice had ended" });
       return transcript;
     }
-    this.sessionLogger.info(
-      { transcriptLength: transcript.length },
-      "Speech over the agent's voice had no stop word; dropped",
-    );
-    this.trace.event("turn.dropped", { reason: "talk over the agent's voice, no stop word" });
+    this.keepTalkOverVoice(transcript);
     return null;
+  }
+
+  /**
+   * Talk over the agent's voice with no stop word does not stop the voice: it is kept and sent
+   * when the voice ends. Under three words is noise ("mm", "yeah"), and the agent's own words
+   * coming back are its echo; both are dropped.
+   */
+  private keepTalkOverVoice(transcript: string): void {
+    const words = transcript.split(/\s+/).filter(Boolean).length;
+    if (words < OVER_VOICE_MIN_WORDS) {
+      this.trace.event("turn.dropped", {
+        reason: `ignored: ${words} words over the agent's voice`,
+      });
+      return;
+    }
+    if (opensWithEchoOfSpeech(transcript, [...this.speakingNow, ...this.recentSpeech])) {
+      this.trace.event("turn.dropped", { reason: "the agent's own voice heard back" });
+      return;
+    }
+    this.heldOverVoice = this.heldOverVoice ? `${this.heldOverVoice} ${transcript}` : transcript;
+    this.sessionLogger.info({ words }, "Kept talk over the agent's voice until it ends");
+    this.trace.event("over_voice.kept", { words, text: transcript });
+    this.scheduleHeldOverVoiceSend();
+  }
+
+  /** Talk kept over the agent's voice goes first in the next message. */
+  private takeHeldOverVoice(text: string): string {
+    const held = this.heldOverVoice;
+    if (!held) return text;
+    this.heldOverVoice = null;
+    return text ? `${held} ${text}` : held;
+  }
+
+  /**
+   * Sends the kept talk once the agent's voice has been quiet for a moment (a reply can be several
+   * clips with short gaps) and the owner is not speaking.
+   */
+  private scheduleHeldOverVoiceSend(): void {
+    clearTimeout(this.heldOverVoiceTimer);
+    if (!this.heldOverVoice || this.activePlaybacks > 0) return;
+    this.heldOverVoiceTimer = setTimeout(() => {
+      this.heldOverVoiceTimer = undefined;
+      if (this.activePlaybacks > 0 || this.speechOverPlayback || this.speechInProgress) return;
+      const text = this.takeHeldOverVoice("");
+      if (!text) return;
+      this.trace.event("over_voice.send", { note: "the agent's voice ended" });
+      void this.handleTranscriptionResultPayload({ text, requestId: uuidv4() }).catch((error) => {
+        this.sessionLogger.error({ err: error }, "Failed to send talk kept over the agent's voice");
+      });
+    }, OVER_VOICE_SEND_AFTER_MS);
   }
 
   /**

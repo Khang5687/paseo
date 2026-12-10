@@ -29,7 +29,8 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
-- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. Other speech, and the agent's own voice coming back through the speaker, never cut it and are not sent. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
+- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
+- Anything else you say while the agent speaks is kept, and goes to the agent a second after its voice ends, or at the front of your next message if you talk again first. One or two words ("yeah", "okay sure") are ignored, and so is the agent's own voice coming back through the speaker.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
 - Voice mode gives the agent a voice prompt and a `speak` tool by reloading its session, and a reload ends a running turn. If you start voice mode during a run, Paseo waits for the run to finish and then applies them. Until then your messages reach the agent without the `speak` tool, so it answers in normal chat messages instead of speaking. Turning voice mode off during a run waits for the run to finish in the same way.
@@ -298,11 +299,23 @@ Keys and base URLs follow the fallback rule above.
 - `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`, `PASEO_VOICE_LOCAL_TTS_SPEED`, `PASEO_VOICE_LOCAL_TTS_THREADS`, optional local voice TTS tuning
 - `PASEO_VOICE_TRACE_DIR`, where the voice trace is written (default `~/.local/state/paseo/voice-trace`)
 
+## Long Talks
+
+You can talk for minutes in one go. With local speech, Paseo turns your words into text in pieces while you talk, so the text is ready about a second after you stop, and the voice panel shows the words so far as they come in. If you turn voice off mid-sentence or the text never comes, the audio is kept on the host (see [The Voice Trace](#the-voice-trace)).
+
+If you have talked for 10 seconds and Paseo has no words from you yet, the phone buzzes and Paseo says "I'm not getting your words." once. Check your mic or headset before you go on. Turn it off with **Settings > Voice > Warn when no words come**, or set `features.voiceMode.noTextWarning` to `false`. The row appears once the host runs a version that supports it.
+
+When the mic wakes, the phone gives a short buzz along with the wake tone.
+
 ## The Voice Trace
 
-The host writes down each voice turn: what it heard, how long you paused, whether the beep played, and where your words went. Run `paseo voice trace <agentId>` on the host to see it, one row per turn, or `paseo voice events <agentId>` for every step. It keeps 14 days and never leaves the host.
+The host writes down each voice turn and each message box dictation: what it heard, how loud the mic was, how long you paused, whether the beep played, and where your words went. Run `paseo voice trace <agentId>` on the host to see it, one row per turn, or `paseo voice events <agentId>` for every step. It keeps 14 days and never leaves the host.
 
 By default it also keeps the audio of each turn, so a turn that came out wrong can be played back. Turn that off with **Settings > Voice > Keep turn audio**, or set `features.voiceMode.traceAudio` to `false`. Audio is capped at 5 GB, oldest first. The row appears once the host runs a version that supports it.
+
+A turn whose words never arrived shows as `lost` with the reason. Run `paseo voice recover <agentId>` to turn the newest one back into text, `--turn <id>` to pick another, and `--send` to send the text to the agent.
+
+In the message box, a dictation that fails keeps its audio on your device until you tap Retry or X, even if you close the app. A dictation of a few seconds that comes back with no words now says so ("The mic sent only silence" or "Speech-to-text heard no words") instead of leaving the box empty.
 
 ## Operational Notes
 

@@ -12,7 +12,11 @@ import type {
   TurnDetectionProvider,
   TurnDetectionSession,
 } from "../../speech/turn-detection-provider.js";
-import { createVoiceTurnController, type VoiceFinalTranscript } from "./voice-turn-controller.js";
+import {
+  createVoiceTurnController,
+  type VoiceFinalTranscript,
+  type VoiceLostTurn,
+} from "./voice-turn-controller.js";
 
 class FakeTurnDetectionSession extends EventEmitter implements TurnDetectionSession {
   public readonly requiredSampleRate = 16000;
@@ -118,6 +122,8 @@ function createControllerHarness(options?: { sttLanguage?: string; captureAudio?
   const onFinalTranscript = vi.fn(async (_input: VoiceFinalTranscript) => {});
   const onSmartEndVerdict = vi.fn();
   const onError = vi.fn();
+  const onTurnLost = vi.fn((_input: VoiceLostTurn) => {});
+  const onNoText = vi.fn((_input: { turnId: string; speechMs: number }) => {});
 
   const controller = createVoiceTurnController({
     logger: pino({ level: "silent" }),
@@ -132,6 +138,8 @@ function createControllerHarness(options?: { sttLanguage?: string; captureAudio?
       onFinalTranscript,
       onSmartEndVerdict,
       onError,
+      onTurnLost,
+      onNoText,
     },
   });
 
@@ -146,6 +154,8 @@ function createControllerHarness(options?: { sttLanguage?: string; captureAudio?
     onFinalTranscript,
     onSmartEndVerdict,
     onError,
+    onTurnLost,
+    onNoText,
   };
 }
 
@@ -736,5 +746,101 @@ describe("voice turn controller", () => {
     expect(firstSession?.closeCount).toBe(1);
     expect(harness.sttSessions).toHaveLength(2);
     expect(harness.sttSessions[1]?.connectCount).toBe(1);
+  });
+
+  it("opens a new STT session at the next turn after two errors closed it", async () => {
+    const harness = createControllerHarness();
+
+    await harness.controller.start();
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    harness.sttSessions[0]?.emitError(new Error("first"));
+    await settleSerialQueue();
+    harness.sttSessions[1]?.emitError(new Error("second"));
+    await settleSerialQueue();
+    expect(harness.sttSessions).toHaveLength(2);
+    harness.detector.emit("speech_stopped");
+    await settleSerialQueue();
+
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    expect(harness.sttSessions).toHaveLength(3);
+    await harness.controller.appendClientChunk({
+      audioBase64: Buffer.alloc(320, 5).toString("base64"),
+      format: "audio/pcm;rate=16000;bits=16",
+    });
+    expect(harness.sttSessions[2]?.appendedChunks).toEqual([Buffer.alloc(320, 5)]);
+  });
+
+  it("reports the turn being spoken and the turn waiting for text as lost when voice stops", async () => {
+    const harness = createControllerHarness({ captureAudio: true });
+    const chunk = (fill: number) => Buffer.alloc(320, fill);
+    const speak = async (fill: number) => {
+      await harness.controller.appendClientChunk({
+        audioBase64: chunk(fill).toString("base64"),
+        format: "audio/pcm;rate=16000;bits=16",
+      });
+    };
+
+    await harness.controller.start();
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    await speak(1);
+    harness.sttSessions[0]?.emitTranscript({
+      segmentId: "s1",
+      transcript: "first",
+      isFinal: false,
+    });
+    harness.detector.emit("speech_stopped");
+    await settleSerialQueue();
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    await speak(2);
+    harness.sttSessions[0]?.emitTranscript({
+      segmentId: "s2",
+      transcript: "second",
+      isFinal: false,
+    });
+    await harness.controller.stop();
+
+    expect(harness.onFinalTranscript).not.toHaveBeenCalled();
+    expect(harness.onTurnLost.mock.calls.map(([turn]) => turn)).toEqual([
+      expect.objectContaining({
+        reason: "voice turned off before the text came",
+        partialText: "first",
+        audio: { pcm16: [chunk(1)], sampleRate: 16000 },
+      }),
+      expect.objectContaining({
+        reason: "voice turned off mid-turn",
+        partialText: "second",
+        audio: { pcm16: [chunk(2)], sampleRate: 16000 },
+      }),
+    ]);
+  });
+
+  it("warns once when a turn has gone 10 s with no text, and not when text came", async () => {
+    vi.useFakeTimers();
+    try {
+      const harness = createControllerHarness();
+      await harness.controller.start();
+
+      harness.detector.emit("speech_started");
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(harness.onNoText).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(harness.onNoText).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(harness.onNoText).toHaveBeenCalledTimes(1);
+      harness.detector.emit("speech_stopped");
+      await vi.advanceTimersByTimeAsync(0);
+
+      harness.detector.emit("speech_started");
+      await vi.advanceTimersByTimeAsync(1_000);
+      harness.sttSessions[0]?.emitTranscript({ segmentId: "s9", transcript: "hi", isFinal: false });
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(harness.onNoText).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

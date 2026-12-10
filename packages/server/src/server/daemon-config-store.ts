@@ -77,6 +77,7 @@ const SPEECH_LIVE_PATHS = [
   "features.voiceMode.sideHelperModel",
   "features.voiceMode.speechSpeed",
   "features.voiceMode.sendBeep",
+  "features.voiceMode.noTextWarning",
   "features.voiceMode.thinkingSound",
   "features.voiceMode.smartEnd",
   "features.voiceMode.traceAudio",

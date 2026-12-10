@@ -23,14 +23,96 @@ export interface SherpaParakeetSttConfig {
 
 /**
  * Live sessions decode the opening of each utterance again every so often and send it as a
- * partial transcript. A stop word must open what was said (`session/voice/stop-words.ts`), and the
- * whole utterance is only decoded at its end, so this is what lets one stop the agent's voice
- * while the owner is still talking. Only the opening: decoding a long utterance over and over
- * would hold the speech worker for nothing.
+ * partial transcript. A stop word must open what was said (`session/voice/stop-words.ts`), so this
+ * is what lets one stop the agent's voice while the owner is still talking.
  */
 const OPENING_PARTIAL_MIN_SECONDS = 0.4;
 const OPENING_PARTIAL_MAX_SECONDS = 2.5;
 const OPENING_PARTIAL_INTERVAL_MS = 300;
+/**
+ * A long utterance is decoded in pieces while it is spoken: once 20 s are buffered, the audio up
+ * to the quietest 100 ms after the first 15 s is decoded, and the text so far goes out as a
+ * partial. The decode time grows faster than the audio (on the Omen, 21 s took 2 s and 3 min took
+ * 27 s); one long decode blocks the speech worker past its request timeout, and nothing shows
+ * while the owner talks.
+ */
+const PIECE_MIN_SECONDS = 15;
+const PIECE_MAX_SECONDS = 20;
+const QUIET_FRAME_SECONDS = 0.1;
+
+/** Byte offset of the quietest frame (lowest energy) between `fromSeconds` and `toSeconds`. */
+export function findQuietCut(
+  pcm16: Buffer,
+  sampleRate: number,
+  fromSeconds: number,
+  toSeconds: number,
+): number {
+  const frameSamples = Math.max(1, Math.round(sampleRate * QUIET_FRAME_SECONDS));
+  const totalSamples = Math.floor(pcm16.length / 2);
+  const firstSample = Math.min(totalSamples, Math.round(sampleRate * fromSeconds));
+  const lastSample = Math.min(totalSamples, Math.round(sampleRate * toSeconds));
+  let bestStart = lastSample;
+  let bestEnergy = Number.POSITIVE_INFINITY;
+  for (let start = firstSample; start + frameSamples <= lastSample; start += frameSamples) {
+    let energy = 0;
+    for (let index = start; index < start + frameSamples; index += 1) {
+      const sample = pcm16.readInt16LE(index * 2);
+      energy += sample * sample;
+    }
+    if (energy < bestEnergy) {
+      bestEnergy = energy;
+      bestStart = start;
+    }
+  }
+  // Cut in the middle of the quiet frame, so neither piece starts or ends on a word.
+  const cutSample = Math.min(lastSample, bestStart + Math.floor(frameSamples / 2));
+  return cutSample * 2;
+}
+
+/** One utterance: the audio not yet decoded and the text of the pieces decoded so far. */
+interface ParakeetSegment {
+  id: string;
+  chunks: Buffer[];
+  bytes: number;
+  pieceTexts: string[];
+  /** Pieces decode one after another; the final waits for every piece. */
+  decoding: Promise<void>;
+  openingDecodedAt: number;
+  openingPartial: string;
+}
+
+function createSegment(): ParakeetSegment {
+  return {
+    id: uuidv4(),
+    chunks: [],
+    bytes: 0,
+    pieceTexts: [],
+    decoding: Promise.resolve(),
+    openingDecodedAt: 0,
+    openingPartial: "",
+  };
+}
+
+function takeAudio(segment: ParakeetSegment): Buffer {
+  const audio =
+    segment.chunks.length === 1 ? segment.chunks[0]! : Buffer.concat(segment.chunks, segment.bytes);
+  segment.chunks = [];
+  segment.bytes = 0;
+  return audio;
+}
+
+function joinPieces(texts: string[]): string {
+  return texts
+    .map((text) => text.trim())
+    .filter((text) => text.length > 0)
+    .join(" ");
+}
+
+// The decode itself blocks the thread it runs on (the speech worker): let the request that
+// queued it be answered first.
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
 
 export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
   private readonly engine: SherpaOfflineRecognizerEngine;
@@ -52,37 +134,74 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
     const emitter = new EventEmitter();
     const logger = params.logger.child({ provider: "local", component: "parakeet-stt-session" });
     const requiredSampleRate = this.engine.sampleRate;
+    const format = `audio/pcm;rate=${requiredSampleRate}`;
+    const pieceMaxBytes = PIECE_MAX_SECONDS * requiredSampleRate * 2;
     let connected = false;
-    let segmentId = uuidv4();
+    let segment = createSegment();
     let previousSegmentId: string | null = null;
-    let pcm16: Buffer = Buffer.alloc(0);
-    let openingDecodedAt = 0;
-    let openingPartial = "";
+    // Pieces and finals decode one at a time, in the order they were cut.
+    let decoding: Promise<void> = Promise.resolve();
+
+    const queueDecode = (work: () => Promise<void>) => {
+      decoding = decoding.then(nextTurn).then(work);
+    };
 
     const decodeOpening = async () => {
-      const seconds = pcm16.length / 2 / requiredSampleRate;
+      const current = segment;
+      if (current.pieceTexts.length > 0) return;
+      const seconds = current.bytes / 2 / requiredSampleRate;
       if (seconds < OPENING_PARTIAL_MIN_SECONDS || seconds > OPENING_PARTIAL_MAX_SECONDS) return;
       const now = Date.now();
-      if (now - openingDecodedAt < OPENING_PARTIAL_INTERVAL_MS) return;
-      openingDecodedAt = now;
-      const decodedSegmentId = segmentId;
+      if (now - current.openingDecodedAt < OPENING_PARTIAL_INTERVAL_MS) return;
+      current.openingDecodedAt = now;
       try {
-        const rt = await this.transcribeAudio(pcm16, `audio/pcm;rate=${requiredSampleRate}`);
-        // The utterance ended meanwhile: its final transcript is on the way.
-        if (segmentId !== decodedSegmentId || !rt.text || rt.text === openingPartial) return;
-        openingPartial = rt.text;
-        emitter.emit("transcript", {
-          segmentId: decodedSegmentId,
-          transcript: rt.text,
-          isFinal: false,
-        });
+        const rt = await this.transcribeAudio(Buffer.concat(current.chunks, current.bytes), format);
+        // The utterance ended or a piece was decoded meanwhile: newer text is on the way.
+        if (segment !== current || current.pieceTexts.length > 0) return;
+        if (!rt.text || rt.text === current.openingPartial) return;
+        current.openingPartial = rt.text;
+        emitter.emit("transcript", { segmentId: current.id, transcript: rt.text, isFinal: false });
       } catch (error) {
         logger.debug({ err: error }, "Parakeet opening decode failed");
       }
     };
-    const resetOpening = () => {
-      openingDecodedAt = 0;
-      openingPartial = "";
+
+    const cutPiece = () => {
+      const current = segment;
+      const audio = takeAudio(current);
+      const cut = findQuietCut(audio, requiredSampleRate, PIECE_MIN_SECONDS, PIECE_MAX_SECONDS);
+      const rest = audio.subarray(cut);
+      if (rest.length > 0) {
+        current.chunks.push(rest);
+        current.bytes = rest.length;
+      }
+      const piece = audio.subarray(0, cut);
+      const index = current.pieceTexts.push("") - 1;
+      queueDecode(async () => {
+        const startedAt = Date.now();
+        try {
+          const rt = await this.transcribeAudio(piece, format);
+          current.pieceTexts[index] = rt.text;
+        } catch (error) {
+          // The audio is kept by the caller (voice trace); the other pieces still count.
+          logger.warn({ err: error, piece: index }, "Parakeet piece decode failed");
+          return;
+        }
+        logger.debug(
+          {
+            piece: index,
+            seconds: piece.length / 2 / requiredSampleRate,
+            ms: Date.now() - startedAt,
+          },
+          "Parakeet piece decoded",
+        );
+        // After the commit the final carries every piece.
+        if (segment !== current) return;
+        const transcript = joinPieces(current.pieceTexts);
+        if (transcript) {
+          emitter.emit("transcript", { segmentId: current.id, transcript, isFinal: false });
+        }
+      });
     };
 
     return {
@@ -95,7 +214,12 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
           emitter.emit("error", new Error("STT session not connected"));
           return;
         }
-        pcm16 = pcm16.length === 0 ? chunk : Buffer.concat([pcm16, chunk]);
+        segment.chunks.push(chunk);
+        segment.bytes += chunk.length;
+        if (segment.bytes >= pieceMaxBytes) {
+          cutPiece();
+          return;
+        }
         void decodeOpening();
       },
       commit: () => {
@@ -104,45 +228,51 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
           return;
         }
 
-        const committedId = segmentId;
+        const committed = segment;
         const prev = previousSegmentId;
-        const committedPcm16 = pcm16;
-        previousSegmentId = committedId;
-        segmentId = uuidv4();
-        pcm16 = Buffer.alloc(0);
-        resetOpening();
-        emitter.emit("committed", { segmentId: committedId, previousSegmentId: prev });
+        const tail = takeAudio(committed);
+        previousSegmentId = committed.id;
+        segment = createSegment();
+        emitter.emit("committed", { segmentId: committed.id, previousSegmentId: prev });
 
-        void (async () => {
+        queueDecode(async () => {
           try {
-            const rt = await this.transcribeAudio(
-              committedPcm16,
-              `audio/pcm;rate=${requiredSampleRate}`,
-            );
+            const hasPieces = committed.pieceTexts.length > 0;
+            const rt: TranscriptionResult =
+              tail.length > 0 || !hasPieces
+                ? await this.transcribeAudio(tail, format)
+                : { text: "", duration: 0 };
+            const transcript = joinPieces([...committed.pieceTexts, rt.text]);
             emitter.emit("transcript", {
-              segmentId: committedId,
-              transcript: rt.text,
+              segmentId: committed.id,
+              transcript,
               isFinal: true,
               language: rt.language,
-              logprobs: rt.logprobs,
-              avgLogprob: rt.avgLogprob,
-              isLowConfidence: rt.isLowConfidence,
+              // A piece's word scores are gone; the tail's alone would misjudge the whole turn.
+              ...(hasPieces
+                ? { isLowConfidence: transcript.length === 0 }
+                : {
+                    logprobs: rt.logprobs,
+                    avgLogprob: rt.avgLogprob,
+                    isLowConfidence: rt.isLowConfidence,
+                  }),
             });
           } catch (err) {
             emitter.emit("error", err);
           } finally {
-            logger.debug({ bytes: committedPcm16.length }, "Parakeet session reset");
+            logger.debug(
+              { bytes: tail.length, pieces: committed.pieceTexts.length },
+              "Parakeet session reset",
+            );
           }
-        })();
+        });
       },
       clear() {
-        pcm16 = Buffer.alloc(0);
-        segmentId = uuidv4();
-        resetOpening();
+        segment = createSegment();
       },
       close() {
         connected = false;
-        pcm16 = Buffer.alloc(0);
+        segment = createSegment();
       },
       on(event: "committed" | "transcript" | "error", handler: (payload: never) => void) {
         emitter.on(event, handler as (...args: unknown[]) => void);

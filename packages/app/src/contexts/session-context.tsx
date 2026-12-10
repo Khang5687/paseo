@@ -58,6 +58,7 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { answerVoiceFindChatsRequest } from "@/voice/voice-host-chats";
 import { handleVoiceAttachMediaRequest } from "@/voice/voice-attach-media-request";
 import { useWakeWordSupported } from "@/voice/wake-word/use-wake-word-supported";
+import { buzzForVoiceAlert } from "@/voice/voice-alert-haptic";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 
 // Re-export types from session-store and draft-store for backward compatibility
@@ -254,6 +255,10 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
             // COMPAT(voiceMicFlow): added after v0.18.1, remove gate after 2027-12-01.
             // Older hosts never sleep the mic, so there is nothing to show or wake.
             micFlow: features?.voiceMicFlow === true,
+            // COMPAT(voiceLiveText): added after v0.18.1, remove gate after 2027-12-01.
+            liveText: features?.voiceLiveText === true,
+            // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
+            alerts: features?.voiceAlerts === true,
           });
         } catch (error) {
           if (isVoiceActiveElsewhereError(error)) {
@@ -681,6 +686,17 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       voiceRuntime?.onListenStateChanged(serverId, message.payload);
     });
 
+    const unsubVoiceLiveText = client.on("voice.live_text", (message) => {
+      if (message.type !== "voice.live_text") return;
+      voiceRuntime?.onLiveText(serverId, message.payload.text);
+    });
+
+    const unsubVoiceAlert = client.on("voice.alert", (message) => {
+      if (message.type !== "voice.alert") return;
+      if (!voiceRuntime?.shouldPlayVoiceAudio(serverId)) return;
+      buzzForVoiceAlert(message.payload.kind);
+    });
+
     // A spoken "go to <project> <chat>": open that chat and move voice there, on this host or
     // on another one the app is connected to (`serverId`), which then says where voice is.
     const unsubVoiceNavigate = client.on("voice.navigate", (message) => {
@@ -740,6 +756,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubTranscription();
       unsubVoiceInputState();
       unsubVoiceListenState();
+      unsubVoiceLiveText();
+      unsubVoiceAlert();
       unsubVoiceNavigate();
       unsubVoiceFindChats();
       unsubVoiceAttachMedia();

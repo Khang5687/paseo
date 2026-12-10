@@ -62,6 +62,27 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Its own component so the page stays under the complexity limit; hidden on hosts without alerts.
+function NoTextWarningRow(props: {
+  serverId: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(props.serverId, "voiceAlerts");
+  if (!supported) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.noTextWarning")}
+      hint={t("settings.voice.voiceMode.noTextWarningHint")}
+      envVar={undefined}
+      value={props.value}
+      onChange={props.onChange}
+      testID="voice-no-text-warning"
+    />
+  );
+}
+
 export function HostVoicePage({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -118,6 +139,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   );
   const setSendBeep = useCallback(
     (sendBeep: boolean) => saveSwitch({ voiceMode: { sendBeep } }),
+    [saveSwitch],
+  );
+  const setNoTextWarning = useCallback(
+    (noTextWarning: boolean) => saveSwitch({ voiceMode: { noTextWarning } }),
     [saveSwitch],
   );
   const setThinkingSound = useCallback(
@@ -229,6 +254,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               testID="voice-send-beep"
             />
           ) : null}
+          <NoTextWarningRow
+            serverId={serverId}
+            value={features.voiceMode.noTextWarning !== false}
+            onChange={setNoTextWarning}
+          />
           {thinkingSoundSupported ? (
             <FeatureSwitchRow
               label={t("settings.voice.voiceMode.thinkingSound")}

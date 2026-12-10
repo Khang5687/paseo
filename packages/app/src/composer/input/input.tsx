@@ -223,6 +223,10 @@ export interface MessageInputProps {
   activeActionContent?: React.ReactNode;
   voiceServerId?: string;
   voiceAgentId?: string;
+  /** The chat's agent id for the dictation stream. None in a draft composer, which has no agent. */
+  dictationAgentId?: string;
+  /** Where a failed dictation is kept on the device until it is sent or discarded. */
+  dictationKeepKey?: string;
   /** When true and there's sendable content, calls onQueue instead of onSubmit */
   isAgentRunning?: boolean;
   /** Controls what the default send action (Enter, send button, dictation) does when the agent is
@@ -1279,6 +1283,8 @@ interface ResolvedMessageInputProps {
   activeActionContent: React.ReactNode;
   voiceServerId: string | undefined;
   voiceAgentId: string | undefined;
+  dictationAgentId: string | undefined;
+  dictationKeepKey: string | undefined;
   isAgentRunning: boolean;
   defaultSendBehavior: SendBehavior;
   alternateSendBehavior: SendBehavior;
@@ -1329,6 +1335,8 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     activeActionContent: props.activeActionContent,
     voiceServerId: props.voiceServerId,
     voiceAgentId: props.voiceAgentId,
+    dictationAgentId: props.dictationAgentId,
+    dictationKeepKey: props.dictationKeepKey,
     isAgentRunning: props.isAgentRunning ?? false,
     defaultSendBehavior: props.defaultSendBehavior,
     alternateSendBehavior: props.alternateSendBehavior,
@@ -1413,6 +1421,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       activeActionContent,
       voiceServerId,
       voiceAgentId,
+      dictationAgentId,
+      dictationKeepKey,
       isAgentRunning,
       defaultSendBehavior,
       alternateSendBehavior,
@@ -1815,6 +1825,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       discardFailedDictation,
     } = useDictation({
       client,
+      agentId: dictationAgentId,
+      keepKey: dictationKeepKey,
       onTranscript: handleDictationTranscript,
       onError: handleDictationError,
       canStart: canStartDictation,

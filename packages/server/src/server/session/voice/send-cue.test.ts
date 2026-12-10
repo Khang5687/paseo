@@ -56,13 +56,19 @@ describe("sendCuePcm", () => {
 });
 
 describe("wakeCuePcm", () => {
+  test("starts with the same 400 ms of silence as the send beep", () => {
+    const lead = wakeCuePcm().subarray(0, LEAD_BYTES);
+    expect(lead.every((byte) => byte === 0)).toBe(true);
+    expect(wakeCuePcm().length).toBeGreaterThan(LEAD_BYTES);
+  });
+
   test("is quieter than the send beep and short, with no hard edges", () => {
-    const wake = stats(wakeCuePcm());
+    const pcm = wakeCuePcm().subarray(LEAD_BYTES);
+    const wake = stats(pcm);
     const send = stats(sendNotes());
     expect(wake.rmsDb).toBeLessThan(send.rmsDb - 3);
     expect(wake.rmsDb).toBeLessThan(-28);
     expect((wake.samples / 24000) * 1000).toBeLessThan(200);
-    const pcm = wakeCuePcm();
     expect(Math.abs(pcm.readInt16LE(0))).toBeLessThanOrEqual(2);
     expect(Math.abs(pcm.readInt16LE(pcm.length - 2))).toBeLessThanOrEqual(2);
   });

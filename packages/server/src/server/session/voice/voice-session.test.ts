@@ -174,6 +174,7 @@ function createVoiceSession(
   options: {
     sendMode?: () => VoiceSendMode;
     sendBeep?: () => boolean;
+    noTextWarning?: () => boolean;
     smartEnd?: () => boolean;
     navMemory?: VoiceNavMemory;
     listenMode?: () => VoiceListenMode;
@@ -209,6 +210,7 @@ function createVoiceSession(
       turnDetection,
       sendMode: options.sendMode,
       sendBeep: options.sendBeep,
+      noTextWarning: options.noTextWarning,
       smartEnd: options.smartEnd,
       listenMode: options.listenMode,
       replyWindowMs: options.replyWindowMs,
@@ -823,9 +825,10 @@ describe("VoiceSession stop words while the agent speaks", () => {
     );
   }
 
-  test("other speech while it speaks stops nothing, tells the app nothing, and is not sent", async () => {
+  test("talk over its voice stops nothing, tells the app nothing, and is sent once the voice ends", async () => {
     vi.useFakeTimers();
-    const setup = createVoiceSession(playedTts);
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
     const { voiceSession, detector, host } = setup;
     await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
     const agent = await agentSays(setup, "The build passed on the first try.");
@@ -839,8 +842,16 @@ describe("VoiceSession stop words while the agent speaks", () => {
     expect(agent.isPlaying()).toBe(true);
     expect(appToldSpeaking(host)).toBe(false);
     expect(host.spokenInput).toEqual([]);
+    expect(trace.all("over_voice.kept")).toEqual([
+      expect.objectContaining({ words: 5, text: "Turn left at the light." }),
+    ]);
+
     agent.finish();
     await agent.playback;
+    await vi.advanceTimersByTimeAsync(1_000 + VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "Turn left at the light." },
+    ]);
     await voiceSession.cleanup();
   });
 
@@ -1033,6 +1044,79 @@ describe("VoiceSession stop words while the agent speaks", () => {
     const isWakeCue = (message: SessionOutboundMessage) =>
       message.type === "audio_output" && message.payload.audio === wakeCue;
     await vi.waitFor(() => expect(host.emitted.some(isWakeCue)).toBe(true));
+    await voiceSession.cleanup();
+  });
+
+  test("a wake buzzes the phone and the trace shows the cue sent and played", async () => {
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    const { voiceSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      micFlow: true,
+      alerts: true,
+    });
+    const agent = await agentSays(setup, "Here is the long summary of the change.");
+
+    voiceSession.handleWake("wake-word");
+    await agent.playback;
+    const wakeCue = wakeCuePcm().toString("base64");
+    const isWakeCue = (message: SessionOutboundMessage) =>
+      message.type === "audio_output" && message.payload.audio === wakeCue;
+    await vi.waitFor(() => expect(host.emitted.some(isWakeCue)).toBe(true));
+    expect(host.emitted).toContainEqual({ type: "voice.alert", payload: { kind: "wake" } });
+    const [sent] = trace.all("wake.cue_sent");
+    expect(sent).toBeDefined();
+    voiceSession.handleAudioPlayed(String(sent.audioId));
+    expect(trace.all("wake.cue_played")).toEqual([
+      expect.objectContaining({ audioId: sent.audioId }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
+  test("two words over its voice are noise: ignored, never sent", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await finalTranscript(setup, "Yeah, okay.");
+    agent.finish();
+    await agent.playback;
+    await vi.advanceTimersByTimeAsync(2_000 + VOICE_SEND_HOLD_MS * 2);
+
+    expect(host.spokenInput).toEqual([]);
+    expect(trace.all("turn.dropped")).toEqual([
+      expect.objectContaining({ reason: "ignored: 2 words over the agent's voice" }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
+  test("talk kept over its voice is in the trace when voice turns off first", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await finalTranscript(setup, "Turn left at the light.");
+    await voiceSession.handleSetVoiceMode(false);
+    agent.finish();
+    await agent.playback;
+
+    expect(host.spokenInput).toEqual([]);
+    expect(trace.all("turn.lost")).toEqual([
+      expect.objectContaining({
+        reason: "voice turned off before the agent's voice ended",
+        text: "Turn left at the light.",
+      }),
+    ]);
     await voiceSession.cleanup();
   });
 });
@@ -2324,6 +2408,167 @@ describe("VoiceSession stop listening", () => {
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Run the tests." }]);
     expect(voiceStops(host)).toBe(1);
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession lost talk, live text and alerts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function liveTexts(host: FakeVoiceHost): string[] {
+    return host.emitted.flatMap((message) =>
+      message.type === "voice.live_text" ? [message.payload.text] : [],
+    );
+  }
+
+  test("a long turn that comes back with no text is in the trace as lost, not dropped", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(playedTts, { trace });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    detector.emit("speech_started");
+    await settle();
+    await vi.advanceTimersByTimeAsync(3_000);
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "segment-1", previousSegmentId: null });
+    sttSession.emitTranscript({ segmentId: "segment-1", transcript: "", isFinal: true });
+    await settle();
+
+    expect(trace.all("turn.lost")).toEqual([
+      expect.objectContaining({ reason: "no text", speechMs: 3_000 }),
+    ]);
+    expect(trace.all("turn.dropped")).toEqual([]);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("voice turned off mid-turn keeps the words heard so far in the trace", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession, detector, sttSession } = createVoiceSession(playedTts, { trace });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    detector.emit("speech_started");
+    await settle();
+    sttSession.emitTranscript({ segmentId: "segment-1", transcript: "Move the", isFinal: false });
+    await settle();
+    await voiceSession.handleSetVoiceMode(false);
+
+    expect(trace.all("turn.lost")).toEqual([
+      expect.objectContaining({ reason: "voice turned off mid-turn", text: "Move the" }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
+  test("the app that asks for live text gets the words as they come, then a clear", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(playedTts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { liveText: true });
+
+    detector.emit("speech_started");
+    await settle();
+    sttSession.emitTranscript({ segmentId: "segment-1", transcript: "Run the", isFinal: false });
+    await settle();
+    sttSession.emitTranscript({
+      segmentId: "segment-1",
+      transcript: "Run the tests",
+      isFinal: false,
+    });
+    await settle();
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "segment-1", previousSegmentId: null });
+    sttSession.emitTranscript({
+      segmentId: "segment-1",
+      transcript: "Run the tests.",
+      isFinal: true,
+      avgLogprob: -0.1,
+      isLowConfidence: false,
+    });
+    await settle();
+
+    expect(liveTexts(host)).toEqual(["Run the", "Run the tests", ""]);
+    await voiceSession.cleanup();
+  });
+
+  test("an app that did not ask gets no live text and no alerts", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(playedTts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    detector.emit("speech_started");
+    await settle();
+    sttSession.emitTranscript({ segmentId: "segment-1", transcript: "Run the", isFinal: false });
+    await settle();
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    expect(liveTexts(host)).toEqual([]);
+    expect(host.emitted.some((message) => message.type === "voice.alert")).toBe(false);
+    await voiceSession.cleanup();
+  });
+
+  test("ten seconds of talk with no words buzzes the phone and says so, once", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession, detector, host } = createVoiceSession(playedTts, { trace });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { alerts: true });
+
+    detector.emit("speech_started");
+    await settle();
+    await vi.advanceTimersByTimeAsync(25_000);
+
+    const alerts = host.emitted.filter((message) => message.type === "voice.alert");
+    expect(alerts).toEqual([{ type: "voice.alert", payload: { kind: "no_text" } }]);
+    expect(trace.all("warn.no_text")).toEqual([expect.objectContaining({ speechMs: 10_000 })]);
+    await vi.waitFor(() => expect(host.emitted.filter(isAudioOutput)).toHaveLength(1));
+    await voiceSession.cleanup();
+  });
+
+  test("with the warning turned off in Settings, no words only goes in the trace", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession, detector, host } = createVoiceSession(playedTts, {
+      trace,
+      noTextWarning: () => false,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { alerts: true });
+
+    detector.emit("speech_started");
+    await settle();
+    await vi.advanceTimersByTimeAsync(12_000);
+
+    expect(host.emitted.some((message) => message.type === "voice.alert")).toBe(false);
+    expect(host.emitted.filter(isAudioOutput)).toEqual([]);
+    expect(trace.all("warn.no_text")).toEqual([expect.objectContaining({ warned: false })]);
+    await voiceSession.cleanup();
+  });
+
+  test("the mic level goes in the trace once a second while the mic is open", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { voiceSession } = createVoiceSession(playedTts, { trace });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    // 100 ms of a quiet tone at 16 kHz.
+    const pcm = Buffer.alloc(3200);
+    for (let i = 0; i < 1600; i += 1) pcm.writeInt16LE(i % 2 === 0 ? 1000 : -1000, i * 2);
+    const chunk = {
+      type: "voice_audio_chunk" as const,
+      audio: pcm.toString("base64"),
+      format: "audio/pcm;rate=16000",
+    };
+
+    for (let i = 0; i < 11; i += 1) {
+      await voiceSession.handleAudioChunk(chunk);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+
+    const [level] = trace.all("mic.level");
+    expect(trace.all("mic.level")).toHaveLength(1);
+    expect(level).toEqual(expect.objectContaining({ peakDb: -30.3, rmsDb: -30.3, audioMs: 1100 }));
     await voiceSession.cleanup();
   });
 });

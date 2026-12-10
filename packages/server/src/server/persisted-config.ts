@@ -195,6 +195,9 @@ const FeatureVoiceModeSchema = z
     speechSpeed: z.number().min(MIN_SPEECH_SPEED).max(MAX_SPEECH_SPEED).optional(),
     // The short beep before a spoken message goes out. On unless `false`.
     sendBeep: z.boolean().optional(),
+    // The spoken "I'm not getting your words" and phone buzz when 10 s of talk gave no words.
+    // On unless `false`.
+    noTextWarning: z.boolean().optional(),
     // The repeating tone the app plays while voice waits for the agent. Off unless `true`.
     thinkingSound: z.boolean().optional(),
     // End of talk by a model that hears whether the speaker is finished, not a fixed silence.

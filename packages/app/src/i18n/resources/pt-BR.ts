@@ -3660,6 +3660,9 @@ export const ptBR: TranslationResources = {
         sendBeep: "Bipe de envio",
         sendBeepHint:
           'Um tom suave antes de a mensagem ser enviada. Desligado, a espera curta continua, então "cancel" ainda funciona.',
+        noTextWarning: "Avisar quando nenhuma palavra chega",
+        noTextWarningHint:
+          'Depois de 10 segundos falando sem palavras, você ouve "I\'m not getting your words" e o celular vibra.',
         traceAudio: "Guardar o áudio de cada turno",
         traceAudioHint:
           "Salva o que o microfone ouviu em cada turno junto ao registro de voz neste host, para conferir depois um turno perdido. Fica 14 dias, no máximo 5 GB. Nunca é enviado.",

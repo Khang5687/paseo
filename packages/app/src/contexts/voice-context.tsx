@@ -40,6 +40,7 @@ const EMPTY_SNAPSHOT: VoiceRuntimeSnapshot = {
   activeServerId: null,
   activeAgentId: null,
   listenState: null,
+  liveText: "",
 };
 
 const EMPTY_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {

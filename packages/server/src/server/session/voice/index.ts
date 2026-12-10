@@ -274,6 +274,8 @@ export class VoiceSessions {
           micFlow: message.micFlow === true,
           arrival: message.arrival,
           attachMedia: message.attachMedia === true,
+          liveText: message.liveText === true,
+          alerts: message.alerts === true,
         });
       case "voice.navigate.find_chats.response":
       case "voice.attach_media.response":
