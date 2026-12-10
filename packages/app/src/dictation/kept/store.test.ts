@@ -10,6 +10,7 @@ import {
 import { MemoryKeptDictationBackend } from "./test-backend";
 
 const FORMAT = "audio/pcm;rate=16000;bits=16";
+const DRAFT = { agentId: null, format: FORMAT, error: "speech-to-text failed" };
 
 describe("kept dictation store", () => {
   let backend: MemoryKeptDictationBackend;
@@ -28,7 +29,7 @@ describe("kept dictation store", () => {
       keptDictationKey("host", `agent-${index}`),
     );
     for (const key of keys) {
-      await keepDictation({ key, agentId: null, format: FORMAT, segments: [key] });
+      await keepDictation({ ...DRAFT, key, segments: [key] });
     }
 
     expect(await backend.listKeysOldestFirst()).toEqual(keys.slice(2));
@@ -39,11 +40,11 @@ describe("kept dictation store", () => {
   it("counts a rewritten dictation as the newest, so the cap drops an older one", async () => {
     const keys = Array.from({ length: MAX_KEPT_DICTATIONS }, (_, index) => `host:agent-${index}`);
     for (const key of keys) {
-      await keepDictation({ key, agentId: null, format: FORMAT, segments: ["a"] });
+      await keepDictation({ ...DRAFT, key, segments: ["a"] });
     }
 
-    await keepDictation({ key: keys[0], agentId: null, format: FORMAT, segments: ["b"] });
-    await keepDictation({ key: "host:agent-new", agentId: null, format: FORMAT, segments: ["c"] });
+    await keepDictation({ ...DRAFT, key: keys[0], segments: ["b"] });
+    await keepDictation({ ...DRAFT, key: "host:agent-new", segments: ["c"] });
 
     expect(await backend.listKeysOldestFirst()).toEqual([
       "host:agent-2",
@@ -55,7 +56,7 @@ describe("kept dictation store", () => {
   });
 
   it("a delete issued right after a save wins", async () => {
-    const save = keepDictation({ key: "host:a", agentId: "a", format: FORMAT, segments: ["x"] });
+    const save = keepDictation({ ...DRAFT, key: "host:a", agentId: "a", segments: ["x"] });
     const remove = deleteKeptDictation("host:a");
     await Promise.all([save, remove]);
 

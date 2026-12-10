@@ -23,7 +23,6 @@ const PCM_BYTES_PER_SECOND = 16_000 * 2;
 interface FailedTake {
   /** Where its copy is kept on the device, or null when it lives in memory only. */
   keepKey: string | null;
-  isKept: boolean;
 }
 
 function pcmSeconds(base64Segments: readonly string[]): number {
@@ -249,11 +248,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     [clearStreamingState, dropFailedTake],
   );
 
+  // Rewrites the copy on every failure, so a Retry that fails again stores its own reason.
   const keepFailedTake = useCallback(
-    async (segments: readonly string[]) => {
-      const take = failedTakeRef.current ?? { keepKey: keepKey ?? null, isKept: false };
+    async (segments: readonly string[], reason: string) => {
+      const take = failedTakeRef.current ?? { keepKey: keepKey ?? null };
       failedTakeRef.current = take;
-      if (!take.keepKey || take.isKept) {
+      if (!take.keepKey) {
         return;
       }
       try {
@@ -261,9 +261,9 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
           key: take.keepKey,
           agentId: agentId ?? null,
           format: PCM_DICTATION_FORMAT,
+          error: reason,
           segments,
         });
-        take.isKept = true;
       } catch (err) {
         console.error("[useDictation] Failed to keep the failed dictation", err);
       }
@@ -284,7 +284,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       const sender = senderRef.current;
       if (sender?.hasSegments()) {
         setStatus("failed");
-        void keepFailedTake(sender.getSegments());
+        void keepFailedTake(sender.getSegments(), normalized.message);
         onPermanentFailureRef.current?.(normalized, { requestId: failureId });
       } else {
         setStatus("idle");
@@ -310,10 +310,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
           return;
         }
         senderRef.current?.restoreSegments(kept.segments);
-        failedTakeRef.current = { keepKey: key, isKept: true };
+        failedTakeRef.current = { keepKey: key };
         if (enableDuration) {
           setDuration(pcmSeconds(kept.segments));
         }
+        setError(kept.error);
         setStatus("failed");
       } catch (err) {
         console.error("[useDictation] Failed to load the kept dictation", err);

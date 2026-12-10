@@ -40,8 +40,9 @@ interface StreamChunk {
 
 class FakeDictationClient {
   isConnected = true;
-  /** Null makes speech-to-text fail. */
+  /** Null makes speech-to-text fail with `failure`. */
   transcript: string | null = null;
+  failure = "speech-to-text failed";
   starts: StreamStart[] = [];
   chunks: StreamChunk[] = [];
   private readonly rawListeners = new Set<(message: SessionOutboundMessage) => void>();
@@ -80,7 +81,7 @@ class FakeDictationClient {
 
   async finishDictationStream(dictationId: string): Promise<{ dictationId: string; text: string }> {
     if (this.transcript === null) {
-      throw new Error("speech-to-text failed");
+      throw new Error(this.failure);
     }
     return { dictationId, text: this.transcript };
   }
@@ -154,18 +155,41 @@ describe("useDictation kept failed dictation", () => {
         key: KEEP_KEY,
         agentId: "agent-1",
         format: PCM_DICTATION_FORMAT,
+        error: "speech-to-text failed",
         savedAt: expect.any(Number),
         segments: ["seg0", "seg1"],
       }),
     );
   });
 
-  it("shows the kept dictation as failed in a fresh composer for the same chat", async () => {
+  it("shows the kept dictation as failed, with its reason, in a fresh composer for the same chat", async () => {
     await keepAFailedDictation(backend);
 
     const hook = renderDictation(new FakeDictationClient());
 
     await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+    expect(hook.result.current.error).toBe("speech-to-text failed");
+  });
+
+  it("a Retry that fails again keeps the audio with the new reason", async () => {
+    await keepAFailedDictation(backend);
+    const client = new FakeDictationClient();
+    client.failure = "The mic sent only silence for 10 s.";
+    const hook = renderDictation(client);
+    await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+
+    await act(async () => {
+      await hook.result.current.retryFailedDictation();
+    });
+
+    expect(hook.result.current.status).toBe("failed");
+    expect(hook.result.current.error).toBe("The mic sent only silence for 10 s.");
+    await waitFor(() =>
+      expect(backend.records.get(KEEP_KEY)).toMatchObject({
+        error: "The mic sent only silence for 10 s.",
+        segments: ["seg0", "seg1"],
+      }),
+    );
   });
 
   it("Retry replays the kept audio, inserts the text, and deletes the copy", async () => {

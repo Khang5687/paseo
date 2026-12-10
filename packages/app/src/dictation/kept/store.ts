@@ -11,6 +11,8 @@ const KeptDictationSchema = z.object({
   /** The chat the dictation was for. Null in a draft composer, which has no agent yet. */
   agentId: z.string().nullable(),
   format: z.string(),
+  /** Why speech-to-text failed, shown in the composer until Retry or X. */
+  error: z.string(),
   savedAt: z.number(),
   /** Base64 audio, in the order it was recorded. */
   segments: z.array(z.string()).min(1).readonly(),
