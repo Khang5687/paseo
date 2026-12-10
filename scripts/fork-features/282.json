@@ -1,0 +1,5 @@
+{
+  "pr": 282,
+  "title": "fix(fork): let Restart quit the Mac window before replacing the app",
+  "untested": "macOS-only shell step in scripts/fork-update.sh; checked with bash -n and an ancestor-process repro on Linux; the real check is the next Restart on the Mac"
+}
