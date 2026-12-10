@@ -1,29 +1,21 @@
 import { router, usePathname } from "expo-router";
-import { memo, useCallback, useMemo, useRef, type ComponentType } from "react";
+import { useCallback, useMemo, useRef, type ComponentType } from "react";
 import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
-import { useShortcutKeys } from "@/keyboard";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
-import { useHostFeature } from "@/runtime/host-features";
+import { selectHostFeature } from "@/runtime/host-features";
 import {
   builtinSidebarNavIcon,
   builtinSidebarNavLabelKey,
-  builtinSidebarNavShortcutAction,
   shownSidebarItems,
   useSidebarArrangement,
-  type BuiltinSidebarItemId,
 } from "@/sidebar-nav";
-import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
-import { useWorkspace } from "@/stores/session-store-hooks";
-import {
-  buildNewWorkspaceRoute,
-  buildNotesRoute,
-  buildSchedulesRoute,
-  buildSpendRoute,
-} from "@/utils/host-routes";
+import { useSessionStore } from "@/stores/session-store";
+import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
+import { buildNewWorkspaceRoute, buildNotesRoute, buildSpendRoute } from "@/utils/host-routes";
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -34,7 +26,7 @@ interface SidebarNavRowsProps extends SidebarNavRowProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** The top-level items the user keeps visible, in display order. */
+/** The top-level items the user keeps visible, in display order: plugin items and the fork's Notes and Spend. */
 export function useVisibleSidebarNavItems() {
   const { arrangement } = useSidebarArrangement("wide");
   return useMemo(() => shownSidebarItems(arrangement.header), [arrangement]);
@@ -42,8 +34,8 @@ export function useVisibleSidebarNavItems() {
 
 /**
  * Top-level sidebar navigation, ordered and filtered by the user's
- * `sidebarNavItems` preference. Renders nothing — not even the bordered group
- * wrapper — when every item is hidden.
+ * `sidebarNavItems` preference. Renders nothing — not even the group wrapper —
+ * when no items are visible.
  */
 export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps) {
   const visibleItems = useVisibleSidebarNavItems();
@@ -51,26 +43,55 @@ export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps)
 
   if (visibleItems.length === 0) return null;
 
-  const rows = visibleItems.map((item) => {
-    if (item.kind === "plugin") {
-      return (
-        <PluginSidebarItem
-          key={item.key}
-          group={item.group}
-          section="header"
-          fallbackAnchorRef={groupRef}
-          onBeforeNavigate={onBeforeNavigate}
-        />
-      );
-    }
-    const Row = BUILTIN_ROWS[item.id];
-    return <Row key={item.key} onBeforeNavigate={onBeforeNavigate} />;
-  });
-
   return (
     <View ref={groupRef} collapsable={false} style={style}>
-      {rows}
+      {visibleItems.map((item) => {
+        if (item.kind === "plugin") {
+          return (
+            <PluginSidebarItem
+              key={item.key}
+              group={item.group}
+              section="header"
+              fallbackAnchorRef={groupRef}
+              onBeforeNavigate={onBeforeNavigate}
+            />
+          );
+        }
+        const Row = FORK_BUILTIN_ROWS[item.id];
+        return <Row key={item.key} onBeforeNavigate={onBeforeNavigate} />;
+      })}
     </View>
+  );
+}
+
+export function resolveOpenNewWorkspaceRoute(
+  sessionState: ReturnType<typeof useSessionStore.getState>,
+  serverId: string | null,
+  workspaceId: string | null,
+) {
+  if (!serverId) {
+    return buildNewWorkspaceRoute();
+  }
+
+  const activeWorkspace = selectWorkspace(sessionState, serverId, workspaceId);
+  const supportsWorkspaceMultiplicity = selectHostFeature(
+    sessionState,
+    serverId,
+    "workspaceMultiplicity",
+  );
+  const canUseActiveWorkspaceContext = Boolean(
+    activeWorkspace &&
+    (supportsWorkspaceMultiplicity || canCreateWorktreeForProjectKind(activeWorkspace.projectKind)),
+  );
+
+  return buildNewWorkspaceRoute(
+    activeWorkspace && canUseActiveWorkspaceContext
+      ? {
+          serverId,
+          sourceDirectory: activeWorkspace.projectRootPath,
+          projectId: activeWorkspace.projectId,
+        }
+      : { serverId },
   );
 }
 
@@ -79,92 +100,17 @@ export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
   const activeWorkspaceSelection = useActiveWorkspaceSelection();
   const activeWorkspaceServerId = activeWorkspaceSelection?.serverId ?? null;
   const activeWorkspaceId = activeWorkspaceSelection?.workspaceId ?? null;
-  const activeWorkspace = useWorkspace(activeWorkspaceServerId, activeWorkspaceId);
-  const supportsWorkspaceMultiplicity = useHostFeature(
-    activeWorkspaceServerId,
-    "workspaceMultiplicity",
-  );
-  const canUseActiveWorkspaceContext = Boolean(
-    activeWorkspace &&
-    (supportsWorkspaceMultiplicity || canCreateWorktreeForProjectKind(activeWorkspace.projectKind)),
-  );
 
-  const handlePress = useCallback(() => {
+  return useCallback(() => {
     onBeforeNavigate?.();
-    router.push(
-      activeWorkspaceServerId
-        ? buildNewWorkspaceRoute(
-            activeWorkspace && canUseActiveWorkspaceContext
-              ? {
-                  serverId: activeWorkspaceServerId,
-                  sourceDirectory: activeWorkspace.projectRootPath,
-                  projectId: activeWorkspace.projectId,
-                }
-              : { serverId: activeWorkspaceServerId },
-          )
-        : buildNewWorkspaceRoute(),
+    router.navigate(
+      resolveOpenNewWorkspaceRoute(
+        useSessionStore.getState(),
+        activeWorkspaceServerId,
+        activeWorkspaceId,
+      ),
     );
-  }, [activeWorkspace, activeWorkspaceServerId, canUseActiveWorkspaceContext, onBeforeNavigate]);
-  return handlePress;
-}
-
-const SidebarNewWorkspaceRow = memo(function SidebarNewWorkspaceRow({
-  onBeforeNavigate,
-}: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const shortcutKeys = useShortcutKeys(builtinSidebarNavShortcutAction("new-workspace"));
-  const handlePress = useOpenNewWorkspace(onBeforeNavigate);
-
-  return (
-    <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("new-workspace")}
-      label={t(builtinSidebarNavLabelKey("new-workspace"))}
-      onPress={handlePress}
-      testID="sidebar-global-new-workspace"
-      variant="compact"
-      shortcutKeys={shortcutKeys}
-    />
-  );
-});
-
-function SidebarSearchRow() {
-  const { t } = useTranslation();
-  const shortcutKeys = useShortcutKeys(builtinSidebarNavShortcutAction("search"));
-  const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
-  const handlePress = useCallback(() => {
-    setCommandCenterOpen(true);
-  }, [setCommandCenterOpen]);
-
-  return (
-    <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("search")}
-      label={t(builtinSidebarNavLabelKey("search"))}
-      onPress={handlePress}
-      testID="sidebar-search"
-      variant="compact"
-      shortcutKeys={shortcutKeys}
-    />
-  );
-}
-
-function SidebarSchedulesRow({ onBeforeNavigate }: SidebarNavRowProps) {
-  const { t } = useTranslation();
-  const pathname = usePathname();
-  const handlePress = useCallback(() => {
-    onBeforeNavigate?.();
-    router.push(buildSchedulesRoute());
-  }, [onBeforeNavigate]);
-
-  return (
-    <SidebarHeaderRow
-      icon={builtinSidebarNavIcon("schedules")}
-      label={t(builtinSidebarNavLabelKey("schedules"))}
-      onPress={handlePress}
-      isActive={pathname.includes("/schedules")}
-      testID="sidebar-schedules"
-      variant="compact"
-    />
-  );
+  }, [activeWorkspaceId, activeWorkspaceServerId, onBeforeNavigate]);
 }
 
 // Fork: Notes and Spend rows.
@@ -208,11 +154,8 @@ function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
   );
 }
 
-/** A row for each built-in item of the header. */
-const BUILTIN_ROWS: Record<BuiltinSidebarItemId<"header">, ComponentType<SidebarNavRowProps>> = {
-  "new-workspace": SidebarNewWorkspaceRow,
-  search: SidebarSearchRow,
-  schedules: SidebarSchedulesRow,
+/** A row for each built-in item the wide header holds. */
+const FORK_BUILTIN_ROWS: Record<"notes" | "spend", ComponentType<SidebarNavRowProps>> = {
   notes: SidebarNotesRow,
   spend: SidebarSpendRow,
 };

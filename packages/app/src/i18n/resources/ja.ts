@@ -1584,8 +1584,6 @@ export const ja: TranslationResources = {
     },
     filterEmpty: {
       title: "一致するワークスペースがありません",
-      description:
-        "ワークスペースを表示するにはサイドバーのフィルターを変更またはクリアしてください。",
       clear: "フィルターをクリア",
     },
     archived: {
@@ -1676,7 +1674,8 @@ export const ja: TranslationResources = {
       },
       empty: {
         title: "プロジェクトがまだありません",
-        description: "始めるにはプロジェクトを追加してください",
+        addProjectDescription: "フォルダまたはリポジトリを開く",
+        importSessionDescription: "過去のエージェントセッションを続行",
       },
     },
     workspace: {
@@ -2021,26 +2020,6 @@ export const ja: TranslationResources = {
       loading: "デーモンログを読み込み中...",
       unavailable: "利用可能なデーモンログがありません。",
       loadFailed: "デーモンログの読み込みに失敗しました: {{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "プロジェクトを追加",
-        description: "マシン上のフォルダを開く",
-      },
-      importSession: {
-        title: "セッションをインポート",
-        description: "最近の外部CLIセッションを取り込む",
-      },
-      setupProviders: {
-        title: "プロバイダーをセットアップ",
-        description: "Claude Code、Codexなどを設定",
-      },
-      pairDevice: {
-        title: "デバイスをペアリング",
-        description: "このデーモンにスマートフォンを接続",
-      },
     },
   },
   projectPicker: {
@@ -3950,6 +3929,7 @@ export const ja: TranslationResources = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "ピュアブラック",
           auto: "システム",
         },
@@ -3977,10 +3957,6 @@ export const ja: TranslationResources = {
           title: "フッター",
           description:
             "サイドバー下部に表示する行とその順序を選択します。プロジェクトを追加とアイコンの行は常に表示されます",
-        },
-        listTop: {
-          title: "リストの先頭",
-          description: "オフにすると、使用状況は「その他」メニューに移動します",
         },
         plugins: {
           title: "プラグイン",
@@ -4809,6 +4785,8 @@ export const ja: TranslationResources = {
         saving: "保存中...",
         cancel: "キャンセル",
       },
+      dangerZone: "危険な操作",
+      removeHint: "ディスク上のファイルを削除せずに Paseo からこのプロジェクトを削除します",
     },
   },
   externalProtocolPrompt: {

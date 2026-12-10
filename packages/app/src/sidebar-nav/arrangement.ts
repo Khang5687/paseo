@@ -32,6 +32,7 @@ type BuiltinItem<
   Id extends BuiltinSidebarItemId<Section>,
 > = BuiltinSidebarNavItem<Section> & { key: Id; id: Id };
 
+/** Fork: one built-in item a place holds (Notes, Spend, Saved in the compact More sheet). */
 function builtinItem<Section extends SidebarSection, Id extends BuiltinSidebarItemId<Section>>(
   section: Section,
   id: Id,
@@ -47,6 +48,21 @@ function pluginItems(section: SidebarSection): Holding<PluginSidebarNavItem> {
   return {
     section,
     holds: (item): item is PluginSidebarNavItem => item.kind === "plugin",
+    ordered: true,
+  };
+}
+
+export type ForkHeaderBuiltinItem = BuiltinItem<"header", "notes" | "spend">;
+
+/**
+ * Fork: the wide header's rows. Upstream moved New workspace and Search to the top bar and
+ * Schedules to the footer; Notes and Spend stay rows above the list, ordered with the plugin items.
+ */
+function wideHeaderItems(): Holding<PluginSidebarNavItem | ForkHeaderBuiltinItem> {
+  return {
+    section: "header",
+    holds: (item): item is PluginSidebarNavItem | ForkHeaderBuiltinItem =>
+      item.kind === "plugin" || item.id === "notes" || item.id === "spend",
     ordered: true,
   };
 }
@@ -77,11 +93,6 @@ interface PlaceDefinition {
  */
 const ARRANGEMENTS = {
   compact: {
-    listTop: {
-      title: "settings.appearance.sidebar.listTop.title",
-      info: "settings.appearance.sidebar.listTop.description",
-      holdings: [builtinItem("footer", "usage")],
-    },
     plugins: {
       title: "settings.appearance.sidebar.plugins.title",
       holdings: [pluginItems("header")],
@@ -101,7 +112,7 @@ const ARRANGEMENTS = {
     header: {
       title: "settings.appearance.sidebar.header.title",
       info: "settings.appearance.sidebar.header.description",
-      holdings: [everyItem("header")],
+      holdings: [wideHeaderItems()],
     },
     footer: {
       title: "settings.appearance.sidebar.footer.title",

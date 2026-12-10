@@ -4,7 +4,7 @@ import {
   resolveProjectLastChat,
 } from "@/components/sidebar/project-last-chat";
 import { resolveProjectStripShortcutKeys } from "@/components/sidebar/project-strip-model";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarDisplayModel, useSidebarModel } from "@/components/sidebar/sidebar-model";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";
@@ -16,7 +16,7 @@ import type { SidebarShortcutProjectTarget } from "@/utils/sidebar-shortcuts";
  * change because a workspace opened before its host's directory loaded has no project yet.
  */
 function useRememberProjectLastChat(): void {
-  const { allProjects } = useSidebarModel();
+  const { allProjects } = useSidebarDisplayModel();
   const openWorkspace = useLastWorkspaceSelection();
   const remember = useSidebarLastChatStore((state) => state.remember);
 
@@ -37,7 +37,8 @@ function usePublishJumpTargets(enabled: boolean): void {
 }
 
 export function WorkspaceShortcutTargetsSubscriber({ enabled }: { enabled: boolean }) {
-  const { shortcutModel, stripProjects } = useSidebarModel();
+  const { shortcutModel } = useSidebarModel();
+  const { stripProjects } = useSidebarDisplayModel();
   const lastChatByProject = useSidebarLastChatStore((state) => state.byProject);
   const setSidebarShortcutWorkspaceTargets = useKeyboardShortcutsStore(
     (state) => state.setSidebarShortcutWorkspaceTargets,

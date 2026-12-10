@@ -7,12 +7,15 @@ import Server from "lucide-react-native/icons/server";
 import SlidersHorizontal from "lucide-react-native/icons/sliders-horizontal";
 import { useCallback, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { Text, View, type Insets, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { SidebarHelpMenuItems } from "@/components/sidebar/sidebar-help-menu";
 import { SidebarHostPicker } from "@/components/sidebar/sidebar-host-picker";
 import { DensityIcon } from "@/components/ui/density-icon";
-import type { IconButtonChromeState } from "@/components/ui/icon-button-chrome";
+import {
+  iconButtonChromeHitSlop,
+  type IconButtonChromeState,
+} from "@/components/ui/icon-button-chrome";
 import { foregroundIconColorMapping } from "@/components/ui/icon-color";
 import {
   DropdownMenu,
@@ -33,7 +36,7 @@ import {
   type SidebarArrangement,
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
-import { useOpenSidebarUsage, useUsageInSidebar } from "@/usage";
+import { UsageMoreMenuItem, useOpenSidebarUsage, useUsageInSidebar } from "@/usage";
 import {
   buildNotesRoute,
   buildSavedRoute,
@@ -121,20 +124,22 @@ function MoreBuiltinRow({
 const HELP_PAGE_ID = "help";
 
 /**
- * The More button and the sheet it opens: Archived and Schedules, Usage while the list top does
- * not show it, the footer plugin items its place shows, then what the desktop footer's icon line
- * holds. Hosts closes the sheet and opens the footer's host picker, with each host's connection
- * and latency.
+ * The More button and the sheet it opens: live Usage summary (or plain Usage row when summary is
+ * off) at the top, followed by Archived and Schedules, the footer plugin items its place shows,
+ * then what the desktop footer's icon line holds. Hosts closes the sheet and opens the footer's
+ * host picker, with each host's connection and latency.
  */
 export function PhoneMoreSheet({
   place,
   actions,
   triggerStyle,
+  triggerHitSlop = iconButtonChromeHitSlop("floating"),
   glyphSize,
 }: {
   place: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   triggerStyle: (state: IconButtonChromeState) => StyleProp<ViewStyle>;
+  triggerHitSlop?: Insets;
   glyphSize: number;
 }): ReactElement {
   const { t } = useTranslation();
@@ -182,6 +187,7 @@ export function PhoneMoreSheet({
       <DropdownMenuTrigger
         ref={triggerRef}
         style={triggerStyle}
+        hitSlop={triggerHitSlop}
         accessibilityRole="button"
         accessibilityLabel={t("sidebar.actions.more")}
         testID="sidebar-more"
@@ -194,6 +200,14 @@ export function PhoneMoreSheet({
         scrollable
         testID="sidebar-more-sheet"
       >
+        {usageInList ? (
+          <UsageMoreMenuItem onSelect={openUsage} />
+        ) : (
+          <DropdownMenuItem testID="sidebar-usage-icon" leading={usageLeading} onSelect={openUsage}>
+            {t(builtinSidebarNavLabelKey("usage"))}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
         <DropdownMenuItem
           testID="sidebar-more-archived"
           leading={archivedLeading}
@@ -208,11 +222,6 @@ export function PhoneMoreSheet({
         >
           {t(builtinSidebarNavLabelKey("schedules"))}
         </DropdownMenuItem>
-        {usageInList ? null : (
-          <DropdownMenuItem testID="sidebar-usage-icon" leading={usageLeading} onSelect={openUsage}>
-            {t(builtinSidebarNavLabelKey("usage"))}
-          </DropdownMenuItem>
-        )}
         {builtinItems.map((item) => (
           <MoreBuiltinRow
             key={item.key}

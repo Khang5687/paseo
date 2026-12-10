@@ -22,6 +22,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { useOptionalToast } from "@/contexts/toast-context";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import type { Theme } from "@/styles/theme";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { useSaveFileLinkOffline } from "@/offline-files/use-save-offline";
 import { useSavedLinkCopy } from "@/offline-files/use-saved-link-copy";
@@ -29,7 +30,7 @@ import { getFileNameFromPath } from "@/attachments/utils";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { buildSavedFileRoute } from "@/utils/host-routes";
 import { formatTimeAgo } from "@/utils/time";
-import { density, resolveDensity } from "@/styles/density";
+import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
 import { MarkdownBlockStack } from "./block-stack";
 import { LinkMenu, useLinkMenuLongPress, type LinkMenuSubject } from "./link-menu";
 import { WEB_RENDERERS } from "./renderers";
@@ -59,22 +60,59 @@ const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
 /** Cheap check before parsing: only a message naming a run host or folder splits on web. */
 const FENCE_RUN_OPTION = /\b(?:host|cwd)=/;
 
-// Reading the breakpoint here makes Unistyles restyle the text when the layout crosses it.
 const markdownStyle =
-  (compact: boolean, muted = false) =>
-  (theme: Theme, rt: { breakpoint?: string }) =>
+  ({ compact, muted, blockGap }: { compact: boolean; muted: boolean; blockGap: number }) =>
+  (theme: Theme) =>
     createMarkdownStyles(theme, {
       compact,
       muted,
-      blockGap: resolveDensity(rt, density.blockGap),
+      blockGap,
     });
-const regularStyle = markdownStyle(false);
-const compactStyle = markdownStyle(true);
-const compactMutedStyle = markdownStyle(true, true);
+const regularCompactLayoutStyle = markdownStyle({
+  compact: false,
+  muted: false,
+  blockGap: MARKDOWN_BLOCK_GAP.compact,
+});
+const regularWideLayoutStyle = markdownStyle({
+  compact: false,
+  muted: false,
+  blockGap: MARKDOWN_BLOCK_GAP.wide,
+});
+const compactCompactLayoutStyle = markdownStyle({
+  compact: true,
+  muted: false,
+  blockGap: MARKDOWN_BLOCK_GAP.compact,
+});
+const compactWideLayoutStyle = markdownStyle({
+  compact: true,
+  muted: false,
+  blockGap: MARKDOWN_BLOCK_GAP.wide,
+});
+const compactMutedCompactLayoutStyle = markdownStyle({
+  compact: true,
+  muted: true,
+  blockGap: MARKDOWN_BLOCK_GAP.compact,
+});
+const compactMutedWideLayoutStyle = markdownStyle({
+  compact: true,
+  muted: true,
+  blockGap: MARKDOWN_BLOCK_GAP.wide,
+});
 
-function pickMarkdownStyle(compact: boolean, muted: boolean) {
-  if (!compact) return regularStyle;
-  return muted ? compactMutedStyle : compactStyle;
+function pickMarkdownStyle({
+  compact,
+  muted,
+  isCompactLayout,
+}: {
+  compact: boolean;
+  muted: boolean;
+  isCompactLayout: boolean;
+}) {
+  if (!compact) return isCompactLayout ? regularCompactLayoutStyle : regularWideLayoutStyle;
+  if (muted) {
+    return isCompactLayout ? compactMutedCompactLayoutStyle : compactMutedWideLayoutStyle;
+  }
+  return isCompactLayout ? compactCompactLayoutStyle : compactWideLayoutStyle;
 }
 
 export interface MarkdownRendererProps extends MarkdownImageContext {
@@ -350,6 +388,7 @@ const MarkdownPart = memo(function MarkdownPart({
   // Web offers "Add note" over the browser selection; native has only the selection menu.
   const noteMenuItems = useChatNoteContextMenuItems();
   const contextMenuItems = isWeb ? undefined : noteMenuItems;
+  const isCompactLayout = useIsCompactFormFactor();
   // Shell fences leave the library only where a Run control can work.
   const canRun = useCodeRunScope() !== null;
   const segments = useMemo<FenceSegment[]>(() => {
@@ -381,7 +420,7 @@ const MarkdownPart = memo(function MarkdownPart({
               <MarkdownText
                 key={key}
                 markdown={segment.source}
-                uniProps={pickMarkdownStyle(compact, muted)}
+                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
                 flavor="github"
                 selectable={selectable}
                 md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}

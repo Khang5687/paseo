@@ -32,8 +32,8 @@ import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
-  buildOpenProjectRoute,
   buildNotesRoute,
+  buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -132,7 +132,7 @@ export function CommandCenterRootActions() {
   const openAddProject = useOpenAddProject();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
-  const homeRoute = useMemo<Href>(() => buildOpenProjectRoute(), []);
+  const homeRoute = useMemo<Href>(() => buildNewWorkspaceRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
   const notesRoute = useMemo<Href>(() => buildNotesRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
@@ -235,7 +235,7 @@ export function CommandCenterRootActions() {
         visibility: "query",
         run: () => {
           clearCommandCenterFocusRestoreElement();
-          router.push(homeRoute);
+          router.navigate(homeRoute);
         },
         presentation: {
           kind: "action",

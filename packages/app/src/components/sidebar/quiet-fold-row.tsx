@@ -5,7 +5,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarDisplayModel } from "@/components/sidebar/sidebar-model";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import type { Theme } from "@/styles/theme";
@@ -21,7 +21,7 @@ const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMute
  */
 export function SidebarQuietFoldRow() {
   const { t } = useTranslation();
-  const { listQuietCount } = useSidebarModel();
+  const { listQuietCount } = useSidebarDisplayModel();
   const open = useSidebarQuietFoldStore((state) => state.open);
   const toggle = useSidebarQuietFoldStore((state) => state.toggle);
   const [hovered, setHovered] = useState(false);

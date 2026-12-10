@@ -1596,7 +1596,6 @@ export const ptBR: TranslationResources = {
     },
     filterEmpty: {
       title: "Nenhum espaço de trabalho corresponde",
-      description: "Altere ou limpe os filtros da barra lateral para ver espaços de trabalho.",
       clear: "Limpar filtros",
     },
     archived: {
@@ -1687,7 +1686,8 @@ export const ptBR: TranslationResources = {
       },
       empty: {
         title: "Nenhum projeto ainda",
-        description: "Adicione um projeto para começar",
+        addProjectDescription: "Abrir uma pasta ou repositório",
+        importSessionDescription: "Continuar uma sessão anterior do agente",
       },
     },
     workspace: {
@@ -2034,26 +2034,6 @@ export const ptBR: TranslationResources = {
       loading: "Carregando logs do daemon...",
       unavailable: "Nenhum log do daemon disponível.",
       loadFailed: "Não foi possível carregar logs do daemon: {{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "Adicionar um projeto",
-        description: "Abra uma pasta na sua máquina",
-      },
-      importSession: {
-        title: "Importar sessão",
-        description: "Importe sessões externas recentes da CLI",
-      },
-      setupProviders: {
-        title: "Configurar provedores",
-        description: "Configure Claude Code, Codex e outros",
-      },
-      pairDevice: {
-        title: "Parear dispositivo",
-        description: "Conecte seu celular a este daemon",
-      },
     },
   },
   projectPicker: {
@@ -3968,6 +3948,7 @@ export const ptBR: TranslationResources = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "Preto puro",
           auto: "Sistema",
         },
@@ -3995,10 +3976,6 @@ export const ptBR: TranslationResources = {
           title: "Rodapé",
           description:
             "Escolha quais linhas aparecem na parte inferior da barra lateral e em que ordem. Adicionar projeto e a linha de ícones sempre aparecem",
-        },
-        listTop: {
-          title: "Topo da lista",
-          description: "Desativado, Uso vai para o menu Mais",
         },
         plugins: {
           title: "Plugins",
@@ -4827,6 +4804,8 @@ export const ptBR: TranslationResources = {
         saving: "Salvando...",
         cancel: "Cancelar",
       },
+      dangerZone: "Zona de perigo",
+      removeHint: "Remove este projeto do Paseo sem excluir os arquivos no disco",
     },
   },
   externalProtocolPrompt: {

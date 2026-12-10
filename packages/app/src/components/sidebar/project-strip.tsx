@@ -25,7 +25,7 @@ import { DraggableList, DraggableListHandle } from "@/components/draggable-list"
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { resolveProjectLastChat } from "@/components/sidebar/project-last-chat";
-import { useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarDisplayModel } from "@/components/sidebar/sidebar-model";
 import { SidebarWorkspaceShortcutBadge } from "@/components/sidebar/sidebar-workspace-row-content";
 import {
   ContextMenu,
@@ -126,7 +126,7 @@ interface ProjectStripModel {
 }
 
 function useProjectStripModel(): ProjectStripModel | null {
-  const { allProjects, resolvedProjectFilters, stripProjects } = useSidebarModel();
+  const { allProjects, resolvedProjectFilters, stripProjects } = useSidebarDisplayModel();
   const iconTargets = useMemo(() => resolveSidebarProjectIconTargets(allProjects), [allProjects]);
   const iconByViewKey = useProjectIcons({ projects: iconTargets });
   const projectKeys = useMemo(() => allProjects.map((project) => project.viewKey), [allProjects]);
@@ -161,11 +161,21 @@ function projectInitial(displayName: string): string {
 // Desktop: a vertical rail of project icons left of the sidebar
 // ---------------------------------------------------------------------------
 
-/** The desktop sidebar body: the rail on the left, the sidebar's own column beside it. */
-export function SidebarProjectRailLayout({ children }: { children: ReactNode }) {
+/**
+ * The desktop sidebar body: the rail on the left, the sidebar's own column beside it. Off on the
+ * phone, which has the chip row instead; the wrapper stays so the column keeps its place in the
+ * tree when the layout switches.
+ */
+export function SidebarProjectRailLayout({
+  enabled = true,
+  children,
+}: {
+  enabled?: boolean;
+  children: ReactNode;
+}) {
   return (
     <View style={styles.railLayout}>
-      <SidebarProjectRail />
+      {enabled ? <SidebarProjectRail /> : null}
       <View style={styles.railLayoutMain}>{children}</View>
     </View>
   );

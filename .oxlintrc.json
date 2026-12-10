@@ -453,7 +453,6 @@
         "packages/app/src/components/headers/back-header.tsx",
         "packages/app/src/components/headers/screen-header.tsx",
         "packages/app/src/components/host-status-dot.tsx",
-        "packages/app/src/components/icons/paseo-logo.tsx",
         "packages/app/src/components/left-sidebar.tsx",
         "packages/app/src/components/plan-card.tsx",
         "packages/app/src/components/provider-diagnostic-sheet.tsx",
@@ -488,7 +487,6 @@
         "packages/app/src/git/actions-split-button.tsx",
         "packages/app/src/hooks/use-web-scrollbar-style.web.ts",
         "packages/app/src/screens/open-project-screen.tsx",
-        "packages/app/src/screens/projects-screen.tsx",
         "packages/app/src/screens/sessions-screen.tsx",
         "packages/app/src/screens/settings-screen.tsx",
         "packages/app/src/screens/settings/host-page.tsx",
@@ -596,6 +594,7 @@
       "files": ["packages/app/src/**/*.{ts,tsx}"],
       "rules": {
         "paseo/no-raw-pressable": "error",
+        "paseo/no-raw-settings-row": "error",
         "paseo/no-raw-text-input": "error"
       }
     },
@@ -693,7 +692,6 @@
         "packages/app/src/review/surface.tsx",
         "packages/app/src/screens/open-project-screen.tsx",
         "packages/app/src/screens/project-settings-screen.tsx",
-        "packages/app/src/screens/projects-screen.tsx",
         "packages/app/src/screens/settings-screen.tsx",
         "packages/app/src/screens/settings/appearance/background/skin-card.tsx",
         "packages/app/src/screens/settings/appearance/background/skin-edit-sheet.tsx",

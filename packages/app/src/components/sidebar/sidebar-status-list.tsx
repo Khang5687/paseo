@@ -396,7 +396,9 @@ export function SidebarStatusWorkspaceList({
       {workspacesCollapsed ? (
         workspacesPeekBody
       ) : (
-        <SidebarSectionBody first={groups[0]?.leading ? "groupHeader" : "row"}>
+        <SidebarSectionBody
+          first={sidebarFilterEmpty || !groups[0]?.leading ? "row" : "groupHeader"}
+        >
           {groupList}
         </SidebarSectionBody>
       )}
@@ -830,6 +832,7 @@ function StatusWorkspaceRowWithMenu({
     useWorkspaceReadState({
       serverId: workspace.serverId,
       workspaceId: workspace.workspaceId,
+      statusBucket: workspace.statusBucket,
     });
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
@@ -1082,7 +1085,6 @@ function StatusWorkspaceRowInnerContent({
               onTogglePin={onTogglePin}
               openInFileManagerPath={workspace.workspaceDirectory}
               disabled={isArchiving}
-              draggable={Boolean(dragInteraction)}
               enabled={!isEditingTitle && !isSelectionMode}
               aria-selected={isSelectionMode ? undefined : selected}
               aria-checked={isSelectionMode ? isBulkSelected : undefined}

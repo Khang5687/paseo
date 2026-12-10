@@ -13,6 +13,7 @@ import { createPluginNavigation } from "./navigation";
 import { pluginButtonStore } from "./buttons";
 import type { InstalledPlugin } from "./types";
 import { pluginWorkspaceLayoutSource } from "./workspace-layout";
+import { defaultSidebarViewSelectionStore } from "./sidebar-view/selection";
 
 export function createPluginClientRuntime(
   installation: InstalledPlugin,
@@ -29,6 +30,8 @@ export function createPluginClientRuntime(
     playAudio: createPlayAudio(audio, installation.lifetime.signal),
     serverId: installation.serverId,
     hosts: getPluginClientApi(installation).hosts,
+    lifetimeSignal: installation.lifetime.signal,
+    sidebarViewStore: defaultSidebarViewSelectionStore,
     addComposerPill(contribution) {
       return pluginButtonStore.addComposerPill(installation, contribution);
     },

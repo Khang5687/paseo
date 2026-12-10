@@ -371,7 +371,7 @@ test.describe("Sidebar project strip", () => {
       }
     });
 
-    test("reorders in the Reorder projects sheet and from the ⋯ menu", async ({ page }) => {
+    test("reorders in the Reorder projects sheet and from a chip's menu", async ({ page }) => {
       const [alpha, beta] = await seedTwoProjects();
       try {
         await gotoAppShell(page);
@@ -381,12 +381,12 @@ test.describe("Sidebar project strip", () => {
         await expect(chip(page, beta)).toBeVisible({ timeout: 30_000 });
         const prefix = "sidebar-project-chip-item-";
 
-        // The ⋯ menu's Move to top, on a phone too.
+        // A chip's menu Move to top: the phone's project rows have no ⋯ menu (upstream #12897).
         const mine = await stripOrder(page, prefix, [alpha, beta]);
         const later = mine[1] === projectEquivalenceViewKey(alpha.projectKey) ? alpha : beta;
         const laterKey = projectEquivalenceViewKey(later.projectKey);
-        await page.getByTestId(`sidebar-project-kebab-${laterKey}`).tap();
-        const moveTop = page.getByTestId(`sidebar-project-menu-move-top-${laterKey}`);
+        await chip(page, later).click({ button: "right" });
+        const moveTop = page.getByTestId("sidebar-project-chip-move-top");
         await expect(moveTop).toBeInViewport({ ratio: 1 });
         await page.waitForTimeout(300);
         await screenshot(page, "compact-project-menu.png");
