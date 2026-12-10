@@ -401,7 +401,16 @@ esac
 
 # The window part: quit the app window (the daemon runs elsewhere and keeps running), replace the
 # bundle, and open it again. SIGTERM takes the app's normal quit path.
-window_pids() { pgrep -f "^${INSTALL_PATH}/Contents/MacOS/Paseo" || true; }
+# Not pgrep: macOS pgrep leaves out its own ancestors, and when Restart runs this script the
+# window is its ancestor, so the window was never asked to quit and its helpers then blocked.
+# Prints "pid command" for each process whose command starts with $1.
+procs_from() {
+  ps -axo pid=,command= | awk -v prefix="$1" '{
+    pid = $1; cmd = $0; sub(/^ *[0-9]+ /, "", cmd)
+    if (index(cmd, prefix) == 1) print pid, cmd
+  }'
+}
+window_pids() { procs_from "${INSTALL_PATH}/Contents/MacOS/Paseo" | awk '{ print $1 }'; }
 reopen=0
 if [[ -n $(window_pids) ]]; then
   reopen=1
@@ -414,7 +423,7 @@ if [[ -n $(window_pids) ]]; then
 fi
 # Terminal workers started by an older daemon may still run the old bundle's Helper; they keep
 # running from the moved bundle. Anything else from the bundle (the window, a daemon) blocks.
-blocking="$(pgrep -fl "^${INSTALL_PATH}/" | grep -v -- "--paseo-terminal-worker" || true)"
+blocking="$(procs_from "${INSTALL_PATH}/" | grep -v -- "--paseo-terminal-worker" || true)"
 if [[ -n $blocking ]]; then
   echo "Not replacing $INSTALL_PATH; these processes still run from it:" >&2
   echo "$blocking" >&2
