@@ -94,6 +94,7 @@ class RecordingPushNotificationSender implements PushNotificationSender {
 function createServer(
   agentManagerOverrides?: Record<string, unknown>,
   customPushSender?: PushNotificationSender,
+  storedTitle: string | null = null,
 ) {
   const pushNotifications = new RecordingPushNotificationSender();
   const sender = customPushSender ?? pushNotifications;
@@ -103,7 +104,12 @@ function createServer(
     setQueuedFollowUpHook: vi.fn(),
     releasePendingTurnClaim: vi.fn(),
     setAgentAttentionCallback: vi.fn(),
-    getAgent: vi.fn(() => ({ workspaceId: WORKSPACE_ID, pendingPermissions: new Map() })),
+    getAgent: vi.fn(() => ({
+      workspaceId: WORKSPACE_ID,
+      pendingPermissions: new Map(),
+      config: { title: null },
+      lastUserMessageAt: new Date(),
+    })),
     getLastAssistantMessage: vi.fn(async () => null),
     getMetricsSnapshot: vi.fn(() => ({
       total: 0,
@@ -126,7 +132,7 @@ function createServer(
     createStub<pino.Logger>(createLogger()),
     "srv-test",
     createStub<AgentManager>(agentManager),
-    createStub<AgentStorage>({}),
+    createStub<AgentStorage>({ get: vi.fn(async () => ({ title: storedTitle })) }),
     createStub<DownloadTokenStore>({}),
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
@@ -504,5 +510,96 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     await broadcast();
     await broadcast();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  describe("error notifications", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const USAGE_LIMIT = "You have hit your ChatGPT usage limit (plus plan). Try again in ~45 min.";
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function createErroredAgentServer(lastUserMessageAt: Date | null) {
+      return createServer(
+        {
+          getAgent: vi.fn(() => ({
+            workspaceId: WORKSPACE_ID,
+            pendingPermissions: new Map(),
+            config: { title: "Old config title" },
+            lastError: USAGE_LIMIT,
+            lastUserMessageAt,
+          })),
+        },
+        undefined,
+        "Wenan chat",
+      );
+    }
+
+    const broadcastError = (server: VoiceAssistantWebSocketServer) =>
+      asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+        agentId: "agent-1",
+        provider: "omp",
+        reason: "error",
+        attentionTimestamp: new Date(),
+      });
+
+    it("names the chat and a short reason in the push", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 10, 17, 15));
+      const { server, pushNotifications } = createErroredAgentServer(
+        new Date(Date.now() - 23 * HOUR_MS),
+      );
+
+      await broadcastError(server);
+
+      expect(pushNotifications.sent).toEqual([
+        {
+          title: "Agent needs attention",
+          body: "Wenan chat: ChatGPT usage limit, back at 18:00",
+          data: {
+            serverId: "srv-test",
+            workspaceId: WORKSPACE_ID,
+            agentId: "agent-1",
+            reason: "error",
+          },
+        },
+      ]);
+    });
+
+    it.each([
+      ["the user last wrote over a day ago", new Date(Date.now() - 25 * HOUR_MS)],
+      ["the user never wrote to the chat", null],
+    ])("stays quiet when %s, and still marks the chat", async (_case, lastUserMessageAt) => {
+      const { server, pushNotifications } = createErroredAgentServer(lastUserMessageAt);
+      const ws = connectClient(server, {
+        deviceType: "web",
+        appVisible: true,
+        focusedAgentId: null,
+        lastActivityAt: new Date(),
+      });
+
+      await broadcastError(server);
+
+      expect(pushNotifications.sent).toEqual([]);
+      const attention = readAttentionRequiredMessage(ws);
+      expect(attention.reason).toBe("error");
+      expect(attention.shouldNotify).toBe(false);
+    });
+
+    it("gives the present desktop client the alert for a chat the user wrote to today", async () => {
+      const { server, pushNotifications } = createErroredAgentServer(new Date());
+      const ws = connectClient(server, {
+        deviceType: "web",
+        appVisible: true,
+        focusedAgentId: null,
+        lastActivityAt: new Date(),
+      });
+
+      await broadcastError(server);
+
+      expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
+      expect(pushNotifications.sent).toEqual([]);
+    });
   });
 });

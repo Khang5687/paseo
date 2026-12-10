@@ -143,6 +143,7 @@ import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
+  isQuietAgentError,
   type ClientPresenceState,
   type NotificationPlan,
 } from "./agent-attention-policy.js";
@@ -3752,6 +3753,9 @@ export class VoiceAssistantWebSocketServer {
       agentId: params.agentId,
       assistantMessage,
       permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+      agentTitle: await this.errorNotificationTitle(params, agent.config.title),
+      errorMessage: agent.lastError,
+      nowMs,
     });
 
     const plan = this.planOncePerUnreadFinish(
@@ -3761,6 +3765,11 @@ export class VoiceAssistantWebSocketServer {
         focusTarget: { kind: "agent", id: params.agentId },
         pushEligible: isPushEligibleAttentionReason(params.reason),
         nowMs,
+        quiet: isQuietAgentError({
+          reason: params.reason,
+          lastUserMessageAt: agent.lastUserMessageAt,
+          nowMs,
+        }),
       }),
     );
 
@@ -3833,6 +3842,15 @@ export class VoiceAssistantWebSocketServer {
       this.notifiedUnreadFinishAt.set(params.agentId, unreadFinishAt);
     }
     return plan;
+  }
+
+  // An error notification names the chat by the title the user sees, which lives in storage.
+  private async errorNotificationTitle(
+    params: AgentAttentionEvent,
+    configTitle: string | null | undefined,
+  ): Promise<string | null> {
+    if (params.reason !== "error") return null;
+    return (await this.agentStorage.get(params.agentId))?.title ?? configTitle ?? null;
   }
 
   private async broadcastTerminalAttention(params: {
