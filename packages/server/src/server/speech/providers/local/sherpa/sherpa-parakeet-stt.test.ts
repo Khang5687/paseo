@@ -56,6 +56,7 @@ describe("SherpaOnnxParakeetSTT session", () => {
     });
 
     await session.connect();
+    const flush = settle;
 
     session.appendPcm16(Buffer.from([1, 2, 3, 4]));
     session.commit();
@@ -67,15 +68,17 @@ describe("SherpaOnnxParakeetSTT session", () => {
     expect(committed[0]?.previousSegmentId).toBeNull();
     expect(committed[1]?.previousSegmentId).toBe(committed[0]?.segmentId);
 
+    // Decodes run one at a time, in commit order.
+    await flush();
+    provider.pending[0]?.resolve({ text: "first", duration: 1 });
+    await flush();
+    provider.pending[1]?.resolve({ text: "second", duration: 1 });
+    await flush();
+
     expect(provider.calls).toEqual([
       { audio: Buffer.from([1, 2, 3, 4]), format: "audio/pcm;rate=16000" },
       { audio: Buffer.from([5, 6, 7, 8]), format: "audio/pcm;rate=16000" },
     ]);
-
-    provider.pending[0]?.resolve({ text: "first", duration: 1 });
-    provider.pending[1]?.resolve({ text: "second", duration: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
     expect(transcripts).toHaveLength(2);
     expect(transcripts).toEqual([
       expect.objectContaining({
@@ -140,4 +143,140 @@ describe("SherpaOnnxParakeetSTT session", () => {
       vi.useRealTimers();
     }
   });
+
+  it("decodes a long utterance in pieces of 20 s or less, cut where it is quiet", async () => {
+    const provider = new ScriptedParakeetStt();
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const transcripts: Array<{ transcript: string; isFinal: boolean }> = [];
+    session.on("transcript", (payload) => {
+      transcripts.push({ transcript: payload.transcript, isFinal: payload.isFinal });
+    });
+    await session.connect();
+
+    // 50 s of loud speech at 16 kHz, quiet for 100 ms at 17 s and at 34 s.
+    for (let frame = 0; frame < 500; frame += 1) {
+      session.appendPcm16(pcmFrame(frame === 170 || frame === 340 ? 0 : 3000));
+    }
+    await settle();
+    session.commit();
+    await settle();
+
+    const decodes = provider.calls.filter((call) => call.audio.length > OPENING_BYTES);
+    expect(decodes.map((call) => call.audio.length)).toEqual([
+      // 17.05 s and 34.0 s: inside the quiet frames.
+      545_600, 542_400, 512_000,
+    ]);
+    expect(transcripts).toEqual([
+      { transcript: "piece 1", isFinal: false },
+      { transcript: "piece 1 piece 2", isFinal: false },
+      { transcript: "piece 1 piece 2 piece 3", isFinal: true },
+    ]);
+  });
+
+  it("keeps the other pieces when one piece fails to decode", async () => {
+    const provider = new ScriptedParakeetStt();
+    provider.failOn.add(1);
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const finals: string[] = [];
+    const errors: unknown[] = [];
+    session.on("transcript", (payload) => {
+      if (payload.isFinal) finals.push(payload.transcript);
+    });
+    session.on("error", (error) => errors.push(error));
+    await session.connect();
+
+    for (let frame = 0; frame < 300; frame += 1) {
+      session.appendPcm16(pcmFrame(3000));
+    }
+    await settle();
+    session.commit();
+    await settle();
+
+    expect(finals).toEqual(["piece 2"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("marks a long turn low confidence when the words of its pieces score low, as nonsense does", async () => {
+    // 30 s: one piece and the tail, each with word scores like the Omen's Parakeet gave.
+    const decodeLongTurn = async (logprob: number) => {
+      const provider = new ScriptedParakeetStt();
+      provider.pieceLogprob = logprob;
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const finals: Array<{ transcript: string; isLowConfidence?: boolean; avgLogprob?: number }> =
+        [];
+      session.on("transcript", (payload) => {
+        if (!payload.isFinal) return;
+        const { transcript, isLowConfidence, avgLogprob } = payload;
+        finals.push({ transcript, isLowConfidence, avgLogprob });
+      });
+      await session.connect();
+      for (let frame = 0; frame < 300; frame += 1) {
+        session.appendPcm16(pcmFrame(3000));
+      }
+      await settle();
+      session.commit();
+      await settle();
+      return finals;
+    };
+
+    // 25 s of speech played backwards scored -0.42 to -0.98 per piece.
+    expect(await decodeLongTurn(-0.6)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: true, avgLogprob: expect.closeTo(-0.6) },
+    ]);
+    // Real talk scored -0.002 to -0.025.
+    expect(await decodeLongTurn(-0.02)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: false, avgLogprob: expect.closeTo(-0.02) },
+    ]);
+  });
 });
+
+const OPENING_BYTES = 2.5 * 16000 * 2;
+
+/** 100 ms of 16 kHz PCM16 at one level. */
+function pcmFrame(level: number): Buffer {
+  const frame = Buffer.alloc(3200);
+  for (let index = 0; index < 1600; index += 1) {
+    frame.writeInt16LE(index % 2 === 0 ? level : -level, index * 2);
+  }
+  return frame;
+}
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 20; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/** Answers each decode at once: openings get "opening", pieces "piece N" in decode order. */
+class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
+  public readonly calls: Array<{ audio: Buffer }> = [];
+  public readonly failOn = new Set<number>();
+  /** Each piece's words get this score, as Parakeet's per-word log probabilities. */
+  public pieceLogprob: number | undefined;
+  private pieces = 0;
+
+  constructor() {
+    super(
+      { engine: { sampleRate: 16000 } } as unknown as SherpaParakeetSttConfig,
+      pino({ level: "silent" }),
+    );
+  }
+
+  override async transcribeAudio(audioBuffer: Buffer): Promise<TranscriptionResult> {
+    this.calls.push({ audio: Buffer.from(audioBuffer) });
+    if (audioBuffer.length <= OPENING_BYTES) return { text: "opening", duration: 1 };
+    this.pieces += 1;
+    if (this.failOn.has(this.pieces)) throw new Error("decode failed");
+    if (this.pieceLogprob === undefined) return { text: `piece ${this.pieces}`, duration: 1 };
+    const logprobs = [
+      { token: "piece", logprob: this.pieceLogprob },
+      { token: `${this.pieces}`, logprob: this.pieceLogprob },
+    ];
+    return {
+      text: `piece ${this.pieces}`,
+      duration: 1,
+      logprobs,
+      avgLogprob: this.pieceLogprob,
+    };
+  }
+}

@@ -1075,6 +1075,9 @@
             "sendBeep": {
               "type": "boolean"
             },
+            "noTextWarning": {
+              "type": "boolean"
+            },
             "thinkingSound": {
               "type": "boolean"
             },

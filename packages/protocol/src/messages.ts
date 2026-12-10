@@ -1651,6 +1651,12 @@ export const SetVoiceModeMessageSchema = z.object({
   // COMPAT(voiceMicFlow): added after v0.18.1. The app shows `voice.listen_state` and sends
   // `voice.wake`; without it the daemon keeps the mic always listening.
   micFlow: z.boolean().optional(),
+  // COMPAT(voiceLiveText): added after v0.18.1. The app shows `voice.live_text` while the owner
+  // talks; without it the daemon sends none.
+  liveText: z.boolean().optional(),
+  // COMPAT(voiceAlerts): added after v0.18.1. The app buzzes the phone on `voice.alert`; without
+  // it the daemon sends none.
+  alerts: z.boolean().optional(),
 });
 
 export const VoiceChatSchema = z.object({
@@ -2395,6 +2401,9 @@ export const DictationStreamStartMessageSchema = z.object({
   type: z.literal("dictation_stream_start"),
   dictationId: z.string(),
   format: z.string(), // e.g. "audio/pcm;rate=16000;bits=16"
+  // COMPAT(voiceTraceDictation): added after v0.18.1. The chat the message box belongs to, so the
+  // dictation shows in that chat's voice trace. Without it the trace files it under "dictation".
+  agentId: z.string().optional(),
 });
 
 export const DictationStreamChunkMessageSchema = z.object({
@@ -5017,6 +5026,27 @@ export const VoiceListenStateMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceLiveText): added after v0.18.1. Sent only to a socket whose `set_voice_mode` had
+// `liveText: true`: the text of the turn the owner is speaking, so far. A new turn starts with
+// its first text; `text: ""` clears it (the turn ended, was sent or was dropped).
+export const VoiceLiveTextMessageSchema = z.object({
+  type: z.literal("voice.live_text"),
+  payload: z.object({
+    text: z.string(),
+  }),
+});
+
+// COMPAT(voiceAlerts): added after v0.18.1. Sent only to a socket whose `set_voice_mode` had
+// `alerts: true`, for a short phone buzz. `kind`: "wake" (the wake cue played, the mic is open) or
+// "no_text" (the owner has talked for 10 s and speech-to-text gave no words). Unknown kinds are
+// ignored.
+export const VoiceAlertMessageSchema = z.object({
+  type: z.literal("voice.alert"),
+  payload: z.object({
+    kind: z.string(),
+  }),
+});
+
 // COMPAT(voiceNavigate): added after v0.18.1. A spoken "go to <project> <chat>" named this chat;
 // the app opens it and turns voice on there. Sent only to the socket that has voice on, and only
 // when its `set_voice_mode` had `navigation: true`.
@@ -5305,6 +5335,12 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),
+        // COMPAT(voiceLiveText): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `set_voice_mode` `liveText` and send `voice.live_text`.
+        voiceLiveText: z.boolean().optional(),
+        // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `set_voice_mode` `alerts` and send `voice.alert`.
+        voiceAlerts: z.boolean().optional(),
         // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it let the app play its repeating waiting tone only when
         // `features.voiceMode.thinkingSound` is `true`.
@@ -9626,6 +9662,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AudioOutputMessageSchema,
   TranscriptionResultMessageSchema,
   VoiceListenStateMessageSchema,
+  VoiceLiveTextMessageSchema,
+  VoiceAlertMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
   VoiceStopMessageSchema,

@@ -104,6 +104,22 @@ function stringField(record: VoiceTraceRecord, field: string): string | null {
   return typeof value === "string" ? value : null;
 }
 
+/** Events that always add the same label to the turn's outcome. */
+const FIXED_OUTCOME_STEPS: Readonly<Record<string, string>> = {
+  "dictation.start": "dictation",
+  "dictation.cancel": "cancelled",
+  "warn.no_text": "no-text warning",
+  "over_voice.kept": "kept over voice",
+  "over_voice.send": "sent after voice",
+  "gate.join": "joined held",
+  "gate.hold": "beep+hold",
+  "gate.word_hold": "word hold",
+  "gate.waiting_over": "waits for over",
+  "gate.cancel": "cancelled",
+  "gate.discard": "discarded",
+  "agent.send": "sent",
+};
+
 /** The short label a turn event adds to the turn's outcome, or null for events that add none. */
 function outcomeStep(record: VoiceTraceRecord): string | null {
   switch (record.event) {
@@ -111,28 +127,49 @@ function outcomeStep(record: VoiceTraceRecord): string | null {
       return record.outcome === "timeout" ? "stt timeout" : null;
     case "turn.dropped":
       return `dropped: ${stringField(record, "reason") ?? "?"}`;
+    case "turn.lost":
+      return `lost: ${stringField(record, "reason") ?? "?"}`;
     case "turn.route":
       return stringField(record, "to");
     case "stop_word":
       return `stop word "${stringField(record, "phrase") ?? "?"}"`;
-    case "gate.join":
-      return "joined held";
-    case "gate.hold":
-      return "beep+hold";
-    case "gate.word_hold":
-      return "word hold";
-    case "gate.waiting_over":
-      return "waits for over";
-    case "gate.cancel":
-      return "cancelled";
-    case "gate.discard":
-      return "discarded";
     case "gate.send":
       return `send: ${stringField(record, "why") ?? "?"}`;
-    case "agent.send":
-      return "sent";
     default:
-      return null;
+      return FIXED_OUTCOME_STEPS[record.event] ?? null;
+  }
+}
+
+/** Copies what a turn event says about the turn's timing, text, audio and beep. */
+function applyTurnFields(turn: VoiceTraceTurn, record: VoiceTraceRecord): void {
+  switch (record.event) {
+    case "vad.speech_start":
+      turn.at = record.at;
+      turn.pauseMs = numberField(record, "pauseMs");
+      return;
+    case "vad.speech_stop":
+      turn.speechMs = numberField(record, "speechMs");
+      return;
+    case "stt.final":
+      turn.text = stringField(record, "text");
+      turn.sttWaitMs = numberField(record, "waitMs");
+      turn.audio = stringField(record, "audio");
+      // Dictation has no VAD: its length comes with the final.
+      turn.speechMs ??= numberField(record, "audioMs");
+      return;
+    case "turn.lost":
+      turn.text ??= stringField(record, "text") || null;
+      turn.audio ??= stringField(record, "audio");
+      turn.speechMs ??= numberField(record, "speechMs") ?? numberField(record, "audioMs");
+      return;
+    case "beep.sent":
+      if (turn.beep === "-") turn.beep = "sent, no ack";
+      return;
+    case "beep.played":
+      turn.beep = "played";
+      return;
+    default:
+      return;
   }
 }
 
@@ -160,20 +197,7 @@ export function summarizeVoiceTurns(records: VoiceTraceRecord[]): VoiceTraceTurn
       turns.set(record.turn, turn);
       stepsByTurn.set(record.turn, steps);
     }
-    if (record.event === "vad.speech_start") {
-      turn.at = record.at;
-      turn.pauseMs = numberField(record, "pauseMs");
-    } else if (record.event === "vad.speech_stop") {
-      turn.speechMs = numberField(record, "speechMs");
-    } else if (record.event === "stt.final") {
-      turn.text = stringField(record, "text");
-      turn.sttWaitMs = numberField(record, "waitMs");
-      turn.audio = stringField(record, "audio");
-    } else if (record.event === "beep.sent") {
-      if (turn.beep === "-") turn.beep = "sent, no ack";
-    } else if (record.event === "beep.played") {
-      turn.beep = "played";
-    }
+    applyTurnFields(turn, record);
     const step = outcomeStep(record);
     if (step && steps.at(-1) !== step) steps.push(step);
   }
@@ -182,4 +206,31 @@ export function summarizeVoiceTurns(records: VoiceTraceRecord[]): VoiceTraceTurn
     turn.outcome = steps.length > 0 ? steps.join(" → ") : "no outcome traced";
   }
   return [...turns.values()];
+}
+
+export interface VoiceLostTurn {
+  turn: string | null;
+  at: string;
+  reason: string;
+  /** The words heard before the turn was lost, if any. */
+  text: string;
+  /** Clip path inside the trace folder. */
+  audio: string;
+}
+
+/** Turns and dictations that were lost with their audio kept, oldest first. */
+export function findLostTurns(records: VoiceTraceRecord[]): VoiceLostTurn[] {
+  const lost: VoiceLostTurn[] = [];
+  for (const record of records) {
+    const audio = stringField(record, "audio");
+    if (record.event !== "turn.lost" || !audio) continue;
+    lost.push({
+      turn: record.turn ?? null,
+      at: record.at,
+      reason: stringField(record, "reason") ?? "?",
+      text: stringField(record, "text") ?? "",
+      audio,
+    });
+  }
+  return lost;
 }

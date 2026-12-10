@@ -14,14 +14,17 @@ import type {
   TurnDetectionProvider,
 } from "../../speech/turn-detection-provider.js";
 
-// The final transcript of a turn can take a while: local STT decodes the whole turn at once after
-// speech stops, so the wait grows with how long the user spoke. The timeout is a safety net for a
-// stuck provider, not the expected path.
+// The final transcript of a turn can take a while: local STT decodes long turns in pieces while
+// they are spoken (`sherpa-parakeet-stt.ts`), but the last piece and a slow provider still take
+// time. The timeout is a safety net for a stuck provider, not the expected path.
 const VOICE_FINAL_TRANSCRIPT_BASE_TIMEOUT_MS = 10_000;
 const VOICE_FINAL_TRANSCRIPT_TIMEOUT_PER_SPEECH_MS = 0.5;
 const VOICE_FINAL_TRANSCRIPT_MAX_TIMEOUT_MS = 120_000;
 // Longer than the slowest VAD confirm window (800 ms) plus its frame latency.
 const STT_PREROLL_MS = 1500;
+// Speech-to-text sends the opening of a turn within about a second; none after this long means
+// it is not hearing words (a dead mic, a stuck worker).
+export const VOICE_NO_TEXT_WARNING_MS = 10_000;
 
 function finalTranscriptTimeoutMs(speechMs: number): number {
   return Math.min(
@@ -76,6 +79,10 @@ export interface VoiceTurnControllerCallbacks {
   /** The end-of-talk model's call on a pause (smart end only). */
   onSmartEndVerdict?(input: { turnId: string | null } & SmartEndVerdict): void;
   onError(error: Error): void;
+  /** Voice went off while a turn was spoken or waiting for its text. */
+  onTurnLost?(input: VoiceLostTurn): void;
+  /** A turn has been spoken for `VOICE_NO_TEXT_WARNING_MS` and speech-to-text gave no text yet. */
+  onNoText?(input: { turnId: string; speechMs: number }): void;
 }
 
 export interface VoiceTurnController {
@@ -117,6 +124,23 @@ export interface VoiceFinalTranscript {
   usedPartial: boolean;
   /** What speech-to-text heard for this turn, when `captureAudio` was on at its start. */
   audio?: { pcm16: Buffer[]; sampleRate: number };
+}
+
+/** A turn that ended without text reaching the agent. */
+export interface VoiceLostTurn {
+  turnId: string;
+  reason: string;
+  speechMs: number;
+  /** The newest partial text, which may be the start of what was said. */
+  partialText: string;
+  audio: { pcm16: Buffer[]; sampleRate: number } | null;
+}
+
+function joinPartials(partialsBySegmentId: Map<string, string>): string {
+  return [...partialsBySegmentId.values()]
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .join(" ");
 }
 
 // A turn whose speech has stopped and whose final transcript is still on its way. Several can be
@@ -175,6 +199,14 @@ export function createVoiceTurnController(params: {
   let finalizingTurns: FinalizingVoiceTurn[] = [];
   // Segments of turns delivered on timeout; a final that shows up later is logged, not lost silently.
   const timedOutSegmentIds = new Set<string>();
+  // Fires once a turn has been spoken for VOICE_NO_TEXT_WARNING_MS with no text at all.
+  let noTextTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearNoTextTimer(): void {
+    clearTimeout(noTextTimer);
+    noTextTimer = undefined;
+  }
+
   // Listening audio waits here instead of streaming to STT. It covers the VAD confirm delay, so
   // the first syllable of a confirmed turn is kept; older audio is dropped, so a sound the VAD
   // rejected (a lone short word, a cough) never joins the next transcript.
@@ -370,6 +402,33 @@ export function createVoiceTurnController(params: {
     void runSerial(reconnectSttSession);
   }
 
+  // Voice went off before these turns got their text: what was heard so far, for the trace.
+  function collectTurnsLostOnStop(): VoiceLostTurn[] {
+    const now = Date.now();
+    const lost: VoiceLostTurn[] = finalizingTurns
+      .filter((turn) => turn.outcome === null)
+      .map((turn) => ({
+        turnId: turn.turnId,
+        reason: "voice turned off before the text came",
+        speechMs: Math.max(0, turn.endedAt - turn.startedAt),
+        partialText: joinPartials(turn.partialsBySegmentId),
+        audio: turn.audio,
+      }));
+    if (state.status === "capturing") {
+      lost.push({
+        turnId: state.utteranceId,
+        reason: "voice turned off mid-turn",
+        speechMs: Math.max(0, now - state.startedAt),
+        partialText: joinPartials(capturingPartialsBySegmentId),
+        audio:
+          capturingAudio && sttSession
+            ? { pcm16: capturingAudio, sampleRate: sttSession.requiredSampleRate }
+            : null,
+      });
+    }
+    return lost;
+  }
+
   function handleFinalSttTranscript(event: StreamingTranscriptionEvent): void {
     const turn = getFinalizingTurnForSegment(event.segmentId);
     if (!turn) {
@@ -543,6 +602,10 @@ export function createVoiceTurnController(params: {
     reconnectAttemptedForTurn = false;
     capturingPartialsBySegmentId = new Map();
     capturingPartialCount = 0;
+    // Two errors in one turn close the session; the next turn opens a new one.
+    if (!sttSession) {
+      await reconnectSttSession();
+    }
     capturingAudio = params.captureAudio?.() && sttSession ? [] : null;
     state = {
       status: "capturing",
@@ -556,6 +619,13 @@ export function createVoiceTurnController(params: {
       appendToStt(pcm16);
       capturingAudio?.push(pcm16);
     }
+    clearNoTextTimer();
+    noTextTimer = setTimeout(() => {
+      noTextTimer = undefined;
+      if (state.status !== "capturing" || state.utteranceId !== turnId) return;
+      if (capturingPartialCount > 0) return;
+      params.callbacks.onNoText?.({ turnId, speechMs: Date.now() - startedAt });
+    }, VOICE_NO_TEXT_WARNING_MS);
     params.logger.info(
       {
         utteranceId: state.utteranceId,
@@ -574,6 +644,7 @@ export function createVoiceTurnController(params: {
     const endedAt = Date.now();
 
     state = { status: "listening" };
+    clearNoTextTimer();
 
     const timeoutMs = finalTranscriptTimeoutMs(endedAt - startedAt);
     const finalizingTurn: FinalizingVoiceTurn = {
@@ -642,6 +713,8 @@ export function createVoiceTurnController(params: {
 
     async stop(): Promise<void> {
       await runSerial(async () => {
+        const lost = collectTurnsLostOnStop();
+        clearNoTextTimer();
         clearFinalizingTurns();
         detector.close();
         sttSession?.close();
@@ -655,6 +728,9 @@ export function createVoiceTurnController(params: {
         sttPreroll = [];
         sttPrerollBytes = 0;
         state = { status: "idle" };
+        for (const turn of lost) {
+          params.callbacks.onTurnLost?.(turn);
+        }
       });
     },
 

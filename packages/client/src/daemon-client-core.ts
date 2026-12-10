@@ -6370,6 +6370,8 @@ export class DaemonClientCore {
       arrival?: VoiceArrival;
       attachMedia?: boolean;
       micFlow?: boolean;
+      liveText?: boolean;
+      alerts?: boolean;
     } = {},
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
@@ -6384,6 +6386,8 @@ export class DaemonClientCore {
       ...(options.arrival ? { arrival: options.arrival } : {}),
       ...(options.attachMedia ? { attachMedia: true } : {}),
       ...(options.micFlow ? { micFlow: true } : {}),
+      ...(options.liveText ? { liveText: true } : {}),
+      ...(options.alerts ? { alerts: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,
@@ -6420,7 +6424,11 @@ export class DaemonClientCore {
     return this.sendSessionMessageStrict({ type: "voice.wake", ...(source ? { source } : {}) });
   }
 
-  async startDictationStream(dictationId: string, format: string): Promise<void> {
+  async startDictationStream(
+    dictationId: string,
+    format: string,
+    options: { agentId?: string } = {},
+  ): Promise<void> {
     const ack = this.waitForWithCancel(
       (msg) => {
         if (msg.type !== "dictation_stream_ack") {
@@ -6462,6 +6470,7 @@ export class DaemonClientCore {
         type: "dictation_stream_start",
         dictationId,
         format,
+        ...(options.agentId ? { agentId: options.agentId } : {}),
       });
       const response = Promise.race([ackPromise, errorPromise]);
       await Promise.race([response, sent.then(() => response)]);

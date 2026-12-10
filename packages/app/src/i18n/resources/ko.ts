@@ -3692,6 +3692,9 @@ export const ko: TranslationResources = {
         sendBeep: "전송 삐 소리",
         sendBeepHint:
           '메시지를 보내기 전에 나는 작은 소리입니다. 꺼도 짧은 대기 시간은 그대로여서 "cancel"이 계속 작동합니다.',
+        noTextWarning: "말이 인식되지 않을 때 알림",
+        noTextWarningHint:
+          '10초 동안 말해도 글자가 나오지 않으면 "I\'m not getting your words"가 들리고 휴대폰이 진동합니다.',
         traceAudio: "턴 오디오 보관",
         traceAudioHint:
           "각 턴에 마이크가 들은 소리를 이 호스트의 음성 기록 옆에 저장해, 놓친 턴을 나중에 확인할 수 있습니다. 14일, 최대 5GB까지 보관하며 업로드하지 않습니다.",

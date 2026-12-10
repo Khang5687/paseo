@@ -3687,6 +3687,9 @@ export const vi: TranslationResources = {
         sendBeep: "Tiếng bíp khi gửi",
         sendBeepHint:
           'Một âm nhẹ trước khi tin nhắn được gửi. Khi tắt vẫn giữ khoảng chờ ngắn nên "cancel" vẫn dùng được.',
+        noTextWarning: "Báo khi không nhận được lời",
+        noTextWarningHint:
+          'Sau 10 giây nói mà không ra chữ, bạn nghe "I\'m not getting your words" và điện thoại rung.',
         traceAudio: "Giữ âm thanh từng lượt nói",
         traceAudioHint:
           "Lưu những gì mic nghe được ở mỗi lượt, cạnh nhật ký giọng nói trên máy chủ này, để kiểm tra lại lượt bị mất. Giữ 14 ngày, tối đa 5 GB. Không bao giờ tải lên.",

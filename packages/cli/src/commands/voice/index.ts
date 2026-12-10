@@ -7,7 +7,9 @@ import {
   type VoiceTraceRecord,
   type VoiceTraceTurn,
 } from "@getpaseo/server/voice-trace";
-import { addJsonOption } from "../../utils/command-options.js";
+import { addJsonOption, addLocalDaemonOptions } from "../../utils/command-options.js";
+import { connectToDaemon } from "../../utils/client.js";
+import { runVoiceRecoverCommand, type VoiceRecoverOptions } from "./recover.js";
 import { parseDuration } from "../../utils/duration.js";
 import {
   withOutput,
@@ -145,6 +147,26 @@ export function createVoiceCommand(): Command {
     withOutput((agentId: string, options: VoiceTraceOptions, _command: Command) =>
       runVoiceEventsCommand(agentId, options),
     ),
+  );
+  addLocalDaemonOptions(
+    addTraceOptions(
+      voice
+        .command("recover")
+        .description(
+          "Turn a lost voice turn or dictation back into text from its kept audio (newest by default)",
+        )
+        .argument("<agentId>", "Agent id or its start")
+        .option("--turn <id>", "The lost turn's id or its start (see `paseo voice trace`)")
+        .option("--send", "Send the text to the agent as a message"),
+    ),
+  ).action(
+    withOutput(async (agentId: string, options: VoiceRecoverOptions, _command: Command) => {
+      const { agentId: resolvedAgentId, records } = await readTrace(agentId, options);
+      return runVoiceRecoverCommand(
+        { dir: resolveVoiceTraceDir(), agentId: resolvedAgentId, records, options },
+        () => connectToDaemon({ target: options.daemonTarget }),
+      );
+    }),
   );
   return voice;
 }

@@ -3,12 +3,12 @@
 // client. It sits well below speech level (RMS about -26 dBFS against Kokoro's -22): high pure
 // tones read as louder than they measure, so the notes are low-mid and fade in and out smoothly.
 //
-// The send beep starts with SEND_CUE_LEAD_SILENCE_MS of silence. Bluetooth earbuds can drop the
-// first few hundred milliseconds of a sound that starts after quiet while their audio link wakes,
-// which would swallow the 180 ms of notes whole.
+// Both cues start with SEND_CUE_LEAD_SILENCE_MS of silence. Bluetooth earbuds can drop the first
+// few hundred milliseconds of a sound that starts after quiet while their audio link wakes, which
+// would swallow the notes whole.
 //
-// The wake cue is its quieter sibling (about -30 dBFS): a lower rise that says "listening again"
-// when the wake word or a tap opens a sleeping mic.
+// The wake cue is the send beep's quieter sibling (about -30 dBFS): a lower rise that says
+// "listening again" when the wake word or a tap opens a sleeping mic.
 
 const SAMPLE_RATE = 24000;
 export const SEND_CUE_FORMAT = `pcm;rate=${SAMPLE_RATE}`;
@@ -56,8 +56,8 @@ export function sendCuePcm(): Buffer {
   return sendCue;
 }
 
-/** 16-bit mono PCM at 24 kHz, 160 ms; quieter and lower than the send beep. */
+/** 16-bit mono PCM at 24 kHz: 400 ms of silence, then 160 ms of notes, quieter and lower. */
 export function wakeCuePcm(): Buffer {
-  wakeCue ??= buildCue(WAKE_NOTES, 0.05);
+  wakeCue ??= buildCue(WAKE_NOTES, 0.05, SEND_CUE_LEAD_SILENCE_MS);
   return wakeCue;
 }

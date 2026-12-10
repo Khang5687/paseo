@@ -235,6 +235,67 @@ export function playbackStopReason(signal: AbortSignal): string {
   return typeof signal.reason === "string" ? signal.reason : "aborted";
 }
 
+function toDbfs(value: number): number {
+  if (value <= 0) return -120;
+  return Math.round(20 * Math.log10(value / 32768) * 10) / 10;
+}
+
+export interface MicLevel {
+  /** Loudest sample in the window, dBFS. Speech near the mouth peaks around -20 to -6. */
+  peakDb: number;
+  /** Average level in the window, dBFS. Room quiet sits near -60; a dead mic near -120. */
+  rmsDb: number;
+  /** Audio in the window, in ms, at `sampleRate`. Under 1000 means chunks were lost or late. */
+  audioMs: number;
+}
+
+/**
+ * Mic level once a second, for the trace: a dead or muffled mic (a Bluetooth headset that fell
+ * back to its call profile, a covered phone) shows as low levels next to a turn that got no text.
+ */
+export class MicLevelMeter {
+  private windowStartedAt: number | null = null;
+  private peak = 0;
+  private sumSquares = 0;
+  private samples = 0;
+  private readonly windowMs: number;
+  private readonly now: () => number;
+
+  constructor(options: { windowMs?: number; now?: () => number } = {}) {
+    this.windowMs = options.windowMs ?? 1000;
+    this.now = options.now ?? Date.now;
+  }
+
+  /** Adds 16-bit mono PCM; returns the level of a finished window, then starts the next. */
+  add(pcm16: Buffer, sampleRate: number): MicLevel | null {
+    const now = this.now();
+    this.windowStartedAt ??= now;
+    for (let offset = 0; offset + 1 < pcm16.length; offset += 2) {
+      const sample = pcm16.readInt16LE(offset);
+      const magnitude = Math.abs(sample);
+      if (magnitude > this.peak) this.peak = magnitude;
+      this.sumSquares += sample * sample;
+    }
+    this.samples += Math.floor(pcm16.length / 2);
+    if (now - this.windowStartedAt < this.windowMs) return null;
+    const level = {
+      peakDb: toDbfs(this.peak),
+      rmsDb: toDbfs(this.samples > 0 ? Math.sqrt(this.sumSquares / this.samples) : 0),
+      audioMs: Math.round((this.samples / sampleRate) * 1000),
+    };
+    this.reset();
+    this.windowStartedAt = now;
+    return level;
+  }
+
+  reset(): void {
+    this.windowStartedAt = null;
+    this.peak = 0;
+    this.sumSquares = 0;
+    this.samples = 0;
+  }
+}
+
 /**
  * One voice session's view of the trace: stamps the time, the agent voice is on and the current
  * turn. Without a store (tests, dictation-only sessions) it records nothing.

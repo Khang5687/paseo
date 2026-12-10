@@ -274,6 +274,8 @@ export class VoiceSessions {
           micFlow: message.micFlow === true,
           arrival: message.arrival,
           attachMedia: message.attachMedia === true,
+          liveText: message.liveText === true,
+          alerts: message.alerts === true,
         });
       case "voice.navigate.find_chats.response":
       case "voice.attach_media.response":
@@ -296,9 +298,12 @@ export class VoiceSessions {
   }
 }
 
-function isVoiceOutput(message: SessionOutboundMessage): boolean {
+/** The messages a voice source may send its app; `SessionDelivery` drops the rest unlogged. */
+export function isVoiceOutput(message: SessionOutboundMessage): boolean {
   switch (message.type) {
     case "audio_output":
+    case "voice.live_text":
+    case "voice.alert":
     case "transcription_result":
     case "voice_input_state":
     case "voice.navigate":

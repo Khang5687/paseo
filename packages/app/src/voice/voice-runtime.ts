@@ -51,6 +51,8 @@ export interface VoiceRuntimeSnapshot {
   activeAgentId: string | null;
   /** The daemon's mic flow; null when the host does not have it or voice is off. */
   listenState: VoiceListenView | null;
+  /** The owner's words so far in the turn he is speaking; "" when none or the host sends none. */
+  liveText: string;
 }
 
 /**
@@ -191,6 +193,7 @@ const INITIAL_SNAPSHOT: VoiceRuntimeSnapshot = {
   activeServerId: null,
   activeAgentId: null,
   listenState: null,
+  liveText: "",
 };
 
 const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -209,7 +212,8 @@ function snapshotsEqual(left: VoiceRuntimeSnapshot, right: VoiceRuntimeSnapshot)
     left.isMuted === right.isMuted &&
     left.activeServerId === right.activeServerId &&
     left.activeAgentId === right.activeAgentId &&
-    listenViewsEqual(left.listenState, right.listenState)
+    listenViewsEqual(left.listenState, right.listenState) &&
+    left.liveText === right.liveText
   );
 }
 
@@ -250,6 +254,8 @@ export interface VoiceRuntime {
   onTranscriptionResult(serverId: string, text: string): void;
   onServerSpeechStateChanged(serverId: string, isSpeaking: boolean): void;
   onListenStateChanged(serverId: string, payload: VoiceListenStatePayload): void;
+  /** The owner's words so far in the turn he is speaking (`voice.live_text`); "" clears. */
+  onLiveText(serverId: string, text: string): void;
   /** The overlay or black screen was tapped, or the wake word was heard. */
   wake(source: string): void;
   /** A host's "Hey Jarvis" settings; null when the host has no wake word. */
@@ -859,6 +865,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         activeServerId: serverId,
         activeAgentId: agentId,
         listenState: null,
+        liveText: "",
       }));
 
       try {
@@ -1024,6 +1031,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         return;
       }
 
+      patchSnapshot((prev) => ({ ...prev, liveText: "" }));
       if (text.trim()) {
         state.turnInProgress = true;
         patchSnapshot((prev) => ({ ...prev, phase: "waiting" }));
@@ -1058,6 +1066,11 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         return;
       }
       patchSnapshot((prev) => ({ ...prev, listenState: toListenView(payload, Date.now()) }));
+    },
+
+    onLiveText(serverId, text) {
+      if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) return;
+      patchSnapshot((prev) => ({ ...prev, liveText: text }));
     },
 
     wake(source) {

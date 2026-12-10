@@ -210,6 +210,7 @@ import {
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
+import { keptDictationKey } from "@/dictation/kept/store";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useCheckoutPrStatusQuery } from "@/git/use-pr-status-query";
@@ -1264,6 +1265,10 @@ function ComposerContentImpl({
   const { settings: appSettings } = useAppSettings();
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
+  // A draft composer's key is not an agent id; the daemon only gets one for a real chat.
+  const isAgentChat = useSessionStore(
+    (state) => state.sessions[serverId]?.agents?.has(agentId) === true,
+  );
   const supportsProviderSwitching = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.providerSwitching === true,
   );
@@ -2748,6 +2753,8 @@ function ComposerContentImpl({
         activeActionContent={activeActionContent}
         voiceServerId={serverId}
         voiceAgentId={agentId}
+        dictationAgentId={isAgentChat ? agentId : undefined}
+        dictationKeepKey={keptDictationKey(serverId, agentId)}
         isAgentRunning={isAgentRunning}
         defaultSendBehavior={activeSendBehavior}
         alternateSendBehavior={activeAlternateSendBehavior}

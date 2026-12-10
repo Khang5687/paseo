@@ -24,18 +24,26 @@ const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
 
 type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
 
+/** The voice mode sound and record switches, stored or their default. */
+function readVoiceModeSounds(voiceMode: PersistedVoiceMode | undefined) {
+  return {
+    sendBeep: voiceMode?.sendBeep ?? true,
+    noTextWarning: voiceMode?.noTextWarning ?? true,
+    thinkingSound: voiceMode?.thinkingSound ?? false,
+    traceAudio: voiceMode?.traceAudio ?? true,
+  } as const;
+}
+
 /** The voice mode switches that are a stored value or their default. */
 function readVoiceModeChoices(voiceMode: PersistedVoiceMode | undefined) {
   return {
     sendMode: voiceMode?.sendMode ?? "auto",
     listenMode: voiceMode?.listenMode ?? "always",
     replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
-    sendBeep: voiceMode?.sendBeep ?? true,
-    thinkingSound: voiceMode?.thinkingSound ?? false,
     smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
     wakeWord: voiceMode?.wakeWord ?? true,
     wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
-    traceAudio: voiceMode?.traceAudio ?? true,
+    ...readVoiceModeSounds(voiceMode),
   } as const;
 }
 

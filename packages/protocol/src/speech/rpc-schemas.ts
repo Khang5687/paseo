@@ -93,6 +93,9 @@ export const SpeechSettingsSchema = z
         // COMPAT(voiceSendBeep): added after v0.18.1; older daemons omit it.
         // `false` silences the send beep.
         sendBeep: z.boolean().optional(),
+        // COMPAT(voiceAlerts): added after v0.18.1; older daemons omit it.
+        // `false` turns off the "I'm not getting your words" warning.
+        noTextWarning: z.boolean().optional(),
         // COMPAT(voiceThinkingSound): added after v0.18.1; older daemons omit it.
         // `true` lets the app play its repeating waiting tone; off by default.
         thinkingSound: z.boolean().optional(),
@@ -203,6 +206,7 @@ export const SpeechSettingsPatchSchema = z
         replyWindowSeconds: z.number().nullable().optional(),
         speechSpeed: z.number().nullable().optional(),
         sendBeep: z.boolean().nullable().optional(),
+        noTextWarning: z.boolean().nullable().optional(),
         thinkingSound: z.boolean().nullable().optional(),
         smartEnd: z.boolean().nullable().optional(),
         sideHelperModel: z.string().nullable().optional(),

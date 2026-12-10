@@ -3689,6 +3689,9 @@ export const fr: TranslationResources = {
         sendBeep: "Bip d'envoi",
         sendBeepHint:
           "Un son doux avant l'envoi de votre message. Désactivé, l'attente courte reste, donc \"cancel\" fonctionne toujours.",
+        noTextWarning: "Prévenir quand aucun mot n'arrive",
+        noTextWarningHint:
+          'Après 10 secondes de parole sans mots, vous entendez "I\'m not getting your words" et le téléphone vibre.',
         traceAudio: "Garder l'audio de chaque tour",
         traceAudioHint:
           "Enregistre ce que le micro a entendu à chaque tour, à côté du journal vocal sur cet hôte, pour vérifier plus tard un tour manqué. Gardé 14 jours, 5 Go au plus. Jamais envoyé.",

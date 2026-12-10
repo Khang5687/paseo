@@ -37,7 +37,7 @@ export function RealtimeVoiceOverlay({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const { volume, isSpeaking } = useVoiceTelemetry();
-  const { listenState, wake, phase } = useVoice();
+  const { listenState, liveText, wake, phase } = useVoice();
   const listen = useVoiceListenLabels(listenState);
   const isAsleep = listen?.asleep === true;
   // A tap wakes a sleeping mic, and cuts the agent's voice while it speaks.
@@ -87,7 +87,18 @@ export function RealtimeVoiceOverlay({
             orientation="horizontal"
           />
         )}
-        {listen ? (
+        {liveText ? (
+          // The newest words matter: a long turn is cut at its start, not its end.
+          <Text
+            style={styles.liveText}
+            numberOfLines={1}
+            ellipsizeMode="head"
+            testID="realtime-voice-live-text"
+          >
+            {liveText}
+          </Text>
+        ) : null}
+        {!liveText && listen ? (
           <Text style={styles.listenLabel} numberOfLines={1}>
             {listen.short}
           </Text>
@@ -167,6 +178,11 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
+  },
+  liveText: {
+    flexShrink: 1,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foreground,
   },
   actionsContainer: {
     flexDirection: "row",

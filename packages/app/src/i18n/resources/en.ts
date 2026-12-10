@@ -3771,6 +3771,9 @@ export const en = {
         sendBeep: "Send beep",
         sendBeepHint:
           'A soft tone before your message goes out. Off keeps the short wait, so "cancel" still works.',
+        noTextWarning: "Warn when no words come",
+        noTextWarningHint:
+          'After 10 seconds of talk with no words, you hear "I\'m not getting your words" and the phone buzzes.',
         traceAudio: "Keep turn audio",
         traceAudioHint:
           "Saves what the mic heard for each turn next to the voice trace on this host, so a missed turn can be checked later. Kept 14 days, at most 5 GB. Never uploaded.",
