@@ -2801,6 +2801,8 @@ export const ja: TranslationResources = {
       installing: "エージェントは動き続けます。",
       installFailedTitle: "アップデートが止まりました",
       installFailed: "アップデートは完了しませんでした。今のビルドはそのまま動いています。",
+      installFailedOffline:
+        "この Mac はインターネットに接続できませんでした。Wi-Fi か VPN を確認して、再起動をタップしてください。",
       macDownloadFailed: "ダウンロードに失敗しました。再起動で取得し直します。",
       logPath: "ログ: {{path}}",
       macReadyGithub: "{{summary}}。エージェントは停止し、再起動後に再開します。",

@@ -238,10 +238,21 @@ export type ForkUpdateCard =
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; failure: ForkDownloadFailure; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
-  | { kind: "macDownloadFailed"; logPath?: string; actions: ForkUpdateCardAction[] }
+  | {
+      kind: "macDownloadFailed";
+      message: string;
+      logPath?: string;
+      actions: ForkUpdateCardAction[];
+    }
   | { kind: "macReady"; actions: ForkUpdateCardAction[] }
   | { kind: "installing"; actions: ForkUpdateCardAction[] }
-  | { kind: "installFailed"; logPath?: string; startedAt?: string; actions: ForkUpdateCardAction[] }
+  | {
+      kind: "installFailed";
+      message: string;
+      logPath?: string;
+      startedAt?: string;
+      actions: ForkUpdateCardAction[];
+    }
   // A GitHub-mode update that did not start; no Restart until a newer build lands.
   | { kind: "rolledBack"; actions: ForkUpdateCardAction[] };
 
@@ -264,6 +275,7 @@ export function describeForkUpdateCard(input: {
     if (input.install.kind === "failed") {
       return {
         kind: "installFailed",
+        message: input.install.message,
         logPath: input.install.logPath,
         startedAt: input.install.startedAt,
         actions: ["whatsNew", "restart"],
@@ -276,6 +288,7 @@ export function describeForkUpdateCard(input: {
         // Restart still works: it fetches and tests the build itself.
         return {
           kind: "macDownloadFailed",
+          message: input.prefetch.message,
           logPath: input.prefetch.logPath,
           actions: ["retry", "restart"],
         };
@@ -302,6 +315,30 @@ export function describeForkUpdateCard(input: {
     case "none":
       return null;
   }
+}
+
+const OFFLINE_MESSAGE =
+  /Could not resolve host|Could not resolve hostname|Network is unreachable|Operation timed out|Connection timed out/i;
+const REASON_MAX_CHARS = 200;
+
+/**
+ * Why a Mac update step stopped, from the end of its log: the last non-empty line (about 200
+ * characters), and whether the Mac simply had no network.
+ */
+export function describeForkUpdateFailure(message: string): {
+  reason: string | null;
+  offline: boolean;
+} {
+  const lines = message
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  const last = lines.at(-1) ?? null;
+  const reason =
+    last !== null && last.length > REASON_MAX_CHARS
+      ? `${last.slice(0, REASON_MAX_CHARS - 1)}…`
+      : last;
+  return { reason, offline: OFFLINE_MESSAGE.test(message) };
 }
 
 /**

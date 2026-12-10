@@ -13,6 +13,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
 import {
   describeForkUpdateCard,
+  describeForkUpdateFailure,
   formatForkBuildLabel,
   forkUpdateCardDismissalKey,
   FORK_UPDATE_CALLOUT_ID,
@@ -146,8 +147,9 @@ function useForkUpdateCallout() {
     // Only the error cards close; a closed one stays closed for that failure of that build.
     const dismissalKey = forkUpdateCardDismissalKey(card, newestBuildId);
     const line = cardDescription(card, summary ?? "", github, t);
-    const logPath =
-      card.kind === "installFailed" || card.kind === "macDownloadFailed" ? card.logPath : undefined;
+    const failed = card.kind === "installFailed" || card.kind === "macDownloadFailed";
+    const logPath = failed ? card.logPath : undefined;
+    const reason = failed ? describeForkUpdateFailure(card.message).reason : null;
     return callouts.show({
       id: FORK_UPDATE_CALLOUT_ID,
       priority: CALLOUT_PRIORITY,
@@ -161,12 +163,19 @@ function useForkUpdateCallout() {
           ? "error"
           : "default",
       title: cardTitle(card, github, t),
-      description: logPath ? (
+      description: failed ? (
         <View style={styles.description}>
           <SidebarCalloutDescriptionText>{line}</SidebarCalloutDescriptionText>
-          <Text style={styles.logPath} selectable testID="fork-update-log-path">
-            {t("forkUpdates.card.logPath", { path: logPath })}
-          </Text>
+          {reason ? (
+            <Text style={styles.logPath} selectable testID="fork-update-failure-reason">
+              {reason}
+            </Text>
+          ) : null}
+          {logPath ? (
+            <Text style={styles.logPath} selectable testID="fork-update-log-path">
+              {t("forkUpdates.card.logPath", { path: logPath })}
+            </Text>
+          ) : null}
         </View>
       ) : (
         line
@@ -221,7 +230,7 @@ function cardDescription(
       return t("forkUpdates.card.downloading", { summary, percent: card.percent });
     case "installing":
       return github ? t("forkUpdates.card.installingGithub") : t("forkUpdates.card.installing");
-    // The error cards say one plain line; the log tail is in Settings › About and the log file.
+    // The error cards say one plain line, then the last log line and the log path.
     case "rolledBack":
       return t("forkUpdates.card.rolledBack");
     case "downloadFailed":
@@ -229,9 +238,13 @@ function cardDescription(
         ? t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb })
         : t("forkUpdates.card.downloadFailed");
     case "macDownloadFailed":
-      return t("forkUpdates.card.macDownloadFailed");
+      return describeForkUpdateFailure(card.message).offline
+        ? t("forkUpdates.card.installFailedOffline")
+        : t("forkUpdates.card.macDownloadFailed");
     case "installFailed":
-      return t("forkUpdates.card.installFailed");
+      return describeForkUpdateFailure(card.message).offline
+        ? t("forkUpdates.card.installFailedOffline")
+        : t("forkUpdates.card.installFailed");
     case "waitingWifi":
     case "waitingTap":
     case "macDownloading":

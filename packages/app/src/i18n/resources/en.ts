@@ -2806,6 +2806,8 @@ export const en = {
       installing: "Your agents keep running.",
       installFailedTitle: "Update stopped",
       installFailed: "The update did not finish. Your build still runs.",
+      installFailedOffline:
+        "This Mac could not reach the internet. Check Wi-Fi or VPN, then tap Restart.",
       macDownloadFailed: "Download failed. Restart still fetches it.",
       logPath: "Log: {{path}}",
       macReadyGithub: "{{summary}}. Agents stop and pick up again after the restart.",
