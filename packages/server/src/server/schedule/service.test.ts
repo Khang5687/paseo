@@ -802,6 +802,7 @@ describe("ScheduleService", () => {
     expect(manager.getAgentBackgroundWorkSummary(agent.id)).toEqual({
       count: 1,
       runningCount: 0,
+      heartbeatCount: 1,
       nextRunAt: "2026-01-01T00:01:00.000Z",
     });
 

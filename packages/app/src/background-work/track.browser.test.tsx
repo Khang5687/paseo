@@ -34,16 +34,6 @@ const WATCH: PaseoAgentBackgroundWorkItem = {
   stopToken: "stop-watch",
 };
 
-const HEARTBEAT: PaseoAgentBackgroundWorkItem = {
-  id: "heartbeat:nightly",
-  kind: "heartbeat",
-  description: "Check the nightly build",
-  startedAt: "2026-11-30T00:00:00.000Z",
-  nextRunAt: "2099-01-01T09:00:00.000Z",
-  canStop: true,
-  stopToken: "stop-heartbeat",
-};
-
 const SHELL: PaseoAgentBackgroundWorkItem = {
   id: "shell-1",
   kind: "shell",
@@ -160,13 +150,6 @@ describe("background work rows", () => {
     expect(byTestID("background-work")?.textContent).not.toContain("Waiting");
     await click(byTestID("background-work") as Element);
     await vi.waitFor(() => expect(byTestID(`background-work-row-${WATCH.id}`)).not.toBeNull());
-  });
-
-  it("opens a scheduled heartbeat's details", async () => {
-    await openRow([HEARTBEAT], HEARTBEAT.id);
-
-    await vi.waitFor(() => expect(byTestID("background-work-details")).not.toBeNull());
-    expect(byTestID("background-work-details")?.textContent).toContain(HEARTBEAT.description);
   });
 
   it("still opens a running shell's details with its command", async () => {

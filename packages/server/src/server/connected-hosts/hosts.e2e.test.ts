@@ -1806,11 +1806,7 @@ test(
     });
     const mcp = new Client({ name: "fleet-agent-tools", version: "1" });
     cleanup.push(() => mcp.close());
-    await mcp.connect(
-      new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${a.port}/mcp/agents?callerAgentId=${caller.id}`),
-      ),
-    );
+    await mcp.connect(mcpTransport(a, caller.id));
     const call = async (name: string, args: Record<string, unknown>) => {
       const response = await mcp.callTool({ name, arguments: args });
       expect(response.isError, JSON.stringify(response)).not.toBe(true);
