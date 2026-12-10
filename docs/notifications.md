@@ -49,6 +49,28 @@ so the daemon filters Expo pushes per token, while desktop and web clients filte
 in-app OS notifications locally before calling `sendOsNotification`. Notification
 generation and presence remain daemon concerns.
 
+## Agent error alerts
+
+An error alert names the chat and says why in a few words: "Wenan chat: ChatGPT
+usage limit, back at 18:00". The daemon builds it from the chat's title and the
+agent's `lastError` (`packages/protocol/src/agent-error-reason.ts`): usage limit
+and rate limit with the reset time when the error carries one (daemon-local
+clock), balance empty, login expired, no API key, no internet, safety refusal;
+anything else is the error's first line, cut short. Add a new kind there, with a
+case in its test, when an error keeps showing up as a raw first line.
+
+An error alerts (push and in-app banner) only on a chat the user wrote to in the
+last 24 hours (`isQuietAgentError`, `lastUserMessageAt`). Cleanup jobs and other
+agents wake old chats, and a spent usage limit there is not the user's problem.
+Messages from other agents, schedules and change-request updates are recorded as
+tool calls, not user messages, so they never count. A quiet error still raises
+attention, so the chat gets its red mark.
+
+To check it again: `npx vitest run src/agent-error-reason.test.ts
+src/agent-attention-notification.test.ts` from `packages/protocol`, and
+`npx vitest run src/server/websocket-server.notifications.test.ts -t "error
+notifications"` from `packages/server`.
+
 ## Native delivery
 
 Keep the router instance at module scope. Android's `singleTask` Activity can
