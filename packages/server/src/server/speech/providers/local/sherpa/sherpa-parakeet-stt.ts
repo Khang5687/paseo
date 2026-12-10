@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import type pino from "pino";
 
 import type {
+  LogprobToken,
   SpeechToTextProvider,
   StreamingTranscriptionSession,
   TranscriptionResult,
@@ -39,6 +40,14 @@ const OPENING_PARTIAL_INTERVAL_MS = 300;
 const PIECE_MIN_SECONDS = 15;
 const PIECE_MAX_SECONDS = 20;
 const QUIET_FRAME_SECONDS = 0.1;
+/**
+ * A turn decoded in pieces is low confidence when the mean log probability of its words is under
+ * this. Decoded whole, nonsense mostly gave no text at all; a 15-20 s piece of it gives made-up
+ * words. Parakeet on the Omen, 15 s pieces: real talk -0.002 to -0.025, speech played backwards
+ * -0.42 to -0.98, Vietnamese -0.62. Short commands score lower (-0.06 to -0.47), so a turn
+ * decoded whole keeps the old rule: low confidence only when there is no text.
+ */
+const PIECED_TURN_MIN_AVG_LOGPROB = -0.3;
 
 /** Byte offset of the quietest frame (lowest energy) between `fromSeconds` and `toSeconds`. */
 export function findQuietCut(
@@ -75,6 +84,8 @@ interface ParakeetSegment {
   chunks: Buffer[];
   bytes: number;
   pieceTexts: string[];
+  /** The word scores of the pieces decoded so far. */
+  wordScores: WordScores;
   /** Pieces decode one after another; the final waits for every piece. */
   decoding: Promise<void>;
   openingDecodedAt: number;
@@ -87,6 +98,7 @@ function createSegment(): ParakeetSegment {
     chunks: [],
     bytes: 0,
     pieceTexts: [],
+    wordScores: { sum: 0, count: 0 },
     decoding: Promise.resolve(),
     openingDecodedAt: 0,
     openingPartial: "",
@@ -106,6 +118,45 @@ function joinPieces(texts: string[]): string {
     .map((text) => text.trim())
     .filter((text) => text.length > 0)
     .join(" ");
+}
+
+interface WordScores {
+  sum: number;
+  count: number;
+}
+
+function addWordScores(scores: WordScores, logprobs: readonly LogprobToken[] | undefined): void {
+  for (const word of logprobs ?? []) {
+    scores.sum += word.logprob;
+    scores.count += 1;
+  }
+}
+
+/** Parakeet's word pieces and their log probabilities (`tokens`, `ys_log_probs`), when given. */
+function readWordScores(result: unknown): LogprobToken[] {
+  if (typeof result !== "object" || result === null) return [];
+  const { tokens, ys_log_probs: logprobs } = result as {
+    tokens?: ArrayLike<string>;
+    ys_log_probs?: ArrayLike<number>;
+  };
+  if (!tokens || !logprobs || tokens.length !== logprobs.length) return [];
+  return Array.from(logprobs, (logprob, index) => ({ token: tokens[index] ?? "", logprob }));
+}
+
+/** Judges a turn decoded in pieces by the words of every piece and the tail. */
+function piecedTurnConfidence(
+  transcript: string,
+  pieceScores: WordScores,
+  tailLogprobs: readonly LogprobToken[] | undefined,
+): { isLowConfidence: boolean; avgLogprob?: number } {
+  const scores = { ...pieceScores };
+  addWordScores(scores, tailLogprobs);
+  if (scores.count === 0) return { isLowConfidence: transcript.length === 0 };
+  const avgLogprob = scores.sum / scores.count;
+  return {
+    isLowConfidence: transcript.length === 0 || avgLogprob < PIECED_TURN_MIN_AVG_LOGPROB,
+    avgLogprob,
+  };
 }
 
 // The decode itself blocks the thread it runs on (the speech worker): let the request that
@@ -182,6 +233,7 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
         try {
           const rt = await this.transcribeAudio(piece, format);
           current.pieceTexts[index] = rt.text;
+          addWordScores(current.wordScores, rt.logprobs);
         } catch (error) {
           // The audio is kept by the caller (voice trace); the other pieces still count.
           logger.warn({ err: error, piece: index }, "Parakeet piece decode failed");
@@ -248,9 +300,8 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
               transcript,
               isFinal: true,
               language: rt.language,
-              // A piece's word scores are gone; the tail's alone would misjudge the whole turn.
               ...(hasPieces
-                ? { isLowConfidence: transcript.length === 0 }
+                ? piecedTurnConfidence(transcript, committed.wordScores, rt.logprobs)
                 : {
                     logprobs: rt.logprobs,
                     avgLogprob: rt.avgLogprob,
@@ -330,7 +381,18 @@ export class SherpaOnnxParakeetSTT implements SpeechToTextProvider {
       ).trim();
       const duration = Date.now() - start;
       this.logger.debug({ duration, textLength: text.length }, "Parakeet transcription complete");
-      return { text, duration, ...(text.length === 0 ? { isLowConfidence: true } : {}) };
+      const logprobs = readWordScores(result);
+      return {
+        text,
+        duration,
+        ...(logprobs.length > 0
+          ? {
+              logprobs,
+              avgLogprob: logprobs.reduce((sum, word) => sum + word.logprob, 0) / logprobs.length,
+            }
+          : {}),
+        ...(text.length === 0 ? { isLowConfidence: true } : {}),
+      };
     } finally {
       try {
         stream.free?.();

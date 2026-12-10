@@ -195,6 +195,39 @@ describe("SherpaOnnxParakeetSTT session", () => {
     expect(finals).toEqual(["piece 2"]);
     expect(errors).toEqual([]);
   });
+
+  it("marks a long turn low confidence when the words of its pieces score low, as nonsense does", async () => {
+    // 30 s: one piece and the tail, each with word scores like the Omen's Parakeet gave.
+    const decodeLongTurn = async (logprob: number) => {
+      const provider = new ScriptedParakeetStt();
+      provider.pieceLogprob = logprob;
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const finals: Array<{ transcript: string; isLowConfidence?: boolean; avgLogprob?: number }> =
+        [];
+      session.on("transcript", (payload) => {
+        if (!payload.isFinal) return;
+        const { transcript, isLowConfidence, avgLogprob } = payload;
+        finals.push({ transcript, isLowConfidence, avgLogprob });
+      });
+      await session.connect();
+      for (let frame = 0; frame < 300; frame += 1) {
+        session.appendPcm16(pcmFrame(3000));
+      }
+      await settle();
+      session.commit();
+      await settle();
+      return finals;
+    };
+
+    // 25 s of speech played backwards scored -0.42 to -0.98 per piece.
+    expect(await decodeLongTurn(-0.6)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: true, avgLogprob: expect.closeTo(-0.6) },
+    ]);
+    // Real talk scored -0.002 to -0.025.
+    expect(await decodeLongTurn(-0.02)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: false, avgLogprob: expect.closeTo(-0.02) },
+    ]);
+  });
 });
 
 const OPENING_BYTES = 2.5 * 16000 * 2;
@@ -218,6 +251,8 @@ async function settle(): Promise<void> {
 class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
   public readonly calls: Array<{ audio: Buffer }> = [];
   public readonly failOn = new Set<number>();
+  /** Each piece's words get this score, as Parakeet's per-word log probabilities. */
+  public pieceLogprob: number | undefined;
   private pieces = 0;
 
   constructor() {
@@ -232,6 +267,16 @@ class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
     if (audioBuffer.length <= OPENING_BYTES) return { text: "opening", duration: 1 };
     this.pieces += 1;
     if (this.failOn.has(this.pieces)) throw new Error("decode failed");
-    return { text: `piece ${this.pieces}`, duration: 1 };
+    if (this.pieceLogprob === undefined) return { text: `piece ${this.pieces}`, duration: 1 };
+    const logprobs = [
+      { token: "piece", logprob: this.pieceLogprob },
+      { token: `${this.pieces}`, logprob: this.pieceLogprob },
+    ];
+    return {
+      text: `piece ${this.pieces}`,
+      duration: 1,
+      logprobs,
+      avgLogprob: this.pieceLogprob,
+    };
   }
 }
