@@ -381,16 +381,17 @@ test.describe("Sidebar project strip", () => {
         await expect(chip(page, beta)).toBeVisible({ timeout: 30_000 });
         const prefix = "sidebar-project-chip-item-";
 
-        // A chip's menu Move to top: the phone's project rows have no ⋯ menu (upstream #12897).
+        // A chip's menu Move earlier: the phone's project rows have no ⋯ menu (upstream #12897).
+        // With two projects the second chip offers Move earlier, which already reaches the top.
         const mine = await stripOrder(page, prefix, [alpha, beta]);
         const later = mine[1] === projectEquivalenceViewKey(alpha.projectKey) ? alpha : beta;
         const laterKey = projectEquivalenceViewKey(later.projectKey);
         await chip(page, later).click({ button: "right" });
-        const moveTop = page.getByTestId("sidebar-project-chip-move-top");
-        await expect(moveTop).toBeInViewport({ ratio: 1 });
+        const moveEarlier = page.getByTestId("sidebar-project-chip-move-earlier");
+        await expect(moveEarlier).toBeInViewport({ ratio: 1 });
         await page.waitForTimeout(300);
         await screenshot(page, "compact-project-menu.png");
-        await moveTop.tap();
+        await moveEarlier.tap();
         await expectStripIndex(page, prefix, laterKey, 0);
 
         // Reorder projects… from a chip's menu opens the sheet; hold a row and drag it.
