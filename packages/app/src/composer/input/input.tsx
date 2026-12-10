@@ -2869,15 +2869,16 @@ const styles = StyleSheet.create((theme: Theme) => ({
   buttonDisabled: {
     opacity: 0.5,
   },
+  // Pinned to the bottom with the composer's height as its least, so a taller overlay (a
+  // dictation failure with its reason) grows up over the chat, not down off the screen.
   overlayContainer: {
     position: "absolute",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
-    top: 0,
     left: 0,
     width: "100%",
-    height: "100%",
+    minHeight: "100%",
     right: 0,
     bottom: 0,
   },
