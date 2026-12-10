@@ -742,7 +742,7 @@ export class VoiceSession {
           "set_voice_mode voice turn controller started",
         );
         this.isVoiceMode = !this.closed;
-        this.trace.event("voice.on", { sendMode: this.resolveSendMode() });
+        this.trace.event("voice.on", { sendMode: this.resolveSendMode() }, { turn: null });
         this.setNavigation(options);
         this.stopListeningPending = false;
         this.startMicFlow(options.micFlow);
@@ -776,8 +776,9 @@ export class VoiceSession {
         { agentId: this.voiceModeAgentId, elapsedMs: Date.now() - startedAt },
         "set_voice_mode disabling active voice mode",
       );
-      this.trace.event("voice.off");
+      this.trace.event("voice.off", {}, { turn: null });
       await this.disableVoiceModeForActiveAgent(true);
+      this.trace.turn = null;
       this.isVoiceMode = false;
       this.navigationEnabled = false;
       this.navigationHostsEnabled = false;
