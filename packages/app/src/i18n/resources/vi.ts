@@ -2809,6 +2809,8 @@ export const vi: TranslationResources = {
       installing: "Agent của bạn vẫn đang chạy.",
       installFailedTitle: "Cập nhật bị dừng",
       installFailed: "Bản cập nhật chưa xong. Bản build của bạn vẫn chạy.",
+      installFailedOffline:
+        "Mac này không kết nối được internet. Kiểm tra Wi-Fi hoặc VPN, rồi chạm Khởi động lại.",
       macDownloadFailed: "Tải xuống thất bại. Khởi động lại vẫn tự tải.",
       logPath: "Nhật ký: {{path}}",
       macReadyGithub: "{{summary}}. Agent dừng lại và chạy tiếp sau khi khởi động lại.",

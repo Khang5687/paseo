@@ -2837,6 +2837,8 @@ export const es: TranslationResources = {
       installing: "Tus agentes siguen funcionando.",
       installFailedTitle: "La actualización se detuvo",
       installFailed: "La actualización no terminó. Tu versión sigue funcionando.",
+      installFailedOffline:
+        "Este Mac no pudo conectarse a internet. Revisa el Wi-Fi o la VPN y pulsa Reiniciar.",
       macDownloadFailed: "La descarga falló. Reiniciar la descarga igualmente.",
       logPath: "Registro: {{path}}",
       macReadyGithub: "{{summary}}. Los agentes se detienen y continúan después del reinicio.",

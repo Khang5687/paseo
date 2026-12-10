@@ -2840,6 +2840,8 @@ export const fr: TranslationResources = {
       installing: "Vos agents continuent de tourner.",
       installFailedTitle: "Mise à jour arrêtée",
       installFailed: "La mise à jour n'a pas abouti. Votre version tourne toujours.",
+      installFailedOffline:
+        "Ce Mac n'a pas pu accéder à internet. Vérifiez le Wi-Fi ou le VPN, puis touchez Redémarrer.",
       macDownloadFailed: "Échec du téléchargement. Redémarrer la télécharge quand même.",
       logPath: "Journal : {{path}}",
       macReadyGithub: "{{summary}}. Les agents s'arrêtent et reprennent après le redémarrage.",

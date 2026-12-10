@@ -2816,6 +2816,8 @@ export const ptBR: TranslationResources = {
       installing: "Seus agentes continuam rodando.",
       installFailedTitle: "A atualização parou",
       installFailed: "A atualização não terminou. Sua versão continua rodando.",
+      installFailedOffline:
+        "Este Mac não conseguiu acessar a internet. Verifique o Wi-Fi ou a VPN e toque em Reiniciar.",
       macDownloadFailed: "O download falhou. Reiniciar ainda baixa a atualização.",
       logPath: "Registro: {{path}}",
       macReadyGithub: "{{summary}}. Os agentes param e continuam depois do reinício.",

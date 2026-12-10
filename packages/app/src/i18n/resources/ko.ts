@@ -2804,6 +2804,8 @@ export const ko: TranslationResources = {
       installing: "에이전트는 계속 실행됩니다.",
       installFailedTitle: "업데이트가 멈췄습니다",
       installFailed: "업데이트가 끝나지 않았습니다. 지금 빌드는 계속 실행됩니다.",
+      installFailedOffline:
+        "이 Mac이 인터넷에 연결되지 않았습니다. Wi-Fi 또는 VPN을 확인한 뒤 다시 시작을 누르세요.",
       macDownloadFailed: "다운로드에 실패했습니다. 다시 시작하면 다시 받습니다.",
       logPath: "로그: {{path}}",
       macReadyGithub: "{{summary}}. 에이전트는 멈췄다가 다시 시작한 뒤 이어서 실행됩니다.",

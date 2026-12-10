@@ -2818,6 +2818,8 @@ export const ru: TranslationResources = {
       installing: "Ваши агенты продолжают работать.",
       installFailedTitle: "Обновление остановилось",
       installFailed: "Обновление не завершилось. Ваша сборка продолжает работать.",
+      installFailedOffline:
+        "Этот Mac не смог выйти в интернет. Проверьте Wi-Fi или VPN и нажмите «Перезапустить».",
       macDownloadFailed: "Загрузка не удалась. Перезапуск всё равно скачает её.",
       logPath: "Журнал: {{path}}",
       macReadyGithub: "{{summary}}. Агенты остановятся и продолжат после перезапуска.",
