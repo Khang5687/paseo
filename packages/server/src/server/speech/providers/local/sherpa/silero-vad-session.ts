@@ -244,7 +244,10 @@ export class SherpaSileroVadSession extends EventEmitter implements TurnDetectio
       predict: (samples) => model.predict(samples),
       onFailure: (error) =>
         this.logger.warn({ err: error }, "[VAD] Smart Turn failed; using the plain silence rule"),
-      onVerdict: (verdict) => this.logger.debug(verdict, "[VAD] Smart Turn verdict"),
+      onVerdict: (verdict) => {
+        this.logger.debug(verdict, "[VAD] Smart Turn verdict");
+        this.emit("smart_end_verdict", verdict);
+      },
     });
   }
 

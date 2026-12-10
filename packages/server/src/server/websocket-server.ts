@@ -207,6 +207,7 @@ import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
+import { FileVoiceTraceStore, resolveVoiceTraceDir } from "./session/voice/voice-trace.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -855,6 +856,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly credentialSource: DaemonAuthConfig | undefined;
   private readonly worktreesRoot: string | undefined;
   private readonly daemonConfigStore: DaemonConfigStore;
+  /** One trace folder for every voice session (`voice-trace.ts`). */
+  private readonly voiceTraceStore: FileVoiceTraceStore;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
@@ -1150,6 +1153,11 @@ export class VoiceAssistantWebSocketServer {
     this.detachFileCopySender = this.attachFileCopySender(agentManager);
     this.passwordStore = this.resolvePasswordStore(auth, daemonConfigStore);
     this.daemonConfigStore = daemonConfigStore;
+    this.voiceTraceStore = new FileVoiceTraceStore({
+      dir: resolveVoiceTraceDir(),
+      audioEnabled: () => daemonConfigStore.get().features?.voiceMode.traceAudio !== false,
+      logger: this.logger.child({ component: "voice-trace" }),
+    });
     this.unsubscribePasswordChange = this.bindPasswordReloadListener();
     this.mcpBaseUrl = mcpBaseUrl;
     this.assignOptionalServices({
@@ -2277,6 +2285,7 @@ export class VoiceAssistantWebSocketServer {
           this.daemonConfigStore.get().features?.voiceMode.speechSpeed ?? DEFAULT_SPEECH_SPEED,
         sendBeep: () => this.daemonConfigStore.get().features?.voiceMode.sendBeep !== false,
         smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
+        trace: this.voiceTraceStore,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2836,6 +2845,8 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabs: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
+        // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.
+        voiceTraceAudio: true,
         // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
         voiceThinkingSound: true,
         // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.

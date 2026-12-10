@@ -107,7 +107,15 @@ import {
 import type { LocalSpeechModelId } from "../../speech/providers/local/models.js";
 import { toResolver, type Resolvable } from "../../speech/provider-resolver.js";
 import type { SpeechReadinessSnapshot, SpeechReadinessState } from "../../speech/speech-runtime.js";
+import {
+  VoiceTrace,
+  playbackStopReason,
+  shortTurnId,
+  type VoiceTraceStore,
+} from "./voice-trace.js";
 
+/** How long a send beep the app has not acked stays known to the trace, for a late ack. */
+const UNPLAYED_BEEP_KEPT_MS = 60_000;
 const PCM_SAMPLE_RATE = 16000;
 const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
@@ -350,6 +358,8 @@ export interface VoiceSessionOptions {
     speechSpeed?: () => number;
     /** Whether the send beep plays, read at every utterance so a settings change applies at once. */
     sendBeep?: () => boolean;
+    /** Where each voice turn is written down (`voice-trace.ts`); none: nothing is traced. */
+    trace?: VoiceTraceStore;
     /**
      * Whether smart end-of-talk is on, read at every utterance so a settings change applies at
      * once. It only acts in the "auto" send mode.
@@ -473,6 +483,15 @@ export class VoiceSession {
   private runEndWatch: AbortController | null = null;
   /** The utterance that began over the agent's voice, until its transcript is handled. */
   private speechOverPlayback: SpeechOverPlayback | null = null;
+  /** Each voice turn, written down so a missed or wrong turn can be explained afterward. */
+  private readonly trace: VoiceTrace;
+  /** When the VAD last heard speech stop: the pause before the next turn. */
+  private lastSpeechStoppedAt: number | null = null;
+  /** Send beeps not yet acknowledged by the app, by audio id: when sent, and for which turn. */
+  private readonly unplayedSendBeeps = new Map<
+    string,
+    { sentAt: number; turn: string | null; released: boolean }
+  >();
   /** What the agent is saying now and just said, so its echo never counts as the owner's words. */
   private readonly speakingNow: string[] = [];
   private recentSpeech: string[] = [];
@@ -492,6 +511,7 @@ export class VoiceSession {
     this.sessionId = sessionId;
     this.sttLanguage = sttLanguage ?? "en";
     this.abortController = new AbortController();
+    this.trace = new VoiceTrace(voice?.trace, () => this.voiceModeAgentId);
 
     this.resolveVoiceTurnDetection = toResolver(voice?.turnDetection ?? null);
     this.registerVoiceSpeakHandler = voiceBridge?.registerVoiceSpeakHandler;
@@ -530,6 +550,7 @@ export class VoiceSession {
         this.refreshSpeechConfirm();
       },
       onSendError: (error) => this.reportSendError(error),
+      trace: (event, fields) => this.trace.event(event, fields),
     });
     this.navMemory = options.navMemory ?? createVoiceNavMemory();
     this.micFlow = createMicFlow(voice, {
@@ -721,6 +742,7 @@ export class VoiceSession {
           "set_voice_mode voice turn controller started",
         );
         this.isVoiceMode = !this.closed;
+        this.trace.event("voice.on", { sendMode: this.resolveSendMode() });
         this.setNavigation(options);
         this.stopListeningPending = false;
         this.startMicFlow(options.micFlow);
@@ -754,6 +776,7 @@ export class VoiceSession {
         { agentId: this.voiceModeAgentId, elapsedMs: Date.now() - startedAt },
         "set_voice_mode disabling active voice mode",
       );
+      this.trace.event("voice.off");
       await this.disableVoiceModeForActiveAgent(true);
       this.isVoiceMode = false;
       this.navigationEnabled = false;
@@ -962,16 +985,26 @@ export class VoiceSession {
       turnDetection,
       stt,
       sttLanguage: this.sttLanguage,
+      captureAudio: () => this.trace.wantsAudio,
       callbacks: {
-        onSpeechStarted: async () => {
+        onSpeechStarted: async ({ turnId }) => {
           this.sessionLogger.debug("Voice VAD speech_started");
+          const now = Date.now();
+          this.trace.event(
+            "vad.speech_start",
+            {
+              pauseMs: this.lastSpeechStoppedAt === null ? null : now - this.lastSpeechStoppedAt,
+              overAgentVoice: this.activePlaybacks > 0,
+            },
+            { turn: shortTurnId(turnId) },
+          );
           this.micFlow.ownerSpeechStarted();
           this.sendGate.handleSpeechStarted();
           this.refreshSmartEnd();
           if (this.activePlaybacks > 0) {
             // While the agent speaks only a stop word stops it (`stop-words.ts`); until one is
             // heard the app is not told, because the app stops its player on `isSpeaking`.
-            this.speechOverPlayback = { startedAt: Date.now(), stopped: false };
+            this.speechOverPlayback = { startedAt: now, stopped: false };
             return;
           }
           this.speechOverPlayback = null;
@@ -985,7 +1018,9 @@ export class VoiceSession {
           const over = this.speechOverPlayback;
           if (over && !over.stopped) this.stopOnStopWord(over, transcript, "partial");
         },
-        onSpeechStopped: async () => {
+        onSpeechStopped: async ({ turnId, speechMs }) => {
+          this.lastSpeechStoppedAt = Date.now();
+          this.trace.event("vad.speech_stop", { speechMs }, { turn: shortTurnId(turnId) });
           // Speech over the agent's voice with no stop word yet: nothing to show until its
           // transcript says whether it was a stop word, a reply, or side talk.
           if (this.speechOverPlayback?.stopped === false) return;
@@ -1001,13 +1036,37 @@ export class VoiceSession {
             },
           });
         },
+        onSmartEndVerdict: ({ turnId, ...verdict }) => {
+          this.trace.event("vad.smart_end", verdict, {
+            turn: turnId ? shortTurnId(turnId) : null,
+          });
+        },
         onFinalTranscript: async ({
           transcript,
           language,
           durationMs,
           avgLogprob,
           isLowConfidence,
+          turnId,
+          speechMs,
+          waitMs,
+          partialCount,
+          outcome,
+          usedPartial,
+          audio,
         }) => {
+          const turn = shortTurnId(turnId);
+          this.trace.turn = turn;
+          this.trace.event("stt.final", {
+            text: transcript,
+            speechMs,
+            waitMs,
+            partials: partialCount,
+            outcome,
+            ...(usedPartial ? { usedPartial } : {}),
+            ...(isLowConfidence ? { lowConfidence: true, avgLogprob } : {}),
+            audio: audio ? this.trace.saveTurnAudio(turn, audio.pcm16, audio.sampleRate) : null,
+          });
           const requestId = uuidv4();
           const transcriptText = isLowConfidence ? "" : transcript.trim();
           if (isLowConfidence) {
@@ -1343,7 +1402,7 @@ export class VoiceSession {
     } catch (error) {
       this.setPhase("idle");
       this.clearSpeechInProgress("transcription error");
-      this.createAbortController();
+      this.createAbortController("transcription error");
       await this.flushPendingAudioSegments("transcription error");
       this.emit({
         type: "activity_log",
@@ -1384,11 +1443,14 @@ export class VoiceSession {
 
     if (!transcriptText) {
       this.sessionLogger.debug("Empty transcription (false positive), not aborting");
+      this.trace.event("turn.dropped", {
+        reason: result.isLowConfidence ? "low confidence" : "empty transcript",
+      });
       this.setPhase("idle");
       this.clearSpeechInProgress("empty transcription");
       // Detected speech stopped playback. The agent's run goes on, so its next spoken
       // reply must not start on the aborted signal.
-      this.createAbortController();
+      this.createAbortController("empty transcript");
       // Noise during a send hold: the held message goes once its window is over.
       if (this.isVoiceMode) await this.sendGate.settleHeldMessage("");
       await this.flushPendingAudioSegments("empty transcription");
@@ -1396,7 +1458,7 @@ export class VoiceSession {
     }
 
     // Has content - abort any in-progress stream now
-    this.createAbortController();
+    this.createAbortController(`new transcript: ${transcriptText.slice(0, 40)}`);
 
     if (result.debugRecordingPath) {
       this.emit({
@@ -1436,6 +1498,7 @@ export class VoiceSession {
         { requestId: result.requestId },
         "Skipping voice agent processing because voice mode is disabled",
       );
+      this.trace.event("turn.dropped", { reason: "voice mode off" });
       await this.flushPendingAudioSegments("voice mode disabled");
       return;
     }
@@ -1508,6 +1571,7 @@ export class VoiceSession {
     // its yes, or the agent was just talking. Once it is said, later words are ignored until
     // voice is turned on again. It never reaches the agent.
     if (this.takeStopListening(text)) {
+      this.trace.event("turn.route", { to: "stop listening" });
       await this.flushPendingAudioSegments("stop listening");
       return;
     }
@@ -1515,6 +1579,7 @@ export class VoiceSession {
     // The photo picker is open on the phone: nothing said now is meant for voice.
     if (this.mediaPick) {
       this.sessionLogger.debug("Dropping speech while the photo picker is open");
+      this.trace.event("turn.dropped", { reason: "photo picker open" });
       await this.flushPendingAudioSegments("photo picker open");
       return;
     }
@@ -1528,6 +1593,7 @@ export class VoiceSession {
 
     // A read-back waits for "yes" or "no", or "Which one?" for a chat name.
     if (this.helperPending && this.takeHelperPendingReply(text)) {
+      this.trace.event("turn.route", { to: "side helper reply" });
       await this.flushPendingAudioSegments("side helper action reply");
       return;
     }
@@ -1535,6 +1601,7 @@ export class VoiceSession {
     // "Paseo, ..." asks the side helper. A navigation command after the name still moves voice.
     const sideCall = this.readSideHelperCall(text);
     if (sideCall) {
+      this.trace.event("turn.route", { to: `side helper (${sideCall.kind})` });
       await this.routeSideHelperCall(sideCall);
       await this.flushPendingAudioSegments("side helper");
       return;
@@ -1542,6 +1609,7 @@ export class VoiceSession {
 
     // "Attach a photo": the app opens its picker; what is picked goes with the next message.
     if (this.attachMediaEnabled && isAttachMediaCommand(text)) {
+      this.trace.event("turn.route", { to: "attach media" });
       this.startMediaPick();
       await this.flushPendingAudioSegments("photo picker");
       return;
@@ -1549,12 +1617,14 @@ export class VoiceSession {
 
     // "go to fitup", "list chats", "go back", or the chat picked after its name was read out.
     if (this.navigationEnabled && (await this.handleNavigation(text))) {
+      this.trace.event("turn.route", { to: "navigation" });
       await this.flushPendingAudioSegments("voice navigation");
       return;
     }
 
     // A pending question card takes the reply as its answer; sending it as chat would leave the card open.
     if (this.pendingQuestion && (await this.answerPendingQuestion(text))) {
+      this.trace.event("turn.route", { to: "question card" });
       await this.flushPendingAudioSegments("answered question card");
       return;
     }
@@ -1562,11 +1632,13 @@ export class VoiceSession {
     // A permission prompt is answered on screen only. The words must not approve it or reach the
     // agent as chat.
     if (this.pendingPermissionIds.size > 0) {
+      this.trace.event("turn.dropped", { reason: "permission prompt waiting" });
       this.queueAnnouncement(buildPermissionReminderSpeech());
       await this.flushPendingAudioSegments("permission prompt waiting");
       return;
     }
 
+    this.trace.event("turn.route", { to: "chat" });
     await this.sendGate.handleUtterance(text);
     await this.flushPendingAudioSegments("transcription complete");
   }
@@ -2084,6 +2156,12 @@ export class VoiceSession {
     // Taken before the send, so a message spoken during a slow send does not carry them again.
     const attachments = this.pendingMediaAttachments;
     this.pendingMediaAttachments = [];
+    this.trace.event("agent.send", {
+      agentId,
+      chars: text.length,
+      text,
+      attachments: attachments.length,
+    });
     await this.host.sendSpokenInput(agentId, text, {
       speakToolReady: !this.deferredVoicePrompt,
       ...(attachments.length > 0 ? { attachments } : {}),
@@ -2128,6 +2206,7 @@ export class VoiceSession {
 
   private emitListenState(state: VoiceListenState): void {
     this.sessionLogger.debug({ listenState: state }, "voice listen state");
+    this.trace.event("mic.state", { state }, { turn: null });
     this.emit({ type: "voice.listen_state", payload: state });
   }
 
@@ -2141,9 +2220,10 @@ export class VoiceSession {
     const wasSpeaking = this.activePlaybacks > 0;
     if (wasSpeaking) {
       this.ttsManager.cancelPendingPlaybacks("wake");
-      this.createAbortController();
+      this.createAbortController(`wake (${source ?? "unknown"})`);
     }
     const opened = this.micFlow.wake();
+    this.trace.event("wake", { source: source ?? null, wasSpeaking, opened }, { turn: null });
     if (!opened && !wasSpeaking) return;
     this.sessionLogger.info({ source: source ?? null, wasSpeaking }, "Voice mic woken");
     this.ttsManager
@@ -2156,15 +2236,48 @@ export class VoiceSession {
       .catch((error) => this.sessionLogger.warn({ err: error }, "Failed to play the wake cue"));
   }
 
+  /**
+   * The beep that says a message is held. The trace records when it went out and whether the app
+   * said it played, so a beep the owner never heard shows up as sent but not played.
+   */
   private playSendCue(): void {
+    const signal = this.abortController.signal;
+    const turn = this.trace.turn;
+    let audioId: string | null = null;
+    // A beep never acked is forgotten after a minute.
+    const now = Date.now();
+    for (const [id, beep] of this.unplayedSendBeeps) {
+      if (now - beep.sentAt > UNPLAYED_BEEP_KEPT_MS) this.unplayedSendBeeps.delete(id);
+    }
     this.ttsManager
       .playAudio(
         sendCuePcm(),
         SEND_CUE_FORMAT,
-        (msg) => this.emit(msg),
-        this.abortController.signal,
+        (msg) => {
+          if (msg.type === "audio_output" && audioId === null) {
+            audioId = msg.payload.groupId ?? msg.payload.id;
+            this.unplayedSendBeeps.set(audioId, { sentAt: Date.now(), turn, released: false });
+            this.trace.event("beep.sent", { audioId }, { turn });
+          }
+          this.emit(msg);
+        },
+        signal,
       )
+      .then(() => this.noteBeepReleased(audioId, signal, turn))
       .catch((error) => this.sessionLogger.warn({ err: error }, "Failed to play the send cue"));
+  }
+
+  /** The beep's playback ended without the app's "played": stopped, or the app never answered. */
+  private noteBeepReleased(audioId: string | null, signal: AbortSignal, turn: string | null): void {
+    const beep = audioId === null ? undefined : this.unplayedSendBeeps.get(audioId);
+    if (!beep) return;
+    // The entry stays, so a late ack still shows that it played.
+    beep.released = true;
+    this.trace.event(
+      "beep.unplayed",
+      { audioId, reason: signal.aborted ? playbackStopReason(signal) : "playback cancelled" },
+      { turn },
+    );
   }
 
   private reportSendError(error: unknown): void {
@@ -2190,12 +2303,9 @@ export class VoiceSession {
         },
         "Voice speak tool call received by session handler",
       );
-      const abortSignal = signal
-        ? AbortSignal.any([signal, this.abortController.signal])
-        : this.abortController.signal;
       const spokenText = prepareTextForSpeech(text);
       if (spokenText) {
-        await this.playSpeech(spokenText, abortSignal);
+        await this.playSpeech(spokenText, "speak tool", signal);
       }
       this.sessionLogger.info(
         { agentId, textLength: text.length },
@@ -2226,22 +2336,25 @@ export class VoiceSession {
   private async speakAloud(text: string): Promise<void> {
     const spoken = prepareTextForSpeech(text);
     if (spoken) {
-      await this.playSpeech(spoken, this.abortController.signal);
+      await this.playSpeech(spoken, "read aloud");
     }
     this.logSpoken(text);
   }
 
   /** A short fixed line played from memory (`TTSManager.playSpeechClip`). */
   private async speakClipAloud(text: string): Promise<void> {
+    const signal = this.abortController.signal;
+    this.trace.event("tts.start", { source: "clip", text }, { turn: null });
     const done = this.startSpeaking(text);
     try {
-      await this.ttsManager.playSpeechClip(
-        text,
-        (msg) => this.emit(msg),
-        this.abortController.signal,
-      );
+      await this.ttsManager.playSpeechClip(text, (msg) => this.emit(msg), signal);
     } finally {
       done();
+      this.trace.event(
+        "tts.stop",
+        { source: "clip", reason: playbackStopReason(signal) },
+        { turn: null },
+      );
     }
     this.logSpoken(text);
   }
@@ -2253,13 +2366,27 @@ export class VoiceSession {
     });
   }
 
-  /** Plays speech in voice mode; meanwhile only a stop word stops it (`stop-words.ts`). */
-  private async playSpeech(text: string, signal: AbortSignal): Promise<void> {
+  /**
+   * Plays speech in voice mode; meanwhile only a stop word stops it (`stop-words.ts`). A speak
+   * tool call passes its own signal: the call ending (the agent's turn ended) stops it too.
+   */
+  private async playSpeech(
+    text: string,
+    source: "speak tool" | "read aloud",
+    toolSignal?: AbortSignal,
+  ): Promise<void> {
+    const sessionSignal = this.abortController.signal;
+    const signal = toolSignal ? AbortSignal.any([toolSignal, sessionSignal]) : sessionSignal;
+    this.trace.event("tts.start", { source, chars: text.length }, { turn: null });
     const done = this.startSpeaking(text);
     try {
       await this.ttsManager.generateAndWaitForPlayback(text, (msg) => this.emit(msg), signal, true);
     } finally {
       done();
+      let reason = "played";
+      if (sessionSignal.aborted) reason = playbackStopReason(sessionSignal);
+      else if (toolSignal?.aborted) reason = "speak tool call ended";
+      this.trace.event("tts.stop", { source, reason }, { turn: null });
     }
   }
 
@@ -2421,7 +2548,7 @@ export class VoiceSession {
    * Stop TTS playback: abort the session's speak signal and release the waiting playbacks.
    */
   private stopPlayback(reason: string): void {
-    this.abortController.abort();
+    this.abortController.abort(reason);
     this.ttsManager.cancelPendingPlaybacks(reason);
   }
 
@@ -2477,6 +2604,20 @@ export class VoiceSession {
    * Handle audio playback confirmation from client
    */
   handleAudioPlayed(id: string): void {
+    const [audioId] = id.split(":");
+    const beep = this.unplayedSendBeeps.get(audioId);
+    if (beep) {
+      this.unplayedSendBeeps.delete(audioId);
+      this.trace.event(
+        "beep.played",
+        {
+          audioId,
+          afterMs: Date.now() - beep.sentAt,
+          ...(beep.released ? { afterRelease: true } : {}),
+        },
+        { turn: beep.turn },
+      );
+    }
     this.ttsManager.confirmAudioPlayed(id);
   }
 
@@ -2502,12 +2643,22 @@ export class VoiceSession {
     if (heardIn === "partial" && transcript.trim().split(/\s+/).length < 2) return false;
     // The agent's voice may have ended before the transcript came: its echo is in what it just said.
     const spoken = [...this.speakingNow, ...this.recentSpeech];
-    if (opensWithEchoOfSpeech(transcript, spoken)) return false;
+    if (opensWithEchoOfSpeech(transcript, spoken)) {
+      this.trace.event("stop_word.echo", { phrase: match.phrase, heard: transcript, heardIn });
+      return false;
+    }
     over.stopped = true;
+    const sinceSpeechStartMs = Date.now() - over.startedAt;
     this.sessionLogger.info(
-      { phrase: match.phrase, heardIn, sinceSpeechStartMs: Date.now() - over.startedAt },
+      { phrase: match.phrase, heardIn, sinceSpeechStartMs },
       "Stop word stopped the agent's voice",
     );
+    this.trace.event("stop_word", {
+      phrase: match.phrase,
+      heard: transcript,
+      heardIn,
+      sinceSpeechStartMs,
+    });
     this.startOwnerSpeech();
     // Heard in the final transcript, the speech already ended: close the signal the app now shows.
     if (heardIn === "final") this.handleVoiceSpeechStopped();
@@ -2540,12 +2691,14 @@ export class VoiceSession {
       transcript &&
       !opensWithEchoOfSpeech(transcript, this.recentSpeech, ECHO_MIN_WORDS_AFTER_SPEECH)
     ) {
+      this.trace.event("over_voice.reply", { note: "the agent's voice had ended" });
       return transcript;
     }
     this.sessionLogger.info(
       { transcriptLength: transcript.length },
       "Speech over the agent's voice had no stop word; dropped",
     );
+    this.trace.event("turn.dropped", { reason: "talk over the agent's voice, no stop word" });
     return null;
   }
 
@@ -2610,8 +2763,9 @@ export class VoiceSession {
   /**
    * Create new AbortController, aborting the previous one
    */
-  private createAbortController(): AbortController {
-    this.abortController.abort();
+  private createAbortController(reason: string): AbortController {
+    // The reason stays on the old signal, so the trace can say why the agent's voice stopped.
+    this.abortController.abort(reason);
     this.abortController = new AbortController();
     this.ttsDebugStreams.clear();
     return this.abortController;

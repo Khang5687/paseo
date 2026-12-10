@@ -78,6 +78,11 @@
       "types": "./dist/server/server/fork-updates/feed.d.ts",
       "source": "./src/server/fork-updates/feed.ts",
       "default": "./dist/server/server/fork-updates/feed.js"
+    },
+    "./voice-trace": {
+      "types": "./dist/server/server/session/voice/voice-trace-read.d.ts",
+      "source": "./src/server/session/voice/voice-trace-read.ts",
+      "default": "./dist/server/server/session/voice/voice-trace-read.js"
     }
   },
   "publishConfig": {

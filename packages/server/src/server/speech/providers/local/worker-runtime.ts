@@ -310,6 +310,9 @@ export class LocalSpeechWorkerRuntime {
     session.on("speech_stopped", () => {
       this.sendToParent({ type: "session.speech_stopped", sessionId });
     });
+    session.on("smart_end_verdict", (verdict) => {
+      this.sendToParent({ type: "session.smart_end_verdict", sessionId, verdict });
+    });
     session.on("error", (err) => {
       this.sendToParent({
         type: "session.error",

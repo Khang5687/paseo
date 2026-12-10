@@ -452,6 +452,9 @@ export class LocalSpeechWorkerClient {
       case "session.speech_stopped":
         emitter.emit("speech_stopped");
         return;
+      case "session.smart_end_verdict":
+        emitter.emit("smart_end_verdict", message.verdict);
+        return;
       case "session.error":
         emitter.emit("error", new Error(message.error));
         return;

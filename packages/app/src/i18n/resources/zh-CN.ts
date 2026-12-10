@@ -3574,6 +3574,9 @@ export const zhCN: TranslationResources = {
         replyWindowSeconds: "{{seconds}} 秒",
         sendBeep: "发送提示音",
         sendBeepHint: "消息发出前的轻柔提示音。关闭后仍保留短暂等待，说 “cancel” 依然可取消。",
+        traceAudio: "保留每轮录音",
+        traceAudioHint:
+          "把每一轮麦克风听到的声音保存在此主机的语音记录旁边，方便之后查看漏掉的一轮。保留 14 天，最多 5 GB，从不上传。",
         thinkingSound: "等待提示音",
         thinkingSoundHint:
           "语音模式下，智能体工作、你在等待时会反复响起的轻柔心跳声。关闭后等待时保持安静。",

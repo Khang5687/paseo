@@ -12,7 +12,7 @@ import type {
   TurnDetectionProvider,
   TurnDetectionSession,
 } from "../../speech/turn-detection-provider.js";
-import { createVoiceTurnController } from "./voice-turn-controller.js";
+import { createVoiceTurnController, type VoiceFinalTranscript } from "./voice-turn-controller.js";
 
 class FakeTurnDetectionSession extends EventEmitter implements TurnDetectionSession {
   public readonly requiredSampleRate = 16000;
@@ -96,34 +96,27 @@ function createFakeSttProvider(
   };
 }
 
+/** Lets the controller's serial queue run, including turns delivered one after another. */
 async function settleSerialQueue(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  for (let tick = 0; tick < 10; tick += 1) {
+    await Promise.resolve();
+  }
 }
 
-function createControllerHarness(options?: { sttLanguage?: string }) {
+function createControllerHarness(options?: { sttLanguage?: string; captureAudio?: boolean }) {
   const detector = new FakeTurnDetectionSession();
   const sttSessions: FakeSttSession[] = [];
   let lastSttLanguage: string | undefined;
   const stt = createFakeSttProvider(sttSessions, (language) => {
     lastSttLanguage = language;
   });
-  const onSpeechStarted = vi.fn(async () => {});
-  const onSpeechStopped = vi.fn(async () => {});
+  const onSpeechStarted = vi.fn(async (_input: { turnId: string }) => {});
+  const onSpeechStopped = vi.fn(async (_input: { turnId: string; speechMs: number }) => {});
   const onPartialTranscript = vi.fn(
     async (_input: { segmentId: string; transcript: string }) => {},
   );
-  const onFinalTranscript = vi.fn(
-    async (_input: {
-      segmentId: string;
-      transcript: string;
-      language?: string;
-      avgLogprob?: number;
-      isLowConfidence?: boolean;
-      durationMs: number;
-    }) => {},
-  );
+  const onFinalTranscript = vi.fn(async (_input: VoiceFinalTranscript) => {});
+  const onSmartEndVerdict = vi.fn();
   const onError = vi.fn();
 
   const controller = createVoiceTurnController({
@@ -131,11 +124,13 @@ function createControllerHarness(options?: { sttLanguage?: string }) {
     turnDetection: createFakeTurnDetectionProvider(detector),
     stt,
     sttLanguage: options?.sttLanguage,
+    captureAudio: () => options?.captureAudio === true,
     callbacks: {
       onSpeechStarted,
       onSpeechStopped,
       onPartialTranscript,
       onFinalTranscript,
+      onSmartEndVerdict,
       onError,
     },
   });
@@ -149,6 +144,7 @@ function createControllerHarness(options?: { sttLanguage?: string }) {
     onSpeechStopped,
     onPartialTranscript,
     onFinalTranscript,
+    onSmartEndVerdict,
     onError,
   };
 }
@@ -387,6 +383,80 @@ describe("voice turn controller", () => {
         durationMs: expect.any(Number),
       }),
     );
+  });
+
+  it("hands the trace the turn's audio, timing and partial count when audio capture is on", async () => {
+    const harness = createControllerHarness({ captureAudio: true });
+    const chunk = (fill: number) => Buffer.alloc(320, fill);
+
+    await harness.controller.start();
+    await harness.controller.appendClientChunk({
+      audioBase64: chunk(1).toString("base64"),
+      format: "audio/pcm;rate=16000;bits=16",
+    });
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    await harness.controller.appendClientChunk({
+      audioBase64: chunk(2).toString("base64"),
+      format: "audio/pcm;rate=16000;bits=16",
+    });
+    harness.sttSessions[0]?.emitTranscript({ segmentId: "s1", transcript: "send", isFinal: false });
+    harness.sttSessions[0]?.emitTranscript({
+      segmentId: "s1",
+      transcript: "send it",
+      isFinal: false,
+    });
+    harness.detector.emit("smart_end_verdict", { probability: 0.9, done: true, audioMs: 800 });
+    harness.detector.emit("speech_stopped");
+    await settleSerialQueue();
+    harness.sttSessions[0]?.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+    harness.sttSessions[0]?.emitTranscript({
+      segmentId: "s1",
+      transcript: "send it",
+      isFinal: true,
+    });
+    await settleSerialQueue();
+
+    const turnId = harness.onSpeechStarted.mock.calls[0]?.[0]?.turnId;
+    expect(turnId).toEqual(expect.any(String));
+    expect(harness.onSpeechStopped).toHaveBeenCalledWith({ turnId, speechMs: expect.any(Number) });
+    expect(harness.onSmartEndVerdict).toHaveBeenCalledWith({
+      turnId,
+      probability: 0.9,
+      done: true,
+      audioMs: 800,
+    });
+    expect(harness.onFinalTranscript).toHaveBeenCalledWith(
+      expect.objectContaining({
+        turnId,
+        transcript: "send it",
+        partialCount: 2,
+        outcome: "complete",
+        usedPartial: false,
+        // The pre-roll and the speech, exactly what speech-to-text got.
+        audio: { pcm16: [chunk(1), chunk(2)], sampleRate: 16000 },
+      }),
+    );
+  });
+
+  it("keeps no audio when audio capture is off", async () => {
+    const harness = createControllerHarness();
+
+    await harness.controller.start();
+    harness.detector.emit("speech_started");
+    await settleSerialQueue();
+    await harness.controller.appendClientChunk({
+      audioBase64: Buffer.alloc(320, 2).toString("base64"),
+      format: "audio/pcm;rate=16000;bits=16",
+    });
+    harness.detector.emit("speech_stopped");
+    await settleSerialQueue();
+    harness.sttSessions[0]?.emitCommitted({ segmentId: "s1", previousSegmentId: null });
+    harness.sttSessions[0]?.emitTranscript({ segmentId: "s1", transcript: "hi", isFinal: true });
+    await settleSerialQueue();
+
+    expect(harness.onFinalTranscript).toHaveBeenCalledTimes(1);
+    expect(harness.onFinalTranscript.mock.calls[0]?.[0]).not.toHaveProperty("audio");
   });
 
   it("assembles multiple committed final transcripts in commit order", async () => {

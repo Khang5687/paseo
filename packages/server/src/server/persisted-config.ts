@@ -206,6 +206,9 @@ const FeatureVoiceModeSchema = z
     // The detector score that counts as "Hey Jarvis" (default 0.3, measured in
     // docs/realtime-voice.md). Lower wakes more easily and more often by mistake.
     wakeWordThreshold: z.number().min(0.05).max(0.95).optional(),
+    // Save each voice turn's audio (what speech-to-text heard) next to the voice trace, for
+    // 14 days and at most 5 GB. On unless `false`. See `session/voice/voice-trace.ts`.
+    traceAudio: z.boolean().optional(),
   })
   .strict();
 

@@ -128,6 +128,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
     (smartEnd: boolean) => saveSwitch({ voiceMode: { smartEnd } }),
     [saveSwitch],
   );
+  const setTraceAudio = useCallback(
+    (traceAudio: boolean) => saveSwitch({ voiceMode: { traceAudio } }),
+    [saveSwitch],
+  );
   const setWakeWord = useCallback(
     (wakeWord: boolean) => saveSwitch({ voiceMode: { wakeWord } }),
     [saveSwitch],
@@ -245,6 +249,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               testID="voice-smart-end"
             />
           ) : null}
+          <TraceAudioRow
+            serverId={serverId}
+            value={features.voiceMode.traceAudio !== false}
+            onChange={setTraceAudio}
+          />
           {micFlowRows(micFlowSupported, features.voiceMode, {
             setListenMode,
             setReplyWindowSeconds,
@@ -318,6 +327,31 @@ function WakeWordRow({
       value={value}
       onChange={onChange}
       testID="voice-wake-word"
+    />
+  );
+}
+
+/** Hidden until the host keeps turn audio for the voice trace. */
+function TraceAudioRow({
+  serverId,
+  value,
+  onChange,
+}: {
+  serverId: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(serverId, "voiceTraceAudio");
+  if (!supported) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.traceAudio")}
+      hint={t("settings.voice.voiceMode.traceAudioHint")}
+      envVar={undefined}
+      value={value}
+      onChange={onChange}
+      testID="voice-trace-audio"
     />
   );
 }
