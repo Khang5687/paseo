@@ -802,6 +802,7 @@ export class VoiceSession {
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
         this.prepareStopListeningCue();
+        this.prepareNoTextWarning();
         this.sessionLogger.info(
           {
             agentId: this.voiceModeAgentId,
@@ -2253,6 +2254,17 @@ export class VoiceSession {
     if (!this.stopListeningEnabled) return;
     this.ttsManager.prepareSpeechClip(VOICE_OFF_SPEECH).catch((error) => {
       this.sessionLogger.warn({ err: error }, "Failed to prepare the voice off cue");
+    });
+  }
+
+  /**
+   * Makes the no-text warning ahead of time. Kokoro runs in the speech worker, and a frozen worker
+   * is one reason the words stop coming: made then, the warning would play only after the thaw.
+   */
+  private prepareNoTextWarning(): void {
+    if (!this.resolveNoTextWarning()) return;
+    this.ttsManager.prepareSpeechClip(NO_TEXT_WARNING_SPEECH).catch((error) => {
+      this.sessionLogger.warn({ err: error }, "Failed to prepare the no-text warning");
     });
   }
 

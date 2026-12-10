@@ -2528,6 +2528,29 @@ describe("VoiceSession lost talk, live text and alerts", () => {
     await voiceSession.cleanup();
   });
 
+  test("the spoken warning is made when voice goes on, so a frozen speech worker cannot hold it", async () => {
+    vi.useFakeTimers();
+    // Kokoro runs in the speech worker: once that worker hangs, no new speech comes out of it.
+    let workerFrozen = false;
+    const tts: TextToSpeechProvider = {
+      async synthesizeSpeech() {
+        if (workerFrozen) return new Promise(() => {});
+        return { stream: Readable.from([Buffer.from("warning")]), format: "pcm;rate=24000" };
+      },
+    };
+    const { voiceSession, detector, host } = createVoiceSession(tts);
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { alerts: true });
+    await settle();
+    workerFrozen = true;
+
+    detector.emit("speech_started");
+    await settle();
+    await vi.advanceTimersByTimeAsync(11_000);
+
+    await vi.waitFor(() => expect(host.emitted.filter(isAudioOutput)).toHaveLength(1));
+    await voiceSession.cleanup();
+  });
+
   test("with the warning turned off in Settings, no words only goes in the trace", async () => {
     vi.useFakeTimers();
     const trace = new MemoryTraceStore();

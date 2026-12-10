@@ -102,6 +102,8 @@ function setup(options: { registerThrows?: boolean } = {}) {
         id: "local",
         createSession: vi.fn(() => detector),
       } satisfies TurnDetectionProvider,
+      // Off, so its clip is not made at voice on: every synthesis here is a read-back.
+      noTextWarning: () => false,
     },
     voiceBridge: {
       registerVoiceSpeakHandler: (_id, handler) => {
