@@ -7,7 +7,12 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
-import { continuesAssistantMessage, readLastAssistantMessage } from "../../assistant-message.js";
+import {
+  continuesAssistantMessage,
+  readChatMessages,
+  readLastAssistantMessage,
+  type ChatMessage,
+} from "../../assistant-message.js";
 import {
   TimelineProjection,
   coalesceTimelineRetirements,
@@ -24,6 +29,7 @@ import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.
 import type { DaemonDatabase, ReadSql, SchemaModule, WriteSql } from "../../../database/index.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   RetiredChildSelector,
   TimelineBackendAppendResult,
   TimelineBackendCommitProviderSwitchResult,
@@ -534,6 +540,23 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
       );
     });
     return latest?.item_type === "assistant_message" ? this.lastAssistantMessage(scope) : null;
+  }
+
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const records = sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND seq_start > ? AND seq_start <= ? ORDER BY seq_start",
+        id,
+        range.afterSeq,
+        range.throughSeq,
+      );
+      function* oldestFirst() {
+        for (const record of records) yield parseRow(record);
+      }
+      return readChatMessages(oldestFirst(), (row) => itemText(withText(sql, id, row).item));
+    });
   }
 
   scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {

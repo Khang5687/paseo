@@ -8546,6 +8546,123 @@ test("a ✅ line in the reply right after the owner's words closes the questions
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
 
+test("every reply of a turn counts, also the ones before a message the owner sent mid-turn", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const session = new (class extends SteeringTestSession {
+    turnStarted = Promise.withResolvers<void>();
+
+    override pushEvent(event: AgentStreamEvent): void {
+      super.pushEvent(event);
+      if (event.type === "turn_started") this.turnStarted.resolve();
+    }
+  })({ provider: "codex", cwd: workdir });
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(): Promise<AgentSession> {
+          return session;
+        }
+      })(),
+    },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000140",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const state = () =>
+    (toAgentPayload(manager.getAgent(snapshot.id)!).openQuestions ?? []).map((q) => [
+      q.id,
+      q.hold?.reason ?? null,
+    ]);
+  const stored = async () => (await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id);
+  let sent = 0;
+  const reply = (text: string) =>
+    session.pushEvent({
+      type: "timeline",
+      provider: "codex",
+      turnId: `active-turn-${session.startCount}`,
+      item: { type: "assistant_message", text },
+    });
+  const steer = async (text: string) => {
+    await expect(
+      manager.steerAgentRun(snapshot.id, text, { clientMessageId: `steer-${++sent}` }),
+    ).resolves.toEqual({ status: "accepted" });
+  };
+  const turn = async (prompt: string, during: () => Promise<void>) => {
+    session.turnStarted = Promise.withResolvers<void>();
+    const run = manager.runAgent(snapshot.id, prompt, { clientMessageId: `turn-${++sent}` });
+    await session.turnStarted.promise;
+    await during();
+    session.pushEvent({
+      type: "turn_completed",
+      provider: "codex",
+      turnId: `active-turn-${session.startCount}`,
+    });
+    await run;
+    await manager.flush();
+  };
+
+  try {
+    await turn("plan it", async () => {
+      reply(
+        [
+          "❓ **Q1** - **Icons**: round?",
+          "❓ **Q2** - **Order**: newest first?",
+          "❓ **Q3** - **Port**: 6769?",
+          "❓ **Q4** - **Host**: Omen?",
+        ].join("\n"),
+      );
+    });
+    expect(state().map(([id]) => id)).toEqual(["Q1", "Q2", "Q3", "Q4"]);
+
+    // The reply before the owner's mid-turn message closes, withdraws, holds and asks; the reply
+    // that ends the turn says nothing about questions.
+    await turn("Q1 round", async () => {
+      reply(
+        [
+          'Got it.\n\n✅ Q1: answered, you said "round"',
+          "✖️ Q2: dropped, the list has one order",
+          "⏸️ Q3: after the demo",
+          "",
+          "❓ **Q5** - **Theme**: dark?",
+        ].join("\n"),
+      );
+      await steer("can u open fedex");
+      reply("Opened FedEx.");
+    });
+    expect(state()).toEqual([
+      ["Q3", "after the demo"],
+      ["Q4", null],
+      ["Q5", null],
+    ]);
+    expect(await stored()).toEqual(["Q3", "Q4", "Q5"]);
+
+    // The owner answers a question the turn asked before the turn ends: the reply before the
+    // answer does not reopen it.
+    await turn("what about the colors", async () => {
+      reply("❓ **Q6** - **Color**: blue?");
+      await steer("Q6 blue");
+      reply("Noted.");
+    });
+    expect(state().map(([id]) => id)).toEqual(["Q3", "Q4", "Q5"]);
+
+    // Tools outside the chat close questions by label, on a live agent and on a stored one.
+    await expect(manager.closeOpenQuestions(snapshot.id, ["q4", "Q99"])).resolves.toEqual(["Q4"]);
+    expect(state().map(([id]) => id)).toEqual(["Q3", "Q5"]);
+    expect(await stored()).toEqual(["Q3", "Q5"]);
+    await manager.closeAgent(snapshot.id);
+    await expect(manager.closeOpenQuestions(snapshot.id, ["Q5"])).resolves.toEqual(["Q5"]);
+    expect(await stored()).toEqual(["Q3"]);
+    await expect(manager.closeOpenQuestions(snapshot.id, ["Q5"])).resolves.toEqual([]);
+  } finally {
+    await manager.closeAgent(snapshot.id).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("archiveSnapshot clears persisted attention and normalizes running status", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-archive-attention-"));
   const storagePath = join(workdir, "agents");

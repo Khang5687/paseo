@@ -3946,6 +3946,8 @@ export class Session {
     switch (msg.type) {
       case "agent.question.answer.set.request":
         return this.handleAgentQuestionAnswerSetRequest(msg);
+      case "agent.question.close.request":
+        return this.handleAgentQuestionCloseRequest(msg);
       case "agent.todo.done.request":
         return this.handleAgentTodoDoneRequest(msg);
       case "agent.permission.draft.set.request":
@@ -11102,6 +11104,31 @@ export class Session {
       respond(resolved.agentId, accepted, null);
     } catch (error) {
       respond(resolved.agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  private async handleAgentQuestionCloseRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.question.close.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, closed: string[], error: string | null) =>
+      this.emit({
+        type: "agent.question.close.response",
+        payload: { requestId: msg.requestId, agentId, closed, error },
+      });
+    // A stored agent is closed in its record: closing questions must not start a runtime.
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, [], resolved.error);
+      return;
+    }
+    try {
+      respond(
+        resolved.agentId,
+        await this.agentManager.closeOpenQuestions(resolved.agentId, msg.labels),
+        null,
+      );
+    } catch (error) {
+      respond(resolved.agentId, [], error instanceof Error ? error.message : String(error));
     }
   }
 
