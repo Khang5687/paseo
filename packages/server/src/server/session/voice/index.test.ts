@@ -8,6 +8,7 @@ import {
   FindChatsRequests,
   MediaPickRequests,
   VoiceSessions,
+  isVoiceOutput,
 } from "./index.js";
 import { MEDIA_PICK_TIMEOUT_MS } from "./voice-attach-media.js";
 import type { StreamingTranscriptionSession } from "../../speech/speech-provider.js";
@@ -63,6 +64,27 @@ test("a failed speech close reports the failure without retaining observation de
   await expect(delivery.detach(source)).rejects.toThrow();
   expect(voice.hasDemand).toBe(false);
   expect(demands.at(-1)).toBe(false);
+});
+
+test("live text and alerts from a voice session reach the app", async () => {
+  const sent: SessionOutboundMessage[] = [];
+  const delivery = new SessionDelivery((_source, message) => {
+    sent.push(message);
+  });
+  const source = {};
+  delivery.attach(source, true);
+  const liveText: SessionOutboundMessage = {
+    type: "voice.live_text",
+    payload: { text: "Run the" },
+  };
+  const alert: SessionOutboundMessage = { type: "voice.alert", payload: { kind: "no_text" } };
+  const request = { type: "set_voice_mode" as const, enabled: true, requestId: "voice-on" };
+  await delivery.request(source, request, async () => {
+    const owner = delivery.operation(isVoiceOutput, () => {});
+    owner.emit(liveText);
+    owner.emit(alert);
+  });
+  await vi.waitFor(() => expect(sent).toEqual(expect.arrayContaining([liveText, alert])));
 });
 
 describe("asking the app for chats on its other hosts", () => {
