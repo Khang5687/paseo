@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsRow, SettingsSection } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { useToast } from "@/contexts/toast-context";
@@ -141,12 +141,7 @@ export function BackgroundSection() {
   return (
     <SettingsSection title={t("settings.appearance.background.title")} trailing={undoButton}>
       <View style={settingsStyles.card}>
-        <View style={settingsStyles.row}>
-          <View style={settingsStyles.rowContent}>
-            <Text style={settingsStyles.rowTitle}>
-              {t("settings.appearance.background.applyTo.title")}
-            </Text>
-          </View>
+        <SettingsRow label={t("settings.appearance.background.applyTo.title")}>
           <SegmentedControl
             size="sm"
             options={targetOptions}
@@ -154,7 +149,7 @@ export function BackgroundSection() {
             onValueChange={setTarget}
             testID="settings-background-target"
           />
-        </View>
+        </SettingsRow>
         <View
           style={[settingsStyles.rowBorder, styles.gridPadding]}
           onPointerLeave={endPreview}

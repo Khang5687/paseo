@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { SettingsRow } from "@/components/settings";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
@@ -51,22 +53,13 @@ export function DraftHistoryRetentionCard({ serverId }: { serverId: string }) {
 
   return (
     <View style={settingsStyles.card} testID="host-page-draft-history-retention-card">
-      <View style={settingsStyles.row}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.host.agents.draftHistory.title")}
-          </Text>
-          <Text style={settingsStyles.rowHint}>
-            {t("settings.host.agents.draftHistory.hint", { count: days })}
-          </Text>
-          {mutation.error ? (
-            <Text style={settingsStyles.rowError} testID="host-page-draft-history-retention-error">
-              {mutation.error.message}
-            </Text>
-          ) : null}
-        </View>
-      </View>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
+      <SettingsRow
+        label={t("settings.host.agents.draftHistory.title")}
+        hint={t("settings.host.agents.draftHistory.hint", { count: days })}
+        error={mutation.error?.message}
+        errorTestID="host-page-draft-history-retention-error"
+      />
+      <View style={[settingsStyles.rowBorder, styles.controlRow]}>
         <SegmentedControl
           options={options}
           value={String(days)}
@@ -78,3 +71,10 @@ export function DraftHistoryRetentionCard({ serverId }: { serverId: string }) {
     </View>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  controlRow: {
+    paddingVertical: theme.spacing[4],
+    paddingHorizontal: theme.spacing[4],
+  },
+}));

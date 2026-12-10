@@ -17,7 +17,6 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeatureMap } from "@/runtime/host-features";
 import { useHosts, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import type { HostProfile } from "@/types/host-connection";
-import { settingsStyles } from "@/styles/settings";
 import { parseSpendAmount, parseSpendWindow } from "./model";
 
 type WindowUnit = "minutes" | "hours";
@@ -73,7 +72,7 @@ function SpendWarningHostCard({
 
   return (
     <View style={styles.hostBlock}>
-      {showHost ? <Text style={settingsStyles.rowHint}>{host.label}</Text> : null}
+      {showHost ? <Text style={styles.hostLabel}>{host.label}</Text> : null}
       <SettingsCard testID={`spend-warning-card-${host.serverId}`}>
         <SettingsRow
           label={t("spend.settings.enabled")}
@@ -249,6 +248,10 @@ const AMOUNT_INPUT_STYLE: TextStyle = { width: 96, textAlign: "right" };
 const WINDOW_INPUT_STYLE: TextStyle = { width: 64, textAlign: "right" };
 
 const styles = StyleSheet.create((theme) => ({
+  hostLabel: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   hostBlock: {
     gap: theme.spacing[1],
   },

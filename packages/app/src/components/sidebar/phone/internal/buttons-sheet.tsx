@@ -6,6 +6,7 @@ import { create } from "zustand";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import { swallowTouchRelease } from "@/components/sidebar/swallow-touch-release";
 import { CheckboxRow } from "@/components/ui/checkbox";
+import { createCardRowGeometry } from "@/components/ui/control-geometry";
 import { DensityIcon } from "@/components/ui/density-icon";
 import type { SidebarNavItem, SidebarPlace } from "@/sidebar-nav";
 import { sidebarNavItemIcon, sidebarNavItemLabel } from "@/sidebar-nav/item-presentation";
@@ -102,7 +103,7 @@ function ButtonsSheetRow({
     [item, place, setVisible],
   );
   const rowStyle = useMemo(
-    () => [settingsStyles.row, withBorder ? settingsStyles.rowBorder : null, styles.row],
+    () => [styles.row, withBorder ? settingsStyles.rowBorder : null],
     [withBorder],
   );
   return (
@@ -114,7 +115,7 @@ function ButtonsSheetRow({
       testID={`sidebar-nav-buttons-item-${item.key}`}
     >
       <DensityIcon icon={sidebarNavItemIcon(item)} size="sm" color="foregroundMuted" />
-      <Text style={settingsStyles.rowTitle} numberOfLines={1}>
+      <Text style={styles.rowLabel} numberOfLines={1}>
         {label}
       </Text>
     </CheckboxRow>
@@ -135,9 +136,13 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
   },
   row: {
-    flexDirection: "row",
-    alignItems: "center",
+    ...createCardRowGeometry(theme),
     justifyContent: "flex-start",
     gap: theme.spacing[3],
+  },
+  rowLabel: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    flexShrink: 1,
   },
 }));

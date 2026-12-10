@@ -203,23 +203,26 @@ function SignatureColorRow({
   onChange: (value: SignatureColorName) => void;
 }) {
   const { t } = useTranslation();
+  const options = useMemo(
+    () => [
+      { value: "purple" as const, label: t("settings.appearance.highlight.purple") },
+      { value: "orange" as const, label: t("settings.appearance.highlight.orange") },
+    ],
+    [t],
+  );
 
   return (
-    <View style={styles.contentWidthRow}>
-      <View>
-        <Text style={settingsStyles.rowTitle}>{t("settings.appearance.highlight.color")}</Text>
-        <Text style={settingsStyles.rowHint}>{t("settings.appearance.highlight.colorHint")}</Text>
-      </View>
+    <SettingsRow
+      label={t("settings.appearance.highlight.color")}
+      hint={t("settings.appearance.highlight.colorHint")}
+    >
       <SegmentedControl<SignatureColorName>
         testID="signature-color-options"
         value={value}
         onValueChange={onChange}
-        options={[
-          { value: "purple", label: t("settings.appearance.highlight.purple") },
-          { value: "orange", label: t("settings.appearance.highlight.orange") },
-        ]}
+        options={options}
       />
-    </View>
+    </SettingsRow>
   );
 }
 
@@ -437,12 +440,12 @@ export function AppearanceSection() {
         </View>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.highlight.title")}>
-        <View style={settingsStyles.card}>
+        <SettingsCard>
           <SignatureColorRow
             value={settings.signatureColor}
             onChange={handleSignatureColorChange}
           />
-        </View>
+        </SettingsCard>
       </SettingsSection>
       <BackgroundSection />
       <SettingsSection title={t("settings.appearance.fonts.title")}>

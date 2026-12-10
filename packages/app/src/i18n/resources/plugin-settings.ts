@@ -660,7 +660,12 @@ export const pluginSettings = {
       errorTitle: "Không tải được nhật ký plugin",
       empty: "Plugin chưa in ra gì",
     },
-    status: { running: "đang chạy", disabled: "đã tắt", failed: "thất bại" },
+    status: { running: "đang chạy", disabled: "đã tắt", failed: "thất bại", required: "bắt buộc" },
+    required: {
+      label: "Bắt buộc",
+      description: "Dừng máy chủ nếu plugin này lỗi",
+      saving: "Đang lưu…",
+    },
     actions: {
       menu: "Thao tác cho {{name}}",
       settings: "Cài đặt",
@@ -679,6 +684,8 @@ export const pluginSettings = {
       enable: "Đã bật {{name}}",
       disable: "Đã tắt {{name}}",
       remove: "Đã gỡ cài đặt {{name}}",
+      required: "Đã đặt {{name}} là plugin bắt buộc",
+      unrequired: "{{name}} không còn là plugin bắt buộc",
       kept: "Đã giữ {{name}}",
       globalEnabled: "Đã bật plugin",
       globalDisabled: "Đã tắt plugin",

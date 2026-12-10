@@ -138,7 +138,6 @@ const SelectableRowProbe = React.memo(function SelectableRowProbe({
       workspace={entry}
       workspaceKey={entry.workspaceKey}
       enabled={!isSelectionMode}
-      draggable={false}
       accessibilityRole={isSelectionMode ? "checkbox" : "button"}
       aria-checked={isSelectionMode ? isBulkSelected : undefined}
       highlightStyle={undefined}

@@ -1245,6 +1245,7 @@ export const pluginGallery = {
       updated: "Cập nhật",
       published: "Phát hành",
       compatibility: "Tương thích",
+      appCompatibility: "Tương thích với app",
       platforms: "Nền tảng",
       platformNames: {
         desktop: "Máy tính",

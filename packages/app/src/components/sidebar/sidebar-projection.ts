@@ -207,10 +207,16 @@ export function buildSidebarShortcutModel(input: {
 
 /** Merges the depth maps of the structural and grouped nesting; each mode fills only one. */
 export function mergeSidebarNesting(first: SidebarNesting, second: SidebarNesting): SidebarNesting {
-  if (second.nestingDepthByWorkspaceKey.size === 0 && second.childWorkspaceCountByWorkspaceKey.size === 0) {
+  if (
+    second.nestingDepthByWorkspaceKey.size === 0 &&
+    second.childWorkspaceCountByWorkspaceKey.size === 0
+  ) {
     return first;
   }
-  if (first.nestingDepthByWorkspaceKey.size === 0 && first.childWorkspaceCountByWorkspaceKey.size === 0) {
+  if (
+    first.nestingDepthByWorkspaceKey.size === 0 &&
+    first.childWorkspaceCountByWorkspaceKey.size === 0
+  ) {
     return second;
   }
   return {

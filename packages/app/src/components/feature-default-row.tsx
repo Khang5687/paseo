@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
+import { View } from "react-native";
+import { SettingsRow } from "@/components/settings";
 import { StyleSheet } from "react-native-unistyles";
 import { type ControlSize } from "@/components/ui/control-geometry";
 import {
@@ -62,10 +63,6 @@ export function FeatureDefaultRow({
   onChange: (feature: AgentFeature, value: boolean | string | null) => void;
 }) {
   const { t } = useTranslation();
-  const rowStyle = useMemo(
-    () => [settingsStyles.row, isFirst ? null : settingsStyles.rowBorder],
-    [isFirst],
-  );
   const value = toFeatureDefaultKey(feature, stored);
   const options = useMemo<SelectFieldOption<string>[]>(() => {
     const providerDefault: SelectFieldOption<string> = {
@@ -115,34 +112,30 @@ export function FeatureDefaultRow({
   const rowHint = hint ?? feature.description;
 
   return (
-    <View style={rowStyle} testID={`${testIDPrefix}-row-${feature.id}`}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle} numberOfLines={1}>
-          {rowTitle}
-        </Text>
-        {rowHint ? (
-          <Text style={settingsStyles.rowHint} numberOfLines={2}>
-            {rowHint}
-          </Text>
-        ) : null}
-      </View>
-      <View style={styles.picker}>
-        <SelectField
-          field={false}
-          label={rowTitle}
-          value={value}
-          selectedDisplay={selectedDisplay}
-          options={options}
-          onChange={handleChange}
-          placeholder={rowTitle}
-          emptyText={rowTitle}
-          disabled={disabled}
-          searchable={options.length > 6}
-          title={rowTitle}
-          size={size}
-          triggerTestID={`${testIDPrefix}-trigger-${feature.id}`}
-        />
-      </View>
+    <View style={isFirst ? undefined : settingsStyles.rowBorder}>
+      <SettingsRow
+        label={rowTitle}
+        hint={rowHint || undefined}
+        testID={`${testIDPrefix}-row-${feature.id}`}
+      >
+        <View style={styles.picker}>
+          <SelectField
+            field={false}
+            label={rowTitle}
+            value={value}
+            selectedDisplay={selectedDisplay}
+            options={options}
+            onChange={handleChange}
+            placeholder={rowTitle}
+            emptyText={rowTitle}
+            disabled={disabled}
+            searchable={options.length > 6}
+            title={rowTitle}
+            size={size}
+            triggerTestID={`${testIDPrefix}-trigger-${feature.id}`}
+          />
+        </View>
+      </SettingsRow>
     </View>
   );
 }

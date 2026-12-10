@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
+import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -16,7 +17,6 @@ import {
   useSkinPreferences,
   useSkinVisibility,
 } from "@/skins";
-import { settingsStyles } from "@/styles/settings";
 
 function formatPercent(percent: number): string {
   return `${percent}%`;
@@ -45,87 +45,70 @@ export function BackgroundControls() {
   );
 
   return (
-    <View style={settingsStyles.card}>
-      <View style={styles.sliderRow}>
-        <View style={styles.sliderHeader}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.appearance.background.visibility.title")}
-          </Text>
+    <SettingsCard>
+      <View>
+        <SettingsRow
+          label={t("settings.appearance.background.visibility.title")}
+          hint={t("settings.appearance.background.visibility.hint")}
+        >
           <Text style={styles.sliderValue}>{formatPercent(visibilityPercent)}</Text>
+        </SettingsRow>
+        <View style={styles.slider}>
+          <Slider
+            value={visibilityPercent}
+            min={0}
+            max={100}
+            onValueChange={previewVisibilityPercent}
+            onSlidingComplete={commitVisibilityPercent}
+            formatValue={formatPercent}
+            accessibilityLabel={t("settings.appearance.background.visibility.title")}
+            testID="settings-background-visibility"
+          />
         </View>
-        <Text style={settingsStyles.rowHint}>
-          {t("settings.appearance.background.visibility.hint")}
-        </Text>
-        <Slider
-          value={visibilityPercent}
-          min={0}
-          max={100}
-          onValueChange={previewVisibilityPercent}
-          onSlidingComplete={commitVisibilityPercent}
-          formatValue={formatPercent}
-          accessibilityLabel={t("settings.appearance.background.visibility.title")}
-          testID="settings-background-visibility"
-        />
       </View>
-      <View style={[styles.sliderRow, settingsStyles.rowBorder]}>
-        <View style={styles.sliderHeader}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.appearance.background.blur.title")}
-          </Text>
+      <View>
+        <SettingsRow label={t("settings.appearance.background.blur.title")}>
           <Text style={styles.sliderValue}>{formatBlur(blur)}</Text>
+        </SettingsRow>
+        <View style={styles.slider}>
+          <Slider
+            value={blur}
+            min={0}
+            max={SKIN_BLUR_MAX}
+            onValueChange={previewSkinBlur}
+            onSlidingComplete={setSkinBlur}
+            formatValue={formatBlur}
+            accessibilityLabel={t("settings.appearance.background.blur.title")}
+            testID="settings-background-blur"
+          />
         </View>
-        <Slider
-          value={blur}
-          min={0}
-          max={SKIN_BLUR_MAX}
-          onValueChange={previewSkinBlur}
-          onSlidingComplete={setSkinBlur}
-          formatValue={formatBlur}
-          accessibilityLabel={t("settings.appearance.background.blur.title")}
-          testID="settings-background-blur"
-        />
       </View>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.appearance.background.showBehindSidebar")}
-          </Text>
-        </View>
+      <SettingsRow label={t("settings.appearance.background.showBehindSidebar")}>
         <Switch
           value={preferences.showBehindSidebar}
           onValueChange={setSkinShowBehindSidebar}
           accessibilityLabel={t("settings.appearance.background.showBehindSidebar")}
           testID="settings-background-behind-sidebar"
         />
-      </View>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]}>
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>
-            {t("settings.appearance.background.showBehindContent")}
-          </Text>
-        </View>
+      </SettingsRow>
+      <SettingsRow label={t("settings.appearance.background.showBehindContent")}>
         <Switch
           value={preferences.showBehindContent}
           onValueChange={setSkinShowBehindContent}
           accessibilityLabel={t("settings.appearance.background.showBehindContent")}
           testID="settings-background-behind-content"
         />
-      </View>
-    </View>
+      </SettingsRow>
+    </SettingsCard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  sliderRow: {
-    paddingTop: theme.spacing[4],
+  // The slider sits under its row's label, inside the row's bottom padding.
+  slider: {
+    marginTop: -theme.spacing[4],
     paddingBottom: theme.spacing[2],
     paddingHorizontal: theme.spacing[4],
-  },
-  sliderHeader: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    justifyContent: "space-between",
-    gap: theme.spacing[3],
   },
   sliderValue: {
     color: theme.colors.foregroundMuted,

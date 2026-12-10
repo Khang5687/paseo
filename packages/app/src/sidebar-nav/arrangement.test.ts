@@ -185,18 +185,17 @@ describe("moveSidebarItem", () => {
     ]);
   });
 
-  it("leaves a place's fixed item where it is", () => {
-    const from = sources({});
+  it("leaves a place's last item where it is", () => {
+    // Fork: the wide footer holds Saved above Usage, so Usage is reorderable but already last.
+    const change = moveSidebarItem({
+      layout: "wide",
+      sources: sources({}),
+      placeId: "footer",
+      key: "usage",
+      direction: "down",
+    });
 
-    expect(
-      moveSidebarItem({
-        layout: "wide",
-        sources: from,
-        placeId: "footer",
-        key: "usage",
-        direction: "down",
-      }),
-    ).toEqual({});
+    expect(change.footer?.map((preference) => preference.key)).toEqual(["saved", "usage"]);
   });
 
   it("leaves an item alone when its place has nothing to reorder", () => {

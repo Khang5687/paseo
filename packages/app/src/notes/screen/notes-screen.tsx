@@ -21,6 +21,7 @@ import {
   ContextMenuTrigger,
   useContextMenu,
 } from "@/components/ui/context-menu";
+import { createCardRowGeometry } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -352,7 +353,6 @@ function NoteRow({
       onPointerLeave={handlePointerLeave}
       testID={`note-row-${note.id}`}
       style={[
-        settingsStyles.row,
         styles.row,
         !isFirst && settingsStyles.rowBorder,
         isHovered && !isCompact && styles.rowHovered,
@@ -417,10 +417,7 @@ function NoteRowText({ model }: { model: NoteRowModel }): ReactElement {
     model.status.kind === "fired" || model.status.kind === "unmatched" ? model.status.detail : null;
   return (
     <View style={styles.textGroup}>
-      <Text
-        style={[settingsStyles.rowTitle, model.resolved && styles.titleResolved]}
-        numberOfLines={3}
-      >
+      <Text style={[styles.title, model.resolved && styles.titleResolved]} numberOfLines={3}>
         {model.title}
       </Text>
       {model.quote ? (
@@ -517,6 +514,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[6],
   },
   row: {
+    ...createCardRowGeometry(theme),
     alignItems: "flex-start",
     gap: theme.spacing[3],
   },
@@ -537,6 +535,10 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     gap: theme.spacing[1],
+  },
+  title: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
   },
   titleResolved: {
     color: theme.colors.foregroundMuted,

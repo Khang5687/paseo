@@ -1,15 +1,12 @@
-import ChevronRight from "lucide-react-native/icons/chevron-right";
 import { useCallback } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { SettingsSwitch } from "@/components/settings";
+import { StyleSheet } from "react-native-unistyles";
+import { SettingsDetailRow, SettingsRow, SettingsSwitch } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { useAppSettings } from "@/hooks/use-settings";
-import { PressHighlight } from "@/components/ui/press-highlight";
 import { settingsStyles } from "@/styles/settings";
-import { ICON_SIZE, type Theme } from "@/styles/theme";
 import {
   formatForkBuildLabel,
   type ForkUpdateDownload,
@@ -25,8 +22,6 @@ import {
   useForkUpdatesStore,
 } from "./store";
 
-const ThemedChevron = withUnistyles(ChevronRight);
-const mutedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const startUpdate = () => void startForkUpdate();
 const downloadNow = () => void syncPhoneDownload({ asked: true });
 
@@ -44,63 +39,62 @@ export function ForkUpdateAboutRows() {
 
   return (
     <>
-      <View style={[settingsStyles.row, settingsStyles.rowBorder]} testID="fork-about-this-device">
-        <View style={settingsStyles.rowContent}>
-          <Text style={settingsStyles.rowTitle}>{t("forkUpdates.about.thisDevice")}</Text>
-          <Text style={settingsStyles.rowHint}>{t("forkUpdates.about.thisDeviceHint")}</Text>
-        </View>
-        <Text style={styles.value}>
-          {formatForkBuildLabel(own.build.builtAt) || own.build.sha.slice(0, 9)}
-        </Text>
+      <View style={settingsStyles.rowBorder}>
+        <SettingsRow
+          label={t("forkUpdates.about.thisDevice")}
+          hint={t("forkUpdates.about.thisDeviceHint")}
+          testID="fork-about-this-device"
+        >
+          <Text style={styles.value}>
+            {formatForkBuildLabel(own.build.builtAt) || own.build.sha.slice(0, 9)}
+          </Text>
+        </SettingsRow>
       </View>
       {status?.newest ? (
         <>
-          <View style={[settingsStyles.row, settingsStyles.rowBorder]} testID="fork-about-newest">
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t("forkUpdates.about.newest")}</Text>
-              <Text style={settingsStyles.rowHint}>
-                {status.updateAvailable
+          <View style={settingsStyles.rowBorder}>
+            <SettingsRow
+              label={t("forkUpdates.about.newest")}
+              hint={
+                status.updateAvailable
                   ? t("forkUpdates.about.newestHint", { count: status.changes.length })
-                  : t("forkUpdates.about.newestCurrent")}
-              </Text>
-            </View>
-            <Text style={styles.value}>{formatForkBuildLabel(status.newest.builtAt)}</Text>
+                  : t("forkUpdates.about.newestCurrent")
+              }
+              testID="fork-about-newest"
+            >
+              <Text style={styles.value}>{formatForkBuildLabel(status.newest.builtAt)}</Text>
+            </SettingsRow>
           </View>
-          <View style={[settingsStyles.row, settingsStyles.rowBorder]} testID="fork-about-update">
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t("forkUpdates.about.update")}</Text>
-              <Text style={settingsStyles.rowHint}>
-                {updateHint(
-                  t,
-                  own.platform,
-                  status.updateAvailable,
-                  download,
-                  install,
-                  prefetch,
-                  github,
-                )}
-              </Text>
-            </View>
-            <UpdateButton
-              platform={own.platform}
-              updateAvailable={status.updateAvailable}
-              download={download}
-              install={install}
+          <View style={settingsStyles.rowBorder}>
+            <SettingsRow
+              label={t("forkUpdates.about.update")}
+              hint={updateHint(
+                t,
+                own.platform,
+                status.updateAvailable,
+                download,
+                install,
+                prefetch,
+                github,
+              )}
+              testID="fork-about-update"
+            >
+              <UpdateButton
+                platform={own.platform}
+                updateAvailable={status.updateAvailable}
+                download={download}
+                install={install}
+              />
+            </SettingsRow>
+          </View>
+          <View style={settingsStyles.rowBorder}>
+            <SettingsDetailRow
+              label={t("forkUpdates.about.whatsNew")}
+              hint={t("forkUpdates.about.whatsNewHint")}
+              onPress={openForkWhatsNew}
+              testID="fork-about-whats-new"
             />
           </View>
-          <PressHighlight
-            style={[settingsStyles.row, settingsStyles.rowBorder]}
-            highlightStyle={styles.rowPressed}
-            onPress={openForkWhatsNew}
-            accessibilityRole="button"
-            testID="fork-about-whats-new"
-          >
-            <View style={settingsStyles.rowContent}>
-              <Text style={settingsStyles.rowTitle}>{t("forkUpdates.about.whatsNew")}</Text>
-              <Text style={settingsStyles.rowHint}>{t("forkUpdates.about.whatsNewHint")}</Text>
-            </View>
-            <ThemedChevron size={ICON_SIZE.sm} uniProps={mutedColor} />
-          </PressHighlight>
         </>
       ) : null}
       <AutoDownloadRow platform={own.platform} />
@@ -222,8 +216,5 @@ const styles = StyleSheet.create((theme) => ({
   value: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
-  },
-  rowPressed: {
-    backgroundColor: theme.colors.surface3,
   },
 }));

@@ -298,7 +298,8 @@ export function SidebarModelProvider({
   const sortsByUrgency = workspaceSort === "urgent" && groupMode === "project";
   const urgencyEntries = sortsByUrgency ? filteredWorkspaceEntriesByKey : EMPTY_WORKSPACE_ENTRIES;
   const orderedProjects = useMemo(
-    () => (sortsByUrgency ? sortProjectsByUrgency(filteredProjects, urgencyEntries) : filteredProjects),
+    () =>
+      sortsByUrgency ? sortProjectsByUrgency(filteredProjects, urgencyEntries) : filteredProjects,
     [filteredProjects, sortsByUrgency, urgencyEntries],
   );
   const pinnedKeys = usePinnedSidebarKeys(orderedProjects, { enabled: modelActive });

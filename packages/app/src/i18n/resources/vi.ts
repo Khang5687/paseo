@@ -1570,7 +1570,6 @@ export const vi: TranslationResources = {
     },
     filterEmpty: {
       title: "Không có workspace phù hợp",
-      description: "Đổi hoặc xóa bộ lọc thanh bên để xem workspace.",
       clear: "Xóa bộ lọc",
     },
     archived: {
@@ -1660,7 +1659,8 @@ export const vi: TranslationResources = {
       },
       empty: {
         title: "Chưa có dự án",
-        description: "Thêm dự án để bắt đầu",
+        addProjectDescription: "Mở một thư mục hoặc repo",
+        importSessionDescription: "Tiếp tục một phiên agent cũ",
       },
     },
     workspace: {
@@ -2019,26 +2019,6 @@ export const vi: TranslationResources = {
       loading: "Đang tải nhật ký daemon...",
       unavailable: "Không có nhật ký daemon.",
       loadFailed: "Không tải được nhật ký daemon: {{message}}",
-    },
-  },
-  openProject: {
-    tiles: {
-      addProject: {
-        title: "Thêm dự án",
-        description: "Mở một thư mục trên máy của bạn",
-      },
-      importSession: {
-        title: "Nhập phiên",
-        description: "Mở phiên Claude Code, Codex hoặc phiên khác bạn đã bắt đầu trong terminal",
-      },
-      setupProviders: {
-        title: "Thiết lập provider",
-        description: "Cấu hình Claude Code, Codex và nhiều hơn nữa",
-      },
-      pairDevice: {
-        title: "Ghép nối thiết bị",
-        description: "Kết nối điện thoại với daemon này",
-      },
     },
   },
   projectPicker: {
@@ -3989,6 +3969,7 @@ export const vi: TranslationResources = {
           midnight: "Midnight",
           claude: "Claude",
           ghostty: "Ghostty",
+          nikus: "Nikus",
           pureBlack: "Đen tuyền",
           auto: "Hệ thống",
         },
@@ -4016,10 +3997,6 @@ export const vi: TranslationResources = {
           title: "Phần cuối",
           description:
             "Chọn hàng hiện ở cuối thanh bên và thứ tự của chúng. Nút thêm dự án và hàng biểu tượng luôn hiện",
-        },
-        listTop: {
-          title: "Đầu danh sách",
-          description: "Khi tắt, Mức dùng chuyển vào menu Thêm",
         },
         plugins: {
           title: "Plugin",
@@ -4841,6 +4818,8 @@ export const vi: TranslationResources = {
         saving: "Đang lưu...",
         cancel: "Hủy",
       },
+      dangerZone: "Vùng nguy hiểm",
+      removeHint: "Gỡ dự án này khỏi Paseo, không xóa tệp trên ổ đĩa",
     },
   },
   externalProtocolPrompt: {

@@ -1,7 +1,8 @@
 import { useCallback, useMemo } from "react";
-import { Text, View } from "react-native";
+import { View } from "react-native";
 import { router } from "expo-router";
 import { useTranslation } from "react-i18next";
+import { SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { useInstalledPlugins } from "@/plugins/registry";
 import { buildPluginSettingsRoute } from "@/plugins/settings/routes";
@@ -54,26 +55,20 @@ function SkinCatalogLink({ screen }: { screen: SkinCatalogScreen }) {
     [screen.pluginId, screen.screenId, screen.serverId],
   );
   return (
-    <View style={ROW_STYLE}>
-      <View style={settingsStyles.rowContent}>
-        <Text style={settingsStyles.rowTitle}>{screen.title}</Text>
-        <Text style={settingsStyles.rowHint}>
-          {t("settings.appearance.background.catalog.hint")}
-        </Text>
-      </View>
-      <Button
-        variant="secondary"
-        size="sm"
-        onPress={open}
-        testID={`settings-background-catalog-${screen.key}`}
-      >
-        {t("settings.appearance.background.catalog.browse")}
-      </Button>
+    <View style={settingsStyles.rowBorder}>
+      <SettingsRow label={screen.title} hint={t("settings.appearance.background.catalog.hint")}>
+        <Button
+          variant="secondary"
+          size="sm"
+          onPress={open}
+          testID={`settings-background-catalog-${screen.key}`}
+        >
+          {t("settings.appearance.background.catalog.browse")}
+        </Button>
+      </SettingsRow>
     </View>
   );
 }
-
-const ROW_STYLE = [settingsStyles.row, settingsStyles.rowBorder];
 
 /** Rows linking to plugin screens that browse and install more skins. */
 export function SkinCatalogLinks() {
