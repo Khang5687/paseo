@@ -47,7 +47,7 @@ It takes an ID, prefix or name, and `Q12`, `q12` or `12` for a label. It sends `
 
 A question asked in a reply of a turn that still runs is not open until the turn ends, so the command reports it under not open; close it again after the turn.
 
-To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mid-turn"` from `packages/server` covers the mid-turn read and the close. For the command, start a dev daemon on its own home and port (`PASEO_HOME=/tmp/<dir> PASEO_LISTEN=127.0.0.1:<port>`), give an agent an open question, and run `npm run cli -- agent question close <id> Q1 --json` with the same two variables: it prints `"closed": ["Q1"]`, and the question is gone from `npm run cli -- inspect <id>`.
+To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mid-turn"` from `packages/server` covers the mid-turn read and the close. For the command, start a test daemon from `packages/server` with `createTestPaseoDaemon` and `createTestAgentClients` (`test-utils/`), create a codex agent, and run it with the prompt `respond with exactly: ❓ **Q12** - **Port**: 6769?`, which opens Q12. Then, from the repo root with `PASEO_HOME` set to a scratch folder, `npm run cli -- agent question close <id prefix> Q12 13 --host 127.0.0.1:<port> --json` prints `"closed": ["Q12"]` and `"notOpen": ["Q13"]`, and the agent's record under the daemon's `agents/` folder has no `openQuestions` left.
 
 ## Status
 
