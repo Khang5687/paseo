@@ -4,6 +4,7 @@ import {
   type KeyboardInputEvent,
 } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
+import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import equal from "fast-deep-equal";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import {
@@ -1511,6 +1512,11 @@ export function CommandCenter() {
       </OverlayLayerProvider>
     );
   }
+  const resultsList = (
+    <CommandCenterRowStateProvider value={interaction}>
+      <FlatList ref={setList} {...commonListProps} />
+    </CommandCenterRowStateProvider>
+  );
   return (
     <OverlayLayerProvider layer={modalLayer}>
       {/* On web, useOverlayRegistration owns Escape on keydown; React Native Web's Modal listens
@@ -1521,31 +1527,32 @@ export function CommandCenter() {
         animationType="fade"
         onRequestClose={isNative ? state.requestClose : undefined}
       >
-        <ActionScope activation={overlayHandle.actionScope}>
-          <View style={styles.overlay}>
-            <Pressable style={styles.backdrop} onPress={state.close} />
-            <View
-              ref={overlayHandle.ref}
-              testID="command-center-panel"
-              tabIndex={isWeb ? -1 : undefined}
-              style={styles.panel}
-              onPointerMove={isWeb ? interaction.pointerMoved : undefined}
-            >
-              <CommandCenterSearchHeader
-                inputRef={inputRef}
-                query={state.query}
-                onChangeQuery={state.setQuery}
-                placeholder={placeholder}
-                loading={state.fileSearchLoading}
-              />
-              <View style={styles.tabBar}>{scopeBar}</View>
-              {searchError}
-              <CommandCenterRowStateProvider value={interaction}>
-                <FlatList ref={setList} {...commonListProps} />
-              </CommandCenterRowStateProvider>
+        {/* Filter chip sheets draw inside the modal, not under it at the app root. */}
+        <SheetHostScope>
+          <ActionScope activation={overlayHandle.actionScope}>
+            <View style={styles.overlay}>
+              <Pressable style={styles.backdrop} onPress={state.close} />
+              <View
+                ref={overlayHandle.ref}
+                testID="command-center-panel"
+                tabIndex={isWeb ? -1 : undefined}
+                style={styles.panel}
+                onPointerMove={isWeb ? interaction.pointerMoved : undefined}
+              >
+                <CommandCenterSearchHeader
+                  inputRef={inputRef}
+                  query={state.query}
+                  onChangeQuery={state.setQuery}
+                  placeholder={placeholder}
+                  loading={state.fileSearchLoading}
+                />
+                <View style={styles.tabBar}>{scopeBar}</View>
+                {searchError}
+                {resultsList}
+              </View>
             </View>
-          </View>
-        </ActionScope>
+          </ActionScope>
+        </SheetHostScope>
       </Modal>
     </OverlayLayerProvider>
   );
