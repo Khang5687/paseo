@@ -107,8 +107,25 @@ describe("answerTextQuestions", () => {
   const remaining = (message: string) => answerTextQuestions(open, message).map((q) => q.id);
 
   it("answers the labels a message names", () => {
-    expect(remaining("Q2 (New) yes: the pick\nQ1 round")).toEqual(["Q3"]);
+    expect(remaining("Q2 (New) yes: the pick\nQ1 b")).toEqual(["Q3"]);
     expect(remaining("q3 a")).toEqual(["Q1", "Q2"]);
+    expect(remaining("Q1 a Q2 b")).toEqual(["Q3"]);
+    expect(remaining("Q2 Q3 gwr")).toEqual(["Q1"]);
+    expect(remaining("Q2, Q3 and Q1: yes")).toEqual([]);
+    expect(remaining("Q2 option b\nQ3 the second one")).toEqual(["Q1"]);
+    expect(remaining("yes to Q2")).toEqual(["Q1", "Q3"]);
+  });
+
+  it("keeps a named question open when the words after its label push back or say nothing", () => {
+    expect(remaining("Q2")).toEqual(["Q1", "Q2", "Q3"]);
+    expect(remaining("Q2 why not both?")).toEqual(["Q1", "Q2", "Q3"]);
+    expect(remaining("Q2 yes Q3 idk, research it")).toEqual(["Q1", "Q3"]);
+  });
+
+  it("answers a named question with typed words of the owner's own", () => {
+    expect(remaining("Q2 I think the layout could be simpler")).toEqual(["Q1", "Q3"]);
+    expect(remaining("Q2 a better approach is one list")).toEqual(["Q1", "Q3"]);
+    expect(remaining("Q3 round chips first")).toEqual(["Q1", "Q2"]);
   });
 
   it("answers only the latest reply's questions on a blanket gwr or yes", () => {
@@ -124,6 +141,39 @@ describe("answerTextQuestions", () => {
 
   it("answers a question without a label on any message", () => {
     expect(remaining("Also, can you look at the build log?")).not.toContain("t:free");
+  });
+});
+
+describe("pushback on a named question", () => {
+  const open = parseTextQuestions(
+    [
+      "❓ **Q380** - **Search engine**: SQLite FTS or Tantivy?",
+      "➡️ SQLite FTS",
+      "❓ **Q386** - **Usage page**: keep it on its own page?",
+      "❓ **Q387** - **Language**: tiếng Việt?",
+    ].join("\n"),
+    AT,
+  );
+  const remaining = (message: string) => answerTextQuestions(open, message).map((q) => q.id);
+
+  it("answers a label echoed with its title", () => {
+    expect(remaining("Q380 yes")).toEqual(["Q386", "Q387"]);
+    expect(remaining("Q380 (Search engine) yes: keep it in the daemon")).toEqual(["Q386", "Q387"]);
+    expect(remaining("**Q380** Search engine: tantivy")).toEqual(["Q386", "Q387"]);
+    expect(remaining("Q387 không")).toEqual(["Q380", "Q386"]);
+  });
+
+  it("keeps the question open on the owner's pushback", () => {
+    const all = ["Q380", "Q386", "Q387"];
+    expect(
+      remaining(
+        "Q380 (Search engine) I think there could be more optimized solutions for a local index. Research",
+      ),
+    ).toEqual(all);
+    expect(
+      remaining("Q386 I think Usage and this should be merged? idk challenge my idea"),
+    ).toEqual(all);
+    expect(remaining("Q380 yes, but wait for the benchmark")).toEqual(all);
   });
 });
 
@@ -227,7 +277,7 @@ describe("questions on hold", () => {
 
   it("closes a held question when the user answers it by label, not with a blanket yes", () => {
     const held = applyReplyQuestions(open, HOLD_REPLY, LATER);
-    expect(answerTextQuestions(held, "Q742 the dim").map((question) => question.id)).toEqual([
+    expect(answerTextQuestions(held, "Q742 yes, the dim").map((question) => question.id)).toEqual([
       "Q743",
     ]);
     expect(answerTextQuestions(held, "yes").map((question) => question.id)).toEqual([

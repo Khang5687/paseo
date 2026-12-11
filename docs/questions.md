@@ -29,7 +29,7 @@ A question closes when a user message answers it, when the agent withdraws it, w
 
 A user message answers:
 
-- every open question whose label it names (`Q12 yes`, `Q1 a Q2 b`);
+- every open question whose label it names with an answer. The words for a label are the text after it, up to the next label; labels with only a comma or "and" between them share the words after the last (`Q5 Q6 gwr`). Any words answer (`Q12 yes`, `Q1 a Q2 b`, `Q380 (Search engine) yes`, where an echoed title is skipped, `Q104 round chips first` typed in the questions bar) unless they push back: a pushback word or a `?` (`Q380 ... Research`, `Q386 merged? idk challenge my idea`). Pushback and a bare `Q12` leave it open, so the agent holds or asks it again. The word lists live in `packages/server/src/server/agent/question-words.ts` and mirror agent-home's `hooks/question-log/answer-words.json`, so agent-home's question log closes the same questions; change both together;
 - with no label named, a short blanket answer (`gwr`, `yes`, `ok go`, 120 characters at most) answers the unheld questions from the latest reply that asked any. `gwr for all` answers every unheld question. A held question closes only when a message names its label. These are the owner's answer words (agent-home `GLOSSARY.md`: gwr, "a plain yes takes your pick");
 - a question without a label, whatever the message says, since nothing can name it.
 
