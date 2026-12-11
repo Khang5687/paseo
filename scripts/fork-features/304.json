@@ -4,7 +4,8 @@
   "tests": [
     "packages/server/src/server/side-topics/side-topics-service.test.ts",
     "packages/app/src/side-topics/model.test.ts",
-    "packages/app/src/client-slash-commands/index.test.ts"
+    "packages/app/src/client-slash-commands/index.test.ts",
+    "packages/app/src/i18n/resources.test.ts"
   ],
   "e2e": ["packages/app/e2e/browser/by-the-way.spec.ts"]
 }
