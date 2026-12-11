@@ -1,0 +1,5 @@
+{
+  "pr": 274,
+  "title": "feat(fork): sign the Mac app with one fixed self-signed certificate",
+  "tests": ["scripts/fork-mac-signing.test.mjs"]
+}

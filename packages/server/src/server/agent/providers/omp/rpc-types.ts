@@ -147,6 +147,28 @@ const OmpContextUsageSchema = z
   })
   .passthrough();
 
+export const OmpGoalSchema = z
+  .object({
+    id: z.string().optional(),
+    objective: z.string().optional(),
+    status: z.string().optional(),
+    tokenBudget: z.number().optional(),
+    tokensUsed: z.number().optional(),
+    timeUsedSeconds: z.number().optional(),
+    // OMP serializes these as epoch milliseconds; older builds sent ISO strings.
+    createdAt: z.union([z.string(), z.number()]).optional(),
+    updatedAt: z.union([z.string(), z.number()]).optional(),
+  })
+  .passthrough();
+export const OmpGoalModeStateSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    mode: z.string().optional(),
+    reason: z.string().optional(),
+    goal: OmpGoalSchema.optional(),
+  })
+  .passthrough();
+
 export const OmpSessionStateSchema = z
   .object({
     model: OmpModelSchema.nullable().optional(),
@@ -154,6 +176,7 @@ export const OmpSessionStateSchema = z
     isStreaming: z.boolean(),
     isCompacting: z.boolean(),
     hasPendingAsyncWork: z.boolean().optional(),
+    // OMP 18.4.11+: `isSettled` is false while a goal continuation is scheduled or admitted.
     isSettled: z.boolean().optional(),
     autoCompactionEnabled: z.boolean().optional(),
     fastModeEnabled: z.boolean().optional(),
@@ -165,6 +188,7 @@ export const OmpSessionStateSchema = z
     queuedMessageCount: z.number().int().nonnegative(),
     contextUsage: OmpContextUsageSchema.optional(),
     todoPhases: z.unknown().optional(),
+    goal: OmpGoalModeStateSchema.nullable().optional(),
   })
   .passthrough();
 
@@ -188,14 +212,23 @@ export const OmpSessionStatsSchema = z
   })
   .passthrough();
 
+const OmpSlashSubcommandSchema = z
+  .object({
+    name: z.string(),
+    description: z.string().optional(),
+    usage: z.string().optional(),
+  })
+  .passthrough();
+
 export const OmpRpcSlashCommandSchema = z
   .object({
     name: z.string(),
     description: z.string().optional(),
     source: z.string().optional(),
     sourceInfo: z.record(z.string(), z.unknown()).optional(),
+    aliases: z.array(z.string()).optional(),
     input: z.object({ hint: z.string().optional() }).passthrough().nullable().optional(),
-    subcommands: z.array(z.object({ name: z.string() }).passthrough()).optional(),
+    subcommands: z.array(OmpSlashSubcommandSchema).optional(),
   })
   .passthrough();
 
@@ -388,10 +421,12 @@ export const OmpAgentSessionEventSchema = z.discriminatedUnion("type", [
     .object({
       type: z.literal("agent_end"),
       messages: z.array(OmpAgentMessageSchema).optional(),
-      // OMP marks an end that still has a queued continuation or async delivery
-      // as non-terminal. The final end is the one that owns the idle wait.
+      // OMP marks an end that still has a scheduled continuation (todo or plan
+      // reminder, queued steer, IRC) as non-terminal: the same run goes on.
       isTerminal: z.boolean().optional(),
-      // Set on a non-terminal end whose run only async work (background jobs, subagents) can resume.
+      // A non-terminal end that only background work will resume (an `async`
+      // bash or eval job still running, or a subagent). The run itself is over; the
+      // job's result starts a new run when it arrives.
       awaitingAsyncWork: z.boolean().optional(),
     })
     .passthrough(),
@@ -416,26 +451,6 @@ export const OmpNoticeEventSchema = z
     level: z.enum(["info", "warning", "error"]),
     message: z.string(),
     source: z.string().optional(),
-  })
-  .passthrough();
-export const OmpGoalSchema = z
-  .object({
-    id: z.string().optional(),
-    objective: z.string().optional(),
-    status: z.string().optional(),
-    tokenBudget: z.number().optional(),
-    tokensUsed: z.number().optional(),
-    timeUsedSeconds: z.number().optional(),
-    createdAt: z.string().optional(),
-    updatedAt: z.string().optional(),
-  })
-  .passthrough();
-export const OmpGoalModeStateSchema = z
-  .object({
-    enabled: z.boolean().optional(),
-    mode: z.string().optional(),
-    reason: z.string().optional(),
-    goal: OmpGoalSchema.optional(),
   })
   .passthrough();
 export const OmpGoalUpdatedEventSchema = z
@@ -489,12 +504,26 @@ export const OmpAutoCompactionEndEventSchema = z
     skipped: z.boolean().optional(),
   })
   .passthrough();
+export const OmpManualCompactionStartEventSchema = z
+  .object({ type: z.literal("manual_compaction_start"), mode: z.string().optional() })
+  .passthrough();
+export const OmpManualCompactionEndEventSchema = z
+  .object({
+    type: z.literal("manual_compaction_end"),
+    aborted: z.boolean().optional(),
+    skipped: z.boolean().optional(),
+    errorMessage: z.string().optional(),
+    result: z.unknown().optional(),
+  })
+  .passthrough();
 export const OmpAvailableCommandSchema = z
   .object({
     name: z.string(),
     description: z.string().optional(),
     source: z.string().optional(),
+    aliases: z.array(z.string()).optional(),
     input: z.object({ hint: z.string().optional() }).passthrough().nullable().optional(),
+    subcommands: z.array(OmpSlashSubcommandSchema).optional(),
   })
   .passthrough();
 export const OmpAvailableCommandsUpdateEventSchema = z
@@ -516,6 +545,7 @@ const OmpExtensionUiRequestSchema = z
     statusKey: z.string().optional(),
     statusText: z.string().optional(),
     placeholder: z.string().optional(),
+    prefill: z.string().optional(),
     url: z.string().optional(),
     launchUrl: z.string().optional(),
     instructions: z.string().optional(),
@@ -585,6 +615,8 @@ export const OmpRuntimeEventSchema = z.discriminatedUnion("type", [
   OmpRetryFallbackSucceededEventSchema,
   OmpAutoCompactionStartEventSchema,
   OmpAutoCompactionEndEventSchema,
+  OmpManualCompactionStartEventSchema,
+  OmpManualCompactionEndEventSchema,
   OmpAvailableCommandsUpdateEventSchema,
   OmpRpcHostToolCallRequestSchema,
   OmpRpcHostToolCancelRequestSchema,
@@ -615,6 +647,13 @@ export const OmpRpcCommandSchema = z.discriminatedUnion("type", [
     customInstructions: z.string().optional(),
   }),
   z.object({ ...OmpCommandBase, type: z.literal("set_auto_compaction"), enabled: z.boolean() }),
+  z.object({
+    ...OmpCommandBase,
+    type: z.literal("goal"),
+    op: z.enum(["get", "create", "resume", "pause", "drop"]),
+    objective: z.string().optional(),
+    token_budget: z.number().optional(),
+  }),
   z.object({ ...OmpCommandBase, type: z.literal("abort") }),
   z.object({ ...OmpCommandBase, type: z.literal("get_state") }),
   z.object({
@@ -639,6 +678,7 @@ export const OmpRpcCommandSchema = z.discriminatedUnion("type", [
   }),
   z.object({ ...OmpCommandBase, type: z.literal("get_session_stats") }),
   z.object({ ...OmpCommandBase, type: z.literal("get_available_commands") }),
+  z.object({ ...OmpCommandBase, type: z.literal("refresh_commands") }),
   z.object({
     ...OmpCommandBase,
     type: z.literal("set_subagent_subscription"),
@@ -693,6 +733,17 @@ export type OmpAgentMessage = z.infer<typeof OmpAgentMessageSchema>;
 export type OmpModel = z.infer<typeof OmpModelSchema>;
 export type OmpModelThinking = z.infer<typeof OmpModelThinkingSchema>;
 export type OmpSessionState = z.infer<typeof OmpSessionStateSchema>;
+export const OmpGoalCommandResultSchema = z.object({
+  goal: OmpGoalSchema.nullable(),
+  state: OmpGoalModeStateSchema.nullable(),
+});
+export type OmpGoalModeState = z.infer<typeof OmpGoalModeStateSchema>;
+export type OmpGoalAction =
+  | { op: "create"; objective: string; token_budget?: number }
+  | { op: "pause" }
+  | { op: "resume" }
+  | { op: "drop" }
+  | { op: "get" };
 export type OmpSessionStats = z.infer<typeof OmpSessionStatsSchema>;
 export type OmpRpcSlashCommand = z.infer<typeof OmpRpcSlashCommandSchema>;
 export type OmpAgentToolResult = z.infer<typeof OmpAgentToolResultSchema>;

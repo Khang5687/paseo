@@ -118,6 +118,7 @@ test("ending the voice waiting cue leaves a plugin's active audio playing", asyn
     sendVoiceAudioChunk: async () => {},
     audioPlayed: async () => {},
     abortRequest: async () => {},
+    wake: async () => {},
     setAssistantAudioPlaying: () => {},
   });
   try {

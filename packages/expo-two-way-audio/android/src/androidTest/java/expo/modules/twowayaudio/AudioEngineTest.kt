@@ -56,6 +56,7 @@ class AudioEngineTest {
             engine.tearDown()
             activity.finish()
         }
+        activity.getSharedPreferences(AudioEngine.PREFERENCES_NAME, Context.MODE_PRIVATE).edit().clear().commit()
     }
 
     @Test fun dictationContinuesWhenMusicTakesFocus() {
@@ -76,6 +77,28 @@ class AudioEngineTest {
         takeFocus(AudioManager.AUDIOFOCUS_GAIN)
         await("terminal conversation interruption") { events.contains("blocked") }
         assertFalse(engine.isRecording)
+    }
+
+    // Music in this test shares our uid, so Android notifies its listener instead of auto-ducking
+    // its players; the change it receives is the focus type voice asked for.
+    @Test fun conversationDucksMusicInsteadOfPausingIt() {
+        val music = holdMusicFocus()
+        main { assertTrue(engine.toggleRecording(true)) }
+        await("conversation microphone data") { packets.get() > 2 }
+        await("music told to duck") { music.contains(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) }
+        main { engine.toggleRecording(false); engine.releaseAudioSession() }
+        await("music focus restored") { music.contains(AudioManager.AUDIOFOCUS_GAIN) }
+        assertEquals(listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN), music.toList())
+    }
+
+    @Test fun playbackDucksMusicInsteadOfPausingIt() {
+        val music = holdMusicFocus()
+        main { engine.playPCMData(ByteArray(3200)) }
+        await("music told to duck") { music.contains(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) }
+        await("playback drained") { !engine.isPlaying }
+        main { engine.releaseAudioSession() }
+        await("music focus restored") { music.contains(AudioManager.AUDIOFOCUS_GAIN) }
+        assertEquals(listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN), music.toList())
     }
 
     @Test fun dictationStartsWhileMusicOwnsFocusAndCanBeStartedAgain() {
@@ -168,6 +191,53 @@ class AudioEngineTest {
         assertFalse(engine.isRecording)
     }
 
+    @Test fun pickedMicrophoneIsRememberedByTheNextEngine() {
+        val changes = AtomicInteger()
+        main { engine.onMicrophoneRoutesChangeCallback = { changes.incrementAndGet() } }
+        val phone = engine.getMicrophoneRoutes().routes.single { it.key == AudioEngine.PHONE_ROUTE_KEY }
+        assertTrue(engine.setPreferredMicrophone(phone.key))
+        await("routes change event") { changes.get() > 0 }
+
+        lateinit var next: AudioEngine
+        main { next = AudioEngine(activity) }
+        try {
+            val routes = next.getMicrophoneRoutes()
+            assertEquals(phone.key, routes.preferredKey)
+            assertEquals(phone.name, routes.preferredName)
+            assertEquals(phone.key, routes.activeKey)
+        } finally {
+            main { next.tearDown() }
+        }
+
+        assertTrue(engine.setPreferredMicrophone(null))
+        assertNull(engine.getMicrophoneRoutes().preferredKey)
+    }
+
+    @Test fun microphoneThatIsNotConnectedCannotBePicked() {
+        assertFalse(engine.setPreferredMicrophone("bluetooth:Not here"))
+        assertNull(engine.getMicrophoneRoutes().preferredKey)
+    }
+
+    @Test @SdkSuppress(minSdkVersion = 31)
+    fun rememberedMicrophoneThatIsGoneFallsBackToAutomatic() {
+        // A headset picked earlier and switched off since then.
+        activity.getSharedPreferences(AudioEngine.PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            .putString("preferredMicrophoneKey", "bluetooth:Gone")
+            .putString("preferredMicrophoneName", "Gone")
+            .commit()
+        main {
+            engine.tearDown()
+            engine = AudioEngine(activity)
+            engine.onMicDataCallback = { packets.incrementAndGet() }
+            assertTrue(engine.toggleRecording(true))
+        }
+        await("selected communication route") { hasCommunicationRoute() }
+        val routes = engine.getMicrophoneRoutes()
+        assertEquals("bluetooth:Gone", routes.preferredKey)
+        assertEquals(AudioEngine.PHONE_ROUTE_KEY, routes.activeKey)
+        assertEquals(android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, audio.communicationDevice?.type)
+    }
+
     private fun assertDictationSurvives(gain: Int) {
         startDictation()
         val before = packets.get()
@@ -205,16 +275,22 @@ class AudioEngineTest {
         await("initial microphone data") { packets.get() > before + 3 }
     }
 
-    private fun takeFocus(gain: Int): AudioFocusRequest {
+    private fun takeFocus(gain: Int, onChange: (Int) -> Unit = {}): AudioFocusRequest {
         val request = AudioFocusRequest.Builder(gain)
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-            .setOnAudioFocusChangeListener({}, Handler(Looper.getMainLooper()))
+            .setOnAudioFocusChangeListener({ onChange(it) }, Handler(Looper.getMainLooper()))
             .build()
         requests.add(request)
         main { assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, audio.requestAudioFocus(request)) }
         return request
+    }
+
+    private fun holdMusicFocus(): CopyOnWriteArrayList<Int> {
+        val changes = CopyOnWriteArrayList<Int>()
+        takeFocus(AudioManager.AUDIOFOCUS_GAIN) { changes.add(it) }
+        return changes
     }
 
     private fun main(action: () -> Unit) = instrumentation.runOnMainSync(action)

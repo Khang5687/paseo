@@ -39,7 +39,13 @@ export type PluginWorkspaceTabTarget =
 
 export type WorkspaceTabTarget =
   | { kind: "new_tab" }
-  | { kind: "draft"; draftId: string; setup?: WorkspaceDraftTabSetup }
+  | {
+      kind: "draft";
+      draftId: string;
+      setup?: WorkspaceDraftTabSetup;
+      /** Applied to the agent the draft creates on Send. */
+      labels?: Record<string, string>;
+    }
   | { kind: "agent"; agentId: string }
   | { kind: "provider_subagent"; parentAgentId: string; subagentId: string }
   | { kind: "terminal"; terminalId: string }

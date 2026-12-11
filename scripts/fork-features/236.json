@@ -1,0 +1,11 @@
+{
+  "pr": 236,
+  "title": "feat(voice): \"Hey Jarvis\" wake word on the device",
+  "tests": [
+    "packages/app/src/voice/wake-word/wake-word-pipeline.test.ts",
+    "packages/app/src/voice/wake-word/wake-word-controller.test.ts",
+    "packages/app/src/voice/voice-runtime.test.ts",
+    "packages/server/src/server/session/voice/wake-word-text.test.ts",
+    "packages/server/src/server/daemon-config-store.test.ts"
+  ]
+}

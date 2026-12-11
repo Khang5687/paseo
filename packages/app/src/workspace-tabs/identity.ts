@@ -13,7 +13,13 @@ export function normalizeWorkspaceTabTarget(
       return null;
     }
     const setup = normalizeWorkspaceDraftTabSetup(value.setup);
-    return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
+    const labels = normalizeWorkspaceDraftTabLabels(value.labels);
+    return {
+      kind: "draft",
+      draftId,
+      ...(setup ? { setup } : {}),
+      ...(labels ? { labels } : {}),
+    };
   }
   if (value.kind === "new_tab") {
     return { kind: "new_tab" };
@@ -100,6 +106,20 @@ export function normalizeWorkspaceDraftTabSetup(
   };
 }
 
+/** Agent labels the draft applies on Send: string keys and values, none empty. */
+function normalizeWorkspaceDraftTabLabels(value: unknown): Record<string, string> | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+  const labels: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(value)) {
+    const key = rawKey.trim();
+    if (!key || typeof rawValue !== "string") continue;
+    labels[key] = rawValue;
+  }
+  return Object.keys(labels).length > 0 ? labels : undefined;
+}
+
 export function workspaceTabTargetsEqual(
   left: WorkspaceTabTarget,
   right: WorkspaceTabTarget,
@@ -108,7 +128,7 @@ export function workspaceTabTargetsEqual(
     return false;
   }
   if (left.kind === "draft" && right.kind === "draft") {
-    return left.draftId === right.draftId && workspaceDraftTabSetupsEqual(left.setup, right.setup);
+    return draftTabTargetsEqual(left, right);
   }
   if (left.kind === "agent" && right.kind === "agent") {
     return left.agentId === right.agentId;
@@ -123,6 +143,17 @@ export function workspaceTabTargetsEqual(
     return pluginTabTargetsEqual(left, right);
   }
   return secondaryWorkspaceTabTargetsEqual(left, right);
+}
+
+function draftTabTargetsEqual(
+  left: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+  right: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+): boolean {
+  return (
+    left.draftId === right.draftId &&
+    workspaceDraftTabSetupsEqual(left.setup, right.setup) &&
+    recordsShallowEqual(left.labels ?? {}, right.labels ?? {})
+  );
 }
 
 function pluginTabTargetsEqual(
@@ -248,7 +279,8 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
       ? `plugin_workspace_${identity}`
       : `plugin_agent_${identity}_${target.agentId.length}_${target.agentId}`;
   }
-  return `file_${target.path}`;
+  // A file on another host is a different tab from the same path on the workspace's host.
+  return target.serverId ? `file@${target.serverId}:${target.path}` : `file_${target.path}`;
 }
 
 function normalizePluginTargetParams(

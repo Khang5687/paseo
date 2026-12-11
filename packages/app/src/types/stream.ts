@@ -7,6 +7,7 @@ import type {
   ProviderSwitchContextSummary,
   ToolCallDetail,
   UploadedImage,
+  UserMessageAttachmentFile,
   McpToolIdentity,
 } from "@getpaseo/protocol/agent-types";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
@@ -164,6 +165,8 @@ export interface UserMessageItem {
   timestamp: Date;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  /** Files the host saved for this message; how any client finds its images again. */
+  attachmentFiles?: UserMessageAttachmentFile[];
 }
 
 export interface UserMessageInput {
@@ -176,6 +179,7 @@ export interface UserMessageInput {
   timestamp: Date;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
+  attachmentFiles?: UserMessageAttachmentFile[];
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
@@ -195,6 +199,9 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
     ...(input.images && input.images.length > 0 ? { images: input.images } : {}),
     ...(input.attachments && input.attachments.length > 0
       ? { attachments: input.attachments }
+      : {}),
+    ...(input.attachmentFiles && input.attachmentFiles.length > 0
+      ? { attachmentFiles: input.attachmentFiles }
       : {}),
   };
 }
@@ -304,6 +311,20 @@ interface UserMessageProductionResult {
   matched: boolean;
 }
 
+function isSameUserMessage(existing: UserMessageItem, merged: UserMessageItem): boolean {
+  return (
+    existing.id === merged.id &&
+    existing.clientMessageId === merged.clientMessageId &&
+    existing.messageId === merged.messageId &&
+    existing.timelineCursor === merged.timelineCursor &&
+    existing.text === merged.text &&
+    existing.timestamp === merged.timestamp &&
+    existing.images === merged.images &&
+    existing.attachments === merged.attachments &&
+    existing.attachmentFiles === merged.attachmentFiles
+  );
+}
+
 function produceUserMessage(
   items: StreamItem[],
   incoming: UserMessageItem,
@@ -338,17 +359,10 @@ function produceUserMessage(
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     ...advanceTimelinePosition(existing.timelineCursor, incoming.timelineCursor),
+    // Host facts, like the ids: an optimistic row learns them from the daemon's echo.
+    attachmentFiles: incoming.attachmentFiles ?? existing.attachmentFiles,
   });
-  if (
-    existing.id === merged.id &&
-    existing.clientMessageId === merged.clientMessageId &&
-    existing.messageId === merged.messageId &&
-    existing.timelineCursor === merged.timelineCursor &&
-    existing.text === merged.text &&
-    existing.timestamp === merged.timestamp &&
-    existing.images === merged.images &&
-    existing.attachments === merged.attachments
-  ) {
+  if (isSameUserMessage(existing, merged)) {
     return { items, index, message: existing, matched: true };
   }
   const next = [...items];
@@ -1087,10 +1101,11 @@ function appendUserMessage(
   timelineCursor?: TimelinePosition,
   turnId?: string,
   images?: UserMessageImageAttachment[],
+  attachmentFiles?: UserMessageAttachmentFile[],
 ): StreamItem[] {
-  const { chunk, hasContent } = normalizeChunk(text);
-  const hasImages = Boolean(images && images.length > 0);
-  if (!hasContent && !hasImages) {
+  const { chunk, hasContent: hasText } = normalizeUserMessageText(text, attachmentFiles);
+  const hasContent = hasText || Boolean(images && images.length > 0);
+  if (!hasContent) {
     return state;
   }
 
@@ -1104,8 +1119,19 @@ function appendUserMessage(
     text: chunk,
     images,
     timestamp,
+    attachmentFiles,
   });
   return upsertUserMessage(state, nextItem);
+}
+
+/** A message of pictures alone has no text but still is a row. */
+function normalizeUserMessageText(
+  text: string,
+  attachmentFiles: readonly UserMessageAttachmentFile[] | undefined,
+): { chunk: string; hasContent: boolean } {
+  const normalized = normalizeChunk(text);
+  if (normalized.hasContent || !attachmentFiles?.length) return normalized;
+  return { chunk: normalized.chunk, hasContent: true };
 }
 
 function findSteeredAssistantIndex(
@@ -1826,6 +1852,7 @@ function reduceTimelineEvent(
         timelineCursor,
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
+        item.attachmentFiles,
       );
     case "assistant_message":
       return appendAssistantMessage(
@@ -2190,9 +2217,10 @@ function buildCanonicalUserMessage(params: {
   turnId?: string;
   timestamp: Date;
   timelineCursor?: TimelinePosition;
+  attachmentFiles?: UserMessageAttachmentFile[];
 }): { canonical: UserMessageItem; hasContent: boolean } {
-  const { tail, head, item, turnId, timestamp, timelineCursor } = params;
-  const normalized = normalizeChunk(item.text);
+  const { tail, head, item, turnId, timestamp, timelineCursor, attachmentFiles } = params;
+  const normalized = normalizeUserMessageText(item.text, attachmentFiles);
   const images = toDaemonUploadedImageAttachments(item.images);
   const hasContent = normalized.hasContent || Boolean(images?.length);
   const fallbackKey = normalized.chunk.trim() || images?.[0]?.id || "image";
@@ -2208,6 +2236,7 @@ function buildCanonicalUserMessage(params: {
     text: normalized.chunk,
     images,
     timestamp,
+    attachmentFiles,
   });
   return { canonical, hasContent };
 }
@@ -2239,6 +2268,7 @@ function applyCanonicalUserMessageEvent(params: {
     turnId: event.turnId,
     timestamp,
     timelineCursor,
+    attachmentFiles: event.item.attachmentFiles,
   });
 
   if (unmatchedInsert === "head") {
@@ -2270,7 +2300,6 @@ function applyCanonicalUserMessageEvent(params: {
       acknowledgedClientMessageIds: matchedClientMessageId ? [matchedClientMessageId] : [],
     };
   }
-
   const flushedTail = head.length > 0 ? flushHeadToTail(tail, head) : tail;
   const flushedHead = head.length > 0 ? [] : head;
   const reconciled = placeCanonicalUserMessageAtTail(flushedTail, canonical, hasContent);

@@ -302,6 +302,50 @@ test("shares one observation and preserves a fixed digest window for a later sub
   }
 });
 
+test("lists the pull request link and the updates a watch delivered as its output", async () => {
+  vi.useFakeTimers();
+  const home = await createTestHome();
+  const h = createHarness(home);
+  try {
+    await h.watches.start();
+    await h.watches.subscribe("first", url);
+    await h.watches.subscribe("second", url);
+    expect(h.backgroundWork.list("first")).toEqual([
+      expect.objectContaining({ url, description: "owner/repo #42" }),
+    ]);
+    expect(h.backgroundWork.list("first")[0]).not.toHaveProperty("outputTail");
+    const observer = h.observations.get(url)!;
+    const failing = {
+      ...initial,
+      checksState: "failed" as const,
+      checks: [{ id: "1", name: "build", state: "failed" as const }],
+    };
+    await observer.snapshot(failing);
+    // Nothing is delivered until the digest window closes.
+    expect(h.backgroundWork.list("first")[0]).not.toHaveProperty("outputTail");
+    await vi.advanceTimersByTimeAsync(31_000);
+    await observer.snapshot({
+      ...failing,
+      activity: [{ id: "101", kind: "comment", url: url + "#issuecomment-101" }],
+    });
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(h.backgroundWork.list("first")[0]?.outputTail).toEqual([
+      'Check failed on aaa: "build"',
+      `New comment: ${url}#issuecomment-101`,
+    ]);
+    expect(h.backgroundWork.list("second")[0]?.outputTail).toEqual(
+      h.backgroundWork.list("first")[0]?.outputTail,
+    );
+    // A restart of the watch starts the list over.
+    await h.watches.unsubscribe("first", url);
+    await h.watches.subscribe("first", url);
+    expect(h.backgroundWork.list("first")[0]).not.toHaveProperty("outputTail");
+  } finally {
+    await h.close();
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("can withdraw a terminal digest after its observation has stopped", async () => {
   vi.useFakeTimers();
   const home = await createTestHome();

@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
 import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
+import { deleteKeptDictation, keepDictation, loadKeptDictation } from "@/dictation/kept/store";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
 import { AttemptGuard } from "@/utils/attempt-guard";
@@ -15,10 +16,29 @@ import {
   type UseDictationResult,
 } from "./use-dictation.shared";
 
+// 16 kHz, 16-bit mono, as in PCM_DICTATION_FORMAT.
+const PCM_BYTES_PER_SECOND = 16_000 * 2;
+
+/** The failed audio in the sender, waiting for Retry or X. */
+interface FailedTake {
+  /** Where its copy is kept on the device, or null when it lives in memory only. */
+  keepKey: string | null;
+}
+
+function pcmSeconds(base64Segments: readonly string[]): number {
+  let base64Length = 0;
+  for (const segment of base64Segments) {
+    base64Length += segment.length;
+  }
+  return Math.round((base64Length * 3) / 4 / PCM_BYTES_PER_SECOND);
+}
+
 export function useDictation(options: UseDictationOptions): UseDictationResult {
   const { t } = useTranslation();
   const {
     client,
+    agentId,
+    keepKey,
     onTranscript,
     onPartialTranscript,
     onError,
@@ -84,12 +104,20 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     senderRef.current = new DictationStreamSender({
       client,
       format: PCM_DICTATION_FORMAT,
+      agentId,
       createDictationId: generateMessageId,
     });
   }
   useEffect(() => {
     senderRef.current?.setClient(client);
   }, [client]);
+  useEffect(() => {
+    senderRef.current?.setAgentId(agentId);
+  }, [agentId]);
+
+  const failedTakeRef = useRef<FailedTake | null>(null);
+  // Set while the kept dictation for `keepKey` is being loaded; a start waits for it.
+  const restoringRef = useRef<Promise<void> | null>(null);
 
   const stopDurationTracking = useCallback(() => {
     if (durationIntervalRef.current) {
@@ -188,6 +216,18 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     });
   }, [client]);
 
+  // The failed audio was sent or discarded: forget it here and on the device.
+  const dropFailedTake = useCallback(() => {
+    const take = failedTakeRef.current;
+    failedTakeRef.current = null;
+    if (!take?.keepKey) {
+      return;
+    }
+    void deleteKeptDictation(take.keepKey).catch((err) => {
+      console.error("[useDictation] Failed to delete the kept dictation", err);
+    });
+  }, []);
+
   const handleStreamingTranscriptionSuccess = useCallback(
     (text: string, requestId: string) => {
       setIsProcessing(false);
@@ -198,13 +238,37 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       const transcriptText =
         text.trim().length > 0 ? text.trim() : latestPartialTranscriptRef.current.trim();
       clearStreamingState();
+      dropFailedTake();
 
       if (!transcriptText) {
         return;
       }
       onTranscriptRef.current?.(transcriptText, { requestId });
     },
-    [clearStreamingState],
+    [clearStreamingState, dropFailedTake],
+  );
+
+  // Rewrites the copy on every failure, so a Retry that fails again stores its own reason.
+  const keepFailedTake = useCallback(
+    async (segments: readonly string[], reason: string) => {
+      const take = failedTakeRef.current ?? { keepKey: keepKey ?? null };
+      failedTakeRef.current = take;
+      if (!take.keepKey) {
+        return;
+      }
+      try {
+        await keepDictation({
+          key: take.keepKey,
+          agentId: agentId ?? null,
+          format: PCM_DICTATION_FORMAT,
+          error: reason,
+          segments,
+        });
+      } catch (err) {
+        console.error("[useDictation] Failed to keep the failed dictation", err);
+      }
+    },
+    [agentId, keepKey],
   );
 
   const handleDictationFailure = useCallback(
@@ -217,8 +281,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       isRecordingRef.current = false;
       setIsRecording(false);
 
-      if (senderRef.current?.hasSegments()) {
+      const sender = senderRef.current;
+      if (sender?.hasSegments()) {
         setStatus("failed");
+        void keepFailedTake(sender.getSegments(), normalized.message);
         onPermanentFailureRef.current?.(normalized, { requestId: failureId });
       } else {
         setStatus("idle");
@@ -226,8 +292,44 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
       reportError(normalized, "Failed to complete dictation");
     },
-    [reportError, stopDurationTracking],
+    [keepFailedTake, reportError, stopDurationTracking],
   );
+
+  useEffect(() => {
+    if (!keepKey) {
+      return;
+    }
+    let isCurrent = true;
+    async function restoreKeptDictation(key: string): Promise<void> {
+      try {
+        const kept = await loadKeptDictation(key);
+        const isBusy =
+          failedTakeRef.current !== null || isRecordingRef.current || isProcessingRef.current;
+        // When busy, the kept copy stays on the device and shows on the next mount.
+        if (!isCurrent || !kept || isBusy) {
+          return;
+        }
+        senderRef.current?.restoreSegments(kept.segments);
+        failedTakeRef.current = { keepKey: key };
+        if (enableDuration) {
+          setDuration(pcmSeconds(kept.segments));
+        }
+        setError(kept.error);
+        setStatus("failed");
+      } catch (err) {
+        console.error("[useDictation] Failed to load the kept dictation", err);
+      } finally {
+        if (restoringRef.current === restoring) {
+          restoringRef.current = null;
+        }
+      }
+    }
+    const restoring = restoreKeptDictation(keepKey);
+    restoringRef.current = restoring;
+    return () => {
+      isCurrent = false;
+    };
+  }, [enableDuration, keepKey]);
 
   const audio = useDictationAudioSource({
     onPcmSegment: (audioData) => {
@@ -258,7 +360,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     ) {
       return;
     }
-    if (isRecordingRef.current || isProcessingRef.current) {
+    // A failed dictation waits for Retry or X before a new one starts. Starting would replace its
+    // audio in memory, and a failure of the new one would replace its kept copy, before the owner
+    // decided; so its audio is never lost to a new recording.
+    if (isRecordingRef.current || isProcessingRef.current || failedTakeRef.current) {
       return;
     }
     const startAllowed = canStart ? canStart() : true;
@@ -267,6 +372,13 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     }
 
     actionGateRef.current.starting = true;
+    if (restoringRef.current) {
+      await restoringRef.current;
+      if (failedTakeRef.current) {
+        actionGateRef.current.starting = false;
+        return;
+      }
+    }
     setError(null);
     setStartError(null);
     setPartialTranscript("");
@@ -324,8 +436,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     }
     actionGateRef.current.cancelling = true;
     stopDurationTracking();
-    setDuration(0);
     setError(null);
+    // Cancelling a Retry keeps the failed audio for another Retry or X.
+    const keepsFailedTake = failedTakeRef.current !== null;
+    if (!keepsFailedTake) {
+      setDuration(0);
+    }
 
     try {
       try {
@@ -341,8 +457,12 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       setIsRecording(false);
       setIsProcessing(false);
       isProcessingRef.current = false;
-      setStatus("idle");
-      clearStreamingState();
+      if (keepsFailedTake) {
+        setStatus("failed");
+      } else {
+        setStatus("idle");
+        clearStreamingState();
+      }
       actionGateRef.current.cancelling = false;
     }
   }, [audio, clearStreamingState, reportError, stopDurationTracking]);
@@ -439,8 +559,10 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setStatus("idle");
     setError(null);
     clearStreamingState();
-  }, [clearStreamingState]);
+    dropFailedTake();
+  }, [clearStreamingState, dropFailedTake]);
 
+  // Clears memory only: a kept copy is not the owner's discard, so it shows again on the next mount.
   const reset = useCallback(() => {
     setIsRecording(false);
     isRecordingRef.current = false;
@@ -452,6 +574,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setStartError(null);
     setStatus("idle");
     clearStreamingState();
+    failedTakeRef.current = null;
   }, [clearStreamingState, stopDurationTracking]);
 
   useEffect(() => {

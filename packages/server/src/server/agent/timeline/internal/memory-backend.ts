@@ -6,9 +6,11 @@ import type {
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
 import { TimelineProjection, type ProjectedTimelineRow } from "../../timeline-projection.js";
+import { readChatMessages, type ChatMessage } from "../../assistant-message.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   TimelineBackendAppendResult,
   TimelineBackendCommitProviderSwitchResult,
   RetiredChildSelector,
@@ -275,6 +277,28 @@ export class MemoryTimelineBackend implements AgentTimelineBackend {
 
   lastAssistantMessage(scope: TimelineScope, turnId?: string): string | null {
     return this.requireState(scope).projection.getLastAssistantMessage(turnId);
+  }
+
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): string | null {
+    return this.requireState(scope).projection.getLastAssistantMessageSinceUserMessage();
+  }
+
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
+    return readChatMessages(
+      this.requireState(scope)
+        .projection.getRows()
+        .filter((row) => row.seqStart > range.afterSeq && row.seqStart <= range.throughSeq),
+    );
+  }
+
+  firstUserMessage(scope: TimelineScope): string | null {
+    return this.requireState(scope).projection.getFirstUserMessage();
+  }
+
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    for (const text of this.requireState(scope).projection.iterateAssistantMessagesNewestFirst()) {
+      if (visit(text)) return;
+    }
   }
 
   private describe(state: MemoryTimelineState): TimelineHead {

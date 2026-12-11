@@ -1,0 +1,276 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  ANDROID_MIN_FREE_GB,
+  buildMessage,
+  checkoutProblem,
+  dispatchFailureReason,
+  githubCheckOutcome,
+  hashInputs,
+  MIN_FREE_GB,
+  pickManager,
+  planBuilds,
+  syncManagerMessage,
+  syncOutcome,
+} from "./fork-build-lib.mjs";
+
+function repoWith(files) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-build-lib-"));
+  execFileSync("git", ["init", "--quiet"], { cwd: root });
+  for (const [file, content] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(path.join(root, file), content);
+  }
+  execFileSync("git", ["add", "."], { cwd: root });
+  return root;
+}
+
+test("a package stamp goes stale on an uncommitted edit or a new untracked source", (t) => {
+  const root = repoWith({ ".gitignore": "dist/\n", "pkg/src/a.ts": "a", "pkg/package.json": "{}" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const built = hashInputs(root, ["pkg"]);
+
+  writeFileSync(path.join(root, "pkg/src/a.ts"), "a2");
+  const edited = hashInputs(root, ["pkg"]);
+  assert.notEqual(edited, built);
+
+  writeFileSync(path.join(root, "pkg/src/b.ts"), "b");
+  assert.notEqual(hashInputs(root, ["pkg"]), edited);
+});
+
+test("a build refuses a checkout that is off main or has uncommitted changes", (t) => {
+  const root = repoWith({ "a.txt": "a" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  git("checkout", "--quiet", "-b", "feature");
+  git("commit", "--quiet", "-m", "one");
+  assert.match(checkoutProblem(root), /is on feature, not main/);
+
+  git("checkout", "--quiet", "-b", "main");
+  assert.equal(checkoutProblem(root), null);
+
+  writeFileSync(path.join(root, "a.txt"), "edited");
+  assert.match(
+    checkoutProblem(root),
+    /1 uncommitted change\(s\): M a\.txt.*editing the main checkout/,
+  );
+});
+
+test("build outputs and files outside the inputs leave the stamp fresh", (t) => {
+  const root = repoWith({ ".gitignore": "dist/\n", "pkg/src/a.ts": "a", "other/x.ts": "x" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const built = hashInputs(root, ["pkg"]);
+
+  mkdirSync(path.join(root, "pkg/dist"));
+  writeFileSync(path.join(root, "pkg/dist/a.js"), "compiled");
+  writeFileSync(path.join(root, "other/x.ts"), "x2");
+  assert.equal(hashInputs(root, ["pkg"]), built);
+});
+
+test("a deleted tracked source and a changed Node version both go stale", (t) => {
+  const root = repoWith({ "pkg/a.ts": "a", "pkg/b.ts": "b" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const built = hashInputs(root, ["pkg"], ["node v24.1.0"]);
+
+  assert.notEqual(hashInputs(root, ["pkg"], ["node v24.2.0"]), built);
+  rmSync(path.join(root, "pkg/b.ts"));
+  assert.notEqual(hashInputs(root, ["pkg"], ["node v24.1.0"]), built);
+});
+
+test("builds stop below the disk floor", () => {
+  assert.ok(planBuilds({ freeGb: MIN_FREE_GB - 0.1, android: true }).stop);
+  assert.equal(planBuilds({ freeGb: MIN_FREE_GB, android: false }).android, "skip");
+});
+
+test("the APK runs beside the desktop build only when the disk holds both", () => {
+  const both = MIN_FREE_GB + ANDROID_MIN_FREE_GB;
+  assert.equal(planBuilds({ freeGb: both, android: true }).android, "parallel");
+  assert.equal(planBuilds({ freeGb: both - 0.1, android: true }).android, "after-desktop");
+  assert.equal(planBuilds({ freeGb: MIN_FREE_GB, android: true }).android, "after-desktop");
+});
+
+test("a green build says so; skipped PRs and failed checks name the PRs and the way on", () => {
+  const base = { exitCode: 0, summary: "# Fork build\n- ok", notifyId: "abc", logDir: "/logs" };
+  const green = buildMessage({
+    ...base,
+    prs: [1],
+    result: { code: 0, merged: ["#1 t"], skipped: [] },
+  });
+  assert.match(green, /^Fork build finished: green/);
+  assert.match(green, /# Fork build/);
+
+  const partial = buildMessage({
+    ...base,
+    prs: [1, 2, 3],
+    result: {
+      code: 0,
+      merged: ["#1 t"],
+      skipped: ["#2 b: conflicts with main in a.ts", "#3 c: draft"],
+    },
+  });
+  assert.match(partial, /#2, #3/);
+  assert.match(partial, /--notify abc --pr 2 --pr 3\n/);
+
+  const failed = buildMessage({
+    ...base,
+    exitCode: 1,
+    prs: [1, 2],
+    result: { code: 1, merged: ["#1 t"], skipped: [] },
+  });
+  assert.match(failed, /FAILED \(exit 1\)/);
+  assert.match(failed, /origin\/main/);
+  assert.match(failed, /--notify abc --pr 1 --pr 2/);
+
+  const crashed = buildMessage({ ...base, exitCode: 127, prs: [1], result: null });
+  assert.match(crashed, /CRASHED \(exit 127\)/);
+
+  const dry = buildMessage({
+    ...base,
+    prs: [1],
+    result: { code: 0, dryRun: true, merged: [], skipped: ["#1 b: merged"] },
+  });
+  assert.match(dry, /DRY RUN finished/);
+  assert.doesNotMatch(dry, /pushed main/);
+});
+
+test("fork-sync exit codes pick nobody, a skip, a message to the manager, or a crash", () => {
+  assert.equal(syncOutcome(0).kind, "done");
+  assert.equal(syncOutcome(3).kind, "skip");
+  assert.equal(syncOutcome(1).kind, "notify");
+  assert.equal(syncOutcome(2).kind, "notify");
+  assert.equal(syncOutcome(137).kind, "crash");
+  const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
+  assert.match(syncManagerMessage({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
+  assert.match(syncManagerMessage({ ...input, code: 1 }), /commits on top of it/);
+});
+
+test("the nightly reaches an idle manager the daemon lists as closed, never an archived one", () => {
+  const idle = { id: "idle", status: "closed", archivedAt: null };
+  const archived = { id: "old", status: "idle", archivedAt: "2026-12-01T00:00:00.000Z" };
+  assert.equal(pickManager([idle]), "idle");
+  assert.equal(pickManager([archived, idle]), "idle");
+  assert.equal(pickManager([archived]), null);
+  assert.equal(pickManager([]), null);
+});
+
+test("a dispatch GitHub refuses or cannot reach names its reason, and every reason falls back", () => {
+  assert.match(
+    dispatchFailureReason(
+      "HTTP 422: Actions has been disabled for this repository. (https://api.github.com/repos/o/r/actions/workflows/1/dispatches)",
+    ),
+    /Actions is turned off/,
+  );
+  assert.match(
+    dispatchFailureReason("could not find any workflows named fork-check.yml"),
+    /fork-check\.yml is not on origin main yet/,
+  );
+  assert.match(
+    dispatchFailureReason(
+      "HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/workflows/fork-check.yml)",
+    ),
+    /not on origin main yet/,
+  );
+  assert.match(
+    dispatchFailureReason(
+      'Post "https://api.github.com/x": dial tcp: lookup api.github.com: no such host',
+    ),
+    /GitHub is unreachable/,
+  );
+  assert.match(
+    dispatchFailureReason("fatal: unable to access 'https://github.com/o/r.git/'"),
+    /unreachable/,
+  );
+  assert.match(
+    dispatchFailureReason("HTTP 401: Bad credentials"),
+    /gh could not start it \(HTTP 401/,
+  );
+});
+
+const queueFeature = {
+  pr: 58,
+  title: "keep images on queued messages",
+  tests: ["packages/app/src/composer/daemon-queue.test.ts"],
+  e2e: [
+    "packages/app/e2e/browser/queue-controls.spec.ts",
+    "packages/app/e2e/browser/skins.spec.ts",
+  ],
+};
+const jobOf = (name, conclusion = "success") => ({ name, conclusion, url: `https://gh/${name}` });
+
+test("a green run passes; the report names the run and every job", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "https://gh/run/1",
+    head: "abc1234 Merge #58",
+    jobs: [jobOf("fast"), jobOf("e2e 1/8"), jobOf("e2e 2/8")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true }, static: [{ name: "lint", ok: true }] },
+      { files: { [queueFeature.e2e[0]]: true } },
+      { files: { [queueFeature.e2e[1]]: true } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, true);
+  assert.match(outcome.report, /Fork check: PASS \(GitHub Actions\)/);
+  assert.match(outcome.report, /1 of 1 features pass/);
+  assert.match(outcome.report, /Run: https:\/\/gh\/run\/1/);
+});
+
+test("a spec that failed in one shard names the fork PR that lists it", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "https://gh/run/2",
+    head: "abc1234 Merge #58",
+    jobs: [jobOf("fast"), jobOf("e2e 1/8"), jobOf("e2e 2/8", "failure")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true } },
+      { files: { [queueFeature.e2e[0]]: true } },
+      { files: { [queueFeature.e2e[1]]: false, "packages/app/e2e/browser/orphan.spec.ts": false } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /FAIL #58 keep images on queued messages: .*skins\.spec\.ts/);
+  assert.match(outcome.report, /e2e 2\/8 FAILURE \(https:\/\/gh\/e2e 2\/8\)/);
+  assert.match(outcome.report, /Failed files no fork PR lists: .*orphan\.spec\.ts/);
+});
+
+test("a failed or cancelled job fails the check even when no result file came back", () => {
+  for (const conclusion of ["failure", "cancelled", "timed_out", "skipped", null]) {
+    const outcome = githubCheckOutcome({
+      runUrl: "u",
+      head: "h",
+      jobs: [jobOf("fast"), jobOf("e2e 3/8", conclusion)],
+      results: [{ files: { [queueFeature.tests[0]]: true } }],
+      features: [queueFeature],
+    });
+    assert.equal(outcome.ok, false, String(conclusion));
+  }
+  assert.equal(
+    githubCheckOutcome({ runUrl: "u", head: "h", jobs: [], results: [], features: [] }).ok,
+    false,
+  );
+});
+
+test("a failed typecheck from the fast job is reported and fails the check", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "u",
+    head: "h",
+    jobs: [jobOf("fast")],
+    results: [
+      {
+        files: {},
+        static: [
+          { name: "typecheck", ok: false },
+          { name: "lint", ok: true },
+        ],
+      },
+    ],
+    features: [],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /typecheck FAILED/);
+});

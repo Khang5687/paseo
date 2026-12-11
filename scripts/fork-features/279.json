@@ -1,0 +1,8 @@
+{
+  "pr": 279,
+  "title": "test(app): match plugin tests to fork attachment refs and archive confirm",
+  "tests": [
+    "packages/app/src/plugins/attachments/model.test.ts",
+    "packages/app/src/plugins/workspace-layout/index.test.ts"
+  ]
+}

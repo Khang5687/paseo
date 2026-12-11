@@ -174,30 +174,54 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Alt+Shift+W",
     when: { desktop: false, commandCenter: false },
   },
-  // --- Workspace index jump ---
+  // --- Project strip jump ---
+  // The plain digit group picks a project in the sidebar's project strip by its
+  // position there. The strip order is one the user sets by dragging, so these
+  // keys keep meaning one project while the rows inside it move around.
   {
-    id: "workspace-navigate-index-cmd-digit-mac",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-cmd-digit-mac",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Cmd+Digit",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
-    id: "workspace-navigate-index-ctrl-digit-non-mac",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-ctrl-digit-non-mac",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Ctrl+Digit",
     when: { mac: false, desktop: true, commandCenter: false, terminal: false },
   },
   {
-    id: "workspace-navigate-index-alt-digit-web",
-    actionId: "paseo/workspace.navigate.index",
+    id: "sidebar-project-navigate-index-alt-digit-web",
+    actionId: "paseo/sidebar.project.navigate.index",
     combo: "Alt+Digit",
     when: { desktop: false, commandCenter: false },
   },
-  // --- Tab index jump ---
+  // --- Workspace index jump ---
+  // The project strip took the plain digit group, so the Nth visible row adds Alt.
   {
-    id: "workspace-tab-navigate-index-cmd-alt-digit-mac-desktop",
-    actionId: "paseo/workspace.tab.navigate.index",
+    id: "workspace-navigate-index-cmd-alt-digit-mac",
+    actionId: "paseo/workspace.navigate.index",
     combo: "Cmd+Alt+Digit",
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
+  {
+    id: "workspace-navigate-index-ctrl-alt-digit-non-mac",
+    actionId: "paseo/workspace.navigate.index",
+    combo: "Ctrl+Alt+Digit",
+    when: { mac: false, desktop: true, commandCenter: false, terminal: false },
+  },
+  {
+    id: "workspace-navigate-index-ctrl-alt-digit-web",
+    actionId: "paseo/workspace.navigate.index",
+    combo: "Ctrl+Alt+Digit",
+    when: { desktop: false, commandCenter: false },
+  },
+  // --- Tab index jump ---
+  // Cmd+Alt+Digit went to the row jump on Mac desktop; tabs take the free Ctrl group.
+  {
+    id: "workspace-tab-navigate-index-ctrl-digit-mac-desktop",
+    actionId: "paseo/workspace.tab.navigate.index",
+    combo: "Ctrl+Digit",
     when: { mac: true, desktop: true, commandCenter: false },
   },
   {
@@ -247,6 +271,27 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     id: "workspace-navigate-relative-alt-right-web",
     actionId: "paseo/workspace.next",
     combo: "Alt+]",
+    when: { desktop: false, commandCenter: false },
+  },
+  // --- Next workspace waiting on you ---
+  // The browser keeps Cmd/Ctrl+J for downloads, so web uses Alt+J. A terminal reads Ctrl+J as a
+  // newline, so the Windows and Linux binding leaves terminals alone.
+  {
+    id: "workspace-waiting-next-cmd-j-mac",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Cmd+J",
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
+  {
+    id: "workspace-waiting-next-ctrl-j-non-mac",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Ctrl+J",
+    when: { mac: false, desktop: true, commandCenter: false, terminal: false },
+  },
+  {
+    id: "workspace-waiting-next-alt-j-web",
+    actionId: "paseo/workspace.waiting.next",
+    combo: "Alt+J",
     when: { desktop: false, commandCenter: false },
   },
   // --- Fast MRU workspace switcher ---
@@ -400,6 +445,15 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Ctrl+Shift+T",
     when: { mac: false, commandCenter: false, terminal: false },
   },
+  // --- Chat terminal drawer ---
+  // Ctrl+` on every platform, as VS Code's Toggle Terminal. It also fires from a focused
+  // terminal, so the same key hides the drawer and hands focus back to the composer.
+  {
+    id: "workspace-terminal-drawer-toggle-ctrl-backquote",
+    actionId: "paseo/workspace.terminal.drawer.toggle",
+    combo: "Ctrl+`",
+    when: { commandCenter: false },
+  },
   // --- Command center ---
   {
     id: "command-center-toggle-cmd-k-mac",
@@ -445,12 +499,6 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     actionId: "paseo/sidebar.toggle.right",
     combo: "Ctrl+E",
     when: { mac: false, commandCenter: false, terminal: false },
-  },
-  {
-    id: "sidebar-toggle-right-ctrl-backquote",
-    actionId: "paseo/sidebar.toggle.right",
-    combo: "Ctrl+`",
-    when: { commandCenter: false },
   },
   // --- Toggle both sidebars ---
   {

@@ -1,0 +1,9 @@
+{
+  "pr": 283,
+  "title": "fix(server): read questions from every reply of a turn; close questions from outside the chat",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/timeline/agent-timeline.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ]
+}

@@ -14,11 +14,17 @@ import type {
 } from "../../agent-timeline-store-types.js";
 import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
+import type { ChatMessage } from "../../assistant-message.js";
 
 /** Root history uses `agentId` alone; provider-child history adds the child's id. */
 export interface TimelineScope {
   agentId: string;
   subagentId?: string;
+}
+
+export interface ChatMessageRange {
+  afterSeq: number;
+  throughSeq: number;
 }
 
 export interface TimelineEntry {
@@ -215,6 +221,23 @@ export interface AgentTimelineBackend {
   lastItem(scope: TimelineScope): MaybePromise<AgentTimelineItem | null>;
   /** The trailing run of assistant messages joined, skipping later non-assistant rows. */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): MaybePromise<string | null>;
+  /** The latest assistant message, when no user message came after it. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /**
+   * The replies and user messages whose rows start in `(afterSeq, throughSeq]`, oldest first,
+   * each reply's chunks joined.
+   */
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): MaybePromise<ChatMessage[]>;
+  /** The text of the earliest active user message, or null when there is none. */
+  firstUserMessage(scope: TimelineScope): MaybePromise<string | null>;
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. `visit`
+   * runs inside the read, so it must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): MaybePromise<void>;
 }
 
 /** The scope has no history: it was never created, or it was deleted. */

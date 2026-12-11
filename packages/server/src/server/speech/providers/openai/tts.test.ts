@@ -44,6 +44,21 @@ describe("OpenAITTS", () => {
     });
   });
 
+  test("passes the read-back speed to OpenAI, kept inside the range it accepts", async () => {
+    speechCreateMock.mockResolvedValue({ arrayBuffer: async () => new ArrayBuffer(2) });
+    const provider = new OpenAITTS({ apiKey: "sk-test" }, pino({ level: "silent" }));
+
+    await provider.synthesizeSpeech("hello", { speed: 1.2 });
+    await provider.synthesizeSpeech("hello", { speed: 9 });
+    await provider.synthesizeSpeech("hello");
+
+    expect(speechCreateMock.mock.calls.map(([request]) => request.speed)).toEqual([
+      1.2,
+      4,
+      undefined,
+    ]);
+  });
+
   test("preserves PCM sample rate from response Content-Type header", async () => {
     const response = createMockSpeechResponse("audio/pcm;rate=44100;channels=1");
     speechCreateMock.mockResolvedValue(response);

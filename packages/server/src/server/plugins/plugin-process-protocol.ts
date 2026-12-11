@@ -58,6 +58,8 @@ export interface PluginUsageSourceMetadata {
   icon?: string;
   refresh?: "automatic" | "manual";
   cacheTtlMs?: number;
+  /** A card button that opens one of the plugin's screens. */
+  action?: { label: string; screenId: string };
 }
 
 export interface PluginWorktreeManagerCapabilities {
@@ -315,6 +317,10 @@ const usageSourceMetadataSchema = z
     icon: z.string().optional(),
     refresh: z.enum(["automatic", "manual"]).optional(),
     cacheTtlMs: z.number().finite().positive().optional(),
+    action: z
+      .object({ label: z.string().min(1), screenId: z.string().min(1) })
+      .strict()
+      .optional(),
   })
   .strict();
 const ProviderInstallationLaunchSchema = ProviderLaunchSchema.extend({

@@ -7,6 +7,8 @@ export interface WorkerTerminalState {
   cols: number;
   hasOutput: boolean;
   title?: string;
+  /** v7; a v6 draining worker omits it, and the daemon keeps its owner in memory only. */
+  ownerAgentId?: string;
   /** COMPAT(terminal-worker-v6-drain): v7; v6 draining workers omit this, remove when bumping to v8. */
   defaultColors?: TerminalDefaultColors;
 }
@@ -41,6 +43,7 @@ export interface WorkerCreateTerminalOptions {
   // letting the worker reuse whatever it inherited at launch.
   baseEnv?: Record<string, string>;
   paseoCliPath?: string | null;
+  ownerAgentId?: string;
 }
 
 // Bumped when a request, response or event changes shape. The frozen envelope never changes
@@ -121,6 +124,13 @@ export type TerminalWorkerRequest =
       requestId: string;
       cwd: string;
       env: Record<string, string>;
+    }
+  | {
+      // v7. A v6 worker never answers it, so the daemon sends it best-effort.
+      type: "setTerminalOwner";
+      requestId: string;
+      terminalId: string;
+      ownerAgentId: string | null;
     }
   | {
       type: "setActivity";

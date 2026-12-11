@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type {
   AgentAttachment,
+  InlineAttachmentRef,
   QueuedProviderSwitch,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
@@ -23,6 +24,7 @@ import { findSubmitted } from "./internal/submitted.js";
 import type {
   AgentMessageQueueStore,
   EnqueueStoreInput,
+  MoveStoreResult,
   PersistedQueuedMessage,
   QueuedMessageUrgency,
   WithdrawStoreResult,
@@ -40,6 +42,8 @@ interface Message {
   text: string;
   /** Uploaded images are references, read when the message is dispatched. */
   attachments?: readonly AgentAttachment[];
+  /** Fork: inline labels on `attachments`. Kept in memory only: a restart drops them. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   sessionMode?: string;
   /** The recipient moves to this provider before the message runs there, alone. */
   providerSwitch?: QueuedProviderSwitch;
@@ -84,6 +88,8 @@ interface Admitted extends QueuedContent {
   reject(error: unknown): void;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
+  /** Fork: inline labels on `attachments`, replayed at dispatch. Not saved in the store. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
 }
 /** A queued message with the provider prompt it becomes. */
 interface Ready {
@@ -146,6 +152,8 @@ interface DirectPrompt {
   attachments?: readonly AgentAttachment[];
   /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
   resolveAttachments?: () => Promise<AgentAttachment[]>;
+  /** Fork: inline labels on the queued attachments if it is queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
   messageId?: string;
@@ -187,6 +195,11 @@ interface Dependencies {
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
+  /**
+   * Fork (docs/spend.md): the owner paused the recipient. Nothing is released until it resumes;
+   * the recipient's next state change after the resume releases what waited.
+   */
+  isPaused?: (recipientId: string) => boolean;
   /** Notify when recipient state changes; admission still checks whether it is idle. */
   subscribe?: (listener: (recipientId: string) => void) => () => void;
   /** Notify before a recipient's turn is stopped with no prompt replacing it. */
@@ -236,6 +249,15 @@ export interface AgentMessageDelivery {
   dispatchOf(recipientId: string, messageId: string): Promise<unknown> | undefined;
   /** Take one message back, unless a dispatch already has it. */
   withdraw(recipientId: string, messageId: string): Promise<WithdrawStoreResult>;
+  /** Fork: put a queued message at `toIndex` of the line, unless a dispatch already has it. */
+  move(recipientId: string, messageId: string, toIndex: number): Promise<MoveStoreResult["status"]>;
+  /** Fork: take back every queued message a dispatch does not have yet. Returns how many. */
+  clear(recipientId: string): Promise<number>;
+  /**
+   * Fork: pause or resume the queue. Pausing is the hold a Stop leaves; the next prompt still
+   * releases it. Returns whether the queue is held now.
+   */
+  setHeld(recipientId: string, held: boolean): Promise<boolean>;
   /** Release a message now, with everything queued before it. */
   promote(
     recipientId: string,
@@ -492,6 +514,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
+  const isPaused = (recipientId: string): boolean => Boolean(dependencies.isPaused?.(recipientId));
 
   function report(error: unknown, recipientId: string, messageIds: readonly string[] = []): void {
     dependencies.onError(error, { recipientId, messageIds });
@@ -687,16 +710,27 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     await removed;
   }
 
+  /** Fork: the messages in their current place in line, which a move can change after admission. */
+  function inLineOrder(recipientId: string, messages: readonly Admitted[]): Admitted[] {
+    const line = inboxes.get(recipientId)?.messages ?? [];
+    const place = (message: Admitted): number => {
+      const index = line.indexOf(message);
+      return index === -1 ? Number.MAX_SAFE_INTEGER : index;
+    };
+    return [...messages].sort((left, right) => place(left) - place(right));
+  }
+
   /** The saved messages of a batch that are still queued, as the prompts they become. */
   async function prepare(recipientId: string, batch: Admitted[]): Promise<Ready[]> {
     await Promise.allSettled(batch.map((message) => message.saved));
     const ready: Ready[] = [];
-    for (const message of batch.filter(isQueued)) {
+    for (const message of inLineOrder(recipientId, batch.filter(isQueued))) {
       try {
         const resolved = await resolveAgentPrompt({
           paseoHome: dependencies.paseoHome,
           text: message.text,
           attachments: message.attachments,
+          attachmentRefs: message.attachmentRefs ? [...message.attachmentRefs] : undefined,
         });
         ready.push({ message, resolved });
       } catch (error) {
@@ -957,12 +991,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   async function advance(
     recipientId: string,
     inbox: Inbox,
-    ahead: Admitted[],
+    admitted: Admitted[],
     stopped: () => boolean,
     onDispatched?: (ids: readonly string[]) => void,
   ): Promise<void> {
-    await Promise.allSettled(ahead.map((message) => message.saved));
+    await Promise.allSettled(admitted.map((message) => message.saved));
+    const ahead = inLineOrder(recipientId, admitted);
     if (stopped()) return;
+    if (isPaused(recipientId)) return;
     const urgent = ahead.filter(isUrgent);
     if (urgent.length) {
       // A command the provider runs beside the turn replaces nothing, so it takes nothing along.
@@ -1025,6 +1061,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.cancelTimer();
     clearCap(inbox);
     inbox.phase = "waiting";
+    // A paused recipient polls nothing; its resume is a state change, which calls this again.
+    if (isPaused(recipientId)) return;
     const running = isRunning(recipientId);
     if (running) inbox.cancelTimer = schedule(QUIET_MS, () => attempt(recipientId));
     const hasSteerableUrgent = inbox.messages.some(
@@ -1358,6 +1396,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     );
     item.beforeDispatch = message.beforeDispatch;
     item.onDispatch = message.onDispatch;
+    item.attachmentRefs = message.attachmentRefs;
     // Admit into memory first so a lazy attachment resolver still preserves exact queue order.
     if (item.state === "queued") admit(item, insertBeforeId);
     item.saved = save(item, insertBeforeId, resolveAttachments);
@@ -1380,6 +1419,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         source: direct.source,
         text,
         attachments,
+        attachmentRefs: direct.attachmentRefs,
         sessionMode: direct.sessionMode,
         providerSwitch: direct.providerSwitch,
         unarchive: direct.unarchive,
@@ -1390,6 +1430,21 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       },
       { insertBeforeId, resolveAttachments: direct.resolveAttachments },
     );
+  }
+
+  async function withdraw(recipientId: string, messageId: string): Promise<WithdrawStoreResult> {
+    const result = await store.withdraw(recipientId, messageId);
+    const message = inboxes.get(recipientId)?.messages.find((entry) => entry.id === messageId);
+    if (result.status === "withdrawn") {
+      if (message) withdrawFromInbox(message);
+      holdIfNothingReopensIt(recipientId);
+      changed(recipientId);
+      await announceWithdrawn(recipientId, messageId);
+    }
+    // The provider admitted it and the store already let it go.
+    if (result.status === "not_found" && message?.state === "claimed")
+      return { status: "already_dispatching" };
+    return result;
   }
 
   return {
@@ -1501,19 +1556,49 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       return inboxes.get(recipientId)?.messages.find((message) => message.id === messageId)?.receipt
         .dispatched;
     },
-    async withdraw(recipientId, messageId) {
-      const result = await store.withdraw(recipientId, messageId);
-      const message = inboxes.get(recipientId)?.messages.find((entry) => entry.id === messageId);
-      if (result.status === "withdrawn") {
-        if (message) withdrawFromInbox(message);
-        holdIfNothingReopensIt(recipientId);
-        changed(recipientId);
-        await announceWithdrawn(recipientId, messageId);
+    withdraw,
+    async clear(recipientId) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      let removed = 0;
+      for (const item of await store.listByRecipient(recipientId)) {
+        if ((await withdraw(recipientId, item.id)).status === "withdrawn") removed++;
       }
-      // The provider admitted it and the store already let it go.
-      if (result.status === "not_found" && message?.state === "claimed")
-        return { status: "already_dispatching" };
-      return result;
+      return removed;
+    },
+    async setHeld(recipientId, held) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      const inbox = inboxes.get(recipientId);
+      if (!inbox || inbox.messages.length === 0) return isHeld(recipientId);
+      if (held) {
+        if (inbox.phase !== "held") {
+          hold(recipientId, inbox);
+          changed(recipientId);
+        }
+        return true;
+      }
+      if (inbox.phase !== "held") return false;
+      for (const message of inbox.messages) message.held = false;
+      inbox.phase = "waiting";
+      // Saved so a restart does not hold the queue again.
+      await store.clearHeld(recipientId);
+      changed(recipientId);
+      attempt(recipientId);
+      return false;
+    },
+    async move(recipientId, messageId, toIndex) {
+      if (closed) throw new Error("Agent message delivery is closed");
+      const inbox = inboxes.get(recipientId);
+      const message = inbox?.messages.find((entry) => entry.id === messageId);
+      // The provider admitted it and the store may already have let it go.
+      if (message && !isQueued(message)) return "already_dispatching";
+      const result = await store.move(recipientId, messageId, toIndex);
+      if (result.status !== "moved") return result.status;
+      const place = new Map(result.items.map((record, index) => [record.id, index]));
+      // Messages still being saved are the newest; they stay at the back in arrival order.
+      const at = (entry: Admitted): number => place.get(entry.id) ?? Number.MAX_SAFE_INTEGER;
+      inboxes.get(recipientId)?.messages.sort((left, right) => at(left) - at(right));
+      changed(recipientId);
+      return "moved";
     },
     async promote(recipientId, messageId, urgency) {
       if (closed) throw new Error("Agent message delivery is closed");
@@ -1590,7 +1675,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     },
     hasPending(recipientId, options) {
       const inbox = inboxes.get(recipientId);
-      if (!inbox || inbox.phase === "held") return false;
+      if (!inbox || inbox.phase === "held" || isPaused(recipientId)) return false;
       if (options?.includeNotifications === false) {
         return inbox.messages.some((message) => message.source?.kind !== "agent-notification");
       }
@@ -1615,7 +1700,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const checkpoint = new Promise<void>((resolve) => {
         const check = (agentId: string) => {
           if (agentId !== recipientId) return;
-          if (dependencies.hasPendingPermission?.(recipientId) || isHeld(recipientId)) resolve();
+          if (
+            dependencies.hasPendingPermission?.(recipientId) ||
+            isHeld(recipientId) ||
+            isPaused(recipientId)
+          )
+            resolve();
         };
         unsubscribeCheckpoint = dependencies.subscribe?.(check);
         // A refused turn start holds the queue after the recipient's last state event.

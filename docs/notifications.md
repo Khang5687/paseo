@@ -17,6 +17,30 @@ target host's plugin catalog to settle on cold launch, runs registered
 `client.onNotificationOpen` handlers with caught error isolation, and falls back
 to declarative `open` (`agent`, `workspace`, `screen`) or the host root route.
 
+Note payloads add `noteId` to an agent or terminal payload (built by
+`noteNotificationData`). The router resolves the note from the notes store,
+else fetches it from its host (`findNote`), and opens it with `openNote`. A
+missing note or unreachable host falls back to the agent or terminal fields.
+Fired notes reach web and desktop on a separate `notes.fired` event feed,
+subscribed only on hosts advertising `features.notes`; older hosts reject the
+unknown event name. The daemon marks one recipient with `shouldNotify`.
+
+Files sent from another device ("Send to…", or the `send_file_to_device` agent
+tool) add `sentFilePath` to the payload. The tap keeps the file in Saved
+through `addSavedFile` (the notification carries a path, never bytes), with
+the download bar while it copies, then shows the "<file> saved" note with Open
+and, for an APK on Android, Install ([downloads.md](downloads.md#the-download-bar)).
+It does not leave the screen the owner is on. A host that is not connected after
+10 seconds, or a file over the offline size limit, shows a toast and saves
+nothing. `sentFilePath` wins over every other field. The daemon keeps its own device list
+(`file-devices.json`, built from `files.devices.register.request`) apart from
+the push token store: that store drops a token after 48 hours without
+activity, and a file sent to a phone that has not been opened for days must
+still arrive. Phones get a push; web and desktop apps get a `files.sent` event
+on their open connection and raise the OS notification themselves, so they
+receive nothing while closed. A phone with its app open also gets `files.sent`
+and shows an in-app toast, because a foreground push shows no banner.
+
 See [agent targets and deferred opens](expo-router.md#agent-targets) for route
 ownership and workspace recovery. Per-device two-knob notification preferences
 (`@getpaseo/protocol/notification-preferences`) sync with mobile push tokens via
@@ -24,6 +48,28 @@ ownership and workspace recovery. Per-device two-knob notification preferences
 so the daemon filters Expo pushes per token, while desktop and web clients filter
 in-app OS notifications locally before calling `sendOsNotification`. Notification
 generation and presence remain daemon concerns.
+
+## Agent error alerts
+
+An error alert names the chat and says why in a few words: "Wenan chat: ChatGPT
+usage limit, back at 18:00". The daemon builds it from the chat's title and the
+agent's `lastError` (`packages/protocol/src/agent-error-reason.ts`): usage limit
+and rate limit with the reset time when the error carries one (daemon-local
+clock), balance empty, login expired, no API key, no internet, safety refusal;
+anything else is the error's first line, cut short. Add a new kind there, with a
+case in its test, when an error keeps showing up as a raw first line.
+
+An error alerts (push and in-app banner) only on a chat the user wrote to in the
+last 24 hours (`isQuietAgentError`, `lastUserMessageAt`). Cleanup jobs and other
+agents wake old chats, and a spent usage limit there is not the user's problem.
+Messages from other agents, schedules and change-request updates are recorded as
+tool calls, not user messages, so they never count. A quiet error still raises
+attention, so the chat gets its red mark.
+
+To check it again: `npx vitest run src/agent-error-reason.test.ts
+src/agent-attention-notification.test.ts` from `packages/protocol`, and
+`npx vitest run src/server/websocket-server.notifications.test.ts -t "error
+notifications"` from `packages/server`.
 
 ## Native delivery
 
@@ -63,7 +109,18 @@ An arbitrary Activity launch with data extras does not exercise Expo's FCM path.
 Foreground pushes remain in Notification Center without a banner or sound.
 This preserves notifications sent with stale presence information.
 
+A phone schedules its own time-note reminder, on the push Android channel and
+with the push payload shape, identified by `localReminderId`. Creating the note
+records `localReminder: {deviceId, at}`; while that claim matches `wait.at` the
+daemon resolves the note without pushing, so the owner gets one alert.
+`NoteRemindersHost` reschedules or cancels reminders from note snapshots while
+the app is in the foreground; a note missing from an online snapshot is
+cancelled. Web has no local reminders.
+
 Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
+
+The spend warning is the one push with action buttons, Open and Pause it, under the
+`spend_warning` category; the router pauses the chat, then opens it. See [spend.md](spend.md).
 
 ## Startup and verification
 
@@ -76,6 +133,8 @@ and Android Back followed by launcher reopen or a different notification tap. Ch
 workspace's saved layout, since a foreign pinned tab survives navigation.
 Use the daemon's payload shape on both iOS and Android; a browser event alone
 does not test native replay or acknowledgement.
+
+To check "Send to…" without a phone, run a dev daemon in a scratch `PASEO_HOME` and the web app at 390×844. Connect a second client (`DaemonClient`, `registerFileDevice({ name, kind: "desktop" })`, `observeEvents(["files.sent"], { notifications: true })`) as the target. Right-click a file in Files, pick Send to…, pick that device: the app toasts "Sent to …" and the client logs `files.sent`. Dispatch `paseo:web-notification-click` on `window` with `{ serverId, sentFilePath }` as `detail.data` to play the tap: the "<file> saved" note shows under the header, Open goes to `/saved/file`, and the file is in Saved. Never register a real push token on a dev daemon; sending to a phone calls Expo. `daemon-e2e/send-to-device.e2e.test.ts` covers the daemon side with a recording push sender.
 
 Existing foreign pins belong to the reconciliation fix in
 [#6900](https://github.com/getpaseo/paseo/issues/6900). Desktop main-process window

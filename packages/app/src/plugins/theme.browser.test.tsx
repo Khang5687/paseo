@@ -83,6 +83,7 @@ afterEach(() => {
     codeFontSize: DEFAULT_CODE_FONT_SIZE,
     contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
     syntaxTheme: "github",
+    signatureColor: "purple",
   });
 });
 
@@ -171,6 +172,7 @@ describe("plugin theme.fontSize", () => {
         codeFontSize: 16,
         contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
         syntaxTheme: "github",
+        signatureColor: "purple",
       });
     });
 

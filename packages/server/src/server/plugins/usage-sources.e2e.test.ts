@@ -457,7 +457,7 @@ export default function contribute(server) {
   }
 }, 60_000);
 
-test("a plugin's manual usage source is fetched only when a client refreshes it", async () => {
+test("a plugin's manual usage source is fetched only when a client refreshes it and carries its card action", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "usage-manual-"));
   const fetchLog = path.join(root, "fetches.log");
   const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
@@ -474,6 +474,7 @@ import { appendFile } from "node:fs/promises";
 import { z } from "zod";
 export default function contribute(server) {
   server.registerUsageSource({ id: "quota", label: "Quota", input: z.object({}), refresh: "manual",
+    action: { label: "Manage", screenId: "accounts" },
     discover: async () => [{ key: "account", input: {} }],
     fetch: async () => {
       await appendFile(${JSON.stringify(fetchLog)}, "fetch\\n");
@@ -492,6 +493,7 @@ export default function contribute(server) {
     expect(listed).toMatchObject({
       id: "quota:account",
       refresh: "manual",
+      action: { label: "Manage", pluginId: "manual-usage", screenId: "accounts" },
       report: { status: "not_fetched" },
     });
     await client.listUsageReports();
@@ -500,7 +502,10 @@ export default function contribute(server) {
     const [refreshed] = (
       await client.listUsageReports({ reportIds: ["quota:account"], forceRefresh: true })
     ).reports;
-    expect(refreshed?.report).toMatchObject({ status: "available", windows: [{ usedPct: 12 }] });
+    expect(refreshed).toMatchObject({
+      action: { label: "Manage", pluginId: "manual-usage", screenId: "accounts" },
+      report: { status: "available", windows: [{ usedPct: 12 }] },
+    });
     const [later] = (await client.listUsageReports()).reports;
     expect(later?.report.status).toBe("available");
     expect(await fetches()).toBe(1);

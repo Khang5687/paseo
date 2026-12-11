@@ -280,8 +280,22 @@ export function createPluginWorker(options: {
     ) {
       throw new Error(`Invalid usage source: ${source.id}`);
     }
+    if (source.action !== undefined && !isUsageSourceAction(source.action)) {
+      throw new Error(`Invalid usage source action: ${source.id}`);
+    }
     if (usageSources.has(id)) throw new Error(`Duplicate usage source: ${id}`);
     usageSources.set(id, { ...source, id });
+  }
+
+  function isUsageSourceAction(action: unknown): boolean {
+    if (typeof action !== "object" || action === null) return false;
+    const { label, screenId } = action as Record<string, unknown>;
+    return (
+      typeof label === "string" &&
+      label.trim() !== "" &&
+      typeof screenId === "string" &&
+      screenId.trim() !== ""
+    );
   }
 
   function worktreeManagerCapabilities() {
@@ -630,6 +644,9 @@ export function createPluginWorker(options: {
           providers: source.providers ? [...source.providers] : undefined,
           refresh: source.refresh,
           cacheTtlMs: source.cacheTtlMs,
+          action: source.action
+            ? { label: source.action.label, screenId: source.action.screenId }
+            : undefined,
           icon: source.icon
             ? await readPluginProviderIcon(message.pluginDirectory, source.icon)
             : undefined,
