@@ -31,6 +31,7 @@ import type {
   ToolCallDetail,
   ToolCallTimelineItem,
   ConversationRewindCut,
+  ForkedNativeSession,
 } from "../agent-sdk-types.js";
 import { RewindNotAppliedError } from "../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
@@ -824,6 +825,19 @@ export class MockLoadTestAgentClient implements AgentClient {
       history,
       logger: this.logger,
     });
+  }
+
+  /** Copies the in-memory history under a new id, so ask_agent and side topics run in tests. */
+  async forkNativeSession(handle: AgentPersistenceHandle): Promise<ForkedNativeSession> {
+    const sessionId = randomUUID();
+    this.sessionHistories.set(sessionId, [...(this.sessionHistories.get(handle.sessionId) ?? [])]);
+    return {
+      handle: { ...handle, sessionId },
+      readOnlyModeId: MOCK_LOAD_TEST_MODE_ID,
+      discard: async () => {
+        this.sessionHistories.delete(sessionId);
+      },
+    };
   }
 
   async fetchCatalog(_options: FetchCatalogOptions): Promise<ProviderCatalog> {

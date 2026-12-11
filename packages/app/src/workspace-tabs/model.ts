@@ -48,6 +48,8 @@ export type WorkspaceTabTarget =
     }
   | { kind: "agent"; agentId: string }
   | { kind: "provider_subagent"; parentAgentId: string; subagentId: string }
+  /** "By the way": the side topics of one chat (docs/by-the-way.md). */
+  | { kind: "btw"; agentId: string }
   | { kind: "terminal"; terminalId: string }
   | { kind: "browser"; browserId: string }
   | { kind: "changes_tree" }

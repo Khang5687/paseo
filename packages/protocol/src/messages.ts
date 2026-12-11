@@ -145,6 +145,21 @@ import {
   NotesListResponseSchema,
 } from "./notes/schemas.js";
 import {
+  SideTopicsAskRequestSchema,
+  SideTopicsAskResponseSchema,
+  SideTopicsChangedMessageSchema,
+  SideTopicsCloseRequestSchema,
+  SideTopicsCloseResponseSchema,
+  SideTopicsListRequestSchema,
+  SideTopicsListResponseSchema,
+  SideTopicsMakeChatRequestSchema,
+  SideTopicsMakeChatResponseSchema,
+  SideTopicsSeenRequestSchema,
+  SideTopicsSeenResponseSchema,
+  SideTopicsSummaryRequestSchema,
+  SideTopicsSummaryResponseSchema,
+} from "./side-topics/schemas.js";
+import {
   FileCopiesGetSettingsRequestSchema,
   FileCopiesGetSettingsResponseSchema,
   FileCopiesListRequestSchema,
@@ -5026,6 +5041,12 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   NotesCreateRequestSchema,
   NotesEditRequestSchema,
   NotesDeleteRequestSchema,
+  SideTopicsListRequestSchema,
+  SideTopicsAskRequestSchema,
+  SideTopicsCloseRequestSchema,
+  SideTopicsSeenRequestSchema,
+  SideTopicsMakeChatRequestSchema,
+  SideTopicsSummaryRequestSchema,
   FileCopiesRecordMentionsRequestSchema,
   FileCopiesPutRequestSchema,
   FileCopiesReadRequestSchema,
@@ -5342,6 +5363,8 @@ export const ServerInfoStatusPayloadSchema = z
         workspaceLabels: z.boolean().optional(),
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         notes: z.boolean().optional(),
+        // COMPAT(sideTopics): fork-only, "By the way" side topics (docs/by-the-way.md).
+        sideTopics: z.boolean().optional(),
         // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.
         fileCopies: z.boolean().optional(),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.
@@ -10097,6 +10120,13 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   NotesCreateResponseSchema,
   NotesEditResponseSchema,
   NotesDeleteResponseSchema,
+  SideTopicsListResponseSchema,
+  SideTopicsChangedMessageSchema,
+  SideTopicsAskResponseSchema,
+  SideTopicsCloseResponseSchema,
+  SideTopicsSeenResponseSchema,
+  SideTopicsMakeChatResponseSchema,
+  SideTopicsSummaryResponseSchema,
   FileCopiesRecordMentionsResponseSchema,
   FileCopiesPutResponseSchema,
   FileCopiesReadResponseSchema,

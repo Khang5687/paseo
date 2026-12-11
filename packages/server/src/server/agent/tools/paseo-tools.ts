@@ -188,11 +188,15 @@ const COPY_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
   "inspect_provider",
   "list_pending_permissions",
 ]);
+/** A side-topic copy may also ask other agents; it answers the owner, who OK'd that. */
+const SIDE_COPY_EXTRA_TOOL = "ask_agent";
 import { createAgentCallerPolicy } from "../agent-caller-policy.js";
 
 export interface PaseoToolHostDependencies {
   fileSend?: () => FileSendService | null;
   askThreads?: () => AskAgentThreads;
+  /** Copies answering "By the way" side topics: reads, plus ask_agent (docs/by-the-way.md). */
+  sideTopicCopies?: () => { isCopy(agentId: string): boolean };
   resolveTargetUsageReports?: (
     targets: { provider: string; model?: string }[],
   ) => Promise<TargetUsageReport[][]>;
@@ -1160,6 +1164,12 @@ function createToolCatalog(
         ...tool,
         handler: async (input, context) => {
           if (options.askThreads?.().isCopy(callerAgentId)) {
+            throw new PaseoToolInputError(COPY_BLOCKED_MESSAGE);
+          }
+          if (
+            tool.name !== SIDE_COPY_EXTRA_TOOL &&
+            options.sideTopicCopies?.().isCopy(callerAgentId)
+          ) {
             throw new PaseoToolInputError(COPY_BLOCKED_MESSAGE);
           }
           return run(input, context);

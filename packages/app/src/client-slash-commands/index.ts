@@ -1,7 +1,11 @@
 import type { Agent } from "@/stores/session-store";
 import type { WorkspaceDraftTabSetup } from "@/workspace-tabs/model";
 
-export type ClientSlashCommandKind = "archive-agent" | "replace-agent-with-draft" | "fork-agent";
+export type ClientSlashCommandKind =
+  | "archive-agent"
+  | "replace-agent-with-draft"
+  | "fork-agent"
+  | "side-topic";
 export type ClientSlashCommandExecution = "immediate" | "insert";
 
 export interface ClientSlashCommand {
@@ -11,12 +15,15 @@ export interface ClientSlashCommand {
   descriptionKey:
     | "composer.clientCommands.archiveAgent"
     | "composer.clientCommands.freshDraft"
-    | "composer.clientCommands.forkAgent";
+    | "composer.clientCommands.forkAgent"
+    | "composer.clientCommands.btw";
   argumentHint: string;
   kind: ClientSlashCommandKind;
   execution: ClientSlashCommandExecution;
   /** Only offered and runnable when the host reports `server_info.features.agentFork`. */
   requiresAgentFork?: boolean;
+  /** Takes the rest of the line as its argument (`/btw why is this slow?`). */
+  takesArgument?: boolean;
 }
 
 export const CLIENT_SLASH_COMMANDS: readonly ClientSlashCommand[] = [
@@ -47,6 +54,16 @@ export const CLIENT_SLASH_COMMANDS: readonly ClientSlashCommand[] = [
     kind: "fork-agent",
     execution: "immediate",
     requiresAgentFork: true,
+  },
+  {
+    name: "btw",
+    aliases: [],
+    description: "Ask a side question without stopping the agent",
+    descriptionKey: "composer.clientCommands.btw",
+    argumentHint: "[question]",
+    kind: "side-topic",
+    execution: "immediate",
+    takesArgument: true,
   },
 ];
 
@@ -79,13 +96,19 @@ export function resolveClientSlashCommand(input: {
     return null;
   }
 
-  const commandName = trimmed.slice(1);
-  if (!commandName || /\s/.test(commandName)) {
+  const [commandName = "", ...rest] = trimmed.slice(1).split(/\s+/);
+  if (!commandName) {
     return null;
   }
 
   const command = COMMAND_BY_NAME.get(commandName) ?? null;
-  return command && isClientSlashCommandAvailable(command, input) ? command : null;
+  if (!command || (rest.length > 0 && !command.takesArgument)) return null;
+  return isClientSlashCommandAvailable(command, input) ? command : null;
+}
+
+/** The text after a client command's name: the question of `/btw why is this slow?`. */
+export function clientSlashCommandArgument(text: string): string {
+  return text.trim().replace(/^\/\S+\s*/, "");
 }
 
 export function buildDraftAgentSetup(agent: Agent): WorkspaceDraftTabSetup {

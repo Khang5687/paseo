@@ -138,6 +138,8 @@ import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agen
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
 import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { buildDraftAgentSetup, type ClientSlashCommand } from "@/client-slash-commands";
+import { openSideTopics } from "@/side-topics/open";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
 
 interface ChatAgentStateShape {
   serverId: string | null;
@@ -1936,7 +1938,7 @@ interface AgentComposerProps {
 /** What differs between the composer of a workspace tab and that of an embed. */
 interface AgentComposerSurfaceProps {
   workspaceId: string | null;
-  onClientSlashCommand: (command: ClientSlashCommand) => Promise<void>;
+  onClientSlashCommand: (command: ClientSlashCommand, args: string) => Promise<void>;
   attachmentScopeKeys?: readonly string[];
   onOpenWorkspaceAttachment?: (attachment: WorkspaceComposerAttachment) => void;
   autoFocus: boolean;
@@ -2045,10 +2047,21 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
   );
 
   const handleClientSlashCommand = useCallback(
-    async (command: ClientSlashCommand) => {
+    async (command: ClientSlashCommand, args: string) => {
       const agent = resolveChatAgentFromSession(useSessionStore.getState(), serverId, agentId);
       if (!agent) {
         throw new Error("Agent not found");
+      }
+
+      if (command.kind === "side-topic") {
+        await openSideTopics({
+          serverId,
+          workspaceId,
+          agentId,
+          parentTabId: tabId,
+          question: args,
+        });
+        return;
       }
 
       if (command.kind === "fork-agent") {
@@ -2123,10 +2136,17 @@ function EmbeddedAgentComposer({
   );
   const { archiveAgent } = useArchiveAgent();
   const handleClientSlashCommand = useCallback(
-    async (command: ClientSlashCommand) => {
+    async (command: ClientSlashCommand, args: string) => {
       const agent = resolveChatAgentFromSession(useSessionStore.getState(), serverId, agentId);
       if (!agent) {
         throw new Error("Agent not found");
+      }
+      // An embed has no panel of its own: the side topic opens beside the chat in its workspace.
+      if (command.kind === "side-topic") {
+        if (!agent.workspaceId) throw new Error("This agent has no workspace");
+        navigateToAgent({ serverId, agentId });
+        await openSideTopics({ serverId, workspaceId: agent.workspaceId, agentId, question: args });
+        return;
       }
       if (command.kind === "replace-agent-with-draft") {
         if (!agent.workspaceId) {

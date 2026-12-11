@@ -194,6 +194,7 @@ import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.
 import type { WorkspaceLabelService } from "./workspace-labels/index.js";
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import type { NoteFiredEvent, NotesService } from "./notes/notes-service.js";
+import type { SideTopicsService } from "./side-topics/side-topics-service.js";
 import type { FileCopies } from "./file-copies/service.js";
 import { FileDeviceRegistry } from "./file-send/device-registry.js";
 import { FileSendService, type FileSendLiveTarget } from "./file-send/service.js";
@@ -294,6 +295,8 @@ interface WebSocketServerConfig {
   relayConfig?: boolean;
   startPaused?: boolean;
   askThreads?: AskAgentThreads;
+  /** "By the way" side topics (docs/by-the-way.md). */
+  sideTopics?: SideTopicsService;
   /** Devices that can receive sent files, loaded from disk at startup. */
   fileDevices?: FileDeviceRegistry;
   /**
@@ -839,6 +842,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly sidebarSync: SidebarSyncStore;
   readonly agentMessages: AgentMessageDelivery;
   private readonly askThreads: AskAgentThreads | undefined;
+  private readonly sideTopics: SideTopicsService | undefined;
   /** Synced agent queues. Callers evict an agent's partition when it is archived or deleted. */
   readonly agentQueue: AgentQueueBackend;
   private readonly creationService: CreationService;
@@ -1022,6 +1026,7 @@ export class VoiceAssistantWebSocketServer {
     this.advertiseDaemonStatusRpc = wsConfig.daemonStatusRpc !== false;
     this.advertiseRelayConfig = wsConfig.relayConfig !== false;
     this.askThreads = wsConfig.askThreads;
+    this.sideTopics = wsConfig.sideTopics;
     this.connectionLifecycle = wsConfig.startPaused === true ? "starting" : "accepting";
     this.monotonicNow = wsConfig.monotonicNow ?? (() => performance.now());
     this.suspendGapDetector = resolveSuspendGapDetector(wsConfig, this.monotonicNow);
@@ -2279,6 +2284,7 @@ export class VoiceAssistantWebSocketServer {
       sidebarSync: this.sidebarSync,
       agentMessages: this.agentMessages,
       askThreads: this.askThreads,
+      sideTopics: this.sideTopics,
       agentQueue: this.agentQueue,
       creationService: this.creationService,
       projectRegistry: this.projectRegistry,
@@ -2842,6 +2848,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodos: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
+        // COMPAT(sideTopics): fork-only, "By the way" side topics (docs/by-the-way.md).
+        ...(this.sideTopics ? { sideTopics: true } : {}),
         // COMPAT(fileCopies): added in v0.16.0, remove gate after 2027-05-20.
         ...(this.fileCopies ? { fileCopies: true } : {}),
         // COMPAT(sendToDevice): added in v0.16.2, remove gate after 2027-06-01.

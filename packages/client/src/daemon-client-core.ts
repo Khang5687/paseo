@@ -1280,6 +1280,11 @@ type NotesEditRequest = Extract<SessionInboundMessage, { type: "notes.edit.reque
 export type CreateNoteOptions = Omit<NotesCreateRequest, "type" | "requestId">;
 export type EditNoteOptions = Omit<NotesEditRequest, "type" | "requestId">;
 export type NoteRecord = NotesListPayload["notes"][number];
+export type SideTopicsListPayload = Extract<
+  SessionOutboundMessage,
+  { type: "side_topics.list.response" }
+>["payload"];
+export type SideTopicRecord = SideTopicsListPayload["topics"][number];
 export type FileCopyEntry = NonNullable<
   Extract<SessionOutboundMessage, { type: "files.copies.put.response" }>["payload"]["entry"]
 >;
@@ -4063,6 +4068,96 @@ export class DaemonClientCore {
       selectPayload: (payload) => {
         if (payload.error) throw this.noteError("notes.delete.request", payload);
       },
+    });
+  }
+
+  /** Snapshot plus `side_topics.changed` updates while the caller holds the subscription. */
+  observeSideTopics(options?: { signal?: AbortSignal }): OwnedSubscription<SideTopicsListPayload> {
+    return this.observe(
+      "side_topics.list.response",
+      { type: "side_topics.list.request", subscribe: {} },
+      options,
+    );
+  }
+
+  /** Save a side question (a new topic without `topicId`); the answer arrives as an update. */
+  askSideTopic(options: {
+    agentId: string;
+    topicId?: string;
+    question: string;
+  }): Promise<SideTopicRecord> {
+    return this.sendNamespacedCorrelatedSessionRequest<"side_topics.ask.response", SideTopicRecord>(
+      {
+        message: { type: "side_topics.ask.request", ...options },
+        selectPayload: (payload) => {
+          if (!payload.topic) throw this.sideTopicError("side_topics.ask.request", payload);
+          return payload.topic;
+        },
+      },
+    );
+  }
+
+  markSideTopicSeen(topicId: string): Promise<SideTopicRecord> {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "side_topics.seen.response",
+      SideTopicRecord
+    >({
+      message: { type: "side_topics.seen.request", topicId },
+      selectPayload: (payload) => {
+        if (!payload.topic) throw this.sideTopicError("side_topics.seen.request", payload);
+        return payload.topic;
+      },
+    });
+  }
+
+  closeSideTopic(topicId: string): Promise<void> {
+    return this.sendNamespacedCorrelatedSessionRequest<"side_topics.close.response", void>({
+      message: { type: "side_topics.close.request", topicId },
+      selectPayload: (payload) => {
+        if (payload.error) throw this.sideTopicError("side_topics.close.request", payload);
+      },
+    });
+  }
+
+  /** "Make it a chat": returns the new chat's agent id. */
+  makeSideTopicChat(topicId: string): Promise<{ topic: SideTopicRecord; agentId: string }> {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "side_topics.make_chat.response",
+      { topic: SideTopicRecord; agentId: string }
+    >({
+      message: { type: "side_topics.make_chat.request", topicId },
+      timeout: 120_000,
+      selectPayload: (payload) => {
+        if (!payload.topic || !payload.agentId) {
+          throw this.sideTopicError("side_topics.make_chat.request", payload);
+        }
+        return { topic: payload.topic, agentId: payload.agentId };
+      },
+    });
+  }
+
+  /** "Send to chat": a short note to put in the chat's message box. */
+  summarizeSideTopic(topicId: string): Promise<string> {
+    return this.sendNamespacedCorrelatedSessionRequest<"side_topics.summary.response", string>({
+      message: { type: "side_topics.summary.request", topicId },
+      timeout: 120_000,
+      selectPayload: (payload) => {
+        if (payload.summary === null) {
+          throw this.sideTopicError("side_topics.summary.request", payload);
+        }
+        return payload.summary;
+      },
+    });
+  }
+
+  private sideTopicError(
+    requestType: string,
+    payload: { requestId: string; error: string | null },
+  ): DaemonRpcError {
+    return new DaemonRpcError({
+      requestId: payload.requestId,
+      requestType,
+      error: payload.error ?? "Side topic request failed",
     });
   }
 

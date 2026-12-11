@@ -35,6 +35,10 @@ export function normalizeWorkspaceTabTarget(
       ? { kind: "provider_subagent", parentAgentId, subagentId }
       : null;
   }
+  if (value.kind === "btw") {
+    const agentId = trimNonEmpty(value.agentId);
+    return agentId ? { kind: "btw", agentId } : null;
+  }
   if (value.kind === "file") {
     return normalizeFileTabTarget(value);
   }
@@ -135,6 +139,9 @@ export function workspaceTabTargetsEqual(
   }
   if (left.kind === "provider_subagent" && right.kind === "provider_subagent") {
     return left.parentAgentId === right.parentAgentId && left.subagentId === right.subagentId;
+  }
+  if (left.kind === "btw" && right.kind === "btw") {
+    return left.agentId === right.agentId;
   }
   if (left.kind === "terminal" && right.kind === "terminal") {
     return left.terminalId === right.terminalId;
@@ -251,6 +258,9 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
   }
   if (target.kind === "provider_subagent") {
     return `provider_subagent_${target.parentAgentId.length}_${target.parentAgentId}_${target.subagentId.length}_${target.subagentId}`;
+  }
+  if (target.kind === "btw") {
+    return `btw_${target.agentId}`;
   }
   if (target.kind === "terminal") {
     return `terminal_${target.terminalId}`;

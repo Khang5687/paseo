@@ -73,6 +73,8 @@ $PASEO_HOME/
 │   ├── sources.json                      # Managed kind and Git acquisition remote
 │   └── {pluginId}/{uuid}/                # Git checkout or npm package/lockfile/dependency tree
 ├── notes.json                           # Notes on chat/terminal selections (see docs/notes.md)
+├── side-topics.json                     # "By the way" side topics (see docs/by-the-way.md)
+├── side-topics-open-forks.json          # Side copies' provider forks to delete at next start
 ├── file-copies/                         # Copies of files other hosts' agents mentioned (6b)
 │   ├── manifest.json
 │   └── blobs/{sha256(serverId, path)}-{uuid}
@@ -655,6 +657,14 @@ Simple set of Expo push notification tokens. Loaded with permissive parsing (fil
 **Path:** `$PASEO_HOME/notes.json`
 
 `{ "notes": Note[] }`, where `Note` is `NoteSchema` in `packages/protocol/src/notes/schemas.ts`. Each entry is parsed on its own at load, so one invalid note is skipped and logged instead of dropping the file. Written atomically on every change. What the fields mean and how waiting-on notes fire is in [notes.md](notes.md).
+
+---
+
+## 6c. Side topics
+
+**Path:** `$PASEO_HOME/side-topics.json`
+
+`{ "topics": SideTopic[] }`, where `SideTopic` is `SideTopicSchema` in `packages/protocol/src/side-topics/schemas.ts`. Each entry is parsed on its own at load, so one invalid topic is skipped and logged. Written atomically on every change. At load every topic is asleep, since its copy did not survive the restart. What the fields mean is in [by-the-way.md](by-the-way.md).
 
 ---
 
