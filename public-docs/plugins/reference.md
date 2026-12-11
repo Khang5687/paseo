@@ -683,6 +683,7 @@ interface UsageSourceRegistration {
   input: ZodType;
   refresh?: "automatic" | "manual";
   action?: { label: string; screenId: string };
+  replaces?: { sourceId: string; accountKeyPrefix?: string }[];
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   fetch(input: unknown): Promise<UsageReport>;
 }
@@ -745,6 +746,15 @@ page to manage the accounts the cards show: `action: { label: "Manage", screenId
 where `screenId` is a screen you register with `client.addScreen()`. Selecting it closes Usage and
 opens the screen on the card's host. **Requires Paseo 0.22.0**; older versions ignore the field and
 show no button.
+
+Set `replaces` when your source shows cards another source already shows, for example a plugin that
+lists every login of a harness whose built-in source lists only the logins that are on:
+`replaces: [{ sourceId: "omp", accountKeyPrefix: "anthropic." }]`. While your source is registered,
+the host's Usage list leaves out that source's cards whose account `key` starts with
+`accountKeyPrefix` (all of its cards when you omit it) and does not fetch them. Report ids are
+`<sourceId>:<key>`; `paseo usage ls --json` lists them. An agent's own usage is not filtered. When
+your plugin stops or is turned off, the cards come back. **Requires Paseo 0.22.0**; older versions
+ignore the field and show both.
 
 When the vendor says when to ask again, such as a rate limit's `Retry-After`, return
 `{ status: "error", error, retryAt }` with `retryAt` as an ISO time. **Requires Paseo 0.19.0**;
