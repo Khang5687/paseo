@@ -128,6 +128,9 @@ export function UsageCard({
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
         ) : null}
+        {entry.action ? (
+          <UsageCardAction serverId={serverId} reportId={entry.id} action={entry.action} />
+        ) : null}
         {refreshable ? (
           <UsageRefreshButton
             sourceLabel={entry.sourceLabel}
@@ -142,7 +145,6 @@ export function UsageCard({
       </View>
 
       <UsageCardBody
-        serverId={serverId}
         entry={entry}
         display={display}
         pinnable={pinnable}
@@ -155,7 +157,6 @@ export function UsageCard({
 }
 
 function UsageCardBody({
-  serverId,
   entry,
   display,
   pinnable,
@@ -163,7 +164,6 @@ function UsageCardBody({
   showsFreshnessInline,
   refreshState,
 }: {
-  serverId: string;
   entry: UsageReportEntry;
   display: UsageDisplay;
   pinnable: boolean;
@@ -241,7 +241,7 @@ function UsageCardBody({
         </View>
       ) : null}
 
-      {footer || showsFreshness || entry.action ? (
+      {footer || showsFreshness ? (
         <View style={styles.footerRow}>
           <Text style={styles.footer} numberOfLines={1}>
             {footer}
@@ -254,9 +254,6 @@ function UsageCardBody({
               style={styles.freshness}
               testID="usage-freshness"
             />
-          ) : null}
-          {entry.action ? (
-            <UsageCardAction serverId={serverId} reportId={entry.id} action={entry.action} />
           ) : null}
         </View>
       ) : null}
