@@ -254,7 +254,7 @@ import {
   setProjectCustomIcon,
 } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
-import type { VoiceSessionOptions } from "./session/voice/voice-session.js";
+import type { VoiceSessionHost, VoiceSessionOptions } from "./session/voice/voice-session.js";
 import {
   buildVoiceChatDirectory,
   type VoiceChatProject,
@@ -1805,12 +1805,7 @@ export class Session {
               },
               logger: this.sessionLogger,
             }),
-          ...(this.sideTopics
-            ? {
-                askSideTopic: (input: Parameters<typeof askVoiceSideTopic>[1]) =>
-                  askVoiceSideTopic(this.requireSideTopics(), input),
-              }
-            : {}),
+          ...this.voiceSideTopicHost(),
         },
         logger: this.sessionLogger,
         sessionId: this.sessionId,
@@ -4488,6 +4483,13 @@ export class Session {
   private requireSideTopics(): SideTopicsService {
     if (!this.sideTopics) throw new Error("Side topics are not available on this host");
     return this.sideTopics;
+  }
+
+  /** Voice asks side topics only on a host that has them; without one it uses the side helper. */
+  private voiceSideTopicHost(): Pick<VoiceSessionHost, "askSideTopic"> {
+    const sideTopics = this.sideTopics;
+    if (!sideTopics) return {};
+    return { askSideTopic: (input) => askVoiceSideTopic(sideTopics, input) };
   }
 
   private async handleSideTopicsList(
