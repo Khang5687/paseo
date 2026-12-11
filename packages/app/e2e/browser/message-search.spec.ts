@@ -105,7 +105,7 @@ test("See all lists matching chats under filter chips, and +N opens find on the 
     // Only archived chats: the live chat leaves the list.
     await panel.getByTestId("message-search-chip-archived").click();
     await page.getByTestId("message-search-archived-only").click();
-    await expect(panel.getByTestId("message-search-chip-archived")).toHaveText(/Archived only/);
+    await expect(panel.getByTestId("message-search-chip-archived")).toHaveText(/Only archived/);
     await expect(messageRow(page, target)).toHaveCount(0);
 
     await panel.getByTestId("message-search-chip-archived").click();
