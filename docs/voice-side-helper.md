@@ -4,7 +4,7 @@ How "Paseo, which chats are waiting on me?" gets a spoken answer from a separate
 
 ## Shape
 
-- `VoiceSession.routeUtterance` checks for the name after a held message is settled and before navigation and question cards, so "Paseo, ..." works while a card or permission prompt waits. A navigation command after the name ("Paseo, go to fitup") still moves voice; anything else goes to `VoiceSessionHost.askSideHelper`.
+- `VoiceSession.routeUtterance` checks for the name after a held message is settled and before navigation and question cards, so "Paseo, ..." works while a card or permission prompt waits. A navigation command after the name ("Paseo, go to fitup") still moves voice; "Paseo, ask <chat> ..." naming a chat on this host goes to a side topic of that chat ([by-the-way.md](by-the-way.md#by-voice)); anything else goes to `VoiceSessionHost.askSideHelper`.
 - The answer is spoken with `queueAnnouncement`, the same path as "Cancelled." and the arrival speech. It emits only `activity_log` type `assistant`, which the app shows nowhere but errors, so the chat gets no message.
 - `askSideHelper` returns a `SideHelperReply`: speech, a read-back to confirm, or "Which X chat?". `VoiceSession` keeps one `helperPending` step for the last two and runs the action through `VoiceSessionHost.runSideHelperAction`.
 - `askSideHelper` is built in `session.ts` from `createVoiceSideHelper` (`packages/server/src/server/session/voice/voice-side-helper.ts`). It reads chats through the daemon's own managers (`readVoiceChats`, the same directory navigation uses, plus agent snapshots), not through MCP. A host without it (old test hosts) treats "Paseo, ..." as plain talk.

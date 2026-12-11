@@ -97,6 +97,17 @@ import {
   type SideHelperCall,
 } from "./voice-side-helper.js";
 import {
+  SIDE_TOPIC_FOLLOW_UP_MS,
+  SIDE_TOPIC_NEW_SPEECH,
+  SIDE_TOPIC_SLOW_SPEECH,
+  SIDE_TOPIC_TIMEOUT_MS,
+  parseAskChat,
+  parseSideTopicFollowUp,
+  resolveAskChat,
+  sideTopicSpeech,
+  type VoiceSideTopicThread,
+} from "./voice-side-topic.js";
+import {
   HELPER_CONFIRM_SILENCE_MS,
   HELPER_DROPPED_SPEECH,
   HELPER_FAILED_ACTION_SPEECH,
@@ -360,6 +371,17 @@ export interface VoiceSessionHost {
   /** Runs an action the owner confirmed out loud; resolves to what to say ("Sent."). */
   runSideHelperAction?(action: VoiceHelperAction): Promise<string>;
   /**
+   * Asks a chat's "By the way" copy (docs/by-the-way.md) and resolves once it answered: a new
+   * topic when `topicId` is null, a follow-up in that topic otherwise. `answer` is null when the
+   * copy failed. Absent: "Paseo, ask <chat> …" goes to the side helper like any question.
+   */
+  askSideTopic?(input: {
+    agentId: string;
+    topicId: string | null;
+    question: string;
+    signal: AbortSignal;
+  }): Promise<{ topicId: string; answer: string | null }>;
+  /**
    * Asks the app that has voice on to open its photo and video picker for `agentId`'s chat. Set
    * per socket by `VoiceSessions`; resolves null when the app does not answer in time.
    */
@@ -504,6 +526,11 @@ export class VoiceSession {
   /** The action waiting for "yes" (or for "which one?"), and its quiet timer. */
   private helperPending: PendingHelperStep | null = null;
   private helperSilenceTimer: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * The side topic voice last asked: "and…" or "what about…" before `until` follows up in it.
+   * After "new question" alone, `awaitingQuestion`: the next words start a fresh topic there.
+   */
+  private sideTopicThread: VoiceSideTopicThread | null = null;
   /** When speech becomes turns: always, or asleep/reply window/wake word (`mic-flow.ts`). */
   private readonly micFlow: VoiceMicFlow;
   /** Waits for the agent's run to end after a spoken message, so a silent reply opens the mic. */
@@ -844,6 +871,7 @@ export class VoiceSession {
       this.pendingChatPick = null;
       this.pendingHostPick = null;
       this.cancelSideHelper();
+      this.sideTopicThread = null;
       this.sessionLogger.info({ elapsedMs: Date.now() - startedAt }, "Voice mode disabled");
       if (requestId) {
         this.emit({
@@ -1637,6 +1665,7 @@ export class VoiceSession {
     this.stopListeningPending = true;
     this.sendGate.discard();
     this.cancelSideHelper();
+    this.sideTopicThread = null;
     this.pendingChatPick = null;
     this.pendingHostPick = null;
     this.queueAnnouncement(VOICE_OFF_SPEECH, { clip: true });
@@ -1671,7 +1700,7 @@ export class VoiceSession {
         (await this.handleNavigation(sideCall.question))
       )
     ) {
-      this.startSideHelper(sideCall.question);
+      if (!(await this.startAskChat(sideCall.question))) this.startSideHelper(sideCall.question);
     }
   }
 
@@ -1705,6 +1734,15 @@ export class VoiceSession {
     if (this.helperPending && this.takeHelperPendingReply(text)) {
       this.trace.event("turn.route", { to: "side helper reply" });
       await this.flushPendingAudioSegments("side helper action reply");
+      return;
+    }
+
+    // "and…" or "what about…" soon after a spoken side answer follows up in that side topic;
+    // "new question" starts a fresh one in the same chat.
+    const topicTurn = this.takeSideTopicTurn(text);
+    if (topicTurn) {
+      this.trace.event("turn.route", { to: `side topic (${topicTurn})` });
+      await this.flushPendingAudioSegments("side topic");
       return;
     }
 
@@ -1763,6 +1801,7 @@ export class VoiceSession {
       this.helperPending !== null ||
       this.sideHelperWoken ||
       (this.host.askSideHelper !== undefined && parseSideHelperCall(text) !== null) ||
+      this.isSideTopicTurn(text) ||
       (this.attachMediaEnabled && isAttachMediaCommand(text)) ||
       (this.navigationEnabled &&
         (parseVoiceNavCommand(text) !== null ||
@@ -2102,6 +2141,143 @@ export class VoiceSession {
     this.sideHelperRun?.abort(new Error("Voice helper question cancelled"));
     this.sideHelperRun = null;
     this.clearHelperPending();
+  }
+
+  /**
+   * "Paseo, ask <chat> <question>": true when the words name a chat on this host, and the
+   * question went to a new side topic of it. False leaves the question to the side helper.
+   */
+  private async startAskChat(question: string): Promise<boolean> {
+    if (!this.host.askSideTopic) return false;
+    const words = parseAskChat(question);
+    if (!words) return false;
+    let directory: VoiceChatProject[];
+    try {
+      directory = await this.host.listVoiceChats();
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to list chats for a side topic");
+      return false;
+    }
+    const here = findVoiceChat(directory, this.voiceModeAgentId);
+    const target = resolveAskChat(words, directory, {
+      projectId: here?.project.projectId ?? null,
+      chat: here?.chat ?? null,
+    });
+    if (!target) return false;
+    this.startSideTopic({ agentId: target.chat.agentId, topicId: null, question: target.question });
+    return true;
+  }
+
+  /** The last spoken side topic while its follow-up window is open. */
+  private liveSideTopicThread(): VoiceSideTopicThread | null {
+    const thread = this.sideTopicThread;
+    if (!thread || !this.host.askSideTopic) return null;
+    if (Date.now() > thread.until) {
+      this.sideTopicThread = null;
+      return null;
+    }
+    return thread;
+  }
+
+  /** True when `takeSideTopicTurn` would take these words. Reads state only. */
+  private isSideTopicTurn(text: string): boolean {
+    const thread = this.liveSideTopicThread();
+    return thread !== null && (thread.awaitingQuestion || parseSideTopicFollowUp(text) !== null);
+  }
+
+  /**
+   * Follows up in the last spoken side topic ("and…", "what about…"), starts a fresh topic in
+   * its chat ("new question, …"), or takes the question that "new question" alone waits for.
+   * Returns what it did, or null when the words are not for the side topic.
+   */
+  private takeSideTopicTurn(text: string): "follow" | "new" | "question" | "cancel" | null {
+    const thread = this.liveSideTopicThread();
+    if (!thread) return null;
+    const { agentId } = thread;
+    if (thread.awaitingQuestion) {
+      thread.awaitingQuestion = false;
+      if (isCancelCommand(text)) {
+        this.queueAnnouncement(CANCELLED_SPEECH);
+        return "cancel";
+      }
+      const call = parseSideHelperCall(text);
+      const question = call?.kind === "question" ? call.question : text.trim();
+      this.startSideTopic({ agentId, topicId: null, question });
+      return "question";
+    }
+    const turn = parseSideTopicFollowUp(text);
+    if (!turn) return null;
+    this.sideHelperWoken = false;
+    if (turn.kind === "follow") {
+      this.startSideTopic({ agentId, topicId: thread.topicId, question: turn.question });
+      return "follow";
+    }
+    if (turn.question) {
+      this.startSideTopic({ agentId, topicId: null, question: turn.question });
+      return "new";
+    }
+    thread.awaitingQuestion = true;
+    thread.until = Date.now() + SIDE_TOPIC_FOLLOW_UP_MS;
+    this.queueAnnouncement(SIDE_TOPIC_NEW_SPEECH);
+    return "new";
+  }
+
+  /**
+   * Asks a side topic's copy and speaks the answer; nothing reaches the chat. A slow answer gets
+   * "One sec." first. Past `SIDE_TOPIC_TIMEOUT_MS` voice stops waiting and says the answer will
+   * be in the By the way panel, where the copy still puts it. A spoken answer opens the 2-minute
+   * follow-up window.
+   */
+  private startSideTopic(input: {
+    agentId: string;
+    topicId: string | null;
+    question: string;
+  }): void {
+    const askSideTopic = this.host.askSideTopic?.bind(this.host);
+    if (!askSideTopic) return;
+    this.prepareSideHelperCue();
+    this.cancelSideHelper();
+    const run = new AbortController();
+    this.sideHelperRun = run;
+    const timeout = new AbortController();
+    let finished = false;
+    const finish = (speech: string | null) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timeoutTimer);
+      clearTimeout(waitTimer);
+      if (this.sideHelperRun === run) this.sideHelperRun = null;
+      if (speech && !run.signal.aborted) this.queueAnnouncement(speech);
+    };
+    const timeoutTimer = setTimeout(() => {
+      this.sessionLogger.warn({ agentId: input.agentId }, "Voice side topic took too long");
+      finish(SIDE_TOPIC_SLOW_SPEECH);
+      timeout.abort(new Error("The side topic took too long"));
+    }, SIDE_TOPIC_TIMEOUT_MS);
+    const waitTimer = setTimeout(
+      () => this.queueAnnouncement(SIDE_HELPER_WAIT_SPEECH, { clip: true }),
+      SIDE_HELPER_WAIT_MS,
+    );
+    run.signal.addEventListener("abort", () => finish(null), { once: true });
+    void (async () => {
+      try {
+        const result = await askSideTopic({
+          ...input,
+          signal: AbortSignal.any([run.signal, timeout.signal]),
+        });
+        if (finished) return;
+        this.sideTopicThread = {
+          agentId: input.agentId,
+          topicId: result.topicId,
+          until: Date.now() + SIDE_TOPIC_FOLLOW_UP_MS,
+          awaitingQuestion: false,
+        };
+        finish(result.answer?.trim() ? sideTopicSpeech(result.answer) : SIDE_HELPER_FAILED_SPEECH);
+      } catch (error) {
+        if (!finished) this.sessionLogger.warn({ err: error }, "Voice side topic failed");
+        finish(SIDE_HELPER_FAILED_SPEECH);
+      }
+    })();
   }
 
   /** Speaks the helper's answer, or reads an action back and waits for the owner's reply. */

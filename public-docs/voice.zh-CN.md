@@ -130,6 +130,16 @@ Paseo 会先复述要做的事（“Send to fitup, food scan redesign: add a loa
 
 在 **设置 > 语音 > 回答 “Paseo, …”** 中选择模型，或把 `features.voiceMode.sideHelperModel` 设为 `<provider>/<model>`。默认是 `omp/anthropic/claude-haiku-5-5`。每个问题会调用一次模型，附带最多约 6,000 个 token 的对话数据，会计入该提供方的用量。主机升级到支持该功能的版本后，才会显示这一行。
 
+### 顺便问一个对话 {#asking-a-chat-by-the-way}
+
+“Paseo, ask food scan why is the scan slow?” 会向那个对话提一个旁支问题，而不打断它。对话的只读副本来回答，Paseo 把答案读出来。问题和答案也会出现在该对话的 **By the way** 面板里。像 “go to” 那样说出对话名（“fitup”、“fitup food scan” 或 “this chat”）；如果问题开头的词可能被当成名字的一部分，在名字后停顿一下（逗号）会更准。
+
+- 回答后 2 分钟内，以 “and…” 或 “what about…” 开头（“and the cache?”）就会继续问同一个副本。前面加 “Paseo,” 也可以。
+- 说 “new question” 会在同一个对话里开一个新话题：“new question, who wrote the cache?”，或者先只说 “new question”，再说问题。
+- 第一个回答要读完整个对话，可能需要一些时间。Paseo 会先说 “One sec.”；2 分钟后不再等待，并告诉你答案会出现在 By the way 里。
+- 长答案只读前几句，其余内容在面板里。
+- 超过 2 分钟后，“and…” 又会作为普通的话发给 Agent。
+
 ## 朗读速度 {#speaking-speed}
 
 Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 中选择 **正常**、**1.2x** 或 **1.4x**，也可以设置 `features.voiceMode.speechSpeed`（0.5 到 2 之间的数字，1 为正常速度）。修改从下一句开始生效，语音开启时也一样。同一个值适用于所有语音 Provider：本地语音和 OpenAI 都会使用它，所以更换语音 Provider 后设置仍然有效。在这个设置出现之前配置的本地 `features.voiceMode.tts.speed` 或 `PASEO_VOICE_LOCAL_TTS_SPEED`，在你选择速度之前仍然有效。主机运行支持该功能的版本后，才会出现这一行。
