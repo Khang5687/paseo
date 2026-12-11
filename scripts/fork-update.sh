@@ -169,10 +169,10 @@ if [[ $build == 1 ]]; then
   # fork-prepare rebuilds those only when their sources changed, and an Android build running
   # beside this one reads their dist/ folders. If upstream changes either script, copy the change
   # here.
-  root_chain='npm run build:app-deps:clean && cd packages/app && cross-env PASEO_WEB_PLATFORM=electron npx expo export --platform web && cd ../.. && node scripts/precompress-assets.mjs packages/app/dist && npm run build --workspace=@getpaseo/desktop --'
-  desktop_chain='npm --prefix ../.. run build:server:clean && npm run build:main && electron-builder --config electron-builder.yml'
+  root_chain='npm run build:app-deps:clean && npm run build:clean --workspace=@getpaseo/server && npm run build:clean --workspace=@getpaseo/cli && cd packages/app && cross-env PASEO_WEB_PLATFORM=electron npx expo export --platform web && cd ../.. && node scripts/precompress-assets.mjs packages/app/dist && npm run build:package --workspace=@getpaseo/desktop --'
+  desktop_chain='npm run build:main && electron-builder --config electron-builder.yml'
   if [[ "$(node -p 'require("./package.json").scripts["build:desktop"]')" != "$root_chain" ||
-    "$(node -p 'require("./packages/desktop/package.json").scripts.build')" != "$desktop_chain" ]]; then
+    "$(node -p 'require("./packages/desktop/package.json").scripts["build:package"]')" != "$desktop_chain" ]]; then
     echo "build:desktop changed upstream; update the copy of its steps in $0." >&2
     exit 1
   fi
