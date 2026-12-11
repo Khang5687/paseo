@@ -8429,7 +8429,7 @@ test("a reply's ⏸️ line holds its own open questions until it asks them agai
   // A blanket "ok" does not answer held questions; naming one does.
   await turn("ok", "Working on the demo.");
   expect(state().map(([id]) => id)).toEqual(["Q742", "Q743", "Q744"]);
-  await turn("Q744 one Bible", "Noted.");
+  await turn("Q744 yes, one Bible", "Noted.");
   expect(state().map(([id]) => id)).toEqual(["Q742", "Q743"]);
 
   // Mixed: a new question waits on the user beside the held ones.
@@ -8643,7 +8643,7 @@ test("every reply of a turn counts, also the ones before a message the owner sen
     // The owner answers a question the turn asked before the turn ends: the reply before the
     // answer does not reopen it.
     await turn("what about the colors", async () => {
-      reply("❓ **Q6** - **Color**: blue?");
+      reply("❓ **Q6** - **Color**: blue or red?");
       await steer("Q6 blue");
       reply("Noted.");
     });

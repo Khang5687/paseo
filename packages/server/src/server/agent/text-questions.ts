@@ -2,6 +2,7 @@ import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/
 import { isQuestionHeld, parseHoldLine } from "@getpaseo/protocol/question-hold";
 import { parseAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseWithdrawLine } from "@getpaseo/protocol/question-withdraw";
+import { readsAsAnswer, wordsByLabel } from "./question-words.js";
 
 /**
  * Questions agents write in plain reply text, in the grilling format:
@@ -25,7 +26,6 @@ const MAX_OPEN_QUESTIONS = 50;
 const BLANKET_ANSWER = /^(?:gwr|yes|yep|yeah|y|ok|okay|sure|go|approved|agreed|lgtm)\b/i;
 const BLANKET_ANSWER_MAX_CHARS = 120;
 const FOR_ALL = /\bfor all\b/i;
-const MENTIONED_LABEL = /\bQ(\d+)\b/gi;
 
 interface ParsedHead {
   label: string | null;
@@ -170,7 +170,9 @@ export function applyReplyQuestions(
 /**
  * The open questions a user message leaves open.
  *
- * - A message that names labels ("Q12 yes", "Q1 a Q2 b") answers those, held or not.
+ * - A message that names labels answers each one whose words read as an answer ("Q12 yes",
+ *   "Q1 a Q2 b"), held or not; pushback ("Q12 why? research it") and a bare label keep it open.
+ *   See `readsAsAnswer`.
  * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the unheld questions
  *   from the latest reply that asked any; "gwr for all" answers every unheld question. A held
  *   question is not waiting on the user, so only its label answers it.
@@ -183,9 +185,12 @@ export function answerTextQuestions(
 ): AgentOpenQuestion[] {
   if (open.length === 0) return [];
   const labelled = open.filter((question) => question.label !== null);
-  const named = new Set([...message.matchAll(MENTIONED_LABEL)].map((match) => `Q${match[1]}`));
+  const named = wordsByLabel(message);
   if (named.size > 0) {
-    return labelled.filter((question) => !named.has(question.label ?? ""));
+    return labelled.filter((question) => {
+      const said = named.get(question.label ?? "");
+      return said === undefined || !readsAsAnswer(said, question);
+    });
   }
   const text = message.trim();
   if (text.length > BLANKET_ANSWER_MAX_CHARS || !BLANKET_ANSWER.test(text)) {
