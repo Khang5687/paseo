@@ -516,6 +516,58 @@ export default function contribute(server) {
   }
 }, 60_000);
 
+test("a plugin usage source hides the cards of another source it declares it repeats", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "usage-replaces-"));
+  const fetchLog = path.join(root, "fetches.log");
+  const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await writeFile(
+      path.join(root, "paseo-plugin.json"),
+      JSON.stringify({ id: "every-login", requirements: { paseo: ">=0.9.2" } }),
+    );
+    await writeFile(
+      path.join(root, "index.server.ts"),
+      `
+import { appendFile } from "node:fs/promises";
+import { z } from "zod";
+const input = z.object({ key: z.string() });
+const fetch = async ({ key }) => {
+  await appendFile(${JSON.stringify(fetchLog)}, key + "\\n");
+  return { status: "available", windows: [] };
+};
+export default function contribute(server) {
+  server.registerUsageSource({ id: "harness", label: "Harness", input,
+    discover: async () => ["anthropic.on", "kiro.on"].map((key) => ({ key, input: { key } })),
+    fetch,
+  });
+  server.registerUsageSource({ id: "every", label: "Every login", input,
+    replaces: [{ sourceId: "harness", accountKeyPrefix: "anthropic." }],
+    discover: async () => ["anthropic.on", "anthropic.off"].map((key) => ({ key, input: { key } })),
+    fetch,
+  });
+  return () => {};
+}`,
+    );
+    await client.connect();
+    await client.installDirectoryPlugin(root, "every-login");
+
+    const { reports } = await client.listUsageReports();
+    expect(reports.map((entry) => entry.id).sort()).toEqual([
+      "every:anthropic.off",
+      "every:anthropic.on",
+      "harness:kiro.on",
+    ]);
+    const fetched = (await readFile(fetchLog, "utf8")).split("\n").filter(Boolean).sort();
+    // The hidden card is never fetched; "anthropic.on" is the replacing source's fetch.
+    expect(fetched).toEqual(["anthropic.off", "anthropic.on", "kiro.on"]);
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test.each(["builtin", "directory"])(
   "%s usage plugins reach the environment proxy",
   async (mode) => {

@@ -134,6 +134,17 @@ export interface UsageSourceAction {
   screenId: string;
 }
 
+/**
+ * Cards of another source that this source repeats, such as a plugin that lists every login of a
+ * harness whose built-in source already shows the logins that are on.
+ */
+export interface UsageSourceReplacement {
+  /** The other source's `id`, such as `"omp"` for the built-in Oh My Pi source. */
+  sourceId: string;
+  /** Only that source's accounts whose `key` starts with this. Absent means all of them. */
+  accountKeyPrefix?: string;
+}
+
 export interface UsageSourceRegistration {
   id: string;
   label: string;
@@ -157,6 +168,11 @@ export interface UsageSourceRegistration {
   cacheTtlMs?: number;
   /** Shown on every card of this source. Requires Paseo 0.22.0; older versions ignore it. */
   action?: UsageSourceAction;
+  /**
+   * Other sources' cards to hide from the host's Usage list while this source is registered.
+   * Agent usage keeps them. Requires Paseo 0.22.0; older versions ignore it and show both.
+   */
+  replaces?: readonly UsageSourceReplacement[];
   /** Accounts for this scope only. The same key in any scope identifies the same account. */
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   /** Re-reads the login store; never writes it. */
