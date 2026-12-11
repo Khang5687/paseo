@@ -8,7 +8,7 @@ import Mic from "lucide-react-native/icons/mic";
 import MicOff from "lucide-react-native/icons/mic-off";
 import Moon from "lucide-react-native/icons/moon";
 import PhoneOff from "lucide-react-native/icons/phone-off";
-import { FOOTER_HEIGHT } from "@/constants/layout";
+import { FOOTER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { useVoice, useVoiceTelemetry } from "@/contexts/voice-context";
 import { RealtimeVoiceMicrophoneButton } from "./realtime-voice-microphone-button";
 import { VoiceBlackScreen } from "./voice-black-screen";
@@ -35,6 +35,7 @@ export function RealtimeVoiceOverlay({
   onStop,
 }: RealtimeVoiceOverlayProps) {
   const { theme } = useUnistyles();
+  const isCompact = useIsCompactFormFactor();
   const { t } = useTranslation();
   const { volume, isSpeaking } = useVoiceTelemetry();
   const { listenState, liveText, wake, phase } = useVoice();
@@ -55,11 +56,12 @@ export function RealtimeVoiceOverlay({
   const endVoiceButtonStyle = useMemo(
     () => [
       styles.actionButton,
-      styles.endVoiceButton,
+      styles.neutralButton,
       isSwitching ? styles.buttonDisabled : undefined,
     ],
     [isSwitching],
   );
+  const blackButtonStyle = useMemo(() => [styles.actionButton, styles.neutralButton], []);
   // Lives in the panel, so ending live voice unmounts the panel and the black screen with it.
   const [isBlack, setIsBlack] = useState(false);
   const handleBlack = useCallback(() => setIsBlack(true), []);
@@ -69,10 +71,12 @@ export function RealtimeVoiceOverlay({
     if (canTapWake) wake("tap");
   }, [canTapWake, wake]);
   return (
-    <View style={styles.container}>
+    // A phone-width bar has no room for the buttons beside the meter: the meter and the words
+    // get a row of their own, and every button is a round icon button in the row under it.
+    <View style={isCompact ? styles.containerCompact : styles.container}>
       {isBlack ? <VoiceBlackScreen onWake={handleWake} label={listen?.long} /> : null}
       <Pressable
-        style={styles.meterContainer}
+        style={isCompact ? styles.meterContainerCompact : styles.meterContainer}
         onPress={handleTapWake}
         disabled={!canTapWake}
         accessibilityRole={canTapWake ? "button" : undefined}
@@ -85,6 +89,7 @@ export function RealtimeVoiceOverlay({
             isMuted={isMuted}
             isSpeaking={isSpeaking}
             orientation="horizontal"
+            variant={isCompact ? "compact" : "default"}
           />
         )}
         {liveText ? (
@@ -105,17 +110,29 @@ export function RealtimeVoiceOverlay({
         ) : null}
       </Pressable>
 
-      <View style={styles.actionsContainer}>
+      <View style={isCompact ? styles.actionsContainerCompact : styles.actionsContainer}>
         <RealtimeVoiceMicrophoneButton />
 
-        <Button
-          testID="realtime-voice-black"
-          leftIcon={Moon}
-          onPress={handleBlack}
-          accessibilityLabel={t("realtimeVoice.actions.black")}
-        >
-          {t("realtimeVoice.blackScreen.button")}
-        </Button>
+        {isCompact ? (
+          <Pressable
+            testID="realtime-voice-black"
+            onPress={handleBlack}
+            accessibilityRole="button"
+            accessibilityLabel={t("realtimeVoice.actions.black")}
+            style={blackButtonStyle}
+          >
+            <Moon size={theme.iconSize.lg} color={theme.colors.foreground} strokeWidth={2.5} />
+          </Pressable>
+        ) : (
+          <Button
+            testID="realtime-voice-black"
+            leftIcon={Moon}
+            onPress={handleBlack}
+            accessibilityLabel={t("realtimeVoice.actions.black")}
+          >
+            {t("realtimeVoice.blackScreen.button")}
+          </Button>
+        )}
 
         <Pressable
           onPress={onToggleMute}
@@ -167,12 +184,33 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,
   },
+  containerCompact: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    width: "100%",
+    minHeight: FOOTER_HEIGHT,
+    borderRadius: theme.borderRadius["2xl"],
+    gap: theme.spacing[1],
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
+    backgroundColor: theme.colors.surface1,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+  },
   meterContainer: {
     flex: 1,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: theme.spacing[1],
+  },
+  meterContainerCompact: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: theme.spacing[2],
+    minHeight: theme.spacing[6],
+    paddingHorizontal: theme.spacing[2],
   },
   listenLabel: {
     flexShrink: 1,
@@ -188,6 +226,11 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  actionsContainerCompact: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-evenly",
   },
   actionButton: {
     width: OVERLAY_BUTTON_SIZE,
@@ -205,7 +248,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.palette.red[600],
     borderColor: theme.colors.palette.red[800],
   },
-  endVoiceButton: {
+  neutralButton: {
     backgroundColor: theme.colors.surface0,
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.border,

@@ -8,6 +8,7 @@ Ending voice never cancels the run; only the agent's Stop does. Every voice-off 
 
 - The panel covers the composer toolbar, and with it the composer's Stop disc. So the panel shows that same element (the composer's `activeActionContent`) at its trailing edge while the agent runs. Keep it the composer's own control, not a copy: one Stop, one look, one cancel path.
 - End voice is neutral (a hang-up glyph on `surface0`), not red. Red in the panel means Stop the agent.
+- At phone width (`useIsCompactFormFactor()`) the panel has two rows: the meter with the live words or the listen state on top, and under it the buttons, each a 44 px round icon button, spaced evenly (mic route, Black as a moon, mute, End voice, Stop). In one row they did not fit: Stop was cut off past the panel's right edge, the meter was drawn over the mic button, and the live words had no room. Wider panels keep one row with Black's word. `realtime-voice-overlay.browser.test.tsx` checks the fit at 360, 390 and 412 px, also with text at 1.3×. Don't add a button or a word to the button row without that test passing.
 
 Check route: start a long mock run (`paseo run --provider mock --mode load-test`), open it on web at 390×844 and tap Enable Voice mode. The panel shows Black, mute, End voice, and the red Stop. Tap End voice: the panel closes and the agent stays `running` (`paseo ls -a --json`). Start voice again and tap Stop: the agent goes `idle`, voice stays on, and Stop leaves the panel. At desktop width, Ctrl+Shift+D twice turns voice on and off and the agent stays `running`.
 
@@ -138,7 +139,7 @@ On Android the talk panel has a microphone button before Black. It lists the pho
 
 - A route key is `phone` or `<kind>:<productName>`. The key survives reconnects; a device with no stable name collides with another of the same kind and name, which is acceptable for a phone.
 - A remembered device that is not connected is not an error: Android routing falls back to the automatic order (Bluetooth, then wired or USB, then the phone), and the Automatic row says which mic is missing. It is used again when it reconnects.
-- On a phone-width panel the button is the mic's icon and a chevron, no name: with the name, Black, mute and Stop no longer fit (Stop was pushed off the panel at 412 dp). Wider panels show the name. Don't add text to the panel row without checking it at 390 dp.
+- On a phone-width panel the button is the mic's icon and a small chevron in a 44 px circle, no name (see the two-row layout under "End voice and Stop"). Wider panels show the name.
 - Android 12+ selects with `setCommunicationDevice`. Below that, a Bluetooth pick starts SCO and the phone pick turns the speakerphone on.
 - The earpiece is left out: voice replies there are too quiet with the phone away from your ear.
 - iOS, web and desktop show no button: the OS or browser owns the input choice. The app also hides it on an Android binary that predates the native functions.
