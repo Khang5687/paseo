@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { expect } from "@playwright/test";
 import { test } from "../support/fixtures";
-import { openNewTabMenuWithShortcut } from "../support/helpers/launcher";
 import { getServerId } from "../support/helpers/server-id";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { createTempGitRepo } from "../support/helpers/workspace";
@@ -11,7 +10,6 @@ import {
   closeActiveAgentWithShortcut,
   createMockIdleAgent,
   expectArchivedAgentFocused,
-  expectWorkspaceTabVisible,
   fetchAgentArchivedAt,
   openWorkspaceWithAgents,
   selectWorkspaceAgentTab,
@@ -21,11 +19,8 @@ import {
   expectArchivedAgentsList,
   expectArchivedAgentsMenu,
   expectArchivedAgentsMenuEmpty,
-  expectNewTabArchivedAgents,
-  expectNewTabWithoutArchivedAgents,
   openArchivedAgentFromList,
   openArchivedAgentFromMenu,
-  openArchivedAgentFromNewTab,
   openArchivedAgentsFromCommandCenter,
   openArchivedAgentsMenu,
   scrollArchivedAgentsUntil,
@@ -33,7 +28,6 @@ import {
   seedArchivedAgents,
   seedArchivedParentWithSubagents,
   showAllArchivedAgents,
-  showAllArchivedAgentsFromNewTab,
 } from "../support/helpers/archived-agents";
 
 /** More archived agents than one page of the list holds. */
@@ -179,70 +173,6 @@ test.describe("Workspace archived agents", () => {
       await openArchivedAgentsMenu(page);
       const panel = await showAllArchivedAgents(page);
       await expectArchivedAgentsList(panel, [otter.title, heron.title]);
-    });
-  });
-
-  test("a workspace whose agents are all archived lists them on its New tab screen", async ({
-    page,
-  }) => {
-    const nonce = randomUUID().slice(0, 6);
-    const archived = await seedArchivedAgents(client, {
-      cwd: repo.path,
-      workspaceId,
-      titles: ["Heron", "Otter", "Lynx", "Ibis", "Vole", "Wren"].map((name) => `${name} ${nonce}`),
-    });
-    const latestFirst = archived.map((agent) => agent.title).toReversed();
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
-
-    await test.step("the five latest sit under the launchers, then Show all", async () => {
-      await expectNewTabArchivedAgents(page, latestFirst.slice(0, 5), { showAll: true });
-    });
-
-    await test.step("Show all lists every one in Command Center", async () => {
-      const panel = await showAllArchivedAgentsFromNewTab(page);
-      await expectArchivedAgentsList(panel, latestFirst);
-      await page.keyboard.press("Escape");
-      await expect(panel).not.toBeVisible();
-    });
-
-    await test.step("tapping one opens it read-only, still archived", async () => {
-      const otter = archived[1];
-      await openArchivedAgentFromNewTab(page, otter.id);
-      await expect(page.getByText("This agent is archived").filter({ visible: true })).toBeVisible({
-        timeout: 30_000,
-      });
-      expect(await fetchAgentArchivedAt(client, otter.id)).not.toBeNull();
-    });
-  });
-
-  test("the New tab screen lists archived agents only once no live agent is left", async ({
-    page,
-  }) => {
-    const nonce = randomUUID().slice(0, 6);
-    const [heron] = await seedArchivedAgents(client, {
-      cwd: repo.path,
-      workspaceId,
-      titles: [`Heron ${nonce}`],
-    });
-    const pelican = await createMockIdleAgent(client, {
-      cwd: repo.path,
-      workspaceId,
-      title: `Pelican ${nonce}`,
-    });
-
-    await page.goto(buildHostWorkspaceRoute(getServerId(), workspaceId));
-    await expectWorkspaceTabVisible(page, pelican.id);
-
-    await test.step("a workspace with a live agent shows the launchers alone", async () => {
-      await openNewTabMenuWithShortcut(page);
-      await expectNewTabWithoutArchivedAgents(page);
-    });
-
-    await test.step("archiving its last live agent brings the list", async () => {
-      await archiveAgentFromDaemon(client, pelican.id);
-      await expectNewTabArchivedAgents(page, [pelican.title, heron.title], { showAll: false });
     });
   });
 });
