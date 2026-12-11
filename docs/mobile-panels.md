@@ -135,10 +135,18 @@ definition, no longer eligible to begin.
   sidebar chip row passed the close pan's ref through it, Android copied the whole gesture into the
   handler config, and the app ran out of memory at launch with its JS thread stuck in
   `createGestureHandler`.
-- A `Gesture.Native()` that blocks a panel gesture needs `.shouldCancelWhenOutside(false)`. On
-  Android it defaults to `true`, so the scroller's handler cancels when the finger leaves its view,
-  and the panel gesture it was blocking activates mid-drag. A sideways drag on the sidebar chip row
-  that slid down onto the list closed the sidebar this way.
+- A `Gesture.Native()` that blocks a panel gesture needs `.disallowInterruption(true)` and
+  `.shouldCancelWhenOutside(false)`; `usePanelAwareHorizontalScrollGesture` sets both, so prefer
+  `components/ui/scroll-view` over a gesture of your own. Blocking only makes the panel gesture
+  wait: when the scroller's handler is cancelled instead of ending, the wait is over and the panel
+  gesture activates mid-drag. On Android two things cancel it. The finger leaving its view
+  (`shouldCancelWhenOutside` defaults to `true` there). And a vertical scroller around it taking the
+  touch once the finger drifts down: Gesture Handler asks that scroller directly, so
+  `requestDisallowInterceptTouchEvent` does not stop it, and its activation cancels every handler
+  without `disallowInterruption`. The pan runs alongside the vertical scroller
+  (`SidebarListScroll`'s `simultaneousHandlers`), so it then follows the finger. The sidebar chip
+  row had its own gesture with only `shouldCancelWhenOutside(false)`; once the phone sidebar became
+  one scrolling list, a sideways drag on it that drifted down moved the sidebar.
 - Sidebars render through `MobilePanelOverlay` inside one persistent `RegionSlot` (`packages/app/src/shell-layout/region-slot.tsx`); do not duplicate overlay lifecycle or motion styles in sidebar components. One persistent `LeftSidebar` switches `dock <-> overlay <-> hidden` in place across 600pt crossings so scroll offsets and RNGH gesture hosts survive Android in-place resizes. App chrome owns mounting and presentation; settled panel activity owns overlay work. Idle dock widths are committed synchronously by React from `ShellLayout`; `ResizableDockFrame` attaches Reanimated width only during an active resize-handle drag so `AnimatedPropsRegistry` never overrides a rotation or toggle width. On native, `react-native-screens` (`RNSScreenComponentDescriptor::adopt`) sizes each `<Screen>` from native `frameSize` rather than its parent View, so `ThemedStack`'s `screenLayout` renders `<CenterSlot>` inside each leaf `<Screen>` boundary (skipping `nestedNavigatorScreens`, whose inner `ThemedStack` owns its own leaf screens) to pin the idle settled center-row width from `ShellLayout` on Frame 1 across Workspace, Settings, Schedules, Projects, and Open Project; `CenterSlotActiveContext` prevents any nested `ThemedStack` inside an already-pinned screen from over-pinning a narrower sub-pane. Keep the native overlay laid out while hidden, as on compact layouts.
 - The overlay's backdrop covers the whole window; safe-area padding applies to the sidebar and
   workspace content only. It closes by swiping back, tapping the backdrop, or picking a destination:
