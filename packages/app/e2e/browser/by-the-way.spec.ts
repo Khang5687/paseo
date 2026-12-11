@@ -6,6 +6,7 @@ import {
 } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { expectWorkspaceTabVisible } from "../support/helpers/archive-tab";
+import { closeSheet, sheetHeader } from "../support/helpers/sheet";
 
 async function withReadyMockAgent(
   page: Page,
@@ -72,9 +73,12 @@ test.describe("By the way", () => {
       await submitMessageWithButton(page, "/btw what is left?");
       await expect(page.getByTestId("btw-panel")).toBeVisible({ timeout: 30_000 });
       await expectAnswered(page, "what is left?");
+      // The sheet's own header carries the title and Close; the panel adds no second one.
+      await expect(sheetHeader(page, "By the way")).toBeVisible();
+      await expect(page.getByTestId("btw-hide")).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath("by-the-way-phone-sheet.png") });
 
-      await page.getByTestId("btw-hide").click();
+      await closeSheet(page, "By the way");
       await expect(page.getByTestId("btw-panel")).toHaveCount(0, { timeout: 10_000 });
 
       await page.getByTestId("btw-chip").click();
