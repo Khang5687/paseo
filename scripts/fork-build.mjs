@@ -9,6 +9,7 @@
 //   --no-github    check here instead of on GitHub Actions
 //   --no-android   skip the APK
 //   --no-mac-publish   do not put the Mac app on the GitHub `mac-updates` release
+//   --no-ios       do not start the iPhone build (fork-ios-ipa.yml) on GitHub Actions
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
 //
 // 1. Free disk must be at least 8 GB.
@@ -33,6 +34,9 @@
 // 7. A record that offers the Mac app also goes to the GitHub release `mac-updates`
 //    (scripts/fork-mac-publish.mjs) for Macs that cannot reach this host. A failure is one
 //    summary line, never a failed build.
+// 8. A new feed record also starts the iPhone build on GitHub Actions (.github/workflows/
+//    fork-ios-ipa.yml), which publishes to the `ios-updates` release when app files changed. The
+//    build only starts it; a dispatch GitHub refuses is one summary line, never a failed build.
 //
 // Logs and the summary go to ~/.paseo-fork-build/<time>/. Exit codes: 0 pushed and every build
 // passed, 1 something failed (see the summary), 4 not enough disk. When PASEO_FORK_BUILD_RESULT
@@ -46,16 +50,19 @@ import { parseArgs } from "node:util";
 import {
   ANDROID_MIN_FREE_GB,
   createTimer,
+  dispatchFailureReason,
   formatSeconds,
   freeGb,
   checkoutProblem,
   gitRoot,
+  IOS_IPA_WORKFLOW,
   MIN_FREE_GB,
   planBuilds,
   GITHUB_CHECK_WORKFLOW,
 } from "./fork-build-lib.mjs";
 import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
 import { loadFeatures } from "./fork-lib.mjs";
+import { REPO } from "./fork-release-lib.mjs";
 import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
 
 const { values: args } = parseArgs({
@@ -65,6 +72,7 @@ const { values: args } = parseArgs({
     "no-android": { type: "boolean", default: false },
     "no-github": { type: "boolean", default: false },
     "no-mac-publish": { type: "boolean", default: false },
+    "no-ios": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
 });
@@ -456,6 +464,33 @@ if (feedRecord?.mac && !args["no-mac-publish"]) {
     published.status === 0
       ? `- Mac app on GitHub: published to the mac-updates release.`
       : `- Mac app on GitHub: NOT published (${(published.stderr ?? "").trim().split("\n").pop() || published.error}); see ${publishLog}.`,
+  );
+}
+
+// 8. The iPhone app on GitHub (docs/fork-updates.md "iPhone feed"). Only started here; the
+// workflow skips the build when no app file changed, and its result is on its run page.
+if (feedRecord && !args["no-ios"]) {
+  const dispatch = spawnSync(
+    "gh",
+    [
+      "workflow",
+      "run",
+      IOS_IPA_WORKFLOW,
+      "--repo",
+      REPO,
+      "--ref",
+      "main",
+      "-f",
+      `sha=${feedRecord.sha}`,
+      "-f",
+      `build=${stamp}`,
+    ],
+    { cwd: root, encoding: "utf8" },
+  );
+  summary.push(
+    dispatch.status === 0
+      ? `- iPhone app: build started on GitHub Actions (${IOS_IPA_WORKFLOW}, run "Fork iPhone IPA ${stamp}").`
+      : `- iPhone app: NOT started (${dispatchFailureReason(`${dispatch.stderr ?? ""}${dispatch.error ?? ""}`, IOS_IPA_WORKFLOW)}).`,
   );
 }
 summary.push(
