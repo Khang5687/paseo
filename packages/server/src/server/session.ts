@@ -256,12 +256,13 @@ import {
   setProjectCustomIcon,
 } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
-import type { VoiceSessionOptions } from "./session/voice/voice-session.js";
+import type { VoiceSessionHost, VoiceSessionOptions } from "./session/voice/voice-session.js";
 import {
   buildVoiceChatDirectory,
   type VoiceChatProject,
 } from "@getpaseo/protocol/voice/chat-directory";
 import { createVoiceSideHelper } from "./session/voice/voice-side-helper.js";
+import { askVoiceSideTopic } from "./session/voice/voice-side-topic.js";
 import { runVoiceHelperAction } from "./session/voice/voice-helper-actions.js";
 import { spokenAttachmentRefs } from "./session/voice/voice-attach-media.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
@@ -1815,6 +1816,7 @@ export class Session {
               },
               logger: this.sessionLogger,
             }),
+          ...this.voiceSideTopicHost(),
         },
         logger: this.sessionLogger,
         sessionId: this.sessionId,
@@ -4498,6 +4500,13 @@ export class Session {
   private requireSideTopics(): SideTopicsService {
     if (!this.sideTopics) throw new Error("Side topics are not available on this host");
     return this.sideTopics;
+  }
+
+  /** Voice asks side topics only on a host that has them; without one it uses the side helper. */
+  private voiceSideTopicHost(): Pick<VoiceSessionHost, "askSideTopic"> {
+    const sideTopics = this.sideTopics;
+    if (!sideTopics) return {};
+    return { askSideTopic: (input) => askVoiceSideTopic(sideTopics, input) };
   }
 
   private async handleSideTopicsList(

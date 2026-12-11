@@ -133,6 +133,16 @@ The pause matters: "Paseo app crashes on start" has none and goes to the agent a
 
 Pick the model in **Settings > Voice > Answers "Paseo, …"**, or set `features.voiceMode.sideHelperModel` to `<provider>/<model>`. The default is `omp/anthropic/claude-haiku-5-5`. Each question is one model call with up to about 6,000 tokens of chat data, so it counts against that provider's usage. The row appears once the host runs a version that supports it.
 
+### Asking a chat by the way
+
+"Paseo, ask food scan why is the scan slow?" asks that chat a side question without stopping it. A read-only copy of the chat answers, and Paseo reads the answer out. The question and answer also show in the chat's **By the way** panel. Name the chat like you would in "go to" ("fitup", "fitup food scan", or "this chat"); a comma after the name helps when the question starts with a word that could be part of it.
+
+- Within 2 minutes of an answer, start with "and…" or "what about…" ("and the cache?") to follow up with the same copy. "Paseo," in front works too.
+- Say "new question" to start a fresh topic in the same chat: "new question, who wrote the cache?", or "new question" alone and then the question.
+- The first answer reads the whole chat, so it can take a while. Paseo says "One sec." first; after 2 minutes it stops waiting and says the answer will be in By the way.
+- Long answers are cut after a few sentences; the rest is in the panel.
+- After 2 minutes, "and…" is plain talk for the agent again.
+
 ## Speaking Speed
 
 Paseo reads answers at 1.2x by default. Pick **Normal**, **1.2x** or **1.4x** in **Settings > Voice > Speaking speed**, or set `features.voiceMode.speechSpeed` (a number from 0.5 to 2, 1 is normal). The change applies from the next sentence, even while voice is on. The same value drives every speech provider: the local voice and OpenAI both get it, so it carries over when you change the voice provider. A local `features.voiceMode.tts.speed` or `PASEO_VOICE_LOCAL_TTS_SPEED` set before this setting existed is used until you pick a speed. The row appears once the host runs a version that supports it.

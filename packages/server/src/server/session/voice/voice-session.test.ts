@@ -18,6 +18,7 @@ import {
   type VoiceNavMemory,
 } from "./voice-navigate.js";
 import { SIDE_HELPER_TIMEOUT_MS, SIDE_HELPER_WAIT_MS } from "./voice-side-helper.js";
+import { SIDE_TOPIC_FOLLOW_UP_MS, SIDE_TOPIC_NEW_SPEECH } from "./voice-side-topic.js";
 import type { VoiceMediaPick } from "./voice-attach-media.js";
 import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import {
@@ -2295,6 +2296,118 @@ describe("VoiceSession side helper", () => {
     await sayTurn(detector, sttSession, "Yes please.", "segment-3");
     await vi.waitFor(() => expect(runSideHelperAction).toHaveBeenCalledWith(sendAction));
     expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  // By the way side topics by voice (docs/by-the-way.md#by-voice).
+  type AskTopic = NonNullable<VoiceSessionHost["askSideTopic"]>;
+
+  async function startTopicSession() {
+    const setup = await startHelperSession(async () => speech("Helper answer."));
+    let made = 0;
+    const askSideTopic = vi.fn<AskTopic>(async (input) => ({
+      topicId: input.topicId ?? `topic-${++made}`,
+      answer: `Answer to ${input.question}`,
+    }));
+    setup.host.askSideTopic = askSideTopic;
+    return { ...setup, askSideTopic };
+  }
+
+  test("'Paseo, ask <chat> …' asks a side topic, and 'and…' follows up in the same one", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host, askSideHelper, askSideTopic } =
+      await startTopicSession();
+
+    await sayTurn(detector, sttSession, "Paseo, ask food scan why is the scan slow?", "s-1");
+    await vi.waitFor(() =>
+      expect(spokenAnnouncements(host)).toEqual(["Answer to why is the scan slow?"]),
+    );
+    expect(askSideTopic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        agentId: SCAN_CHAT_ID,
+        topicId: null,
+        question: "why is the scan slow?",
+      }),
+    );
+
+    await sayTurn(detector, sttSession, "And the cache?", "s-2");
+    await vi.waitFor(() =>
+      expect(spokenAnnouncements(host).at(-1)).toBe("Answer to And the cache?"),
+    );
+    expect(askSideTopic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ agentId: SCAN_CHAT_ID, topicId: "topic-1" }),
+    );
+
+    await sayTurn(detector, sttSession, "Paseo, what about the tests?", "s-3");
+    await vi.waitFor(() => expect(askSideTopic).toHaveBeenCalledTimes(3));
+    expect(askSideTopic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topicId: "topic-1", question: "what about the tests?" }),
+    );
+
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    expect(askSideHelper).not.toHaveBeenCalled();
+    await voiceSession.cleanup();
+  });
+
+  test("past two minutes 'and…' is talk for the chat again", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host, askSideTopic } = await startTopicSession();
+
+    await sayTurn(detector, sttSession, "Paseo, ask food scan, why is it slow?", "s-1");
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(SIDE_TOPIC_FOLLOW_UP_MS + 1_000);
+
+    await sayTurn(detector, sttSession, "And also run the tests.", "s-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "And also run the tests." },
+    ]);
+    expect(askSideTopic).toHaveBeenCalledTimes(1);
+    await voiceSession.cleanup();
+  });
+
+  test("'new question' starts a fresh topic in the same chat", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host, askSideTopic } = await startTopicSession();
+
+    await sayTurn(detector, sttSession, "Paseo, ask food scan why is it slow?", "s-1");
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toHaveLength(1));
+
+    await sayTurn(detector, sttSession, "New question.", "s-2");
+    await vi.waitFor(() => expect(spokenAnnouncements(host).at(-1)).toBe(SIDE_TOPIC_NEW_SPEECH));
+    await sayTurn(detector, sttSession, "Who wrote the cache?", "s-3");
+    await vi.waitFor(() => expect(askSideTopic).toHaveBeenCalledTimes(2));
+    expect(askSideTopic).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        agentId: SCAN_CHAT_ID,
+        topicId: null,
+        question: "Who wrote the cache?",
+      }),
+    );
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toHaveLength(3));
+
+    await sayTurn(detector, sttSession, "New question, is it fixed?", "s-4");
+    await vi.waitFor(() => expect(askSideTopic).toHaveBeenCalledTimes(3));
+    expect(askSideTopic).toHaveBeenLastCalledWith(
+      expect.objectContaining({ topicId: null, question: "is it fixed?" }),
+    );
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([]);
+    await voiceSession.cleanup();
+  });
+
+  test("'ask' with no chat of that name stays a side helper question", async () => {
+    vi.useFakeTimers();
+    const { voiceSession, detector, sttSession, host, askSideHelper, askSideTopic } =
+      await startTopicSession();
+
+    await sayTurn(detector, sttSession, "Paseo, ask zebra about the weather.", "s-1");
+    await vi.waitFor(() => expect(spokenAnnouncements(host)).toEqual(["Helper answer."]));
+    expect(askSideHelper).toHaveBeenCalledWith(
+      expect.objectContaining({ question: "ask zebra about the weather." }),
+    );
+    expect(askSideTopic).not.toHaveBeenCalled();
     await voiceSession.cleanup();
   });
 });

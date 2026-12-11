@@ -52,6 +52,27 @@ It runs its own `AskAgentThreads` pool, so side copies are the same kind of copy
   first message. It has full power. The topic's copy closes; the topic stays as `moved` with a
   link to the new chat until you close it.
 
+## By voice
+
+"Paseo, ask <chat> <question>" starts a topic and speaks the answer (user behavior:
+[public-docs/voice.md](../public-docs/voice.md#asking-a-chat-by-the-way)). The pieces:
+
+- `VoiceSession.startAskChat` runs inside the side helper's "Paseo, ..." route, before the side
+  helper model. A name that matches no chat here leaves the question to the side helper, so "ask"
+  in a normal helper question still works. Only this host's chats: a side topic lives on the
+  chat's daemon, and voice cannot reach another host's service.
+- The chat name is split from the question by scoring each split of up to 6 words with the go-to
+  matcher (`resolveAskChat` in `session/voice/voice-side-topic.ts`); the longer name wins a tie, a
+  comma ends the name, and a project named alone means its newest chat.
+- `VoiceSession.sideTopicThread` keeps the last spoken topic for 2 minutes after its answer.
+  "and…" and "what about…" in that window follow up in it, with or without "Paseo,"; "new
+  question" starts a fresh topic in the same chat (alone, it waits for the next words). This
+  check runs before "Paseo, ..." routing and counts as a voice command, so a held message is sent
+  first. The cost of the window: plain "and…" talk to the agent inside it goes to the side topic.
+- The wait is 2 minutes, not the side helper's 20 s: a first answer reads the whole chat (6.4 s
+  on a 147k-token chat, longer on a busy host). Past it voice says the answer will be in the panel;
+  the copy still answers. Spoken answers stop near 600 characters at a sentence end.
+
 ## Check route
 
 1. Start a dev daemon and the web app; open a chat that is working.
@@ -61,5 +82,12 @@ It runs its own `AskAgentThreads` pool, so side copies are the same kind of copy
 4. Ask 4 topics; the first one shows "Copy closed: …" and its next question shows "Fresh copy of
    … handed over".
 5. At 390×844 the panel is a bottom sheet reached from the chip.
+6. By voice, with the isolated daemon and spliced Kokoro clips as in
+   [voice-side-helper.md](voice-side-helper.md#checking-it-again): say "Paseo, ask <chat>, why is
+   it slow?", then "And the cache?", then "New question, who wrote it?". Expect three spoken
+   answers, the panel showing one topic with two questions and a second topic, and no
+   `user_message` in the chat voice is on.
 
-Daemon tests: `packages/server/src/server/side-topics/side-topics-service.test.ts`.
+Daemon tests: `packages/server/src/server/side-topics/side-topics-service.test.ts`; voice:
+`session/voice/voice-side-topic.test.ts` and the side topic tests in the "VoiceSession side
+helper" block of `session/voice/voice-session.test.ts`.
