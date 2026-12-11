@@ -183,6 +183,7 @@ import type {
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
   VoiceAttachMediaResponsePayload,
+  WorkspaceOpenWorkChat,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentOptionControl,
@@ -1075,6 +1076,23 @@ export interface AgentTimelineSearchOptions {
 export type AgentTimelineSearchPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.search.response" }
+>["payload"];
+
+export type AgentMessagesSearchFilter = NonNullable<
+  Extract<SessionInboundMessage, { type: "agent.messages.search.request" }>["filter"]
+>;
+
+export interface AgentMessagesSearchOptions {
+  query: string;
+  filter?: AgentMessagesSearchFilter;
+  limit?: number;
+  cursor?: number;
+  timeout?: number;
+}
+
+export type AgentMessagesSearchPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.messages.search.response" }
 >["payload"];
 
 export type AgentTimelinePromptIndexPayload = Extract<
@@ -5267,6 +5285,41 @@ export class DaemonClientCore {
     }
   }
 
+  /**
+   * The chats of each workspace whose newest reply still lists open work; clean workspaces are
+   * left out. Needs `features.saveBeforeArchive`.
+   */
+  async getWorkspaceOpenWork(
+    workspaceIds: string[],
+    requestId?: string,
+  ): Promise<Array<{ workspaceId: string; chats: WorkspaceOpenWorkChat[] }>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.get_open_work.response">(
+        {
+          requestId,
+          message: { type: "workspace.archive.get_open_work.request", workspaceIds },
+        },
+      );
+    if (payload.error) throw new Error(payload.error);
+    return payload.workspaces;
+  }
+
+  /**
+   * Has the host save each workspace's chats, then archive it; returns once the saves started.
+   * The workspace's `archiveSave` shows the progress. Needs `features.saveBeforeArchive`.
+   */
+  async saveAndArchiveWorkspaces(workspaceIds: string[], requestId?: string): Promise<string[]> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.save_and_archive.response">(
+        {
+          requestId,
+          message: { type: "workspace.archive.save_and_archive.request", workspaceIds },
+        },
+      );
+    if (payload.error) throw new Error(payload.error);
+    return payload.started;
+  }
+
   async resumeAgent(
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
@@ -5434,6 +5487,25 @@ export class DaemonClientCore {
       requestId,
       message: { type: "agent.timeline.search.request", requestId, agentId, query, cursor },
       responseType: "agent.timeline.search.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
+  /** Searches every chat on the host. Gate on `server_info.features.messageSearch`. */
+  async searchAgentMessages({
+    query,
+    filter,
+    limit,
+    cursor,
+    timeout,
+  }: AgentMessagesSearchOptions): Promise<AgentMessagesSearchPayload> {
+    const requestId = this.createRequestId();
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "agent.messages.search.request", requestId, query, filter, limit, cursor },
+      responseType: "agent.messages.search.response",
+      ...(timeout !== undefined ? { timeout } : {}),
     });
     if (payload.error) throw new Error(payload.error);
     return payload;

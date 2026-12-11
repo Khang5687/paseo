@@ -280,14 +280,18 @@ export function createPluginWorker(options: {
     ) {
       throw new Error(`Invalid usage source: ${source.id}`);
     }
-    if (source.action !== undefined && !isUsageSourceAction(source.action)) {
+    if (!isOptionalUsageSourceAction(source.action)) {
       throw new Error(`Invalid usage source action: ${source.id}`);
+    }
+    if (!isOptionalUsageSourceReplacements(source.replaces)) {
+      throw new Error(`Invalid usage source replaces: ${source.id}`);
     }
     if (usageSources.has(id)) throw new Error(`Duplicate usage source: ${id}`);
     usageSources.set(id, { ...source, id });
   }
 
-  function isUsageSourceAction(action: unknown): boolean {
+  function isOptionalUsageSourceAction(action: unknown): boolean {
+    if (action === undefined) return true;
     if (typeof action !== "object" || action === null) return false;
     const { label, screenId } = action as Record<string, unknown>;
     return (
@@ -296,6 +300,21 @@ export function createPluginWorker(options: {
       typeof screenId === "string" &&
       screenId.trim() !== ""
     );
+  }
+
+  function isOptionalUsageSourceReplacements(replaces: unknown): boolean {
+    if (replaces === undefined) return true;
+    if (!Array.isArray(replaces)) return false;
+    return replaces.every((replacement: unknown) => {
+      if (typeof replacement !== "object" || replacement === null) return false;
+      const { sourceId, accountKeyPrefix } = replacement as Record<string, unknown>;
+      return (
+        typeof sourceId === "string" &&
+        sourceId.trim() !== "" &&
+        (accountKeyPrefix === undefined ||
+          (typeof accountKeyPrefix === "string" && accountKeyPrefix !== ""))
+      );
+    });
   }
 
   function worktreeManagerCapabilities() {
@@ -647,6 +666,10 @@ export function createPluginWorker(options: {
           action: source.action
             ? { label: source.action.label, screenId: source.action.screenId }
             : undefined,
+          replaces: source.replaces?.map(({ sourceId, accountKeyPrefix }) => ({
+            sourceId,
+            ...(accountKeyPrefix === undefined ? {} : { accountKeyPrefix }),
+          })),
           icon: source.icon
             ? await readPluginProviderIcon(message.pluginDirectory, source.icon)
             : undefined,

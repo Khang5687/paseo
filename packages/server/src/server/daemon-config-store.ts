@@ -56,6 +56,7 @@ interface SupportedMutableConfigPatch {
   idleRuntimeCleanup?: boolean;
   draftHistoryRetentionDays?: number;
   spendWarning?: SpendWarningConfig;
+  messageSearchBackfill?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   appendSystemPrompt?: string;
@@ -365,6 +366,7 @@ const RELOADABLE_PATHS = [
   "agents.idleRuntimeCleanup",
   "agents.draftHistoryRetentionDays",
   "agents.spendWarning",
+  "agents.messageSearchBackfill",
   "agents.resumeOnStartup",
   "agents.resumePrompt",
   "agents.providers",
@@ -401,6 +403,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["agents.idleRuntimeCleanup", "idleRuntimeCleanup"],
   ["agents.draftHistoryRetentionDays", "draftHistoryRetentionDays"],
   ["agents.spendWarning", "spendWarning"],
+  ["agents.messageSearchBackfill", "messageSearchBackfill"],
   ["agents.resumeOnStartup", "resumeOnStartup"],
   ["agents.resumePrompt", "resumePrompt"],
   ["agents.providers", "providers"],
@@ -607,6 +610,9 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
       : {}),
     ...agentHousekeepingPatch(patch),
     ...(patch.spendWarning !== undefined ? { spendWarning: patch.spendWarning } : {}),
+    ...(patch.messageSearchBackfill !== undefined
+      ? { messageSearchBackfill: patch.messageSearchBackfill }
+      : {}),
     ...(patch.appendSystemPrompt !== undefined
       ? { appendSystemPrompt: patch.appendSystemPrompt }
       : {}),
@@ -1253,6 +1259,7 @@ function mergeMutableAgentPatch(
     patch.skills === undefined &&
     !hasRestartRecoveryPatch(patch) &&
     Object.keys(housekeeping).length === 0 &&
+    patch.messageSearchBackfill === undefined &&
     removeProviders.length === 0
   ) {
     return persistedAgents;
@@ -1287,6 +1294,9 @@ function mergeMutableAgentPatch(
   // A partial edit (only the amount) keeps the other spend warning fields on disk.
   if (patch.spendWarning !== undefined) {
     next["spendWarning"] = { ...persistedAgents?.spendWarning, ...patch.spendWarning };
+  }
+  if (patch.messageSearchBackfill !== undefined) {
+    next["messageSearchBackfill"] = patch.messageSearchBackfill;
   }
 
   Object.assign(next, restartRecoveryPatch(patch), housekeeping);

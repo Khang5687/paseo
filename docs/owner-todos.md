@@ -33,6 +33,9 @@ Left to do:
   one line ("Noted for the full report"); without this rule each of those would wipe the list.
 - Hidden (`background`) agents are skipped, the same gate open ❓ questions use.
 
+Archiving a workspace reads the same section with a wider rule, every item and not only yours, and
+asks to save the chat first: [Save before archive](save-before-archive.md).
+
 An item that names `C19` gets a Run button for the command the agent gave as `C19: what it does`
 with a fenced block (or an inline `` `command` ``) right under it, in this reply or an earlier
 one. An item naming several commands gets one button each, labelled `C19`, `C20`; with one it reads

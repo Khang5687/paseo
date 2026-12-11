@@ -66,6 +66,7 @@ import { DefaultOutputStyleCard } from "./default-output-style-card";
 import { HostAgentToolsRow } from "./agent-tools-row";
 import { RestartRecoveryRow } from "./restart-recovery-card";
 import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
+import { MessageSearchBackfillRow } from "./message-search-backfill-card";
 import { DraftHistoryRetentionCard } from "./draft-history-retention-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
 
@@ -398,9 +399,14 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsResume = useHostFeature(serverId, "resumeOnStartupSetting");
   const supportsIdleCleanup = useHostFeature(serverId, "idleRuntimeCleanupSetting");
+  const supportsMessageSearch = useHostFeature(serverId, "messageSearch");
   const { config } = useDaemonConfig(serverId);
 
-  if (!isConnected || !config || (!supportsResume && !supportsIdleCleanup)) {
+  if (
+    !isConnected ||
+    !config ||
+    (!supportsResume && !supportsIdleCleanup && !supportsMessageSearch)
+  ) {
     return null;
   }
 
@@ -409,6 +415,7 @@ function HostAgentRuntimeSection({ serverId }: { serverId: string }) {
       <SettingsCard>
         {supportsResume ? <RestartRecoveryRow serverId={serverId} /> : null}
         {supportsIdleCleanup ? <IdleRuntimeCleanupRow serverId={serverId} /> : null}
+        {supportsMessageSearch ? <MessageSearchBackfillRow serverId={serverId} /> : null}
       </SettingsCard>
     </SettingsSection>
   );

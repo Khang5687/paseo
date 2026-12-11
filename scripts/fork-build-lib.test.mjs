@@ -170,6 +170,10 @@ test("a dispatch GitHub refuses or cannot reach names its reason, and every reas
     /fork-check\.yml is not on origin main yet/,
   );
   assert.match(
+    dispatchFailureReason("HTTP 404: Not Found", "fork-ios-ipa.yml"),
+    /fork-ios-ipa\.yml is not on origin main yet/,
+  );
+  assert.match(
     dispatchFailureReason(
       "HTTP 404: Not Found (https://api.github.com/repos/o/r/actions/workflows/fork-check.yml)",
     ),

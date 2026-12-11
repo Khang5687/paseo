@@ -625,6 +625,7 @@ export type ResolvedDaemonSettings = Pick<
   | "idleRuntimeCleanup"
   | "draftHistoryRetentionDays"
   | "spendWarning"
+  | "messageSearchBackfill"
   | "resumeOnStartup"
   | "resumePrompt"
   | "providerCatalogRefreshTimeoutMs"
@@ -716,6 +717,7 @@ export function resolveReloadableConfig(
     relayEnabled: relay.enabled,
     relayRequireProtectedSecurity: relay.requireProtectedSecurity,
     ...resolveAgentRuntimeConfig(persisted.agents),
+    ...resolveMessageSearchConfig(persisted.agents),
     ...resolveRestartRecoveryConfig(persisted.agents),
     providerOverrides: extractProviderOverrides(
       persisted.agents?.providers as Record<string, unknown> | undefined,
@@ -874,4 +876,9 @@ function resolveRestartRecoveryConfig(agents: PersistedConfig["agents"]) {
     resumeOnStartup: agents?.resumeOnStartup ?? false,
     resumePrompt: agents?.resumePrompt ?? "Resume working.",
   };
+}
+
+/** Reading old chats in for search is on unless the owner turned it off. */
+function resolveMessageSearchConfig(agents: PersistedConfig["agents"]) {
+  return { messageSearchBackfill: agents?.messageSearchBackfill ?? true };
 }

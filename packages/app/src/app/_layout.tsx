@@ -79,6 +79,7 @@ import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-short
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
 import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
+import { SaveBeforeArchiveHost } from "@/workspace/save-before-archive";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { NoteComposerHost } from "@/notes/composer/note-composer-host";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
@@ -582,6 +583,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <AddProjectFlowHost />
         <HostChooserModal />
         <FileLinkChooserSheet />
+        <SaveBeforeArchiveHost />
         <HostConfirmationSheet />
         <NoteComposerHost />
         <ExternalProtocolPromptSheet />

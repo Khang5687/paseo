@@ -5,6 +5,7 @@ import {
   type UsageBalance,
   type UsageScope,
   type UsageWindow,
+  type UsageSourceReplacement,
 } from "@getpaseo/plugin/server/usage";
 import { z } from "zod";
 import type { Logger } from "pino";
@@ -31,6 +32,8 @@ export interface UsageSource {
   cacheTtlMs?: number;
   /** A button on every card of this source that opens one of its plugin's screens. */
   action?: UsageReportEntry["action"];
+  /** Other sources' cards this source repeats, hidden from the host list while it is registered. */
+  replaces?: readonly UsageSourceReplacement[];
   discover(scope: UsageScope): Promise<unknown>;
   fetch(input: unknown): Promise<unknown>;
 }
@@ -701,8 +704,9 @@ export class UsageSourceRegistry {
         }
 
         const sourceKnown = this.mergeSourceKnown(source.id);
+        // Cards another source repeats are left out before fetching, so they cost no fetch.
         return this.fetchReportEntries(
-          [...sourceKnown.keys()],
+          [...sourceKnown.keys()].filter((id) => !this.isReplaced(source.id, id)),
           sourceKnown,
           options,
           checkProvider,
@@ -727,6 +731,19 @@ export class UsageSourceRegistry {
     }
     this.mergeKnown();
     return perSource.flat();
+  }
+
+  /** Whether another registered source declares that it repeats this host-list card. */
+  private isReplaced(sourceId: string, id: string): boolean {
+    const key = id.slice(sourceId.length + 1);
+    for (const source of this.sources.values()) {
+      if (source.id === sourceId) continue;
+      for (const replacement of source.replaces ?? []) {
+        if (replacement.sourceId === sourceId && key.startsWith(replacement.accountKeyPrefix ?? ""))
+          return true;
+      }
+    }
+    return false;
   }
 
   /** Resolve launch scopes without adding their accounts to the host usage list. */

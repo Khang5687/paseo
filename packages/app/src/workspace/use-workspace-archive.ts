@@ -23,6 +23,7 @@ import {
   type WorkspaceArchiveConfirmContext,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
+import { checkSaveBeforeArchive } from "@/workspace/save-before-archive";
 
 export function purgeArchivedWorkspaceState(input: {
   serverId: string;
@@ -111,8 +112,12 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   );
 
   // Ask the host what the archive would lose. The sidebar may not have loaded Git status.
+  // `skipPlainConfirm`: you already chose "Archive now" in the save-before-archive box.
   const confirmWorktreeArchive = useCallback(
-    async (context: WorkspaceArchiveConfirmContext): Promise<{ force: boolean } | null> => {
+    async (
+      context: WorkspaceArchiveConfirmContext,
+      skipPlainConfirm: boolean,
+    ): Promise<{ force: boolean } | null> => {
       const client = getHostRuntimeStore().getClient(serverId);
       if (!client) {
         toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
@@ -132,6 +137,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       const confirmation = { workspaceName: name, diffStat, ...risk };
       // A risky worktree gets its own warning; a clean one gets the plain confirmation.
       if (buildWorktreeArchiveConfirmationMessage(confirmation, warningLabels) === null) {
+        if (skipPlainConfirm) return { force: false };
         context.onAwaitingConfirmation();
         return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
       }
@@ -163,21 +169,43 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   );
 
   const archive = useCallback(() => {
-    // Every archive asks first: a worktree after its host reports what removing it would lose.
+    // Every archive asks first: "save it first?" when a chat still lists open work, then a
+    // worktree after its host reports what removing it would lose.
     void runWorkspaceArchiveAttempt({
       workspace: { serverId, workspaceId },
-      confirm:
-        workspaceKind === "worktree"
-          ? confirmWorktreeArchive
-          : async (context) => {
-              context.onAwaitingConfirmation();
-              return (await confirmArchive({ subject: "workspace", name }))
-                ? { force: false }
-                : null;
-            },
+      confirm: async (context) => {
+        const client = getHostRuntimeStore().getClient(serverId);
+        if (!client) {
+          toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
+          return null;
+        }
+        const step = await checkSaveBeforeArchive({
+          serverId,
+          workspaceId,
+          name,
+          client,
+          toast,
+          onAwaitingConfirmation: context.onAwaitingConfirmation,
+        });
+        if (step === "stop") return null;
+        const skipPlainConfirm = step === "archive-now";
+        if (workspaceKind === "worktree") return confirmWorktreeArchive(context, skipPlainConfirm);
+        if (skipPlainConfirm) return { force: false };
+        context.onAwaitingConfirmation();
+        return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
+      },
       archive: archiveWorkspaceRecord,
     });
-  }, [archiveWorkspaceRecord, confirmWorktreeArchive, name, serverId, workspaceId, workspaceKind]);
+  }, [
+    archiveWorkspaceRecord,
+    confirmWorktreeArchive,
+    name,
+    serverId,
+    t,
+    toast,
+    workspaceId,
+    workspaceKind,
+  ]);
 
   return {
     archive,

@@ -59,6 +59,10 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   // Checkout branch (null when not a git checkout or detached HEAD).
   currentBranch: string | null;
   archivingAt: string | null;
+  /** Fork (docs/save-before-archive.md): the host saves the chats before archiving, or failed to. */
+  archiveSaveStatus?: "saving" | "failed" | null;
+  /** Why the save failed; null otherwise. */
+  archiveSaveReason?: string | null;
   diffStat: { additions: number; deletions: number } | null;
   prHint: PrHint | null;
   archiveHasUncommittedChanges: boolean | null;
@@ -180,6 +184,8 @@ export function createSidebarWorkspaceEntry(input: {
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
+    archiveSaveStatus: input.workspace.archiveSave?.status ?? null,
+    archiveSaveReason: input.workspace.archiveSave?.reason ?? null,
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(
       input.workspace.githubRuntime?.pullRequest,

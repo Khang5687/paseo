@@ -1,0 +1,9 @@
+{
+  "pr": 298,
+  "title": "feat(usage): let a usage source hide the cards of another source it repeats",
+  "tests": [
+    "packages/server/src/server/plugins/usage-sources/index.test.ts",
+    "packages/server/src/server/plugins/usage-sources.e2e.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/usage-replaces.spec.ts"]
+}

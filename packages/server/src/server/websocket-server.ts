@@ -13,6 +13,8 @@ import {
   type AgentMessageQueueStore,
 } from "./agent/agent-messages/index.js";
 import type { AskAgentThreads } from "./agent/ask-agent.js";
+import type { MessageSearch } from "./agent/message-search/index.js";
+import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import { createAgentQueueBackend, type AgentQueueBackend } from "./session/agent-queue-source.js";
 import {
   AgentPausedError,
@@ -939,6 +941,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly directorySync = new DirectorySyncService();
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
   private readonly tunnelManager: TunnelManager | null;
+  private readonly messageSearch: MessageSearch | null | undefined;
+  private readonly saveBeforeArchive: SaveBeforeArchive | null | undefined;
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
 
   private async validateCompletedCreation(snapshot: CreationSnapshot): Promise<void> {
@@ -1012,6 +1016,8 @@ export class VoiceAssistantWebSocketServer {
     pushNotifications?: PushNotifications,
     tunnelManager?: TunnelManager | null,
     agentMessageQueueStore?: AgentMessageQueueStore,
+    messageSearch?: MessageSearch | null,
+    saveBeforeArchive?: SaveBeforeArchive | null,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.httpServer = server;
@@ -1035,6 +1041,8 @@ export class VoiceAssistantWebSocketServer {
     this.hubRelationships = hubRelationships ?? null;
     this.pluginRuntime = pluginRuntime;
     this.tunnelManager = tunnelManager ?? null;
+    this.messageSearch = messageSearch;
+    this.saveBeforeArchive = saveBeforeArchive;
     this.orchestrationSkills = orchestrationSkills;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
@@ -2301,6 +2309,8 @@ export class VoiceAssistantWebSocketServer {
       pluginRuntime: this.pluginRuntime,
       orchestrationSkills: this.orchestrationSkills,
       mcpBaseUrl: this.mcpBaseUrl,
+      messageSearch: this.messageSearch,
+      saveBeforeArchive: this.saveBeforeArchive,
       stt: () => this.speech?.resolveStt() ?? null,
       sttLanguage: this.speech?.resolveSttLanguage() ?? "en",
       tts: () => this.speech?.resolveTts() ?? null,
@@ -2970,6 +2980,10 @@ export class VoiceAssistantWebSocketServer {
         projectSnooze: true,
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: true,
+        // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
+        ...(this.messageSearch ? { messageSearch: true } : {}),
+        // COMPAT(saveBeforeArchive): fork, archive asks "save it first?" for chats with open work.
+        ...(this.saveBeforeArchive ? { saveBeforeArchive: true } : {}),
         resumeOnStartupSetting: true,
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
         metadataGenerationInstructions: true,
