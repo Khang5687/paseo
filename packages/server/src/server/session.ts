@@ -260,6 +260,7 @@ import {
   type VoiceChatProject,
 } from "@getpaseo/protocol/voice/chat-directory";
 import { createVoiceSideHelper } from "./session/voice/voice-side-helper.js";
+import { askVoiceSideTopic } from "./session/voice/voice-side-topic.js";
 import { runVoiceHelperAction } from "./session/voice/voice-helper-actions.js";
 import { spokenAttachmentRefs } from "./session/voice/voice-attach-media.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
@@ -1804,6 +1805,12 @@ export class Session {
               },
               logger: this.sessionLogger,
             }),
+          ...(this.sideTopics
+            ? {
+                askSideTopic: (input: Parameters<typeof askVoiceSideTopic>[1]) =>
+                  askVoiceSideTopic(this.requireSideTopics(), input),
+              }
+            : {}),
         },
         logger: this.sessionLogger,
         sessionId: this.sessionId,
