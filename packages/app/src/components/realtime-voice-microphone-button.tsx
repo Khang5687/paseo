@@ -8,7 +8,8 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { MicrophoneRouteKind } from "@getpaseo/expo-two-way-audio";
-import { controlIconSize, createControlGeometry } from "@/components/ui/control-geometry";
+import { controlIconSize } from "@/components/ui/control-geometry";
+import { TOUCH_TARGET } from "@/components/ui/control-sizing";
 import { DensityIcon } from "@/components/ui/density-icon";
 import {
   DropdownMenu,
@@ -93,15 +94,15 @@ export function RealtimeVoiceMicrophoneButton(): ReactElement | null {
   return (
     <DropdownMenu compactMode="sheet">
       {isCompact ? (
-        // A phone-width panel has no room for the name next to Black, mute and Stop: the icon
-        // shows the kind, the menu and the toast name it.
+        // A phone-width panel is a row of round icon buttons: the icon shows the kind, the menu
+        // and the toast name it.
         <DropdownMenuTrigger
           testID={TEST_ID}
           accessibilityLabel={accessibilityLabel}
           style={compactTriggerStyle}
         >
           {leading}
-          <ThemedChevronDown size={controlIconSize.md} uniProps={chevronColorMapping} />
+          <ThemedChevronDown size={controlIconSize.sm} uniProps={chevronColorMapping} />
         </DropdownMenuTrigger>
       ) : (
         <DropdownTrigger testID={TEST_ID} leading={leading} accessibilityLabel={accessibilityLabel}>
@@ -153,14 +154,16 @@ function MicrophoneRow({
 
 const styles = StyleSheet.create((theme) => ({
   compactTrigger: {
-    ...createControlGeometry(theme).buttonMd,
+    width: TOUCH_TARGET,
+    height: TOUCH_TARGET,
+    borderRadius: theme.borderRadius.full,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[1],
-    paddingHorizontal: theme.spacing[3],
-    borderWidth: 1,
-    borderColor: theme.colors.borderAccent,
-    backgroundColor: "transparent",
+    justifyContent: "center",
+    gap: 1,
+    borderWidth: theme.borderWidth[1],
+    borderColor: theme.colors.border,
+    backgroundColor: theme.colors.surface0,
   },
   pressed: {
     opacity: 0.85,
