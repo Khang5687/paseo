@@ -11,7 +11,8 @@ Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTop
 - **Panel.** `By the way · <chat> keeps working`, one tab per topic, `+` for a new one, `✕` closes
   the current one. It is a workspace tab of kind `btw` (`packages/app/src/side-topics/panel.tsx`):
   beside the chat on a wide screen, a bottom sheet on a phone (`compactSheet: { openAsTab: false }`
-  in `panels/panel-manifest.ts`). Which tab shows is kept per device; the topics are not.
+  in `panels/panel-manifest.ts`). In the sheet the panel drops its own title row and hide button:
+  the sheet's title and Close do that job. Which tab shows is kept per device; the topics are not.
 - **Chip.** `By the way · N topics` above the message box, with a dot while an answer is unread
   (`side-topics/chip.tsx`). It shows only when the chat has topics.
 - **`/btw`.** `/btw <question>` starts a topic and opens the panel on it; `/btw` alone opens the
@@ -60,6 +61,7 @@ It runs its own `AskAgentThreads` pool, so side copies are the same kind of copy
 3. Ask a follow-up in the panel's reply box; it answers from the same copy (no "Fresh copy" line).
 4. Ask 4 topics; the first one shows "Copy closed: …" and its next question shows "Fresh copy of
    … handed over".
-5. At 390×844 the panel is a bottom sheet reached from the chip.
+5. At 390×844 the panel is a bottom sheet reached from the chip, with one title row and one Close
+   (the sheet's).
 
 Daemon tests: `packages/server/src/server/side-topics/side-topics-service.test.ts`.

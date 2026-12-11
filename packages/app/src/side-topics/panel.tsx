@@ -105,6 +105,30 @@ function EntryRow({ entry }: { entry: SideTopicEntry }) {
   return <Text style={[styles.notice, entry.kind === "error" && styles.error]}>{entry.text}</Text>;
 }
 
+function PanelHeader({ chatTitle }: { chatTitle: string }) {
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  const { host, closeCurrentTab } = usePaneContext();
+  // A sheet has its own title and Close, so the panel's would repeat them.
+  if (host === "sheet") return null;
+  const HideIcon = isCompact ? ThemedHideCompact : ThemedHideWide;
+  return (
+    <View style={styles.header}>
+      <Text numberOfLines={1} style={styles.title}>
+        {t("btw.header", { chat: chatTitle })}
+      </Text>
+      <ToolbarButton
+        label={t("btw.hide")}
+        onPress={closeCurrentTab}
+        compact={isCompact}
+        testID="btw-hide"
+      >
+        <HideIcon size={paneContentToolbarIconSize(isCompact)} uniProps={mutedIconColorMapping} />
+      </ToolbarButton>
+    </View>
+  );
+}
+
 function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: string }) {
   const { t } = useTranslation();
   if (!topic) return <Text style={styles.meta}>{t("btw.meta.new", { chat: chatTitle })}</Text>;
@@ -234,25 +258,12 @@ function BtwPanel() {
   }, []);
 
   const iconSize = paneContentToolbarIconSize(isCompact);
-  const HideIcon = isCompact ? ThemedHideCompact : ThemedHideWide;
   const moved = topic?.status === "moved";
   const hasAnswer = topic?.entries.some((entry) => entry.kind === "answer") === true;
 
   return (
     <View style={styles.container} testID="btw-panel">
-      <View style={styles.header}>
-        <Text numberOfLines={1} style={styles.title}>
-          {t("btw.header", { chat: chatTitle })}
-        </Text>
-        <ToolbarButton
-          label={t("btw.hide")}
-          onPress={closeCurrentTab}
-          compact={isCompact}
-          testID="btw-hide"
-        >
-          <HideIcon size={iconSize} uniProps={mutedIconColorMapping} />
-        </ToolbarButton>
-      </View>
+      <PanelHeader chatTitle={chatTitle} />
       <View style={styles.tabRow}>
         <ScrollView
           horizontal
