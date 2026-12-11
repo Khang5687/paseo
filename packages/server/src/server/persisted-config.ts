@@ -478,6 +478,7 @@ export const PersistedConfigSchema = z
         draftHistoryRetentionDays: z.number().int().positive().max(3650).optional(),
         // Fork (docs/spend.md): one push when a chat spends fast. Defaults: on, $5 in 60 min.
         spendWarning: SpendWarningConfigSchema.strict().optional(),
+        messageSearchBackfill: z.boolean().optional(),
         resumeOnStartup: z.boolean().optional(),
         resumePrompt: z.string().optional(),
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),

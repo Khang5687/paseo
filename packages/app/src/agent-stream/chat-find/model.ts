@@ -186,6 +186,36 @@ export class ChatFindModel {
     this.items = items;
     this.historyListeners.forEach((listener) => listener());
   }
+  /**
+   * Shows one match the host already found, such as a search result's message, without
+   * opening find: the message is loaded if it has to be, revealed, and `query` marked in it.
+   * The mark stays until `close`.
+   */
+  readonly land = (target: {
+    query: string;
+    epoch: string;
+    seq: number;
+    role: "user" | "assistant";
+  }) => {
+    this.cancel();
+    this.locations = [{ seq: target.seq, role: target.role, count: 1 }];
+    this.resultEpoch = target.epoch;
+    this.searchedRewindSeq = this.rewindSeq;
+    this.resolved.clear();
+    this.current = -1;
+    this.inMessage = { occurrence: 0, count: 0 };
+    this.publish({
+      open: false,
+      query: target.query,
+      phase: "loading",
+      selectedItemId: null,
+      occurrence: 0,
+      count: 0,
+      failure: null,
+    });
+    const signal = this.abort.signal;
+    this.navigate(0, 1, signal).catch((error: unknown) => this.fail(error, signal));
+  };
   private target(location: Location, exact: boolean): Target | null {
     let before = 0;
     for (const item of this.items) {

@@ -280,20 +280,22 @@ export function syncManagerMessage({ code, why, reportPath, checkout, worktree }
 
 // The GitHub Actions workflow that runs the fork check split across machines (CLAUDE.md "Build it").
 export const GITHUB_CHECK_WORKFLOW = "fork-check.yml";
+// The GitHub Actions workflow that builds and publishes the iPhone app (docs/fork-updates.md).
+export const IOS_IPA_WORKFLOW = "fork-ios-ipa.yml";
 
 /**
- * Why a dispatch of the GitHub check did not start one, in words for the build summary. `stderr`
- * is what `gh workflow run` (or `git push`) printed; the HTTP status is in it. Every one of these
- * makes fork-build run the local check instead.
+ * Why a dispatch of `workflow` did not start a run, in words for the build summary. `stderr` is
+ * what `gh workflow run` (or `git push`) printed; the HTTP status is in it. For the check, every
+ * one of these makes fork-build run the local check instead.
  */
-export function dispatchFailureReason(stderr) {
+export function dispatchFailureReason(stderr, workflow = GITHUB_CHECK_WORKFLOW) {
   const text = stderr.trim();
   const firstLine = text.split("\n")[0] ?? "";
   if (/actions (has been|is|are) disabled|disabled for this repo/i.test(text)) {
     return "GitHub Actions is turned off for the repo";
   }
   if (/HTTP 404|workflow \S+ not found|could not find any workflows/i.test(text)) {
-    return `${GITHUB_CHECK_WORKFLOW} is not on origin main yet`;
+    return `${workflow} is not on origin main yet`;
   }
   if (
     /could not resolve host|connection (refused|reset)|timed? ?out|dial tcp|network is unreachable|unable to access|early eof/i.test(

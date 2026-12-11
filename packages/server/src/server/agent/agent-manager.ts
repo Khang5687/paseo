@@ -7137,6 +7137,15 @@ export class AgentManager {
     return await this.timeline.lastAssistantMessage(scope, turnId);
   }
 
+  /** The chat's newest reply, or null when a user message came after it (or it has none). */
+  async getLastReplySinceUserMessage(agentId: string): Promise<string | null> {
+    const scope: TimelineScope = { agentId };
+    if (!(await this.timeline.describe(scope))) {
+      return null;
+    }
+    return await this.timeline.lastAssistantMessageSinceUserMessage(scope);
+  }
+
   private getLastAssistantMessageFromTimeline(
     timeline: readonly AgentTimelineItem[],
   ): string | null {

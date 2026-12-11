@@ -29,7 +29,12 @@ import { StyleSheet } from "react-native-unistyles";
 import { FloatingScrollView, FloatingSurface } from "@/components/ui/floating";
 import { isWeb } from "@/constants/platform";
 import type { KeyboardFocusScope } from "@/keyboard";
-import { getOverlayRoot, OverlayLayerProvider, useOverlayLayer } from "@/lib/overlay-root";
+import {
+  getOverlayRoot,
+  OverlayLayerProvider,
+  useModalOverlayRoot,
+  useOverlayLayer,
+} from "@/lib/overlay-root";
 import {
   computePosition,
   fitSurfaceWidth,
@@ -507,6 +512,7 @@ export function MenuOverlay({
   children: ReactElement | null;
 }): ReactElement | null {
   const floatingLayer = useOverlayLayer("floating");
+  const modalRoot = useModalOverlayRoot();
 
   const handleOverlayKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
@@ -552,7 +558,7 @@ export function MenuOverlay({
   );
 
   if (isWeb && typeof document !== "undefined") {
-    return createPortal(overlay, getOverlayRoot());
+    return createPortal(overlay, modalRoot ?? getOverlayRoot());
   }
 
   return (

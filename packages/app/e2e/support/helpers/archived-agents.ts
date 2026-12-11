@@ -144,3 +144,49 @@ export async function scrollArchivedAgentsUntil(panel: Locator, agentId: string)
     await expect(target).toBeAttached({ timeout: 1_000 });
   }).toPass({ timeout: 30_000 });
 }
+
+function newTabArchivedGroup(page: Page): Locator {
+  return page.getByTestId("workspace-new-tab-archived-agents").filter({ visible: true });
+}
+
+/** The New tab screen lists exactly these archived agents under its launchers, latest first. */
+export async function expectNewTabArchivedAgents(
+  page: Page,
+  titles: readonly string[],
+  options: { showAll: boolean },
+): Promise<void> {
+  const group = newTabArchivedGroup(page);
+  await expect(group).toBeVisible({ timeout: 30_000 });
+  await expect(group.getByText(LIST_TITLE, { exact: true })).toBeVisible();
+  const rows = group.locator('[data-testid^="workspace-new-tab-archived-agent-"]');
+  await expect(rows).toHaveCount(titles.length);
+  for (const [index, title] of titles.entries()) {
+    await expect(rows.nth(index)).toContainText(title);
+  }
+  await expect(group.getByTestId("workspace-new-tab-archived-agents-show-all")).toHaveCount(
+    options.showAll ? 1 : 0,
+  );
+}
+
+/** The New tab screen is up, with launchers and no archived agents under them. */
+export async function expectNewTabWithoutArchivedAgents(page: Page): Promise<void> {
+  await expect(page.getByTestId("workspace-new-tab-panel").filter({ visible: true })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("workspace-new-tab-archived-agents")).toHaveCount(0, {
+    timeout: 30_000,
+  });
+}
+
+export async function openArchivedAgentFromNewTab(page: Page, agentId: string): Promise<void> {
+  await newTabArchivedGroup(page)
+    .getByTestId(`workspace-new-tab-archived-agent-${agentId}`)
+    .click();
+}
+
+export async function showAllArchivedAgentsFromNewTab(page: Page): Promise<Locator> {
+  await newTabArchivedGroup(page).getByTestId("workspace-new-tab-archived-agents-show-all").click();
+  const panel = page.getByTestId("command-center-panel");
+  await expectCommandCenterSublist(panel, LIST_TITLE, LIST_PLACEHOLDER);
+  return panel;
+}

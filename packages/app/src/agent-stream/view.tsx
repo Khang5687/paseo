@@ -864,29 +864,38 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
         const canRewindPrompt = isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq);
         return (
-          <ChatNoteRowProvider rowId={item.id} messageId={getStreamItemMessageId(item)} role="user">
-            <UserMessage
-              itemId={item.id}
-              serverId={resolvedServerId}
-              agentId={agentId}
-              messageId={item.messageId}
-              clientMessageId={item.clientMessageId}
-              message={item.text}
-              sender={item.sender}
-              images={item.images}
-              attachments={item.attachments}
-              attachmentFiles={item.attachmentFiles}
-              timestamp={item.timestamp.getTime()}
-              capabilities={canRewindPrompt ? context.capabilities : undefined}
-              client={client}
-              isFirstInGroup={layoutItem.isFirstInUserGroup}
-              isLastInGroup={layoutItem.isLastInUserGroup}
-              isPending={
-                item.clientMessageId !== undefined &&
-                pendingClientMessageIds.has(item.clientMessageId)
-              }
-            />
-          </ChatNoteRowProvider>
+          <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
+            {(_renderFullContent, findMark) => (
+              <ChatNoteRowProvider
+                rowId={item.id}
+                messageId={getStreamItemMessageId(item)}
+                role="user"
+              >
+                <UserMessage
+                  itemId={item.id}
+                  serverId={resolvedServerId}
+                  agentId={agentId}
+                  messageId={item.messageId}
+                  clientMessageId={item.clientMessageId}
+                  message={item.text}
+                  findMark={findMark}
+                  sender={item.sender}
+                  images={item.images}
+                  attachments={item.attachments}
+                  attachmentFiles={item.attachmentFiles}
+                  timestamp={item.timestamp.getTime()}
+                  capabilities={canRewindPrompt ? context.capabilities : undefined}
+                  client={client}
+                  isFirstInGroup={layoutItem.isFirstInUserGroup}
+                  isLastInGroup={layoutItem.isLastInUserGroup}
+                  isPending={
+                    item.clientMessageId !== undefined &&
+                    pendingClientMessageIds.has(item.clientMessageId)
+                  }
+                />
+              </ChatNoteRowProvider>
+            )}
+          </ChatFindExpansion>
         );
       },
       [
@@ -903,7 +912,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "assistant_message" }>) => {
         const message = (
           <ChatFindExpansion messageId={getStreamItemMessageId(item)}>
-            {(renderFullContent) => (
+            {(renderFullContent, findMark) => (
               <ChatNoteRowProvider
                 rowId={item.id}
                 messageId={getStreamItemMessageId(item)}
@@ -911,6 +920,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               >
                 <AssistantMessage
                   renderFullContent={renderFullContent}
+                  findMark={findMark}
                   occurrenceKey={createAssistantImageOccurrenceKey({ agentId, itemId: item.id })}
                   message={item.text}
                   timestamp={item.timestamp.getTime()}

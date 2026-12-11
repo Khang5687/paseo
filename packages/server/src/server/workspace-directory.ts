@@ -10,6 +10,7 @@ import type {
   AgentSnapshotPayload,
   SessionInboundMessage,
   SessionOutboundMessage,
+  WorkspaceArchiveSave,
   WorkspaceDescriptorPayload,
 } from "./messages.js";
 import {
@@ -121,6 +122,8 @@ export interface WorkspaceDirectoryDeps {
     isPublicationDeferred?(workspaceId: string): boolean;
   };
   getArchivingAt(workspaceId: string): string | null;
+  /** Fork (docs/save-before-archive.md): the save running or failed before an archive. */
+  getArchiveSave?(workspaceId: string): WorkspaceArchiveSave | null;
   listAgentPayloads(workspaceIds?: Iterable<string>): Promise<AgentSnapshotPayload[]>;
   workspaceLastUserMessageTimes(
     workspaceIds?: Iterable<string>,
@@ -555,11 +558,14 @@ export class WorkspaceDirectory {
     );
     for (let i = 0; i < includedWorkspaces.length; i += 1) {
       const workspaceId = includedWorkspaces[i].workspaceId;
+      const archiveSave = this.deps.getArchiveSave?.(workspaceId) ?? null;
       descriptorsByWorkspaceId.set(workspaceId, {
         ...workspaceDescriptors[i],
         createdAt: includedWorkspaces[i].createdAt,
         lastUserMessageAt: lastUserMessageTimes.get(workspaceId) ?? null,
         archivingAt: this.deps.getArchivingAt(workspaceId),
+        // Left out when idle, so older clients and tests see the descriptor they knew.
+        ...(archiveSave ? { archiveSave } : {}),
       });
     }
 

@@ -406,6 +406,9 @@ export const MutableDaemonConfigSchema = z
     spendWarning: SpendWarningConfigSchema.optional(),
     // COMPAT(agentDraftSync): added in v0.14.0, keep optional while old daemons are supported.
     draftHistoryRetentionDays: z.number().int().positive().optional(),
+    // COMPAT(messageSearch): added in v0.21.2, keep optional while old daemons are supported.
+    // Reads old chats in the background so search finds them.
+    messageSearchBackfill: z.boolean().optional(),
     // COMPAT(restartRecovery): added in v0.14.0, keep optional for older hosts.
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
@@ -442,6 +445,7 @@ export const MutableDaemonConfigPatchSchema = z
     idleRuntimeCleanup: z.boolean().optional(),
     spendWarning: SpendWarningConfigSchema.optional(),
     draftHistoryRetentionDays: z.number().int().positive().optional(),
+    messageSearchBackfill: z.boolean().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
     appendSystemPrompt: z.string().optional(),
@@ -1637,6 +1641,38 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// COMPAT(saveBeforeArchive): fork, gated on `features.saveBeforeArchive`. Archiving a chat whose
+// newest reply still lists open "Left to do" work first asks "save it first?". The host sends the
+// chat the save prompt, waits for its RETIRE reply, then archives (docs/save-before-archive.md).
+export const WorkspaceArchiveSaveSchema = z.object({
+  // `saving`: the host waits for the chats' RETIRE replies. `failed`: it kept the workspace.
+  status: z.enum(["saving", "failed"]),
+  startedAt: z.string(),
+  // Why the save failed, in words for the owner. Null while saving.
+  reason: z.string().nullable(),
+});
+
+export const WorkspaceOpenWorkChatSchema = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  // The open lines of the reply's last "Left to do" section.
+  items: z.array(z.string()),
+});
+
+export const WorkspaceArchiveGetOpenWorkRequestSchema = z.object({
+  type: z.literal("workspace.archive.get_open_work.request"),
+  requestId: z.string(),
+  workspaceIds: z.array(z.string()),
+});
+
+// Starts the save for each workspace and returns at once; the descriptors' `archiveSave` shows
+// the progress, and the host archives each one whose chats all saved.
+export const WorkspaceArchiveSaveAndArchiveRequestSchema = z.object({
+  type: z.literal("workspace.archive.save_and_archive.request"),
+  requestId: z.string(),
+  workspaceIds: z.array(z.string()),
+});
+
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Where voice came from when the app moved it
 // from another host: "go back" returns there, and `speech` ("fitup on Mac, Food scan.") is said
 // once voice is on.
@@ -2708,6 +2744,31 @@ export const AgentTimelineSearchRequestMessageSchema = z.object({
   cursor: z.number().int().nonnegative().optional(),
 });
 
+export const AgentMessagesSearchFilterSchema = z.object({
+  /** "show" (the default) includes archived chats, "hide" leaves them out, "only" keeps only them. */
+  archived: z.enum(["hide", "show", "only"]).optional(),
+  author: z.enum(["user", "assistant"]).optional(),
+  providers: z.array(z.string()).optional(),
+  projectIds: z.array(z.string()).optional(),
+  statuses: z.array(z.string()).optional(),
+  /** Every label must be set to this value. */
+  labels: z.record(z.string(), z.string()).optional(),
+  /** ISO time; messages at or after it. */
+  since: z.string().optional(),
+  /** ISO time; messages before it. */
+  until: z.string().optional(),
+});
+
+/** Searches every chat on the host, archived ones too, for messages holding every word. */
+export const AgentMessagesSearchRequestMessageSchema = z.object({
+  type: z.literal("agent.messages.search.request"),
+  requestId: z.string(),
+  query: z.string(),
+  filter: AgentMessagesSearchFilterSchema.optional(),
+  limit: z.number().int().positive().optional(),
+  cursor: z.number().int().nonnegative().optional(),
+});
+
 export const AgentTimelineListPromptsRequestMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.request"),
   agentId: z.string(),
@@ -3356,6 +3417,28 @@ export const WorkspaceArchiveListResponseSchema = z.object({
     workspaces: z.array(ArchivedWorkspacePayloadSchema),
     // The list was cut at `limit`.
     hasMore: z.boolean(),
+  }),
+});
+
+export const WorkspaceArchiveGetOpenWorkResponseSchema = z.object({
+  type: z.literal("workspace.archive.get_open_work.response"),
+  payload: z.object({
+    requestId: z.string(),
+    // One entry per asked workspace that still lists open work; a clean one is left out.
+    workspaces: z.array(
+      z.object({ workspaceId: z.string(), chats: z.array(WorkspaceOpenWorkChatSchema) }),
+    ),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WorkspaceArchiveSaveAndArchiveResponseSchema = z.object({
+  type: z.literal("workspace.archive.save_and_archive.response"),
+  payload: z.object({
+    requestId: z.string(),
+    // The workspaces whose save started (or was already running).
+    started: z.array(z.string()),
+    error: z.string().nullable(),
   }),
 });
 
@@ -4730,6 +4813,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreRequestSchema,
   WorkspaceArchiveListRequestSchema,
   WorkspaceArchiveUndoRequestSchema,
+  WorkspaceArchiveGetOpenWorkRequestSchema,
+  WorkspaceArchiveSaveAndArchiveRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
   VoiceAttachMediaResponseSchema,
@@ -4804,6 +4889,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineSearchRequestMessageSchema,
+  AgentMessagesSearchRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   ProviderSubagentListRequestMessageSchema,
   AgentBackgroundWorkListRequestMessageSchema,
@@ -5440,6 +5526,9 @@ export const ServerInfoStatusPayloadSchema = z
         projectSnooze: z.boolean().optional(),
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: z.boolean().optional(),
+        // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
+        // agent.messages.search and the messageSearchBackfill config field.
+        messageSearch: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
@@ -5604,6 +5693,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
         // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
         ownerTodos: z.boolean().optional(),
+        // COMPAT(saveBeforeArchive): fork. Archive asks "save it first?" when a chat still lists
+        // open Left to do (workspace.archive.get_open_work / save_and_archive, `archiveSave` on
+        // the workspace). Without it, archive asks as before.
+        saveBeforeArchive: z.boolean().optional(),
         // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
         // `paseo job start|end`); they show as background work of kind "script-job".
         scriptJobs: z.boolean().optional(),
@@ -6009,6 +6102,9 @@ export const WorkspaceDescriptorPayloadSchema = z
     internal: z.boolean().optional(),
     background: z.boolean().optional(),
     archivingAt: z.string().nullable().optional().default(null),
+    // COMPAT(saveBeforeArchive): fork. Present while the host saves the workspace's chats before
+    // archiving it, or after that save failed. Absent from older daemons and when idle.
+    archiveSave: WorkspaceArchiveSaveSchema.nullable().optional(),
     status: WorkspaceStateBucketSchema,
     /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
     waitingOn: z.number().int().nonnegative().optional(),
@@ -6780,6 +6876,54 @@ export const AgentTimelineSearchResponseMessageSchema = z.object({
       }),
     ),
     nextCursor: z.number().int().nonnegative().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMessagesSearchResultSchema = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  provider: z.string(),
+  status: z.string(),
+  archivedAt: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  workspaceName: z.string().nullable(),
+  projectId: z.string().nullable(),
+  projectName: z.string().nullable(),
+  labels: z.record(z.string(), z.string()),
+  /** The chat's best matching message. */
+  hit: z.object({
+    epoch: z.string(),
+    /** The message's last seq, as chat find reports it. */
+    seq: z.number().int().nonnegative(),
+    role: z.enum(["user", "assistant"]),
+    at: z.string(),
+    /** Text around the match, on one line. */
+    snippet: z.string(),
+    /** The matched parts of `snippet`, as UTF-16 offsets. */
+    ranges: z.array(z.object({ start: z.number().int(), end: z.number().int() })),
+  }),
+  /** Other matching messages in the same chat. */
+  moreCount: z.number().int().nonnegative(),
+});
+
+export const AgentMessagesSearchResponseMessageSchema = z.object({
+  type: z.literal("agent.messages.search.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** One result per chat, newest match first. */
+    results: z.array(AgentMessagesSearchResultSchema),
+    nextCursor: z.number().int().nonnegative().nullable(),
+    /** How much of the host's history the index holds. */
+    indexing: z.object({
+      indexed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+      /**
+       * Old chats being read in: "reading", "done", "off" (turned off in settings), or
+       * "size_limit" (the index reached its size limit). A string, so later states parse.
+       */
+      backfill: z.string(),
+    }),
     error: z.string().nullable(),
   }),
 });
@@ -9776,6 +9920,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineReplacementMessageSchema,
   AgentTimelineRewindMessageSchema,
   AgentTimelineSearchResponseMessageSchema,
+  AgentMessagesSearchResponseMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
   ProviderSubagentTimelineResponseMessageSchema,
@@ -9853,6 +9998,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreResponseSchema,
   WorkspaceArchiveListResponseSchema,
   WorkspaceArchiveUndoResponseSchema,
+  WorkspaceArchiveGetOpenWorkResponseSchema,
+  WorkspaceArchiveSaveAndArchiveResponseSchema,
   WaitForFinishResponseMessageSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
@@ -10139,6 +10286,14 @@ export type WorkspaceRecoveryRestoreResponse = z.infer<
 export type ArchivedWorkspacePayload = z.infer<typeof ArchivedWorkspacePayloadSchema>;
 export type WorkspaceArchiveListResponse = z.infer<typeof WorkspaceArchiveListResponseSchema>;
 export type WorkspaceArchiveUndoResponse = z.infer<typeof WorkspaceArchiveUndoResponseSchema>;
+export type WorkspaceArchiveGetOpenWorkResponse = z.infer<
+  typeof WorkspaceArchiveGetOpenWorkResponseSchema
+>;
+export type WorkspaceArchiveSaveAndArchiveResponse = z.infer<
+  typeof WorkspaceArchiveSaveAndArchiveResponseSchema
+>;
+export type WorkspaceArchiveSave = z.infer<typeof WorkspaceArchiveSaveSchema>;
+export type WorkspaceOpenWorkChat = z.infer<typeof WorkspaceOpenWorkChatSchema>;
 export type WorkspaceCreateRequest = z.infer<typeof WorkspaceCreateRequestSchema>;
 export type WorkspaceCreateResponse = z.infer<typeof WorkspaceCreateResponseSchema>;
 export type ProjectRenameResponsePayload = z.infer<typeof ProjectRenameResponsePayloadSchema>;

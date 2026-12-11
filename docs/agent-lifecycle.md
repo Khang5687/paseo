@@ -379,6 +379,10 @@ Archive sets `archivedAt`, invokes the provider's native archive hook, and casca
 children. The timeline and the provider children stay, so an archived chat reads them without its
 provider; deleting the agent removes them.
 
+Archiving a workspace from the app first asks to save a chat whose last reply still lists open
+work; the host then archives it after the chat's `RETIRE` reply. See
+[Save before archive](save-before-archive.md).
+
 `create_agent_request` can opt an agent into `autoArchive`. In that mode the daemon archives the agent after the first terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). When the agent owns an isolated workspace, auto-archive archives that workspace too; the managed worktree is removed when its final workspace reference is gone.
 
 Archiving runs through `AgentManager.archiveAgent` (`packages/server/src/server/agent/agent-manager.ts`):
@@ -478,6 +482,8 @@ Closing a tab on a **root agent** still archives — the tab is the agent's home
 Closing a tab on a **subagent** (any agent with `parentAgentId`) is **layout-only**. The app clears the current client's open-tab label before removing the tab. Another client's open tab remains protected. The agent stays unarchived and stays in its parent's track, so a later parent archive cascades to it when no client still has it open. The user can re-open the tab from the track at any time. Single and bulk tab close apply the same policy.
 
 The asymmetry is intentional: a subagent's persistent relationship lives in the parent's track. Same-workspace subagents are not auto-opened as tabs; the user opens one from that track when needed. A cross-workspace subagent is also auto-opened as a tab in its own workspace so opening that workspace does not appear empty. It remains in the parent's track until it is actually detached.
+
+Because closing a root agent's tab archives it, a workspace can end up with every agent archived and no tab open. Its New tab screen then lists the latest five archived root agents under the launchers, with Show all leading to the Command Center list (`packages/app/src/archived-agents/internal/empty-workspace.ts`). Opening one shows it read-only with its Unarchive action, the same as the workspace menu's Archived agents page. Archived subagents stay out, as in every archived list: they belong to their parent. The list waits until the client knows the workspace has no live agent left, so a workspace with one never asks the host for it.
 
 ## Workspace activity
 

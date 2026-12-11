@@ -15,6 +15,7 @@ import {
   ensureSileroVadModel,
   SherpaSileroTurnDetectionProvider,
 } from "./sherpa/silero-vad-provider.js";
+import { SileroPauseDetector } from "./sherpa/silero-pause-detector.js";
 import { bufferToWorkerBytes, workerBytesToBuffer } from "./worker-bytes.js";
 import { WorkerModelsDirScope } from "./worker-paths.js";
 import type {
@@ -100,6 +101,8 @@ export class LocalSpeechWorkerRuntime {
 
   private readonly sttEngines = new Map<string, LocalSttEngine>();
   private readonly sttProviders = new Map<string, SherpaOnnxParakeetSTT>();
+  /** Provisioned Silero model per models dir, for the turn detector and the STT pause cuts. */
+  private readonly vadModelPaths = new Map<string, string>();
   private readonly ttsProviders = new Map<string, SherpaOnnxTTS>();
   private readonly sessions = new Map<
     string,
@@ -228,7 +231,16 @@ export class LocalSpeechWorkerRuntime {
       return existing;
     }
     const created = new SherpaOnnxParakeetSTT(
-      { engine: this.getSttEngine(modelsDir, config, model) },
+      {
+        engine: this.getSttEngine(modelsDir, config, model),
+        createPauseDetector: ({ sampleRate, pauseSeconds }) =>
+          new SileroPauseDetector({
+            sampleRate,
+            pauseSeconds,
+            modelPath: this.vadModelPaths.get(modelsDir),
+            loadNative: this.loadNative,
+          }),
+      },
       this.logger,
     );
     this.sttProviders.set(key, created);
@@ -329,14 +341,7 @@ export class LocalSpeechWorkerRuntime {
     this.cleanupSession(message.sessionId);
 
     if (message.kind === "vad") {
-      let vadModelPath: string | undefined;
-      try {
-        const modelsDir = this.workerPaths.enterModelsDir(message.config.modelsDir);
-        const provisionedPath = await this.ensureVadModel(modelsDir, this.logger);
-        vadModelPath = this.workerPaths.resolveRelative(modelsDir, provisionedPath);
-      } catch (err) {
-        this.logger.warn({ err }, "Failed to provision Silero VAD model, falling back to bundled");
-      }
+      const vadModelPath = await this.provisionVadModel(message.config.modelsDir);
       const provider = new SherpaSileroTurnDetectionProvider(
         { modelPath: vadModelPath, loadNative: this.loadNative },
         this.logger,
@@ -348,6 +353,10 @@ export class LocalSpeechWorkerRuntime {
       return { requiredSampleRate: session.requiredSampleRate };
     }
 
+    if (message.kind === "voiceStt") {
+      // The live session finds pauses with Silero too.
+      await this.provisionVadModel(message.config.modelsDir);
+    }
     const modelsDir = this.workerPaths.enterModelsDir(message.config.modelsDir);
     const model = message.kind === "voiceStt" ? "voice" : "dictation";
     const engine = this.getSttEngine(modelsDir, message.config, model);
@@ -361,6 +370,20 @@ export class LocalSpeechWorkerRuntime {
     await session.connect();
     this.sessions.set(message.sessionId, session);
     return { requiredSampleRate: session.requiredSampleRate };
+  }
+
+  /** The Silero model path relative to the models dir; undefined means the bundled copy. */
+  private async provisionVadModel(configModelsDir: string): Promise<string | undefined> {
+    try {
+      const modelsDir = this.workerPaths.enterModelsDir(configModelsDir);
+      const provisionedPath = await this.ensureVadModel(modelsDir, this.logger);
+      const vadModelPath = this.workerPaths.resolveRelative(modelsDir, provisionedPath);
+      this.vadModelPaths.set(modelsDir, vadModelPath);
+      return vadModelPath;
+    } catch (err) {
+      this.logger.warn({ err }, "Failed to provision Silero VAD model, falling back to bundled");
+      return undefined;
+    }
   }
 
   private sendOk(requestId: string, result?: unknown): void {

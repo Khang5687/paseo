@@ -60,6 +60,8 @@ export interface PluginUsageSourceMetadata {
   cacheTtlMs?: number;
   /** A card button that opens one of the plugin's screens. */
   action?: { label: string; screenId: string };
+  /** Other sources' cards this source repeats; hidden from the host Usage list. */
+  replaces?: { sourceId: string; accountKeyPrefix?: string }[];
 }
 
 export interface PluginWorktreeManagerCapabilities {
@@ -320,6 +322,13 @@ const usageSourceMetadataSchema = z
     action: z
       .object({ label: z.string().min(1), screenId: z.string().min(1) })
       .strict()
+      .optional(),
+    replaces: z
+      .array(
+        z
+          .object({ sourceId: z.string().min(1), accountKeyPrefix: z.string().min(1).optional() })
+          .strict(),
+      )
       .optional(),
   })
   .strict();
