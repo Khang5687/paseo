@@ -391,6 +391,9 @@ export const MutableDaemonConfigSchema = z
     spendWarning: SpendWarningConfigSchema.optional(),
     // COMPAT(agentDraftSync): added in v0.14.0, keep optional while old daemons are supported.
     draftHistoryRetentionDays: z.number().int().positive().optional(),
+    // COMPAT(messageSearch): added in v0.21.2, keep optional while old daemons are supported.
+    // Reads old chats in the background so search finds them.
+    messageSearchBackfill: z.boolean().optional(),
     // COMPAT(restartRecovery): added in v0.14.0, keep optional for older hosts.
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
@@ -427,6 +430,7 @@ export const MutableDaemonConfigPatchSchema = z
     idleRuntimeCleanup: z.boolean().optional(),
     spendWarning: SpendWarningConfigSchema.optional(),
     draftHistoryRetentionDays: z.number().int().positive().optional(),
+    messageSearchBackfill: z.boolean().optional(),
     resumeOnStartup: z.boolean().optional(),
     resumePrompt: z.string().optional(),
     appendSystemPrompt: z.string().optional(),
@@ -2693,6 +2697,31 @@ export const AgentTimelineSearchRequestMessageSchema = z.object({
   cursor: z.number().int().nonnegative().optional(),
 });
 
+export const AgentMessagesSearchFilterSchema = z.object({
+  /** "show" (the default) includes archived chats, "hide" leaves them out, "only" keeps only them. */
+  archived: z.enum(["hide", "show", "only"]).optional(),
+  author: z.enum(["user", "assistant"]).optional(),
+  providers: z.array(z.string()).optional(),
+  projectIds: z.array(z.string()).optional(),
+  statuses: z.array(z.string()).optional(),
+  /** Every label must be set to this value. */
+  labels: z.record(z.string(), z.string()).optional(),
+  /** ISO time; messages at or after it. */
+  since: z.string().optional(),
+  /** ISO time; messages before it. */
+  until: z.string().optional(),
+});
+
+/** Searches every chat on the host, archived ones too, for messages holding every word. */
+export const AgentMessagesSearchRequestMessageSchema = z.object({
+  type: z.literal("agent.messages.search.request"),
+  requestId: z.string(),
+  query: z.string(),
+  filter: AgentMessagesSearchFilterSchema.optional(),
+  limit: z.number().int().positive().optional(),
+  cursor: z.number().int().nonnegative().optional(),
+});
+
 export const AgentTimelineListPromptsRequestMessageSchema = z.object({
   type: z.literal("agent.timeline.list_prompts.request"),
   agentId: z.string(),
@@ -4789,6 +4818,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   DaemonUpdateRequestMessageSchema,
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineSearchRequestMessageSchema,
+  AgentMessagesSearchRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   ProviderSubagentListRequestMessageSchema,
   AgentBackgroundWorkListRequestMessageSchema,
@@ -5417,6 +5447,9 @@ export const ServerInfoStatusPayloadSchema = z
         projectSnooze: z.boolean().optional(),
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: z.boolean().optional(),
+        // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
+        // agent.messages.search and the messageSearchBackfill config field.
+        messageSearch: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
@@ -6757,6 +6790,54 @@ export const AgentTimelineSearchResponseMessageSchema = z.object({
       }),
     ),
     nextCursor: z.number().int().nonnegative().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMessagesSearchResultSchema = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  provider: z.string(),
+  status: z.string(),
+  archivedAt: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  workspaceName: z.string().nullable(),
+  projectId: z.string().nullable(),
+  projectName: z.string().nullable(),
+  labels: z.record(z.string(), z.string()),
+  /** The chat's best matching message. */
+  hit: z.object({
+    epoch: z.string(),
+    /** The message's last seq, as chat find reports it. */
+    seq: z.number().int().nonnegative(),
+    role: z.enum(["user", "assistant"]),
+    at: z.string(),
+    /** Text around the match, on one line. */
+    snippet: z.string(),
+    /** The matched parts of `snippet`, as UTF-16 offsets. */
+    ranges: z.array(z.object({ start: z.number().int(), end: z.number().int() })),
+  }),
+  /** Other matching messages in the same chat. */
+  moreCount: z.number().int().nonnegative(),
+});
+
+export const AgentMessagesSearchResponseMessageSchema = z.object({
+  type: z.literal("agent.messages.search.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** One result per chat, newest match first. */
+    results: z.array(AgentMessagesSearchResultSchema),
+    nextCursor: z.number().int().nonnegative().nullable(),
+    /** How much of the host's history the index holds. */
+    indexing: z.object({
+      indexed: z.number().int().nonnegative(),
+      total: z.number().int().nonnegative(),
+      /**
+       * Old chats being read in: "reading", "done", "off" (turned off in settings), or
+       * "size_limit" (the index reached its size limit). A string, so later states parse.
+       */
+      backfill: z.string(),
+    }),
     error: z.string().nullable(),
   }),
 });
@@ -9753,6 +9834,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineReplacementMessageSchema,
   AgentTimelineRewindMessageSchema,
   AgentTimelineSearchResponseMessageSchema,
+  AgentMessagesSearchResponseMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
   ProviderSubagentTimelineResponseMessageSchema,
