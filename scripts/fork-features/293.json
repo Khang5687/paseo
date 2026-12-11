@@ -2,5 +2,5 @@
   "pr": 293,
   "title": "feat(usage): plugin usage cards can open a plugin screen",
   "tests": ["packages/server/src/server/plugins/usage-sources.e2e.test.ts"],
-  "e2e": ["packages/app/e2e/browser/usage-modal.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/usage-card-action.spec.ts"]
 }
