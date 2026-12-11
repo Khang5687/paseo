@@ -7765,6 +7765,8 @@ export const UsageReportEntrySchema = z.object({
   defaultEnabled: z.boolean().optional(),
   /** Absent means "automatic". */
   refresh: UsageRefreshSchema.optional(),
+  /** A button on the card that opens a plugin screen on this host, such as one to manage the account. */
+  action: z.object({ label: z.string(), pluginId: z.string(), screenId: z.string() }).optional(),
   report: UsageEntryReportSchema,
   // Successful completion time; fetchedAt remains the attempt timestamp for ordering.
   successfulAt: z.string().optional(),

@@ -29,6 +29,8 @@ export interface UsageSource {
   refresh?: "automatic" | "manual";
   /** Per-source cache TTL for automatic fetches, in milliseconds; absent uses the registry default. */
   cacheTtlMs?: number;
+  /** A button on every card of this source that opens one of its plugin's screens. */
+  action?: UsageReportEntry["action"];
   discover(scope: UsageScope): Promise<unknown>;
   fetch(input: unknown): Promise<unknown>;
 }
@@ -1789,6 +1791,7 @@ function presentReport({ entry, known }: PresentReportOptions): UsageReportEntry
     icon: known.source.icon,
     account: { label: known.label },
     ...(known.source.refresh === "manual" ? { refresh: "manual" as const } : {}),
+    ...(known.source.action ? { action: known.source.action } : {}),
     ...(entry.loginErrors
       ? {
           // Errors are emitted only when every ordered login failed, so positions match inputs.

@@ -651,6 +651,7 @@ interface UsageSourceRegistration {
   providers?: readonly string[];
   input: ZodType;
   refresh?: "automatic" | "manual";
+  action?: { label: string; screenId: string };
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   fetch(input: unknown): Promise<UsageReport>;
 }
@@ -707,6 +708,12 @@ the user to refresh. After that, Paseo shows the last result until the next refr
 not retry a failed fetch. The report carries `refresh: "manual"`, so every client can tell that its
 values change only on request. Discovery still runs on every list, so keep `discover()` free of the
 costly call.
+
+Set `action` to put a button on every card of the source that opens one of your screens, such as a
+page to manage the accounts the cards show: `action: { label: "Manage", screenId: "accounts" }`,
+where `screenId` is a screen you register with `client.addScreen()`. Selecting it closes Usage and
+opens the screen on the card's host. **Requires Paseo 0.22.0**; older versions ignore the field and
+show no button.
 
 When the vendor says when to ask again, such as a rate limit's `Retry-After`, return
 `{ status: "error", error, retryAt }` with `retryAt` as an ISO time. **Requires Paseo 0.19.0**;
