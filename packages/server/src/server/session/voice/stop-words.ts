@@ -13,6 +13,9 @@ export const VOICE_STOP_PHRASES: readonly string[] = [
   "hold on",
   "wait",
   "stop",
+  // Also the send word: a lone "over" over the agent's voice stops it and sends what waits for
+  // it (`resolveSpeechOverPlayback` in `voice-session.ts`). Mid-sentence it is plain talk.
+  "over",
   "khoan",
   "dừng lại",
   "chờ đã",

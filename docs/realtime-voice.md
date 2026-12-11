@@ -34,7 +34,9 @@ Check route: start an isolated daemon with `features.voiceMode.listenMode: "wake
 
 ## Talking over the agent
 
-While the agent speaks, only a stop word cuts its voice. Other speech plays on under it. The words live in `stop-words.ts` (`VOICE_STOP_PHRASES`): "Jarvis", "hey Jarvis", "wait", "stop", "hold on", and in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi".
+While the agent speaks, only a stop word cuts its voice. Other speech plays on under it. The words live in `stop-words.ts` (`VOICE_STOP_PHRASES`): "Jarvis", "hey Jarvis", "wait", "stop", "over", "hold on", and in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi".
+
+"over" is also the send word ([voice-send.md](voice-send.md)): the owner says it to mean "your turn is over, listen to me" (owner Q366). "Over, next question" stops the voice and sends "next question" like any stop word. A lone "Over." stops it and goes on to the send gate as "over", so whatever waits for it (talk kept under the voice, a held message, over-mode text) is sent at once; with nothing waiting it only stops the voice. "Move it over there" does not stop anything, but "Over there, ..." at the start does: a stop word only looks at the opening.
 
 - The word must open what you say, after fillers like "uh" or "okay". "Wait, run the tests" stops the voice and sends "run the tests"; "Stop." alone sends nothing. "I said stop" does not stop it.
 - The daemon matches on partial transcripts. Local voice STT decodes the first 2.5 s of each utterance every 300 ms and sends that as a partial (`sherpa-parakeet-stt.ts`); only the opening, because a stop word must open what you say and re-decoding a long utterance would hold the speech worker. With it the voice stops while you are still talking. OpenAI STT sends only a final transcript, so with it the voice stops after you finish the sentence.

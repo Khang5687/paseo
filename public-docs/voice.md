@@ -29,7 +29,7 @@ Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prom
 
 You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
 
-- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
+- While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "over", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
 - Anything else you say while the agent speaks is kept, and goes to the agent a second after its voice ends, or at the front of your next message if you talk again first. One or two words ("yeah", "okay sure") are ignored, and so is the agent's own voice coming back through the speaker.
 - When you finish speaking, your message joins the agent's running turn, the same as a typed message sent with the **Steer** send behavior. If the agent is idle, it starts a turn.
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
@@ -39,7 +39,7 @@ You can start voice mode while the agent is running, and talk at any time. With 
 
 Pick how a spoken message is sent in **Settings → Host → Voice → Send**:
 
-- **By itself** (the default): the message goes once you stop talking for about a second.
+- **By itself** (the default): the message goes once you stop talking for about a second. End with the word "over" to send it right away, with no beep and no wait; the word itself is not sent.
 - **Say "over"**: Paseo keeps listening across pauses until you end with the word "over". The word itself is not sent. It counts only as the last word, so "go over the plan" or "overall" never send.
 
 When a message is ready you hear a short, soft beep. Turn it off with **Settings > Voice > Send beep**, or set `features.voiceMode.sendBeep` to `false`. The pause stays, so "cancel" works the same, just without the sound. The row appears once the host runs a version that supports it. For about two seconds after it, say "cancel" (or "cancel that") to drop the message, and Paseo answers "Cancelled." Keep talking instead and your new words join the same message, which beeps again when you pause; one long talk with pauses arrives as one message. A voice command (like "go to fitup" or "Paseo, ...") sends the waiting message first. In "over" mode, new words after the beep send the message at once and start the next one. Only the whole phrase cancels: "cancel the build" is sent as a message. With nothing waiting, "cancel" gets "Nothing to cancel."

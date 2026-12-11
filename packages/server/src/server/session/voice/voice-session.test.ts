@@ -899,6 +899,72 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
+  test("'Over, ...' stops the voice like 'wait' and sends the words after it", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Over, next");
+    expect(appToldSpeaking(host)).toBe(true);
+    await agent.playback;
+    expect(trace.all("stop_word")).toEqual([
+      expect.objectContaining({ phrase: "over", heard: "Over, next", heardIn: "partial" }),
+    ]);
+
+    await finalTranscript(setup, "Over, next question.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "next question." }]);
+    await voiceSession.cleanup();
+  });
+
+  test("'over' in the middle of a sentence does not stop the voice", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "The build passed on the first try.");
+
+    detector.emit("speech_started");
+    await settle();
+    await partial(setup, "Move it over");
+    await finalTranscript(setup, "Move it over there.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    expect(agent.isPlaying()).toBe(true);
+    expect(appToldSpeaking(host)).toBe(false);
+    expect(host.spokenInput).toEqual([]);
+    agent.finish();
+    await agent.playback;
+    await voiceSession.cleanup();
+  });
+
+  test("a lone 'over' stops the voice and sends the talk kept under it at once", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts);
+    const { voiceSession, detector, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    const agent = await agentSays(setup, "Here is the long summary of the change.");
+
+    detector.emit("speech_started");
+    await settle();
+    await finalTranscript(setup, "Then add a test for the parser.");
+    expect(agent.isPlaying()).toBe(true);
+
+    detector.emit("speech_started");
+    await settle();
+    await finalTranscript(setup, "Over.");
+    await agent.playback;
+    expect(agent.isPlaying()).toBe(false);
+    expect(host.spokenInput).toEqual([
+      { agentId: VOICE_AGENT_ID, text: "Then add a test for the parser." },
+    ]);
+    await voiceSession.cleanup();
+  });
+
   test("the trace names the stop word, what was heard, and why the agent's voice stopped", async () => {
     vi.useFakeTimers();
     const trace = new MemoryTraceStore();
@@ -1175,6 +1241,25 @@ describe("VoiceSession send words", () => {
     beep = true;
     await sayTurn(detector, sttSession, "Fix the build.", "segment-4");
     await vi.waitFor(() => expect(host.emitted.some(isBeep)).toBe(true));
+    await voiceSession.cleanup();
+  });
+
+  test("a talk ending in 'over' goes to the agent at once, without the word, beep or hold", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Run the unit tests for the server, over.", "segment-1");
+    await vi.waitFor(() =>
+      expect(host.spokenInput).toEqual([
+        { agentId: VOICE_AGENT_ID, text: "Run the unit tests for the server" },
+      ]),
+    );
+    expect(host.emitted.some(isBeep)).toBe(false);
+    expect(trace.all("gate.over_send")).toHaveLength(1);
     await voiceSession.cleanup();
   });
 
