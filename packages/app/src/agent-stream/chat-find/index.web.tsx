@@ -58,8 +58,9 @@ export function useChatFindSearch(): ((query: string) => void) | null {
   return useContext(Search);
 }
 
+// Web marks a landed match with a CSS highlight, so no message draws a mark itself.
 export function ChatFindExpansion({ messageId, children }: ChatFindExpansionProps) {
-  return children(useChatFindSelectedMessageId() === messageId);
+  return children(useChatFindSelectedMessageId() === messageId, null);
 }
 
 export function ChatFind({

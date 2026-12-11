@@ -59,6 +59,8 @@ import type {
   UserMessageImageAttachment,
 } from "@/types/stream";
 import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
+import { findMarkBackground, findTextMarks } from "@/utils/text-mark";
+import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { isRenderProfileEnabled } from "@/utils/render-profiler";
 import { writeMarkdownToRichClipboard } from "@/utils/rich-clipboard";
 import { getDefaultMarkdownClipboardEnvironment } from "@/utils/rich-clipboard-default-environment";
@@ -134,6 +136,8 @@ interface UserMessageProps {
   messageId?: string;
   clientMessageId?: string;
   message: string;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
   /** Files the host saved for the message, named by its `[Image #N]`/`[File #N]` labels. */
@@ -327,6 +331,9 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
     borderRadius: theme.borderRadius.sm,
   },
+  findMark: (opacity: number) => ({
+    backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity),
+  }),
   text: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
@@ -497,21 +504,44 @@ function InlineImageRef({
   );
 }
 
+function renderFindMarks(text: string, mark: ChatFindMark | null, keyAt: number): ReactNode {
+  if (!mark) return text;
+  const ranges = findTextMarks(text, mark.text);
+  if (ranges.length === 0) return text;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const range of ranges) {
+    if (range.start > at) parts.push(text.slice(at, range.start));
+    parts.push(
+      <Text
+        key={`mark:${keyAt + range.start}`}
+        style={userMessageStylesheet.findMark(mark.opacity)}
+      >
+        {text.slice(range.start, range.end)}
+      </Text>,
+    );
+    at = range.end;
+  }
+  if (at < text.length) parts.push(text.slice(at));
+  return parts;
+}
+
 /**
  * `[Image #1]`-style attachment tokens render as chips where the user typed them. A chip whose
- * image is shown opens it.
+ * image is shown opens it. Words a search result jumped to are marked in the text between chips.
  */
 function renderInlineRefChips(
   text: string,
   imagesByLabel: ReadonlyMap<string, UserMessageImageAttachment>,
   onOpenImage: (image: UserMessageImageAttachment) => void,
+  findMark: ChatFindMark | null,
 ): ReactNode {
   const tokens = findInlineRefTokens(text);
-  if (tokens.length === 0) return text;
+  if (tokens.length === 0) return renderFindMarks(text, findMark, 0);
   const parts: ReactNode[] = [];
   let at = 0;
   for (const token of tokens) {
-    if (token.start > at) parts.push(text.slice(at, token.start));
+    if (token.start > at) parts.push(renderFindMarks(text.slice(at, token.start), findMark, at));
     const image = imagesByLabel.get(token.label);
     const label = text.slice(token.start, token.end);
     parts.push(
@@ -527,7 +557,7 @@ function renderInlineRefChips(
     );
     at = token.end;
   }
-  if (at < text.length) parts.push(text.slice(at));
+  if (at < text.length) parts.push(renderFindMarks(text.slice(at), findMark, at));
   return parts;
 }
 
@@ -538,6 +568,7 @@ export const UserMessage = memo(function UserMessage({
   agentId,
   messageId,
   message,
+  findMark = null,
   clientMessageId,
   images: ownImages = [],
   attachments = [],
@@ -729,7 +760,7 @@ export const UserMessage = memo(function UserMessage({
                 style={userMessageStylesheet.text}
                 dataSet={MESSAGE_TEXT_DATASET}
               >
-                {renderInlineRefChips(message, imagesByLabel, openInlineImage)}
+                {renderInlineRefChips(message, imagesByLabel, openInlineImage, findMark)}
               </AppearanceText>
             ) : null}
           </MessagePreview>
@@ -981,6 +1012,8 @@ export const LiveElapsed = memo(function LiveElapsed({
 
 interface AssistantMessageProps {
   renderFullContent?: boolean;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
   occurrenceKey: string;
   message: string;
   timestamp: number;
@@ -1247,6 +1280,7 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
 
 export const AssistantMessage = memo(function AssistantMessage({
   renderFullContent = false,
+  findMark = null,
   occurrenceKey,
   message,
   timestamp,
@@ -1325,6 +1359,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       messageAt={timestamp}
       occurrenceKey={occurrenceKey && key ? `${occurrenceKey}:${key}` : occurrenceKey}
       itemTimestampMs={phase === "complete" ? timestamp : undefined}
+      findMark={findMark}
     />
   );
   const split = segments.some((segment) => segment.kind !== "markdown") ? segments : null;
