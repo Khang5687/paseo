@@ -170,9 +170,9 @@ export function applyReplyQuestions(
 /**
  * The open questions a user message leaves open.
  *
- * - A message that names labels answers each one whose words read as an answer ("Q12 yes",
- *   "Q1 a Q2 b"), held or not; pushback ("Q12 why? research it") and a bare label keep it open.
- *   See `readsAsAnswer`.
+ * - A message that names labels answers each one its words answer ("Q12 yes", "Q1 a Q2 b",
+ *   "Q3 round chips first"), held or not; pushback ("Q12 why? research it") and a bare label keep
+ *   it open. See `readsAsAnswer`.
  * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the unheld questions
  *   from the latest reply that asked any; "gwr for all" answers every unheld question. A held
  *   question is not waiting on the user, so only its label answers it.
@@ -189,7 +189,7 @@ export function answerTextQuestions(
   if (named.size > 0) {
     return labelled.filter((question) => {
       const said = named.get(question.label ?? "");
-      return said === undefined || !readsAsAnswer(said, question);
+      return said === undefined || !readsAsAnswer(said);
     });
   }
   const text = message.trim();

@@ -120,8 +120,12 @@ describe("answerTextQuestions", () => {
     expect(remaining("Q2")).toEqual(["Q1", "Q2", "Q3"]);
     expect(remaining("Q2 why not both?")).toEqual(["Q1", "Q2", "Q3"]);
     expect(remaining("Q2 yes Q3 idk, research it")).toEqual(["Q1", "Q3"]);
-    expect(remaining("Q2 I think the layout could be simpler")).toEqual(["Q1", "Q2", "Q3"]);
-    expect(remaining("Q2 a better approach is one list")).toEqual(["Q1", "Q2", "Q3"]);
+  });
+
+  it("answers a named question with typed words of the owner's own", () => {
+    expect(remaining("Q2 I think the layout could be simpler")).toEqual(["Q1", "Q3"]);
+    expect(remaining("Q2 a better approach is one list")).toEqual(["Q1", "Q3"]);
+    expect(remaining("Q3 round chips first")).toEqual(["Q1", "Q2"]);
   });
 
   it("answers only the latest reply's questions on a blanket gwr or yes", () => {

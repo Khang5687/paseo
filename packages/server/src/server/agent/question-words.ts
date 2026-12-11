@@ -1,8 +1,6 @@
-import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
-
 /**
- * Whether the owner's words after a question label answer it. "Q12 yes" answers Q12; "Q12 why
- * not both? research it" pushes back and leaves it open.
+ * Whether the owner's words after a question label answer it. "Q12 yes" and "Q12 round chips
+ * first" answer Q12; "Q12 why not both? research it" pushes back and leaves it open.
  *
  * agent-home's question log reads owner messages with the same rule and the same word lists
  * (agent-home `hooks/question-log/answer-words.json`, read by `judge()` in
@@ -91,8 +89,6 @@ const PUSHBACK = new RegExp(
 );
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
-// A choice answer longer than this is a sentence about the question, not a pick.
-const MAX_CHOICE_ANSWER_WORDS = 12;
 
 // Curly apostrophes, so "don’t" matches "don't".
 const foldQuotes = (text: string) => text.replace(/[\u2018\u2019]/g, "'");
@@ -138,47 +134,12 @@ function stripTitle(said: string): string {
   return text.trim();
 }
 
-// What the question offers: bold or backticked options in its body and pick, and the parts of an
-// "X or Y?" sentence of its body.
-function choicesOf(question: AgentOpenQuestion): Set<string> {
-  const choices = new Set<string>();
-  const add = (raw: string) => {
-    const choice = foldQuotes(raw)
-      .toLowerCase()
-      .replace(/[*`_?.!]+/g, " ")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (choice.length >= 3 && choice.length <= 40 && choice.split(" ").length <= 5) {
-      choices.add(choice);
-    }
-  };
-  const marked = `${question.body}\n${question.pick ?? ""}`.matchAll(
-    /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g,
-  );
-  for (const match of marked) add(match[1] ?? match[2]);
-  for (const sentence of question.body.split(/(?<=\?)\s/)) {
-    if (!/\sor\s/i.test(sentence)) continue;
-    for (const part of sentence.split(/,\s*(?:or\s+)?|\s+or\s+/i)) add(part);
-  }
-  return choices;
-}
-
 /**
- * True when the owner's words for a label read as an answer: no pushback word or "?", and they
- * start with an answer word or option, or name one of the question's choices in a few words. A
- * bare label and unclear free text stay open: a question left open costs less than one closed on
- * words that did not answer it.
+ * True when the owner's words for a label read as an answer: any words, unless they push back (a
+ * pushback word or a "?"). A bare label stays open. Typed answers count, so an answer written in
+ * the questions bar closes its question (owner Q397).
  */
-export function readsAsAnswer(said: string, question: AgentOpenQuestion): boolean {
+export function readsAsAnswer(said: string): boolean {
   const text = stripTitle(said);
-  if (!text || PUSHBACK.test(text)) return false;
-  if (ANSWER.test(text)) return true;
-  const lower = text.toLowerCase();
-  if (lower.split(/\s+/).length > MAX_CHOICE_ANSWER_WORDS) return false;
-  return [...choicesOf(question)].some((choice) =>
-    new RegExp(
-      `${NOT_AFTER_WORD}${escapeRegExp(choice).replace(/ /g, String.raw`\s+`)}${NOT_BEFORE_WORD}`,
-      "iu",
-    ).test(lower),
-  );
+  return text !== "" && !PUSHBACK.test(text);
 }
