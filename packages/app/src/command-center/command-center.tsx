@@ -113,7 +113,17 @@ import {
 } from "./results";
 import { buildCommandCenterSections } from "./sections";
 import type { CommandCenterSublist } from "./contributions";
-import { COMMAND_CENTER_ARCHIVED_SUBLIST_ID, resolveCommandCenterSublist } from "./sublist";
+import {
+  COMMAND_CENTER_ARCHIVED_SUBLIST_ID,
+  COMMAND_CENTER_MESSAGES_SUBLIST_ID,
+  resolveCommandCenterSublist,
+} from "./sublist";
+import {
+  MESSAGE_SEARCH_FADE_MS,
+  MessageSearchChips,
+  useMessageSearchCommandCenter,
+  type MessageSearchFacets,
+} from "@/message-search";
 import {
   availableCommandCenterTabs,
   resolveCommandCenterTab,
@@ -130,9 +140,15 @@ import {
 } from "./row-state";
 import { useWorkspaceFileSearch } from "./workspace-file-search";
 import { CommandCenterFullscreen } from "./fullscreen";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import MessageSquareText from "lucide-react-native/icons/message-square-text";
+import type { CommandCenterMessageResult } from "./results";
 
 const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.foreground }));
 const ThemedChevronRight = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedMessageSquareText = withUnistyles(MessageSquareText, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner, (theme) => ({
@@ -371,6 +387,8 @@ interface CommandCenterState {
   emptyText: string;
   /** Asks for the next page when the list reaches its end. */
   loadMore: (() => void) | undefined;
+  /** What the filter chips offer while the full message list is open. */
+  messageFacets: MessageSearchFacets;
   close(): void;
   requestClose(): void;
   select(result: CommandCenterResult): void;
@@ -495,14 +513,23 @@ function useCommandCenterState(
     }),
     [t],
   );
+  const messagesSublist = useMemo<CommandCenterSublist>(
+    () => ({
+      kind: "messages",
+      id: COMMAND_CENTER_MESSAGES_SUBLIST_ID,
+      title: t("messageSearch.title"),
+      placeholder: t("messageSearch.placeholder"),
+    }),
+    [t],
+  );
   const activeSublist = useMemo(
     () =>
       resolveCommandCenterSublist({
         activeSublist: requestedSublist,
         contributions: snapshot.contributions,
-        builtIn: [archivedSublist],
+        builtIn: [archivedSublist, messagesSublist],
       }),
-    [archivedSublist, requestedSublist, snapshot.contributions],
+    [archivedSublist, messagesSublist, requestedSublist, snapshot.contributions],
   );
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
@@ -520,6 +547,7 @@ function useCommandCenterState(
     listing: open && isArchivedSublist,
     showBackground,
   });
+  const messages = useMessageSearchCommandCenter({ query, open, sublist: activeSublist, tab });
   const workspaceRows = useWorkspaceRows(open, archived.workspaces);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
   const currentWorkspaceId = activeWorkspace
@@ -563,6 +591,7 @@ function useCommandCenterState(
             contributions: snapshot.contributions,
             files,
             archivedAgents: archivedAgents.results,
+            messages: messages.matches,
             titles: {
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
               workspaces: t("shell.commandCenter.workspaces"),
@@ -575,6 +604,7 @@ function useCommandCenterState(
       archived.footnote,
       archived.matchedByHost,
       archivedAgents.results,
+      messages.matches,
       currentWorkspaceId,
       files,
       open,
@@ -599,18 +629,22 @@ function useCommandCenterState(
   }, [getInputHandle, interaction]);
 
   const enterSublist = useCallback(
-    (sublistId: string) => {
-      setSublist({ id: sublistId, openedDirectly: false });
-      clearQueryAndFocus();
+    (sublist: CommandCenterSublist) => {
+      setSublist({ id: sublist.id, openedDirectly: false });
+      // The full message list goes on with what was typed; every other list starts empty.
+      if (sublist.kind === "messages") getInputHandle()?.focus();
+      else clearQueryAndFocus();
     },
-    [clearQueryAndFocus, setSublist],
+    [clearQueryAndFocus, getInputHandle, setSublist],
   );
 
   const exitSublist = useCallback(() => {
     interaction.cancelConfirm();
     setSublist(null);
-    clearQueryAndFocus();
-  }, [clearQueryAndFocus, interaction, setSublist]);
+    // Back from the full message list, All shows the same query's preview.
+    if (activeSublist?.kind === "messages") getInputHandle()?.focus();
+    else clearQueryAndFocus();
+  }, [activeSublist?.kind, clearQueryAndFocus, getInputHandle, interaction, setSublist]);
 
   const close = useCallback(() => {
     interaction.cancelConfirm();
@@ -626,7 +660,7 @@ function useCommandCenterState(
   const select = useCallback(
     (result: CommandCenterResult) => {
       if (result.kind === "contribution" && result.contribution.sublist) {
-        enterSublist(result.contribution.sublist.id);
+        enterSublist(result.contribution.sublist);
         return;
       }
       setOpen(false);
@@ -634,7 +668,9 @@ function useCommandCenterState(
     },
     [enterSublist, setOpen],
   );
-  const hostListPending = archived.listPending || archivedAgents.pending;
+  const hostListPending = [archived.listPending, archivedAgents.pending, messages.pending].some(
+    Boolean,
+  );
   const loading =
     fileSearchLoading ||
     hostListPending ||
@@ -755,8 +791,9 @@ function useCommandCenterState(
     fileSearchLoading,
     searchError: fileSearchError ?? archived.error ?? archivedAgents.error,
     archivedListPending: hostListPending,
-    emptyText: archivedAgents.emptyText,
+    emptyText: messages.emptyText ?? archivedAgents.emptyText,
     loadMore: archivedAgents.loadMore,
+    messageFacets: messages.facets,
     close,
     requestClose,
     select,
@@ -781,10 +818,12 @@ export const CommandCenterResultRow = memo(function ResultRow({
   const press = useCallback(() => onSelect(result), [onSelect, result]);
   const presentation = result.kind === "contribution" ? result.contribution.presentation : null;
   const choice = presentation?.kind === "choice" ? presentation : null;
-  const accessibilityLabel =
-    result.kind === "file"
-      ? [result.title, result.subtitle].filter(Boolean).join(" ")
-      : choice?.path.join(" › ");
+  let accessibilityLabel = choice?.path.join(" › ");
+  if (result.kind === "file") {
+    accessibilityLabel = [result.title, result.subtitle].filter(Boolean).join(" ");
+  } else if (result.kind === "message") {
+    accessibilityLabel = [result.title, result.snippet, result.subtitle].join(", ");
+  }
   const accessibilityState = useMemo(
     () => (isNative && choice ? { selected: choice.selected } : undefined),
     [choice],
@@ -1001,6 +1040,65 @@ function WorkspaceResultContent({
   );
 }
 
+/**
+ * A chat whose messages matched: its title, the best matching message with the match marked,
+ * then where it lives and when. "+N more" opens the chat with find on the query.
+ */
+function MessageResultContent({ result }: { result: CommandCenterMessageResult }) {
+  const { t } = useTranslation();
+  const key = result.id.slice("message:".length);
+  const openAll = useCallback(() => result.openAll(), [result]);
+  return (
+    <View style={styles.rowContent} testID={`command-center-message-${key}`}>
+      <View style={[styles.rowMain, styles.rowMainMultiLine]}>
+        <View
+          style={[styles.iconSlot, styles.iconSlotMultiLine]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          aria-hidden
+        >
+          <ThemedMessageSquareText size={16} />
+        </View>
+        <View style={styles.textContent}>
+          <Text style={styles.title} numberOfLines={1}>
+            {result.title}
+          </Text>
+          <HighlightedText
+            text={result.snippet}
+            ranges={result.ranges}
+            style={[styles.subtitle, styles.messageSnippet]}
+            numberOfLines={1}
+            testID="command-center-message-snippet"
+          />
+          <View style={styles.subtitleLine}>
+            <View style={styles.subtitleText}>
+              <SubtitleWithTimestamp
+                subtitle={result.subtitle}
+                activityAt={result.at}
+                testID="command-center-message-subtitle"
+              />
+            </View>
+            {result.moreCount > 0 ? (
+              <Pressable
+                onPress={openAll}
+                hitSlop={8}
+                accessibilityRole="button"
+                style={styles.messageMore}
+                testID="command-center-message-more"
+              >
+                <Text style={[styles.subtitle, styles.messageMoreText]} numberOfLines={1}>
+                  {t("messageSearch.moreMatches", { count: result.moreCount })}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
+      {result.archived ? <ArchivedBadge /> : null}
+    </View>
+  );
+}
+
 function ActionResultContent({
   result,
 }: {
@@ -1129,6 +1227,9 @@ function ResultContent({
   if (result.kind === "workspace") {
     return <WorkspaceResultContent result={result} backdrop={backdrop} />;
   }
+  if (result.kind === "message") {
+    return <MessageResultContent result={result} />;
+  }
   if (result.contribution.presentation.kind === "action") {
     return <ActionResultContent result={result} />;
   }
@@ -1139,13 +1240,22 @@ const SectionRow = memo(function SectionRow({
   title,
   divider,
   height,
-}: Pick<Extract<CommandCenterListRow, { kind: "section" }>, "title" | "divider" | "height">) {
+  fading,
+}: Pick<
+  Extract<CommandCenterListRow, { kind: "section" }>,
+  "title" | "divider" | "height" | "fading"
+>) {
   const style = useMemo(() => [styles.section, { height }], [height]);
+  const opacity = useSharedValue(1);
+  useEffect(() => {
+    opacity.value = withTiming(fading ? 0 : 1, { duration: MESSAGE_SEARCH_FADE_MS });
+  }, [fading, opacity]);
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
-    <View style={style}>
+    <Animated.View style={[style, fadeStyle]}>
       {divider ? <View style={styles.sectionDivider} /> : null}
       {title ? <Text style={styles.sectionLabel}>{title}</Text> : null}
-    </View>
+    </Animated.View>
   );
 });
 
@@ -1201,7 +1311,12 @@ export function CommandCenter() {
   const renderRow = useCallback(
     (row: CommandCenterListRow) =>
       row.kind === "section" ? (
-        <SectionRow title={row.title} divider={row.divider} height={row.height} />
+        <SectionRow
+          title={row.title}
+          divider={row.divider}
+          height={row.height}
+          fading={row.fading}
+        />
       ) : (
         <CommandCenterResultRow result={row.result} height={row.height} onSelect={state.select} />
       ),
@@ -1308,19 +1423,24 @@ export function CommandCenter() {
   const scopeBar = useMemo(
     () =>
       state.activeSublist ? (
-        <View style={styles.sublistBar} testID="command-center-sublist-header">
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={ArrowLeft}
-            onPress={state.exitSublist}
-            accessibilityHint={t("common.actions.back")}
-            testID="command-center-sublist-back"
-            style={styles.sublistBackButton}
-            textStyle={styles.sublistTitle}
-          >
-            {state.activeSublist.title}
-          </Button>
+        <View>
+          <View style={styles.sublistBar} testID="command-center-sublist-header">
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={ArrowLeft}
+              onPress={state.exitSublist}
+              accessibilityHint={t("common.actions.back")}
+              testID="command-center-sublist-back"
+              style={styles.sublistBackButton}
+              textStyle={styles.sublistTitle}
+            >
+              {state.activeSublist.title}
+            </Button>
+          </View>
+          {state.activeSublist.kind === "messages" ? (
+            <MessageSearchChips facets={state.messageFacets} />
+          ) : null}
         </View>
       ) : (
         <CommandCenterTabPills
@@ -1334,6 +1454,7 @@ export function CommandCenter() {
       showFullscreen,
       state.activeSublist,
       state.exitSublist,
+      state.messageFacets,
       state.selectTab,
       state.tab,
       t,
@@ -1772,6 +1893,9 @@ const styles = StyleSheet.create((theme) => ({
   subtitleText: { flexShrink: 1, minWidth: 0 },
   // Web text shrinks unless told not to.
   subtitleTime: { flexShrink: 0 },
+  messageSnippet: { color: theme.colors.foreground },
+  messageMore: { flexShrink: 0, marginLeft: theme.spacing[2] },
+  messageMoreText: { textDecorationLine: "underline" },
   agentLine: {
     flexDirection: "row",
     alignItems: "center",

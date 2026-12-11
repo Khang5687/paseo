@@ -43,8 +43,20 @@ Chats from before the timeline owned history have none in `paseo.db`. Once the i
 
 One result per chat, ordered by the chat's newest matching message, since recency compares across hosts and ranks do not. The shown hit is the chat's best ranked match, as a one-line snippet with the matched ranges, plus how many other messages matched. `hit.seq` is the message's last seq, the same anchor chat find returns, and `hit.epoch` is the wire epoch for the asking client. Filters on chat fields (archived, provider, project, status, labels) apply after matching; author and date apply in SQL.
 
+## In the app
+
+Code: `packages/app/src/message-search/`. The app asks every connected host whose `server_info.features.messageSearch` is set, all at once, and merges the pages by `hit.at`. A host that has not answered within 2 s, or answered with an error, gets a "<host> not reached" line; a host without the feature gets an "update" line. The last results stay on screen while the next query runs.
+
+- Cmd+K All shows the newest 5 chats under Workspaces, then "See all". All asks each host for 6, so "See all" only shows when there is more.
+- "See all" opens the `messages` sub-list, which keeps the typed query and shows the filter chips (Archived, Host, Project, Date, More). It asks each host for 100 chats, the most a host sends, and says so when a host had more. The chips stay set while the app runs.
+- A project lives on several hosts under a different ID on each, so the Project chip sends each host its own ID and skips hosts without the project.
+- The indexing line ("Still reading old chats", then "Every chat searched") shows for a few seconds and fades.
+- Tapping a row puts a jump in `internal/jump.ts` and opens the chat. Web chat find (`agent-stream/chat-find/landing.web.ts`) takes the jump when that chat shows: `ChatFindModel.land` loads the message if needed, scrolls to it and marks the words without opening the find bar; the mark fades after 2 s. "+N more matches" opens the find bar on the query instead. The native chat has no chat find yet, so on the phone a tap opens the chat at its end.
+
 ## Check route
 
 1. Start an isolated daemon (`docs/ad-hoc-daemon-testing.md`), create a chat, send "open the libredesk ticket".
 2. `searchAgentMessages({ query: "desk" })` returns that chat with "desk" marked in the snippet.
 3. `packages/server/src/server/agent/message-search/message-search.test.ts` and `message-search.daemon.test.ts` cover folding, part-word and short-word matches, typos, filters, history replacement, deletion, and index rebuild.
+4. In the web app against that daemon, press Cmd+K and type "desk": the chat shows under Workspaces with "desk" marked. Tap it: the chat opens on the message with "desk" marked, and the mark fades. "See all" lists the same chat under the chips; set Archived to "Archived only" and it goes away.
+5. `packages/app/src/message-search/internal/merge.test.ts`, `command-center/sections.test.ts` and `agent-stream/chat-find/model.test.ts` cover merging, per-host filters, the All preview and full list, and landing on a match.

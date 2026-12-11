@@ -3,7 +3,10 @@ import {
   buildContributionSections,
   LEADING_SECTION_BAND,
   PINNED_SECTION_BAND,
+  type CommandCenterContributionResult,
   type CommandCenterFileResult,
+  type CommandCenterFootnote,
+  type CommandCenterMessageResult,
   type CommandCenterResult,
   type CommandCenterResultSection,
   type CommandCenterWorkspaceResult,
@@ -16,6 +19,18 @@ import type { WorkspaceRanker } from "./workspace-search";
  * out, as the sidebar leaves them out by default.
  */
 const RECENT_WORKSPACE_LIMIT = 3;
+/** How many matching chats All shows under Workspaces; See all lists the rest. */
+const MESSAGE_PREVIEW_LIMIT = 5;
+
+/** Chats whose messages matched the query on their hosts, newest match first. */
+export interface CommandCenterMessageMatches {
+  title: string;
+  results: readonly CommandCenterMessageResult[];
+  /** Opens the full list with the filter chips. Null when nothing matched. */
+  seeAll: CommandCenterContributionResult | null;
+  /** Hosts not searched, and how far their indexes are. */
+  footnotes: readonly CommandCenterFootnote[];
+}
 
 export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
@@ -54,6 +69,8 @@ export interface CommandCenterSectionsInput {
   files: readonly CommandCenterFileResult[];
   /** The open workspace's archived agents, as its host matched them for the query. */
   archivedAgents?: readonly CommandCenterResult[];
+  /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
+  messages?: CommandCenterMessageMatches;
   titles: CommandCenterSectionTitles;
 }
 
@@ -128,7 +145,20 @@ function archivedListSection(input: CommandCenterSectionsInput): CommandCenterRe
     results: Array.from(
       input.rankWorkspaces(input.archivedWorkspaces, input.query, { keepUnmatched: true }),
     ).sort(byLatestActivity),
-    footnote: input.archivedFootnote,
+    footnotes: input.archivedFootnote ? [{ text: input.archivedFootnote }] : undefined,
+  };
+}
+
+/** All's preview: the newest few matching chats, then See all. Sits under Workspaces. */
+function messagesSection(messages: CommandCenterMessageMatches): CommandCenterResultSection {
+  const preview = messages.results.slice(0, MESSAGE_PREVIEW_LIMIT);
+  return {
+    id: "messages",
+    band: PINNED_SECTION_BAND,
+    rank: 3,
+    title: messages.title,
+    results: messages.seeAll ? [...preview, messages.seeAll] : preview,
+    footnotes: messages.footnotes,
   };
 }
 
@@ -158,6 +188,18 @@ export function buildCommandCenterSections(
         },
       ];
     }
+    if (input.sublist.kind === "messages") {
+      // The hosts matched these; they stay newest match first.
+      return [
+        {
+          id: "messages",
+          band: PINNED_SECTION_BAND,
+          rank: 0,
+          results: input.messages?.results ?? [],
+          footnotes: input.messages?.footnotes,
+        },
+      ];
+    }
     return buildContributionSections(input.sublist.items, input.query, {
       includeQueryOnly: true,
       hideSectionTitle: true,
@@ -167,7 +209,8 @@ export function buildCommandCenterSections(
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
       if (!input.query.trim()) return [recentWorkspacesSection(input), ...actions];
-      return [...actions, workspacesSection(input)];
+      const all = [...actions, workspacesSection(input)];
+      return input.messages ? [...all, messagesSection(input.messages)] : all;
     }
     case "workspaces":
       return [workspacesSection(input)];

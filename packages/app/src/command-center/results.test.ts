@@ -231,7 +231,7 @@ describe("Command Center result projection", () => {
         band: PINNED_SECTION_BAND,
         rank: 0,
         title: "Workspaces",
-        footnote: "Showing 2 of 9",
+        footnotes: [{ text: "Showing 2 of 9" }],
         results: [workspace("workspace:best"), workspace("workspace:runner-up")],
       },
       {
@@ -251,7 +251,7 @@ describe("Command Center result projection", () => {
       "section:best",
       "workspace:best",
       "workspace:runner-up",
-      "footnote:best",
+      "footnote:best:0",
       "section:other +rule",
       "workspace:other",
     ]);
@@ -259,7 +259,7 @@ describe("Command Center result projection", () => {
     expect(describeRows("bottom-up")).toEqual([
       "workspace:best",
       "workspace:runner-up",
-      "footnote:best",
+      "footnote:best:0",
       "section:best +rule",
       "workspace:other",
       "section:other",
