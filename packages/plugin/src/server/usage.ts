@@ -123,6 +123,17 @@ export const UsageScopeSchema = z.discriminatedUnion("kind", [
 ]);
 export type UsageScope = z.infer<typeof UsageScopeSchema>;
 
+/**
+ * A button on each of the source's Usage cards that opens one of the plugin's own screens, such as
+ * a page to manage the accounts the cards show.
+ */
+export interface UsageSourceAction {
+  /** The button's text, such as "Manage". */
+  label: string;
+  /** A screen this plugin registers with `client.addScreen()`. */
+  screenId: string;
+}
+
 export interface UsageSourceRegistration {
   id: string;
   label: string;
@@ -144,6 +155,8 @@ export interface UsageSourceRegistration {
    * milliseconds. Defaults to five minutes (`300_000`). Ignored when `refresh` is `"manual"`.
    */
   cacheTtlMs?: number;
+  /** Shown on every card of this source. Requires Paseo 0.22.0; older versions ignore it. */
+  action?: UsageSourceAction;
   /** Accounts for this scope only. The same key in any scope identifies the same account. */
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   /** Re-reads the login store; never writes it. */

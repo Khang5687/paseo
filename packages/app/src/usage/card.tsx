@@ -1,6 +1,6 @@
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -10,14 +10,17 @@ import {
   smallIconButtonChromeFrameSize,
 } from "@/components/ui/icon-button-chrome";
 import { DraggableListHandle } from "@/components/draggable-list";
+import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { createPluginNavigation } from "@/plugins/navigation";
 import type { TFunction } from "i18next";
 import { useCallback } from "react";
 import { UsageBalanceBar } from "./balance-bar";
+import { UsageCloseContext } from "./close-context";
 import type { UsageDisplay } from "./display";
 import {
   formatAgo,
@@ -124,6 +127,9 @@ export function UsageCard({
             <View style={dotStyle} />
             <Text style={styles.statusLabel}>{status}</Text>
           </View>
+        ) : null}
+        {entry.action ? (
+          <UsageCardAction serverId={serverId} reportId={entry.id} action={entry.action} />
         ) : null}
         {refreshable ? (
           <UsageRefreshButton
@@ -258,6 +264,36 @@ function UsageCardBody({
         </Text>
       ) : null}
     </>
+  );
+}
+
+/** Opens the plugin screen the card's source names, such as the page that manages its accounts. */
+function UsageCardAction({
+  serverId,
+  reportId,
+  action,
+}: {
+  serverId: string;
+  reportId: string;
+  action: NonNullable<UsageReportEntry["action"]>;
+}) {
+  const closeUsage = useContext(UsageCloseContext);
+  const handlePress = useCallback(() => {
+    closeUsage?.();
+    createPluginNavigation({ serverId, workspaceId: null }).openSurface(
+      action.pluginId,
+      action.screenId,
+    );
+  }, [action.pluginId, action.screenId, closeUsage, serverId]);
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onPress={handlePress}
+      testID={`usage-card-action-${reportId}`}
+    >
+      {action.label}
+    </Button>
   );
 }
 
