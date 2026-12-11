@@ -475,6 +475,8 @@ Closing a tab on a **subagent** (any agent with `parentAgentId`) is **layout-onl
 
 The asymmetry is intentional: a subagent's persistent relationship lives in the parent's track. Same-workspace subagents are not auto-opened as tabs; the user opens one from that track when needed. A cross-workspace subagent is also auto-opened as a tab in its own workspace so opening that workspace does not appear empty. It remains in the parent's track until it is actually detached.
 
+Because closing a root agent's tab archives it, a workspace can end up with every agent archived and no tab open. Its New tab screen then lists the latest five archived root agents under the launchers, with Show all leading to the Command Center list (`packages/app/src/archived-agents/internal/empty-workspace.ts`). Opening one shows it read-only with its Unarchive action, the same as the workspace menu's Archived agents page. Archived subagents stay out, as in every archived list: they belong to their parent. The list waits until the client knows the workspace has no live agent left, so a workspace with one never asks the host for it.
+
 ## Workspace activity
 
 Agent lifecycle status stays literal: a parent agent is `idle` when its own turn is idle, even if a child is running.
