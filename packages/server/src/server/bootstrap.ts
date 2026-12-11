@@ -183,6 +183,7 @@ import {
 } from "./workspace-archive-service.js";
 import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import { setupAutoArchiveOnMerge } from "./auto-archive-on-merge/index.js";
+import { createSaveBeforeArchive } from "./save-before-archive/index.js";
 import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
@@ -264,6 +265,7 @@ import {
   TunnelManager,
 } from "./tunnels/index.js";
 import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
+import { MessageSearch } from "./agent/message-search/index.js";
 import { ManagedPluginSources } from "./plugins/managed-source.js";
 
 const MCP_DEBUG_BATCH_LIMIT = 10;
@@ -447,6 +449,7 @@ export interface PaseoDaemonConfig {
   draftHistoryRetentionDays?: number;
   /** Fork (docs/spend.md): the spend warning; unset fields take the defaults. */
   spendWarning?: SpendWarningConfig;
+  messageSearchBackfill?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   askAgent?: Partial<AskThreadSettings>;
@@ -614,6 +617,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
     draftHistoryRetentionDays: config.draftHistoryRetentionDays,
     ...(config.spendWarning ? { spendWarning: config.spendWarning } : {}),
+    messageSearchBackfill: config.messageSearchBackfill !== false,
     resumeOnStartup: config.resumeOnStartup === true,
     resumePrompt: config.resumePrompt ?? "Resume working.",
     appendSystemPrompt: config.appendSystemPrompt ?? "",
@@ -1457,6 +1461,19 @@ async function assemblePaseoDaemon({
       },
       { scope: { kind: "workspace", workspaceId }, requestId },
     );
+  const saveBeforeArchive = createSaveBeforeArchive({
+    agentManager,
+    agentStorage,
+    getAgentMessages: () => wsServer?.agentMessages ?? null,
+    archive: async (workspaceId) => {
+      const outcome = await workspaceArchiveOperations.archive(workspaceId, () =>
+        archiveWorkspaceByIdExternal(workspaceId, "save-before-archive"),
+      );
+      if (outcome.kind === "canceled") throw new Error("the archive was undone");
+    },
+    publish: emitWorkspaceUpdatesExternal,
+    logger,
+  });
   const hubAgentLifecycle = new CreateAgentLifecycleDispatch({
     lifecycle: pluginRuntime,
     paseoHome: config.paseoHome,
@@ -1788,6 +1805,19 @@ async function assemblePaseoDaemon({
     daemonConfigStore,
     idleRuntimeCleanup,
   );
+
+  const searchWorkspaces = workspaceRegistry;
+  const messageSearch = await MessageSearch.open({
+    paseoHome: config.paseoHome,
+    timelineDatabase: database,
+    agentManager,
+    agentStorage,
+    listWorkspaces: () => searchWorkspaces.listAll(),
+    listProjects: () => projectRegistry.list(),
+    backfillEnabled: () => daemonConfigStore.get().messageSearchBackfill !== false,
+    logger,
+  });
+  messageSearch?.start();
 
   const createAgentToolHostDependencies = (
     runtime: PaseoToolRuntimeContext,
@@ -2252,6 +2282,8 @@ async function assemblePaseoDaemon({
               config.pushNotifications,
               tunnelManager,
               agentMessageQueueStore,
+              messageSearch,
+              saveBeforeArchive,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2344,6 +2376,7 @@ async function assemblePaseoDaemon({
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       }
       await wsServer?.agentMessages.close().catch(() => undefined);
+      await messageSearch?.close();
       await timeline.close();
       database.close();
       throw error;
@@ -2369,6 +2402,7 @@ async function assemblePaseoDaemon({
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
+      await messageSearch?.close();
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();

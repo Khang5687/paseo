@@ -165,6 +165,8 @@ export interface WorkspaceDescriptor {
   /** The active heartbeats on the workspace's agents. Absent from older daemons. */
   heartbeatCount?: number;
   archivingAt: string | null;
+  /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
+  archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
   diffStat: { additions: number; deletions: number } | null;
   scripts: WorkspaceDescriptorPayload["scripts"];
   gitRuntime?: WorkspaceDescriptorPayload["gitRuntime"];
@@ -172,6 +174,13 @@ export interface WorkspaceDescriptor {
   forge?: WorkspaceDescriptorPayload["forge"];
   forgeWeb?: WorkspaceDescriptorPayload["forgeWeb"];
   project?: ProjectPlacementPayload;
+}
+
+// Spread only when the host reports one, so descriptors without a save stay as they were.
+function archiveSaveField(
+  payload: WorkspaceDescriptorPayload,
+): Pick<WorkspaceDescriptor, "archiveSave"> {
+  return payload.archiveSave ? { archiveSave: payload.archiveSave } : {};
 }
 
 export function normalizeWorkspaceDescriptor(
@@ -218,6 +227,7 @@ export function normalizeWorkspaceDescriptor(
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
     archivingAt: payload.archivingAt ?? null,
+    ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
     scripts: (payload.scripts ?? []).map((s) => Object.assign({}, s)),
     gitRuntime: payload.gitRuntime,

@@ -38,6 +38,7 @@ import { SidebarNoteBadge } from "@/components/sidebar/sidebar-note-badge";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
 import { WorkspaceHeartbeatCount } from "@/components/sidebar/workspace-heartbeat-count";
 import { WorkspaceWaitingCount } from "@/components/sidebar/workspace-waiting-count";
+import { WorkspaceArchiveSaveBadge } from "@/components/sidebar/workspace-archive-save-badge";
 import { SIDEBAR_ROW_TITLE_LINE } from "@/components/sidebar/sidebar-metrics";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
@@ -175,7 +176,10 @@ export type SidebarWorkspaceRowSubject = Pick<
   | "prHint"
 > &
   // What a live workspace reports about its work; an archived one has none of it.
-  Partial<Pick<SidebarWorkspaceEntry, "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused">>;
+  Partial<
+    Pick<SidebarWorkspaceEntry, "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused">
+  > &
+  Partial<Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason">>;
 
 // oxlint-disable-next-line complexity
 export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowContent({
@@ -305,6 +309,11 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               waitingOn={workspace.waitingOn}
               heartbeatCount={workspace.heartbeatCount}
             >
+              <WorkspaceArchiveSaveBadge
+                status={workspace.archiveSaveStatus ?? null}
+                reason={workspace.archiveSaveReason ?? null}
+                testID={`sidebar-workspace-archive-save-${workspace.workspaceKey}`}
+              />
               {isNew ? (
                 <NewAgentBadge testID={`sidebar-workspace-new-${workspace.workspaceKey}`} />
               ) : null}

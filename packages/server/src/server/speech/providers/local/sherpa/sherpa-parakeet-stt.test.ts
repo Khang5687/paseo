@@ -2,8 +2,11 @@ import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
 import { SherpaOnnxParakeetSTT } from "./sherpa-parakeet-stt.js";
-import type { SherpaParakeetSttConfig } from "./sherpa-parakeet-stt.js";
-import type { TranscriptionResult } from "../../../speech-provider.js";
+import type { PauseDetector, SherpaParakeetSttConfig } from "./sherpa-parakeet-stt.js";
+import type {
+  StreamingTranscriptionSession,
+  TranscriptionResult,
+} from "../../../speech-provider.js";
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -228,6 +231,76 @@ describe("SherpaOnnxParakeetSTT session", () => {
       { transcript: "piece 1 piece 2", isLowConfidence: false, avgLogprob: expect.closeTo(-0.02) },
     ]);
   });
+
+  it("decodes each stretch of talk as soon as a pause ends it, so live text grows while the owner talks", async () => {
+    const provider = new ScriptedParakeetStt({ pauses: true });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const transcripts: Array<{ transcript: string; isFinal: boolean }> = [];
+    session.on("transcript", (payload) => {
+      transcripts.push({ transcript: payload.transcript, isFinal: payload.isFinal });
+    });
+    await session.connect();
+
+    await talk(session, [3, 0.4, 4, 0.4, 3]);
+    // Two pieces are decoded before the turn ends, each as its pause began.
+    expect(pieceDecodes(provider)).toEqual([3.1, 4.4]);
+    expect(transcripts).toEqual([
+      { transcript: "opening", isFinal: false },
+      { transcript: "piece 1", isFinal: false },
+      { transcript: "piece 1 piece 2", isFinal: false },
+    ]);
+
+    session.commit();
+    await settle();
+    expect(pieceDecodes(provider)).toEqual([3.1, 4.4, 3.3]);
+    expect(transcripts.at(-1)).toEqual({ transcript: "piece 1 piece 2 piece 3", isFinal: true });
+  });
+
+  it("keeps a stretch shorter than a second for the next piece", async () => {
+    const provider = new ScriptedParakeetStt({ pauses: true });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    await session.connect();
+
+    await talk(session, [0.5, 0.4, 3, 0.4]);
+    expect(pieceDecodes(provider)).toEqual([4]);
+  });
+
+  it("judges a short turn decoded in pieces only by whether it has text, as when decoded whole", async () => {
+    const decodeTurn = async (stretches: number[]) => {
+      const provider = new ScriptedParakeetStt({ pauses: true });
+      // Short real commands scored as low as -0.47.
+      provider.pieceLogprob = -0.45;
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const finals: Array<{ isLowConfidence?: boolean }> = [];
+      session.on("transcript", (payload) => {
+        if (payload.isFinal) finals.push({ isLowConfidence: payload.isLowConfidence });
+      });
+      await session.connect();
+      await talk(session, stretches);
+      session.commit();
+      await settle();
+      return finals;
+    };
+
+    expect(await decodeTurn([3, 0.4, 3, 0.4])).toEqual([{ isLowConfidence: false }]);
+    // 20 s or more: the words decide, as for any long turn.
+    expect(await decodeTurn([6, 0.4, 6, 0.4, 6, 0.4, 3])).toEqual([{ isLowConfidence: true }]);
+  });
+
+  it("cuts by length only when the pause detector cannot start", async () => {
+    const provider = new ScriptedParakeetStt({
+      createPauseDetector: () => {
+        throw new Error("no Silero model");
+      },
+    });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    await session.connect();
+
+    await talk(session, [3, 0.4, 3]);
+    session.commit();
+    await settle();
+    expect(pieceDecodes(provider)).toEqual([6.4]);
+  });
 });
 
 const OPENING_BYTES = 2.5 * 16000 * 2;
@@ -247,6 +320,43 @@ async function settle(): Promise<void> {
   }
 }
 
+/**
+ * Appends talk in 100 ms frames: the stretches alternate between speech and quiet, starting with
+ * speech, each given in seconds.
+ */
+async function talk(session: StreamingTranscriptionSession, stretches: number[]): Promise<void> {
+  for (const [index, seconds] of stretches.entries()) {
+    const level = index % 2 === 0 ? 3000 : 0;
+    for (let frame = 0; frame < Math.round(seconds * 10); frame += 1) {
+      session.appendPcm16(pcmFrame(level));
+      await settle();
+    }
+  }
+}
+
+/** Seconds of audio in each decode longer than the opening, in decode order. */
+function pieceDecodes(provider: ScriptedParakeetStt): number[] {
+  return provider.calls
+    .filter((call) => call.audio.length > OPENING_BYTES)
+    .map((call) => call.audio.length / 32000);
+}
+
+/** A pause begins at the first quiet frame after speech. */
+class QuietFramePauseDetector implements PauseDetector {
+  private talking = false;
+
+  accept(pcm16: Buffer): boolean {
+    const quiet = pcm16.every((byte) => byte === 0);
+    const paused = this.talking && quiet;
+    this.talking = !quiet;
+    return paused;
+  }
+
+  reset(): void {
+    this.talking = false;
+  }
+}
+
 /** Answers each decode at once: openings get "opening", pieces "piece N" in decode order. */
 class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
   public readonly calls: Array<{ audio: Buffer }> = [];
@@ -255,15 +365,29 @@ class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
   public pieceLogprob: number | undefined;
   private pieces = 0;
 
-  constructor() {
+  constructor(
+    options: {
+      pauses?: boolean;
+      createPauseDetector?: SherpaParakeetSttConfig["createPauseDetector"];
+    } = {},
+  ) {
     super(
-      { engine: { sampleRate: 16000 } } as unknown as SherpaParakeetSttConfig,
+      {
+        engine: { sampleRate: 16000 },
+        createPauseDetector:
+          options.createPauseDetector ??
+          (options.pauses ? () => new QuietFramePauseDetector() : undefined),
+      } as unknown as SherpaParakeetSttConfig,
       pino({ level: "silent" }),
     );
   }
 
   override async transcribeAudio(audioBuffer: Buffer): Promise<TranscriptionResult> {
     this.calls.push({ audio: Buffer.from(audioBuffer) });
+    // Parakeet gives no words for silence (`transcribeAudio` skips it by its peak).
+    if (audioBuffer.every((byte) => byte === 0)) {
+      return { text: "", duration: 1, isLowConfidence: true };
+    }
     if (audioBuffer.length <= OPENING_BYTES) return { text: "opening", duration: 1 };
     this.pieces += 1;
     if (this.failOn.has(this.pieces)) throw new Error("decode failed");

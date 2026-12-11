@@ -31,6 +31,8 @@ import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { buildSavedFileRoute } from "@/utils/host-routes";
 import { formatTimeAgo } from "@/utils/time";
 import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
+import { findMarkBackground, markMarkdownSource } from "@/utils/text-mark";
+import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { MarkdownBlockStack } from "./block-stack";
 import { LinkMenu, useLinkMenuLongPress, type LinkMenuSubject } from "./link-menu";
 import { WEB_RENDERERS } from "./renderers";
@@ -57,6 +59,17 @@ export type MarkdownSoftBreaks = "break" | "join";
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
 const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
+// A search mark is drawn as `==highlight==`, so the flag is on only while a mark shows: authored
+// `==` stays plain text the rest of the time.
+const MARKED_MD4C_FLAGS = { ...MD4C_FLAGS, highlight: true };
+const MARKED_JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...JOINED_SOFT_BREAKS_MD4C_FLAGS, highlight: true };
+
+function pickMd4cFlags(softBreaks: MarkdownSoftBreaks, marked: boolean) {
+  if (softBreaks === "join") {
+    return marked ? MARKED_JOINED_SOFT_BREAKS_MD4C_FLAGS : JOINED_SOFT_BREAKS_MD4C_FLAGS;
+  }
+  return marked ? MARKED_MD4C_FLAGS : MD4C_FLAGS;
+}
 /** Cheap check before parsing: only a message naming a run host or folder splits on web. */
 const FENCE_RUN_OPTION = /\b(?:host|cwd)=/;
 
@@ -115,6 +128,25 @@ function pickMarkdownStyle({
   return isCompactLayout ? compactCompactLayoutStyle : compactWideLayoutStyle;
 }
 
+type MarkdownStyleProps = ReturnType<typeof createMarkdownStyles>;
+
+/** The style with the search mark's tint at this step of its fade. */
+function withFindMarkStyle(
+  base: (theme: Theme) => MarkdownStyleProps,
+  opacity: number,
+): (theme: Theme) => MarkdownStyleProps {
+  return (theme) => {
+    const style = base(theme);
+    return {
+      ...style,
+      markdownStyle: {
+        ...style.markdownStyle,
+        highlight: { backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity) },
+      },
+    };
+  };
+}
+
 export interface MarkdownRendererProps extends MarkdownImageContext {
   text: string;
   compact?: boolean;
@@ -140,6 +172,8 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   messageAt?: number;
   /** Stable occurrence identity for workspace image acquisitions across virtualization remounts. */
   occurrenceKey?: string;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
 }
 
 /** All Markdown surfaces share the same engine and source adaptation. */
@@ -269,6 +303,7 @@ const MarkdownPart = memo(function MarkdownPart({
   commandHints = null,
   occurrenceKey: _occurrenceKey,
   imageOccurrence,
+  findMark = null,
   ...imageContext
 }: MarkdownPartProps & { commandHints?: CommandHints | null }) {
   const httpsOnly = destinations === "https";
@@ -291,6 +326,13 @@ const MarkdownPart = memo(function MarkdownPart({
     },
     imageOccurrence,
   );
+  const markText = findMark?.text ?? null;
+  const markOpacity = findMark?.opacity ?? 0;
+  const shownMarkdown = useMemo(
+    () => (markText === null ? markdown : markMarkdownSource(markdown, markText)),
+    [markdown, markText],
+  );
+  const marked = shownMarkdown !== markdown;
   const { t } = useTranslation();
   const toast = useOptionalToast();
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
@@ -392,14 +434,19 @@ const MarkdownPart = memo(function MarkdownPart({
   // Shell fences leave the library only where a Run control can work.
   const canRun = useCodeRunScope() !== null;
   const segments = useMemo<FenceSegment[]>(() => {
-    if (!isWeb) return splitNativeFences(markdown, canRun ? isRunnableShellFence : null);
+    if (!isWeb) return splitNativeFences(shownMarkdown, canRun ? isRunnableShellFence : null);
     // The web engine hands a code block only its first info word, so fences naming a run host
     // or folder leave it to keep `host=`/`cwd=`.
-    const tagged = canRun && FENCE_RUN_OPTION.test(markdown);
-    return splitNativeFences(markdown, tagged ? isRunnableTaggedShellFence : null, {
+    const tagged = canRun && FENCE_RUN_OPTION.test(shownMarkdown);
+    return splitNativeFences(shownMarkdown, tagged ? isRunnableTaggedShellFence : null, {
       diagrams: false,
     });
-  }, [markdown, canRun]);
+  }, [shownMarkdown, canRun]);
+  const baseStyle = pickMarkdownStyle({ compact, muted, isCompactLayout });
+  const textStyle = useMemo(
+    () => (marked ? withFindMarkStyle(baseStyle, markOpacity) : baseStyle),
+    [baseStyle, marked, markOpacity],
+  );
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
       <LinkMenu describeLink={describeLink}>
@@ -420,10 +467,10 @@ const MarkdownPart = memo(function MarkdownPart({
               <MarkdownText
                 key={key}
                 markdown={segment.source}
-                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+                uniProps={textStyle}
                 flavor="github"
                 selectable={selectable}
-                md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                md4cFlags={pickMd4cFlags(softBreaks, marked)}
                 linkRecognition={linkRecognition}
                 enableTaskListItemToggle={false}
                 enableLinkPreview={false}
