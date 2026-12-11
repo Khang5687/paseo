@@ -1,0 +1,8 @@
+{
+  "pr": 295,
+  "title": "fix(server): naming a question label closes it only when the words answer it",
+  "tests": [
+    "packages/server/src/server/agent/text-questions.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts"
+  ]
+}
