@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLIENT_SLASH_COMMANDS,
   buildDraftAgentSetup,
+  clientSlashCommandArgument,
   isClientSlashCommandAvailable,
   resolveClientSlashCommand,
 } from "@/client-slash-commands";
@@ -72,6 +73,7 @@ describe("resolveClientSlashCommand", () => {
       ["exit", ["quit", "q"], "immediate"],
       ["clear", ["new"], "immediate"],
       ["fork", [], "immediate"],
+      ["btw", [], "immediate"],
     ]);
   });
 
@@ -103,6 +105,19 @@ describe("resolveClientSlashCommand", () => {
     expect(
       isClientSlashCommandAvailable(CLIENT_SLASH_COMMANDS[0]!, { supportsAgentFork: false }),
     ).toBe(true);
+  });
+
+  it("resolves /btw with or without a question and reads the question back", () => {
+    expect(resolve("/btw", {})).toMatchObject({ name: "btw", kind: "side-topic" });
+    expect(resolve(" /btw why is the scan slow?\nand the cache? ", {})).toMatchObject({
+      name: "btw",
+      kind: "side-topic",
+    });
+    expect(resolve("/btw why?", { hasAttachments: true })).toBeNull();
+    expect(clientSlashCommandArgument(" /btw why is the scan slow?\nand the cache? ")).toBe(
+      "why is the scan slow?\nand the cache?",
+    );
+    expect(clientSlashCommandArgument("/btw")).toBe("");
   });
 
   it("leaves provider commands, arguments, ordinary messages, and attachment submits alone", () => {

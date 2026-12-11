@@ -363,6 +363,10 @@ asker that got the reply (an anonymous one-shot caller is identified by its conn
 same agent. Clients opt in with `replyPaging` on the request and gate cursor reads on
 `features.agentAskReplyPaging`; a client without it gets page 1 and a fixed note.
 
+"By the way" side topics run their own `AskAgentThreads` pool with the same copies, a per-chat
+limit of 3 live copies instead of `maxOpenThreads`, and `ask_agent` allowed in the copy; see
+[by-the-way.md](by-the-way.md).
+
 A thread an agent here opens on another host is closed there (best effort) when that agent is
 archived. If the daemon stops, or the host is unreachable, the remote thread lives until the remote
 host's idle timeout closes it.

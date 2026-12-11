@@ -39,7 +39,7 @@ const FULL_WARNING_FRACTION = 0.8;
 /** Provider prompt caches expire after about this long; a later round re-reads the whole copy. */
 const PAUSE_NOTICE_MS = 5 * 60_000;
 const CLOSED_THREAD_MEMORY = 50;
-const OPEN_FORKS_FILE = "ask-agent-open-forks.json";
+const DEFAULT_OPEN_FORKS_FILE = "ask-agent-open-forks.json";
 /** A fork a provider keeps failing to delete is given up on after this many daemon starts. */
 const MAX_DISCARD_ATTEMPTS = 5;
 const LEFTOVER_DISCARD_TIMEOUT_MS = 30_000;
@@ -82,6 +82,8 @@ export interface AskRoundInput {
   callerKey?: string;
   /** False for a client that cannot read pages: it gets page 1 and a fixed note. Default true. */
   paged?: boolean;
+  /** Earlier talk to hand to the copy if this round makes a fresh one; ignored otherwise. */
+  handover?: string;
 }
 
 export interface AskThreadTarget {
@@ -96,6 +98,24 @@ export interface AskRoundResult {
   answer: string;
   thread: AgentAskThreadInfo;
   reply?: AgentAskReplyInfo;
+}
+
+/** What the opening prompt of a fresh copy is built from. */
+export interface OpeningPromptInput {
+  question: string;
+  askerTitle: string | undefined;
+  askerId: string | undefined;
+  /** Earlier talk an older copy had with the same asker, handed to this fresh copy. */
+  handover: string | undefined;
+}
+
+/** A thread's copy is gone, for whatever reason. */
+export interface AskThreadClosedEvent {
+  threadId: string;
+  askerId: string | undefined;
+  targetId: string;
+  copyId: string | null;
+  reason: string;
 }
 
 /** A thread an agent on this daemon opened on another host; closed there when the agent goes. */
@@ -159,7 +179,9 @@ class AskAgentTimeoutError extends Error {
   }
 }
 
-function buildOpeningPrompt(question: string, asker: { title?: string; id?: string }): string {
+function buildOpeningPrompt(input: OpeningPromptInput): string {
+  const asker = { title: input.askerTitle, id: input.askerId };
+  const question = input.question;
   const named = asker.title ? `the agent "${asker.title}"` : "another agent";
   const who = asker.id ? `${named} (id ${asker.id})` : named;
   return [
@@ -201,6 +223,8 @@ export class AskAgentThreads {
   private readonly settings: AskThreadSettings;
   private readonly replies: AskReplyStore;
   private readonly forksFile: string;
+  private readonly openingPrompt: (input: OpeningPromptInput) => string;
+  private readonly closeListeners = new Set<(event: AskThreadClosedEvent) => void>();
   private persistQueue: Promise<void> = Promise.resolve();
   /** Forks no live thread owns that still need deleting; written with the live ones. */
   private undiscardedLeftovers: OpenForkRecord[] = [];
@@ -209,11 +233,33 @@ export class AskAgentThreads {
   constructor(
     private readonly manager: AskAgentManager,
     private readonly logger: Logger,
-    options: { paseoHome: string; settings?: Partial<AskThreadSettings> },
+    options: {
+      paseoHome: string;
+      settings?: Partial<AskThreadSettings>;
+      /** Record file of open forks; a second instance needs its own. */
+      forksFileName?: string;
+      /** The first prompt a fresh copy gets. Defaults to the ask_agent one. */
+      openingPrompt?: (input: OpeningPromptInput) => string;
+    },
   ) {
     this.settings = { ...DEFAULT_ASK_THREAD_SETTINGS, ...options.settings };
     this.replies = new AskReplyStore({ maxChars: this.settings.replyStoreChars });
-    this.forksFile = path.join(options.paseoHome, OPEN_FORKS_FILE);
+    this.forksFile = path.join(options.paseoHome, options.forksFileName ?? DEFAULT_OPEN_FORKS_FILE);
+    this.openingPrompt = options.openingPrompt ?? buildOpeningPrompt;
+  }
+
+  /** Called once per thread when its copy is gone, whatever closed it. */
+  onThreadClosed(listener: (event: AskThreadClosedEvent) => void): () => void {
+    this.closeListeners.add(listener);
+    return () => {
+      this.closeListeners.delete(listener);
+    };
+  }
+
+  /** The asker's open thread with this agent, if any. */
+  openThreadId(askerId: string, agentId: string): string | null {
+    const thread = this.openByPair.get(pairKey(askerId, agentId));
+    return thread && !thread.closed ? thread.id : null;
   }
 
   /** The limits in force, for tool descriptions. */
@@ -521,7 +567,12 @@ export class AskAgentThreads {
     const pausedMs = thread.lastRoundEndedAt === null ? 0 : startedAt - thread.lastRoundEndedAt;
     const prompt =
       thread.rounds === 0
-        ? buildOpeningPrompt(input.question, { title: thread.askerTitle, id: thread.askerId })
+        ? this.openingPrompt({
+            question: input.question,
+            askerTitle: thread.askerTitle,
+            askerId: thread.askerId,
+            handover: input.handover,
+          })
         : input.question;
     let answer: string;
     try {
@@ -764,6 +815,20 @@ export class AskAgentThreads {
     thread.fork = null;
     this.threads.delete(thread.id);
     this.rememberClosed(thread);
+    const closed: AskThreadClosedEvent = {
+      threadId: thread.id,
+      askerId: thread.askerId,
+      targetId: thread.targetId,
+      copyId,
+      reason: thread.closeReason ?? "closed",
+    };
+    for (const listener of this.closeListeners) {
+      try {
+        listener(closed);
+      } catch (error) {
+        this.logger.warn({ err: error, threadId: thread.id }, "ask_agent.close_listener_failed");
+      }
+    }
     await this.persistForks();
   }
 

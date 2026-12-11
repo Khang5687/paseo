@@ -31,6 +31,8 @@ import { SubagentsTrack } from "@/subagents/track";
 import { isInOtherWorkspace } from "@/subagents/workspace-meta";
 import type { TodoEntry } from "@/types/stream";
 import { confirmArchive } from "@/utils/archive-confirm";
+import { SideTopicsChip } from "@/side-topics/chip";
+import { openSideTopics } from "@/side-topics/open";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { buildWorkspaceTabPersistenceKey, type WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { openPreferredWorkspaceTarget } from "@/workspace-tabs/open-beside";
@@ -187,10 +189,14 @@ export const AgentTracks = memo(function AgentTracks({
       preferences: openInSidePane,
     });
   }, [isCompact, openInSidePane, workspaceKey]);
+  const handleOpenSideTopics = useCallback(() => {
+    void openSideTopics({ serverId, workspaceId, agentId, parentTabId: tabId });
+  }, [agentId, serverId, tabId, workspaceId]);
 
   return (
     <ComposerTrackBar trackViewportRef={trackViewportRef}>
       <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+      <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics} />
       <BackgroundWorkTrack
         model={backgroundModel}
         summary={backgroundWork}

@@ -148,6 +148,8 @@ import {
 import { CheckoutDiffManager } from "./checkout-diff-manager.js";
 import { ScheduleService } from "./schedule/service.js";
 import { NotesService } from "./notes/notes-service.js";
+import { SideTopicsService } from "./side-topics/side-topics-service.js";
+import { createMakeSideTopicChat } from "./side-topics/make-chat.js";
 import { FileCopies } from "./file-copies/service.js";
 import { FileDeviceRegistry } from "./file-send/device-registry.js";
 import {
@@ -1647,6 +1649,17 @@ async function assemblePaseoDaemon({
       }),
     );
   });
+  const sideTopics = new SideTopicsService({
+    paseoHome: config.paseoHome,
+    logger,
+    manager: agentManager,
+    makeChat: createMakeSideTopicChat({ agentManager, agentStorage, logger }),
+  });
+  await sideTopics.start();
+  // A side copy may ask other agents; their copies go when it goes.
+  sideTopics.onCopyClosed((copyId) => {
+    void askThreads.handleAgentArchived(copyId);
+  });
   const changeRequestWatches = createChangeRequestWatches({
     router: createChangeRequestRouter({ forgeResolver }),
     backgroundWork: agentManager,
@@ -1669,6 +1682,9 @@ async function assemblePaseoDaemon({
   agentManager.setAgentArchivedCallback(async (agentId) => {
     await askThreads.handleAgentArchived(agentId).catch((error: unknown) => {
       logger.warn({ err: error, agentId }, "Failed to close ask_agent threads for archived agent");
+    });
+    await sideTopics.handleAgentArchived(agentId).catch((error: unknown) => {
+      logger.warn({ err: error, agentId }, "Failed to close side copies for archived agent");
     });
     await wsServer?.agentMessages
       .clearRecipient(agentId)
@@ -1779,6 +1795,7 @@ async function assemblePaseoDaemon({
     changeRequestWatches,
     finishSubscriptions: () => finishSubscriptions,
     askThreads: () => askThreads,
+    sideTopicCopies: () => sideTopics,
     agentMessages: () => {
       if (!wsServer) throw new Error("Daemon is not accepting agent messages");
       return wsServer.agentMessages;
@@ -2166,6 +2183,7 @@ async function assemblePaseoDaemon({
                 relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
                 askThreads,
+                sideTopics,
                 fileDevices,
               },
               workspaceAutoName,
@@ -2356,6 +2374,7 @@ async function assemblePaseoDaemon({
       await changeRequestWatches.close();
       await finishSubscriptions.close();
       await askThreads.closeAll();
+      await sideTopics.stop();
       // Queued messages stay saved. Only a dispatch already in flight is given time to commit.
       await withTimeout({
         promise: wsServer?.agentMessages.close() ?? Promise.resolve(),

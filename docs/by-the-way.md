@@ -1,0 +1,65 @@
+# By the way
+
+"By the way" lets you ask a working chat a side question without stopping it. A forked copy of the
+chat answers; the chat keeps working and never sees the side talk. Each side question is a topic,
+topics take follow-ups, and a chat can have several at once.
+
+Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTopics`).
+
+## Where you see it
+
+- **Panel.** `By the way · <chat> keeps working`, one tab per topic, `+` for a new one, `✕` closes
+  the current one. It is a workspace tab of kind `btw` (`packages/app/src/side-topics/panel.tsx`):
+  beside the chat on a wide screen, a bottom sheet on a phone (`compactSheet: { openAsTab: false }`
+  in `panels/panel-manifest.ts`). Which tab shows is kept per device; the topics are not.
+- **Chip.** `By the way · N topics` above the message box, with a dot while an answer is unread
+  (`side-topics/chip.tsx`). It shows only when the chat has topics.
+- **`/btw`.** `/btw <question>` starts a topic and opens the panel on it; `/btw` alone opens the
+  panel. It is a client command (`client-slash-commands/index.ts`, `takesArgument`), so the agent
+  never sees it.
+- **Meta line.** `Copy of <chat> · read-only`, the number of questions, and the copy's age. Once the
+  chat finishes a turn after the copy was made, the line warns `<chat> did N turns since this copy`
+  (`sourceTurnsSince`): the copy does not know that work.
+
+## How a topic works
+
+`SideTopicsService` (`packages/server/src/server/side-topics/side-topics-service.ts`) owns topics.
+It runs its own `AskAgentThreads` pool, so side copies are the same kind of copy as
+[ask_agent copies](agent-lifecycle.md#ask_agent-copies), with these differences:
+
+- **Asker.** The asker id is `btw:<topicId>`, so every topic has its own thread and copy.
+- **Separate limit.** At most 3 live copies per chat (`liveCopiesPerChat`). Asking a 4th topic puts
+  the one asked longest ago to sleep: its copy closes and the topic says so. This never counts
+  against `agents.askAgent.maxOpenThreads`.
+- **Asleep topics.** A copy closes on 10 minutes idle, on the round limit, when the copy fills up and compacts, when the
+  chat is archived, or when the daemon restarts. The topic stays. Its next question makes a fresh copy
+  and hands over the earlier talk in the opening prompt, capped at 24,000 characters, newest kept.
+- **Tools.** A side copy may read and may use `ask_agent`; every other Paseo tool that changes
+  things is refused (`sideTopicCopies` in `agent/tools/paseo-tools.ts`). Copies another copy opened
+  close with it.
+- **Restart.** Topics are saved to `$PASEO_HOME/side-topics.json` and survive a restart, all asleep.
+  A question that was still being answered gets "Paseo restarted before the answer came. Ask
+  again." Open side forks are recorded in `side-topics-open-forks.json` and deleted at the next
+  start, like ask_agent's.
+
+## Send to chat and Make it a chat
+
+- **Send to chat** asks a live copy for a short note (`SUMMARY_PROMPT`), or, when the copy is
+  asleep, takes the first paragraph of the last answer without a model call. The app inserts it
+  into the chat's message box to edit; nothing is sent until you send it.
+- **Make it a chat** forks the chat into a new sidebar chat in the same workspace (the `/fork`
+  path, `side-topics/make-chat.ts`), titled after the topic, and sends it the side talk as its
+  first message. It has full power. The topic's copy closes; the topic stays as `moved` with a
+  link to the new chat until you close it.
+
+## Check route
+
+1. Start a dev daemon and the web app; open a chat that is working.
+2. Type `/btw why is this slow?` and send. The panel opens with the question and "Asking a copy of
+   this chat…", then the answer. The chat keeps running.
+3. Ask a follow-up in the panel's reply box; it answers from the same copy (no "Fresh copy" line).
+4. Ask 4 topics; the first one shows "Copy closed: …" and its next question shows "Fresh copy of
+   … handed over".
+5. At 390×844 the panel is a bottom sheet reached from the chip.
+
+Daemon tests: `packages/server/src/server/side-topics/side-topics-service.test.ts`.

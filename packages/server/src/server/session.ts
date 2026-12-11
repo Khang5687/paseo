@@ -158,6 +158,7 @@ import {
   type WorkspaceLabelService,
 } from "./workspace-labels/index.js";
 import type { NotesService } from "./notes/notes-service.js";
+import type { SideTopicsService } from "./side-topics/side-topics-service.js";
 import type { FileCopies } from "./file-copies/service.js";
 import { FileCopiesSession } from "./file-copies/session.js";
 import { FileSendSession, type FileSendBundle } from "./file-send/session.js";
@@ -619,6 +620,8 @@ export interface SessionOptions {
   workspaceLabelService?: WorkspaceLabelService;
   agentDrafts?: AgentDraftService;
   notesService?: NotesService;
+  /** "By the way" side topics (docs/by-the-way.md). */
+  sideTopics?: SideTopicsService;
   fileCopies?: FileCopies;
   fileSend?: FileSendBundle;
   /** Fork-only: the fork update feed (docs/fork-updates.md). */
@@ -1106,6 +1109,7 @@ export class Session {
   private readonly workspaceLabelService: WorkspaceLabelService | null;
   private readonly agentDrafts: AgentDraftService | undefined;
   private readonly notesService: NotesService | undefined;
+  private readonly sideTopics: SideTopicsService | undefined;
   private readonly fileCopiesSession: FileCopiesSession | null;
   private readonly fileSend: FileSendBundle | undefined;
   private readonly fileSendSession: FileSendSession | null;
@@ -1297,6 +1301,7 @@ export class Session {
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
     this.agentDrafts = agentDrafts;
     this.notesService = notesService;
+    this.sideTopics = options.sideTopics;
     this.sidebarSync = resolveSidebarSync(sidebarSync, paseoHome);
     this.filesystem = filesystem ?? nodeSessionFileSystem;
     this.github = github ?? createGitHubService();
@@ -3323,6 +3328,7 @@ export class Session {
       this.dispatchTerminalMessage(msg) ??
       this.dispatchScheduleMessage(msg) ??
       this.dispatchNotesMessage(msg) ??
+      this.dispatchSideTopicsMessage(msg) ??
       this.speechModelsSession.dispatch(msg)
     );
   }
@@ -4449,6 +4455,171 @@ export class Session {
         type:
           request.type === "notes.create.request" ? "notes.create.response" : "notes.edit.response",
         payload: { requestId: request.requestId, note: null, error: message },
+      });
+    }
+  }
+
+  private dispatchSideTopicsMessage(msg: SessionInboundMessage): Promise<void> | undefined {
+    switch (msg.type) {
+      case "side_topics.list.request":
+        return this.handleSideTopicsList(msg);
+      case "side_topics.ask.request":
+        return this.handleSideTopicsAsk(msg);
+      case "side_topics.close.request":
+        return this.handleSideTopicsClose(msg);
+      case "side_topics.seen.request":
+        return this.handleSideTopicsSeen(msg);
+      case "side_topics.make_chat.request":
+        return this.handleSideTopicsMakeChat(msg);
+      case "side_topics.summary.request":
+        return this.handleSideTopicsSummary(msg);
+      default:
+        return undefined;
+    }
+  }
+
+  private requireSideTopics(): SideTopicsService {
+    if (!this.sideTopics) throw new Error("Side topics are not available on this host");
+    return this.sideTopics;
+  }
+
+  private async handleSideTopicsList(
+    request: Extract<SessionInboundMessage, { type: "side_topics.list.request" }>,
+  ): Promise<void> {
+    const service = this.sideTopics;
+    if (!service) {
+      this.emit({
+        type: "side_topics.list.response",
+        payload: {
+          requestId: request.requestId,
+          topics: [],
+          error: "Side topics are not available on this host",
+        },
+      });
+      return;
+    }
+    if (!request.subscribe) {
+      this.emit({
+        type: "side_topics.list.response",
+        payload: { requestId: request.requestId, topics: service.list(), error: null },
+      });
+      return;
+    }
+    let unsubscribe: (() => void) | undefined;
+    const owner = this.delivery.begin("side_topics", request.subscribe.subscriptionId, () => {
+      unsubscribe?.();
+    });
+    unsubscribe = service.subscribe((change) => {
+      if (owner.signal.aborted) return;
+      owner.emit({ type: "side_topics.changed", payload: change });
+    });
+    this.emit({
+      type: "side_topics.list.response",
+      payload: {
+        requestId: request.requestId,
+        subscriptionId: owner.responseId,
+        topics: service.list(),
+        error: null,
+      },
+    });
+  }
+
+  private async handleSideTopicsAsk(
+    request: Extract<SessionInboundMessage, { type: "side_topics.ask.request" }>,
+  ): Promise<void> {
+    try {
+      const { topic } = await this.requireSideTopics().ask({
+        agentId: request.agentId,
+        topicId: request.topicId,
+        question: request.question,
+      });
+      this.emit({
+        type: "side_topics.ask.response",
+        payload: { requestId: request.requestId, topic, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.ask.response",
+        payload: { requestId: request.requestId, topic: null, error: getErrorMessage(error) },
+      });
+    }
+  }
+
+  private async handleSideTopicsSeen(
+    request: Extract<SessionInboundMessage, { type: "side_topics.seen.request" }>,
+  ): Promise<void> {
+    try {
+      const topic = await this.requireSideTopics().markSeen(request.topicId);
+      this.emit({
+        type: "side_topics.seen.response",
+        payload: { requestId: request.requestId, topic, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.seen.response",
+        payload: { requestId: request.requestId, topic: null, error: getErrorMessage(error) },
+      });
+    }
+  }
+
+  private async handleSideTopicsClose(
+    request: Extract<SessionInboundMessage, { type: "side_topics.close.request" }>,
+  ): Promise<void> {
+    let error: string | null = null;
+    try {
+      await this.requireSideTopics().close(request.topicId);
+    } catch (caught) {
+      error = getErrorMessage(caught);
+    }
+    this.emit({
+      type: "side_topics.close.response",
+      payload: { requestId: request.requestId, topicId: request.topicId, error },
+    });
+  }
+
+  private async handleSideTopicsMakeChat(
+    request: Extract<SessionInboundMessage, { type: "side_topics.make_chat.request" }>,
+  ): Promise<void> {
+    try {
+      const { topic, agentId } = await this.requireSideTopics().makeChat(request.topicId);
+      const created = this.agentManager.getAgent(agentId);
+      if (created) await this.agentUpdates.forwardLiveAgent(created);
+      this.emit({
+        type: "side_topics.make_chat.response",
+        payload: { requestId: request.requestId, topic, agentId, error: null },
+      });
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "side_topics.make_chat failed");
+      this.emit({
+        type: "side_topics.make_chat.response",
+        payload: {
+          requestId: request.requestId,
+          topic: null,
+          agentId: null,
+          error: getErrorMessage(error),
+        },
+      });
+    }
+  }
+
+  private async handleSideTopicsSummary(
+    request: Extract<SessionInboundMessage, { type: "side_topics.summary.request" }>,
+  ): Promise<void> {
+    try {
+      const summary = await this.requireSideTopics().summary(request.topicId);
+      this.emit({
+        type: "side_topics.summary.response",
+        payload: { requestId: request.requestId, topicId: request.topicId, summary, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "side_topics.summary.response",
+        payload: {
+          requestId: request.requestId,
+          topicId: request.topicId,
+          summary: null,
+          error: getErrorMessage(error),
+        },
       });
     }
   }
