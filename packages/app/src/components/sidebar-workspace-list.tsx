@@ -1358,7 +1358,11 @@ function WorkspaceRowWithMenu({
         isCreating={isCreating}
         dragHandleProps={dragHandleProps}
         menuController={null}
-        archiveLabel={t("sidebar.workspace.actions.archive")}
+        archiveLabel={
+          workspace.archiveSaveStatus === "failed"
+            ? t("saveBeforeArchive.archiveNow")
+            : t("sidebar.workspace.actions.archive")
+        }
         archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}

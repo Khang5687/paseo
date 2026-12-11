@@ -181,6 +181,7 @@ import {
 } from "./workspace-archive-service.js";
 import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import { setupAutoArchiveOnMerge } from "./auto-archive-on-merge/index.js";
+import { createSaveBeforeArchive } from "./save-before-archive/index.js";
 import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
@@ -1458,6 +1459,19 @@ async function assemblePaseoDaemon({
       },
       { scope: { kind: "workspace", workspaceId }, requestId },
     );
+  const saveBeforeArchive = createSaveBeforeArchive({
+    agentManager,
+    agentStorage,
+    getAgentMessages: () => wsServer?.agentMessages ?? null,
+    archive: async (workspaceId) => {
+      const outcome = await workspaceArchiveOperations.archive(workspaceId, () =>
+        archiveWorkspaceByIdExternal(workspaceId, "save-before-archive"),
+      );
+      if (outcome.kind === "canceled") throw new Error("the archive was undone");
+    },
+    publish: emitWorkspaceUpdatesExternal,
+    logger,
+  });
   const hubAgentLifecycle = new CreateAgentLifecycleDispatch({
     lifecycle: pluginRuntime,
     paseoHome: config.paseoHome,
@@ -2251,6 +2265,7 @@ async function assemblePaseoDaemon({
               tunnelManager,
               agentMessageQueueStore,
               messageSearch,
+              saveBeforeArchive,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();

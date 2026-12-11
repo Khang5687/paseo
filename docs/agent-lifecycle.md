@@ -375,6 +375,10 @@ Archive sets `archivedAt`, invokes the provider's native archive hook, and casca
 children. The timeline and the provider children stay, so an archived chat reads them without its
 provider; deleting the agent removes them.
 
+Archiving a workspace from the app first asks to save a chat whose last reply still lists open
+work; the host then archives it after the chat's `RETIRE` reply. See
+[Save before archive](save-before-archive.md).
+
 `create_agent_request` can opt an agent into `autoArchive`. In that mode the daemon archives the agent after the first terminal turn event (`turn_completed`, `turn_failed`, or `turn_canceled`). When the agent owns an isolated workspace, auto-archive archives that workspace too; the managed worktree is removed when its final workspace reference is gone.
 
 Archiving runs through `AgentManager.archiveAgent` (`packages/server/src/server/agent/agent-manager.ts`):

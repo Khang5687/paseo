@@ -4837,6 +4837,24 @@ export const es: TranslationResources = {
     alwaysAllow: "Permitir siempre los enlaces {{protocol}}",
     open: "Abrir",
   },
+  saveBeforeArchive: {
+    titleOne: "¿Archivar “{{name}}”?",
+    titleMany: "¿Archivar {{count}} chats?",
+    introOne: "Su última respuesta aún tiene trabajo pendiente:",
+    introMany: "{{count}} de ellos aún tienen trabajo pendiente:",
+    noteOne:
+      "Guardar primero: el chat anota esto (decisiones, notas, tarjetas de Home), responde RETIRE y luego se archiva.",
+    noteManyWithClean:
+      "{{count}} sin nada pendiente se archivan ahora. Los demás guardan primero y cada uno se archiva al responder.",
+    noteMany: "Cada uno guarda primero y se archiva al responder.",
+    save: "Guardar y archivar",
+    archiveNow: "Archivar ahora",
+    archiveAllNow: "Archivar todo ahora",
+    saving: "Guardando…",
+    notSaved: "No guardado",
+    stillSaving: "“{{name}}” aún se está guardando. Se archiva cuando sus chats respondan.",
+    failedToast: "“{{name}}” no se guardó: {{reason}}. Se queda.",
+  },
   workspaceSwitcher: {
     title: "Espacios de trabajo recientes",
     empty: "No hay espacios de trabajo recientes",

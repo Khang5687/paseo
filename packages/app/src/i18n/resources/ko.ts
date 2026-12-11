@@ -4840,6 +4840,24 @@ export const ko: TranslationResources = {
     alwaysAllow: "{{protocol}} 링크 항상 허용",
     open: "열기",
   },
+  saveBeforeArchive: {
+    titleOne: "“{{name}}”을(를) 보관할까요?",
+    titleMany: "채팅 {{count}}개를 보관할까요?",
+    introOne: "마지막 답장에 아직 남은 일이 있습니다:",
+    introMany: "{{count}}개에 아직 남은 일이 있습니다:",
+    noteOne:
+      "먼저 저장: 채팅이 이것들을 기록하고 (결정, 메모, Home 카드) RETIRE로 답한 뒤 보관됩니다.",
+    noteManyWithClean:
+      "남은 일이 없는 {{count}}개는 지금 보관됩니다. 나머지는 먼저 저장하고, 답하면 각각 보관됩니다.",
+    noteMany: "각각 먼저 저장하고, 답하면 보관됩니다.",
+    save: "저장 후 보관",
+    archiveNow: "지금 보관",
+    archiveAllNow: "모두 지금 보관",
+    saving: "저장 중…",
+    notSaved: "저장 안 됨",
+    stillSaving: "“{{name}}”은(는) 아직 저장 중입니다. 채팅이 답하면 보관됩니다.",
+    failedToast: "“{{name}}”이(가) 저장되지 않았습니다: {{reason}}. 그대로 남습니다.",
+  },
   workspaceSwitcher: {
     title: "최근 워크스페이스",
     empty: "최근 워크스페이스 없음",
