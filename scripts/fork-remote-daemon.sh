@@ -232,6 +232,12 @@ on_exit() {
   rm -rf "$lock_dir"
 }
 
+# Points the symlink $2 at $1, or ends the switch with a line in the log. Every switch moves its
+# links before it stops the daemon, so a failure there leaves the old daemon running.
+link() {
+  ln -sfn "$1" "$2" || { say "switch failed: could not point $2 at $1; stopping here, the daemon was not restarted"; exit 1; }
+}
+
 switch() {
   case "$1" in
     nightly)
@@ -257,25 +263,26 @@ switch() {
       stop_cli="$(running_cli)"
       next="$(readlink "$root/next")"
       current="$(readlink "$root/current" 2>/dev/null || true)"
-      if [[ -n $current && $current != "$next" ]]; then ln -sfn "$current" "$root/previous"; fi
-      ln -sfn "$next" "$root/current"
+      link "$next" "$root/current"
+      if [[ -n $current && $current != "$next" ]]; then link "$current" "$root/previous"; fi
       write_dropin
       restart_daemon "$stop_cli" && return 0
       [[ -n $current && $current != "$next" ]] || return 1
       say "$(basename "$next") did not come up; rolling back to $(basename "$current")"
-      ln -sfn "$current" "$root/current"
-      ln -sfn "$current" "$root/next"
+      link "$current" "$root/current"
+      link "$current" "$root/next"
       restart_daemon "$(cli_of "$next")" || true
       return 1
       ;;
     rollback)
       [[ -L $root/previous ]] || { say "no previous build to roll back to"; exit 1; }
-      local stop_cli previous
+      local stop_cli previous current
       stop_cli="$(running_cli)"
       previous="$(readlink "$root/previous")"
-      ln -sfn "$(readlink "$root/current")" "$root/previous"
-      ln -sfn "$previous" "$root/current"
-      ln -sfn "$previous" "$root/next"
+      current="$(readlink "$root/current")"
+      link "$previous" "$root/current"
+      link "$current" "$root/previous"
+      link "$previous" "$root/next"
       write_dropin
       restart_daemon "$stop_cli"
       ;;
@@ -485,16 +492,31 @@ REMOTE
 }
 
 # on_host <command>: runs a shell command on the host. `local` is the machine this runs on (the
-# build host switching its own daemon): the command gets what an SSH login gets, a clean
-# environment from the home directory (so no checkout's PASEO_* or mise config leaks in), and its
-# own systemd scope, so a waiter never sits in the control group of the paseo.service that may be
-# running the caller.
+# build host switching its own daemon): the command runs as a transient user service with what an
+# SSH login gets, a clean environment from the home directory (so no checkout's PASEO_* or mise
+# config leaks in). A service, not a scope: a scope keeps the caller's process limits (an agent
+# shell's syscall filter made every switch fail at its first symlink), and its waiter never sits in
+# the control group of the paseo.service that may be running the caller. --wait --pipe hands the
+# output and exit code back. KillMode=process lets a waiter the command started outlive its main
+# process; the unit stays listed (paseo-fork-<action>-*) until the waiter exits. Killing the
+# systemd-run client does not stop its service, so a signal to this script (Ctrl-C, a stop of the
+# fork build that runs it) kills the unit's processes itself, except for restart, rollback and npm,
+# whose call returns once the waiter or --now switcher is detached and must leave it running.
 on_host() {
   if [[ $host == "local" ]]; then
-    (cd "$HOME" && env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" \
-      XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" LANG="${LANG:-C.UTF-8}" \
-      PATH=/usr/local/bin:/usr/bin:/bin \
-      systemd-run --user --scope --quiet --collect bash -c "$1")
+    local runtime="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" status=0
+    local unit="paseo-fork-$action-$(date +%Y%m%d-%H%M%S)-$RANDOM"
+    case "$action" in
+      restart | rollback | npm) ;;
+      *) trap "systemctl --user kill $unit.service 2>/dev/null; exit 143" INT TERM HUP ;;
+    esac
+    systemd-run --user --quiet --collect --wait --pipe -p KillMode=process \
+      --unit="$unit" --working-directory="$HOME" -- \
+      env -i HOME="$HOME" USER="$USER" LOGNAME="${LOGNAME:-$USER}" LANG="${LANG:-C.UTF-8}" \
+      XDG_RUNTIME_DIR="$runtime" DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime/bus" \
+      PATH=/usr/local/bin:/usr/bin:/bin bash -c "$1" || status=$?
+    trap - INT TERM HUP
+    return "$status"
   else
     ssh "$host" "$1"
   fi
