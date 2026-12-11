@@ -2851,8 +2851,9 @@ export class VoiceSession {
   /**
    * What a finished utterance that began over the agent's voice sends, or null to drop it. A whole
    * "stop listening" stops the voice and keeps its words for the command path, stop word or not.
-   * After a stop word: the words that followed it. With none: your reply when the agent had
-   * already finished and the words are not its own echo; otherwise side talk, dropped.
+   * After a stop word: the words that followed it; a lone "over" stays "over", so the gate sends
+   * what waits for it. With none: your reply when the agent had already finished and the words
+   * are not its own echo; otherwise side talk, dropped.
    */
   private resolveSpeechOverPlayback(transcript: string): string | null {
     const over = this.speechOverPlayback;
@@ -2867,7 +2868,9 @@ export class VoiceSession {
       return transcript;
     }
     if (over.stopped || this.stopOnStopWord(over, transcript, "final")) {
-      return matchStopWord(transcript)?.rest ?? transcript;
+      const match = matchStopWord(transcript);
+      if (!match) return transcript;
+      return match.phrase === "over" && !match.rest ? "over" : match.rest;
     }
     if (
       this.activePlaybacks === 0 &&

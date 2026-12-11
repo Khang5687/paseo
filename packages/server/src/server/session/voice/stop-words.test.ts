@@ -14,6 +14,9 @@ describe("matchStopWord", () => {
     ["dung lai", "dừng lại", ""],
     ["Chờ đã", "chờ đã", ""],
     ["Thôi.", "thôi", ""],
+    ["Over.", "over", ""],
+    ["Over, next question.", "over", "next question."],
+    ["Um, over. Check the logs.", "over", "Check the logs."],
   ])("%s stops the voice", (heard, phrase, rest) => {
     expect(matchStopWord(heard)).toEqual({ phrase, rest });
   });
@@ -21,6 +24,9 @@ describe("matchStopWord", () => {
   test.each([
     "I'll wait for the bus.",
     "Can you stop the server?",
+    "Move it over there.",
+    "Overall it works.",
+    "The game is over.",
     "Hold the door.",
     "Stopwatch app.",
     "Waiting room.",

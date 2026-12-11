@@ -157,15 +157,25 @@ export class VoiceSendGate {
       return;
     }
 
-    if (this.deps.isSmartEnd?.()) {
-      // "over" still sends at once; an unfinished ending keeps listening a little longer.
-      const { over, text: rest } = takeOverWord(text);
+    // Auto mode: a closing "over" sends at once, with no beep, hold or word hold (owner Q366).
+    const { over, text: rest } = takeOverWord(text);
+    if (over) {
+      this.clearWordHold();
       if (rest) this.waiting.push(rest);
       if (this.waiting.length === 0) {
         this.refreshShortWord();
         return;
       }
-      if (!over && endsUnfinished(rest)) {
+      const message = this.takeWaiting();
+      this.trace("gate.over_send", { chars: message.length });
+      await this.sendNow(message);
+      return;
+    }
+
+    if (this.deps.isSmartEnd?.()) {
+      // An unfinished ending keeps listening a little longer.
+      this.waiting.push(text);
+      if (endsUnfinished(text)) {
         this.trace("gate.word_hold", { parts: this.waiting.length });
         this.startWordHold();
         return;
@@ -281,10 +291,15 @@ export class VoiceSendGate {
     clearTimeout(held.timer);
     this.held = null;
     this.trace("gate.send", { why, chars: held.text.length });
+    await this.sendNow(held.text);
+  }
+
+  /** Sends a message that is no longer held: its hold ended, or "over" skipped it. */
+  private async sendNow(text: string): Promise<void> {
     // The short-word window ends once the send is done, so the mic flow goes from listening
     // straight to asleep instead of opening a reply window for the length of the send.
     try {
-      await this.deps.send(held.text);
+      await this.deps.send(text);
     } finally {
       this.refreshShortWord();
     }
