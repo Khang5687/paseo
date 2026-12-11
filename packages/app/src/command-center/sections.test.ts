@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
-import type { CommandCenterFileResult, CommandCenterWorkspaceResult } from "./results";
+import type {
+  CommandCenterFileResult,
+  CommandCenterMessageResult,
+  CommandCenterWorkspaceResult,
+} from "./results";
 import { COMMAND_CENTER_LIST_METRICS } from "./list-metrics";
 import { projectCommandCenterRows } from "./results";
+import type { CommandCenterMessageMatches } from "./sections";
 import { buildCommandCenterSections } from "./sections";
 import type { CommandCenterTab } from "./tabs";
 import { createWorkspaceRanker } from "./workspace-search";
@@ -87,6 +92,7 @@ function listed(
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
     archivedWorkspaces?: readonly CommandCenterWorkspaceResult[];
     archivedFootnote?: string;
+    messages?: CommandCenterMessageMatches;
   } = {},
 ) {
   const sections = buildCommandCenterSections({
@@ -97,6 +103,7 @@ function listed(
     workspaces: options.extraWorkspaces ? [...workspaces, ...options.extraWorkspaces] : workspaces,
     archivedWorkspaces: options.archivedWorkspaces ?? (query ? archived : []),
     archivedFootnote: options.archivedFootnote,
+    messages: options.messages,
     archivedMatchedByHost: options.archivedMatchedByHost ?? true,
     showBackground: options.showBackground ?? false,
     currentWorkspaceId: "workspace:server:current",
@@ -312,5 +319,74 @@ describe("command center archived workspaces list", () => {
     });
 
     expect(rows.at(-1)).toBe("# Showing the latest 200");
+  });
+});
+
+describe("command center message matches", () => {
+  function chat(index: number): CommandCenterMessageResult {
+    return {
+      kind: "message",
+      id: `message:server:chat-${index}`,
+      title: `Chat ${index}`,
+      subtitle: "project · server",
+      at: new Date(Date.UTC(2026, 9, 30) - index * 86_400_000),
+      snippet: "the receipts export",
+      ranges: [{ start: 4, length: 8 }],
+      moreCount: 0,
+      archived: false,
+      run: () => undefined,
+      openAll: () => undefined,
+    };
+  }
+  const seeAll = {
+    kind: "contribution" as const,
+    id: "messages:see-all",
+    contribution: action("See all", "messages"),
+  };
+  const messages: CommandCenterMessageMatches = {
+    title: "Messages",
+    results: Array.from({ length: 8 }, (_, index) => chat(index)),
+    seeAll,
+    footnotes: [{ text: "Omen not reached: its chats weren't searched" }],
+  };
+  const sublist: CommandCenterSublist = {
+    kind: "messages",
+    id: "messages",
+    title: "Messages",
+    placeholder: "Search every chat",
+  };
+
+  it("shows the newest five under Workspaces in All, then See all and the host note", () => {
+    const rows = listed("all", "receipts", { messages });
+    const start = rows.indexOf("# Messages");
+    expect(start).toBeGreaterThan(rows.indexOf("# Workspaces"));
+    expect(rows.slice(start + 1)).toEqual([
+      "message:server:chat-0",
+      "message:server:chat-1",
+      "message:server:chat-2",
+      "message:server:chat-3",
+      "message:server:chat-4",
+      "messages:see-all",
+      "# Omen not reached: its chats weren't searched",
+    ]);
+  });
+
+  it("leaves message matches out until something is typed", () => {
+    expect(listed("all", "", { messages })).not.toContain("# Messages");
+  });
+
+  it("lists every matching chat in the full list, in host order", () => {
+    const rows = listed("all", "receipts", { messages, sublist });
+    expect(rows.filter((row) => row.startsWith("message:"))).toHaveLength(8);
+    expect(rows[0]).toBe("message:server:chat-0");
+    expect(rows).not.toContain("messages:see-all");
+  });
+
+  it("still says which hosts were not searched when nothing matched", () => {
+    const rows = listed("all", "receipts", {
+      sublist,
+      messages: { ...messages, results: [], seeAll: null },
+    });
+    expect(rows).toEqual(["# Omen not reached: its chats weren't searched"]);
   });
 });

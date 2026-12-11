@@ -22,6 +22,7 @@ import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import { ChatFindModel, type ChatFindFailure } from "./model";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
+import { useLandedMatch } from "./landing.web";
 
 const SelectedMessage = createContext<string | null>(null);
 const Search = createContext<((query: string) => void) | null>(null);
@@ -115,6 +116,17 @@ export function ChatFind({
     model.updateHistory(epoch, items, rewindSeq);
   }, [model, epoch, items, rewindSeq]);
   useEffect(() => () => model.close(), [model]);
+  const fadeStyle = useRef<HTMLStyleElement>(null);
+  useLandedMatch({
+    model,
+    state,
+    serverId,
+    agentId,
+    active,
+    highlightName,
+    color: styles.highlight.backgroundColor,
+    fadeStyle,
+  });
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
@@ -148,6 +160,8 @@ export function ChatFind({
   return (
     <div ref={root} tabIndex={-1} style={ROOT_STYLE}>
       <style>{`::highlight(${highlightName}) { background-color: ${styles.highlight.backgroundColor}; color: ${styles.highlight.color}; }`}</style>
+      {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
+      <style ref={fadeStyle} />
       <Search.Provider value={search}>
         <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
       </Search.Provider>
