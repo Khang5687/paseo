@@ -183,6 +183,7 @@ import type {
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
   VoiceAttachMediaResponsePayload,
+  WorkspaceOpenWorkChat,
 } from "@getpaseo/protocol/messages";
 import type {
   AgentOptionControl,
@@ -5187,6 +5188,41 @@ export class DaemonClientCore {
     if (!payload.accepted) {
       throw new Error(payload.error ?? "The host could not undo the workspace archive");
     }
+  }
+
+  /**
+   * The chats of each workspace whose newest reply still lists open work; clean workspaces are
+   * left out. Needs `features.saveBeforeArchive`.
+   */
+  async getWorkspaceOpenWork(
+    workspaceIds: string[],
+    requestId?: string,
+  ): Promise<Array<{ workspaceId: string; chats: WorkspaceOpenWorkChat[] }>> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.get_open_work.response">(
+        {
+          requestId,
+          message: { type: "workspace.archive.get_open_work.request", workspaceIds },
+        },
+      );
+    if (payload.error) throw new Error(payload.error);
+    return payload.workspaces;
+  }
+
+  /**
+   * Has the host save each workspace's chats, then archive it; returns once the saves started.
+   * The workspace's `archiveSave` shows the progress. Needs `features.saveBeforeArchive`.
+   */
+  async saveAndArchiveWorkspaces(workspaceIds: string[], requestId?: string): Promise<string[]> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.save_and_archive.response">(
+        {
+          requestId,
+          message: { type: "workspace.archive.save_and_archive.request", workspaceIds },
+        },
+      );
+    if (payload.error) throw new Error(payload.error);
+    return payload.started;
   }
 
   async resumeAgent(

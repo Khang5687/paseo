@@ -4866,6 +4866,24 @@ export const ptBR: TranslationResources = {
     alwaysAllow: "Sempre permitir links {{protocol}}",
     open: "Abrir",
   },
+  saveBeforeArchive: {
+    titleOne: "Arquivar “{{name}}”?",
+    titleMany: "Arquivar {{count}} chats?",
+    introOne: "A última resposta ainda lista trabalho em aberto:",
+    introMany: "{{count}} deles ainda listam trabalho em aberto:",
+    noteOne:
+      "Salvar primeiro: o chat anota isso (decisões, notas, cartões do Home), responde RETIRE e então é arquivado.",
+    noteManyWithClean:
+      "{{count}} sem nada em aberto são arquivados agora. Os outros salvam primeiro e cada um é arquivado ao responder.",
+    noteMany: "Cada um salva primeiro e é arquivado ao responder.",
+    save: "Salvar e arquivar",
+    archiveNow: "Arquivar agora",
+    archiveAllNow: "Arquivar tudo agora",
+    saving: "Salvando…",
+    notSaved: "Não salvo",
+    stillSaving: "“{{name}}” ainda está salvando. Será arquivado quando os chats responderem.",
+    failedToast: "“{{name}}” não foi salvo: {{reason}}. Ele fica.",
+  },
   workspaceSwitcher: {
     title: "Workspaces recentes",
     empty: "Nenhum workspace recente",

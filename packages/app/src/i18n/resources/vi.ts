@@ -4880,6 +4880,24 @@ export const vi: TranslationResources = {
     alwaysAllow: "Luôn cho phép liên kết {{protocol}}",
     open: "Mở",
   },
+  saveBeforeArchive: {
+    titleOne: "Lưu trữ “{{name}}”?",
+    titleMany: "Lưu trữ {{count}} chat?",
+    introOne: "Trả lời cuối vẫn còn việc chưa xong:",
+    introMany: "{{count}} chat vẫn còn việc chưa xong:",
+    noteOne:
+      "Lưu trước: chat ghi lại những việc này (quyết định, ghi chú, thẻ Home), trả lời RETIRE, rồi được lưu trữ.",
+    noteManyWithClean:
+      "{{count}} chat không còn việc được lưu trữ ngay. Các chat còn lại lưu trước, rồi mỗi chat được lưu trữ khi trả lời.",
+    noteMany: "Mỗi chat lưu trước, rồi được lưu trữ khi trả lời.",
+    save: "Lưu rồi lưu trữ",
+    archiveNow: "Lưu trữ ngay",
+    archiveAllNow: "Lưu trữ tất cả ngay",
+    saving: "Đang lưu…",
+    notSaved: "Chưa lưu",
+    stillSaving: "“{{name}}” vẫn đang lưu. Sẽ được lưu trữ khi các chat trả lời.",
+    failedToast: "“{{name}}” chưa được lưu: {{reason}}. Vẫn giữ lại.",
+  },
   workspaceSwitcher: {
     title: "Workspace gần đây",
     empty: "Chưa có workspace gần đây",

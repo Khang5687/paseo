@@ -4,6 +4,7 @@ import { DiffSession } from "./diff/index.js";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import type { MessageSearch } from "./agent/message-search/index.js";
+import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import {
   AgentDirectory,
   agentQueryMatchClass,
@@ -613,6 +614,8 @@ export interface SessionOptions {
   askThreads?: AskAgentThreads;
   /** Word search over every chat; null when its index could not be opened. */
   messageSearch?: MessageSearch | null;
+  /** Fork (docs/save-before-archive.md); null on hosts without it. */
+  saveBeforeArchive?: SaveBeforeArchive | null;
   agentQueue?: AgentQueueBackend;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
@@ -1156,6 +1159,7 @@ export class Session {
   private readonly agentMessages: AgentMessageDelivery;
   private readonly askThreads: AskAgentThreads | undefined;
   private readonly messageSearch: MessageSearch | null;
+  private readonly saveBeforeArchive: SaveBeforeArchive | null | undefined;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
@@ -1258,6 +1262,7 @@ export class Session {
     this.agentMessages = options.agentMessages;
     this.askThreads = options.askThreads;
     this.messageSearch = options.messageSearch ?? null;
+    this.saveBeforeArchive = options.saveBeforeArchive;
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
     this.creationService = options.creationService;
@@ -1683,6 +1688,7 @@ export class Session {
     });
     this.workspaceDirectory = new WorkspaceDirectory({
       getArchivingAt: (workspaceId) => this.workspaceArchiveOperations.getArchivingAt(workspaceId),
+      getArchiveSave: (workspaceId) => this.saveBeforeArchive?.state(workspaceId) ?? null,
       logger: this.sessionLogger,
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
@@ -4264,6 +4270,10 @@ export class Session {
         return this.handleWorkspaceRecoveryRestoreRequest(msg);
       case "workspace.archive.undo.request":
         return this.handleWorkspaceArchiveUndoRequest(msg);
+      case "workspace.archive.get_open_work.request":
+        return this.handleWorkspaceArchiveGetOpenWorkRequest(msg);
+      case "workspace.archive.save_and_archive.request":
+        return this.handleWorkspaceArchiveSaveAndArchiveRequest(msg);
       case "workspace.clear_attention.request":
         return this.handleWorkspaceClearAttentionRequest(msg);
       case "workspace.mark_unread.request":
@@ -9910,6 +9920,62 @@ export class Session {
     );
   }
 
+  private async handleWorkspaceArchiveGetOpenWorkRequest(
+    msg: Extract<SessionInboundMessage, { type: "workspace.archive.get_open_work.request" }>,
+  ): Promise<void> {
+    try {
+      const service = this.saveBeforeArchive;
+      if (!service) throw new Error("Save before archive is not available on this host");
+      const workspaces = await Promise.all(
+        [...new Set(msg.workspaceIds)].map(async (workspaceId) => ({
+          workspaceId,
+          chats: await service.openWork(workspaceId),
+        })),
+      );
+      this.emit({
+        type: "workspace.archive.get_open_work.response",
+        payload: {
+          requestId: msg.requestId,
+          workspaces: workspaces.filter((workspace) => workspace.chats.length > 0),
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.archive.get_open_work.response",
+        payload: {
+          requestId: msg.requestId,
+          workspaces: [],
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  private async handleWorkspaceArchiveSaveAndArchiveRequest(
+    msg: Extract<SessionInboundMessage, { type: "workspace.archive.save_and_archive.request" }>,
+  ): Promise<void> {
+    try {
+      if (!this.saveBeforeArchive) {
+        throw new Error("Save before archive is not available on this host");
+      }
+      const started = await this.saveBeforeArchive.start(msg.workspaceIds);
+      this.emit({
+        type: "workspace.archive.save_and_archive.response",
+        payload: { requestId: msg.requestId, started, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "workspace.archive.save_and_archive.response",
+        payload: {
+          requestId: msg.requestId,
+          started: [],
+          error: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
   private async handleArchiveWorkspaceRequest(
     request: Extract<SessionInboundMessage, { type: "archive_workspace_request" }>,
   ): Promise<void> {
@@ -9990,6 +10056,8 @@ export class Session {
           directoryLeftBehind: outcome.result.directoryLeftBehind,
         },
       });
+      // "Archive now" after a failed save: the workspace is gone, so is its mark.
+      this.saveBeforeArchive?.clear(request.workspaceId);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Failed to archive workspace";
       this.sessionLogger.error(

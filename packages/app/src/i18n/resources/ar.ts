@@ -4839,6 +4839,24 @@ export const ar: TranslationResources = {
     alwaysAllow: "السماح دائماً بروابط {{protocol}}",
     open: "فتح",
   },
+  saveBeforeArchive: {
+    titleOne: "أرشفة “{{name}}”؟",
+    titleMany: "أرشفة {{count}} محادثات؟",
+    introOne: "آخر رد فيها ما زال يذكر عملًا مفتوحًا:",
+    introMany: "{{count}} منها ما زالت تذكر عملًا مفتوحًا:",
+    noteOne:
+      "احفظ أولًا: تكتب المحادثة هذه الأمور (القرارات، الملاحظات، بطاقات Home)، ثم ترد بـ RETIRE، ثم تُؤرشف.",
+    noteManyWithClean:
+      "{{count}} بلا عمل مفتوح تُؤرشف الآن. البقية تحفظ أولًا، ثم تُؤرشف كل واحدة عندما ترد.",
+    noteMany: "كل واحدة تحفظ أولًا، ثم تُؤرشف عندما ترد.",
+    save: "احفظ ثم أرشف",
+    archiveNow: "أرشف الآن",
+    archiveAllNow: "أرشف الكل الآن",
+    saving: "جارٍ الحفظ…",
+    notSaved: "لم يُحفظ",
+    stillSaving: "“{{name}}” ما زال يحفظ. سيُؤرشف عندما ترد محادثاته.",
+    failedToast: "لم يُحفظ “{{name}}”: {{reason}}. سيبقى.",
+  },
   workspaceSwitcher: {
     title: "مساحات العمل الأخيرة",
     empty: "لا توجد مساحات عمل حديثة",

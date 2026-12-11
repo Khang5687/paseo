@@ -4911,6 +4911,25 @@ export const fr: TranslationResources = {
     alwaysAllow: "Toujours autoriser les liens {{protocol}}",
     open: "Ouvrir",
   },
+  saveBeforeArchive: {
+    titleOne: "Archiver « {{name}} » ?",
+    titleMany: "Archiver {{count}} discussions ?",
+    introOne: "Sa dernière réponse liste encore du travail en cours :",
+    introMany: "{{count}} d’entre elles listent encore du travail en cours :",
+    noteOne:
+      "Enregistrer d’abord : la discussion note tout (décisions, notes, cartes Home), répond RETIRE, puis elle est archivée.",
+    noteManyWithClean:
+      "{{count}} sans travail en cours sont archivées maintenant. Les autres enregistrent d’abord, puis chacune est archivée quand elle répond.",
+    noteMany: "Chacune enregistre d’abord, puis est archivée quand elle répond.",
+    save: "Enregistrer, puis archiver",
+    archiveNow: "Archiver maintenant",
+    archiveAllNow: "Tout archiver maintenant",
+    saving: "Enregistrement…",
+    notSaved: "Non enregistré",
+    stillSaving:
+      "« {{name}} » s’enregistre encore. Il sera archivé quand ses discussions répondront.",
+    failedToast: "« {{name}} » n’a pas été enregistré : {{reason}}. Il reste.",
+  },
   workspaceSwitcher: {
     title: "Espaces de travail récents",
     empty: "Aucun espace de travail récent",

@@ -44,6 +44,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/questions.md](docs/questions.md)                               | ❓ questions in agent replies: how the daemon finds them, what answers one, the needs_input rule                               |
 | [docs/needs-you.md](docs/needs-you.md)                               | Needs you: the page of every chat waiting on you, one Send for many chats, the purple count and its plugin items               |
 | [docs/owner-todos.md](docs/owner-todos.md)                           | Your to-dos on Needs you: which `Left to do` items count, Run on their commands, Done that tells the chat                      |
+| [docs/save-before-archive.md](docs/save-before-archive.md)           | Save before archive: the "save it first?" box, the host-side save and its 10-minute wait, "Not saved", check route             |
 | [docs/script-jobs.md](docs/script-jobs.md)                           | Script jobs: a long script as a chat pill with time left and its log, the death rule, the end push, agent steps                |
 | [docs/spend.md](docs/spend.md)                                       | Spend: what counts, counter resets, unknown cost, the spend warning and its one-per-window rule, Pause, check route            |
 | [docs/file-icons.md](docs/file-icons.md)                             | Material icon theme integration for the file explorer                                                                          |

@@ -4972,6 +4972,24 @@ export const en = {
     alwaysAllow: "Always allow {{protocol}} links",
     open: "Open",
   },
+  saveBeforeArchive: {
+    titleOne: "Archive “{{name}}”?",
+    titleMany: "Archive {{count}} chats?",
+    introOne: "Its last reply still lists open work:",
+    introMany: "{{count}} of them still list open work:",
+    noteOne:
+      "Save first: the chat writes these down (decisions, notes, Home cards), replies RETIRE, then it is archived.",
+    noteManyWithClean:
+      "{{count}} with nothing open are archived now. The others save first, then each is archived when it replies.",
+    noteMany: "Each saves first, then is archived when it replies.",
+    save: "Save, then archive",
+    archiveNow: "Archive now",
+    archiveAllNow: "Archive all now",
+    saving: "Saving…",
+    notSaved: "Not saved",
+    stillSaving: "“{{name}}” is still saving. It is archived when its chats reply.",
+    failedToast: "“{{name}}” was not saved: {{reason}}. It stays.",
+  },
   workspaceSwitcher: {
     title: "Recent workspaces",
     empty: "No recent workspaces",

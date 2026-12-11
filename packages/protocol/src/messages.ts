@@ -1626,6 +1626,38 @@ export const WorkspaceArchiveUndoRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// COMPAT(saveBeforeArchive): fork, gated on `features.saveBeforeArchive`. Archiving a chat whose
+// newest reply still lists open "Left to do" work first asks "save it first?". The host sends the
+// chat the save prompt, waits for its RETIRE reply, then archives (docs/save-before-archive.md).
+export const WorkspaceArchiveSaveSchema = z.object({
+  // `saving`: the host waits for the chats' RETIRE replies. `failed`: it kept the workspace.
+  status: z.enum(["saving", "failed"]),
+  startedAt: z.string(),
+  // Why the save failed, in words for the owner. Null while saving.
+  reason: z.string().nullable(),
+});
+
+export const WorkspaceOpenWorkChatSchema = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  // The open lines of the reply's last "Left to do" section.
+  items: z.array(z.string()),
+});
+
+export const WorkspaceArchiveGetOpenWorkRequestSchema = z.object({
+  type: z.literal("workspace.archive.get_open_work.request"),
+  requestId: z.string(),
+  workspaceIds: z.array(z.string()),
+});
+
+// Starts the save for each workspace and returns at once; the descriptors' `archiveSave` shows
+// the progress, and the host archives each one whose chats all saved.
+export const WorkspaceArchiveSaveAndArchiveRequestSchema = z.object({
+  type: z.literal("workspace.archive.save_and_archive.request"),
+  requestId: z.string(),
+  workspaceIds: z.array(z.string()),
+});
+
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Where voice came from when the app moved it
 // from another host: "go back" returns there, and `speech` ("fitup on Mac, Food scan.") is said
 // once voice is on.
@@ -3373,6 +3405,28 @@ export const WorkspaceArchiveListResponseSchema = z.object({
   }),
 });
 
+export const WorkspaceArchiveGetOpenWorkResponseSchema = z.object({
+  type: z.literal("workspace.archive.get_open_work.response"),
+  payload: z.object({
+    requestId: z.string(),
+    // One entry per asked workspace that still lists open work; a clean one is left out.
+    workspaces: z.array(
+      z.object({ workspaceId: z.string(), chats: z.array(WorkspaceOpenWorkChatSchema) }),
+    ),
+    error: z.string().nullable(),
+  }),
+});
+
+export const WorkspaceArchiveSaveAndArchiveResponseSchema = z.object({
+  type: z.literal("workspace.archive.save_and_archive.response"),
+  payload: z.object({
+    requestId: z.string(),
+    // The workspaces whose save started (or was already running).
+    started: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+});
+
 export const WorkspaceArchiveUndoResponseSchema = z.object({
   type: z.literal("workspace.archive.undo.response"),
   payload: z.object({
@@ -4744,6 +4798,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreRequestSchema,
   WorkspaceArchiveListRequestSchema,
   WorkspaceArchiveUndoRequestSchema,
+  WorkspaceArchiveGetOpenWorkRequestSchema,
+  WorkspaceArchiveSaveAndArchiveRequestSchema,
   SetVoiceModeMessageSchema,
   VoiceNavigateFindChatsResponseSchema,
   VoiceAttachMediaResponseSchema,
@@ -5614,6 +5670,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
         // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
         ownerTodos: z.boolean().optional(),
+        // COMPAT(saveBeforeArchive): fork. Archive asks "save it first?" when a chat still lists
+        // open Left to do (workspace.archive.get_open_work / save_and_archive, `archiveSave` on
+        // the workspace). Without it, archive asks as before.
+        saveBeforeArchive: z.boolean().optional(),
         // COMPAT(scriptJobs): fork. Scripts register long jobs on an agent (agent.script_job.*,
         // `paseo job start|end`); they show as background work of kind "script-job".
         scriptJobs: z.boolean().optional(),
@@ -6019,6 +6079,9 @@ export const WorkspaceDescriptorPayloadSchema = z
     internal: z.boolean().optional(),
     background: z.boolean().optional(),
     archivingAt: z.string().nullable().optional().default(null),
+    // COMPAT(saveBeforeArchive): fork. Present while the host saves the workspace's chats before
+    // archiving it, or after that save failed. Absent from older daemons and when idle.
+    archiveSave: WorkspaceArchiveSaveSchema.nullable().optional(),
     status: WorkspaceStateBucketSchema,
     /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
     waitingOn: z.number().int().nonnegative().optional(),
@@ -9912,6 +9975,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   WorkspaceRecoveryRestoreResponseSchema,
   WorkspaceArchiveListResponseSchema,
   WorkspaceArchiveUndoResponseSchema,
+  WorkspaceArchiveGetOpenWorkResponseSchema,
+  WorkspaceArchiveSaveAndArchiveResponseSchema,
   WaitForFinishResponseMessageSchema,
   AgentPermissionRequestMessageSchema,
   AgentPermissionResolvedMessageSchema,
@@ -10191,6 +10256,14 @@ export type WorkspaceRecoveryRestoreResponse = z.infer<
 export type ArchivedWorkspacePayload = z.infer<typeof ArchivedWorkspacePayloadSchema>;
 export type WorkspaceArchiveListResponse = z.infer<typeof WorkspaceArchiveListResponseSchema>;
 export type WorkspaceArchiveUndoResponse = z.infer<typeof WorkspaceArchiveUndoResponseSchema>;
+export type WorkspaceArchiveGetOpenWorkResponse = z.infer<
+  typeof WorkspaceArchiveGetOpenWorkResponseSchema
+>;
+export type WorkspaceArchiveSaveAndArchiveResponse = z.infer<
+  typeof WorkspaceArchiveSaveAndArchiveResponseSchema
+>;
+export type WorkspaceArchiveSave = z.infer<typeof WorkspaceArchiveSaveSchema>;
+export type WorkspaceOpenWorkChat = z.infer<typeof WorkspaceOpenWorkChatSchema>;
 export type WorkspaceCreateRequest = z.infer<typeof WorkspaceCreateRequestSchema>;
 export type WorkspaceCreateResponse = z.infer<typeof WorkspaceCreateResponseSchema>;
 export type ProjectRenameResponsePayload = z.infer<typeof ProjectRenameResponsePayloadSchema>;

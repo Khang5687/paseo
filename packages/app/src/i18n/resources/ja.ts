@@ -4847,6 +4847,24 @@ export const ja: TranslationResources = {
     alwaysAllow: "{{protocol}} リンクを常に許可する",
     open: "開く",
   },
+  saveBeforeArchive: {
+    titleOne: "「{{name}}」をアーカイブしますか?",
+    titleMany: "{{count}} 件のチャットをアーカイブしますか?",
+    introOne: "最後の返信にまだ未完了の作業があります:",
+    introMany: "{{count}} 件にまだ未完了の作業があります:",
+    noteOne:
+      "先に保存: チャットがこれらを書き残し (決定、メモ、Home カード)、RETIRE と返信してからアーカイブされます。",
+    noteManyWithClean:
+      "未完了のない {{count}} 件は今すぐアーカイブされます。残りは先に保存し、返信したものから順にアーカイブされます。",
+    noteMany: "それぞれ先に保存し、返信したらアーカイブされます。",
+    save: "保存してアーカイブ",
+    archiveNow: "今すぐアーカイブ",
+    archiveAllNow: "すべて今すぐアーカイブ",
+    saving: "保存中…",
+    notSaved: "未保存",
+    stillSaving: "「{{name}}」はまだ保存中です。チャットが返信したらアーカイブされます。",
+    failedToast: "「{{name}}」は保存されませんでした: {{reason}}。そのまま残ります。",
+  },
   workspaceSwitcher: {
     title: "最近のワークスペース",
     empty: "最近のワークスペースはありません",
