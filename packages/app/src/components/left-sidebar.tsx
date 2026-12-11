@@ -403,12 +403,12 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
   const phoneExtras = useMemo(
     () => (
       <>
-        <SidebarProjectChipRow closeGestureRef={closeGestureRef} />
+        <SidebarProjectChipRow />
         <NextWaitingButton onNavigate={closeSidebar} />
         <ForkUpdateSidebarSlot />
       </>
     ),
-    [closeGestureRef, closeSidebar],
+    [closeSidebar],
   );
 
   const renderSidebarContent = useCallback(

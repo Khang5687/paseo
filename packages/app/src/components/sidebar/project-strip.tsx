@@ -18,8 +18,12 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { router, usePathname, type Href } from "expo-router";
-import { type LayoutChangeEvent, ScrollView, Text, View } from "react-native";
-import { Gesture, GestureDetector, type GestureType } from "react-native-gesture-handler";
+import {
+  type LayoutChangeEvent,
+  type ScrollView as NativeScrollView,
+  Text,
+  View,
+} from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
@@ -34,12 +38,12 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ProjectPeek } from "@/needs-you/project-peek";
-import { isNative as platformIsNative } from "@/constants/platform";
 import { useShortcutKeys } from "@/keyboard";
 import { useShowProjectShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import {
@@ -845,28 +849,15 @@ function RailProjectFace({
 // Compact: a horizontal chip row at the top of the sidebar
 // ---------------------------------------------------------------------------
 
-export function SidebarProjectChipRow({
-  closeGestureRef,
-}: {
-  /** The sidebar's swipe-to-close pan. Sideways drags on the row scroll it instead. */
-  closeGestureRef: RefObject<GestureType | undefined>;
-}) {
+export function SidebarProjectChipRow() {
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
-  // The close pan waits for this scroll to fail, so a sideways drag on the chips scrolls them
-  // instead of closing the sidebar. The relation lives on a Native gesture: the gesture-handler
-  // ScrollView's blocksHandlers prop reaches native unconverted, and copying the close pan's ref
-  // through it ran Android out of memory at launch.
-  // Android's Native gesture cancels itself when the finger leaves the view, which freed the
-  // waiting close pan mid-drag: a drag that slid down off the row onto the list closed the
-  // sidebar. Keeping it alive outside the row makes the drag the row's until the finger lifts.
-  const chipScrollGesture = useMemo(
-    () => Gesture.Native().shouldCancelWhenOutside(false).blocksExternalGesture(closeGestureRef),
-    [closeGestureRef],
-  );
-  const chipScrollRef = useRef<ScrollView>(null);
+  // The row sits inside the sidebar's vertical list. Its scroll view comes from ui/scroll-view,
+  // which keeps a sideways drag on it from opening or closing any panel for the whole drag, also
+  // when the list starts scrolling under the finger (see docs/mobile-panels.md).
+  const chipScrollRef = useRef<NativeScrollView>(null);
 
   if (!model) return null;
 
@@ -900,17 +891,6 @@ export function SidebarProjectChipRow({
     </>
   );
 
-  const chipScroll = (
-    <ScrollView
-      ref={chipScrollRef}
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      contentContainerStyle={styles.chipRowContent}
-    >
-      {chips}
-    </ScrollView>
-  );
-
   return (
     <>
       <View
@@ -919,11 +899,15 @@ export function SidebarProjectChipRow({
         accessibilityLabel={t("sidebar.projectStrip.label")}
         testID="sidebar-project-chip-row"
       >
-        {platformIsNative ? (
-          <GestureDetector gesture={chipScrollGesture}>{chipScroll}</GestureDetector>
-        ) : (
-          chipScroll
-        )}
+        <ScrollView
+          ref={chipScrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.chipRowContent}
+          testID="sidebar-project-chip-scroll"
+        >
+          {chips}
+        </ScrollView>
       </View>
       <ReorderProjectsSheet projects={model.allProjects} iconByViewKey={model.iconByViewKey} />
     </>
@@ -942,7 +926,7 @@ function QuietChips({
 }: {
   model: ProjectStripModel;
   showNumber: boolean;
-  scrollRef: RefObject<ScrollView | null>;
+  scrollRef: RefObject<NativeScrollView | null>;
 }) {
   const { t } = useTranslation();
   const open = useSidebarQuietFoldStore((state) => state.open);
