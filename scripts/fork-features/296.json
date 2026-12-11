@@ -1,0 +1,6 @@
+{
+  "pr": 296,
+  "title": "feat(app): list archived agents on an all-archived workspace's New tab screen",
+  "tests": ["packages/app/src/archived-agents/internal/empty-workspace.test.ts"],
+  "e2e": ["packages/app/e2e/browser/workspace-archived-agents.spec.ts"]
+}
