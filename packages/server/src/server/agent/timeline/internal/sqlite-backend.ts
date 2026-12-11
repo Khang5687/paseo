@@ -539,6 +539,80 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
   }
 }
 
+/** A root history as a reader that follows every agent's messages sees it. */
+export interface TimelineMessageHead {
+  agentId: string;
+  scopeId: number;
+  epoch: string;
+  nextSeq: number;
+  retirementCount: number;
+}
+
+/** An active user or assistant message, its streamed text joined. */
+export interface TimelineMessage {
+  seqStart: number;
+  seqEnd: number;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: string;
+}
+
+/** Every agent's root history head, without reading any row. */
+export function readTimelineMessageHeads(sql: ReadSql): TimelineMessageHead[] {
+  return sql
+    .all<{
+      id: number;
+      agent_id: string;
+      epoch: string;
+      next_seq: number;
+      retirement_count: number;
+    }>(
+      "SELECT id, agent_id, epoch, next_seq, retirement_count FROM timeline_scopes " +
+        "WHERE subagent_id IS NULL",
+    )
+    .map((record) => ({
+      agentId: record.agent_id,
+      scopeId: record.id,
+      epoch: record.epoch,
+      nextSeq: record.next_seq,
+      retirementCount: record.retirement_count,
+    }));
+}
+
+/**
+ * Active messages that took a source event at `sinceSeq` or later (new rows, and rows that grew),
+ * anchored after `afterSeqStart`, in order, at most `limit`.
+ */
+export function readTimelineMessages(
+  sql: ReadSql,
+  input: { scopeId: number; sinceSeq: number; afterSeqStart: number; limit: number },
+): TimelineMessage[] {
+  return sql
+    .all<RowRecord>(
+      `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+        "AND item_type IN ('user_message', 'assistant_message') AND seq_end >= ? " +
+        "AND seq_start > ? ORDER BY seq_start LIMIT ?",
+      input.scopeId,
+      input.sinceSeq,
+      input.afterSeqStart,
+      input.limit,
+    )
+    .map((record) => {
+      const row = withText(sql, input.scopeId, parseRow(record));
+      const item = row.item as Extract<
+        AgentTimelineItem,
+        { type: "user_message" | "assistant_message" }
+      >;
+      return {
+        seqStart: row.seqStart,
+        seqEnd: row.seqEnd,
+        role: item.type === "user_message" ? "user" : "assistant",
+        text: item.text,
+        timestamp: row.timestamp,
+      };
+    });
+}
+
 function describe(record: ScopeRecord): TimelineHead {
   return {
     epoch: record.epoch,

@@ -249,6 +249,7 @@ import {
   TunnelManager,
 } from "./tunnels/index.js";
 import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
+import { MessageSearch } from "./agent/message-search/index.js";
 import { ManagedPluginSources } from "./plugins/managed-source.js";
 
 const MCP_DEBUG_BATCH_LIMIT = 10;
@@ -427,6 +428,7 @@ export interface PaseoDaemonConfig {
   downloadTokenTtlMs?: number;
   agentProviderSettings?: AgentProviderRuntimeSettingsMap;
   idleRuntimeCleanup?: boolean;
+  messageSearchBackfill?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   providerCatalogRefreshTimeoutMs?: number;
@@ -589,6 +591,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
+    messageSearchBackfill: config.messageSearchBackfill !== false,
     resumeOnStartup: config.resumeOnStartup === true,
     resumePrompt: config.resumePrompt ?? "Resume working.",
     appendSystemPrompt: config.appendSystemPrompt ?? "",
@@ -1693,6 +1696,19 @@ async function assemblePaseoDaemon({
     idleRuntimeCleanup,
   );
 
+  const searchWorkspaces = workspaceRegistry;
+  const messageSearch = await MessageSearch.open({
+    paseoHome: config.paseoHome,
+    timelineDatabase: database,
+    agentManager,
+    agentStorage,
+    listWorkspaces: () => searchWorkspaces.listAll(),
+    listProjects: () => projectRegistry.list(),
+    backfillEnabled: () => daemonConfigStore.get().messageSearchBackfill !== false,
+    logger,
+  });
+  messageSearch?.start();
+
   const createAgentToolHostDependencies = (
     runtime: PaseoToolRuntimeContext,
   ): PaseoToolHostDependencies => ({
@@ -2139,6 +2155,7 @@ async function assemblePaseoDaemon({
               config.pushNotifications,
               tunnelManager,
               agentMessageQueueStore,
+              messageSearch,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2231,6 +2248,7 @@ async function assemblePaseoDaemon({
         await new Promise<void>((resolve) => httpServer.close(() => resolve()));
       }
       await wsServer?.agentMessages.close().catch(() => undefined);
+      await messageSearch?.close();
       await timeline.close();
       database.close();
       throw error;
@@ -2256,6 +2274,7 @@ async function assemblePaseoDaemon({
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
+      await messageSearch?.close();
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();

@@ -1022,6 +1022,23 @@ export type AgentTimelineSearchPayload = Extract<
   { type: "agent.timeline.search.response" }
 >["payload"];
 
+export type AgentMessagesSearchFilter = NonNullable<
+  Extract<SessionInboundMessage, { type: "agent.messages.search.request" }>["filter"]
+>;
+
+export interface AgentMessagesSearchOptions {
+  query: string;
+  filter?: AgentMessagesSearchFilter;
+  limit?: number;
+  cursor?: number;
+  timeout?: number;
+}
+
+export type AgentMessagesSearchPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.messages.search.response" }
+>["payload"];
+
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.timeline.list_prompts.response" }
@@ -4518,6 +4535,25 @@ export class DaemonClientCore {
       requestId,
       message: { type: "agent.timeline.search.request", requestId, agentId, query, cursor },
       responseType: "agent.timeline.search.response",
+    });
+    if (payload.error) throw new Error(payload.error);
+    return payload;
+  }
+
+  /** Searches every chat on the host. Gate on `server_info.features.messageSearch`. */
+  async searchAgentMessages({
+    query,
+    filter,
+    limit,
+    cursor,
+    timeout,
+  }: AgentMessagesSearchOptions): Promise<AgentMessagesSearchPayload> {
+    const requestId = this.createRequestId();
+    const payload = await this.sendCorrelatedSessionRequest({
+      requestId,
+      message: { type: "agent.messages.search.request", requestId, query, filter, limit, cursor },
+      responseType: "agent.messages.search.response",
+      ...(timeout !== undefined ? { timeout } : {}),
     });
     if (payload.error) throw new Error(payload.error);
     return payload;
