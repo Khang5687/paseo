@@ -364,11 +364,12 @@ test.describe("Composer queue", () => {
       await expectComposerDraft(page, withImage);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await expect(composerLocator(page)).toBeInViewport({ ratio: 1 });
-      await expect(
-        page.getByRole("button", { name: "Send and steer", exact: true }),
-      ).toBeInViewport({
-        ratio: 1,
-      });
+      // While a queued prompt is being edited, the send button puts it back in the queue.
+      await expect(page.getByRole("button", { name: "Queue message", exact: true })).toBeInViewport(
+        {
+          ratio: 1,
+        },
+      );
 
       // The queue scroll viewport must keep a readable slice (>= 90px) above the restored image pill,
       // not collapse to a sliver inside a 0.6*viewport slot clamp.
