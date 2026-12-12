@@ -603,6 +603,14 @@ function parseToolArguments<T>(schema: z.ZodType<T>, input: unknown): T {
   return result.data;
 }
 
+/** What to pass instead when a create_agent call uses the removed cwd/relationship/workspace shape. */
+function describeCreateAgentPlacement(agentScoped: boolean): string {
+  const fields = agentScoped
+    ? "create_agent takes workspaceId and detached, not cwd, relationship or workspace. Pass workspaceId for an existing workspace (omit it to use your own), and detached: true for a top-level agent."
+    : "create_agent takes workspaceId, not cwd, detached, relationship or workspace. Pass workspaceId for an existing workspace, or omit it to create one in the daemon's directory.";
+  return `${fields} To start an agent in another folder, call create_workspace with that path and pass its workspaceId, or run \`paseo run --cwd <dir>\` from the CLI.`;
+}
+
 function addScheduleDurationIssue(value: string, context: z.RefinementCtx): void {
   try {
     parseDurationString(value);
@@ -1685,6 +1693,7 @@ function createToolCatalog(
   const legacyTopLevelCreateAgentArgsSchema = z
     .object(legacyTopLevelCreateAgentInputSchema)
     .strict();
+  const createAgentPlacementGuidance = describeCreateAgentPlacement(Boolean(callerAgentId));
   const commonSendAgentPromptInputSchema = {
     agentId: AGENT_ID_INPUT_SCHEMA,
     prompt: z.string(),
@@ -2352,7 +2361,7 @@ function createToolCatalog(
       if (hasLegacyCreateAgentPlacement(args)) {
         // COMPAT(nestedCreateAgentPlacement): accept the old relationship/workspace shape without
         // advertising it to models. Added in v0.2.0; remove after 2027-01-17.
-        const parsed = parseToolArguments(legacyAgentToAgentCreateAgentArgsSchema, args);
+        const parsed = parseLegacyCreateAgentArgs(legacyAgentToAgentCreateAgentArgsSchema, args);
         const { cwd, workspaceId } = await resolveCreateAgentWorkspace(parsed.workspace, {
           prompt: parsed.initialPrompt,
         });
@@ -2382,7 +2391,7 @@ function createToolCatalog(
     if (hasLegacyCreateAgentPlacement(args)) {
       // COMPAT(nestedCreateAgentPlacement): see the agent-scoped branch above.
       const parsedArgs = normalizeTopLevelCreateAgentArgs(
-        parseToolArguments(legacyTopLevelCreateAgentArgsSchema, args),
+        parseLegacyCreateAgentArgs(legacyTopLevelCreateAgentArgsSchema, args),
       );
       if (parsedArgs.relationship?.kind === "subagent") {
         throw new PaseoToolInputError(
@@ -2432,6 +2441,29 @@ function createToolCatalog(
       "refName",
       "githubPrNumber",
     ].some((key) => input[key] !== undefined);
+  }
+
+  /**
+   * Parses the old placement shape. A call that mixes it with the current fields (cwd beside
+   * workspaceId or detached, a workspace without a relationship) fails here, and the schema's own
+   * error asks for the removed relationship and workspace fields, so it is replaced with what to
+   * pass instead.
+   */
+  function parseLegacyCreateAgentArgs<T>(schema: z.ZodType<T>, args: unknown): T {
+    const result = schema.safeParse(args);
+    if (result.success) {
+      return result.data;
+    }
+    const placementKeys = new Set(["relationship", "workspace", "cwd", "detached", "workspaceId"]);
+    const placementIssue = result.error.issues.some((issue) =>
+      issue.code === "unrecognized_keys"
+        ? issue.keys.some((key) => placementKeys.has(key))
+        : placementKeys.has(String(issue.path[0])),
+    );
+    throw new PaseoToolInputError(
+      placementIssue ? createAgentPlacementGuidance : result.error.message,
+      result.error.issues,
+    );
   }
 
   /** A detached agent gets its own workspace, hence its own sidebar row, in the caller's directory. */
@@ -2503,7 +2535,7 @@ function createToolCatalog(
     }
 
     if (canonicalCandidate.relationship || canonicalCandidate.workspace) {
-      throw new PaseoToolInputError("relationship and workspace must be provided together");
+      throw new PaseoToolInputError(createAgentPlacementGuidance);
     }
 
     if (!cwd?.trim()) {

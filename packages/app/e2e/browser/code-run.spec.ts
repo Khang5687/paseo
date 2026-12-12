@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -87,6 +88,17 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
+/**
+ * The answer box fills its row: Send ends where the output box ends, at the card's inner edge.
+ * A box that keeps its own narrow width leaves Send halfway across the card.
+ */
+async function expectAnswerFillsRow(card: Locator) {
+  const send = await card.getByTestId("code-run-answer-send").boundingBox();
+  const output = await card.getByTestId("code-run-output").boundingBox();
+  if (!send || !output) throw new Error("Expected the Send button and the output box");
+  expect(Math.abs(send.x + send.width - (output.x + output.width))).toBeLessThanOrEqual(1);
+}
+
 test("runs a shell fence from the hover control on desktop", async ({ page }) => {
   const agent = await openSeededChat(page, { width: 1280, height: 900 });
   try {
@@ -159,6 +171,7 @@ test("answers a password prompt without showing the secret", async ({ page }) =>
     await expect(answer).toHaveAttribute("type", "password", { timeout: 20_000 });
     await expect(answer).toBeFocused();
     await expect(card.getByText("Password", { exact: true })).toBeVisible();
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-password-390");
     await answer.fill(SECRET);
     await answer.press("Enter");
@@ -295,6 +308,7 @@ test("sends several lines from the answer box with Shift+Enter on desktop", asyn
     await expect(notes).toHaveValue("first note\nsecond note\n");
     const threeLines = await notes.boundingBox();
     expect(threeLines!.height).toBeGreaterThan(oneLine!.height * 2);
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-multiline-desktop");
     await notes.press("Enter");
 
@@ -327,6 +341,7 @@ test("Enter starts a new line on a phone and Send sends every line", async ({ pa
     await notes.pressSequentially("second note");
     await notes.press("Enter");
     await expect(notes).toHaveValue("first note\nsecond note\n");
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-multiline-390");
     await card.getByTestId("code-run-answer-send").click();
 

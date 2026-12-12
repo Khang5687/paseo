@@ -41,7 +41,7 @@ async function pressWorkspaceRow(rows: Locator) {
  */
 async function pressOpensWorkspaceRow(rows: Locator) {
   await rows.page().mouse.down();
-  await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
+  await expect(rows.nth(0)).toHaveAttribute("aria-current", "page");
 }
 
 async function quickDragFirstRowAfterSecond(
@@ -461,17 +461,17 @@ test("collapsed groups lead with the open workspace instead of hiding it behind 
     await expectWorkspaceOrder(rows, [ids[9]!, ...ids.slice(0, 7)]);
     await expect(
       page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[9]!}`),
-    ).toHaveAttribute("aria-selected", "true");
+    ).toHaveAttribute("aria-current", "page");
     await reconnectSidebar(page);
     await expectWorkspaceOrder(rows, [ids[9]!, ...ids.slice(0, 7)]);
     await expect(
       page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[9]!}`),
-    ).toHaveAttribute("aria-selected", "true");
+    ).toHaveAttribute("aria-current", "page");
     await openWorkspaceRow(page, ids[2]!);
     await expectWorkspaceOrder(rows, ids.slice(0, 7));
     await expect(
       page.getByTestId(`sidebar-workspace-row-${getServerId()}:${ids[2]!}`),
-    ).toHaveAttribute("aria-selected", "true");
+    ).toHaveAttribute("aria-current", "page");
   } finally {
     await seed.cleanup();
   }

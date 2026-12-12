@@ -275,7 +275,7 @@ metroTest(
         );
         await expect(row).toBeVisible({ timeout: 60_000 });
         await row.click();
-        await expect(row).toHaveAttribute("aria-selected", "true");
+        await expect(row).toHaveAttribute("aria-current", "page");
         await expect(page.getByTestId("sidebar-archived-group")).toHaveCount(0);
 
         const panel = await openArchivedTabFromSidebarFooter(page);

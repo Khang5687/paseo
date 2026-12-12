@@ -684,7 +684,12 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
     label = prompt.sudo ? t("codeRun.prompt.sudoPassword") : t("codeRun.prompt.password");
   const placeholder = label ?? t("codeRun.answerPlaceholder");
   const lineProps = secret
-    ? { blurOnSubmit: false, returnKeyType: "send" as const, onSubmitEditing: send }
+    ? {
+        blurOnSubmit: false,
+        returnKeyType: "send" as const,
+        onSubmitEditing: send,
+        frameStyle: styles.answerBox,
+      }
     : {
         multiline: true,
         // A web textarea opens two rows tall; start at one and let `fitField` grow it.
@@ -693,7 +698,7 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
         onKeyPress: isWeb ? sendOnEnter : undefined,
         submitBehavior,
         onSubmitEditing: submitBehavior === "submit" ? send : undefined,
-        frameStyle: styles.answerFrame,
+        frameStyle: [styles.answerBox, styles.answerFrame],
         inputStyle: styles.answerText,
       };
   return (
@@ -716,7 +721,7 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
           textContentType="none"
           keyboardType={secret ? "default" : "visible-password"}
           {...lineProps}
-          style={styles.answerInput}
+          monospace
           testID="code-run-answer"
         />
         {secret ? (
@@ -924,9 +929,11 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[2],
     },
-    answerInput: {
+    // The box fills the row up to its buttons. It goes on the frame: FormTextInput flattens its
+    // `style` prop, and a flattened Unistyles style loses its layout on web.
+    answerBox: {
       flex: 1,
-      fontFamily: theme.fontFamily.mono,
+      minWidth: 0,
     },
     // Multi-line fields frame three lines by default; this one starts as one line and grows.
     answerFrame: {

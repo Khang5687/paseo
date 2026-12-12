@@ -81,6 +81,7 @@ import {
   projectIconPlaceholderLabelFromDisplayName,
 } from "@/utils/project-display-name";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
+import { isWeb } from "@/constants/platform";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
   hasProjectStatusChats,
@@ -594,7 +595,10 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
         <PressHighlight
           accessibilityRole="button"
           accessibilityLabel={t("needsYou.railLabel", { count })}
-          aria-selected={selected}
+          // The web marks the open page as current: `aria-selected` is not allowed on a button.
+          // Native keeps the selected state, which screen readers announce.
+          aria-selected={isWeb ? undefined : selected}
+          aria-current={isWeb && selected ? "page" : undefined}
           highlightStyle={styles.railButtonPressed}
           onPress={openNeedsYou}
           style={[
@@ -648,7 +652,8 @@ function RailIconButton({
         <PressHighlight
           accessibilityRole="button"
           accessibilityLabel={sidebarBadgeAccessibilityLabel(label, badge)}
-          aria-selected={selected}
+          aria-selected={isWeb ? undefined : selected}
+          aria-current={isWeb && selected ? "page" : undefined}
           highlightStyle={styles.railButtonPressed}
           onPress={onPress}
           style={[
@@ -687,7 +692,8 @@ function NeedsYouChip() {
     <PressHighlight
       accessibilityRole="button"
       accessibilityLabel={t("needsYou.railLabel", { count })}
-      aria-selected={selected}
+      aria-selected={isWeb ? undefined : selected}
+      aria-current={isWeb && selected ? "page" : undefined}
       highlightStyle={styles.chipPressed}
       onPress={open}
       style={[styles.chip, selected ? styles.chipSelected : null]}

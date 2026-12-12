@@ -53,5 +53,5 @@ export async function expectOpenRowShownOnce(page: Page, workspaceId: string): P
   const row = sidebarRow(page, workspaceId);
   await expect(row).toHaveCount(1, { timeout: 30_000 });
   await expect(row).toBeVisible();
-  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("aria-current", "page");
 }
