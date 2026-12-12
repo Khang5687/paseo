@@ -17,7 +17,7 @@ import { useSessionStore } from "@/stores/session-store";
 import type { AssistantFileLinkContext, GetDirectorySuggestions } from "./resolver";
 
 export interface AssistantFileLinkDaemonClient {
-  readFile?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFile"];
+  readFileConditional?: import("@getpaseo/client/internal/daemon-client").DaemonClient["readFileConditional"];
   getDirectorySuggestions: GetDirectorySuggestions;
   /** Without it, a link to a folder is taken for a file. */
   listDirectory?: (root: string, path: string) => Promise<unknown>;

@@ -97,6 +97,7 @@ export const vi: TranslationResources = {
       workspacePlaceholder: "Tìm workspace...",
       actionPlaceholder: "Tìm thao tác...",
       searchingFiles: "Đang tìm tệp...",
+      searchingArchived: "Đang tìm mục đã lưu trữ…",
       clearSearch: "Xóa tìm kiếm",
       noMatches: "Không có kết quả",
       actions: "Thao tác",
@@ -105,12 +106,14 @@ export const vi: TranslationResources = {
       workspaces: "Workspace",
       recentWorkspaces: "Workspace gần đây",
       archivedWorkspaces: "Workspace đã lưu trữ",
-      archivedPlaceholder: "Tìm workspace đã lưu trữ...",
+      archivedPlaceholder: "Tìm mục đã lưu trữ...",
+      noArchivedWorkspaces: "Không có workspace đã lưu trữ",
       archivedCut: "Đang hiện {{count}} mục mới nhất. Gõ để tìm tất cả.",
       archivedMatchesCut: "Đang hiện {{count}} kết quả mới nhất. Gõ thêm để thu hẹp.",
       tabs: {
         all: "Tất cả",
         workspaces: "Workspace",
+        archived: "Đã lưu trữ",
         actions: "Thao tác",
       },
       newAgent: "Agent mới",
@@ -447,7 +450,6 @@ export const vi: TranslationResources = {
   },
   archivedAgents: {
     title: "Agent đã lưu trữ",
-    placeholder: "Tìm agent đã lưu trữ...",
     empty: "Không có agent đã lưu trữ",
     showAll: "Xem tất cả",
     loading: "Đang tải...",
@@ -1265,6 +1267,10 @@ export const vi: TranslationResources = {
           deletedLines: "{{count}} dòng đã xóa",
           unpushedCommit: "{{count}} commit chưa push",
           unpushedCommits: "{{count}} commit chưa push",
+          runningAgent:
+            "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
+          runningAgents:
+            "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
         },
       },
       diff: {
@@ -1705,7 +1711,19 @@ export const vi: TranslationResources = {
       confirmations: {
         removeTitle: "Gỡ dự án?",
         removeMessage:
-          'Gỡ "{{projectName}}" khỏi thanh bên?\n\nTệp trên ổ đĩa sẽ không bị thay đổi.',
+          'Gỡ "{{projectName}}"?\n\nDự án sẽ bị gỡ khỏi Paseo. Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        removeMessageWithWorkspaces:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và đóng terminal. Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        removeMessageWithAgents:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và {{agents}}, rồi đóng terminal. Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        removeMessageWithRunningAgents:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và dừng {{runningAgents}} (lưu trữ {{agents}} và đóng terminal). Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        workspaceCount_one: "{{count}} workspace",
+        workspaceCount_other: "{{count}} workspace",
+        agentCount_one: "{{count}} agent",
+        agentCount_other: "{{count}} agent",
+        runningAgentCount_one: "{{count}} agent đang chạy",
+        runningAgentCount_other: "{{count}} agent đang chạy",
         removeConfirm: "Gỡ",
         cancel: "Hủy",
       },
@@ -3103,6 +3121,7 @@ export const vi: TranslationResources = {
   },
   turnSummary: {
     details: "Xem chi tiết lượt",
+    working: "Đang làm",
     sentBy: "Gửi bởi {{name}}",
     sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",

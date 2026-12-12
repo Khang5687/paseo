@@ -3,7 +3,6 @@ import { expectComposerEditable, fillComposerDraft } from "../support/helpers/co
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
 import {
-  closeMobileAgentSidebar,
   expectMobileAgentSidebarVisible,
   openMobileAgentSidebar,
 } from "../support/helpers/sidebar";
@@ -62,7 +61,6 @@ test("a workspace left holding an unsent prompt is marked in the sidebar until t
     await expect(draftedRow.getByTestId("workspace-status-indicator-draft")).toHaveCount(0);
     await expect(draftedRow.getByTestId("workspace-status-indicator-done")).toBeVisible();
     await expect(draftedRow).not.toHaveAccessibleName(/Unsent draft/);
-    await closeMobileAgentSidebar(page);
   } finally {
     await other.cleanup();
     await drafted.cleanup();

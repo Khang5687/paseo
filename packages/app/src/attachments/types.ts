@@ -180,6 +180,13 @@ export interface GarbageCollectInput {
   referencedIds: ReadonlySet<string>;
 }
 
+export interface FindAttachmentInput {
+  id: string;
+  mimeType?: string;
+  fileName?: string | null;
+  storageKey?: string;
+}
+
 /**
  * Writes one attachment from chunks as they arrive, so a big file never sits in memory whole.
  * The attachment can be read only after `finish`.
@@ -206,6 +213,7 @@ export interface AttachmentStore {
   readonly storageType: AttachmentStorageType;
   save(input: SaveAttachmentInput): Promise<AttachmentMetadata>;
   openWriter(input: OpenAttachmentWriterInput): Promise<AttachmentWriter>;
+  find?(input: FindAttachmentInput): Promise<AttachmentMetadata | null>;
   encodeBase64(input: EncodeAttachmentInput): Promise<string>;
   readBytes(input: EncodeAttachmentInput): Promise<Uint8Array>;
   resolvePreviewUrl(input: ResolvePreviewUrlInput): Promise<string>;

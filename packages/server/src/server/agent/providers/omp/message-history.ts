@@ -251,6 +251,7 @@ export class OmpHistoryMapper {
         images,
         provider: this.provider,
         blobDirectory: this.blobDirectory,
+        toolCallId: message.toolCallId,
       })),
     ];
   }

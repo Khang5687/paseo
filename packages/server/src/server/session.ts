@@ -1745,6 +1745,8 @@ export class Session {
           respondToPermission: async (agentId, requestId, response) => {
             await this.agentManager.respondToPermission(agentId, requestId, response);
           },
+          rewriteClosedAgentConfig: (rewrite) =>
+            this.agentManager.rewriteClosedAgentConfig(rewrite),
           sendSpokenInput: async (agentId, text, { speakToolReady, attachments }) => {
             await this.handleSendAgentMessage(
               agentId,

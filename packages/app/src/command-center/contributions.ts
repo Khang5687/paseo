@@ -11,9 +11,8 @@ export type CommandCenterIcon = ComponentType<CommandCenterIconProps>;
  * A scoped drill-down list opened inside Command Center instead of closing it.
  * `items` filters in-memory contributions; `workspace-files` delegates to Command Center's
  * daemon-backed workspace file search so `Cmd+P` and the `Search files` action share one view;
- * `archived-workspaces` lists what the hosts have archived; `archived-agents` lists what the open
- * workspace's host has archived of its agents; `messages` lists every chat whose messages match
- * the query, on every host, under the filter chips.
+ * `messages` lists every chat whose messages match the query, on every host, under the filter
+ * chips.
  */
 export type CommandCenterSublist =
   | {
@@ -25,18 +24,6 @@ export type CommandCenterSublist =
     }
   | {
       kind: "workspace-files";
-      id: string;
-      title: string;
-      placeholder: string;
-    }
-  | {
-      kind: "archived-workspaces";
-      id: string;
-      title: string;
-      placeholder: string;
-    }
-  | {
-      kind: "archived-agents";
       id: string;
       title: string;
       placeholder: string;

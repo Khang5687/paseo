@@ -27,6 +27,11 @@ import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { ScrollableCodeSurface } from "@/components/ui/scrollable-code-surface";
 import { AnswerFileList, AttachFilesButton } from "@/questions/answer-files";
+import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
+import {
+  MarkdownOccurrenceContext,
+  useMarkdownOccurrenceContext,
+} from "@/components/markdown/occurrence-context";
 import {
   NO_ANSWER_YET,
   areQuestionsAnswered,
@@ -296,7 +301,7 @@ function QuestionNav({
     >
       {questions.map((question, qIndex) => (
         <QuestionNavButton
-          key={question.header}
+          key={question.question}
           index={qIndex}
           total={questions.length}
           header={question.header}
@@ -475,15 +480,38 @@ function OneTapQuestionCard({
 }
 
 export function QuestionFormCard(props: QuestionFormCardProps) {
+  const { permission } = props;
+  const outerOccurrence = useMarkdownOccurrenceContext();
+  const occurrenceContext = useMemo(
+    () => ({
+      occurrenceKey:
+        outerOccurrence.occurrenceKey ??
+        createAssistantImageOccurrenceKey({
+          agentId: permission.agentId,
+          itemId: `question:${permission.request.id}`,
+        }),
+      itemTimestampMs: outerOccurrence.itemTimestampMs,
+    }),
+    [
+      outerOccurrence.itemTimestampMs,
+      outerOccurrence.occurrenceKey,
+      permission.agentId,
+      permission.request.id,
+    ],
+  );
   const questions = useMemo(
-    () => parseQuestionFormQuestions(props.permission.request.input),
-    [props.permission.request.input],
+    () => parseQuestionFormQuestions(permission.request.input),
+    [permission.request.input],
   );
   if (!questions) return null;
-  return isOneTapQuestion(questions) ? (
-    <OneTapQuestionCard {...props} questions={questions} />
-  ) : (
-    <QuestionForm {...props} questions={questions} />
+  return (
+    <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
+      {isOneTapQuestion(questions) ? (
+        <OneTapQuestionCard {...props} questions={questions} />
+      ) : (
+        <QuestionForm {...props} questions={questions} />
+      )}
+    </MarkdownOccurrenceContext.Provider>
   );
 }
 
