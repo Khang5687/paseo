@@ -1100,6 +1100,7 @@ export class Session {
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
   private unsubscribeAgentEvents: (() => void) | null = null;
   private unsubscribeProjectMutations: (() => void) | null = null;
+  private readonly unsubscribeSnapshotProjectChanges: () => void;
   private unsubscribePluginChanges: (() => void) | null = null;
   private unsubscribeUsageReports: (() => void) | null = null;
   private unsubscribeWorkspaceMutations: (() => void) | null = null;
@@ -1325,6 +1326,12 @@ export class Session {
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
     this.directorySync = resolveDirectorySync(directorySync);
+    this.unsubscribeSnapshotProjectChanges = this.directorySync.observeSnapshotProjectChanges(
+      (updates, origin) => {
+        if (origin === this || !this.wantsEvent("project.update")) return;
+        for (const payload of updates) this.emit({ type: "project.update", payload });
+      },
+    );
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
     this.agentDrafts = agentDrafts;
     this.notesService = notesService;
@@ -8831,7 +8838,7 @@ export class Session {
           .map((project) => this.buildProjectDescriptor(project)),
       );
       const synchronized = request.sync
-        ? this.directorySync.synchronizeProjects(projects, request.sync)
+        ? this.directorySync.synchronizeProjects(projects, request.sync, this)
         : null;
       this.emit({
         type: "project.list.response",
@@ -12441,6 +12448,7 @@ export class Session {
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;
+    this.unsubscribeSnapshotProjectChanges();
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
     this.unsubscribeUsageReports?.();
