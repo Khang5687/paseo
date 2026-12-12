@@ -123,6 +123,8 @@ interface TerminalEmulatorProps {
   fontSize?: number;
   keyboardInset?: number;
   isKeyboardVisible?: boolean;
+  /** Unused on web: xterm's textarea has no password mode (see the native contract). */
+  secretInput?: boolean;
   swipeGesturesEnabled?: boolean;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;

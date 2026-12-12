@@ -11,6 +11,8 @@ export interface WorkerTerminalState {
   ownerAgentId?: string;
   /** COMPAT(terminal-worker-v6-drain): v7; v6 draining workers omit this, remove when bumping to v8. */
   defaultColors?: TerminalDefaultColors;
+  /** See `TerminalWorkerEvent` `terminalSecretInputChange`. */
+  secretInput?: boolean;
 }
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
@@ -233,6 +235,13 @@ export type TerminalWorkerEvent =
       terminalId: string;
       activity: TerminalActivity | null;
       previous: TerminalActivity | null;
+    }
+  | {
+      // Added without a protocol bump: every daemon's event switch drops a type it does not
+      // know, and a worker that never sends it leaves `secretInput` unset, which reads as false.
+      type: "terminalSecretInputChange";
+      terminalId: string;
+      secretInput: boolean;
     };
 
 export type TerminalWorkerToParentMessage = TerminalWorkerResponse | TerminalWorkerEvent;

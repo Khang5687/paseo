@@ -54,6 +54,12 @@ const ASSISTANT_MARKDOWN = [
   "```ts",
   "const notRunnable = true;",
   "```",
+  "",
+  "Prompts whose words mislead a guess from the text:",
+  "",
+  "```sh",
+  "printf 'Reset password: type a hint: '; read -r hint; printf '2FA key: '; stty -echo; read -r key; stty echo; echo; echo \"hint=$hint key=${#key}\"",
+  "```",
 ].join("\n");
 
 async function openSeededChat(page: Page, viewport = PHONE) {
@@ -100,8 +106,8 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
   const agent = await openSeededChat(page);
   try {
     const runButtons = page.getByTestId("code-block-run");
-    // Two untagged commands, two sh and two bash; the output block and the ts fence get no Run.
-    await expect(runButtons).toHaveCount(6);
+    // Two untagged commands, three sh and two bash; the output block and the ts fence get no Run.
+    await expect(runButtons).toHaveCount(7);
     await expect(page.getByTestId("code-run-risk")).toHaveText("Runs as admin");
     const firstRun = await runButtons.first().boundingBox();
     expect(firstRun?.height).toBeGreaterThanOrEqual(44);
@@ -203,6 +209,47 @@ test("shows a full-screen program's screen and its prompt", async ({ page }) => 
     await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
     await expect(card.getByTestId("code-run-output")).toContainText(`screen=${SECRET.length}`);
     await expect(card.getByTestId("code-run-full-screen")).toHaveCount(0);
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("masks the answer while the command reads with echo off, whatever its prompt says", async ({
+  page,
+}) => {
+  const agent = await openSeededChat(page);
+  try {
+    await page.getByTestId("code-block-run").nth(6).click();
+    await page.getByTestId("code-run-confirm").click();
+
+    // The host reads the pty: a visible read stays plain though its prompt says "password:".
+    const card = page.getByTestId("code-run-card");
+    await expect(card.getByTestId("code-run-output")).toContainText("type a hint:", {
+      timeout: 20_000,
+    });
+    const hint = card.getByTestId("code-run-answer");
+    await expect(hint).not.toHaveAttribute("type", "password");
+    await hint.fill("blue");
+    await card.getByTestId("code-run-answer-send").click();
+
+    // An echo-off read is masked though its prompt never says password, with no label.
+    await expect(card.getByTestId("code-run-output")).toContainText("2FA key:", {
+      timeout: 20_000,
+    });
+    const key = card.getByTestId("code-run-answer");
+    await expect(key).toHaveAttribute("type", "password");
+    await expect(card.getByText("Password", { exact: true })).toHaveCount(0);
+    await shot(page, "code-run-echo-off-390");
+    await key.fill(SECRET);
+    await key.press("Enter");
+
+    await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+    await expect(card.getByTestId("code-run-output")).toContainText(
+      `hint=blue key=${SECRET.length}`,
+    );
+    await expect(card).not.toContainText(SECRET);
+    const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }));
+    expect(stored).not.toContain(SECRET);
   } finally {
     await agent.cleanup();
   }

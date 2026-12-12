@@ -50,6 +50,11 @@ import {
   resolveTerminalPalette,
   type ResolvedTerminalPalette,
 } from "./terminal-palette.js";
+import {
+  readPtySecretInput,
+  SecretInputWatcher,
+  type SecretInput,
+} from "./terminal-secret-input.js";
 
 const require = createRequire(import.meta.url);
 let nodePtySpawnHelperChecked = false;
@@ -111,6 +116,8 @@ export interface TerminalSession {
   onCommandFinished(listener: (info: TerminalCommandFinishedInfo) => void): () => void;
   onTitleChange(listener: (title?: string) => void): () => void;
   onActivityChange(listener: (transition: TerminalActivityTransition) => void): () => void;
+  /** True while the program reads a hidden line. Absent where the pty cannot report it. */
+  isSecretInput?(): boolean;
   getSize(): { rows: number; cols: number };
   getDefaultColors?(): TerminalDefaultColors | undefined;
   hasOutput(): boolean;
@@ -136,6 +143,10 @@ export interface LocalTerminalSession extends TerminalSession {
     data: Uint8Array;
   };
   captureLines(options?: CaptureTerminalLinesOptions): CaptureTerminalLinesResult;
+  isSecretInput(): boolean;
+  /** Reads the pty's settings now, for a capture that reports them with the screen. */
+  refreshSecretInput(): Promise<SecretInput>;
+  onSecretInputChange(listener: (secret: boolean) => void): () => void;
 }
 
 function parseCommandFinishedOsc(data: string): TerminalCommandFinishedInfo | null {
@@ -768,6 +779,8 @@ export async function createTerminal(
   const inputModeTracker = new TerminalInputModeTracker();
   const activityTracker = new TerminalActivityTracker();
   const activityChangeListeners = new Set<(transition: TerminalActivityTransition) => void>();
+  const secretInputChangeListeners = new Set<(secret: boolean) => void>();
+  let secretInput = false;
   let titleChangeSubscription: { dispose(): void } | null = null;
 
   const terminal = createHeadlessTerminal({ rows, cols, scrollback: 10000 });
@@ -799,6 +812,19 @@ export async function createTerminal(
     rows,
     cwd,
     env: terminalEnv,
+  });
+
+  const secretInputWatcher = watchPtySecretInput(ptyProcess, (value) => {
+    // Listeners only care whether the line is hidden; raw and visible look the same to them.
+    if (disposed || killed || secretInput === (value === true)) return;
+    secretInput = value === true;
+    for (const listener of Array.from(secretInputChangeListeners)) {
+      try {
+        listener(secretInput);
+      } catch {
+        // no-op
+      }
+    }
   });
 
   function emitTitleChange(nextTitle: string | undefined): void {
@@ -1032,12 +1058,14 @@ export async function createTerminal(
     disposeTitleChangeSubscription();
     disposeCommandLifecycleSubscription.dispose();
     activityTracker.dispose();
+    secretInputWatcher.dispose();
     terminal.dispose();
     listeners.clear();
     exitListeners.clear();
     commandFinishedListeners.clear();
     titleChangeListeners.clear();
     activityChangeListeners.clear();
+    secretInputChangeListeners.clear();
   }
 
   function writeOutputToHeadless(data: string): void {
@@ -1078,6 +1106,7 @@ export async function createTerminal(
       recentOutputLength = tail.length;
     }
     writeOutputToHeadless(data);
+    secretInputWatcher.poke();
   });
 
   ptyProcess.onExit((event) => {
@@ -1153,6 +1182,7 @@ export async function createTerminal(
       return;
     }
     writeInputToPty(data);
+    secretInputWatcher.poke();
   }
 
   function scheduleInputFlush(): void {
@@ -1429,6 +1459,14 @@ export async function createTerminal(
     onCommandFinished,
     onTitleChange,
     onActivityChange,
+    isSecretInput: () => secretInput,
+    refreshSecretInput: () => secretInputWatcher.refresh(),
+    onSecretInputChange: (listener) => {
+      secretInputChangeListeners.add(listener);
+      return () => {
+        secretInputChangeListeners.delete(listener);
+      };
+    },
     getSize,
     getDefaultColors: () => activeDefaultColors,
     serializeReplay,
@@ -1454,4 +1492,21 @@ export async function createTerminal(
     kill,
     killAndWait,
   };
+}
+
+type PtySecretInputWatcher = Pick<SecretInputWatcher, "poke" | "refresh" | "dispose">;
+
+function watchPtySecretInput(
+  ptyProcess: pty.IPty,
+  onChange: (value: SecretInput) => void,
+): PtySecretInputWatcher {
+  // node-pty exposes the slave device on Unix only; a Windows console has no echo flag to read.
+  const ptsName =
+    process.platform === "win32"
+      ? undefined
+      : (ptyProcess as pty.IPty & { ptsName?: unknown }).ptsName;
+  if (typeof ptsName !== "string" || ptsName.length === 0) {
+    return { poke: () => {}, refresh: async () => null, dispose: () => {} };
+  }
+  return new SecretInputWatcher({ read: () => readPtySecretInput(ptsName), onChange });
 }

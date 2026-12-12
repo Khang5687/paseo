@@ -51,6 +51,11 @@ export interface TerminalEmulatorProps {
   fontSize?: number;
   keyboardInset?: number;
   isKeyboardVisible?: boolean;
+  /**
+   * Native only: the program reads a hidden line, so the keyboard acts as a password field.
+   * The web terminal types into xterm's own textarea, which has no password mode.
+   */
+  secretInput?: boolean;
   swipeGesturesEnabled?: boolean;
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;

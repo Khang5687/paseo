@@ -17,6 +17,11 @@ export interface TerminalInputHandle {
 
 export interface TerminalInputProps {
   isKeyboardVisible: boolean;
+  /**
+   * The program reads a hidden line (echo off, from the host's pty), so the keyboard acts as a
+   * password field: no suggestions, no learning. Turns off again when echo comes back.
+   */
+  secure?: boolean;
   onFocus?: () => void;
   onInput?: (data: string) => void;
   onTerminalKey?: (event: NativeTerminalKeyEvent) => void;

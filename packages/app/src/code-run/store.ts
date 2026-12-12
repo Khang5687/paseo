@@ -37,8 +37,11 @@ export type CodeRunLive =
   | { kind: "starting" }
   /** `workspaceError`: the host's reason it could not open the run's hidden workspace. */
   | { kind: "startFailed"; workspaceError?: string }
-  /** `screen`: `lines` is the screen a full-screen command drew, not its printed output. */
-  | { kind: "output"; lines: string[]; screen?: boolean }
+  /**
+   * `screen`: `lines` is the screen a full-screen command drew, not its printed output.
+   * `secretInput`: the host's pty reading of the capture; absent when it cannot tell.
+   */
+  | { kind: "output"; lines: string[]; screen?: boolean; secretInput?: boolean }
   | { kind: "terminalClosed"; lines: string[] };
 
 interface CodeRunState extends CodeRunPersistedState {

@@ -347,6 +347,9 @@ export function createWorkerTerminalManager(
           record.activityChangeListeners.delete(listener);
         };
       },
+      isSecretInput() {
+        return record.state.secretInput === true;
+      },
       getActivity(): TerminalActivity | null {
         return record.activity;
       },
@@ -584,6 +587,26 @@ export function createWorkerTerminalManager(
     });
   }
 
+  function handleTerminalSecretInputChangeEvent(
+    message: Extract<TerminalWorkerToParentMessage, { type: "terminalSecretInputChange" }>,
+  ): void {
+    const record = recordsById.get(message.terminalId);
+    if (!record) {
+      return;
+    }
+    const nextState = { ...record.state };
+    if (message.secretInput) {
+      nextState.secretInput = true;
+    } else {
+      delete nextState.secretInput;
+    }
+    record.state = nextState;
+    emitTerminalsChanged({
+      cwd: record.info.cwd,
+      terminals: listTerminalItemsForCwd(record.info.cwd),
+    });
+  }
+
   function handleWorkerEvent(message: TerminalWorkerToParentMessage): void {
     switch (message.type) {
       case "terminalCreated": {
@@ -624,6 +647,11 @@ export function createWorkerTerminalManager(
 
       case "terminalActivityChange": {
         handleTerminalActivityChangeEvent(message);
+        return;
+      }
+
+      case "terminalSecretInputChange": {
+        handleTerminalSecretInputChangeEvent(message);
         return;
       }
     }

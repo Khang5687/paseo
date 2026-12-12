@@ -96,6 +96,7 @@ function NativeTerminalEmulator({
   fontSize,
   keyboardInset = 0,
   isKeyboardVisible = false,
+  secretInput = false,
   onInput,
   onTerminalKey,
   onResize,
@@ -793,6 +794,7 @@ function NativeTerminalEmulator({
         <TerminalInput
           ref={inputRef}
           isKeyboardVisible={isKeyboardVisible}
+          secure={secretInput}
           onFocus={handleTerminalFocus}
           onInput={handleTerminalInput}
           onTerminalKey={handleNativeTerminalKey}

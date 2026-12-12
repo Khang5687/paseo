@@ -2869,6 +2869,8 @@ export class VoiceAssistantWebSocketServer {
         terminalCollection: true,
         // COMPAT(chatTerminals): added after v0.17.5, remove gate after 2027-11-27.
         chatTerminals: true,
+        // COMPAT(terminalSecretInput): added after v0.20.3, remove gate after 2027-12-12.
+        terminalSecretInput: true,
         // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
         workspaceSetupRun: true,
         workspaceSetupObservation: true,
