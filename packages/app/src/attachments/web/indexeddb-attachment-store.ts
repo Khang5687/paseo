@@ -411,6 +411,32 @@ export function createIndexedDbAttachmentStore(): AttachmentStore {
       };
     },
 
+    async find(input): Promise<AttachmentMetadata | null> {
+      const db = await openAttachmentDb();
+      try {
+        const key = input.storageKey || input.id;
+        const record = await runTx<StoredBlobRecord | undefined>(db, "readonly", (store) =>
+          store.get(key),
+        );
+        if (!record || (!record.blob && record.chunkCount === undefined && !record.inOpfs)) {
+          return null;
+        }
+        // A streamed file keeps its bytes in chunk records or on disk; its Blob is a handle.
+        const blob = record.blob ?? (await loadBlob(db, key));
+        return {
+          id: input.id,
+          mimeType: normalizeMimeType(input.mimeType ?? blob.type),
+          storageType: "web-indexeddb",
+          storageKey: key,
+          fileName: record.fileName ?? input.fileName ?? null,
+          byteSize: blob.size,
+          createdAt: record.createdAt,
+        };
+      } finally {
+        db.close();
+      }
+    },
+
     async encodeBase64({ attachment }): Promise<string> {
       const db = await openAttachmentDb();
       try {

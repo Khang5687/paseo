@@ -31,7 +31,10 @@ describe("question form card core", () => {
 
     if (!questions) throw new Error("questions did not parse");
     expect(areQuestionsAnswered(questions, {}, {})).toBe(true);
-    expect(buildQuestionFormAnswers(questions, {}, {})).toEqual({ Response: "" });
+    expect(buildQuestionFormAnswers(questions, {}, {})).toEqual({
+      Response: "",
+      "Optional comment?": "",
+    });
     expect(shouldSubmitEmptyOnDismiss(questions)).toBe(true);
     expect(resolveDismissLabel(questions)).toBe("Skip");
   });
@@ -56,6 +59,7 @@ describe("question form card core", () => {
     expect(areQuestionsAnswered(questions, { 0: new Set([1]) }, {})).toBe(true);
     expect(buildQuestionFormAnswers(questions, { 0: new Set([1]) }, {})).toEqual({
       Response: "B",
+      "Pick one": "B",
     });
   });
 
@@ -75,14 +79,20 @@ describe("question form card core", () => {
     if (!questions) throw new Error("questions did not parse");
     expect(buildQuestionFormAnswers(questions, { 0: new Set([0, 2]) }, { 0: " durian " })).toEqual({
       Fruits: "Apple, Cherry, durian",
+      "Which fruits do you like?": "Apple, Cherry, durian",
     });
     expect(buildQuestionFormAnswers(questions, { 0: new Set([0, 2]) }, {})).toEqual({
       Fruits: "Apple, Cherry",
+      "Which fruits do you like?": "Apple, Cherry",
     });
     expect(buildQuestionFormAnswers(questions, { 0: new Set() }, { 0: "durian" })).toEqual({
       Fruits: "durian",
+      "Which fruits do you like?": "durian",
     });
-    expect(buildQuestionFormAnswers(questions, {}, { 0: "durian" })).toEqual({ Fruits: "durian" });
+    expect(buildQuestionFormAnswers(questions, {}, { 0: "durian" })).toEqual({
+      Fruits: "durian",
+      "Which fruits do you like?": "durian",
+    });
   });
 
   test("lists answers per question so commas in labels and custom text survive", () => {
@@ -111,13 +121,19 @@ describe("question form card core", () => {
     const otherTexts = { 0: " teal, or anything cool ", 1: "OpenCode, v2 forms" };
     expect(buildQuestionFormAnswerLists(questions, selections, otherTexts)).toEqual({
       Colors: ["Red, warm", "Blue", "teal, or anything cool"],
+      "Which colors?": ["Red, warm", "Blue", "teal, or anything cool"],
       Provider: ["OpenCode, v2 forms"],
+      "Which provider?": ["OpenCode, v2 forms"],
       Notes: [],
+      "Anything else?": [],
     });
     expect(buildQuestionFormAnswers(questions, selections, otherTexts)).toEqual({
       Colors: "Red, warm, Blue, teal, or anything cool",
+      "Which colors?": "Red, warm, Blue, teal, or anything cool",
       Provider: "OpenCode, v2 forms",
+      "Which provider?": "OpenCode, v2 forms",
       Notes: "",
+      "Anything else?": "",
     });
   });
 
@@ -137,9 +153,11 @@ describe("question form card core", () => {
     if (!questions) throw new Error("questions did not parse");
     expect(buildQuestionFormAnswers(questions, { 0: new Set([1]) }, { 0: "OpenCode" })).toEqual({
       Provider: "OpenCode",
+      "Which provider?": "OpenCode",
     });
     expect(buildQuestionFormAnswers(questions, { 0: new Set([1]) }, {})).toEqual({
       Provider: "Codex",
+      "Which provider?": "Codex",
     });
   });
 
@@ -163,6 +181,7 @@ describe("question form card core", () => {
     expect(areQuestionsAnswered(questions, {}, { 0: "custom" })).toBe(true);
     expect(buildQuestionFormAnswers(questions, {}, { 0: "custom" })).toEqual({
       Response: "custom",
+      "Pick or type": "custom",
     });
   });
 
@@ -186,6 +205,7 @@ describe("question form card core", () => {
     expect(areQuestionsAnswered(questions, {}, { 0: "custom" })).toBe(true);
     expect(buildQuestionFormAnswers(questions, {}, { 0: "custom" })).toEqual({
       Response: "custom",
+      "Pick or type": "custom",
     });
   });
 
@@ -271,8 +291,11 @@ describe("question form card core", () => {
       ),
     ).toEqual({
       Storage: "SQLite",
+      "Storage?": "SQLite",
       Port: NO_ANSWER_YET,
+      "Port?": NO_ANSWER_YET,
       Logo: "Files: /up/logo.png",
+      "Logo?": "Files: /up/logo.png",
     });
   });
 
@@ -296,5 +319,29 @@ describe("question form card core", () => {
       otherTexts: { 1: "Postgres" },
       files: { 1: [file] },
     });
+  });
+
+  test("keeps each answer when questions share a header", () => {
+    const questions = parseQuestionFormQuestions({
+      questions: [
+        {
+          question: "Did the check pass?",
+          header: "Check",
+          options: [{ label: "Passed" }, { label: "Something failed" }],
+          multiSelect: false,
+        },
+        {
+          question: "Roll it out?",
+          header: "Check",
+          options: [{ label: "Yes" }, { label: "Not yet" }],
+          multiSelect: false,
+        },
+      ],
+    });
+
+    if (!questions) throw new Error("questions did not parse");
+    const answers = buildQuestionFormAnswers(questions, { 0: new Set([0]), 1: new Set([1]) }, {});
+    expect(answers["Did the check pass?"]).toBe("Passed");
+    expect(answers["Roll it out?"]).toBe("Not yet");
   });
 });

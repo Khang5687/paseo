@@ -9,18 +9,13 @@ import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
 import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
 
 let tempRoot: string | null = null;
-let staticDir: string | null = null;
 const daemons: PaseoDaemon[] = [];
 
 afterEach(async () => {
   // Leftover terminals belong to the test: close them with the last daemon.
   await Promise.all(daemons.splice(0).map((daemon) => daemon.stop().catch(() => undefined)));
-  await Promise.all([
-    tempRoot ? rm(tempRoot, { recursive: true, force: true }) : Promise.resolve(),
-    staticDir ? rm(staticDir, { recursive: true, force: true }) : Promise.resolve(),
-  ]);
+  if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
   tempRoot = null;
-  staticDir = null;
 });
 
 async function startDaemon(paseoHome: string): Promise<PaseoDaemon> {
@@ -31,7 +26,6 @@ async function startDaemon(paseoHome: string): Promise<PaseoDaemon> {
       corsAllowedOrigins: [],
       hostnames: true,
       mcpEnabled: false,
-      staticDir: staticDir!,
       mcpDebug: false,
       agentClients: createTestAgentClients(),
       agentStoragePath: path.join(paseoHome, "agents"),
@@ -47,7 +41,6 @@ async function startDaemon(paseoHome: string): Promise<PaseoDaemon> {
 
 test("a keep-terminals stop waits for pending terminal requests, so a late owner move survives", async () => {
   tempRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-terminal-shutdown-"));
-  staticDir = await mkdtemp(path.join(os.tmpdir(), "paseo-static-"));
   const paseoHome = path.join(tempRoot, ".paseo");
 
   const first = await startDaemon(paseoHome);

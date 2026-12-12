@@ -1019,6 +1019,7 @@ export interface TurnSummaryItem {
    */
   hostId: string;
   expanded: boolean;
+  isLive?: boolean;
   tools: OverviewSummary;
 }
 

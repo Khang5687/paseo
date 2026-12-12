@@ -39,7 +39,7 @@ export function useFileHandle(input: {
       session = createOfflineFileSession(offlineCopy);
     } else if (cwd && path && client) {
       session = withSavedCopy(
-        createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites }),
+        createDaemonFileSession(client, { workspaceFileEditing, fileByteWrites }, { serverId }),
         { serverId, path: absolutePath },
       );
     } else {

@@ -2,6 +2,7 @@ import { router, usePathname } from "expo-router";
 import { SidebarViewSlot } from "@/plugins/sidebar-view";
 import { useAddHost } from "@/hosts/add-host";
 import type { LucideIcon } from "lucide-react-native";
+import Archive from "lucide-react-native/icons/archive";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import Server from "lucide-react-native/icons/server";
@@ -19,17 +20,12 @@ import {
   type RefObject,
 } from "react";
 import { BackHandler, Platform, Pressable, ScrollView, Text, View } from "react-native";
-import {
-  Gesture,
-  type GestureType,
-  ScrollView as GHScrollView,
-} from "react-native-gesture-handler";
+import { Gesture, ScrollView as GHScrollView } from "react-native-gesture-handler";
 import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { WINDOW_NO_DRAG_DATASET } from "@/components/desktop/titlebar-drag-region";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
-import { SidebarCloseButton } from "@/components/headers/sidebar-close-button";
 import { WindowSidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { resolveDesktopSidebarWidth } from "@/components/desktop-sidebar-layout";
 import { useLeadingRegionLayout, useSetLeadingResizeActive } from "@/shell-layout/provider";
@@ -66,6 +62,7 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { isNative as platformIsNative } from "@/constants/platform";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useImportSession } from "@/hooks/use-import-session";
 import { useShortcutKeys } from "@/keyboard";
@@ -141,6 +138,7 @@ function DevBuildBadge({ label }: { label: string }) {
 
 interface SidebarLabels {
   addProject: string;
+  archived: string;
   hosts: string;
   newWorkspace: string;
   schedules: string;
@@ -207,6 +205,12 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     [isCompactLayout, pathname, sidebarOriginWorkspace],
   );
 
+  const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
+
+  const handleArchived = useCallback(() => {
+    setCommandCenterOpen(true, { tab: "archived" });
+  }, [setCommandCenterOpen]);
+
   const handleSchedules = useCallback(() => {
     closeSidebar();
     router.push(buildSchedulesRoute());
@@ -215,6 +219,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
   const labels = useMemo(
     (): SidebarLabels => ({
       addProject: t("sidebar.actions.addProject"),
+      archived: t("sidebar.archived.title"),
       hosts: t("sidebar.actions.hosts"),
       newWorkspace: t(builtinSidebarNavLabelKey("new-workspace")),
       schedules: t(builtinSidebarNavLabelKey("schedules")),
@@ -339,20 +344,10 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     ],
   );
 
-  const closeButton = useMemo(
-    () => (
-      <SidebarCloseButton
-        label={labels.closeSidebar}
-        onPress={closeSidebar}
-        testID="sidebar-close"
-        nativeID="sidebar-close"
-      />
-    ),
-    [labels.closeSidebar, closeSidebar],
-  );
+  const { finePointer } = usePointerCapabilities();
 
   // In compact mode, the list runs to the screen's bottom edge under the system navigation area;
-  // PhoneSidebarChrome's floating controls and top close slot clear the bottom and right insets.
+  // PhoneSidebarChrome's floating controls and top capsule clear the bottom and right insets.
   const sidebarSurfaceStyle = useMemo(
     () => [
       styles.sidebarSurface(!isCompactLayout && !hasDivision, isCompactLayout),
@@ -420,12 +415,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       // Fork: on desktop the project rail runs down the left of everything below the top chrome.
       return (
         <SidebarProjectRailLayout enabled={!isCompactLayout}>
-          {!isCompactLayout ? (
-            <DesktopSidebarNavRows
-              closeGestureRef={closeGestureRef}
-              onBeforeNavigate={closeSidebar}
-            />
-          ) : null}
+          {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
             <SidebarWorkspaceBody
@@ -443,6 +433,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
           {!isCompactLayout ? (
             <SidebarFooter
               handleOpenProject={handleOpenProject}
+              handleArchived={handleArchived}
               handleSchedules={handleSchedules}
               handleSettings={handleSettings}
               labels={labels}
@@ -461,6 +452,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       closeSidebar,
       desktopTopScrimHeight,
       handleAddHost,
+      handleArchived,
       handleManageHosts,
       handleOpenHostSettings,
       handleOpenProject,
@@ -500,7 +492,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 
               <PhoneSidebarChrome
                 enabled={isCompactLayout}
-                closeButton={closeButton}
+                showCloseButton={finePointer}
                 extras={phoneExtras}
                 actions={phoneMoreActions}
               >
@@ -526,17 +518,11 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 
 type SidebarWorkspaceListProps = React.ComponentProps<typeof SidebarWorkspaceList>;
 
-function DesktopSidebarNavRows({
-  closeGestureRef,
-  onBeforeNavigate,
-}: {
-  closeGestureRef: RefObject<GestureType | undefined>;
-  onBeforeNavigate: () => void;
-}) {
+function DesktopSidebarNavRows({ onBeforeNavigate }: { onBeforeNavigate: () => void }) {
   const hasNavRows = useVisibleSidebarNavItems().length > 0;
   if (!hasNavRows) return null;
   return (
-    <SidebarNavScroll closeGestureRef={closeGestureRef}>
+    <SidebarNavScroll>
       <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
     </SidebarNavScroll>
   );
@@ -865,6 +851,7 @@ function IconTooltipContent({
 
 export function SidebarFooter({
   handleOpenProject,
+  handleArchived,
   handleSchedules,
   handleSettings,
   labels,
@@ -874,10 +861,12 @@ export function SidebarFooter({
   onBeforeNavigate,
 }: {
   handleOpenProject: () => void;
+  handleArchived: () => void;
   handleSchedules: () => void;
   handleSettings: () => void;
   labels: {
     addProject: string;
+    archived: string;
     hosts: string;
     schedules: string;
     settings: string;
@@ -895,8 +884,8 @@ export function SidebarFooter({
   const isInline = (action: SidebarFooterAction) => inline.includes(action);
 
   // One line of icons: Add project, Usage (unless the Usage item above opens it), Hosts,
-  // Schedules, then Help and Settings at the end. Actions that don't fit move behind a caret
-  // before Settings.
+  // Schedules, Archived, then Help and Settings at the end. Actions that don't fit move behind
+  // a caret before Settings.
   return (
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
@@ -928,6 +917,14 @@ export function SidebarFooter({
               icon={builtinSidebarNavIcon("schedules")}
             />
           ) : null}
+          {isInline("archived") ? (
+            <FooterIconButton
+              onPress={handleArchived}
+              testID="sidebar-archived"
+              label={labels.archived}
+              icon={Archive}
+            />
+          ) : null}
           <View style={styles.footerSpacer} />
           {isInline("help") ? <SidebarHelpMenu /> : null}
           {overflow.length > 0 ? (
@@ -935,6 +932,7 @@ export function SidebarFooter({
               actions={overflow}
               labels={labels}
               onAddProject={handleOpenProject}
+              onArchived={handleArchived}
               onSchedules={handleSchedules}
               onSettings={handleSettings}
               onAddHost={handleAddHost}
@@ -1023,21 +1021,15 @@ function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void
   );
 }
 
-interface SidebarNavScrollProps {
-  closeGestureRef: RefObject<GestureType | undefined>;
-  children: ReactNode;
-}
-
 // The capped, scrolling nav block above the wide list, with the divider below it. The divider is
 // a sibling because Unistyles does not patch the gesture-handler ScrollView.
-function SidebarNavScroll({ closeGestureRef, children }: SidebarNavScrollProps) {
+function SidebarNavScroll({ children }: { children: ReactNode }) {
   return (
     <>
       {platformIsNative ? (
         <GHScrollView
-          // Same contract as the workspace list: vertical drags scroll the nav
-          // block, a clear horizontal intent still activates the close pan.
-          simultaneousHandlers={closeGestureRef}
+          // Keep vertical scroll and the sidebar close pan mutually exclusive: whichever activates
+          // first cancels the other so slow vertical drift during a close drag never scrolls nav rows.
           style={styles.navScroll}
           showsVerticalScrollIndicator={false}
           alwaysBounceVertical={false}

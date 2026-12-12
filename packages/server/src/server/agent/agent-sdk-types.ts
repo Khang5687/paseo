@@ -216,6 +216,7 @@ export interface AgentCapabilityFlags {
   supportsRewindBoth?: boolean;
   /** The client implements forkSession: a new provider session cut from an existing one. */
   supportsNativeFork?: boolean;
+  supportsActiveTurnSteering?: boolean;
 }
 
 export interface AgentPersistenceHandle {

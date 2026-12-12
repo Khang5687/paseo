@@ -224,6 +224,7 @@ const AgentCapabilitiesSchema = z.strictObject({
   supportsRewindFiles: z.boolean().optional(),
   supportsRewindBoth: z.boolean().optional(),
   supportsNativeFork: z.boolean().optional(),
+  supportsActiveTurnSteering: z.boolean().optional(),
 });
 
 const StoredProjectCheckoutSchema = z.union([
@@ -514,6 +515,7 @@ const OPTIONAL_CAPABILITY_KEYS = [
   "supportsRewindFiles",
   "supportsRewindBoth",
   "supportsNativeFork",
+  "supportsActiveTurnSteering",
 ] as const;
 
 function pickDefinedCapabilities(

@@ -1,7 +1,6 @@
 import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { qaScreenshot } from "../support/helpers/context-window";
-import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import {
   approveClientPluginsInUi,
   withInstalledClientPlugins,
@@ -56,7 +55,6 @@ for (const layout of [
       await approveClientPluginsInUi(page, [probe.id]);
       if (layout.compact) {
         await openCompactSidebar(page);
-        await openPhoneMoreSheet(page);
       }
       await openUsageFromItem(page);
 

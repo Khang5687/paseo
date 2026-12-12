@@ -1,4 +1,5 @@
 import {
+  fuzzyPolicyForToken,
   type MatchClass,
   scoreMatch,
   textFieldsMatchClass,
@@ -13,6 +14,8 @@ export const LEADING_SECTION_BAND = -1;
 export const CONTRIBUTION_SECTION_BAND = 0;
 /** Sections pinned below every contribution section regardless of match quality. */
 export const PINNED_SECTION_BAND = 1;
+/** Remote search sources strictly below all local sections in deterministic source order. */
+export const REMOTE_SECTION_BAND = 2;
 
 /** Every query token matched something the user can read on the row. */
 const VISIBLE_FIELD_RANK = 0;
@@ -98,6 +101,8 @@ export interface CommandCenterWorkspaceResult {
   run(): void;
   /** Opens the workspace on this agent's tab. */
   openAgent(agentId: string): void;
+  /** Restores an archived workspace without opening it. Present for archived rows. */
+  unarchive?(): Promise<void>;
 }
 
 export interface CommandCenterFileResult {
@@ -106,6 +111,18 @@ export interface CommandCenterFileResult {
   filePath: string;
   title: string;
   subtitle: string;
+  run(): void;
+}
+
+export interface CommandCenterArchivedAgentResult {
+  kind: "archived-agent";
+  id: string;
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+  provider: string;
+  title: string;
+  activityAt: Date;
   run(): void;
 }
 
@@ -144,6 +161,7 @@ export type CommandCenterResult =
   | CommandCenterWorkspaceResult
   | CommandCenterFileResult
   | CommandCenterMessageResult
+  | CommandCenterArchivedAgentResult
   | CommandCenterContributionResult;
 
 /** A line under a section's last result. A fading line is on its way out. */
@@ -205,13 +223,14 @@ export interface CommandCenterSearchFields {
 function scoreTokenInField(
   token: string,
   field: string,
-  options?: { subsequence?: boolean },
+  options?: { subsequence?: boolean; typoTolerant?: boolean },
 ): number | null {
   // Check start-of-field first: `scoreMatch` prefers a later whole word (tier 1) over a leading
   // prefix (tier 2), which would otherwise demote a field starting with the token when the same
   // token also appears as a standalone word later in the field.
   if (field.toLowerCase().startsWith(token)) return FIELD_START_RANK;
-  const score = scoreMatch(token, field, options);
+  const fuzzy = options?.typoTolerant ? fuzzyPolicyForToken(token) : null;
+  const score = scoreMatch(token, field, { subsequence: options?.subsequence, fuzzy });
   if (!score) return null;
   if (score.tier <= 3) return WORD_START_RANK;
   if (score.tier === 4) return INSIDE_WORD_RANK;
@@ -222,7 +241,7 @@ function bestFieldRank(
   token: string,
   fields: readonly string[],
   currentBest: number | null,
-  options?: { subsequence?: boolean },
+  options?: { subsequence?: boolean; typoTolerant?: boolean },
 ): number | null {
   let best = currentBest;
   for (const field of fields) {
@@ -239,14 +258,20 @@ function scoreFieldsLeftEdge(
   tokens: readonly string[],
   visibleFields: readonly string[],
   hiddenFields: readonly string[] = [],
+  options?: { typoTolerant?: boolean },
 ): number | null {
   let total = 0;
   for (const token of tokens) {
-    let best = bestFieldRank(token, visibleFields, null);
+    let best = bestFieldRank(token, visibleFields, null, {
+      typoTolerant: options?.typoTolerant,
+    });
     if (best !== FIELD_START_RANK && hiddenFields.length > 0) {
       // Hidden keywords (such as raw model IDs or action synonyms) are invisible on the row, so
       // require a contiguous substring match rather than scattered character coincidences.
-      best = bestFieldRank(token, hiddenFields, best, { subsequence: false });
+      best = bestFieldRank(token, hiddenFields, best, {
+        subsequence: false,
+        typoTolerant: options?.typoTolerant,
+      });
     }
     if (best === null) return null;
     total += best;
@@ -271,12 +296,13 @@ function scoreFieldsLeftEdge(
 export function scoreSearchFields(
   query: string,
   fields: CommandCenterSearchFields,
+  options?: { typoTolerant?: boolean },
 ): CommandCenterScore | null {
   const tokens = tokenizeQuery(query);
-  const visible = scoreFieldsLeftEdge(tokens, fields.visible);
+  const visible = scoreFieldsLeftEdge(tokens, fields.visible, [], options);
   if (visible !== null) return { fieldRank: VISIBLE_FIELD_RANK, matchRank: visible };
   if (fields.hidden.length === 0) return null;
-  const matchRank = scoreFieldsLeftEdge(tokens, fields.visible, fields.hidden);
+  const matchRank = scoreFieldsLeftEdge(tokens, fields.visible, fields.hidden, options);
   return matchRank !== null ? { fieldRank: KEYWORD_FIELD_RANK, matchRank } : null;
 }
 
@@ -284,8 +310,9 @@ export function scoreSearchFields(
 export function searchFieldsMatchClass(
   query: string,
   fields: CommandCenterSearchFields,
+  options?: { typoTolerant?: boolean },
 ): MatchClass | null {
-  return textFieldsMatchClass(query, [...fields.visible, ...fields.hidden]);
+  return textFieldsMatchClass(query, [...fields.visible, ...fields.hidden], options);
 }
 
 /** Join non-empty subtitle parts with " · ", dropping null/undefined/empty. */
@@ -311,6 +338,7 @@ function contributionSearchFields(
 function resultLineCount(result: CommandCenterResult): 1 | 2 | 3 {
   if (result.kind === "workspace") return result.matchedAgent ? 3 : 2;
   if (result.kind === "message") return 3;
+  if (result.kind === "archived-agent") return 2;
   if (result.kind === "file") return 1;
   const presentation = result.contribution.presentation;
   return presentation.kind === "action" && presentation.subtitle ? 2 : 1;
@@ -537,4 +565,28 @@ export function moveActiveResultId(
   if (current < 0 && direction === "previous") start = 0;
   const next = (start + delta + results.length) % results.length;
   return results[next].id;
+}
+
+/**
+ * Bottom offset of the Archived agents section when trailing sections (such as Archived
+ * workspaces) sit below it, so scrolling near the end of archived agents loads older pages
+ * immediately rather than waiting to cross 200+ archived workspaces.
+ */
+export function findArchivedAgentsEndOffset(
+  rows: readonly CommandCenterListRow[],
+  offsets: readonly number[],
+): number | null {
+  let lastAgentIndex = -1;
+  let hasFollowingResult = false;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (row.kind !== "result") continue;
+    if (row.result.kind === "archived-agent") {
+      lastAgentIndex = index;
+      break;
+    }
+    hasFollowingResult = true;
+  }
+  if (lastAgentIndex < 0 || !hasFollowingResult) return null;
+  return offsets[lastAgentIndex] + rows[lastAgentIndex].height;
 }

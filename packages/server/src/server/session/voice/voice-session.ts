@@ -338,6 +338,10 @@ export interface VoiceSessionHost {
     requestId: string,
     response: AgentPermissionResponse,
   ): Promise<void>;
+  rewriteClosedAgentConfig(options: {
+    agentId: string;
+    config: Pick<AgentSessionConfig, "systemPrompt" | "toolPolicy">;
+  }): Promise<void>;
   sendSpokenInput(
     agentId: string,
     text: string,
@@ -1025,14 +1029,23 @@ export class VoiceSession {
     // A prompt that never reached the agent needs no restoring.
     if (restoreAgentConfig && this.voiceModeBaseConfig && !this.deferredVoicePrompt) {
       const baseConfig = this.voiceModeBaseConfig;
-      const restoring = this.reloadAgentWhenIdle(agentId, {
+      const restoredConfig = {
         systemPrompt: buildVoiceModeSystemPrompt(baseConfig.systemPrompt, false),
         toolPolicy: baseConfig.toolPolicy,
-      }).catch((error) => {
+      };
+      const restoring = this.reloadAgentWhenIdle(agentId, restoredConfig).catch(async (error) => {
         this.sessionLogger.warn(
           { err: error, agentId },
-          "Failed to restore agent config while disabling voice mode",
+          "Failed to reload agent while disabling voice mode, restoring its stored config instead",
         );
+        try {
+          await this.host.rewriteClosedAgentConfig({ agentId, config: restoredConfig });
+        } catch (rewriteError) {
+          this.sessionLogger.error(
+            { err: rewriteError, agentId },
+            "Failed to restore agent config while disabling voice mode",
+          );
+        }
       });
       // Voice mode ends now; the restore may wait for a run to end.
       if (!this.host.hasActiveAgentRun(agentId)) await restoring;

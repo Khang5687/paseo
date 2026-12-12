@@ -73,6 +73,22 @@ ANDROID_SERIAL=emulator-5562 ./gradlew :react-native-svg:connectedDebugAndroidTe
   --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
 ```
 
+The same patch makes `SVGLength` read a length that is not a number, such as the `-inf` Inkscape writes
+into filter regions, as no length. Without it, a repository `logo.svg` containing one throws
+`NumberFormatException` on the Android UI thread and closes the app when the workspace sidebar
+renders. `SvgLengthTest` covers it. Run it by replacing the class argument above with
+`-Pandroid.testInstrumentationRunnerArguments.class=com.horcrux.svg.SvgLengthTest`. Font size, letter
+spacing and `baseline-shift` parse through `PropHelper.fromRelative`, which the hunk does not cover.
+Remove the hunk when the installed `react-native-svg` ignores invalid lengths.
+
+It also makes `PathParser.parse` stop at the first malformed segment or number and keep the segments
+before it. Without it, a repository or provider SVG whose `<path d>` has a truncated command or a
+non-numeric token (the parser's `Invalid number formating character` error) throws on the Android UI
+thread inside `PathView.setD` and closes the app. `SvgPathTest` covers it. Run it by replacing the
+class argument above with
+`-Pandroid.testInstrumentationRunnerArguments.class=com.horcrux.svg.SvgPathTest`. Remove the hunk when
+the installed `react-native-svg` ignores malformed path data.
+
 The locked `expo-modules-core@57.0.23` needs the patch installed by `npm install`.
 It backports
 [Expo's Activity-result launcher fix](https://github.com/expo/expo/pull/49634): changing
@@ -137,6 +153,16 @@ Run the display density regression tests the same way:
 ```
 
 These check that React Native sizes text at the window's density when the window is on another display, such as Samsung DeX.
+
+`modules/paseo-saved-state` makes `MainActivity` save nothing. The activity calls `onCreate(null)`, so it
+never restores state, but Android still parcels the window's view hierarchy into the binder
+transaction of `onStop()`, and a large view tree overflows it (`TransactionTooLargeException`).
+Its test mounts a view tree that parcels to over 500 KB and checks that the override leaves a
+near-empty bundle:
+
+```bash
+./gradlew :paseo-saved-state:connectedDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
+```
 
 ### Diagnostic logs without ADB
 

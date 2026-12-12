@@ -620,6 +620,8 @@ export function createDaemonCommandHandlers(options?: {
       attachments.readManagedFileBase64(args ?? {}, context?.senderWebContentsId),
     read_file_range: (args, context) =>
       attachments.readManagedFileRange(args ?? {}, context?.senderWebContentsId),
+    find_attachment_file: (args, context) =>
+      attachments.findManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
     delete_attachment_file: (args, context) =>
       attachments.deleteManagedAttachmentFile(args ?? {}, context?.senderWebContentsId),
     garbage_collect_attachment_files: (args, context) =>

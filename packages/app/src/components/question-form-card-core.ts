@@ -120,6 +120,11 @@ export function buildQuestionFormAnswerLists(
   extras: QuestionFormAnswerExtras = {},
 ): Record<string, string[]> {
   const answerLists: Record<string, string[]> = {};
+  // Headers may repeat across questions; the question-text key keeps each answer distinct.
+  const setAnswer = (q: QuestionFormQuestion, value: string[]) => {
+    answerLists[q.header] = value;
+    answerLists[q.question] = value;
+  };
   for (let i = 0; i < questions.length; i++) {
     const q = questions[i];
     const selected = selections[i];
@@ -132,17 +137,17 @@ export function buildQuestionFormAnswerLists(
       if (otherText && otherText.length > 0) {
         // Multi-select keeps the checked options and appends the custom answer, the way
         // Claude Code's own AskUserQuestion UI does. Single-select replaces the option.
-        answerLists[q.header] = q.multiSelect ? [...labels, otherText] : [otherText];
+        setAnswer(q, q.multiSelect ? [...labels, otherText] : [otherText]);
         continue;
       }
       if (q.allowEmpty && q.options.length === 0) {
-        answerLists[q.header] = [];
+        setAnswer(q, []);
         continue;
       }
     }
 
     if (labels.length > 0) {
-      answerLists[q.header] = labels;
+      setAnswer(q, labels);
     }
   }
   return withAnswerExtras(questions, answerLists, extras);
@@ -182,11 +187,17 @@ function withAnswerExtras(
   const next = { ...answerLists };
   questions.forEach((question, index) => {
     const paths = files?.[index]?.map((file) => file.path) ?? [];
-    const current = next[question.header];
+    // The question-text key is this question's own answer even when headers repeat.
+    const current = next[question.question];
+    let value: string[] | null = null;
     if (paths.length > 0) {
-      next[question.header] = [...(current ?? []), `Files: ${paths.join(", ")}`];
+      value = [...(current ?? []), `Files: ${paths.join(", ")}`];
     } else if (current === undefined && fillUnanswered) {
-      next[question.header] = [fillUnanswered];
+      value = [fillUnanswered];
+    }
+    if (value) {
+      next[question.header] = value;
+      next[question.question] = value;
     }
   });
   return next;

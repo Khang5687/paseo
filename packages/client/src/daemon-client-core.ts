@@ -502,6 +502,10 @@ function helloRejectionFromLegacyClose(event: unknown): DaemonHelloRejection | n
   return null;
 }
 
+function hasPasswordFallbackAuth(config: DaemonClientConfig): boolean {
+  return normalizePassword(config.password) !== null || Boolean(config.authHeader);
+}
+
 function chooseConnectionAuth(
   config: DaemonClientConfig,
   localCredential: string | undefined,
@@ -524,12 +528,23 @@ function chooseConnectionAuth(
 
 function resolveConnectionAuth(
   config: DaemonClientConfig,
+  options?: {
+    skipLocalCredential?: boolean;
+    rejectedLocalCredentials?: ReadonlySet<string>;
+  },
 ): ReturnType<typeof chooseConnectionAuth> | Promise<ReturnType<typeof chooseConnectionAuth>> {
+  if (options?.skipLocalCredential) {
+    return chooseConnectionAuth(config, undefined);
+  }
+  const filterRejected = (credential: string | undefined): string | undefined =>
+    credential && !options?.rejectedLocalCredentials?.has(credential) ? credential : undefined;
   const resolution = config.localCredential?.();
   if (resolution instanceof Promise) {
-    return resolution.then((credential) => chooseConnectionAuth(config, credential));
+    return resolution.then((credential) =>
+      chooseConnectionAuth(config, filterRejected(credential)),
+    );
   }
-  return chooseConnectionAuth(config, resolution);
+  return chooseConnectionAuth(config, filterRejected(resolution));
 }
 
 function extractCorrelatedResponseIdentity(input: unknown): CorrelatedResponseIdentity | null {
@@ -891,6 +906,18 @@ export interface FileReadResult {
   modifiedAt: string;
   revision?: string;
 }
+
+export type ConditionalFileReadResult =
+  | ({ status: "modified" } & FileReadResult)
+  | {
+      status: "not_modified";
+      path: string;
+      mime: string;
+      size: number;
+      kind: LegacyFileExplorerFilePayload["kind"];
+      modifiedAt: string;
+      revision: string;
+    };
 
 /** A file's metadata without its bytes: what a streamed read returns. */
 export type FileReadMeta = Omit<FileReadResult, "bytes">;
@@ -1674,6 +1701,28 @@ function decodeBase64ToBytes(base64: string): Uint8Array {
   return bytes;
 }
 
+function toNotModifiedFileResult(
+  payload: {
+    path: string;
+    mimeType?: string;
+    size?: number;
+    kind?: FileReadResult["kind"];
+    modifiedAt?: string;
+    revision?: string;
+  },
+  fallbackRevision?: string,
+): ConditionalFileReadResult {
+  return {
+    status: "not_modified",
+    path: payload.path,
+    mime: payload.mimeType ?? "application/octet-stream",
+    size: payload.size ?? 0,
+    kind: payload.kind ?? "binary",
+    modifiedAt: payload.modifiedAt ?? "",
+    revision: payload.revision ?? fallbackRevision ?? "",
+  };
+}
+
 function legacyExplorerFileToBytes(file: LegacyFileExplorerFilePayload): FileReadResult {
   let bytes: Uint8Array;
   if (file.encoding === "base64" && file.content) {
@@ -1994,6 +2043,8 @@ export class DaemonClientCore {
   private destinationServerId: string | undefined;
   private connectionFailure: Error | undefined;
   private helloRejectionValue: DaemonHelloRejection | null = null;
+  private rejectedLocalCredentials = new Set<string>();
+  private localCredentialFallbackUsed = false;
   private connectionState: ConnectionState = { status: "idle" };
   private readonly diffStreams = new DiffStreamRouter({
     modern: (compare) =>
@@ -2124,6 +2175,7 @@ export class DaemonClientCore {
     }
 
     this.shouldReconnect = true;
+    this.localCredentialFallbackUsed = false;
     const connection = new Promise<void>((resolve, reject) => {
       this.connectResolve = resolve;
       this.connectReject = reject;
@@ -2174,7 +2226,10 @@ export class DaemonClientCore {
     );
 
     try {
-      const resolution = resolveConnectionAuth(this.config);
+      const resolution = resolveConnectionAuth(this.config, {
+        skipLocalCredential: this.localCredentialFallbackUsed,
+        rejectedLocalCredentials: this.rejectedLocalCredentials,
+      });
       const selected = resolution instanceof Promise ? await resolution : resolution;
       if (this.connectionAttempt !== attempt) return;
       this.helloAuth = selected.helloAuth;
@@ -2251,7 +2306,11 @@ export class DaemonClientCore {
             clearTimeout(this.pendingGenericTransportErrorTimeout);
             this.pendingGenericTransportErrorTimeout = null;
           }
-          this.helloRejectionValue ??= helloRejectionFromLegacyClose(event);
+          const rejection = this.helloRejectionValue ?? helloRejectionFromLegacyClose(event);
+          this.helloRejectionValue ??= rejection;
+          if (this.tryFallbackFromRejectedLocalCredential(rejection)) {
+            return;
+          }
           // An endpoint security policy close cannot be fixed by retrying.
           const securityFailure = describeEndpointSecurityClose(event);
           if (securityFailure) this.setReconnectEnabled(false);
@@ -2344,6 +2403,29 @@ export class DaemonClientCore {
     if (!isRelayTransport || !helloAuth || this.config.e2ee?.enabled === true) return;
     this.setReconnectEnabled(false);
     throw new Error("Relay credentials require E2EE");
+  }
+
+  private tryFallbackFromRejectedLocalCredential(rejection: DaemonHelloRejection | null): boolean {
+    if (
+      !this.shouldReconnect ||
+      this.connectionState.status === "disposed" ||
+      this.helloAuth?.kind !== "localCredential" ||
+      (rejection?.reason !== "incorrect_password" && rejection?.reason !== "password_required") ||
+      !hasPasswordFallbackAuth(this.config) ||
+      this.localCredentialFallbackUsed
+    ) {
+      return false;
+    }
+    if (this.rejectedLocalCredentials.size >= 8) {
+      this.rejectedLocalCredentials.clear();
+    }
+    this.rejectedLocalCredentials.add(this.helloAuth.token);
+    this.localCredentialFallbackUsed = true;
+    this.helloRejectionValue = null;
+    this.lastErrorValue = null;
+    this.disposeTransport(1000, "Retrying with password");
+    void this.openConnectionAttempt("CONNECT_REQUEST");
+    return true;
   }
 
   private resolveConnect(): void {
@@ -2966,15 +3048,30 @@ export class DaemonClientCore {
     }
   }
 
+  private toRequestAbortError(signal: AbortSignal): Error {
+    if (signal.reason instanceof Error && signal.reason.name === "AbortError") {
+      return signal.reason;
+    }
+    const message =
+      typeof signal.reason === "string" && signal.reason.length > 0
+        ? signal.reason
+        : "The operation was aborted";
+    return Object.assign(new Error(message), { name: "AbortError" });
+  }
+
   private async sendRequest<T>(params: {
     requestId: string;
     message: SessionInboundMessage;
     timeout?: number;
+    signal?: AbortSignal;
     select: (msg: SessionOutboundMessage) => T | null;
-    options?: { skipQueue?: boolean; signal?: AbortSignal };
+    options?: { skipQueue?: boolean };
     /** Sends the request in another form, such as a binary frame; defaults to `message`. */
     transmit?: () => Promise<void>;
   }): Promise<T> {
+    if (params.signal?.aborted) {
+      throw this.toRequestAbortError(params.signal);
+    }
     const wire = this.owned.prepareRequest(params.message);
     const timeout = params.timeout ?? DEFAULT_SESSION_RPC_TIMEOUT_MS;
     const { promise, cancel } = this.waitForWithCancel<RpcWaitResult<T>>(
@@ -2998,21 +3095,17 @@ export class DaemonClientCore {
         return { kind: "ok", value };
       },
       timeout,
-      {
-        ...params.options,
-        requestId: params.requestId,
-        requestType: params.message.type,
-        signal: params.options?.signal,
-      },
+      { ...params.options, requestId: params.requestId, requestType: params.message.type },
     );
+
+    const onAbort = () => {
+      if (params.signal) cancel(this.toRequestAbortError(params.signal));
+    };
+    params.signal?.addEventListener("abort", onAbort, { once: true });
 
     // The response deadline still applies while the transport waits for drain.
     void promise.catch(() => undefined);
     try {
-      if (params.options?.signal?.aborted) {
-        const reason = params.options.signal.reason;
-        throw reason instanceof Error ? reason : new Error("Request aborted");
-      }
       const sent = params.transmit
         ? params.transmit()
         : this.sendSessionMessageOrThrow(wire.message);
@@ -3024,6 +3117,7 @@ export class DaemonClientCore {
       cancel(err);
       throw err;
     } finally {
+      params.signal?.removeEventListener("abort", onAbort);
       await wire.finish();
     }
   }
@@ -3035,9 +3129,9 @@ export class DaemonClientCore {
     requestId: string;
     message: SessionInboundMessage;
     timeout?: number;
+    signal?: AbortSignal;
     responseType: TResponseType;
     options?: { skipQueue?: boolean };
-    signal?: AbortSignal;
     selectPayload?: (payload: CorrelatedResponsePayload<TResponseType>) => TResult | null;
     transmit?: () => Promise<void>;
   }): Promise<TResult> {
@@ -3045,7 +3139,8 @@ export class DaemonClientCore {
       requestId: params.requestId,
       message: params.message,
       timeout: params.timeout,
-      options: { ...params.options, signal: params.signal },
+      signal: params.signal,
+      options: params.options,
       ...(params.transmit ? { transmit: params.transmit } : {}),
       select: (msg) => {
         const correlated = msg as CorrelatedResponseMessage;
@@ -3086,6 +3181,7 @@ export class DaemonClientCore {
       responseType: params.responseType,
       timeout: params.timeout,
       signal: params.signal,
+      options: { skipQueue: true },
       ...(params.selectPayload ? { selectPayload: params.selectPayload } : {}),
     });
   }
@@ -5274,13 +5370,16 @@ export class DaemonClientCore {
       query?: string;
       workspaceId?: string;
       includeBackground?: boolean;
+      signal?: AbortSignal;
     },
     requestId?: string,
   ): Promise<{ workspaces: ArchivedWorkspacePayload[]; hasMore: boolean }> {
+    const { signal, ...request } = options;
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.list.response">({
         requestId,
-        message: { type: "workspace.archive.list.request", ...options },
+        signal,
+        message: { type: "workspace.archive.list.request", ...request },
       });
     return { workspaces: payload.workspaces, hasMore: payload.hasMore };
   }
@@ -7637,6 +7736,7 @@ export class DaemonClientCore {
     acceptBinary = false,
     maxBytes?: number,
     timeout?: number,
+    ifRevision?: string,
   ): Promise<FileExplorerPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
@@ -7647,6 +7747,7 @@ export class DaemonClientCore {
         mode,
         ...(acceptBinary ? { acceptBinary: true } : {}),
         ...(maxBytes ? { maxBytes } : {}),
+        ...(ifRevision ? { ifRevision } : {}),
       },
       responseType: "file_explorer_response",
       timeout,
@@ -7673,14 +7774,24 @@ export class DaemonClientCore {
    * `workspace.create` does) for files that legitimately take longer than the default over a
    * slow link; a dead connection still rejects on disconnect.
    */
-  async readFile(
+  async readFileConditional(
     cwd: string,
     path: string,
-    requestId?: string,
-    maxBytes?: number,
-    timeout?: number,
-  ): Promise<FileReadResult> {
-    return this.readFileInternal({ cwd, path, requestId, maxBytes, timeout });
+    options?: {
+      ifRevision?: string;
+      requestId?: string;
+      maxBytes?: number;
+      timeout?: number;
+    },
+  ): Promise<ConditionalFileReadResult> {
+    return this.readFileInternal({
+      cwd,
+      path,
+      requestId: options?.requestId,
+      maxBytes: options?.maxBytes,
+      timeout: options?.timeout,
+      ifRevision: options?.ifRevision,
+    });
   }
 
   /**
@@ -7698,7 +7809,7 @@ export class DaemonClientCore {
       onProgress?: (received: number, total: number) => void;
     } = {},
   ): Promise<FileReadMeta> {
-    const { bytes: _bytes, ...meta } = await this.readFileInternal({
+    const result = await this.readFileInternal({
       cwd,
       path,
       sink,
@@ -7706,6 +7817,10 @@ export class DaemonClientCore {
       timeout: options.timeout,
       onProgress: options.onProgress,
     });
+    if (result.status !== "modified") {
+      throw new Error("File unavailable.");
+    }
+    const { status: _status, bytes: _bytes, ...meta } = result;
     return meta;
   }
 
@@ -7715,9 +7830,10 @@ export class DaemonClientCore {
     requestId?: string;
     maxBytes?: number;
     timeout?: number;
+    ifRevision?: string;
     sink?: FileReadSink;
     onProgress?: (received: number, total: number) => void;
-  }): Promise<FileReadResult> {
+  }): Promise<ConditionalFileReadResult> {
     const { cwd, path, maxBytes, sink, onProgress } = input;
     const resolvedRequestId = this.createRequestId(input.requestId);
     this.pendingBinaryFileReads.set(resolvedRequestId, { cwd, path, maxBytes, sink, onProgress });
@@ -7730,6 +7846,7 @@ export class DaemonClientCore {
         true,
         maxBytes,
         input.timeout,
+        input.ifRevision,
       );
       if (payload.error) {
         throw new Error(payload.error);
@@ -7737,7 +7854,10 @@ export class DaemonClientCore {
       const binaryResult = this.completedBinaryFileReads.get(resolvedRequestId);
       if (binaryResult) {
         this.completedBinaryFileReads.delete(resolvedRequestId);
-        return binaryResult;
+        return { status: "modified", ...binaryResult };
+      }
+      if (payload.notModified === true) {
+        return toNotModifiedFileResult(payload, input.ifRevision);
       }
       if (!payload.file) {
         throw new Error("File unavailable.");
@@ -7755,13 +7875,37 @@ export class DaemonClientCore {
         await sink.begin?.(meta);
         await sink.write(legacy.bytes);
         onProgress?.(legacy.bytes.byteLength, legacy.size);
-        return { ...legacy, bytes: new Uint8Array() };
+        return { status: "modified", ...legacy, bytes: new Uint8Array() };
       }
-      return legacy;
+      return { status: "modified", ...legacy };
     } finally {
       this.pendingBinaryFileReads.delete(resolvedRequestId);
       this.activeBinaryFileTransfers.delete(resolvedRequestId);
     }
+  }
+
+  /**
+   * `timeout` bounds the whole transfer, not each frame. `0` disables the timer (as
+   * `workspace.create` does) for files that legitimately take longer than the default over a
+   * slow link; a dead connection still rejects on disconnect.
+   */
+  async readFile(
+    cwd: string,
+    path: string,
+    requestId?: string,
+    maxBytes?: number,
+    timeout?: number,
+  ): Promise<FileReadResult> {
+    const result = await this.readFileConditional(cwd, path, {
+      requestId,
+      maxBytes,
+      timeout,
+    });
+    if (result.status !== "modified") {
+      throw new Error("File unavailable.");
+    }
+    const { status: _status, ...file } = result;
+    return file;
   }
 
   observeFile(input: {
@@ -10454,6 +10598,7 @@ export class DaemonClientCore {
         if (this.connectionState.status === "connecting") {
           this.clearConnectionAttempt();
           this.reconnectAttempt = 0;
+          this.localCredentialFallbackUsed = false;
           this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
           this.startLivenessHeartbeat();
           this.diffStreams.connected(serverInfo.features?.diffSubscription === true);
