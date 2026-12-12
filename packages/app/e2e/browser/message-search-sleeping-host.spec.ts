@@ -30,8 +30,12 @@ async function copiedChats(omen: CopiesClient, sourceServerId: string): Promise<
 }
 
 async function openSearch(page: Page) {
-  await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
-  await page.locator('[data-testid="sidebar-search"]:visible').first().tap();
+  // The sidebar stays open after the search closes; open it only when it is not.
+  const search = page.locator('[data-testid="sidebar-search"]:visible').first();
+  if (!(await search.isVisible())) {
+    await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
+  }
+  await search.tap();
   const panel = page.getByTestId("command-center-panel");
   await expect(panel).toBeVisible({ timeout: 30_000 });
   await panel.getByTestId("command-center-input").fill("libredesk");
@@ -73,7 +77,6 @@ test.describe("Chat search with a sleeping host", () => {
         .poll(() => copiedChats(omen, mac.serverId), { timeout: 60_000 })
         .toEqual([agent.id]);
 
-      await page.setViewportSize({ width: 390, height: 844 });
       await page.goto("/");
       await addConnectedHostAndReload(page, {
         serverId: mac.serverId,
@@ -85,6 +88,8 @@ test.describe("Chat search with a sleeping host", () => {
         serverId: mac.serverId,
         endpoint: `localhost:${mac.port}`,
       });
+      // The phone from here on: the sidebar sits behind the menu button.
+      await page.setViewportSize({ width: 390, height: 844 });
       const rows = page
         .getByTestId("command-center-results")
         .getByTestId(new RegExp(`^command-center-message-.*:${agent.id}$`));
@@ -108,6 +113,8 @@ test.describe("Chat search with a sleeping host", () => {
       await page.screenshot({ path: test.info().outputPath("sleeping-host-search.png") });
       await rows.first().tap();
       await expect(page.getByText("This chat opens when Mac box wakes")).toBeVisible();
+      // Let the toast finish fading in before the picture.
+      await page.waitForTimeout(500);
       await page.screenshot({ path: test.info().outputPath("sleeping-host-tap.png") });
       expect(page.url()).toBe(url);
     } finally {
