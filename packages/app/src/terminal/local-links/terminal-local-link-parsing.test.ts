@@ -37,4 +37,17 @@ describe("detectTerminalLocalLinks", () => {
       },
     ]);
   });
+
+  it.each(["k@omen:/tmp/agent/v/repo$ ", "k@omen:~/git/paseo$", "root@box:/var/log# "])(
+    "does not link the folder in a shell prompt: %s",
+    (line) => {
+      expect(detectTerminalLocalLinks(line)).toEqual([]);
+    },
+  );
+
+  it("still links a file named after the prompt", () => {
+    expect(detectTerminalLocalLinks("k@omen:~/repo$ cat src/main.ts")).toMatchObject([
+      { path: { text: "src/main.ts" } },
+    ]);
+  });
 });

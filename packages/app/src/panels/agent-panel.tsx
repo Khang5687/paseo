@@ -1318,7 +1318,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     serverId,
     agentId,
     draftKey: agentDraftKey,
-    composerActive: showsComposer && hasActiveComposer,
+    // A draft tab has no agent on the host yet; syncing it would subscribe to the tab id.
+    composerActive: hasAgentComposer,
     isPaneFocused,
     draft: rawAgentInputDraft,
   });

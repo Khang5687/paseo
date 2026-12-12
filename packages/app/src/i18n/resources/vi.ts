@@ -259,6 +259,7 @@ export const vi: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Gỡ tệp đính kèm để chạy /{{command}}.",
       failedToSend: "Không gửi được tin nhắn",
+      notSentHostReconnecting: "Chưa gửi: máy chủ đang kết nối lại. Thử lại sau giây lát.",
       failedToCreateAgent: "Không tạo được agent",
       noHostSelected: "Chưa chọn máy chủ",
       initialPromptRequired: "Cần nhập prompt ban đầu",
@@ -3096,6 +3097,7 @@ export const vi: TranslationResources = {
   turnSummary: {
     details: "Xem chi tiết lượt",
     sentBy: "Gửi bởi {{name}}",
+    sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",
     showLess: "Thu gọn",
   },

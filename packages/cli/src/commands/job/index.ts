@@ -58,16 +58,25 @@ async function runStartJob(
 ): Promise<SingleResult<JobRow>> {
   const agentId = options.agent?.trim() || process.env.PASEO_AGENT_ID?.trim();
   if (!agentId) {
-    throw new Error("--agent is required outside a Paseo agent");
+    throw {
+      code: "INVALID_OPTIONS",
+      message: "--agent is required outside a Paseo agent",
+    } satisfies CommandError;
   }
   // The job fails when this process is gone without `job end`: by default the shell or script
   // that ran `paseo job start`.
   const pid = options.pid ? Number.parseInt(options.pid, 10) : process.ppid;
   if (!Number.isSafeInteger(pid) || pid <= 0) {
-    throw new Error("--pid must be a positive integer");
+    throw {
+      code: "INVALID_OPTIONS",
+      message: "--pid must be a positive integer",
+    } satisfies CommandError;
   }
   if (!options.name || !options.log) {
-    throw new Error("--name and --log are required");
+    throw {
+      code: "INVALID_OPTIONS",
+      message: "--name and --log are required",
+    } satisfies CommandError;
   }
   const logPath = isAbsolute(options.log) ? options.log : resolve(options.log);
   const client = await connectJobClient(options);
@@ -94,7 +103,11 @@ async function runEndJob(
   _command: Command,
 ): Promise<SingleResult<JobRow>> {
   if (options.status !== "ok" && options.status !== "failed") {
-    throw new Error("--status must be ok or failed");
+    // A CommandError prints its message once; a plain Error also prints its stack.
+    throw {
+      code: "INVALID_OPTIONS",
+      message: "--status must be ok or failed",
+    } satisfies CommandError;
   }
   const client = await connectJobClient(options);
   try {

@@ -89,6 +89,37 @@ test.describe("Composer queue", () => {
     }
   });
 
+  test("Enter after Edit puts a queued prompt back in the queue instead of steering", async ({
+    page,
+  }) => {
+    const prompt = "Wait for the build.";
+    const revised = "Wait for the build, then run the tests.";
+    // The default send behavior steers: Enter on a fresh draft would join the running turn.
+    const agent = await seedAgentWithOpenTurn({
+      repoPrefix: "queue-edit-enter-",
+      title: "Queue edit Enter",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await queueMessage(page, prompt);
+
+      await editQueuedMessage(page, prompt);
+      await expectComposerDraft(page, prompt);
+      await fillComposerDraft(page, revised);
+      await composerLocator(page).press("Enter");
+
+      await expect(queuedRow(page, revised)).toBeVisible();
+      await expectComposerDraft(page, "");
+
+      await agent.finishTurn();
+      await expectDeliveredOnce(page, revised);
+      await expect(queuedRows(page)).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("Stop pauses the queue until the user sends a row", async ({ page }) => {
     const prompt = "Run after I say so.";
     const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-held-", title: "Queue held" });

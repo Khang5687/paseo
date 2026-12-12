@@ -260,6 +260,7 @@ export const fr: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Retirez les pièces jointes pour exécuter /{{command}}.",
       failedToSend: "Impossible d’envoyer le message",
+      notSentHostReconnecting: "Non envoyé : l’hôte se reconnecte. Réessayez dans un instant.",
       failedToCreateAgent: "Impossible de créer l’agent",
       noHostSelected: "Aucun hôte sélectionné",
       initialPromptRequired: "Un prompt initial est requis",
@@ -3128,6 +3129,7 @@ export const fr: TranslationResources = {
   turnSummary: {
     details: "Voir les détails du tour",
     sentBy: "Envoyé par {{name}}",
+    sentByAnotherAgent: "Envoyé par un autre agent",
     showMore: "Afficher plus",
     showLess: "Afficher moins",
   },

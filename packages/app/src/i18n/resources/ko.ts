@@ -258,6 +258,7 @@ export const ko: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       failedToSend: "메시지를 보내지 못했습니다",
+      notSentHostReconnecting: "보내지 않음: 호스트가 다시 연결 중입니다. 잠시 후 다시 시도하세요.",
       failedToCreateAgent: "에이전트를 생성하지 못했습니다",
       noHostSelected: "선택된 호스트가 없습니다",
       initialPromptRequired: "초기 프롬프트가 필요합니다",
@@ -3090,6 +3091,7 @@ export const ko: TranslationResources = {
   turnSummary: {
     details: "턴 세부 정보 보기",
     sentBy: "{{name}}이(가) 보냄",
+    sentByAnotherAgent: "다른 에이전트가 보냄",
     showMore: "더 보기",
     showLess: "접기",
   },

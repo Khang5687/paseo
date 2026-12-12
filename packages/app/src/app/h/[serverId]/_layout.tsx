@@ -29,6 +29,7 @@ function KnownHostRoute() {
     startupBlocker: bootstrapState.startupBlocker,
     hostRegistryStatus,
     hosts,
+    isWaitingForHost: bootstrapState.isWaitingForHost,
   });
 
   if (startupRoute.kind === "redirect") {

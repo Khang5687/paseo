@@ -59,7 +59,7 @@ import Plus from "lucide-react-native/icons/plus";
 import Square from "lucide-react-native/icons/square";
 import * as Haptics from "expo-haptics";
 import { useDictation } from "@/hooks/use-dictation";
-import { hasFinePointer } from "@/hooks/pointer-capabilities";
+import { hasFinePointer, usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { DictationOverlay } from "@/components/dictation-controls";
 import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
@@ -1444,6 +1444,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const mode = resolveComposerInputMode(inputMode);
     const { t } = useTranslation();
     const isCompact = useIsCompactFormFactor();
+    // "Ctrl+L to focus" names a key; a touch screen has no keyboard to press it on.
+    const { finePointer: hasMousePointer } = usePointerCapabilities();
     const { height: windowHeight } = useWindowDimensions();
     const editingSession = useComposerEditingSession(inputMode, props.editingSession);
     const isFullscreen = useComposerFullscreen(editingSession);
@@ -2407,6 +2409,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             focusHintVisible={
               !isFullscreen &&
               supportsConfigurableComposerSendKeys &&
+              hasMousePointer &&
               !isInputFocused &&
               !hasLiveText
             }
@@ -2444,6 +2447,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         isCompact,
         isInputFocused,
         hasLiveText,
+        hasMousePointer,
         value,
         focusInputKeys,
         handleInputSurfaceLayout,

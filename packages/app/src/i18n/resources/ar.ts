@@ -258,6 +258,7 @@ export const ar: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
+      notSentHostReconnecting: "لم تُرسل: المضيف يعيد الاتصال. حاول مرة أخرى بعد قليل.",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
       noHostSelected: "لم يتم تحديد مضيف",
       initialPromptRequired: "مطلوب موجه الأولي",
@@ -3061,6 +3062,7 @@ export const ar: TranslationResources = {
   turnSummary: {
     details: "عرض تفاصيل الجولة",
     sentBy: "أرسلها {{name}}",
+    sentByAnotherAgent: "أرسلها وكيل آخر",
     showMore: "عرض المزيد",
     showLess: "عرض أقل",
   },
