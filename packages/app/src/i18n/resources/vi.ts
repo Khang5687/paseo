@@ -4919,16 +4919,16 @@ export const vi: TranslationResources = {
     introOne: "Trả lời cuối vẫn còn việc chưa xong:",
     introMany: "{{count}} chat vẫn còn việc chưa xong:",
     noteOne:
-      "Lưu trước: chat ghi lại những việc này (quyết định, ghi chú, thẻ Home), trả lời RETIRE, rồi được lưu trữ.",
+      "Lưu trước: một trình đọc ghi lại những việc này từ lịch sử chat (quyết định, ghi chú, thẻ Home), không đánh thức chat, rồi chat được lưu trữ.",
     noteManyWithClean:
-      "{{count}} chat không còn việc được lưu trữ ngay. Các chat còn lại lưu trước, rồi mỗi chat được lưu trữ khi trả lời.",
-    noteMany: "Mỗi chat lưu trước, rồi được lưu trữ khi trả lời.",
+      "{{count}} chat không còn việc được lưu trữ ngay. Các chat còn lại lưu trước, rồi mỗi chat được lưu trữ khi đã lưu xong.",
+    noteMany: "Mỗi chat lưu trước, rồi được lưu trữ khi đã lưu xong.",
     save: "Lưu rồi lưu trữ",
     archiveNow: "Lưu trữ ngay",
     archiveAllNow: "Lưu trữ tất cả ngay",
     saving: "Đang lưu…",
     notSaved: "Chưa lưu",
-    stillSaving: "“{{name}}” vẫn đang lưu. Sẽ được lưu trữ khi các chat trả lời.",
+    stillSaving: "“{{name}}” vẫn đang lưu. Sẽ được lưu trữ khi các chat đã lưu xong.",
     failedToast: "“{{name}}” chưa được lưu: {{reason}}. Vẫn giữ lại.",
   },
   workspaceSwitcher: {

@@ -4950,17 +4950,17 @@ export const fr: TranslationResources = {
     introOne: "Sa dernière réponse liste encore du travail en cours :",
     introMany: "{{count}} d’entre elles listent encore du travail en cours :",
     noteOne:
-      "Enregistrer d’abord : la discussion note tout (décisions, notes, cartes Home), répond RETIRE, puis elle est archivée.",
+      "Enregistrer d’abord : un lecteur note tout à partir de l’historique de la discussion (décisions, notes, cartes Home), sans la réveiller, puis elle est archivée.",
     noteManyWithClean:
-      "{{count}} sans travail en cours sont archivées maintenant. Les autres enregistrent d’abord, puis chacune est archivée quand elle répond.",
-    noteMany: "Chacune enregistre d’abord, puis est archivée quand elle répond.",
+      "{{count}} sans travail en cours sont archivées maintenant. Les autres enregistrent d’abord, puis chacune est archivée une fois enregistrée.",
+    noteMany: "Chacune enregistre d’abord, puis est archivée une fois enregistrée.",
     save: "Enregistrer, puis archiver",
     archiveNow: "Archiver maintenant",
     archiveAllNow: "Tout archiver maintenant",
     saving: "Enregistrement…",
     notSaved: "Non enregistré",
     stillSaving:
-      "« {{name}} » s’enregistre encore. Il sera archivé quand ses discussions répondront.",
+      "« {{name}} » s’enregistre encore. Il sera archivé une fois ses discussions enregistrées.",
     failedToast: "« {{name}} » n’a pas été enregistré : {{reason}}. Il reste.",
   },
   workspaceSwitcher: {

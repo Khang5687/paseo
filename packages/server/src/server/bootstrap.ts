@@ -183,7 +183,7 @@ import {
 } from "./workspace-archive-service.js";
 import { WorkspaceArchiveOperations } from "./workspace-archive-operations.js";
 import { setupAutoArchiveOnMerge } from "./auto-archive-on-merge/index.js";
-import { createSaveBeforeArchive } from "./save-before-archive/index.js";
+import { createSaveBeforeArchive, findAgentHome } from "./save-before-archive/index.js";
 import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
@@ -1461,19 +1461,25 @@ async function assemblePaseoDaemon({
       },
       { scope: { kind: "workspace", workspaceId }, requestId },
     );
-  const saveBeforeArchive = createSaveBeforeArchive({
-    agentManager,
-    agentStorage,
-    getAgentMessages: () => wsServer?.agentMessages ?? null,
-    archive: async (workspaceId) => {
-      const outcome = await workspaceArchiveOperations.archive(workspaceId, () =>
-        archiveWorkspaceByIdExternal(workspaceId, "save-before-archive"),
-      );
-      if (outcome.kind === "canceled") throw new Error("the archive was undone");
-    },
-    publish: emitWorkspaceUpdatesExternal,
-    logger,
-  });
+  // Saving runs agent-home's chat-retire tools; a host without them never offers "save it first?".
+  const agentHome = await findAgentHome();
+  if (!agentHome) logger.info("save_before_archive.off: agent-home not found");
+  const saveBeforeArchive = agentHome
+    ? createSaveBeforeArchive({
+        agentManager,
+        agentStorage,
+        paseoHome: config.paseoHome,
+        getAgentMessages: () => wsServer?.agentMessages ?? null,
+        archive: async (workspaceId) => {
+          const outcome = await workspaceArchiveOperations.archive(workspaceId, () =>
+            archiveWorkspaceByIdExternal(workspaceId, "save-before-archive"),
+          );
+          if (outcome.kind === "canceled") throw new Error("the archive was undone");
+        },
+        publish: emitWorkspaceUpdatesExternal,
+        logger,
+      })
+    : null;
   const hubAgentLifecycle = new CreateAgentLifecycleDispatch({
     lifecycle: pluginRuntime,
     paseoHome: config.paseoHome,

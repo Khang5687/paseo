@@ -5011,16 +5011,16 @@ export const en = {
     introOne: "Its last reply still lists open work:",
     introMany: "{{count}} of them still list open work:",
     noteOne:
-      "Save first: the chat writes these down (decisions, notes, Home cards), replies RETIRE, then it is archived.",
+      "Save first: a reader writes these down from the chat's transcript (decisions, notes, Home cards), without waking it, then it is archived.",
     noteManyWithClean:
-      "{{count}} with nothing open are archived now. The others save first, then each is archived when it replies.",
-    noteMany: "Each saves first, then is archived when it replies.",
+      "{{count}} with nothing open are archived now. The others save first, then each is archived once it is saved.",
+    noteMany: "Each saves first, then is archived once it is saved.",
     save: "Save, then archive",
     archiveNow: "Archive now",
     archiveAllNow: "Archive all now",
     saving: "Saving…",
     notSaved: "Not saved",
-    stillSaving: "“{{name}}” is still saving. It is archived when its chats reply.",
+    stillSaving: "“{{name}}” is still saving. It is archived once its chats are saved.",
     failedToast: "“{{name}}” was not saved: {{reason}}. It stays.",
   },
   workspaceSwitcher: {

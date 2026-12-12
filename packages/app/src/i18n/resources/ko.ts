@@ -4930,16 +4930,16 @@ export const ko: TranslationResources = {
     introOne: "마지막 답장에 아직 남은 일이 있습니다:",
     introMany: "{{count}}개에 아직 남은 일이 있습니다:",
     noteOne:
-      "먼저 저장: 채팅이 이것들을 기록하고 (결정, 메모, Home 카드) RETIRE로 답한 뒤 보관됩니다.",
+      "먼저 저장: 리더가 채팅 기록에서 이것들을 기록하고 (결정, 메모, Home 카드) 채팅을 깨우지 않고 보관합니다.",
     noteManyWithClean:
-      "남은 일이 없는 {{count}}개는 지금 보관됩니다. 나머지는 먼저 저장하고, 답하면 각각 보관됩니다.",
-    noteMany: "각각 먼저 저장하고, 답하면 보관됩니다.",
+      "남은 일이 없는 {{count}}개는 지금 보관됩니다. 나머지는 먼저 저장하고, 저장되면 각각 보관됩니다.",
+    noteMany: "각각 먼저 저장하고, 저장되면 보관됩니다.",
     save: "저장 후 보관",
     archiveNow: "지금 보관",
     archiveAllNow: "모두 지금 보관",
     saving: "저장 중…",
     notSaved: "저장 안 됨",
-    stillSaving: "“{{name}}”은(는) 아직 저장 중입니다. 채팅이 답하면 보관됩니다.",
+    stillSaving: "“{{name}}”은(는) 아직 저장 중입니다. 채팅이 저장되면 보관됩니다.",
     failedToast: "“{{name}}”이(가) 저장되지 않았습니다: {{reason}}. 그대로 남습니다.",
   },
   workspaceSwitcher: {

@@ -1,26 +1,42 @@
 import type { Logger } from "pino";
 import type { WorkspaceArchiveSave, WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
 import { openWork, retireBlock } from "./open-work.js";
+import {
+  MAX_FALLBACKS,
+  blockFor,
+  blockProblem,
+  buildFallbackPrompt,
+  buildReaderPrompt,
+  parseRetireCheck,
+  retireBlocks,
+  shortId,
+  withoutWorkspaceSubagents,
+  type ReaderChat,
+} from "./retire.js";
 
-/** How long the host waits for every chat's RETIRE reply before it calls the save failed. */
+/** How long one Save press may take, checks, reader and fallback wakes together. */
 export const SAVE_TIMEOUT_MS = 10 * 60_000;
 
-export interface SaveChatRef {
+export interface WorkspaceChat {
   agentId: string;
   title: string | null;
-}
-
-export interface SaveChat extends SaveChatRef {
-  /** Its subagents in the same workspace, named in the save prompt. */
-  subagents: SaveChatRef[];
+  /** Its parent chat when that chat is in the same workspace, else null. */
+  parentId: string | null;
+  cwd: string;
 }
 
 export interface SaveBeforeArchiveDeps {
-  /** The workspace's chats that are not subagents of another chat in it. */
-  listChats: (workspaceId: string) => Promise<SaveChat[]>;
+  /** The workspace's chats that are not archived, subagents included. */
+  listChats: (workspaceId: string) => Promise<WorkspaceChat[]>;
   /** The chat's newest reply, or null when a message of the owner's came after it. */
   readReply: (agentId: string) => Promise<string | null>;
-  /** Queues the prompt; resolves once the chat took it. */
+  /** `agent-home retire check <id>`: the line it prints. No model runs. */
+  retireCheck: (agentId: string, signal: AbortSignal) => Promise<string>;
+  /** Runs the one hidden reader agent on the prompt and archives it; returns all the text it wrote. */
+  runReader: (input: { prompt: string; cwd: string }, signal: AbortSignal) => Promise<string>;
+  /** Switches the chat to the cheap model; returns the undo, or null when its provider has none. */
+  useCheapModel: (agentId: string) => Promise<(() => Promise<void>) | null>;
+  /** Queues the prompt; resolves once the chat took it. Only the no-transcript fallback wakes a chat. */
   sendPrompt: (agentId: string, text: string) => Promise<void>;
   /** Resolves when the chat's turn ends. */
   waitForTurnEnd: (
@@ -36,11 +52,7 @@ export interface SaveBeforeArchiveDeps {
   now?: () => Date;
 }
 
-function shortId(agentId: string): string {
-  return agentId.slice(0, 8);
-}
-
-function chatName(chat: SaveChatRef): string {
+function chatName(chat: Pick<WorkspaceChat, "agentId" | "title">): string {
   return chat.title?.trim() || shortId(chat.agentId);
 }
 
@@ -50,37 +62,6 @@ function displayItem(item: string): string {
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")
     .trim();
-}
-
-/**
- * The chat-retire skill's save prompt (agent-home skills/chat-retire, "Send as is"), with its
- * brackets filled by the host.
- */
-export function buildSavePrompt(chat: SaveChat): string {
-  const subagents =
-    chat.subagents.length > 0
-      ? chat.subagents
-          .map((subagent) => `${shortId(subagent.agentId)} ${chatName(subagent)}`)
-          .join(", ")
-      : "none";
-  return [
-    "Chat retire (a job from the owner: he pressed Save, then archive in Paseo; do it now, then reply with only your ✅/✖️ question lines, if any, and the block below).",
-    "This chat is about to be archived. Before that, save what only this chat knows:",
-    '1. Every answer the owner gave here that is not in a decisions file yet: `agent-home decisions set <file> <slug> "<text>" --source owner --said "<his exact words>"` (the quote check reads this chat, so only this chat can save them).',
-    "2. Lessons and facts worth keeping: `agent-home memory add` (or the project's docs, or AGENTS.md if the repo says so).",
-    "3. Open work: write each item where its owner will see it: a Home card (`agent-home task`, see the home-tasks skill), the brief, or a decisions line. Name where below.",
-    "4. Uncommitted files and worktrees: commit your finished work per the repo's rules; name the rest.",
-    "5. Your open questions to the owner (`agent-home q open --all`, lines naming this chat's short id): for each, in this reply put a line at the start `✅ Qn: answered, <his exact words>` when he answered it, `✖️ Qn: dropped, <why>` when it no longer matters; one he still must answer goes under Open with its number.",
-    `6. Your open subagents: ${subagents}. For each say keep (why) or done.`,
-    "Reply exactly:",
-    "RETIRE <your short id>",
-    "Saved: <where, or none>",
-    "Open: none | <what, who, written in which file or card>",
-    "Files: clean | <path: state, who finishes it>",
-    "Questions: none | <Qn ✅ | Qn ✖️ | Qn still open>",
-    "Subagents: none | <short id: keep why | done>",
-    "Sure: yes | no, <why>",
-  ].join("\n");
 }
 
 /** What a reply leaves open: its Left to do lines, or a RETIRE block that is not sure. */
@@ -101,11 +82,54 @@ function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** One workspace of a Save press after its checks. */
+interface Plan {
+  workspaceId: string;
+  /** Why it cannot archive, whatever the reader says. */
+  reasons: string[];
+  /** Chats the checks could not clear, for the reader. */
+  reader: ReaderChat[];
+  /** Chats with no transcript, for the fallback wake. */
+  fallbacks: FallbackChat[];
+  /** The folder of its first reader chat. */
+  cwd: string | null;
+}
+
+interface FallbackChat {
+  chat: WorkspaceChat;
+  name: string;
+  subagents: WorkspaceChat[];
+}
+
+/** Children before parents, as the chat-retire skill orders its checks. */
+function leafFirst(chats: readonly WorkspaceChat[]): WorkspaceChat[] {
+  const byId = new Map(chats.map((chat) => [chat.agentId, chat]));
+  const depth = (chat: WorkspaceChat): number => {
+    let level = 0;
+    const seen = new Set<string>();
+    for (let parent = chat.parentId; parent && !seen.has(parent); level++) {
+      seen.add(parent);
+      parent = byId.get(parent)?.parentId ?? null;
+    }
+    return level;
+  };
+  return chats
+    .map((chat) => ({ chat, level: depth(chat) }))
+    .sort((a, b) => b.level - a.level)
+    .map(({ chat }) => chat);
+}
+
 /**
- * Save before archive (docs/save-before-archive.md). The host, not the app, sends each chat with
- * open work the save prompt, waits for its RETIRE reply, and archives the workspace only when every
- * chat answered `Sure: yes`. Anything else keeps the workspace and marks it failed with the reason.
- * The state lives in memory: a host restart drops a running save and its mark.
+ * Save before archive (docs/save-before-archive.md), the chat-retire skill's way: no chat is woken
+ * to save itself (owner Q307). Each chat of the pressed workspaces gets `agent-home retire check`,
+ * children first; the chats it cannot clear go to ONE hidden reader for the whole press, and a chat
+ * with no transcript gets the skill's fallback wake on the cheap model (at most 3 per press). A
+ * workspace archives only when every chat in it is sure; anything else keeps it and marks it failed
+ * with the reason. The state lives in memory: a host restart drops a running save and its mark.
  */
 export class SaveBeforeArchive {
   private readonly states = new Map<string, WorkspaceArchiveSave>();
@@ -126,9 +150,9 @@ export class SaveBeforeArchive {
     if (this.states.get(workspaceId)?.status === "failed") this.states.delete(workspaceId);
   }
 
-  /** The chats of a workspace whose newest reply still lists open work. */
+  /** The top chats of a workspace whose newest reply still lists open work. */
   async openWork(workspaceId: string): Promise<WorkspaceOpenWorkChat[]> {
-    const chats = await this.deps.listChats(workspaceId);
+    const chats = (await this.deps.listChats(workspaceId)).filter((chat) => !chat.parentId);
     const open = await Promise.all(
       chats.map(async (chat) => {
         const reply = await this.deps.readReply(chat.agentId);
@@ -139,7 +163,7 @@ export class SaveBeforeArchive {
     return open.filter((chat): chat is WorkspaceOpenWorkChat => chat !== null);
   }
 
-  /** Starts the save of each workspace; one already saving keeps its run. */
+  /** Starts one save for the pressed workspaces; one already saving keeps its run. */
   async start(workspaceIds: readonly string[]): Promise<string[]> {
     const started = [...new Set(workspaceIds)];
     const fresh = started.filter((id) => this.states.get(id)?.status !== "saving");
@@ -148,56 +172,173 @@ export class SaveBeforeArchive {
       this.states.set(workspaceId, { status: "saving", startedAt, reason: null });
     }
     await this.deps.publish(fresh);
-    for (const workspaceId of fresh) {
-      void this.run(workspaceId, startedAt);
-    }
+    if (fresh.length > 0) void this.run(fresh, startedAt);
     return started;
   }
 
-  private async run(workspaceId: string, startedAt: string): Promise<void> {
+  private async run(workspaceIds: string[], startedAt: string): Promise<void> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(new Error("timeout")), this.timeoutMs);
+    const minutes = Math.round(this.timeoutMs / 60_000);
     try {
-      const chats = await this.deps.listChats(workspaceId);
-      const replies = await Promise.all(chats.map((chat) => this.deps.readReply(chat.agentId)));
-      const open = chats.filter((_, index) => {
-        const reply = replies[index];
-        return reply ? replyOpenWork(reply).length > 0 : false;
-      });
-      const failures = await Promise.all(
-        open.map((chat) => this.saveChat(chat, controller.signal)),
-      );
-      const reasons = failures.filter((reason): reason is string => reason !== null);
-      if (reasons.length > 0) {
-        this.fail(workspaceId, startedAt, reasons.join("; "));
-        return;
+      const plans: Plan[] = [];
+      let fallbacksLeft = MAX_FALLBACKS;
+      for (const workspaceId of workspaceIds) {
+        const plan = await this.check(workspaceId, fallbacksLeft, controller.signal, minutes);
+        // A workspace that cannot archive anyway costs no reader and wakes no chat.
+        if (plan.reasons.length > 0) plan.reader = plan.fallbacks = [];
+        fallbacksLeft -= plan.fallbacks.length;
+        plans.push(plan);
       }
-      await this.deps.archive(workspaceId);
-      this.states.delete(workspaceId);
-    } catch (error) {
-      this.fail(workspaceId, startedAt, error instanceof Error ? error.message : String(error));
+
+      const readerChats = plans.flatMap((plan) => plan.reader);
+      const readerCwd = plans.find((plan) => plan.reader.length > 0)?.cwd ?? null;
+      const problems = new Map<string, string | null>();
+      await Promise.all([
+        readerChats.length > 0 && readerCwd !== null
+          ? this.read(readerChats, readerCwd, controller.signal, minutes, problems)
+          : null,
+        ...plans
+          .flatMap((plan) => plan.fallbacks)
+          .map(async (fallback) => {
+            problems.set(
+              fallback.chat.agentId,
+              await this.fallback(fallback, controller.signal, minutes),
+            );
+          }),
+      ]);
+      for (const plan of plans) {
+        const reasons = [
+          ...plan.reasons,
+          ...[...plan.reader, ...plan.fallbacks.map((fallback) => fallback.chat)]
+            .map((chat) => problems.get(chat.agentId))
+            .filter((reason): reason is string => typeof reason === "string"),
+        ];
+        if (reasons.length > 0) {
+          this.fail(plan.workspaceId, startedAt, reasons.join("; "));
+          continue;
+        }
+        try {
+          await this.deps.archive(plan.workspaceId);
+          this.states.delete(plan.workspaceId);
+        } catch (error) {
+          this.fail(plan.workspaceId, startedAt, message(error));
+        }
+      }
     } finally {
       clearTimeout(timer);
     }
   }
 
-  private async saveChat(chat: SaveChat, signal: AbortSignal): Promise<string | null> {
-    const name = chatName(chat);
+  /** `agent-home retire check` on each chat of the workspace, children first. */
+  private async check(
+    workspaceId: string,
+    fallbacksLeft: number,
+    signal: AbortSignal,
+    minutes: number,
+  ): Promise<Plan> {
+    const plan: Plan = { workspaceId, reasons: [], reader: [], fallbacks: [], cwd: null };
     try {
-      await abortable(this.deps.sendPrompt(chat.agentId, buildSavePrompt(chat)), signal);
+      const chats = await this.deps.listChats(workspaceId);
+      for (const chat of leafFirst(chats)) {
+        const name = chatName(chat);
+        const verdict = parseRetireCheck(
+          await abortable(this.deps.retireCheck(chat.agentId, signal), signal),
+        );
+        if (verdict.kind === "sure") continue;
+        const subagents = chats.filter((child) => child.parentId === chat.agentId);
+        if (verdict.kind === "no-transcript") {
+          if (plan.fallbacks.length < fallbacksLeft) {
+            plan.fallbacks.push({ chat, name, subagents });
+          } else {
+            plan.reasons.push(
+              `${name} has no transcript Paseo can read (${verdict.why}), and one save wakes at most ${MAX_FALLBACKS} such chats`,
+            );
+          }
+          continue;
+        }
+        const why = withoutWorkspaceSubagents(verdict.why, subagents.length);
+        if (why === null) continue;
+        plan.reader.push({
+          agentId: chat.agentId,
+          name,
+          why,
+          subagentsInWorkspace: subagents.length,
+        });
+        plan.cwd ??= chat.cwd;
+      }
+    } catch (error) {
+      plan.reasons.push(
+        signal.aborted ? `the checks did not finish in ${minutes} minutes` : message(error),
+      );
+    }
+    return plan;
+  }
+
+  /** The one reader for every chat of the press the checks could not clear. */
+  private async read(
+    chats: ReaderChat[],
+    cwd: string,
+    signal: AbortSignal,
+    minutes: number,
+    problems: Map<string, string | null>,
+  ): Promise<void> {
+    let text: string;
+    try {
+      text = await abortable(
+        this.deps.runReader({ prompt: buildReaderPrompt(chats), cwd }, signal),
+        signal,
+      );
+    } catch (error) {
+      const why = signal.aborted
+        ? `the reader did not finish in ${minutes} minutes`
+        : `the reader stopped: ${message(error)}`;
+      for (const chat of chats) problems.set(chat.agentId, `${chat.name}: ${why}`);
+      return;
+    }
+    this.deps.logger.info({ chats: chats.length, text }, "save_before_archive.reader_done");
+    const blocks = retireBlocks(text);
+    for (const chat of chats) {
+      const block = blockFor(blocks, chat.agentId);
+      const problem = block ? blockProblem(block) : "the reader gave it no RETIRE block";
+      problems.set(chat.agentId, problem ? `${chat.name} ${problem}` : null);
+    }
+  }
+
+  /** The skill's fallback: wake a chat with no transcript once, on the cheap model. */
+  private async fallback(
+    { chat, name, subagents }: FallbackChat,
+    signal: AbortSignal,
+    minutes: number,
+  ): Promise<string | null> {
+    let restore: (() => Promise<void>) | null = null;
+    try {
+      restore = await this.deps.useCheapModel(chat.agentId);
+      if (!restore) {
+        return `${name} has no transcript Paseo can read, and its provider has no cheap model to wake it on`;
+      }
+      const prompt = buildFallbackPrompt(
+        subagents.map((subagent) => ({ agentId: subagent.agentId, name: chatName(subagent) })),
+      );
+      await abortable(this.deps.sendPrompt(chat.agentId, prompt), signal);
       const end = await this.deps.waitForTurnEnd(chat.agentId, signal);
       if (end === "permission") return `${name} waits on a permission box`;
       if (end === "error") return `${name} stopped with an error`;
       const reply = await this.deps.readReply(chat.agentId);
-      const retire = reply ? retireBlock(reply) : null;
-      if (!retire) return `${name} replied without RETIRE`;
-      if (!retire.sure) return `${name} says Sure: ${retire.sureLine ?? "missing"}`;
-      return null;
+      const block = reply ? blockFor(retireBlocks(reply), chat.agentId) : null;
+      if (!block) return `${name} replied without RETIRE`;
+      const problem = blockProblem(block);
+      return problem ? `${name} ${problem}` : null;
     } catch (error) {
-      if (signal.aborted) {
-        return `${name} sent no RETIRE in ${Math.round(this.timeoutMs / 60_000)} minutes`;
-      }
-      return `${name}: ${error instanceof Error ? error.message : String(error)}`;
+      if (signal.aborted) return `${name} sent no RETIRE in ${minutes} minutes`;
+      return `${name}: ${message(error)}`;
+    } finally {
+      await restore?.().catch((error: unknown) => {
+        this.deps.logger.warn(
+          { err: error, agentId: chat.agentId },
+          "save_before_archive.model_restore_failed",
+        );
+      });
     }
   }
 
