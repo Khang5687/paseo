@@ -1,0 +1,311 @@
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { UsageStoreReader, type UsageStoreRange } from "./reader.js";
+
+// The usage store's tables as agent-home's collector writes them (docs/usage-page.md).
+const SCHEMA = `
+CREATE TABLE spend (
+  hour TEXT NOT NULL, host TEXT NOT NULL, tool TEXT NOT NULL, project TEXT NOT NULL,
+  agent TEXT NOT NULL, model TEXT NOT NULL, account TEXT NOT NULL,
+  requests INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+  cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, cost_usd REAL NOT NULL,
+  PRIMARY KEY (hour, host, tool, project, agent, model, account));
+CREATE TABLE limits (
+  at TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,
+  used_pct REAL NOT NULL, resets_at TEXT NOT NULL,
+  PRIMARY KEY (at, provider, account, window));
+CREATE TABLE runs (
+  id TEXT PRIMARY KEY, host TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL,
+  agent TEXT NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, job TEXT NOT NULL,
+  outcome TEXT NOT NULL, duration_s REAL NOT NULL);
+CREATE TABLE waits (
+  project TEXT NOT NULL, question TEXT NOT NULL, agent TEXT NOT NULL,
+  asked TEXT NOT NULL, answered TEXT NOT NULL,
+  PRIMARY KEY (project, question));
+CREATE TABLE sources (
+  source TEXT NOT NULL, host TEXT NOT NULL, newest TEXT NOT NULL, collected TEXT NOT NULL,
+  rows INTEGER NOT NULL, PRIMARY KEY (source, host));
+`;
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+// Friday 2026-12-11 in a UTC+7 device: local midnight is 17:00 UTC the day before.
+const TODAY = Date.UTC(2026, 11, 10, 17);
+const NOW = TODAY + 15 * HOUR;
+const RANGE: UsageStoreRange = {
+  todayStartMs: TODAY,
+  weekStartMs: TODAY - 4 * DAY,
+  monthStartMs: TODAY - 10 * DAY,
+  dayStartsMs: Array.from({ length: 7 }, (_, i) => TODAY - (6 - i) * DAY),
+  nowMs: NOW,
+};
+
+function hour(ms: number): string {
+  return `${new Date(ms).toISOString().slice(0, 13)}:00Z`;
+}
+
+function iso(ms: number): string {
+  return new Date(ms).toISOString();
+}
+
+let dir: string;
+let file: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "usage-store-"));
+  file = join(dir, "usage.db");
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function writeStore(fill: (db: DatabaseSync) => void, schema = SCHEMA): void {
+  const db = new DatabaseSync(file);
+  db.exec("PRAGMA journal_mode = WAL");
+  db.exec(schema);
+  fill(db);
+  db.close();
+}
+
+function addSpend(
+  db: DatabaseSync,
+  atMs: number,
+  key: { tool?: string; project?: string; agent?: string; model?: string; account?: string },
+  costUsd: number,
+  tokens = 100,
+): void {
+  db.prepare(`INSERT INTO spend VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    hour(atMs),
+    "omen",
+    key.tool ?? "omp",
+    key.project ?? "paseo",
+    key.agent ?? "manager",
+    key.model ?? "opus",
+    key.account ?? "",
+    1,
+    tokens,
+    0,
+    0,
+    0,
+    costUsd,
+  );
+}
+
+function addRun(
+  db: DatabaseSync,
+  id: string,
+  startedMs: number,
+  outcome: string,
+  durationS: number,
+) {
+  db.prepare(`INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)`).run(
+    id,
+    "omen",
+    iso(startedMs),
+    iso(startedMs + durationS * 1000),
+    "manager",
+    "opus",
+    "high",
+    "build",
+    outcome,
+    durationS,
+  );
+}
+
+async function read(range: UsageStoreRange = RANGE): Promise<UsageStoreReport> {
+  const report = await new UsageStoreReader(file).report(range);
+  if (!report) throw new Error("expected a report");
+  return report;
+}
+
+describe("UsageStoreReader", () => {
+  test("a missing file hides the page: no report and no error", async () => {
+    const reader = new UsageStoreReader(file);
+    await reader.watch(() => {});
+    reader.close();
+    expect(reader.available).toBe(false);
+    expect(await reader.report(RANGE)).toBeNull();
+  });
+
+  test("the page shows once the collector writes the file", async () => {
+    const reader = new UsageStoreReader(file);
+    let changes = 0;
+    await reader.watch(() => changes++, 10);
+    writeStore(() => {});
+    await expect.poll(() => reader.available).toBe(true);
+    reader.close();
+    expect(changes).toBe(1);
+  });
+
+  test("empty tables read as nothing spent, no runs and no waits", async () => {
+    writeStore(() => {});
+    const report = await read();
+    expect(report.periods.all.total).toEqual({ costUsd: 0, requests: 0, tokens: 0 });
+    expect(report.periods.today.project).toEqual([]);
+    expect(report.limits).toEqual([]);
+    expect(report.runs.days.map((day) => day.runs)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    expect(report.runs.typicalRunS).toBeNull();
+    expect(report.waits).toEqual({ totalS: 0, longest: [] });
+    expect(report.sources).toEqual([]);
+  });
+
+  test("a store without some tables reads the missing ones as empty", async () => {
+    writeStore((db) => addSpend(db, TODAY + HOUR, {}, 2), SCHEMA.split(";").slice(0, 1).join(";"));
+    const report = await read();
+    expect(report.periods.today.total.costUsd).toBe(2);
+    expect(report.runs.days).toHaveLength(7);
+    expect(report.waits.totalS).toBe(0);
+  });
+
+  test("each period sums the hours that start inside it", async () => {
+    writeStore((db) => {
+      addSpend(db, TODAY + 2 * HOUR, { project: "today" }, 1);
+      // Hour rows start on the UTC hour; local midnight here is 17:00 UTC.
+      addSpend(db, TODAY, { project: "midnight" }, 2);
+      addSpend(db, TODAY - HOUR, { project: "yesterday" }, 4);
+      addSpend(db, RANGE.weekStartMs, { project: "monday" }, 8);
+      addSpend(db, RANGE.weekStartMs - HOUR, { project: "last-week" }, 16);
+      addSpend(db, RANGE.monthStartMs - HOUR, { project: "last-month" }, 32);
+    });
+    const { periods } = await read();
+    expect(periods.today.total.costUsd).toBe(3);
+    expect(periods.week.total.costUsd).toBe(15);
+    expect(periods.month.total.costUsd).toBe(31);
+    expect(periods.all.total.costUsd).toBe(63);
+  });
+
+  test("a period that starts on a half hour leaves out the hour that began before it", async () => {
+    writeStore((db) => {
+      addSpend(db, TODAY, { project: "before" }, 1);
+      addSpend(db, TODAY + HOUR, { project: "inside" }, 2);
+    });
+    const { periods } = await read({ ...RANGE, todayStartMs: TODAY + HOUR / 2 });
+    expect(periods.today.project.map((row) => row.key)).toEqual(["inside"]);
+  });
+
+  test("a week that began last month still counts its days before the 1st", async () => {
+    writeStore((db) => {
+      addSpend(db, TODAY - 3 * DAY, { project: "late-last-month" }, 1);
+      addSpend(db, TODAY + HOUR, { project: "today" }, 2);
+    });
+    const { periods } = await read({ ...RANGE, monthStartMs: TODAY - DAY });
+    expect(periods.week.total.costUsd).toBe(3);
+    expect(periods.month.project.map((row) => row.key)).toEqual(["today"]);
+  });
+
+  test("all time reads a long history and picks up rows the collector adds later", async () => {
+    writeStore((db) => {
+      addSpend(db, TODAY - 40 * DAY, {}, 5);
+      addSpend(db, TODAY - 400 * DAY, { project: "last-year" }, 1);
+    });
+    const reader = new UsageStoreReader(file);
+    expect((await reader.report(RANGE))!.periods.all.project).toMatchObject([
+      { key: "paseo", costUsd: 5 },
+      { key: "last-year", costUsd: 1 },
+    ]);
+    const db = new DatabaseSync(file);
+    addSpend(db, TODAY - 50 * DAY, {}, 7);
+    db.close();
+    expect((await reader.report(RANGE))!.periods.all.total.costUsd).toBe(13);
+  });
+
+  test("splits each period by tool, project, agent, model and account, biggest cost first", async () => {
+    writeStore((db) => {
+      addSpend(db, TODAY + HOUR, { tool: "omp", project: "paseo", account: "Claude 1" }, 1, 10);
+      addSpend(db, TODAY + HOUR, { tool: "codex", project: "fitup", account: "ChatGPT" }, 3, 20);
+      addSpend(db, TODAY + 2 * HOUR, { tool: "omp", project: "fitup", account: "Claude 1" }, 1, 30);
+    });
+    const { today } = (await read()).periods;
+    expect(today.total).toEqual({ costUsd: 5, requests: 3, tokens: 60 });
+    expect(today.project).toEqual([
+      { key: "fitup", costUsd: 4, requests: 2, tokens: 50 },
+      { key: "paseo", costUsd: 1, requests: 1, tokens: 10 },
+    ]);
+    expect(today.tool.map((row) => [row.key, row.costUsd])).toEqual([
+      ["codex", 3],
+      ["omp", 2],
+    ]);
+    expect(today.account.map((row) => row.key)).toEqual(["ChatGPT", "Claude 1"]);
+  });
+
+  test("plan limits are each account's newest snapshot per window", async () => {
+    writeStore((db) => {
+      const insert = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?)`);
+      insert.run(iso(NOW - 2 * HOUR), "claude", "Claude 1", "5h", 80, iso(NOW));
+      insert.run(iso(NOW - HOUR), "claude", "Claude 1", "5h", 12, iso(NOW + 4 * HOUR));
+      insert.run(iso(NOW - 2 * HOUR), "claude", "Claude 1", "week", 40, iso(NOW + DAY));
+    });
+    const { limits } = await read();
+    expect(limits).toEqual([
+      {
+        provider: "claude",
+        account: "Claude 1",
+        window: "5h",
+        usedPct: 12,
+        resetsAt: iso(NOW + 4 * HOUR),
+        at: iso(NOW - HOUR),
+      },
+      expect.objectContaining({ window: "week", usedPct: 40 }),
+    ]);
+  });
+
+  test("runs count per local day; failed leaves out finished and cancelled runs", async () => {
+    writeStore((db) => {
+      addRun(db, "old", RANGE.dayStartsMs[0]! - HOUR, "fail", 10);
+      addRun(db, "a", TODAY + HOUR, "ok", 60);
+      addRun(db, "b", TODAY + 2 * HOUR, "fail", 120);
+      addRun(db, "c", TODAY + 3 * HOUR, "fail", 600);
+      addRun(db, "d", TODAY + 4 * HOUR, "cancelled", 30);
+      addRun(db, "e", TODAY - HOUR, "ok", 90);
+    });
+    const { runs } = await read();
+    expect(runs.days.map((day) => [day.runs, day.failed])).toEqual([
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [0, 0],
+      [1, 0],
+      [4, 2],
+    ]);
+    expect(runs.days[6]!.failedRuns.map((run) => [run.id, run.durationS])).toEqual([
+      ["c", 600],
+      ["b", 120],
+    ]);
+    expect(runs.typicalRunS).toBe(90);
+  });
+
+  test("waits count only the time inside the days shown, and an open question until now", async () => {
+    const from = RANGE.dayStartsMs[0]!;
+    writeStore((db) => {
+      const insert = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
+      // Answered before the window: not counted.
+      insert.run("paseo", "Q1", "", iso(from - 3 * HOUR), iso(from - HOUR));
+      // Asked before the window, answered inside it: only the part inside counts.
+      insert.run("paseo", "Q2", "", iso(from - 3 * HOUR), iso(from + 2 * HOUR));
+      // Still open: counts until now.
+      insert.run("fitup", "Q3", "agent-1", iso(NOW - 5 * HOUR), "");
+      // Answered inside the window.
+      insert.run("fitup", "Q4", "", iso(TODAY), iso(TODAY + HOUR));
+    });
+    const { waits } = await read();
+    expect(waits.totalS).toBe(8 * 3600);
+    expect(waits.longest.map((wait) => [wait.question, wait.waitedS, wait.answered])).toEqual([
+      ["Q3", 5 * 3600, ""],
+      ["Q2", 2 * 3600, iso(from + 2 * HOUR)],
+      ["Q4", 3600, iso(TODAY + HOUR)],
+    ]);
+  });
+
+  test("reads without writing to the store", async () => {
+    writeStore((db) => addSpend(db, TODAY + HOUR, {}, 1));
+    const before = statSync(file).mtimeMs;
+    await read();
+    expect(statSync(file).mtimeMs).toBe(before);
+  });
+});

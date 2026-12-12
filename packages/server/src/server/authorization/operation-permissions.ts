@@ -289,6 +289,8 @@ const INBOUND_PERMISSION = {
   // Fork-only. Spend per chat and Pause (docs/spend.md).
   "spend.get_report.request": "workspace.read",
   "agent.pause.set.request": ["workspace.write", "hub.execute"],
+  // Fork-only. The Agent usage page reads the usage store (docs/usage-page.md).
+  "usage_store.get_report.request": "workspace.read",
   "workspace.label.assignment.set.request": "workspace.manage",
   "workspace.label.delete.inspect.request": "workspace.read",
   "workspace.label.delete.request": "workspace.manage",
@@ -633,6 +635,7 @@ const OUTBOUND_PERMISSION = {
   "agent.script_job.end.response": "workspace.write",
   "spend.get_report.response": "workspace.read",
   "agent.pause.set.response": ["workspace.write", "hub.execute"],
+  "usage_store.get_report.response": "workspace.read",
   "workspace.label.assignment.set.response": "workspace.manage",
   "workspace.label.delete.inspect.response": "workspace.read",
   "workspace.label.delete.response": "workspace.manage",

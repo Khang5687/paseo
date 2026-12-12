@@ -170,6 +170,8 @@ import type { ScriptJobs } from "./agent/script-jobs/index.js";
 import { ScriptJobsSession } from "./agent/script-jobs/session.js";
 import { SpendSession } from "./spend/session.js";
 import type { SpendTracker } from "./spend/tracker.js";
+import type { UsageStoreReader } from "./usage-store/reader.js";
+import { UsageStoreSession } from "./usage-store/session.js";
 
 import {
   AgentManager,
@@ -637,6 +639,8 @@ export interface SessionOptions {
   scriptJobs?: ScriptJobs;
   /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
   spendTracker?: SpendTracker;
+  /** Fork-only: reads the usage store for the Agent usage page (docs/usage-page.md). */
+  usageStore?: UsageStoreReader;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -973,6 +977,15 @@ export class Session {
     );
   }
 
+  private createUsageStoreSession(reader: UsageStoreReader | undefined): UsageStoreSession | null {
+    if (!reader) return null;
+    return new UsageStoreSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      reader,
+      logger: this.sessionLogger,
+    });
+  }
+
   private createSpendSession(
     options: SessionOptions,
     tracker: SpendTracker | undefined,
@@ -1123,6 +1136,7 @@ export class Session {
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly scriptJobsSession: ScriptJobsSession | null;
   private readonly spendSession: SpendSession | null;
+  private readonly usageStoreSession: UsageStoreSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1203,6 +1217,7 @@ export class Session {
       forkUpdates,
       scriptJobs,
       spendTracker,
+      usageStore,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1304,6 +1319,7 @@ export class Session {
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
     this.spendSession = this.createSpendSession(options, spendTracker);
+    this.usageStoreSession = this.createUsageStoreSession(usageStore);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -4264,7 +4280,8 @@ export class Session {
       this.fileCopiesSession?.dispatch(msg, source) ??
       this.forkUpdatesSession?.dispatch(msg, source) ??
       this.scriptJobsSession?.dispatch(msg, source) ??
-      this.spendSession?.dispatch(msg, source)
+      this.spendSession?.dispatch(msg, source) ??
+      this.usageStoreSession?.dispatch(msg, source)
     );
   }
 
