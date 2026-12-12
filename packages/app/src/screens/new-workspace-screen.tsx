@@ -996,11 +996,17 @@ export function NewWorkspaceScreen({
   const projectPickerAnchorRef = useRef<View>(null);
   const isolationPickerAnchorRef = useRef<View>(null);
   const hostPickerAnchorRef = useRef<View | null>(null);
+  const draftKey = buildNewWorkspaceDraftKey({
+    draftId,
+    serverId,
+    sourceDirectory: sourceDirectoryProp,
+    projectId,
+  });
   const isDraftHandoffActive = useIsNewWorkspaceDraftHandoffActive({ draftId, selectedServerId });
   const isSubmissionInFlight = useIsSlotSubmissionInFlight(
     buildSubmissionSlot({
       serverId: selectedServerId,
-      draftKey: buildNewWorkspaceDraftKey(draftId),
+      draftKey,
     }),
   );
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
@@ -1085,12 +1091,6 @@ export function NewWorkspaceScreen({
 
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
-  });
-  const draftKey = buildNewWorkspaceDraftKey({
-    draftId,
-    serverId,
-    sourceDirectory: sourceDirectoryProp,
-    projectId,
   });
   const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);

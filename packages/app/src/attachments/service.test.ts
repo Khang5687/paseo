@@ -332,7 +332,7 @@ describe("attachment service", () => {
     function createUploadClient(uploadedFileNames: string[]) {
       return {
         getLastServerInfoMessage: () => ({ features: { uploadedImageAttachments: true } }),
-        uploadFile: async (input: { fileName: string; mimeType: string; bytes: Uint8Array }) => {
+        uploadFile: async (input: FileUploadInput) => {
           uploadedFileNames.push(input.fileName);
           return {
             requestId: `req-${input.fileName}`,
@@ -341,7 +341,7 @@ describe("attachment service", () => {
               id: `upload_${input.fileName}`,
               fileName: input.fileName,
               mimeType: input.mimeType,
-              size: input.bytes.byteLength,
+              size: input.bytes?.byteLength ?? 0,
               path: `/uploads/${input.fileName}`,
             },
             error: null,
