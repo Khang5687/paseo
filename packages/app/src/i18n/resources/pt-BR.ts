@@ -4969,16 +4969,16 @@ export const ptBR: TranslationResources = {
     introOne: "A última resposta ainda lista trabalho em aberto:",
     introMany: "{{count}} deles ainda listam trabalho em aberto:",
     noteOne:
-      "Salvar primeiro: o chat anota isso (decisões, notas, cartões do Home), responde RETIRE e então é arquivado.",
+      "Salvar primeiro: um leitor anota isso a partir do histórico do chat (decisões, notas, cartões do Home), sem acordá-lo, e então ele é arquivado.",
     noteManyWithClean:
-      "{{count}} sem nada em aberto são arquivados agora. Os outros salvam primeiro e cada um é arquivado ao responder.",
-    noteMany: "Cada um salva primeiro e é arquivado ao responder.",
+      "{{count}} sem nada em aberto são arquivados agora. Os outros salvam primeiro e cada um é arquivado depois de salvo.",
+    noteMany: "Cada um salva primeiro e é arquivado depois de salvo.",
     save: "Salvar e arquivar",
     archiveNow: "Arquivar agora",
     archiveAllNow: "Arquivar tudo agora",
     saving: "Salvando…",
     notSaved: "Não salvo",
-    stillSaving: "“{{name}}” ainda está salvando. Será arquivado quando os chats responderem.",
+    stillSaving: "“{{name}}” ainda está salvando. Será arquivado quando os chats estiverem salvos.",
     failedToast: "“{{name}}” não foi salvo: {{reason}}. Ele fica.",
   },
   workspaceSwitcher: {

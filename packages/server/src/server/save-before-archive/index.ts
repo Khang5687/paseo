@@ -1,16 +1,22 @@
 import type { Logger } from "pino";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AgentManager } from "../agent/agent-manager.js";
+import type { AgentTimelineItem } from "../agent/agent-sdk-types.js";
 import type { AgentStorage } from "../agent/agent-storage.js";
 import type { AgentMessageDelivery } from "../agent/agent-messages/delivery.js";
 import { ensureAgentLoaded } from "../agent/agent-loading.js";
-import { SaveBeforeArchive, type SaveChat } from "./service.js";
+import { runRetireCheck } from "./agent-home.js";
+import { CHEAP_MODEL, READER_PROVIDER } from "./retire.js";
+import { SaveBeforeArchive, type WorkspaceChat } from "./service.js";
 
 export { SaveBeforeArchive } from "./service.js";
+export { findAgentHome } from "./agent-home.js";
 
 interface SaveBeforeArchiveHost {
   agentManager: AgentManager;
   agentStorage: AgentStorage;
+  /** This daemon's home: `agent-home retire check` asks this daemon for the chat. */
+  paseoHome: string;
   /** The daemon's message queue; null until the server is up. */
   getAgentMessages: () => AgentMessageDelivery | null;
   /** Archives the workspace through the archive lane, like the app's Archive. */
@@ -19,40 +25,95 @@ interface SaveBeforeArchiveHost {
   logger: Logger;
 }
 
+const READER_DENIED =
+  "You run unattended for Save, then archive. Nobody can answer; carry on without asking.";
+
+/** Every reply the reader wrote in its turn: it prints one RETIRE block after each chat. */
+function readerText(timeline: readonly AgentTimelineItem[]): string {
+  let text = "";
+  for (const item of timeline) {
+    if (item.type === "assistant_message") text += item.text;
+    else if (text && !text.endsWith("\n")) text += "\n";
+  }
+  return text;
+}
+
 export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBeforeArchive {
   const logger = host.logger.child({ module: "save-before-archive" });
+  const { agentManager } = host;
+  const load = (agentId: string) =>
+    ensureAgentLoaded(agentId, { agentManager, agentStorage: host.agentStorage, logger });
   return new SaveBeforeArchive({
-    // Subagents answer to their parent chat, so only the top chats of the workspace are asked.
     listChats: async (workspaceId) => {
       const records = (await host.agentStorage.listByWorkspaces([workspaceId])).filter(
         (record) => !record.internal,
       );
       const ids = new Set(records.map((record) => record.id));
-      const parentOf = (labels: Record<string, string>) => {
-        const parentId = getParentAgentIdFromLabels(labels);
-        return parentId && ids.has(parentId) ? parentId : null;
-      };
-      return records
-        .filter((record) => parentOf(record.labels) === null)
-        .map(
-          (record): SaveChat => ({
-            agentId: record.id,
-            title: record.title ?? null,
-            subagents: records
-              .filter((child) => parentOf(child.labels) === record.id)
-              .map((child) => ({ agentId: child.id, title: child.title ?? null })),
-          }),
-        );
+      return records.map((record): WorkspaceChat => {
+        const parentId = getParentAgentIdFromLabels(record.labels);
+        return {
+          agentId: record.id,
+          title: record.title ?? null,
+          parentId: parentId && ids.has(parentId) ? parentId : null,
+          cwd: record.cwd,
+        };
+      });
     },
-    readReply: (agentId) => host.agentManager.getLastReplySinceUserMessage(agentId),
+    readReply: (agentId) => agentManager.getLastReplySinceUserMessage(agentId),
+    retireCheck: (agentId, signal) =>
+      runRetireCheck({ agentId, paseoHome: host.paseoHome, signal }),
+    // The skill's one reader: a hidden Haiku chat on OMP, archived once it answered.
+    runReader: async ({ prompt, cwd }, signal) => {
+      const reader = await agentManager.createAgent(
+        {
+          provider: READER_PROVIDER,
+          model: CHEAP_MODEL,
+          cwd,
+          internal: true,
+          title: "↳ Save, then archive: chat retire reader",
+        },
+        undefined,
+        { workspaceId: undefined, labels: { role: "helper" } },
+      );
+      const unsubscribe = agentManager.subscribe(
+        (event) => {
+          if (event.type !== "agent_stream" || event.event.type !== "permission_requested") return;
+          agentManager
+            .respondToPermission(reader.id, event.event.request.id, {
+              behavior: "deny",
+              message: READER_DENIED,
+            })
+            .catch(() => undefined);
+        },
+        { agentId: reader.id, includeInternal: true, replayState: false },
+      );
+      const cancel = () => void agentManager.cancelAgentRun(reader.id).catch(() => undefined);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const result = await agentManager.runAgent(reader.id, prompt);
+        return readerText(result.timeline);
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        unsubscribe();
+        await agentManager.archiveAgentForClient(reader.id).catch((error: unknown) => {
+          logger.warn(
+            { err: error, agentId: reader.id },
+            "save_before_archive.reader_archive_failed",
+          );
+        });
+      }
+    },
+    useCheapModel: async (agentId) => {
+      const agent = await load(agentId);
+      if (agent.provider !== READER_PROVIDER) return null;
+      const previous = agent.config.model ?? null;
+      await agentManager.setAgentModel(agentId, CHEAP_MODEL);
+      return () => agentManager.setAgentModel(agentId, previous);
+    },
     sendPrompt: async (agentId, text) => {
       const agentMessages = host.getAgentMessages();
       if (!agentMessages) throw new Error("the host is still starting");
-      await ensureAgentLoaded(agentId, {
-        agentManager: host.agentManager,
-        agentStorage: host.agentStorage,
-        logger,
-      });
+      await load(agentId);
       const receipt = await agentMessages.enqueue({
         recipientId: agentId,
         text,
@@ -62,7 +123,7 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
       await receipt.dispatched;
     },
     waitForTurnEnd: async (agentId, signal) => {
-      const result = await host.agentManager.waitForAgentEvent(agentId, { signal });
+      const result = await agentManager.waitForAgentEvent(agentId, { signal });
       if (result.permission) return "permission";
       return result.status === "error" ? "error" : "idle";
     },
