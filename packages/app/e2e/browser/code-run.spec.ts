@@ -35,6 +35,12 @@ const ASSISTANT_MARKDOWN = [
   "printf '\\033[?1049h\\033[HPassword: '; read -rs secret; printf '\\033[?1049l'; echo \"screen=${#secret}\"",
   "```",
   "",
+  "Several questions, then notes:",
+  "",
+  "```bash",
+  "printf 'Website: '; read -r site; printf 'Password: '; read -rs pass; echo; echo 'Notes (an empty line ends them):'; notes=0; while IFS= read -r line && [ -n \"$line\" ]; do notes=$((notes+1)); done; echo \"site=[$site] pass=${#pass} notes=$notes\"",
+  "```",
+  "",
   "Later, as admin:",
   "",
   "```",
@@ -94,8 +100,8 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
   const agent = await openSeededChat(page);
   try {
     const runButtons = page.getByTestId("code-block-run");
-    // Two untagged commands, two sh and one bash; the output block and the ts fence get no Run.
-    await expect(runButtons).toHaveCount(5);
+    // Two untagged commands, two sh and two bash; the output block and the ts fence get no Run.
+    await expect(runButtons).toHaveCount(6);
     await expect(page.getByTestId("code-run-risk")).toHaveText("Runs as admin");
     const firstRun = await runButtons.first().boundingBox();
     expect(firstRun?.height).toBeGreaterThanOrEqual(44);
@@ -197,6 +203,90 @@ test("shows a full-screen program's screen and its prompt", async ({ page }) => 
     await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
     await expect(card.getByTestId("code-run-output")).toContainText(`screen=${SECRET.length}`);
     await expect(card.getByTestId("code-run-full-screen")).toHaveCount(0);
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+/** Starts the several-questions fence and waits for its first question. */
+async function startQuestions(page: Page) {
+  const card = page.getByTestId("code-run-card");
+  await page.getByTestId("code-run-confirm").click();
+  await expect(card.getByTestId("code-run-output")).toContainText("Website:", { timeout: 20_000 });
+  return card;
+}
+
+async function answerPassword(page: Page) {
+  const card = page.getByTestId("code-run-card");
+  const password = card.getByTestId("code-run-answer");
+  await expect(password).toHaveAttribute("type", "password", { timeout: 20_000 });
+  await password.fill(SECRET);
+  await password.press("Enter");
+  await expect(card.getByTestId("code-run-output")).toContainText("Notes (an empty line ends", {
+    timeout: 20_000,
+  });
+  await expect(password).not.toHaveAttribute("type", "password");
+}
+
+test("sends several lines from the answer box with Shift+Enter on desktop", async ({ page }) => {
+  const agent = await openSeededChat(page, { width: 1280, height: 900 });
+  try {
+    await page.getByText("printf 'Website: '", { exact: false }).first().hover();
+    await page.getByTestId("code-block-run").nth(4).click();
+    const card = await startQuestions(page);
+    const website = card.getByTestId("code-run-answer");
+    await website.fill("example.com");
+    await website.press("Enter");
+    await answerPassword(page);
+
+    const notes = card.getByTestId("code-run-answer");
+    const oneLine = await notes.boundingBox();
+    await notes.pressSequentially("first note");
+    await notes.press("Shift+Enter");
+    await notes.pressSequentially("second note");
+    await notes.press("Shift+Enter");
+    await expect(notes).toHaveValue("first note\nsecond note\n");
+    const threeLines = await notes.boundingBox();
+    expect(threeLines!.height).toBeGreaterThan(oneLine!.height * 2);
+    await shot(page, "code-run-multiline-desktop");
+    await notes.press("Enter");
+
+    await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+    await expect(card.getByTestId("code-run-output")).toContainText(
+      `site=[example.com] pass=${SECRET.length} notes=2`,
+    );
+    // Nothing typed into the box is kept on the device.
+    const stored = await page.evaluate(() => JSON.stringify({ ...window.localStorage }));
+    expect(stored).not.toContain(SECRET);
+    expect(stored).not.toContain("second note");
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("Enter starts a new line on a phone and Send sends every line", async ({ page }) => {
+  const agent = await openSeededChat(page);
+  try {
+    await page.getByTestId("code-block-run").nth(4).click();
+    const card = await startQuestions(page);
+    // An empty box still sends one Enter: the website stays empty and the next question comes.
+    await card.getByTestId("code-run-answer-send").click();
+    await answerPassword(page);
+
+    const notes = card.getByTestId("code-run-answer");
+    await notes.click();
+    await notes.pressSequentially("first note");
+    await notes.press("Enter");
+    await notes.pressSequentially("second note");
+    await notes.press("Enter");
+    await expect(notes).toHaveValue("first note\nsecond note\n");
+    await shot(page, "code-run-multiline-390");
+    await card.getByTestId("code-run-answer-send").click();
+
+    await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+    await expect(card.getByTestId("code-run-output")).toContainText(
+      `site=[] pass=${SECRET.length} notes=2`,
+    );
   } finally {
     await agent.cleanup();
   }

@@ -5,6 +5,7 @@ import {
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type TextInputKeyPressEventData,
 } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
@@ -29,16 +30,24 @@ import { markdownCopyDataSet } from "@/assistant-selection-copy/markup";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
+import { createControlGeometry } from "@/components/ui/control-geometry";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
-import { isNative } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import {
+  resolveComposerSubmitBehavior,
+  resolveMessageInputEnterAction,
+} from "@/composer/input/state";
 import { useAppVisible } from "@/hooks/use-app-visible";
+import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { shortenPath } from "@/utils/shorten-path";
 import {
   commandRisk,
@@ -47,6 +56,7 @@ import {
   readRunPrompt,
   type RunPrompt,
 } from "./command";
+import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
   answerCodeRun,
@@ -72,6 +82,8 @@ const EMPTY_LINES: readonly string[] = [];
 const COPIED_RESET_MS = 1500;
 /** Within this distance of the end, new output keeps the view pinned to the bottom. */
 const PINNED_SLOP = 16;
+/** The answer box grows to this many lines, then scrolls. */
+const ANSWER_MAX_LINES = 6;
 
 const MutedX = withUnistyles(X, mutedIconColorMapping);
 const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
@@ -602,21 +614,63 @@ function RunControls({ runKey, record, client, lines, screen }: RunControlsProps
 
 interface AnswerFieldProps {
   prompt: RunPrompt;
-  /** Receives the typed line once; the field clears itself and keeps no copy. */
+  /** Receives the typed text once; the field clears itself and keeps no copy. */
   onAnswer: (text: string) => void;
 }
 
+type AnswerKeyPressEvent = NativeSyntheticEvent<
+  TextInputKeyPressEventData & {
+    shiftKey?: boolean;
+    metaKey?: boolean;
+    ctrlKey?: boolean;
+    isComposing?: boolean;
+    keyCode?: number;
+  }
+>;
+
+/**
+ * The answer box. It takes several lines (a list a prompt reads until an empty line) and sends
+ * them as typed. A password prompt keeps one masked line: masking needs a single-line input.
+ */
 function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
   const { t } = useTranslation();
   const input = useRef<EditingTextInputHandle>(null);
   const [revealed, setRevealed] = useState(false);
   const secret = prompt?.kind === "password";
+  // The chat composer's rule: Enter sends where a hardware keyboard is the norm; elsewhere it
+  // starts a new line and Send sends. Shift+Enter always starts a new line.
+  const compact = useIsCompactFormFactor();
+  const enterSends = supportsConfigurableComposerSendKeys && !compact;
+  const submitBehavior = resolveComposerSubmitBehavior(enterSends, "enter", isWeb);
   const send = useCallback(() => {
     const field = input.current;
     if (!field) return;
     onAnswer(field.getText());
     field.reset();
+    fitField(field);
   }, [onAnswer]);
+  const fit = useCallback(() => {
+    if (input.current) fitField(input.current);
+  }, []);
+  const sendOnEnter = useCallback(
+    (event: AnswerKeyPressEvent) => {
+      const key = event.nativeEvent;
+      if (key.key !== "Enter" || isImeComposingKeyboardEvent(key)) return;
+      const action = resolveMessageInputEnterAction({
+        submitOnEnter: enterSends,
+        sendShortcut: "enter",
+        shiftKey: key.shiftKey ?? false,
+        metaKey: key.metaKey ?? false,
+        ctrlKey: key.ctrlKey ?? false,
+        isAgentRunning: false,
+        onQueue: undefined,
+      });
+      if (action === null) return;
+      event.preventDefault();
+      send();
+    },
+    [enterSends, send],
+  );
   const reveal = useCallback(() => {
     if (input.current) revealField(input.current);
   }, []);
@@ -625,6 +679,19 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
   if (prompt?.kind === "password")
     label = prompt.sudo ? t("codeRun.prompt.sudoPassword") : t("codeRun.prompt.password");
   const placeholder = label ?? t("codeRun.answerPlaceholder");
+  const lineProps = secret
+    ? { blurOnSubmit: false, returnKeyType: "send" as const, onSubmitEditing: send }
+    : {
+        multiline: true,
+        // A web textarea opens two rows tall; start at one and let `fitField` grow it.
+        rows: isWeb ? 1 : undefined,
+        onChangeText: fit,
+        onKeyPress: isWeb ? sendOnEnter : undefined,
+        submitBehavior,
+        onSubmitEditing: submitBehavior === "submit" ? send : undefined,
+        frameStyle: styles.answerFrame,
+        inputStyle: styles.answerText,
+      };
   return (
     <View style={styles.answer}>
       {label ? <Text style={styles.answerLabel}>{label}</Text> : null}
@@ -644,9 +711,7 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
           importantForAutofill="no"
           textContentType="none"
           keyboardType={secret ? "default" : "visible-password"}
-          blurOnSubmit={false}
-          returnKeyType="send"
-          onSubmitEditing={send}
+          {...lineProps}
           style={styles.answerInput}
           testID="code-run-answer"
         />
@@ -755,114 +820,125 @@ function statusLabel(status: RunStatus, t: TFunction): string {
   }
 }
 
-const styles = StyleSheet.create((theme) => ({
-  card: {
-    marginTop: theme.spacing[2],
-    padding: theme.spacing[3],
-    gap: theme.spacing[2],
-    borderWidth: 1,
-    borderColor: theme.colors.border,
-    borderRadius: theme.borderRadius.lg,
-  },
-  where: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  risk: {
-    color: theme.colors.statusWarning,
-    fontSize: theme.fontSize.sm,
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
-  },
-  status: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-    flexShrink: 1,
-    minHeight: 32,
-    borderRadius: theme.borderRadius.md,
-  },
-  headerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  confirmRow: {
-    flexDirection: "row",
-    gap: theme.spacing[2],
-  },
-  confirmButton: {
-    flex: 1,
-  },
-  finishRow: {
-    flexDirection: "row",
-    gap: theme.spacing[2],
-  },
-  flexButton: {
-    flex: 1,
-  },
-  commandInput: {
-    fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
-    height: "auto",
-    minHeight: 44,
-  },
-  outputBox: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-  },
-  outputScroll: {
-    maxHeight: 280,
-  },
-  output: {
-    fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.code,
-    lineHeight: Math.round(theme.fontSize.code * 1.45),
-    color: theme.colors.foreground,
-    padding: theme.spacing[2],
-    paddingRight: theme.spacing[8],
-  },
-  outputCopy: {
-    position: "absolute",
-    top: theme.spacing[1],
-    right: theme.spacing[1],
-  },
-  chips: {
-    flexDirection: "row",
-    gap: theme.spacing[2],
-  },
-  keyRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  answer: {
-    gap: theme.spacing[1],
-  },
-  answerLabel: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.sm,
-    fontWeight: theme.fontWeight.medium,
-  },
-  answerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
-  answerInput: {
-    flex: 1,
-    fontFamily: theme.fontFamily.mono,
-  },
-  hint: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  error: {
-    color: theme.colors.palette.red[300],
-    fontSize: theme.fontSize.sm,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const geometry = createControlGeometry(theme);
+  return {
+    card: {
+      marginTop: theme.spacing[2],
+      padding: theme.spacing[3],
+      gap: theme.spacing[2],
+      borderWidth: 1,
+      borderColor: theme.colors.border,
+      borderRadius: theme.borderRadius.lg,
+    },
+    where: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    risk: {
+      color: theme.colors.statusWarning,
+      fontSize: theme.fontSize.sm,
+    },
+    header: {
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: theme.spacing[2],
+    },
+    status: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+      flexShrink: 1,
+      minHeight: 32,
+      borderRadius: theme.borderRadius.md,
+    },
+    headerActions: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+    },
+    confirmRow: {
+      flexDirection: "row",
+      gap: theme.spacing[2],
+    },
+    confirmButton: {
+      flex: 1,
+    },
+    finishRow: {
+      flexDirection: "row",
+      gap: theme.spacing[2],
+    },
+    flexButton: {
+      flex: 1,
+    },
+    commandInput: {
+      fontFamily: theme.fontFamily.mono,
+      fontSize: theme.fontSize.code,
+      height: "auto",
+      minHeight: 44,
+    },
+    outputBox: {
+      backgroundColor: theme.colors.surface2,
+      borderRadius: theme.borderRadius.md,
+    },
+    outputScroll: {
+      maxHeight: 280,
+    },
+    output: {
+      fontFamily: theme.fontFamily.mono,
+      fontSize: theme.fontSize.code,
+      lineHeight: Math.round(theme.fontSize.code * 1.45),
+      color: theme.colors.foreground,
+      padding: theme.spacing[2],
+      paddingRight: theme.spacing[8],
+    },
+    outputCopy: {
+      position: "absolute",
+      top: theme.spacing[1],
+      right: theme.spacing[1],
+    },
+    chips: {
+      flexDirection: "row",
+      gap: theme.spacing[2],
+    },
+    keyRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1],
+    },
+    answer: {
+      gap: theme.spacing[1],
+    },
+    answerLabel: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.sm,
+      fontWeight: theme.fontWeight.medium,
+    },
+    answerRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+    },
+    answerInput: {
+      flex: 1,
+      fontFamily: theme.fontFamily.mono,
+    },
+    // Multi-line fields frame three lines by default; this one starts as one line and grows.
+    answerFrame: {
+      minHeight: geometry.fieldControlSm.minHeight,
+      paddingVertical: geometry.fieldControlSm.paddingVertical,
+    },
+    answerText: {
+      maxHeight: geometry.fieldTextSm.lineHeight * ANSWER_MAX_LINES,
+    },
+    hint: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    error: {
+      color: theme.colors.palette.red[300],
+      fontSize: theme.fontSize.sm,
+    },
+  };
+});

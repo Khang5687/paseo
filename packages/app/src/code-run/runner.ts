@@ -238,9 +238,17 @@ export function interruptCodeRun(client: CodeRunClient, key: string, record: Cod
   updateCodeRun(key, { stopped: true });
 }
 
-/** Sends one line to the command. The text is not kept anywhere on this side. */
+/**
+ * Sends what was typed into the card's answer box. Each line goes with its own Enter, the last
+ * one too, the way a terminal pastes lines; `\r\n` counts as one break, and an empty answer is
+ * one bare Enter. The text is not kept anywhere on this side.
+ */
 export function answerCodeRun(client: CodeRunClient, record: CodeRunRecord, answer: string): void {
-  client.sendTerminalInput(record.terminalId, { type: "input", data: `${answer}\r` });
+  const data = answer
+    .split(/\r\n|\r|\n/)
+    .map((line) => `${line}\r`)
+    .join("");
+  client.sendTerminalInput(record.terminalId, { type: "input", data });
 }
 
 /** A single key the phone keyboard has no good way to type into the run. */
