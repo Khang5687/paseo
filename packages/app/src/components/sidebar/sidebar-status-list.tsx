@@ -13,7 +13,6 @@ import {
   useState,
   type MutableRefObject,
   type ReactNode,
-  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { View, Text } from "react-native";
@@ -59,6 +58,7 @@ import {
 import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
 import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row";
 import {
@@ -393,6 +393,13 @@ export function SidebarStatusWorkspaceList({
         </View>
       ) : null}
       <WorkspacesSectionHeader ruled={pinnedWorkspaces.length > 0} peek={workspacesPeek !== null} />
+      {workspacesCollapsed || sidebarFilterEmpty || groups.length === 0 ? null : (
+        // Rows only reorder under project grouping; say where that is instead of a drag that
+        // does nothing.
+        <Text style={styles.reorderHint} numberOfLines={1} testID="sidebar-status-reorder-hint">
+          {t("sidebar.workspace.statusReorderHint")}
+        </Text>
+      )}
       {workspacesCollapsed ? (
         workspacesPeekBody
       ) : (
@@ -996,6 +1003,9 @@ function StatusWorkspaceRowInnerContent({
   );
   const isEditingTitle = titleEditor !== null;
   const disableDrag = isEditingTitle || isSelectionMode;
+  const { t } = useTranslation();
+  // Desktop rows carry a grip on hover or focus; only pinned rows drag in this list.
+  const gripLabel = t("sidebar.workspace.reorderRow", { name: workspace.name });
   const didLongPressRef = dragInteraction?.didLongPressRef;
   const startDragPress = dragInteraction?.handlePressIn;
   const moveDragPress = dragInteraction?.handleTouchMove;
@@ -1058,11 +1068,19 @@ function StatusWorkspaceRowInnerContent({
           selected: rowSelected,
           isHovered,
         });
+        const { grip, rowActivatorRef } = sidebarRowGripParts({
+          dragHandleProps,
+          enabled: !isCompact && !disableDrag,
+          rowHovered: isHovered,
+          dragging: isDragging,
+          accessibilityLabel: gripLabel,
+          testID: `sidebar-workspace-grip-${workspace.workspaceKey}`,
+        });
         return (
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            ref={rowActivatorRef}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1150,6 +1168,7 @@ function StatusWorkspaceRowInnerContent({
               </SidebarWorkspaceRowContent>
               {feedback}
             </SidebarWorkspaceContextMenu>
+            {grip}
           </View>
         );
       }}
@@ -1275,6 +1294,14 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
   },
   statusWorkspaceListContainer: {},
+  // One quiet line under the section header: smaller than a row, the section titles' colour.
+  reorderHint: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    paddingLeft: theme.spacing[2],
+    paddingRight: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+  },
   statusGroupLeadingVisualSlot: {
     position: "relative",
     width: densityIconBox("md"),

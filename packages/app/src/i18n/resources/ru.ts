@@ -1738,6 +1738,8 @@ export const ru: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "Сгруппируйте по проекту, чтобы изменить порядок",
+      reorderRow: "Изменить порядок: {{name}}",
       newAgent: "Новый",
       status: {
         serviceRunning: "Сервис {{name}} запущен",

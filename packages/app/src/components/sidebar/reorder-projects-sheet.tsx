@@ -9,7 +9,10 @@ import type { DraggableRenderItemInfo } from "@/components/draggable-list.types"
 import { ProjectIconView } from "@/components/project-icon-view";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { Theme } from "@/styles/theme";
-import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
+import {
+  formatProjectNameWithHint,
+  projectIconPlaceholderLabelFromDisplayName,
+} from "@/utils/project-display-name";
 import { saveProjectStripOrder, useReorderProjectsSheetStore } from "./project-order";
 
 const ThemedGripVertical = withUnistyles(GripVertical);
@@ -25,9 +28,11 @@ const ICON_SIZE = 28;
 export function ReorderProjectsSheet({
   projects,
   iconByViewKey,
+  nameHints,
 }: {
   projects: SidebarProjectEntry[];
   iconByViewKey: ReadonlyMap<string, string | null>;
+  nameHints: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslation();
   const visible = useReorderProjectsSheetStore((state) => state.open);
@@ -43,7 +48,13 @@ export function ReorderProjectsSheet({
       snapPoints={FULL_SHEET_SNAP_POINTS}
       testID="reorder-projects-sheet"
     >
-      {visible ? <ReorderProjectsList projects={projects} iconByViewKey={iconByViewKey} /> : null}
+      {visible ? (
+        <ReorderProjectsList
+          projects={projects}
+          iconByViewKey={iconByViewKey}
+          nameHints={nameHints}
+        />
+      ) : null}
     </AdaptiveModalSheet>
   );
 }
@@ -51,9 +62,11 @@ export function ReorderProjectsSheet({
 function ReorderProjectsList({
   projects,
   iconByViewKey,
+  nameHints,
 }: {
   projects: SidebarProjectEntry[];
   iconByViewKey: ReadonlyMap<string, string | null>;
+  nameHints: ReadonlyMap<string, string>;
 }) {
   const { t } = useTranslation();
 
@@ -62,9 +75,13 @@ function ReorderProjectsList({
   }, []);
   const renderItem = useCallback(
     ({ item }: DraggableRenderItemInfo<SidebarProjectEntry>) => (
-      <ReorderProjectRow project={item} iconDataUri={iconByViewKey.get(item.viewKey) ?? null} />
+      <ReorderProjectRow
+        project={item}
+        label={formatProjectNameWithHint(item.projectName, nameHints.get(item.viewKey))}
+        iconDataUri={iconByViewKey.get(item.viewKey) ?? null}
+      />
     ),
-    [iconByViewKey],
+    [iconByViewKey, nameHints],
   );
 
   return (
@@ -92,14 +109,16 @@ function projectViewKeyExtractor(project: SidebarProjectEntry): string {
 // swipe still scrolls the sheet (docs/drag-reorder.md).
 function ReorderProjectRow({
   project,
+  label,
   iconDataUri,
 }: {
   project: SidebarProjectEntry;
+  label: string;
   iconDataUri: string | null;
 }) {
   return (
     <DraggableListHandle
-      accessibilityLabel={project.projectName}
+      accessibilityLabel={label}
       style={styles.row}
       testID={`reorder-projects-row-${project.viewKey}`}
     >
@@ -113,7 +132,7 @@ function ReorderProjectRow({
         textStyle={styles.iconText}
       />
       <Text style={styles.name} numberOfLines={1}>
-        {project.projectName}
+        {label}
       </Text>
       <ThemedGripVertical size={16} uniProps={gripIconMapping} />
     </DraggableListHandle>

@@ -1726,6 +1726,8 @@ export const ko: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "순서를 바꾸려면 프로젝트별로 그룹화하세요",
+      reorderRow: "{{name}} 순서 변경",
       newAgent: "신규",
       status: {
         serviceRunning: "서비스 {{name}} 실행 중",

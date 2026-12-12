@@ -10,6 +10,7 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Text, View } from "react-native";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { StyleSheet } from "react-native-unistyles";
 import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -1848,10 +1849,17 @@ function NewWorkspaceLayout({
   // Compact has no title: the fields name themselves. The free space above pushes them down onto
   // the composer, where the thumb is.
   const setupFields = isCompact ? (
-    <>
+    // Scrolls when the fields don't fit, as with the keyboard up on a short phone: the dock's
+    // content clips at its top, so without it the first fields sat under the header for good.
+    <ScrollView
+      style={styles.compactSetupScroll}
+      contentContainerStyle={styles.compactSetupContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.compactSetupSpace} pointerEvents="none" />
       {formStack}
-    </>
+    </ScrollView>
   ) : (
     <>
       <View style={styles.composerTitleContainer} pointerEvents="none">
@@ -1892,6 +1900,12 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     position: "relative",
     flex: 1,
+  },
+  compactSetupScroll: {
+    flex: 1,
+  },
+  compactSetupContent: {
+    flexGrow: 1,
   },
   compactSetupSpace: {
     flex: 1,

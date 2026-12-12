@@ -1756,6 +1756,8 @@ export const es: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "Agrupa por proyecto para reordenar",
+      reorderRow: "Reordenar {{name}}",
       newAgent: "Nuevo",
       status: {
         serviceRunning: "Servicio {{name}} en ejecución",

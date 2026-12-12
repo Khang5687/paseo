@@ -19,6 +19,11 @@ export interface DraggableListDragHandleProps {
 export interface DraggableListHandleProps {
   /** Names the keyboard-reorderable handle on web. Native leaves the handle out of accessibility. */
   accessibilityLabel: string;
+  /**
+   * The handle wraps a control with its own role and label (the project rail's tabs), so on web
+   * it stays a plain wrapper: a button around a tab would break the tab list.
+   */
+  wrapsControl?: boolean;
   testID?: string;
   style?: StyleProp<ViewStyle>;
   children: ReactNode;

@@ -1733,6 +1733,8 @@ export const ja: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "並べ替えるにはプロジェクトでグループ化してください",
+      reorderRow: "{{name}} を並べ替え",
       newAgent: "新規",
       status: {
         serviceRunning: "サービス {{name}} 実行中",

@@ -14,6 +14,7 @@ import {
 } from "@/components/ui/menu";
 import { Pill } from "@/components/ui/pill";
 import { useProjects } from "@/hooks/use-projects";
+import { buildProjectNameHints, formatProjectNameWithHint } from "@/utils/project-display-name";
 import { useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import {
@@ -129,6 +130,21 @@ export function MessageSearchChips({ facets }: { facets: MessageSearchFacets }):
   const set = useMessageSearchFilters((state) => state.set);
   const hosts = useHosts();
   const { projects } = useProjects();
+  // Same-name projects read "repo1 · a", or the filter lists three identical "repo1" rows.
+  const projectLabels = useMemo(() => {
+    const named = projects.map((project) => ({
+      key: project.viewKey,
+      name: project.projectCustomName ?? project.projectName,
+      path: project.hosts[0]?.repoRoot ?? "",
+    }));
+    const hints = buildProjectNameHints(named);
+    return new Map(
+      named.map((project) => [
+        project.key,
+        formatProjectNameWithHint(project.name, hints.get(project.key)),
+      ]),
+    );
+  }, [projects]);
   const selectedHost = hosts.find((host) => filters.serverIds.includes(host.serverId));
   const more = moreFilterCount(filters);
 
@@ -144,7 +160,7 @@ export function MessageSearchChips({ facets }: { facets: MessageSearchFacets }):
         project: project
           ? {
               key: project.viewKey,
-              name: project.projectCustomName ?? project.projectName,
+              name: projectLabels.get(project.viewKey) ?? project.projectName,
               idsByServer: Object.fromEntries(
                 project.hosts.map((host) => [host.serverId, host.projectId]),
               ),
@@ -152,7 +168,7 @@ export function MessageSearchChips({ facets }: { facets: MessageSearchFacets }):
           : null,
       });
     },
-    [projects, set],
+    [projectLabels, projects, set],
   );
   const chooseDate = useCallback((date: MessageSearchDate) => set({ date }), [set]);
   const chooseAuthor = useCallback((author: MessageSearchAuthor) => set({ author }), [set]);
@@ -321,7 +337,7 @@ export function MessageSearchChips({ facets }: { facets: MessageSearchFacets }):
             selected={filters.project?.key === project.viewKey}
             onChoose={chooseProject}
           >
-            {project.projectCustomName ?? project.projectName}
+            {projectLabels.get(project.viewKey) ?? project.projectName}
           </Choice>
         ))}
       </Chip>

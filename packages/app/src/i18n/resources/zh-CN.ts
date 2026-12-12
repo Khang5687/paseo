@@ -1707,6 +1707,8 @@ export const zhCN: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "按项目分组后即可重新排序",
+      reorderRow: "重新排序 {{name}}",
       newAgent: "新",
       status: {
         serviceRunning: "服务 {{name}} 运行中",

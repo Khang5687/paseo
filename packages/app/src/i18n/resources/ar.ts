@@ -1722,6 +1722,8 @@ export const ar: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "جمّع حسب المشروع لإعادة الترتيب",
+      reorderRow: "إعادة ترتيب {{name}}",
       newAgent: "جديد",
       status: {
         serviceRunning: "الخدمة {{name}} قيد التشغيل",

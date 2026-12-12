@@ -36,6 +36,7 @@ import {
 import { createWorkspaceRowNester } from "./workspace-nesting";
 import { usePublishProjectOrderKeys } from "./project-order";
 import type { SidebarProjectIconTarget } from "@/utils/sidebar-project-row-model";
+import { buildProjectNameHints } from "@/utils/project-display-name";
 import { filterWorkspacesByLabels, type SidebarWorkspaceGroup } from "./sidebar-labels";
 import { filterWorkspacesByProjects, resolveActiveProjectFilters } from "./sidebar-project-filter";
 import { sortProjectsByUrgency } from "./urgent-sort";
@@ -147,6 +148,8 @@ export interface SidebarDisplayModel {
   stripProjects: { active: SidebarProjectEntry[]; quiet: SidebarProjectEntry[] };
   /** Fork: how many projects the project list folded away. Zero while a project filter applies. */
   listQuietCount: number;
+  /** Fork: the folder hint of each project whose name another project shares ("repo1 · a"). */
+  projectNameHints: ReadonlyMap<string, string>;
 }
 
 export interface SidebarListModel extends SidebarWorkspacesListResult {
@@ -435,6 +438,17 @@ export function SidebarModelProvider({
     entriesStore.publish(filteredWorkspaceEntriesByKey);
   }, [entriesStore, filteredWorkspaceEntriesByKey]);
 
+  const projectNameHints = useMemo(
+    () =>
+      buildProjectNameHints(
+        list.projects.map((project) => ({
+          key: project.viewKey,
+          name: project.projectName,
+          path: project.iconWorkingDir,
+        })),
+      ),
+    [list.projects],
+  );
   const displayValue = useMemo<SidebarDisplayModel>(
     () => ({
       allProjects: list.projects,
@@ -442,11 +456,13 @@ export function SidebarModelProvider({
       workspaceSortSupported: list.workspaceSortSupported,
       stripProjects,
       listQuietCount: listFold.quietCount,
+      projectNameHints,
     }),
     [
       list.projects,
       list.workspaceSortSupported,
       listFold.quietCount,
+      projectNameHints,
       resolvedProjectFilters,
       stripProjects,
     ],
