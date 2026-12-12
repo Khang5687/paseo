@@ -49,6 +49,14 @@ function createOmpChild(options?: {
       })}\n`,
     );
   }
+  // Like OMP 18.3.1+, answer the event filter Paseo sets at startup. Test handlers never see it.
+  onOmpCommand(child, (command) => {
+    if (command.type === "set_event_filter") {
+      child.stdout.write(
+        `${JSON.stringify({ id: command.id, type: "response", command: command.type, success: true })}\n`,
+      );
+    }
+  });
   return child;
 }
 
@@ -98,11 +106,17 @@ function onOmpCommand(child: OmpChild, handler: (command: Record<string, unknown
   });
 }
 
+function onTestCommand(child: OmpChild, handler: (command: Record<string, unknown>) => void): void {
+  onOmpCommand(child, (command) => {
+    if (command.type !== "set_event_filter") handler(command);
+  });
+}
+
 function replyToCommands(
   child: OmpChild,
   handler: (command: Record<string, unknown>) => unknown,
 ): void {
-  onOmpCommand(child, (command) => {
+  onTestCommand(child, (command) => {
     const result = handler(command);
     child.stdout.write(
       `${JSON.stringify({
@@ -118,7 +132,7 @@ function replyToCommands(
 
 function capturePendingCommand(child: OmpChild, type: string): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type === type) resolve(command);
     });
   });
@@ -126,7 +140,7 @@ function capturePendingCommand(child: OmpChild, type: string): Promise<Record<st
 
 /** Kill the child the moment it receives `type`, so the request is in flight when it dies. */
 function exitOnCommand(child: OmpChild, type: string): void {
-  onOmpCommand(child, (command) => {
+  onTestCommand(child, (command) => {
     if (command.type === type) {
       child.emit("exit", 1, null);
     }
@@ -149,7 +163,10 @@ describe("OMP CLI runtime", () => {
           'import { createInterface } from "node:readline";',
           'const ready = { type: "ready", protocolVersion: 1, supportedProtocolVersions: [1], maxFrameBytes: 1048576, maxReassembledFrameBytes: 67108864 };',
           'process.stdout.write(JSON.stringify(ready) + "\\n");',
-          'createInterface({ input: process.stdin }).on("line", () => undefined);',
+          'createInterface({ input: process.stdin }).on("line", (line) => {',
+          "  const { id, type } = JSON.parse(line);",
+          '  process.stdout.write(JSON.stringify({ id, type: "response", command: type, success: true }) + "\\n");',
+          "});",
           "",
         ].join("\n"),
       );
@@ -190,7 +207,7 @@ describe("OMP CLI runtime", () => {
   test("steer waits for OMP's response and surfaces rejection", async () => {
     const child = createOmpChild();
     let pending: Record<string, unknown> | null = null;
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type === "steer") pending = command;
     });
     const launches: OmpRuntimeLaunch[] = [];
@@ -555,12 +572,13 @@ describe("OMP CLI runtime", () => {
     replyToCommands(child, () => undefined);
     const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
 
-    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_1" });
+    // req_1 is the startup event filter.
+    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_2" });
   });
 
   test("reports OMP 18.3's late prompt rejection as a failed prompt result", async () => {
     const child = createOmpChild();
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type !== "prompt") return;
       const response = { id: command.id, type: "response", command: "prompt" };
       const rejection = { ...response, success: false, error: "No API key found for anthropic." };
@@ -572,11 +590,11 @@ describe("OMP CLI runtime", () => {
     const events: unknown[] = [];
     session.onEvent((event) => events.push(event));
 
-    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_1" });
+    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_2" });
 
     expect(events).toContainEqual({
       type: "prompt_result",
-      id: "req_1",
+      id: "req_2",
       agentInvoked: false,
       status: "error",
       error: { message: "No API key found for anthropic." },

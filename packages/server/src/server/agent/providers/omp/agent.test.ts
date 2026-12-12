@@ -2035,9 +2035,13 @@ describe("OMP agent client and session", () => {
     const omp = new OmpHarness();
     await omp.start({ modeId: "full" });
     const previousId = omp.runtime().state.sessionId;
-    omp.processExit("OMP RPC process exited with code null and signal SIGKILL\nBun crashed");
+    omp.processExit("OMP RPC process exited with code null and signal SIGKILL\nBun crashed", {
+      code: null,
+      signal: "SIGKILL",
+    });
+    // The raw exit and stderr go to the daemon log; the chat gets plain words.
     expect(omp.turnFailures()).toEqual([
-      "OMP RPC process exited with code null and signal SIGKILL\nBun crashed",
+      "The agent's process was stopped (SIGKILL). Send a message to restart it.",
     ]);
 
     await omp.startTurn("remember the conversation");
@@ -2050,18 +2054,116 @@ describe("OMP agent client and session", () => {
     ]);
   });
 
-  test("reports a mid-turn process exit and resumes on the following prompt", async () => {
+  test("restarts a process that dies mid-turn on its session file and continues the turn", async () => {
     const omp = new OmpHarness();
     await omp.start();
     await omp.requireStartTurn("sleep 30");
     omp.runtime().beginTurn();
-    omp.processExit("OMP RPC process exited with code 137 and signal null\nOOM");
-    expect(omp.turnFailures()).toEqual([
-      "OMP RPC process exited with code 137 and signal null\nOOM",
-    ]);
-    await omp.startTurn("continue");
+    omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
+
+    await vi.waitFor(() => expect(omp.runtime().resumeRequests).toBe(1));
     expect(omp.runtimeLaunches()).toHaveLength(2);
-    expect(omp.runtime().prompts).toEqual([{ message: "continue", imageCount: 0 }]);
+    expect(omp.runtimeLaunches()[1]?.session).toBe("/tmp/omp-session");
+    // OMP's resume continues without a user message, so no prompt is sent again.
+    expect(omp.runtime().prompts).toEqual([]);
+    await vi.waitFor(() =>
+      expect(omp.timeline()).toContainEqual({
+        type: "notification",
+        level: "warning",
+        message: "The agent's process exited (code 1). Paseo restarted it and continued.",
+      }),
+    );
+
+    omp.runtime().beginTurn();
+    omp.runtime().streamAssistantText("slept");
+    omp.runtime().finishTurn();
+    await vi.waitFor(() => expect(omp.completedTurnCount()).toBe(1));
+    expect(omp.turnFailures()).toEqual([]);
+  });
+
+  test("fails the turn in plain words after two restarts in one turn", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    await omp.requireStartTurn("work");
+    omp.runtime().beginTurn();
+    for (const launches of [2, 3]) {
+      omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
+      await vi.waitFor(() => expect(omp.runtimeLaunches()).toHaveLength(launches));
+      await vi.waitFor(() => expect(omp.runtime().resumeRequests).toBe(1));
+    }
+    omp.processExit("OMP RPC process exited with code null and signal SIGKILL", {
+      code: null,
+      signal: "SIGKILL",
+    });
+    await waitForImmediate();
+
+    expect(omp.turnFailures()).toEqual([
+      "The agent's process was stopped (SIGKILL) again after Paseo restarted it 2 times in this turn. Send a message to continue.",
+    ]);
+    expect(omp.runtimeLaunches()).toHaveLength(3);
+  });
+
+  test("asks for the message again when the process dies before OMP takes it", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.runtime().holdNextPrompt();
+    await omp.startTurn("work");
+    omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
+    await omp
+      .runtime()
+      .failHeldPrompt(new Error("OMP RPC process exited with code 1 and signal null"));
+
+    expect(omp.turnFailures()).toEqual([
+      "The agent's process exited (code 1) before it started on your message. Send it again.",
+    ]);
+    expect(omp.runtimeLaunches()).toHaveLength(1);
+  });
+
+  test("fails the turn when the restarted process cannot continue it", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    await omp.requireStartTurn("work");
+    omp.runtime().beginTurn();
+    omp.failNextResume(new Error("Unknown command: resume"));
+    omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
+
+    await vi.waitFor(() =>
+      expect(omp.turnFailures()).toEqual([
+        "The agent's process exited (code 1), and Paseo could not continue the turn (Unknown command: resume). Send a message to try again.",
+      ]),
+    );
+    expect(omp.timeline().some((item) => item.type === "notification")).toBe(false);
+  });
+
+  test("completes a turn whose reply ended before the process died", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const { completion } = await omp.startPromptUntilProviderIdle("work", "done", {
+      isStreaming: true,
+      isCompacting: false,
+    });
+    omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
+
+    await completion;
+    expect(omp.completedTurnCount()).toBe(1);
+    expect(omp.turnFailures()).toEqual([]);
+    expect(omp.runtimeLaunches()).toHaveLength(1);
+  });
+
+  test("does not restart a process that Stop retired", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    await omp.requireStartTurn("work");
+    omp.runtime().beginTurn();
+    omp.processExit("OMP RPC process exited with code null and signal SIGKILL", {
+      code: null,
+      signal: "SIGKILL",
+      stopTimedOut: true,
+    });
+    await waitForImmediate();
+
+    expect(omp.canceledTurnCount()).toBe(1);
+    expect(omp.runtimeLaunches()).toHaveLength(1);
   });
 
   test("ignores a prompt rejection a previous OMP process left for a reused request id", async () => {
@@ -2074,23 +2176,28 @@ describe("OMP agent client and session", () => {
       status: "error",
       error: { message: "No API key found for anthropic." },
     });
-    omp.processExit("OMP RPC process exited with code 1 and signal null");
+    omp.processExit("OMP RPC process exited with code 1 and signal null", { code: 1 });
 
     await omp.runPromptWithoutTurnOnNextRuntime("/session", "req_1");
 
     expect(omp.runtimeLaunches()).toHaveLength(2);
-    expect(omp.turnFailures()).toEqual(["OMP RPC process exited with code 1 and signal null"]);
+    expect(omp.turnFailures()).toEqual([
+      "The agent's process exited (code 1). Send a message to restart it.",
+    ]);
     expect(omp.completedTurnCount()).toBe(1);
   });
 
   test("reports an immediate relaunch failure without retrying in a loop", async () => {
     const omp = new OmpHarness();
     await omp.start();
-    omp.processExit("OMP RPC process exited with code null and signal SIGKILL");
+    omp.processExit("OMP RPC process exited with code null and signal SIGKILL", {
+      code: null,
+      signal: "SIGKILL",
+    });
     omp.failNextStart(new Error("Bun failed during startup"));
     await omp.startTurn("continue");
     expect(omp.turnFailures()).toEqual([
-      "OMP RPC process exited with code null and signal SIGKILL",
+      "The agent's process was stopped (SIGKILL). Send a message to restart it.",
       "Bun failed during startup",
     ]);
     expect(omp.runtimeLaunches()).toHaveLength(1);

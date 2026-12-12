@@ -171,6 +171,8 @@ export class FakeOmpSession implements OmpRuntimeSession {
   abortError: Error | null = null;
   onAbort: (() => void) | null = null;
   private heldStateRequests: Array<() => void> | null = null;
+  resumeRequests = 0;
+  resumeError: Error | null = null;
   readonly canceledExtensionUiRequests: string[] = [];
   readonly extensionUiResponses: Array<{
     id: string;
@@ -449,6 +451,11 @@ export class FakeOmpSession implements OmpRuntimeSession {
   ): Promise<void> {
     this.steerRequests.push({ message, imageCount: images?.length ?? 0 });
     if (this.steerError) throw this.steerError;
+  }
+
+  async resume(): Promise<void> {
+    this.resumeRequests += 1;
+    if (this.resumeError) throw this.resumeError;
   }
 
   sendHostToolResult(result: OmpRpcHostToolResult): void {

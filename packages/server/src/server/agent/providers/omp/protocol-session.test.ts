@@ -12,6 +12,8 @@ function transportHarness() {
   const closeController = new AbortController();
   const requests: Array<{ command: Record<string, unknown>; timeoutMs: number | null }> = [];
   let response: unknown = { protocolVersion: 2 };
+  // OMP answers a command it does not know with an error response.
+  const unknownCommands = new Set<string>();
   const transport: OmpProtocolTransport = {
     onMessage(receiver) {
       receiveMessage = receiver;
@@ -22,6 +24,9 @@ function transportHarness() {
     closed: closeController.signal,
     async request(command, timeoutMs) {
       requests.push({ command, timeoutMs });
+      if (unknownCommands.has(String(command.type))) {
+        throw new Error(`Unknown command: ${String(command.type)}`);
+      }
       return response;
     },
   };
@@ -31,6 +36,9 @@ function transportHarness() {
     emitReady: (frame: Record<string, unknown>) => receiveMessage?.(frame),
     setResponse: (value: unknown) => {
       response = value;
+    },
+    rejectCommand: (type: string) => {
+      unknownCommands.add(type);
     },
     closeSubscribed: () => getEventListeners(transport.closed, "abort").length > 0,
   };
@@ -86,13 +94,37 @@ describe("establishOmpProtocol", () => {
     const negotiation = establishOmpProtocol(harness.transport, pino({ level: "silent" }));
     harness.emitReady(V2_READY);
     await negotiation;
-    expect(harness.requests).toEqual([
-      {
-        command: { type: "negotiate_protocol", protocolVersion: 2 },
-        timeoutMs: 30_000,
-      },
+    expect(harness.requests.map((request) => request.command.type)).toEqual([
+      "negotiate_protocol",
+      "set_event_filter",
     ]);
+    expect(harness.requests[0]).toEqual({
+      command: { type: "negotiate_protocol", protocolVersion: 2 },
+      timeoutMs: 30_000,
+    });
     expect(harness.closeSubscribed()).toBe(false);
+  });
+
+  it("asks OMP only for the events Paseo reads, without turn_end", async () => {
+    const harness = transportHarness();
+    const negotiation = establishOmpProtocol(harness.transport, pino({ level: "silent" }));
+    harness.emitReady(V2_READY);
+    await negotiation;
+    const events = harness.requests.find((request) => request.command.type === "set_event_filter")
+      ?.command.events;
+    expect(events).toEqual(
+      expect.arrayContaining(["message_update", "message_end", "tool_execution_end", "agent_end"]),
+    );
+    // turn_end repeats every tool result of the turn, and Paseo never reads it.
+    expect(events).not.toContain("turn_end");
+  });
+
+  it("starts when OMP has no event filter", async () => {
+    const harness = transportHarness();
+    harness.rejectCommand("set_event_filter");
+    const negotiation = establishOmpProtocol(harness.transport, pino({ level: "silent" }));
+    harness.emitReady(V2_READY);
+    await expect(negotiation).resolves.toBeUndefined();
   });
 
   it("uses the configured RPC timeout while waiting for a cold OMP", async () => {
@@ -137,7 +169,7 @@ describe("establishOmpProtocol", () => {
     const negotiation = establishOmpProtocol(harness.transport, pino({ level: "silent" }));
     harness.emitReady({ type: "ready" });
     await negotiation;
-    expect(harness.requests).toEqual([]);
+    expect(harness.requests.map((request) => request.command.type)).toEqual(["set_event_filter"]);
   });
 
   it("rejects a peer that does not confirm v2", async () => {

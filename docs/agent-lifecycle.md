@@ -104,8 +104,44 @@ workflows all live in the CLI process, and the completion notification that woul
 agent never arrives. A runtime that dies mid-turn is reported by whatever is draining its stream, but
 between turns nothing is watching, so the agent sits at `idle` looking healthy while its background
 work is gone. Report that exit as a turn failure so the agent lands in `error` with a timeline entry.
-Claude and OMP report exits between turns. OMP relaunches from its session file on the next prompt;
-the unfinished turn is lost.
+Claude and OMP report exits between turns. OMP relaunches from its session file on the next prompt.
+
+### OMP process recovery
+
+When an OMP process dies mid-turn, the OMP provider (`OmpAgentSession.handleProcessExit` in
+`packages/server/src/server/agent/providers/omp/agent.ts`) restarts it on the same session file and
+sends OMP's `resume` RPC, which continues the conversation without a visible user message. The turn
+keeps its id; the chat shows one warning line, such as "The agent's process exited (code 1). Paseo
+restarted it and continued." The raw exit code, signal and stderr go to the daemon log as
+`OMP process exited`.
+
+It does not restart when:
+
+- Stop retired the process, or the session closed (archive, daemon shutdown). Closing unsubscribes
+  before the process exits, so the exit never reaches the provider.
+- OMP had not taken the prompt yet. The chat asks you to send the message again.
+- The terminal `agent_end` had already arrived. The reply was complete, so the turn completes.
+- The agent is internal (`--no-session`): a restart has no conversation to continue.
+- The turn already restarted twice. The third exit fails the turn in plain words.
+
+`resume` needs OMP 19.1.0 or newer. On an older OMP the restart succeeds, `resume` fails, and the
+turn fails with "Paseo could not continue the turn".
+
+OMP spools output Paseo has not read and exits once 128 MiB waits (`RPC output spool limit of
+134217728 undelivered bytes exceeded` in `~/.omp/logs/`). One tool result goes out in every frame
+that carries it: `tool_execution_end`, `message_start`, `message_end`, `turn_end`, `agent_end`, each
+a third larger as protocol v2 base64 chunks. A bash call that ran `git worktree add` three times
+returned 22 MB of file-change cards, which came to 142 MiB. Paseo asks OMP only for the event types
+it parses (`set_event_filter` in `providers/omp/protocol-session.ts`), which drops `turn_end`. That
+keeps a result of that size under the limit, but a larger one can still crash OMP; recovery covers
+that case.
+
+Check route: start a daemon from your worktree (`npm run dev`), open an OMP chat, and send a prompt
+that runs `sleep 60`. While it runs, kill the chat's `omp` process (`pgrep -af "omp.*--mode rpc"`,
+then `kill -9 <pid>`; never one another agent owns). The chat shows "The agent's process was stopped
+(SIGKILL). Paseo restarted it and continued.", the turn keeps running, and the daemon log has an
+`OMP process exited` warning. Kill it between turns instead and the chat shows "The agent's process
+was stopped (SIGKILL). Send a message to restart it."
 
 ### Cancellation
 

@@ -540,6 +540,11 @@ function mapEntryMessage(entry: OmpSessionEntry): OmpAgentMessage | null {
       return null;
     }
     if (message.role === "developer") {
+      // OMP's own prompts (the resume directive, reminders) are hidden in OMP and in the live
+      // timeline.
+      if (message.synthetic === true) {
+        return null;
+      }
       const content = message.content;
       if (
         Array.isArray(content) &&

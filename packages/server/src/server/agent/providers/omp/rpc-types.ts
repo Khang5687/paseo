@@ -571,6 +571,10 @@ export const OmpRuntimeEventSchema = z.discriminatedUnion("type", [
       type: z.literal("process_exit"),
       error: z.string(),
       stopTimedOut: z.boolean().optional(),
+      code: z.number().nullable().optional(),
+      signal: z.string().nullable().optional(),
+      // Paseo closed the process because a frame was larger than it reads.
+      streamLimit: z.boolean().optional(),
     })
     .passthrough(),
   OmpSubagentLifecycleEventSchema,
@@ -599,6 +603,13 @@ export const OmpRuntimeEventSchema = z.discriminatedUnion("type", [
     })
     .passthrough(),
 ]);
+
+// The event types Paseo parses. OMP forwards only these session events (`set_event_filter`):
+// every frame Paseo would drop still costs OMP its full serialization, and `turn_end` repeats
+// each of the turn's tool results in full.
+export const OMP_HANDLED_EVENT_TYPES: readonly string[] = OmpRuntimeEventSchema.options.map(
+  (option) => option.shape.type.value,
+);
 
 const OmpCommandBase = { id: z.string().optional() };
 export const OmpRpcCommandSchema = z.discriminatedUnion("type", [
@@ -656,6 +667,8 @@ export const OmpRpcCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("handoff"),
     customInstructions: z.string().optional(),
   }),
+  // OMP 19.1.0+: continue the conversation, as the TUI's `.`, with no visible user message.
+  z.object({ ...OmpCommandBase, type: z.literal("resume") }),
 ]);
 
 export const OmpPromptAckSchema = z

@@ -537,6 +537,22 @@ function isOmpSteerTransportFailure(error: unknown): boolean {
   );
 }
 
+// An OMP process that dies mid-turn is restarted on its session file and the turn continued,
+// at most this many times per turn.
+const OMP_MAX_TURN_RECOVERIES = 2;
+
+type OmpProcessExitEvent = Extract<OmpRuntimeEvent, { type: "process_exit" }>;
+
+// The chat gets plain words; the raw exit and stderr go to the daemon log.
+function describeOmpProcessExit(event: OmpProcessExitEvent): string {
+  if (event.streamLimit) {
+    return "The agent's process sent a message too large to read, so Paseo stopped it";
+  }
+  if (event.signal) return `The agent's process was stopped (${event.signal})`;
+  if (typeof event.code === "number") return `The agent's process exited (code ${event.code})`;
+  return "The agent's process stopped";
+}
+
 function hasOmpFastMode(state: OmpSessionState): boolean {
   return typeof state.fastModeEnabled === "boolean" && typeof state.fastModeActive === "boolean";
 }
@@ -754,6 +770,10 @@ export class OmpAgentSession implements AgentSession {
   private activeTurnTerminalAssistantMessage: OmpAgentMessage | null = null;
   // Set while the run has ended to wait on async work; holds what completes the turn.
   private messagesAwaitingAsyncWork: OmpAgentMessage[] | null = null;
+  // Set once a terminal agent_end arrives; only the idle check is left before the turn completes.
+  private turnEndMessages: OmpAgentMessage[] | null = null;
+  // Process restarts in the active turn (OMP_MAX_TURN_RECOVERIES).
+  private turnRecoveries = 0;
   private activeTurnStarted = false;
   private outOfBandTurnStartAnnounced = false;
   private activeTurnHasUserMessage = false;
@@ -977,6 +997,8 @@ export class OmpAgentSession implements AgentSession {
     this.activeAssistantContent.reset();
     this.activeTurnTerminalAssistantMessage = null;
     this.messagesAwaitingAsyncWork = null;
+    this.turnEndMessages = null;
+    this.turnRecoveries = 0;
     this.activeTurnStarted = false;
     this.outOfBandTurnStartAnnounced = false;
     this.activeTurnHasUserMessage = false;
@@ -1020,30 +1042,35 @@ export class OmpAgentSession implements AgentSession {
           return;
         }
       } catch (error) {
-        if (this.activeTurnId !== turnId) {
-          return;
-        }
-        this.usagePoller.stopTurn();
-        this.resetActiveTurn({ terminalizeWork: true });
-        if (isOmpRequestAbortError(error)) {
-          this.emit({
-            type: "turn_canceled",
-            provider: this.provider,
-            turnId,
-            reason: toDiagnosticErrorMessage(error),
-          });
-          return;
-        }
-        this.emit({
-          type: "turn_failed",
-          provider: this.provider,
-          turnId,
-          error: toDiagnosticErrorMessage(error),
-        });
+        this.failPromptRequest(turnId, error);
       }
     })();
 
     return { turnId };
+  }
+
+  private failPromptRequest(turnId: string, error: unknown): void {
+    // A process exit restarts the turn itself once OMP had taken the prompt.
+    if (this.activeTurnId !== turnId || this.turnRecoveries > 0) {
+      return;
+    }
+    this.usagePoller.stopTurn();
+    this.resetActiveTurn({ terminalizeWork: true });
+    if (isOmpRequestAbortError(error)) {
+      this.emit({
+        type: "turn_canceled",
+        provider: this.provider,
+        turnId,
+        reason: toDiagnosticErrorMessage(error),
+      });
+      return;
+    }
+    this.emit({
+      type: "turn_failed",
+      provider: this.provider,
+      turnId,
+      error: toDiagnosticErrorMessage(error),
+    });
   }
 
   async steerActiveTurn(
@@ -1463,6 +1490,8 @@ export class OmpAgentSession implements AgentSession {
     this.activeAssistantMessageId = null;
     this.activeTurnTerminalAssistantMessage = null;
     this.messagesAwaitingAsyncWork = null;
+    this.turnEndMessages = null;
+    this.turnRecoveries = 0;
     this.activeTurnStarted = false;
     this.outOfBandTurnStartAnnounced = false;
     this.activeTurnHasUserMessage = false;
@@ -2097,7 +2126,7 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     if (isProcessExitEvent(event)) {
-      this.handleProcessExit(event.error, event.stopTimedOut === true);
+      this.handleProcessExit(event);
       return;
     }
     if (event.type === "command_output") {
@@ -2147,27 +2176,134 @@ export class OmpAgentSession implements AgentSession {
     this.logger.debug({ event }, "Dropped unknown OMP runtime event");
   }
 
-  private handleProcessExit(error: string, stopped = false): void {
+  private handleProcessExit(event: OmpProcessExitEvent): void {
+    const stopped = event.stopTimedOut === true;
+    const turnId = this.activeTurnId;
+    this.logger.warn(
+      {
+        code: event.code,
+        signal: event.signal,
+        error: event.error,
+        stopTimedOut: stopped,
+        turnId,
+        sessionFile: this.state.sessionFile,
+      },
+      "OMP process exited",
+    );
     this.runtimeDead = true;
     void this.hostTools?.close();
-    this.usagePoller.stopTurn();
     this.clearBackgroundWork();
-    if (!this.activeTurnId) {
+    if (turnId && !stopped && this.turnEndMessages) {
+      // The reply had ended; only the idle check was left.
+      this.completeTurn(turnId, this.turnEndMessages);
+      this.subagentIndex.clear(this.runtimeSession);
+      return;
+    }
+    this.usagePoller.stopTurn();
+    const reason = describeOmpProcessExit(event);
+    if (!turnId) {
       this.flushActiveAssistantContent(undefined);
       this.activeAssistantMessageId = null;
       this.terminalizeActiveWork();
       this.subagentIndex.clear(this.runtimeSession);
-      if (!stopped) this.emit({ type: "turn_failed", provider: this.provider, error });
+      if (!stopped) {
+        this.emit({
+          type: "turn_failed",
+          provider: this.provider,
+          error: `${reason}. Send a message to restart it.`,
+        });
+      }
       return;
     }
-    const turnId = this.activeTurnId;
-    this.resetActiveTurn({ terminalizeWork: true, turnId });
+    if (stopped) {
+      this.resetActiveTurn({ terminalizeWork: true, turnId });
+      this.subagentIndex.clear(this.runtimeSession);
+      this.emit({ type: "turn_canceled", provider: this.provider, turnId, reason: "interrupted" });
+      return;
+    }
+    const failure = this.turnRecoveryRefusal(reason);
+    if (failure) {
+      this.resetActiveTurn({ terminalizeWork: true, turnId });
+      this.subagentIndex.clear(this.runtimeSession);
+      this.emit({ type: "turn_failed", provider: this.provider, turnId, error: failure });
+      return;
+    }
+    void this.recoverTurn(turnId, reason);
+  }
+
+  // Why a turn whose process died cannot be continued, as the message the chat shows.
+  private turnRecoveryRefusal(reason: string): string | null {
+    // Without a session file the restart starts a new conversation with nothing to continue.
+    if (this.config.internal || !this.state.sessionFile) {
+      return `${reason}. Send a message to restart it.`;
+    }
+    // OMP never took the prompt, so the conversation holds nothing of this turn to continue.
+    if (!this.activeTurnStarted && this.activePromptRequestId === null) {
+      return `${reason} before it started on your message. Send it again.`;
+    }
+    if (this.activePromptAgentInvoked === false) {
+      return `${reason}. Send a message to restart it.`;
+    }
+    if (this.turnRecoveries >= OMP_MAX_TURN_RECOVERIES) {
+      return `${reason} again after Paseo restarted it ${OMP_MAX_TURN_RECOVERIES} times in this turn. Send a message to continue.`;
+    }
+    return null;
+  }
+
+  /**
+   * Restarts OMP on the same session file and continues the turn with OMP's `resume`, which adds
+   * no user message. The turn keeps its id, so the chat sees one turn with one notice line.
+   */
+  private async recoverTurn(turnId: string, reason: string): Promise<void> {
+    const attempt = ++this.turnRecoveries;
+    this.flushActiveAssistantContent(turnId);
+    this.activeAssistantMessageId = null;
+    this.activeTurnTerminalAssistantMessage = null;
+    this.messagesAwaitingAsyncWork = null;
+    this.activePromptRequestId = null;
+    this.terminalizeActiveWork();
     this.subagentIndex.clear(this.runtimeSession);
-    this.emit(
-      stopped
-        ? { type: "turn_canceled", provider: this.provider, turnId, reason: "interrupted" }
-        : { type: "turn_failed", provider: this.provider, turnId, error },
-    );
+    // The dead process cannot take an answer; the continued turn asks again if it still needs one.
+    for (const requestId of this.pendingExtensionUiRequests.keys()) {
+      this.emit({
+        type: "permission_resolved",
+        provider: this.provider,
+        requestId,
+        resolution: { behavior: "deny", message: reason },
+        turnId,
+      });
+    }
+    this.clearPendingExtensionUiRequests();
+    try {
+      await this.replaceRuntime(this.currentModeId ?? "full");
+      // A Stop, close or newer restart during the restart owns the turn now.
+      if (this.closed || this.activeTurnId !== turnId || this.turnRecoveries !== attempt) return;
+      this.lastProviderActivityAt = Date.now();
+      this.usagePoller.startTurn();
+      await this.runtimeSession.resume();
+      if (this.closed || this.activeTurnId !== turnId || this.turnRecoveries !== attempt) return;
+      this.emit({
+        type: "timeline",
+        provider: this.provider,
+        turnId,
+        item: {
+          type: "notification",
+          level: "warning",
+          message: `${reason}. Paseo restarted it and continued.`,
+        },
+      });
+    } catch (error) {
+      if (this.closed || this.activeTurnId !== turnId || this.turnRecoveries !== attempt) return;
+      this.logger.warn({ err: error, turnId }, "OMP turn recovery failed");
+      this.usagePoller.stopTurn();
+      this.resetActiveTurn({ terminalizeWork: true, turnId });
+      this.emit({
+        type: "turn_failed",
+        provider: this.provider,
+        turnId,
+        error: `${reason}, and Paseo could not continue the turn (${toDiagnosticErrorMessage(error).split("\n", 1)[0]}). Send a message to try again.`,
+      });
+    }
   }
 
   private handleAgentEnd(
@@ -2196,6 +2332,7 @@ export class OmpAgentSession implements AgentSession {
       return;
     }
     this.flushActiveAssistantContent(turnId);
+    this.turnEndMessages = terminalMessages;
     // A state request is processed after OMP's RPC loop becomes promptable,
     // so do not advertise Paseo idle until it reports that transition.
     void this.completeTurnAfterProviderIdle(turnId, terminalMessages);
@@ -2207,6 +2344,7 @@ export class OmpAgentSession implements AgentSession {
     switch (event.type) {
       case "agent_start":
         this.messagesAwaitingAsyncWork = null;
+        this.turnEndMessages = null;
         this.activeTurnStarted = true;
         this.clearNoTurnBuffers();
         this.emit({
