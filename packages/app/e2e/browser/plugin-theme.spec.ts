@@ -125,7 +125,7 @@ test("keeps plugin workspace timestamps readable on state surfaces and honors ov
     const hoveredRow = page.getByTestId(
       `sidebar-workspace-row-${getServerId()}:${hovered.workspaceId}`,
     );
-    await expect(selectedRow).toHaveAttribute("aria-selected", "true", { timeout: 30_000 });
+    await expect(selectedRow).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
     await page.mouse.move(0, 0);
     await expect(selectedRow).toHaveCSS("background-color", "rgb(33, 58, 66)");
     await expectTimestampContrast(selectedRow);

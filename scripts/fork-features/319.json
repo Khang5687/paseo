@@ -1,0 +1,20 @@
+{
+  "pr": 319,
+  "title": "fix: clear six QA leftovers (sidebar aria, schedule host hint, run card answer width, two tests, create_agent error)",
+  "tests": [
+    "packages/app/src/shell-layout/shell-layout.browser.test.tsx",
+    "packages/server/src/server/agent/providers/claude/agent.test.ts",
+    "packages/app/src/hosts/host-name-hints.test.ts",
+    "packages/server/src/server/agent/mcp-server.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/sidebar-workspace-selection.spec.ts",
+    "packages/app/e2e/browser/plugin-project-rail.spec.ts",
+    "packages/app/e2e/browser/settings-navigation.spec.ts",
+    "packages/app/e2e/browser/sidebar-reorder.spec.ts",
+    "packages/app/e2e/browser/sidebar-archived-group.spec.ts",
+    "packages/app/e2e/browser/plugin-theme.spec.ts",
+    "packages/app/e2e/browser/schedules-project-target.spec.ts",
+    "packages/app/e2e/browser/code-run.spec.ts"
+  ]
+}
