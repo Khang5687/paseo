@@ -247,7 +247,10 @@ export function ArchivedRow({
           disabled={unarchiving}
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel}
-          aria-selected={selected}
+          // The web marks the open chat as the current page: `aria-selected` is not allowed on a
+          // button. Native keeps the selected state, which screen readers announce.
+          aria-selected={isWeb ? undefined : selected}
+          aria-current={isWeb && selected ? "page" : undefined}
           style={rowStyle}
           highlightStyle={styles.rowSelected}
           onHighlightChange={setIsHighlighted}

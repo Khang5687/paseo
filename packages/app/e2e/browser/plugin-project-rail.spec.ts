@@ -90,7 +90,7 @@ test("plugin rail buttons open their screen, badges show on the rail and the pho
     await test.step("pressing it opens the screen and selects the button", async () => {
       await page.getByTestId(RAIL_BUTTON).click();
       await expect(page.getByText("Accounts screen body")).toBeVisible();
-      await expect(page.getByTestId(RAIL_BUTTON)).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId(RAIL_BUTTON)).toHaveAttribute("aria-current", "page");
       await page.screenshot({ path: info.outputPath("desktop-rail.png") });
     });
 

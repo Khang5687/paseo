@@ -1830,7 +1830,7 @@ describe("create_agent MCP tool", () => {
 
     expect(parsed.success).toBe(true);
     await expect(tool.handler(parsed.data)).rejects.toThrow(
-      "relationship and workspace must be provided together",
+      "Pass workspaceId for an existing workspace",
     );
   });
 
@@ -9340,6 +9340,47 @@ it("rejects hidden agent-worktree placement and directs callers to workspace cre
       baseBranch: "main",
     }),
   ).rejects.toThrow("create_workspace");
+});
+
+it("tells a create_agent caller with cwd what to pass instead", async () => {
+  const { agentManager, agentStorage, spies } = createTestDeps();
+  spies.agentManager.getAgent.mockReturnValue({
+    id: "parent-agent",
+    config: {},
+    cwd: process.cwd(),
+    workspaceId: "wks_parent",
+    provider: "codex",
+    currentModeId: "full-access",
+  } as ManagedAgent);
+  const input = { provider: "codex/gpt-5.4", title: "Helper", initialPrompt: "test" };
+  const createAgentTool = async (callerAgentId?: string) =>
+    registeredTool(
+      await createAgentMcpServer({
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        callerAgentId,
+        logger: createTestLogger(),
+      }),
+      "create_agent",
+    );
+
+  const agentScoped = await createAgentTool("parent-agent");
+  for (const placement of [{ cwd: "/tmp" }, { cwd: "/tmp", detached: true }]) {
+    const error = await agentScoped.handler({ ...input, ...placement }).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(PaseoToolInputError);
+    expect((error as Error).message).toContain("workspaceId");
+    expect((error as Error).message).toContain("paseo run --cwd");
+    // The old message asked for the removed relationship/workspace fields.
+    expect((error as Error).message).not.toContain("expected object");
+  }
+
+  const topLevel = await createAgentTool();
+  const error = await topLevel
+    .handler({ ...input, cwd: "/tmp", workspaceId: "wks_x" })
+    .catch((e: Error) => e);
+  expect((error as Error).message).toContain("paseo run --cwd");
+  expect((error as Error).message).not.toContain("Unrecognized key");
 });
 
 describe("local durable finish subscription MCP wiring", () => {

@@ -434,7 +434,7 @@ metroTest("a host that cannot list archived workspaces adds no group", async ({ 
       );
       await expect(row).toBeVisible({ timeout: 60_000 });
       await row.click();
-      await expect(row).toHaveAttribute("aria-selected", "true");
+      await expect(row).toHaveAttribute("aria-current", "page");
       await expect(archivedHeader(page)).toHaveCount(0);
     } finally {
       await seeded.cleanup();
