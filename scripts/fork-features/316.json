@@ -1,0 +1,6 @@
+{
+  "pr": 316,
+  "title": "feat(app): multi-line answers in the Run card",
+  "tests": ["packages/app/src/code-run/runner.test.ts"],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}
