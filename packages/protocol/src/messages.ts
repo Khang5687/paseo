@@ -5458,6 +5458,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(chatTerminals): added after v0.17.5, remove gate after 2027-11-27.
         // Hosts with it keep `ownerAgentId` on terminals and answer `terminal.owner.set`.
         chatTerminals: z.boolean().optional(),
+        // COMPAT(terminalSecretInput): added after v0.20.3, remove gate after 2027-12-12.
+        // Hosts with it report `secretInput` on terminals and terminal captures.
+        terminalSecretInput: z.boolean().optional(),
         // COMPAT(workspaceBaseBranch): added after v0.11.2, remove gate after 2027-10-14.
         workspaceBaseBranch: z.boolean().optional(),
         // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.
@@ -9345,6 +9348,9 @@ const TerminalInfoSchema = z.object({
   title: z.string().optional(),
   ownerAgentId: z.string().optional(),
   activity: TerminalActivitySchema.nullable().optional(),
+  // True while the program reads a hidden line (echo off in canonical mode: sudo, `read -s`).
+  // Absent otherwise, including when the pty cannot tell (raw mode under ssh or tmux, Windows).
+  secretInput: z.boolean().optional(),
 });
 
 export const TerminalCellSchema = z.object({
@@ -9467,6 +9473,9 @@ export const CaptureTerminalResponseSchema = z.object({
     terminalId: z.string(),
     lines: z.array(z.string()),
     totalLines: z.number().int().nonnegative(),
+    // Tri-state, unlike the terminal list: false when the program reads a visible line, absent
+    // when the pty cannot tell (raw mode under ssh or tmux, Windows, older hosts).
+    secretInput: z.boolean().optional(),
     requestId: z.string(),
   }),
 });

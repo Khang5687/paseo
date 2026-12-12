@@ -109,6 +109,28 @@ class TerminalInputConnectionTest {
   }
 
   @Test
+  fun editorInfoAsksForAPasswordKeyboardOnlyWhileInputIsSecret() {
+    instrumentation.runOnMainSync {
+      val view = PaseoTerminalInputView.createForTest(instrumentation.targetContext)
+      view.setSecure(true)
+      val secret = EditorInfo()
+      view.onCreateInputConnection(secret)
+      assertEquals(
+        InputType.TYPE_CLASS_TEXT or
+          InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+          InputType.TYPE_TEXT_VARIATION_PASSWORD,
+        secret.inputType,
+      )
+      assertNotEquals(0, secret.imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
+
+      view.setSecure(false)
+      val shown = EditorInfo()
+      view.onCreateInputConnection(shown)
+      assertEquals(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, shown.inputType)
+    }
+  }
+
+  @Test
   fun batchedCommitTextAndSetComposingTextDoNotDoubleCharacters() {
     withInputHarness { _, ic, _, terminal ->
       ic.typeLikeGboard("abcd")

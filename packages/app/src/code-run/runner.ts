@@ -190,7 +190,12 @@ export function observeCodeRun(input: {
         complete: result.totalLines <= CAPTURE_LINES,
         settled,
       });
-      setCodeRunLive(key, { kind: "output", lines: output.lines, screen: output.screen });
+      setCodeRunLive(key, {
+        kind: "output",
+        lines: output.lines,
+        screen: output.screen,
+        secretInput: result.secretInput,
+      });
       // A program that drew its screen and now waits (a password prompt in tmux) prints
       // nothing more, so look once more when the screen starts to count as the command's.
       if (!settled && output.lines.length === 0 && output.exitCode === null && !settleTimer) {

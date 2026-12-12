@@ -145,23 +145,47 @@ export function readRunOutput(input: {
   return { lines: output, exitCode, durationSeconds, screen: false };
 }
 
-/** What the command is waiting for, read from the line it last printed. */
-export type RunPrompt = { kind: "password"; sudo: boolean } | { kind: "confirm" } | null;
+/**
+ * What the command is waiting for. `named`: the printed line says password, so the field can
+ * say so too; a hidden line the pty reported with no such word gets a plain masked field.
+ */
+export type RunPrompt =
+  | { kind: "password"; sudo: boolean; named: boolean }
+  | { kind: "confirm" }
+  | null;
 
 const CONFIRM_PROMPT = /\[y\/n\]|\(y\/n\)|\[yes\/no\]|\(yes\/no\)|continue\?/i;
 
 /**
- * `screen` output is a whole screen whose bottom row is often the program's own status bar
- * (tmux), so the prompt may sit on the last text line above it.
+ * Reads the prompt from the line the command last printed. `screen` output is a whole screen
+ * whose bottom row is often the program's own status bar (tmux), so the prompt may sit on the
+ * last text line above it.
  */
 export function readRunPrompt(lines: readonly string[], screen = false): RunPrompt {
   const textLines = lines.filter((line) => line.trim() !== "");
   const candidates = screen ? textLines.slice(-2).toReversed() : textLines.slice(-1);
   for (const line of candidates) {
-    if (PASSWORD_PROMPT.test(line)) return { kind: "password", sudo: /\[sudo\]/i.test(line) };
+    if (PASSWORD_PROMPT.test(line))
+      return { kind: "password", sudo: /\[sudo\]/i.test(line), named: true };
     if (CONFIRM_PROMPT.test(line)) return { kind: "confirm" };
   }
   return null;
+}
+
+/**
+ * The pty's echo flag beats the printed line when the host reads it (`secretInput` from a
+ * capture). The text guess decides only when the pty cannot tell: raw mode (a password asked
+ * inside ssh or tmux) or a host without the reading.
+ */
+export function resolveRunPrompt(input: {
+  lines: readonly string[];
+  screen: boolean;
+  secretInput: boolean | undefined;
+}): RunPrompt {
+  const guess = readRunPrompt(input.lines, input.screen);
+  if (input.secretInput === undefined) return guess;
+  if (!input.secretInput) return guess?.kind === "password" ? null : guess;
+  return guess?.kind === "password" ? guess : { kind: "password", sudo: false, named: false };
 }
 
 /** Commands worth a second look before the tap: elevated, or deleting recursively. */

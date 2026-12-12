@@ -23,6 +23,7 @@ class PaseoTerminalModule : Module() {
 
     View(PaseoTerminalInputView::class) {
       Events("onTerminalInput", "onTerminalKey", "onFocusChange")
+      Prop("secure") { view: PaseoTerminalInputView, secure: Boolean -> view.setSecure(secure) }
 
       AsyncFunction("focusInput") { view: PaseoTerminalInputView -> view.focusInput() }
       AsyncFunction("showKeyboard") { view: PaseoTerminalInputView -> view.showKeyboard() }

@@ -126,6 +126,9 @@ row layout, they check that the terminal input asks the keyboard not to learn wh
 (`IME_FLAG_NO_PERSONALIZED_LEARNING`), so passwords typed at a prompt stay out of Gboard's
 suggestions in other apps. React Native's TextInput has no prop for that flag, and it replaces
 `imeOptions` when `returnKeyType` or `disableFullscreenUI` is set, so the terminal input sets neither.
+While the program reads with echo off, the input also asks for a password keyboard
+(`TYPE_TEXT_VARIATION_PASSWORD`, see [Hidden input](terminal-worker.md#hidden-input)); the tests check
+it turns on and off.
 
 Run the display density regression tests the same way:
 

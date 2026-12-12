@@ -53,7 +53,7 @@ import {
   commandRisk,
   formatRunDuration,
   formatRunReport,
-  readRunPrompt,
+  resolveRunPrompt,
   type RunPrompt,
 } from "./command";
 import { fitField } from "./fit";
@@ -338,6 +338,7 @@ function RunSession({
   const [expanded, setExpanded] = useState(status.kind !== "exited" || status.exitCode !== 0);
   const lines = outputLines(live);
   const screen = live?.kind === "output" && live.screen === true;
+  const secretInput = live?.kind === "output" ? live.secretInput : undefined;
   useRunObservation({ runKey, serverId, record, client, enabled: !terminalClosed });
 
   const openTerminal = useCallback(() => {
@@ -433,6 +434,7 @@ function RunSession({
           client={client}
           lines={lines}
           screen={screen}
+          secretInput={secretInput}
         />
       ) : null}
       {!running && expanded ? (
@@ -557,12 +559,14 @@ interface RunControlsProps {
   lines: readonly string[];
   /** `lines` is a full screen the command drew, not its printed output. */
   screen: boolean;
+  /** The host's pty reading: true while the command reads a hidden line, absent when unknown. */
+  secretInput: boolean | undefined;
 }
 
 /** Everything a running command can be asked for: an answer, a quick choice, or a key. */
-function RunControls({ runKey, record, client, lines, screen }: RunControlsProps) {
+function RunControls({ runKey, record, client, lines, screen, secretInput }: RunControlsProps) {
   const { t } = useTranslation();
-  const prompt = readRunPrompt(lines, screen);
+  const prompt = resolveRunPrompt({ lines, screen, secretInput });
   const answer = useCallback(
     (text: string) => {
       if (client) answerCodeRun(client, record, text);
@@ -676,7 +680,7 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
   }, []);
   const toggleRevealed = useCallback(() => setRevealed((shown) => !shown), []);
   let label: string | null = null;
-  if (prompt?.kind === "password")
+  if (prompt?.kind === "password" && prompt.named)
     label = prompt.sudo ? t("codeRun.prompt.sudoPassword") : t("codeRun.prompt.password");
   const placeholder = label ?? t("codeRun.answerPlaceholder");
   const lineProps = secret

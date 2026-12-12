@@ -1,0 +1,10 @@
+{
+  "pr": 318,
+  "title": "feat(server): mask terminal input while the program reads with echo off",
+  "tests": [
+    "packages/server/src/terminal/terminal-secret-input.test.ts",
+    "packages/server/src/terminal/terminal.posix.test.ts",
+    "packages/app/src/code-run/command.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

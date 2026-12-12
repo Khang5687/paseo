@@ -125,6 +125,7 @@ import {
 } from "@/terminal/notes/terminal-pane-notes";
 import { shouldRouteWorkspaceUrlToProxiedBrowser } from "@/desktop/browser/proxy";
 import { openExternalUrl } from "@/utils/open-external-url";
+import { useTerminalSecretInput } from "@/terminal/use-terminal-secret-input";
 
 interface TerminalPaneProps {
   serverId: string;
@@ -303,6 +304,12 @@ export function TerminalPane({
   const { theme } = useUnistyles();
   const { settings } = useAppSettings();
   const xtermTheme = useMemo(() => toXtermTheme(theme.colors.terminal), [theme]);
+  const secretInput = useTerminalSecretInput({
+    serverId,
+    workspaceDirectory: cwd,
+    workspaceId,
+    terminalId,
+  });
   const {
     foreground: terminalForeground,
     background: terminalBackground,
@@ -1325,6 +1332,7 @@ export function TerminalPane({
             fontSize={settings.codeFontSize}
             keyboardInset={keyboardInset}
             isKeyboardVisible={isKeyboardVisible}
+            secretInput={secretInput}
             swipeGesturesEnabled={swipeGesturesEnabled}
             onRendererReadyChange={handleRendererReadyChange}
             onSwipeRight={handleSwipeRight}

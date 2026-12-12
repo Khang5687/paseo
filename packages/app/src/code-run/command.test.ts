@@ -6,6 +6,7 @@ import {
   formatRunReport,
   readRunOutput,
   readRunPrompt,
+  resolveRunPrompt,
   shellFenceCommand,
 } from "./command";
 
@@ -149,11 +150,13 @@ describe("readRunPrompt", () => {
     expect(readRunPrompt(["Building", "[sudo] password for khang:"])).toEqual({
       kind: "password",
       sudo: true,
+      named: true,
     });
-    expect(readRunPrompt(["Password:"])).toEqual({ kind: "password", sudo: false });
+    expect(readRunPrompt(["Password:"])).toEqual({ kind: "password", sudo: false, named: true });
     expect(readRunPrompt(["Enter passphrase for key '/Users/me/.ssh/id_ed25519':"])).toEqual({
       kind: "password",
       sudo: false,
+      named: true,
     });
   });
 
@@ -169,8 +172,39 @@ describe("readRunPrompt", () => {
 
   it("finds a prompt above a full-screen program's status bar", () => {
     const tmux = ["[sudo] password for k:", "", '[chain] 0:sudo*  "omen" 06:12'];
-    expect(readRunPrompt(tmux, true)).toEqual({ kind: "password", sudo: true });
+    expect(readRunPrompt(tmux, true)).toEqual({ kind: "password", sudo: true, named: true });
     expect(readRunPrompt(tmux)).toBeNull();
+  });
+});
+
+describe("resolveRunPrompt", () => {
+  const resolve = (lines: string[], secretInput: boolean | undefined) =>
+    resolveRunPrompt({ lines, screen: false, secretInput });
+
+  it("masks a hidden line the printed text does not call a password", () => {
+    expect(resolve(["2FA key:"], true)).toEqual({ kind: "password", sudo: false, named: false });
+  });
+
+  it("keeps the sudo label when the pty and the text agree", () => {
+    expect(resolve(["[sudo] password for k:"], true)).toEqual({
+      kind: "password",
+      sudo: true,
+      named: true,
+    });
+  });
+
+  it("shows a visible line the text guess would have masked", () => {
+    expect(resolve(["Password reset done, type your name:"], false)).toBeNull();
+    expect(resolve(["Proceed? [y/N]"], false)).toEqual({ kind: "confirm" });
+  });
+
+  it("falls back to the text guess when the pty cannot tell", () => {
+    expect(resolve(["[sudo] password for k:"], undefined)).toEqual({
+      kind: "password",
+      sudo: true,
+      named: true,
+    });
+    expect(resolve(["2FA key:"], undefined)).toBeNull();
   });
 });
 

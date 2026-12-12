@@ -325,12 +325,14 @@ export class TerminalSessionController {
     const title = terminal.getTitle();
     const activity = terminal.getActivity();
     const ownerAgentId = terminal.getOwnerAgentId();
+    const secretInput = terminal.isSecretInput?.() === true;
     return {
       id: terminal.id,
       name: terminal.name,
       workspaceId: terminal.workspaceId,
       ...(title ? { title } : {}),
       ...(ownerAgentId ? { ownerAgentId } : {}),
+      ...(secretInput ? { secretInput } : {}),
       activity,
       createdAt: terminal.createdAt ?? null,
       isScript: this.options.isScriptTerminal?.(terminal) ?? false,
@@ -925,6 +927,7 @@ export class TerminalSessionController {
           terminalId: msg.terminalId,
           lines: capture.lines,
           totalLines: capture.totalLines,
+          ...(capture.secretInput === undefined ? {} : { secretInput: capture.secretInput }),
           requestId: msg.requestId,
         },
       });

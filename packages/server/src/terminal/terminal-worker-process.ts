@@ -25,6 +25,7 @@ import {
   TERMINAL_WORKER_PROTOCOL_VERSION,
   type TerminalWorkerHello,
   type TerminalWorkerHelloAck,
+  type TerminalWorkerCaptureResult,
   type TerminalWorkerListResult,
   type TerminalWorkerRequest,
   type TerminalWorkerToParentMessage,
@@ -265,6 +266,7 @@ function runWorker(argv: string[]): void {
   function terminalMetadata(session: LocalTerminalSession) {
     const ownerAgentId = session.getOwnerAgentId();
     const defaultColors = session.getDefaultColors?.();
+    const secretInput = session.isSecretInput();
     return {
       ...session.getSize(),
       createdAt: session.createdAt,
@@ -272,6 +274,7 @@ function runWorker(argv: string[]): void {
       title: session.getTitle(),
       ...(ownerAgentId ? { ownerAgentId } : {}),
       ...(defaultColors ? { defaultColors } : {}),
+      ...(secretInput ? { secretInput } : {}),
     };
   }
 
@@ -402,6 +405,14 @@ function runWorker(argv: string[]): void {
         previous: transition.previous,
       });
     });
+    const unsubscribeSecretInput = session.onSecretInputChange((secretInput) => {
+      outputCoalescer.flush();
+      sendToController({
+        type: "terminalSecretInputChange",
+        terminalId: session.id,
+        secretInput,
+      });
+    });
 
     unsubscribeByTerminalId.set(session.id, [
       unsubscribeMessage,
@@ -409,6 +420,7 @@ function runWorker(argv: string[]): void {
       unsubscribeTitle,
       unsubscribeCommandFinished,
       unsubscribeActivity,
+      unsubscribeSecretInput,
     ]);
   }
 
@@ -586,13 +598,17 @@ function runWorker(argv: string[]): void {
 
       case "captureTerminal": {
         const session = manager.getTerminal(message.terminalId);
-        const result = session
+        // The settings are read first: a prompt on screen is printed after echo goes off.
+        const secretInput = session ? await session.refreshSecretInput() : null;
+        const lines = session
           ? session.captureLines({
               start: message.start,
               end: message.end,
               stripAnsi: message.stripAnsi,
             })
           : { lines: [], totalLines: 0 };
+        const result: TerminalWorkerCaptureResult =
+          secretInput === null ? lines : { ...lines, secretInput };
         sendToController({
           type: "response",
           requestId: message.requestId,
