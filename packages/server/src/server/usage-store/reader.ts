@@ -176,7 +176,11 @@ export class UsageStoreReader {
     return this.present;
   }
 
-  /** Checks for the file now and every `intervalMs`; `onChange` runs when it appears or goes. */
+  /**
+   * Checks for the file now, then every `intervalMs`; `onChange` runs when it appears or goes
+   * after the first check. The first check only sets the starting state: the daemon makes it
+   * while it starts, before it accepts connections, so no client has the old value yet.
+   */
   async watch(onChange: () => void, intervalMs = 60_000): Promise<void> {
     const check = async () => {
       const present = (await this.signature()) !== null;
@@ -186,7 +190,7 @@ export class UsageStoreReader {
     };
     this.watchTimer ??= setInterval(() => void check(), intervalMs);
     this.watchTimer.unref?.();
-    await check();
+    this.present = (await this.signature()) !== null;
   }
 
   close(): void {
