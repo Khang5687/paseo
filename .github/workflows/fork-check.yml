@@ -58,6 +58,10 @@ jobs:
       - name: Build native app dependency
         run: npm run build --workspace=@getpaseo/expo-two-way-audio
 
+      # The provider unit tests resolve the real CLIs (Claude binary resolution, Claude restart).
+      - name: Install agent CLIs for provider tests
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+
       - name: Typecheck, lint and unit tests of every fork feature
         run: |
           mkdir -p fork-check-results
