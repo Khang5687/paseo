@@ -92,7 +92,7 @@ export const UsageStoreWaitSchema = z.object({
   asked: z.string(),
   /** Empty while the question is still open. */
   answered: z.string(),
-  /** Seconds it waited inside the requested days. */
+  /** Seconds from asked to answered, or to now while open. */
   waitedS: z.number(),
 });
 export type UsageStoreWait = z.infer<typeof UsageStoreWaitSchema>;
@@ -120,9 +120,13 @@ export const UsageStoreReportSchema = z.object({
     typicalRunS: z.number().nullable(),
   }),
   waits: z.object({
-    /** Seconds questions sat open inside the requested days. */
-    totalS: z.number(),
-    /** Longest first, at most 10. */
+    /** Median seconds to answer, over questions answered in the requested days; null with none. */
+    answeredMedianS: z.number().nullable(),
+    /** Questions still open now. */
+    open: z.number(),
+    /** How long the oldest open question has waited; null with none open. */
+    oldestOpenS: z.number().nullable(),
+    /** Longest first, at most 10: answered in the requested days, or still open. */
     longest: z.array(UsageStoreWaitSchema),
   }),
   sources: z.array(UsageStoreSourceSchema),

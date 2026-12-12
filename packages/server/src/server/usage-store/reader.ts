@@ -383,31 +383,40 @@ export class UsageStoreReader {
     return { days, typicalRunS: median(durations) };
   }
 
+  /**
+   * Questions that touched the days shown: answered in them, or still open. A wait's length is
+   * its whole length (to now while open), so overlapping questions never add up.
+   */
   private waits(
     db: DatabaseSync,
     tables: Set<string>,
     range: UsageStoreRange,
   ): UsageStoreReport["waits"] {
+    const none = { answeredMedianS: null, open: 0, oldestOpenS: null, longest: [] };
     const fromMs = range.dayStartsMs[0];
-    if (!tables.has("waits") || fromMs === undefined) return { totalS: 0, longest: [] };
+    if (!tables.has("waits") || fromMs === undefined) return none;
     const rows = db
       .prepare(
         `SELECT project, question, agent, asked, answered FROM waits
         WHERE asked < ? AND (answered = '' OR answered >= ?)`,
       )
       .all(isoBound(range.nowMs), isoBound(fromMs)) as Row[];
-    let totalS = 0;
+    const answeredS: number[] = [];
+    let open = 0;
+    let oldestOpenS: number | null = null;
     const waits: UsageStoreWait[] = [];
     for (const row of rows) {
       const askedMs = Date.parse(text(row.asked));
-      if (!Number.isFinite(askedMs)) continue;
       const answered = text(row.answered);
       const answeredMs = answered === "" ? range.nowMs : Date.parse(answered);
-      if (!Number.isFinite(answeredMs)) continue;
-      const waitedS =
-        Math.max(0, Math.min(answeredMs, range.nowMs) - Math.max(askedMs, fromMs)) / 1000;
-      if (waitedS <= 0) continue;
-      totalS += waitedS;
+      if (!Number.isFinite(askedMs) || !Number.isFinite(answeredMs)) continue;
+      const waitedS = Math.max(0, Math.min(answeredMs, range.nowMs) - askedMs) / 1000;
+      if (answered === "") {
+        open += 1;
+        oldestOpenS = Math.max(oldestOpenS ?? 0, waitedS);
+      } else {
+        answeredS.push(waitedS);
+      }
       waits.push({
         project: text(row.project),
         question: text(row.question),
@@ -418,7 +427,12 @@ export class UsageStoreReader {
       });
     }
     waits.sort((a, b) => b.waitedS - a.waitedS);
-    return { totalS, longest: waits.slice(0, LONGEST_WAITS) };
+    return {
+      answeredMedianS: median(answeredS),
+      open,
+      oldestOpenS,
+      longest: waits.slice(0, LONGEST_WAITS),
+    };
   }
 
   private sources(db: DatabaseSync, tables: Set<string>): UsageStoreSource[] {

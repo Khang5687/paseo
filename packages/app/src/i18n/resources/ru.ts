@@ -3504,7 +3504,10 @@ export const ru: TranslationResources = {
       failedHeading: "Запуски с ошибкой и сколько каждый шёл",
     },
     waits: {
-      title: "Агенты ждали вас",
+      title: "Ваше время ответа",
+      median: "половина за {{duration}}",
+      noAnswers: "в эти дни ответов нет",
+      stillOpen: "ещё ждут: {{count}} (дольше всех {{duration}})",
       longest: "Самые долгие ожидания",
       open: "ещё ждёт",
       none: "В эти дни агенты вас не ждали.",

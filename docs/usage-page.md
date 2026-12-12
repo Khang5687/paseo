@@ -28,8 +28,10 @@ Runs tab, for the last 7 days (today and the six days before):
 - One bar per day; the red part is the failed runs. Tap a day to see its failed runs: agent, job
   and how long each ran, longest first. A run is failed when its outcome is not `ok` or
   `cancelled`.
-- "Agents waited on you": the total time owner questions stayed open in those days. Tap it for the
-  ten longest waits. A question still open counts until now.
+- "Your answer time": half of the owner questions answered in those days got their answer within
+  this time (the median, asked to answered). Then how many are still open now and how long the
+  oldest has waited; that part is left out when none are open. Each question counts once at its
+  own length, so questions open at the same time never add up. Tap it for the ten longest waits.
 
 ## Where the data comes from
 
@@ -58,7 +60,8 @@ has it.
 ## Check route
 
 Unit tests: `packages/server/src/server/usage-store/reader.test.ts` (periods, half-hour time zones,
-splits, newest limits, runs per day, waits clipping, missing file and tables, read-only) and
+splits, newest limits, runs per day, answer time and open questions, missing file and tables,
+read-only) and
 `packages/app/src/usage-store/model.test.ts` (period starts, formatting, account cards, bars).
 
 By hand with fake data:
@@ -70,7 +73,7 @@ By hand with fake data:
 3. Start the web app (`npm run start:expo`), add `127.0.0.1:6868` with Direct connection, and open
    Agent usage in the sidebar (on a phone-width window: More, then Agent usage).
 4. You should see the Week total and project rows; switch to Account for the limit cards; open
-   Runs, tap a day for its failed runs, and tap "Agents waited on you" for the longest waits.
+   Runs, tap a day for its failed runs, and tap "Your answer time" for the longest waits.
 
 Move the file away: within a minute the row is gone, without a reconnect. Move it back: the row
 returns within a minute.

@@ -3485,7 +3485,10 @@ export const vi: TranslationResources = {
       failedHeading: "Lượt chạy lỗi, và mỗi lượt đã chạy bao lâu",
     },
     waits: {
-      title: "Agent đã chờ bạn",
+      title: "Thời gian bạn trả lời",
+      median: "một nửa trong {{duration}}",
+      noAnswers: "không có câu trả lời trong những ngày này",
+      stillOpen: "{{count}} vẫn đang chờ (lâu nhất {{duration}})",
       longest: "Chờ lâu nhất",
       open: "vẫn đang chờ",
       none: "Không agent nào chờ bạn trong những ngày này.",

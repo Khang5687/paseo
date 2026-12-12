@@ -3481,7 +3481,10 @@ export const ko: TranslationResources = {
       failedHeading: "실패한 실행과 각각 실행된 시간",
     },
     waits: {
-      title: "에이전트가 기다린 시간",
+      title: "내 답변 시간",
+      median: "절반은 {{duration}} 이내",
+      noAnswers: "이 기간에 답변 없음",
+      stillOpen: "{{count}}개 아직 대기 중 (가장 오래된 것 {{duration}})",
       longest: "가장 긴 대기",
       open: "아직 대기 중",
       none: "이 기간에 기다린 에이전트가 없습니다.",

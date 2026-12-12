@@ -3481,7 +3481,10 @@ export const ja: TranslationResources = {
       failedHeading: "失敗した実行と、それぞれの実行時間",
     },
     waits: {
-      title: "エージェントがあなたを待った時間",
+      title: "あなたの回答時間",
+      median: "半数は {{duration}} 以内",
+      noAnswers: "この期間の回答なし",
+      stillOpen: "未回答 {{count}} 件 (最長 {{duration}})",
       longest: "最も長い待ち",
       open: "未回答",
       none: "この期間にあなたを待ったエージェントはいません。",

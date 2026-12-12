@@ -3493,7 +3493,10 @@ export const ptBR: TranslationResources = {
       failedHeading: "Execuções com falha e quanto cada uma durou",
     },
     waits: {
-      title: "Agentes esperaram por você",
+      title: "Seu tempo de resposta",
+      median: "metade em até {{duration}}",
+      noAnswers: "sem respostas nestes dias",
+      stillOpen: "{{count}} ainda abertas (a mais antiga {{duration}})",
       longest: "Esperas mais longas",
       open: "ainda aberta",
       none: "Nenhum agente esperou por você nestes dias.",

@@ -13,6 +13,7 @@ import type {
   UsageStoreRunDay,
   UsageStoreSplit,
 } from "@getpaseo/protocol/usage-store/schemas";
+import type { TFunction } from "i18next";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -321,14 +322,29 @@ function RunsTab({ report }: { report: UsageStoreReport }): ReactElement {
         highlightStyle={styles.waitCardPressed}
         testID="usage-store-waits"
       >
-        <Text style={styles.waitLabel}>{t("usageStore.waits.title")}</Text>
-        <View style={styles.spacer} />
-        <Text style={styles.waitTotal}>{formatDuration(report.waits.totalS)}</Text>
+        <View style={styles.waitText}>
+          <Text style={styles.waitLabel}>{t("usageStore.waits.title")}</Text>
+          <Text style={styles.waitTotal}>{waitSummary(report.waits, t)}</Text>
+        </View>
         {waitsOpen ? openIcon : closedIcon}
       </PressHighlight>
       {waitsOpen ? <WaitList report={report} /> : null}
     </>
   );
+}
+
+/** "half within 12 min · 3 still open (oldest 2 d 4 h)"; the open part only when some are open. */
+function waitSummary(waits: UsageStoreReport["waits"], t: TFunction): string {
+  const answered =
+    waits.answeredMedianS === null
+      ? t("usageStore.waits.noAnswers")
+      : t("usageStore.waits.median", { duration: formatDuration(waits.answeredMedianS) });
+  if (waits.open === 0 || waits.oldestOpenS === null) return answered;
+  const open = t("usageStore.waits.stillOpen", {
+    count: waits.open,
+    duration: formatDuration(waits.oldestOpenS),
+  });
+  return `${answered} · ${open}`;
 }
 
 function RunDayColumn({
@@ -636,6 +652,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
     minHeight: 44,
+    paddingVertical: theme.spacing[2],
     paddingHorizontal: theme.spacing[3],
     borderRadius: theme.borderRadius.lg,
     borderWidth: 1,
@@ -644,6 +661,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   waitCardPressed: {
     opacity: 0.8,
+  },
+  waitText: {
+    flex: 1,
+    gap: theme.spacing[1],
   },
   waitLabel: {
     color: theme.colors.foreground,

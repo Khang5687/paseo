@@ -3484,7 +3484,10 @@ export const en = {
       failedHeading: "Failed runs, and how long each ran first",
     },
     waits: {
-      title: "Agents waited on you",
+      title: "Your answer time",
+      median: "half within {{duration}}",
+      noAnswers: "no answers in these days",
+      stillOpen: "{{count}} still open (oldest {{duration}})",
       longest: "Longest waits",
       open: "still open",
       none: "No agent waited on you in these days.",

@@ -3521,7 +3521,10 @@ export const fr: TranslationResources = {
       failedHeading: "Exécutions en échec, et leur durée avant l’échec",
     },
     waits: {
-      title: "Agents qui vous ont attendu",
+      title: "Votre temps de réponse",
+      median: "la moitié en {{duration}}",
+      noAnswers: "aucune réponse ces jours-ci",
+      stillOpen: "{{count}} toujours ouvertes (la plus ancienne {{duration}})",
       longest: "Attentes les plus longues",
       open: "toujours ouverte",
       none: "Aucun agent ne vous a attendu ces jours-ci.",

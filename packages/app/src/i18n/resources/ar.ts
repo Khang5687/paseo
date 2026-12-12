@@ -3487,7 +3487,10 @@ export const ar: TranslationResources = {
       failedHeading: "التشغيلات الفاشلة، ومدة كل منها",
     },
     waits: {
-      title: "انتظرك الوكلاء",
+      title: "وقت إجابتك",
+      median: "النصف خلال {{duration}}",
+      noAnswers: "لا إجابات في هذه الأيام",
+      stillOpen: "ما زال مفتوحًا: {{count}} (الأقدم {{duration}})",
       longest: "أطول الانتظارات",
       open: "ما زال مفتوحًا",
       none: "لم ينتظرك أي وكيل في هذه الأيام.",

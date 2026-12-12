@@ -3417,7 +3417,10 @@ export const zhCN: TranslationResources = {
       failedHeading: "失败的运行，以及每次运行了多久",
     },
     waits: {
-      title: "智能体等待你的时间",
+      title: "你的回复时间",
+      median: "一半在 {{duration}} 内",
+      noAnswers: "这些天没有回复",
+      stillOpen: "{{count}} 个仍在等待（最久 {{duration}}）",
       longest: "最长等待",
       open: "仍在等待",
       none: "这些天没有智能体等待你。",

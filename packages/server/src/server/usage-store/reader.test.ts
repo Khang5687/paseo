@@ -150,7 +150,12 @@ describe("UsageStoreReader", () => {
     expect(report.limits).toEqual([]);
     expect(report.runs.days.map((day) => day.runs)).toEqual([0, 0, 0, 0, 0, 0, 0]);
     expect(report.runs.typicalRunS).toBeNull();
-    expect(report.waits).toEqual({ totalS: 0, longest: [] });
+    expect(report.waits).toEqual({
+      answeredMedianS: null,
+      open: 0,
+      oldestOpenS: null,
+      longest: [],
+    });
     expect(report.sources).toEqual([]);
   });
 
@@ -159,7 +164,12 @@ describe("UsageStoreReader", () => {
     const report = await read();
     expect(report.periods.today.total.costUsd).toBe(2);
     expect(report.runs.days).toHaveLength(7);
-    expect(report.waits.totalS).toBe(0);
+    expect(report.waits).toEqual({
+      answeredMedianS: null,
+      open: 0,
+      oldestOpenS: null,
+      longest: [],
+    });
   });
 
   test("each period sums the hours that start inside it", async () => {
@@ -280,26 +290,43 @@ describe("UsageStoreReader", () => {
     expect(runs.typicalRunS).toBe(90);
   });
 
-  test("waits count only the time inside the days shown, and an open question until now", async () => {
+  test("answer time is the median whole wait of questions answered in the days shown; open ones count apart", async () => {
     const from = RANGE.dayStartsMs[0]!;
     writeStore((db) => {
       const insert = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
-      // Answered before the window: not counted.
+      // Answered before the window: left out.
       insert.run("paseo", "Q1", "", iso(from - 3 * HOUR), iso(from - HOUR));
-      // Asked before the window, answered inside it: only the part inside counts.
-      insert.run("paseo", "Q2", "", iso(from - 3 * HOUR), iso(from + 2 * HOUR));
-      // Still open: counts until now.
+      // Asked before the window, answered inside it: its whole 6 h counts.
+      insert.run("paseo", "Q2", "", iso(from - 4 * HOUR), iso(from + 2 * HOUR));
+      // Still open: waits until now, counted apart from the answer time.
       insert.run("fitup", "Q3", "agent-1", iso(NOW - 5 * HOUR), "");
-      // Answered inside the window.
+      // Two questions open at the same time: each keeps its own length, nothing adds up.
       insert.run("fitup", "Q4", "", iso(TODAY), iso(TODAY + HOUR));
+      insert.run("fitup", "Q5", "", iso(TODAY), iso(TODAY + HOUR / 3));
+      insert.run("paseo", "Q6", "", iso(NOW - HOUR / 2), "");
     });
     const { waits } = await read();
-    expect(waits.totalS).toBe(8 * 3600);
+    expect(waits.answeredMedianS).toBe(3600);
+    expect(waits.open).toBe(2);
+    expect(waits.oldestOpenS).toBe(5 * 3600);
     expect(waits.longest.map((wait) => [wait.question, wait.waitedS, wait.answered])).toEqual([
+      ["Q2", 6 * 3600, iso(from + 2 * HOUR)],
       ["Q3", 5 * 3600, ""],
-      ["Q2", 2 * 3600, iso(from + 2 * HOUR)],
       ["Q4", 3600, iso(TODAY + HOUR)],
+      ["Q6", 1800, ""],
+      ["Q5", 1200, iso(TODAY + HOUR / 3)],
     ]);
+  });
+
+  test("with none open, the answer time stands alone", async () => {
+    writeStore((db) => {
+      const insert = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
+      insert.run("paseo", "Q1", "", iso(TODAY), iso(TODAY + HOUR / 6));
+      insert.run("paseo", "Q2", "", iso(TODAY + HOUR), iso(TODAY + HOUR + HOUR / 3));
+    });
+    const { waits } = await read();
+    expect(waits).toMatchObject({ answeredMedianS: 15 * 60, open: 0, oldestOpenS: null });
+    expect(waits.longest).toHaveLength(2);
   });
 
   test("reads without writing to the store", async () => {
