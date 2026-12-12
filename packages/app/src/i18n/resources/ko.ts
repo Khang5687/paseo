@@ -2829,6 +2829,7 @@ export const ko: TranslationResources = {
       downloadingTitle: "업데이트 다운로드 중",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "업데이트 다운로드 중…",
+      macWaitingChargerTitle: "업데이트가 충전기 연결을 기다리는 중",
       downloadFailedTitle: "업데이트를 다운로드하지 못했습니다",
       downloadFailed: "다운로드에 실패했습니다. 다시 시도를 탭하세요.",
       macReady: "{{summary}}. 에이전트는 계속 실행되고 이 창만 다시 시작됩니다.",

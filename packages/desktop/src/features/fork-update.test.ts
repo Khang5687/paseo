@@ -16,10 +16,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createForkGithubUpdater, type ForkGithubUpdaterInput } from "./fork-github-update";
 import {
+  chargerOnly,
   chooseForkUpdateMode,
   createForkUpdater,
   readForkBuild,
   readForkFeedUrl,
+  type ForkPowerSource,
 } from "./fork-update";
 
 const homes: string[] = [];
@@ -148,6 +150,60 @@ describe.skipIf(process.platform === "win32")("fork update background download",
     const updater = createForkUpdater({ home });
     expect(updater.prefetch("b3")).toEqual({ run: { status: "unavailable" }, ready: null });
   });
+
+  // A Mac whose charger the test plugs in.
+  function fakePower(onBattery: boolean) {
+    const listeners: (() => void)[] = [];
+    const power: ForkPowerSource & { plugIn(): void } = {
+      onBattery: () => onBattery,
+      onCharger: (listener) => listeners.push(listener),
+      plugIn() {
+        onBattery = false;
+        for (const listener of listeners) listener();
+      },
+    };
+    return power;
+  }
+
+  it("waits for the charger on battery, then downloads by itself", async () => {
+    const home = makeHome();
+    const runs = path.join(home, "runs");
+    writeLauncher(home, "prefetch", `echo run >> "${runs}"`);
+    const power = fakePower(true);
+    const updater = chargerOnly(createForkUpdater({ home }), power);
+
+    expect(updater.prefetch("b3").run).toEqual({ status: "waitingCharger", buildId: "b3" });
+    expect(updater.prefetchState().run).toEqual({ status: "waitingCharger", buildId: "b3" });
+    // A newer build while it waits replaces the one it waits for.
+    expect(updater.prefetch("b4").run).toEqual({ status: "waitingCharger", buildId: "b4" });
+    expect(existsSync(runs)).toBe(false);
+
+    power.plugIn();
+    await vi.waitFor(() => expect(updater.prefetchState().run.status).toBe("done"));
+    expect(readFileSync(runs, "utf8")).toBe("run\n");
+    expect(updater.prefetchState().run).toEqual({ status: "done", buildId: "b4" });
+  });
+
+  it("downloads at once on the charger, and never holds back Restart on battery", async () => {
+    const home = makeHome();
+    const installed = path.join(home, "installed");
+    writeLauncher(home, "prefetch", "exit 0");
+    writeLauncher(home, "update", `touch "${installed}"`);
+    const charging = chargerOnly(createForkUpdater({ home }), fakePower(false));
+    expect(charging.prefetch("b3").run).toMatchObject({ status: "running", buildId: "b3" });
+    await vi.waitFor(() => expect(charging.prefetchState().run.status).toBe("done"));
+
+    const battery = chargerOnly(createForkUpdater({ home }), fakePower(true));
+    expect(battery.install().status).toBe("running");
+    await vi.waitFor(() => expect(existsSync(installed)).toBe(true));
+  });
+
+  it("has nothing to wait for on battery without the prefetch launcher", () => {
+    const home = makeHome();
+    writeLauncher(home, "update", "exit 0");
+    const updater = chargerOnly(createForkUpdater({ home }), fakePower(true));
+    expect(updater.prefetch("b3").run).toEqual({ status: "unavailable" });
+  });
 });
 
 describe("fork update mode", () => {
@@ -196,8 +252,16 @@ async function startRelease(routes: Map<string, Route>): Promise<string> {
   return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 }
 
-/** A Mac app tarball like fork-mac-app.mjs makes: Paseo.app at the top, fork-build.json inside. */
-function makeAppTarball(root: string, sha: string, extra: { broken?: boolean } = {}) {
+/**
+ * A Mac app tarball like fork-mac-app.mjs makes: Paseo.app at the top with fork-build.json
+ * inside, and fork-smoke/ beside it. The app's Plugin Helper stands in for Electron run as Node:
+ * it checks it was called like the real smoke launch and leaves `smoked` beside the driver.
+ */
+function makeAppTarball(
+  root: string,
+  sha: string,
+  extra: { broken?: boolean; smoke?: "ok" | "fail" | "none" } = {},
+) {
   const src = mkdtempSync(path.join(root, "src-"));
   const app = path.join(src, "Paseo.app");
   mkdirSync(path.join(app, "Contents", "Resources"), { recursive: true });
@@ -209,8 +273,26 @@ function makeAppTarball(root: string, sha: string, extra: { broken?: boolean } =
   writeFileSync(path.join(app, "Contents", "MacOS", "Paseo"), "binary");
   // The fake `open` below starts this app but never reports it started.
   if (extra.broken) writeFileSync(path.join(app, "Contents", "MacOS", "broken"), "");
+  const helper = path.join(app, "Contents", "Frameworks", "Paseo Helper (Plugin).app");
+  writeTool(
+    path.join(helper, "Contents", "MacOS"),
+    "Paseo Helper (Plugin)",
+    [
+      `[[ $ELECTRON_RUN_AS_NODE == 1 && $1 == */fork-smoke/smoke.cjs && $2 == --app && -d $3 ]] ||`,
+      `  { echo "not called like the smoke launch: $*"; exit 2; }`,
+      extra.smoke === "fail"
+        ? `echo "Every built-in plugin must start in the packaged desktop daemon"; exit 1`
+        : `touch "$(dirname "$1")/smoked"`,
+    ].join("\n"),
+  );
+  const entries = ["Paseo.app"];
+  if (extra.smoke !== "none") {
+    mkdirSync(path.join(src, "fork-smoke"));
+    writeFileSync(path.join(src, "fork-smoke", "smoke.cjs"), "");
+    entries.push("fork-smoke");
+  }
   const tarball = path.join(root, `app-${sha}.tgz`);
-  spawnSync("tar", ["-czf", tarball, "-C", src, "Paseo.app"], { stdio: "ignore" });
+  spawnSync("tar", ["-czf", tarball, "-C", src, ...entries], { stdio: "ignore" });
   const body = readFileSync(tarball);
   return { body, bytes: body.length, sha256: createHash("sha256").update(body).digest("hex") };
 }
@@ -269,11 +351,16 @@ async function githubSetup(options: {
   tarballSha?: string;
   feedSha256?: string;
   broken?: boolean;
+  smoke?: "ok" | "fail" | "none";
+  lowPriority?: string[];
   quit?: () => Promise<void>;
   bundlePath?: string;
 }) {
   const home = makeHome();
-  const tarball = makeAppTarball(home, options.tarballSha ?? "new", { broken: options.broken });
+  const tarball = makeAppTarball(home, options.tarballSha ?? "new", {
+    broken: options.broken,
+    smoke: options.smoke,
+  });
   const routes = new Map<string, Route>([
     [
       "/mac-updates/mac-updates.json",
@@ -297,6 +384,7 @@ async function githubSetup(options: {
     pid: process.pid,
     quit: options.quit ?? (async () => undefined),
     codesign: fakeCodesign(path.join(home, "bin"), options.codesign),
+    lowPriority: options.lowPriority ?? [],
   };
   return { home, routes, input, updater: createForkGithubUpdater(input) };
 }
@@ -355,11 +443,37 @@ describe.skipIf(process.platform === "win32")("fork update from GitHub", () => {
     expect(existsSync(path.join(prefetched, "Paseo-mac-arm64-b2.tgz"))).toBe(false);
   });
 
+  it("smoke-tests the download with its own app as Node, and unpacks and checks at low priority", async () => {
+    const home = makeHome();
+    const calls = path.join(home, "low-priority.log");
+    const taskpolicy = writeTool(
+      path.join(home, "bin"),
+      "taskpolicy",
+      `[[ $1 == -b ]] || exit 2\necho "$(basename "$2")" >> "${calls}"\nshift\nexec "$@"`,
+    );
+    const { home: setupHome, updater } = await githubSetup({ lowPriority: [taskpolicy, "-b"] });
+    await updater.status();
+    updater.prefetch("b2");
+    await vi.waitFor(() => expect(updater.prefetchState().run.status).toBe("done"), {
+      timeout: 10_000,
+    });
+    const smoked = path.join(setupHome, "fork-daemon", "prefetched", "fork-smoke", "smoked");
+    expect(existsSync(smoked)).toBe(true);
+    // The smoke launch runs at normal priority: it has a 60 s deadline.
+    expect(readFileSync(calls, "utf8")).toBe("tar\ncodesign\ncodesign\n");
+  });
+
   it.each([
     ["a sha256 that does not match", { feedSha256: "0".repeat(64) }, "sha256"],
     ["a failed signature check", { codesign: "fail" as const }, "not signed at all"],
     ["hardened runtime on an ad-hoc app", { codesign: "hardened" as const }, "hardened runtime"],
     ["an app from another build", { tarballSha: "other" }, "build other"],
+    [
+      "an app that fails its smoke launch",
+      { smoke: "fail" as const },
+      "smoke launch of the new app failed: Every built-in plugin must start",
+    ],
+    ["a build with no smoke launch", { smoke: "none" as const }, "no smoke launch"],
   ])("refuses %s and leaves nothing ready", async (_name, options, message) => {
     const { updater } = await githubSetup(options);
     await updater.status();

@@ -180,6 +180,18 @@ describe("fork update card", () => {
       },
     );
   });
+
+  it("says the Mac update waits for the charger and keeps Restart", () => {
+    expect(
+      describeForkUpdateCard({
+        platform: "mac",
+        updateAvailable: true,
+        download: { kind: "none" },
+        install: { kind: "idle" },
+        prefetch: { kind: "waitingCharger" },
+      }),
+    ).toEqual({ kind: "macWaitingCharger", actions: ["whatsNew", "restart"] });
+  });
 });
 
 describe("why an update stopped", () => {
@@ -365,6 +377,16 @@ describe("Mac background download step", () => {
     expect(step({ run: idle, ready: { sha: "s3" } }, false, false).prefetch).toEqual({
       kind: "ready",
     });
+  });
+
+  it("waits for the charger with the newest build, and asks again for a newer one", () => {
+    expect(step({ run: { status: "waitingCharger", buildId: "b3" }, ready: null })).toEqual({
+      prefetch: { kind: "waitingCharger" },
+      start: false,
+    });
+    expect(step({ run: { status: "waitingCharger", buildId: "b2" }, ready: null }).start).toBe(
+      true,
+    );
   });
 });
 

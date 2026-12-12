@@ -2800,6 +2800,7 @@ export const ar: TranslationResources = {
       downloadingTitle: "جارٍ تنزيل التحديث",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "جارٍ تنزيل التحديث…",
+      macWaitingChargerTitle: "التحديث ينتظر الشاحن",
       downloadFailedTitle: "لم يكتمل تنزيل التحديث",
       downloadFailed: "فشل التنزيل. اضغط «حاول مجددًا».",
       macReady: "{{summary}}. تستمر الوكلاء في العمل؛ تُعاد هذه النافذة فقط.",

@@ -2834,6 +2834,7 @@ export const vi: TranslationResources = {
       downloadingTitle: "Đang tải bản cập nhật",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Đang tải bản cập nhật…",
+      macWaitingChargerTitle: "Bản cập nhật chờ cắm sạc",
       downloadFailedTitle: "Chưa tải được bản cập nhật",
       downloadFailed: "Tải xuống thất bại. Chạm Thử lại.",
       macReady: "{{summary}}. Agent vẫn chạy; chỉ cửa sổ này khởi động lại.",

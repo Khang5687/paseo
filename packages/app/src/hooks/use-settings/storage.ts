@@ -23,7 +23,7 @@ import {
   isChecksHiddenByLegacyRowItem,
   type SidebarRowItems,
 } from "@/components/sidebar/display-preferences/row-items";
-import { isNative } from "@/constants/platform";
+import { getIsElectronMac, isNative } from "@/constants/platform";
 import {
   initialContentFontSize,
   initialUiBaseFontSize,
@@ -506,6 +506,7 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
     const { needsWrite: _needsWrite, ...stored } = read.stored;
     return await migrateAppSettings(read.settings, deps.storage, stored, {
       native: usesMobileContentFontMigration,
+      macDesktop: getIsElectronMac(),
     });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);

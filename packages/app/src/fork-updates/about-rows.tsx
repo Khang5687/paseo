@@ -148,6 +148,7 @@ function updateHint(
     if (install.kind === "failed") return install.message;
     // Restart stays on here while it downloads: it waits for the download, then installs.
     if (prefetch.kind === "downloading") return t("forkUpdates.card.macDownloadingTitle");
+    if (prefetch.kind === "waitingCharger") return t("forkUpdates.card.macWaitingChargerTitle");
     if (prefetch.kind === "failed") return prefetch.message;
     if (prefetch.kind === "ready") return t("forkUpdates.about.updateReady");
     return t("forkUpdates.about.updateAvailable");

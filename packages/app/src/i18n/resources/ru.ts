@@ -2842,6 +2842,7 @@ export const ru: TranslationResources = {
       downloadingTitle: "Загрузка обновления",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Загрузка обновления…",
+      macWaitingChargerTitle: "Обновление ждёт зарядку",
       downloadFailedTitle: "Обновление не загрузилось",
       downloadFailed: "Загрузка не удалась. Нажмите «Повторить».",
       macReady: "{{summary}}. Агенты продолжают работать; перезапустится только это окно.",

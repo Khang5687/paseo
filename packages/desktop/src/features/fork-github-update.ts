@@ -24,6 +24,7 @@ import {
   type ForkUpdateChange,
 } from "@getpaseo/server/fork-updates";
 import {
+  forkSmokeCommand,
   readForkBuild,
   readReady,
   type ForkBuildIdentity,
@@ -36,13 +37,19 @@ import { FORK_SWAP_SCRIPT } from "./fork-update-swap.js";
 
 // Fork-only (Khang5687/paseo): updates for a fork Mac app that cannot reach the owner's build
 // host. It reads the GitHub feed `mac-updates.json` that `scripts/fork-mac-publish.mjs` uploads,
-// downloads and checks the newest Mac build, and Restart swaps the app through a detached script
-// that puts the old app back when the new one does not start. See docs/fork-updates.md.
+// downloads, checks and smoke-tests the newest Mac build, and Restart swaps the app through a
+// detached script that puts the old app back when the new one does not start. See
+// docs/fork-updates.md.
 
 const FEED_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 60 * 60_000;
 // A release asset name; anything else could point outside the release.
 const ASSET_NAME = /^[\w.-]+\.tgz$/;
+// The end of a failed tool's output that the card and Settings › About get.
+const OUTPUT_TAIL_CHARS = 1_500;
+// macOS background priority (efficiency cores, throttled disk) for the background download's
+// unpack and checks.
+const MAC_LOW_PRIORITY = ["/usr/sbin/taskpolicy", "-b"];
 
 /** The feed's answer in the shape the app already reads from a build host. */
 export interface ForkGithubStatus {
@@ -86,8 +93,10 @@ export interface ForkGithubUpdaterInput {
   quit: () => Promise<void>;
   codesign?: string;
   fetch?: typeof fetch;
-  /** Environment of the swap script. */
+  /** Environment of the swap script and the smoke launch. */
   env?: NodeJS.ProcessEnv;
+  /** Command prefix for the background download's unpack and checks; `taskpolicy -b` on macOS. */
+  lowPriority?: string[];
   now?: () => Date;
 }
 
@@ -113,6 +122,8 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
   const fetchImpl = input.fetch ?? fetch;
   const codesign = input.codesign ?? "codesign";
   const now = input.now ?? (() => new Date());
+  const env = input.env ?? process.env;
+  const lowPriority = input.lowPriority ?? (process.platform === "darwin" ? MAC_LOW_PRIORITY : []);
   const dir = path.join(input.home, "fork-daemon");
   const prefetchedDir = path.join(dir, "prefetched");
   const readyPath = path.join(prefetchedDir, "ready.json");
@@ -153,8 +164,12 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     }
   }
 
-  // Download, check size and sha256, unpack, check signature and build, then ready.json last.
-  async function fetchBuild(build: ForkFeedBuild): Promise<void> {
+  // Download, check size and sha256, unpack, check signature and build, run the smoke launch
+  // packed beside the app, then ready.json last. `background`: the download nobody waits for; its
+  // unpack and checks run at low priority. The smoke launch never does: it starts a whole app
+  // under a 60 s deadline.
+  async function fetchBuild(build: ForkFeedBuild, background: boolean): Promise<void> {
+    const low = { prefix: background ? lowPriority : [] };
     const mac = build.mac;
     if (!mac || typeof mac.bytes !== "number" || typeof mac.sha256 !== "string") {
       throw new Error(`The feed has no size or sha256 for build ${build.id}.`);
@@ -190,13 +205,17 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     if (sha256 !== mac.sha256) {
       throw new Error(`${asset} has sha256 ${sha256}; the feed says ${mac.sha256}.`);
     }
-    await runTool("tar", ["-xzf", tarball, "-C", prefetchedDir]);
+    await runTool("tar", ["-xzf", tarball, "-C", prefetchedDir], low);
     await rm(tarball, { force: true });
     const app = path.join(prefetchedDir, "Paseo.app");
     if (!existsSync(app)) throw new Error(`${asset} has no Paseo.app.`);
     // What would keep the app from opening (fork-update.sh check_signature).
-    await runTool(codesign, ["--verify", "--deep", "--strict", app]);
-    const details = await runTool(codesign, ["-dv", path.join(app, "Contents", "MacOS", "Paseo")]);
+    await runTool(codesign, ["--verify", "--deep", "--strict", app], low);
+    const details = await runTool(
+      codesign,
+      ["-dv", path.join(app, "Contents", "MacOS", "Paseo")],
+      low,
+    );
     if (/flags=.*runtime/.test(details)) {
       throw new Error("The new app is ad-hoc signed with hardened runtime and would not open.");
     }
@@ -206,18 +225,28 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
         `The app in ${asset} is build ${unpacked?.sha ?? "unknown"}; the feed says ${build.sha}.`,
       );
     }
+    const smoke = forkSmokeCommand(app);
+    if (!existsSync(smoke.args[0] ?? "")) {
+      throw new Error(
+        `${asset} has no smoke launch (fork-smoke/); it was built before builds had one.`,
+      );
+    }
+    await runTool(smoke.command, smoke.args, {
+      env: { ...env, ELECTRON_RUN_AS_NODE: "1" },
+      label: "The smoke launch of the new app",
+    });
     const ready = `${JSON.stringify({ id: build.id, sha: build.sha, builtAt: build.builtAt, app })}\n`;
     await writeFile(`${readyPath}.tmp`, ready);
     await rename(`${readyPath}.tmp`, readyPath);
   }
 
   // One download at a time; a second ask for the same build joins it.
-  function startDownload(build: ForkFeedBuild): Promise<void> {
+  function startDownload(build: ForkFeedBuild, background: boolean): Promise<void> {
     if (download?.buildId === build.id) return download.promise;
     prefetchRun = { status: "running", buildId: build.id, startedAt: now().toISOString() };
     const fetchAndRecord = async () => {
       try {
-        await fetchBuild(build);
+        await fetchBuild(build, background);
       } catch (error) {
         prefetchRun = {
           status: "failed",
@@ -244,7 +273,7 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
   async function installNewest(build: ForkFeedBuild): Promise<void> {
     // A download of another build finishes first; it shares the folder.
     if (download && download.buildId !== build.id) await download.promise.catch(() => undefined);
-    if (readReady(readyPath)?.sha !== build.sha) await startDownload(build);
+    if (readReady(readyPath)?.sha !== build.sha) await startDownload(build, false);
     const ready = JSON.parse(readFileSync(readyPath, "utf8")) as { app: string };
     rmSync(launchedPath, { force: true });
     rmSync(failedPath, { force: true });
@@ -319,7 +348,7 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
       if (prefetchRun.status === "done" && prefetchRun.buildId === buildId) return prefetchState();
       const build = newestMacBuild();
       if (!build || build.id !== buildId) return prefetchState();
-      startDownload(build).catch(() => undefined);
+      startDownload(build, true).catch(() => undefined);
       return prefetchState();
     },
   };
@@ -341,18 +370,33 @@ function readFailure(failedPath: string): ForkGithubFailure | null {
   }
 }
 
-/** Runs a tool; resolves with its stdout and stderr, rejects with them when it fails. */
-function runTool(command: string, args: string[]): Promise<string> {
+/**
+ * Runs a tool; resolves with its stdout and stderr, rejects with the end of them when it fails.
+ * `prefix` runs it through another command (`taskpolicy -b`); `label` names it in the error.
+ */
+function runTool(
+  command: string,
+  args: string[],
+  options: { prefix?: string[]; env?: NodeJS.ProcessEnv; label?: string } = {},
+): Promise<string> {
+  const [program = command, ...prefixArgs] = [...(options.prefix ?? []), command];
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(program, [...prefixArgs, ...args], {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: options.env,
+    });
     let output = "";
     child.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
     child.stderr.on("data", (chunk: Buffer) => (output += chunk.toString()));
     child.once("error", reject);
     child.once("close", (code) => {
-      if (code === 0) resolve(output);
-      else
-        reject(new Error(`${path.basename(command)} failed: ${output.trim() || `exit ${code}`}`));
+      if (code === 0) {
+        resolve(output);
+        return;
+      }
+      const name = options.label ?? path.basename(command);
+      const tail = output.trim().slice(-OUTPUT_TAIL_CHARS);
+      reject(new Error(`${name} failed: ${tail || `exit ${code}`}`));
     });
   });
 }

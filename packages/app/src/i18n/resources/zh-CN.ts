@@ -2767,6 +2767,7 @@ export const zhCN: TranslationResources = {
       downloadingTitle: "正在下载更新",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "正在下载更新…",
+      macWaitingChargerTitle: "更新等待连接充电器",
       downloadFailedTitle: "更新未能下载",
       downloadFailed: "下载失败。点按「重试」。",
       macReady: "{{summary}}。智能体继续运行，只重启此窗口。",

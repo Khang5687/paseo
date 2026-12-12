@@ -176,6 +176,34 @@ describe("migrateAppSettings", () => {
     expect(result.offlineFilesMaxTotalMb).toBe(500);
   });
 
+  it("turns automatic update downloads on once on the Mac and lets the owner turn them off", async () => {
+    const storage = createInMemoryKeyValueStorage();
+    const off = { ...settingsWith("steer"), forkUpdatesAutoDownload: false };
+
+    const first = await migrateAppSettings(off, storage, undefined, { macDesktop: true });
+    const second = await migrateAppSettings(off, storage, undefined, { macDesktop: true });
+
+    expect(first.forkUpdatesAutoDownload).toBe(true);
+    expect(JSON.parse(storage.entries.get(APP_SETTINGS_KEY) ?? "{}").forkUpdatesAutoDownload).toBe(
+      true,
+    );
+    expect(second.forkUpdatesAutoDownload).toBe(false);
+  });
+
+  it("leaves automatic update downloads off on the phone", async () => {
+    const storage = createInMemoryKeyValueStorage();
+
+    const result = await migrateAppSettings(
+      { ...settingsWith("steer"), forkUpdatesAutoDownload: false },
+      storage,
+      undefined,
+      { native: true },
+    );
+
+    expect(result.forkUpdatesAutoDownload).toBe(false);
+    expect(appliedIds(storage)).not.toContain("mac-fork-auto-download");
+  });
+
   it("stays unmarked when the settings write fails, so a later launch retries", async () => {
     const storage = createFailingWriteStorage(APP_SETTINGS_KEY);
 

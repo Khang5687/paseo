@@ -79,11 +79,13 @@ export type ForkUpdateRun =
 /**
  * The background download of a newer build (`fork-update.sh --prefetch`), for one feed build.
  * `unavailable`: no prefetch launcher yet (it comes with the first Restart on a build that has
- * this feature); Restart then does the whole fetch itself.
+ * this feature); Restart then does the whole fetch itself. `waitingCharger`: asked for on battery;
+ * it starts by itself when the charger goes in (`chargerOnly`).
  */
 export type ForkPrefetchRun =
   | { status: "unavailable" }
   | { status: "idle" }
+  | { status: "waitingCharger"; buildId: string }
   | { status: "running"; buildId: string; startedAt: string }
   | { status: "done"; buildId: string }
   | {
@@ -114,6 +116,74 @@ export interface ForkUpdater {
   prefetchState(): ForkPrefetchState;
   /** Starts `--prefetch` for the feed's newest build, unless it already runs or ran for it. */
   prefetch(buildId: string): ForkPrefetchState;
+}
+
+/** Whether this Mac runs on battery, from Electron's `powerMonitor` in the main process. */
+export interface ForkPowerSource {
+  onBattery(): boolean;
+  /** Calls `listener` each time the charger goes in. */
+  onCharger(listener: () => void): void;
+}
+
+/**
+ * The background download runs on the charger only. On battery a download the window asks for
+ * waits, and starts by itself when the charger goes in. One already running is left to finish:
+ * stopping it mid smoke launch would leave the test app running. Restart is not held back: it is
+ * the owner's own tap.
+ */
+export function chargerOnly<T extends ForkUpdater>(updater: T, power: ForkPowerSource): T {
+  let waiting: string | null = null;
+  power.onCharger(() => {
+    const buildId = waiting;
+    waiting = null;
+    if (buildId) updater.prefetch(buildId);
+  });
+  const prefetchState = (): ForkPrefetchState => {
+    const state = updater.prefetchState();
+    if (waiting === null || state.run.status === "running") return state;
+    return { ...state, run: { status: "waitingCharger", buildId: waiting } };
+  };
+  return {
+    ...updater,
+    prefetchState,
+    prefetch(buildId: string): ForkPrefetchState {
+      if (!power.onBattery()) {
+        waiting = null;
+        return updater.prefetch(buildId);
+      }
+      const { run } = updater.prefetchState();
+      // Nothing to wait for: it runs, it is done for this build, this Mac has no launcher, or
+      // Restart is fetching it now.
+      const settled =
+        run.status === "running" ||
+        run.status === "unavailable" ||
+        (run.status === "done" && run.buildId === buildId) ||
+        updater.state().status === "running";
+      if (settled) return updater.prefetchState();
+      waiting = buildId;
+      return prefetchState();
+    },
+  };
+}
+
+/**
+ * The smoke launch the build host packs beside Paseo.app (`scripts/fork-mac-smoke.mjs`), run by
+ * the new app's Plugin Helper as Node: what the CLI shim does, so it shows no Dock icon and the Mac
+ * needs no Node or checkout build of its own.
+ */
+export function forkSmokeCommand(app: string): { command: string; args: string[] } {
+  return {
+    command: path.join(
+      app,
+      "Contents",
+      "Frameworks",
+      "Paseo Helper (Plugin).app",
+      "Contents",
+      "MacOS",
+      "Paseo Helper (Plugin)",
+    ),
+    args: [path.join(path.dirname(app), "fork-smoke", "smoke.cjs"), "--app", app],
+  };
 }
 
 /**
