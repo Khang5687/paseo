@@ -149,6 +149,21 @@ test("revokes a stop token while inventory ownership is being re-established", (
   expect(store.apply("agent", [item])![0].stopToken).not.toBe(first.stopToken);
 });
 
+test("names the waited job in the summary and republishes when only its output moves", () => {
+  const store = new AgentBackgroundWorkStore();
+  const job = { id: "bg_1", kind: "shell", description: null, command: "npm test" };
+  const [item] = store.apply("agent", [{ ...job, outputTail: ["1 passed"], waitedOn: true }])!;
+  expect(store.summary("agent")).toEqual({
+    count: 1,
+    waitingOn: { itemId: item.id, title: "npm test" },
+  });
+  expect(store.apply("agent", [{ ...job, outputTail: ["2 passed"], waitedOn: true }])).toEqual([
+    expect.objectContaining({ outputTail: ["2 passed"], waitedOn: true }),
+  ]);
+  store.apply("agent", [job]);
+  expect(store.summary("agent")).toEqual({ count: 1 });
+});
+
 test("publishes command changes without replacing a live item's identity", () => {
   const store = new AgentBackgroundWorkStore();
   const item = {
@@ -166,4 +181,23 @@ test("publishes command changes without replacing a live item's identity", () =>
     startedAt: T0,
     stopToken: first.stopToken,
   });
+});
+
+test("a watch that does not count as running is marked idle on its item and in the summary", () => {
+  const store = new AgentBackgroundWorkStore();
+  const base = {
+    agentId: "agent-a",
+    namespace: "change-request-watch",
+    kind: "monitor",
+    description: "Watch PR 1",
+    startedAt: T0,
+    stop: async () => {},
+  } as const;
+  store.setDaemonBackgroundWork({ ...base, id: "w1", countsAsRunning: false });
+  const items = store.setDaemonBackgroundWork({ ...base, id: "w2" });
+  expect(items?.map((item) => [item.id, item.idle])).toEqual([
+    ["daemon:change-request-watch:w1", true],
+    ["daemon:change-request-watch:w2", undefined],
+  ]);
+  expect(store.summary("agent-a")).toMatchObject({ count: 2, runningCount: 1 });
 });

@@ -108,9 +108,11 @@ test.describe("More sheet on a phone narrower than the footer line", () => {
       "Usage",
       "Archived",
       "Schedules",
+      "Spend",
       "Add project",
       "Hosts",
       "Help and support",
+      "Buttons to show",
     ]);
     await expectFooterMenusInsideViewport(page);
   });

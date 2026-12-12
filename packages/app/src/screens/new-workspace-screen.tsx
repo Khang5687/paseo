@@ -1,6 +1,7 @@
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -546,6 +547,11 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
+    attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+      uploadedCount: imagePayload.attachments?.length ?? 0,
+      imageCount: wirePayload.images.length,
+      attachmentOffset: wirePayload.attachments.length,
+    }),
   };
   const execute = async (): Promise<AgentSnapshotPayload> => {
     const { agent } = await ensureWorkspace({
@@ -1075,7 +1081,12 @@ export function NewWorkspaceScreen({
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
   });
-  const draftKey = buildNewWorkspaceDraftKey(draftId);
+  const draftKey = buildNewWorkspaceDraftKey({
+    draftId,
+    serverId,
+    sourceDirectory: sourceDirectoryProp,
+    projectId,
+  });
   const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
@@ -1875,7 +1886,7 @@ function NewWorkspaceLayout({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     userSelect: "none",
   },
   content: {

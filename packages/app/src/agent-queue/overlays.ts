@@ -99,3 +99,68 @@ export function optimisticPromoteAgentQueueItem(
     },
   });
 }
+
+/** Fork: shows a moved row in its new place until the host's order puts it there. */
+export function optimisticMoveAgentQueueItem(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  messageId: string,
+  toIndex: number,
+): SyncOptimisticHandle {
+  const landed = (items: readonly PaseoAgentQueueItem[]): boolean =>
+    items.findIndex((item) => item.id === messageId) === Math.min(toIndex, items.length - 1);
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || !state.byId.has(messageId) || landed(state.items)) return state;
+      // The rows keep the seqs in use, handed out in the new order, as the host does.
+      const seqs = state.items.map((item) => item.seq);
+      const ids = state.items.map((item) => item.id).filter((id) => id !== messageId);
+      ids.splice(Math.min(toIndex, ids.length), 0, messageId);
+      const byId = new Map(state.byId);
+      ids.forEach((id, index) => {
+        const item = state.byId.get(id);
+        if (item) byId.set(id, { ...item, seq: seqs[index]! });
+      });
+      return buildQueueState(byId, state.meta);
+    },
+    settled: (authoritative) => !authoritative.byId.has(messageId) || landed(authoritative.items),
+  });
+}
+
+/** Fork: hides every row a dispatch does not have yet, until the host update removes them. */
+export function optimisticClearAgentQueue(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  messageIds: ReadonlySet<string>,
+): SyncOptimisticHandle {
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || !state.items.some((item) => messageIds.has(item.id))) return state;
+      const byId = new Map(state.byId);
+      for (const id of messageIds) byId.delete(id);
+      return {
+        items: state.items.filter((item) => !messageIds.has(item.id)),
+        byId,
+        meta: state.meta,
+      };
+    },
+    settled: (authoritative) => authoritative.items.every((item) => !messageIds.has(item.id)),
+  });
+}
+
+/** Fork: shows the queue paused or resumed until the host's state agrees. */
+export function optimisticSetAgentQueuePaused(
+  client: Pick<SyncClient, "sync">,
+  agentId: string,
+  paused: boolean,
+): SyncOptimisticHandle {
+  return client.sync(AgentQueueCollection, { agentId }).optimistic({
+    apply: (state) => {
+      if (!state || state.meta.held === paused) return state;
+      const byId = new Map(state.byId);
+      for (const item of state.items) byId.set(item.id, { ...item, held: paused });
+      return buildQueueState(byId, { held: paused });
+    },
+    settled: (authoritative) => authoritative.meta.held === paused,
+  });
+}

@@ -26,6 +26,7 @@ import {
   phoneFloatingControlsInsets,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
+import { PhoneButtonsSheet } from "./internal/buttons-sheet";
 import { PhonePluginsGroup } from "./internal/plugins-group";
 
 export type { PhoneMoreActions };
@@ -42,18 +43,25 @@ const NO_BOTTOM_INSETS: SidebarListBottomInsets = { list: 0, toasts: 0 };
 export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
   enabled = true,
   closeButton,
+  extras,
   actions,
   children,
 }: {
   enabled?: boolean;
   closeButton: ReactNode;
+  /** Fork: the project chip row, Needs you and the update card, after the Plugins group. */
+  extras?: ReactNode;
   actions: PhoneMoreActions;
   /** Renders the list, led by `top`, or what a plugin puts in the list's place, under `top`. */
   children: (top: ReactNode) => ReactNode;
 }) {
   const { safeArea } = useViewportSnapshot();
-  const { arrangement } = useSidebarArrangement("compact");
+  const { arrangement, setVisible } = useSidebarArrangement("compact");
   const plugins = useMemo(() => shownSidebarItems(arrangement.plugins), [arrangement.plugins]);
+  const choosable = useMemo(
+    () => [arrangement.plugins, arrangement.more],
+    [arrangement.plugins, arrangement.more],
+  );
   const bottomInsets = useMemo<SidebarListBottomInsets>(
     () => (enabled ? phoneFloatingControlsInsets(safeArea.bottom) : NO_BOTTOM_INSETS),
     [enabled, safeArea.bottom],
@@ -64,11 +72,12 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
         <PhoneListTopView
           plugins={plugins}
           closeButton={closeButton}
+          extras={extras}
           rightInset={safeArea.right}
           onBeforeNavigate={actions.closeSidebar}
         />
       ) : undefined,
-    [actions.closeSidebar, closeButton, enabled, plugins, safeArea.right],
+    [actions.closeSidebar, closeButton, enabled, extras, plugins, safeArea.right],
   );
   return (
     <UsageSidebarRoot>
@@ -76,11 +85,14 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
         {children(listTop)}
       </SidebarListBottomInsetsProvider>
       {enabled ? (
-        <PhoneFloatingControls
-          more={arrangement.more}
-          actions={actions}
-          bottomSafeArea={safeArea.bottom}
-        />
+        <>
+          <PhoneFloatingControls
+            more={arrangement.more}
+            actions={actions}
+            bottomSafeArea={safeArea.bottom}
+          />
+          <PhoneButtonsSheet places={choosable} setVisible={setVisible} />
+        </>
       ) : null}
     </UsageSidebarRoot>
   );
@@ -103,11 +115,13 @@ const LOGO_INK_LEFT_OFFSET = ((114.98 - 25) * LOGO_SIZE) / 700;
 const PhoneListTopView = memo(function PhoneListTopView({
   plugins,
   closeButton,
+  extras,
   rightInset,
   onBeforeNavigate,
 }: {
   plugins: readonly PluginSidebarNavItem[];
   closeButton: ReactNode;
+  extras: ReactNode;
   rightInset: number;
   onBeforeNavigate: () => void;
 }) {
@@ -124,6 +138,7 @@ const PhoneListTopView = memo(function PhoneListTopView({
       {hasPlugins ? (
         <PhonePluginsGroup items={plugins} ruled={false} onBeforeNavigate={onBeforeNavigate} />
       ) : null}
+      {extras}
       {hasPlugins ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
       {/* Drawn after the line it sits over, so it takes the presses there. */}
       <View style={styles.closeSlot(rightInset)}>{closeButton}</View>

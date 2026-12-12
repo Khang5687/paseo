@@ -1,0 +1,66 @@
+# Chat search
+
+Chat search finds any word in any chat on a host, archived chats included. The daemon owns a word index of its own chats and answers `agent.messages.search.request`; the app asks every connected host and merges what comes back. Chat find (the find bar inside one open chat) is a separate feature: it searches one history on demand and needs no index.
+
+## What is indexed
+
+- User messages as typed, and assistant replies as the text blocks chat find searches (`searchableBlocks` in `packages/server/src/server/agent/chat-search/index.ts`), so a hit always lands on text the chat shows.
+- Never reasoning, tool calls, tool output, or provider subagent histories.
+- Only root histories the timeline (`paseo.db`) holds. A chat whose history was never imported into the timeline is not searchable until it is read in (see Old chats).
+
+## The index file
+
+`$PASEO_HOME/search/messages.db`, a SQLite file opened through `openDaemonDatabase`, apart from `paseo.db` so a broken or oversized index never touches agent data. Everything in it is derived from `paseo.db`. When it cannot be opened (corrupt, or written by a newer Paseo), the daemon deletes it and builds a new one. When even that fails, the host does not advertise `messageSearch`.
+
+- Matching uses an FTS5 `trigram` table over folded text: any part of a word of three or more characters matches ("desk" finds "libredesk"). Shorter terms are matched by scanning. Every term must appear in the message.
+- Folding lowercases, strips accents and maps đ to d, one code point at a time, keeping each folded character the same UTF-16 length as the original so match offsets in folded text mark the original text. See `internal/fold.ts`.
+- When nothing matches exactly, terms of four or more characters also match indexed words within a small edit distance (`fuzzyPolicyForToken` in `@getpaseo/protocol/search/text-match`), so "libredsk" finds "libredesk". The word list only grows; a stale word matches nothing.
+- Rows carry a `host` column, empty for the daemon's own chats, so a later change can keep another host's chats in the same file.
+
+## How the index follows the timeline
+
+The indexer pulls; the timeline knows nothing about it. Every 3 s, and for up to 100 ms before each search, it reads every root history head from `paseo.db` and compares it with what it indexed:
+
+- a head that is gone: its messages are removed;
+- a new epoch or retirement count (history replaced, rewound, or switched provider): the agent is indexed again from the start;
+- a higher next seq: only messages whose `seq_end` reached the old next seq are read again, which covers new messages and messages that grew while streaming.
+
+Work runs in 20 ms slices on the daemon's event loop, saved batch by batch, so a large first build never blocks the daemon and resumes after a restart where it stopped.
+
+## Old chats
+
+Chats from before the timeline owned history have none in `paseo.db`. Once the index is caught up, the daemon reads those in one at a time, newest first, through the same path as opening the chat (`loadAgentHistory`), and closes the runtime again. Rules:
+
+- only Claude, Codex and OMP, whose history is read from local files at no token cost;
+- only while no agent is running or starting, and at most one chat every 2 s;
+- each chat is tried once (`message_search_backfill`); a failure is logged and counted as read;
+- reading stops when the index file passes 1 GB (`backfill: "size_limit"`);
+- the host setting `agents.messageSearchBackfill` (default on) turns it off (`backfill: "off"`).
+
+`indexing` in every response reports `indexed` of `total` histories, where `total` includes old chats still waiting to be read.
+
+## Results
+
+One result per chat, ordered by the chat's newest matching message, since recency compares across hosts and ranks do not. The shown hit is the chat's best ranked match, as a one-line snippet with the matched ranges, plus how many other messages matched. `hit.seq` is the message's last seq, the same anchor chat find returns, and `hit.epoch` is the wire epoch for the asking client. Filters on chat fields (archived, provider, project, status, labels) apply after matching; author and date apply in SQL.
+
+## In the app
+
+Code: `packages/app/src/message-search/`. The app asks every connected host whose `server_info.features.messageSearch` is set, all at once, and merges the pages by `hit.at`. A host that has not answered within 2 s, or answered with an error, gets a "<host> not reached" line; a host without the feature gets an "update" line. The last results stay on screen while the next query runs.
+
+- Cmd+K All shows the newest 5 chats under Workspaces, then "See all". "See all" shows whenever anything matched, since it is the only way to the filter chips.
+- "See all" opens the `messages` sub-list, which keeps the typed query and shows the filter chips (Archived, Host, Project, Date, More). It asks each host for 100 chats, the most a host sends, and says so when a host had more. The chips stay set while the app runs. The Host chip shows only with two or more hosts.
+- The chips open a menu on desktop and a sheet on the phone, from inside the Cmd+K modal. A menu or sheet drawn outside a web `Modal` fights the modal's focus trap and freezes the page, so `Modal` hands its own layer to `OverlayRootProvider` (`src/lib/overlay-root.ts`) and Cmd+K hosts its own sheets (`SheetHostScope`). Anything else that portals to `getOverlayRoot()` from inside a modal needs `useModalOverlayRoot()` the same way.
+- A project lives on several hosts under a different ID on each, so the Project chip sends each host its own ID and skips hosts without the project.
+- The indexing line ("Still reading old chats", then "Every chat searched") shows for a few seconds and fades.
+- Tapping a row puts a jump in `internal/jump.ts` and opens the chat. Chat find takes the jump when that chat shows: `ChatFindModel.land` loads the message if needed, scrolls to it and marks the words without opening the find bar; the mark holds 2 s, then fades. "+N more matches" opens the find bar on the query instead.
+  - Web (`agent-stream/chat-find/landing.web.ts`) marks the rendered text with a CSS highlight.
+  - Native has no find bar (`agent-stream/chat-find/index.tsx`), so "+N more matches" lands like a row tap. The message draws the mark itself: a reply wraps the words in `==` and turns on the Markdown engine's highlight flag only while the mark shows, never inside code or link targets (`utils/text-mark.ts`); a user message tints the matched text. With reduced motion the mark goes away without the fade.
+
+## Check route
+
+1. Start an isolated daemon (`docs/ad-hoc-daemon-testing.md`), create a chat, send "open the libredesk ticket".
+2. `searchAgentMessages({ query: "desk" })` returns that chat with "desk" marked in the snippet.
+3. `packages/server/src/server/agent/message-search/message-search.test.ts` and `message-search.daemon.test.ts` cover folding, part-word and short-word matches, typos, filters, history replacement, deletion, and index rebuild.
+4. In the web app against that daemon, press Cmd+K and type "desk": the chat shows under Workspaces with "desk" marked. Tap it: the chat opens on the message with "desk" marked, and the mark fades. "See all" lists the same chat under the chips; set Archived to "Only archived" and it goes away. At 390 px wide, open the sidebar, tap search, and do the same: each chip opens a sheet above Cmd+K.
+5. `packages/app/src/message-search/internal/merge.test.ts`, `command-center/sections.test.ts` and `agent-stream/chat-find/model.test.ts` cover merging, per-host filters, the All preview and full list, and landing on a match. `utils/text-mark.test.ts` and `components/markdown/find-mark.browser.test.tsx` cover where the native mark goes.
+6. On a phone (fork Android build), search a word and tap the result: the chat opens with that message at the top and the word tinted for about 3 s.

@@ -9,9 +9,30 @@ import type {
   StreamingTranscriptionEvent,
   StreamingTranscriptionSession,
 } from "../../speech/speech-provider.js";
-import type { TurnDetectionProvider } from "../../speech/turn-detection-provider.js";
+import type {
+  SmartEndVerdict,
+  TurnDetectionProvider,
+} from "../../speech/turn-detection-provider.js";
 
-const VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS = 10_000;
+// The final transcript of a turn can take a while: local STT decodes long turns in pieces while
+// they are spoken (`sherpa-parakeet-stt.ts`), but the last piece and a slow provider still take
+// time. The timeout is a safety net for a stuck provider, not the expected path.
+const VOICE_FINAL_TRANSCRIPT_BASE_TIMEOUT_MS = 10_000;
+const VOICE_FINAL_TRANSCRIPT_TIMEOUT_PER_SPEECH_MS = 0.5;
+const VOICE_FINAL_TRANSCRIPT_MAX_TIMEOUT_MS = 120_000;
+// Longer than the slowest VAD confirm window (800 ms) plus its frame latency.
+const STT_PREROLL_MS = 1500;
+// Speech-to-text sends the opening of a turn within about a second; none after this long means
+// it is not hearing words (a dead mic, a stuck worker).
+export const VOICE_NO_TEXT_WARNING_MS = 10_000;
+
+function finalTranscriptTimeoutMs(speechMs: number): number {
+  return Math.min(
+    VOICE_FINAL_TRANSCRIPT_MAX_TIMEOUT_MS,
+    VOICE_FINAL_TRANSCRIPT_BASE_TIMEOUT_MS +
+      Math.round(Math.max(0, speechMs) * VOICE_FINAL_TRANSCRIPT_TIMEOUT_PER_SPEECH_MS),
+  );
+}
 
 const FILLER_PARTIAL_WORDS = new Set([
   "uh",
@@ -51,17 +72,33 @@ type VoiceInputState =
     };
 
 export interface VoiceTurnControllerCallbacks {
-  onSpeechStarted(): Promise<void>;
-  onSpeechStopped(): Promise<void>;
+  onSpeechStarted(input: { turnId: string }): Promise<void>;
+  onSpeechStopped(input: { turnId: string; speechMs: number }): Promise<void>;
   onPartialTranscript(input: { segmentId: string; transcript: string }): Promise<void>;
   onFinalTranscript(input: VoiceFinalTranscript): Promise<void>;
+  /** The end-of-talk model's call on a pause (smart end only). */
+  onSmartEndVerdict?(input: { turnId: string | null } & SmartEndVerdict): void;
   onError(error: Error): void;
+  /** Voice went off while a turn was spoken or waiting for its text. */
+  onTurnLost?(input: VoiceLostTurn): void;
+  /** A turn has been spoken for `VOICE_NO_TEXT_WARNING_MS` and speech-to-text gave no text yet. */
+  onNoText?(input: { turnId: string; speechMs: number }): void;
 }
 
 export interface VoiceTurnController {
   start(): Promise<void>;
   stop(): Promise<void>;
   appendClientChunk(input: { audioBase64: string; format: string }): Promise<void>;
+  /** Shorter confirm window while a short command word is expected; `null` restores the default. */
+  setSpeechConfirmMs(ms: number | null): void;
+  /** Smart end-of-talk on or off for the turns that follow. */
+  setSmartEnd(enabled: boolean): void;
+  /**
+   * The mic flow closed the mic: forget listening audio (the STT pre-roll and the VAD's
+   * unconfirmed speech) so it never joins the turn after the next wake. A turn being captured
+   * is kept.
+   */
+  dropListeningAudio(): void;
 }
 
 interface TranscriptSegmentMeta {
@@ -70,24 +107,62 @@ interface TranscriptSegmentMeta {
   isLowConfidence?: boolean;
 }
 
-interface VoiceFinalTranscript {
+export interface VoiceFinalTranscript {
   segmentId: string;
   transcript: string;
   language?: string;
   avgLogprob?: number;
   isLowConfidence?: boolean;
   durationMs: number;
+  turnId: string;
+  speechMs: number;
+  /** From the end of speech to delivery. */
+  waitMs: number;
+  partialCount: number;
+  /** "timeout": delivered without every final transcript. */
+  outcome: "complete" | "timeout";
+  usedPartial: boolean;
+  /** What speech-to-text heard for this turn, when `captureAudio` was on at its start. */
+  audio?: { pcm16: Buffer[]; sampleRate: number };
 }
 
+/** A turn that ended without text reaching the agent. */
+export interface VoiceLostTurn {
+  turnId: string;
+  reason: string;
+  speechMs: number;
+  /** The newest partial text, which may be the start of what was said. */
+  partialText: string;
+  audio: { pcm16: Buffer[]; sampleRate: number } | null;
+}
+
+function joinPartials(partialsBySegmentId: Map<string, string>): string {
+  return [...partialsBySegmentId.values()]
+    .map((text) => text.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+// A turn whose speech has stopped and whose final transcript is still on its way. Several can be
+// pending at once when the user starts speaking again before STT finishes the previous turn; they
+// are delivered in the order they were spoken.
 interface FinalizingVoiceTurn {
   turnId: string;
   startedAt: number;
+  endedAt: number;
+  // The segment partials came from while capturing, before any commit was acknowledged.
+  activeSegmentId: string | null;
   committedSegmentIds: string[];
   transcriptsBySegmentId: Map<string, string>;
   finalTranscriptSegmentIds: Set<string>;
   transcriptMetaBySegmentId: Map<string, TranscriptSegmentMeta>;
+  partialsBySegmentId: Map<string, string>;
+  partialCount: number;
+  audio: { pcm16: Buffer[]; sampleRate: number } | null;
+  timeoutMs: number;
   timeout: ReturnType<typeof setTimeout>;
-  fired: boolean;
+  // Set once the turn may be delivered; delivery still waits for every older turn.
+  outcome: "complete" | "timeout" | null;
 }
 
 export function createVoiceTurnController(params: {
@@ -95,6 +170,8 @@ export function createVoiceTurnController(params: {
   turnDetection: TurnDetectionProvider;
   stt: SpeechToTextProvider;
   sttLanguage?: string;
+  /** Keep each turn's speech-to-text audio for the voice trace; read at every speech start. */
+  captureAudio?: () => boolean;
   callbacks: VoiceTurnControllerCallbacks;
 }): VoiceTurnController {
   const detector = params.turnDetection.createSession({
@@ -109,66 +186,104 @@ export function createVoiceTurnController(params: {
   let sttInputRate = 0;
   let queued = Promise.resolve();
   let activeTranscriptSegmentId: string | null = null;
-  let partialTranscriptFired = false;
+  // Every new partial of the turn is passed on: stop words while the agent speaks are matched on
+  // them (`stop-words.ts`).
+  let lastPartialTranscript: string | null = null;
   let reconnectAttemptedForTurn = false;
   const sealedTranscriptSegmentIds = new Set<string>();
-  let currentFinalizingTurn: FinalizingVoiceTurn | null = null;
+  // Newest partial per segment for the turn being captured, handed to its finalizing turn.
+  let capturingPartialsBySegmentId = new Map<string, string>();
+  let capturingPartialCount = 0;
+  // The turn's speech-to-text audio, kept for the voice trace when `captureAudio` is on.
+  let capturingAudio: Buffer[] | null = null;
+  let finalizingTurns: FinalizingVoiceTurn[] = [];
+  // Segments of turns delivered on timeout; a final that shows up later is logged, not lost silently.
+  const timedOutSegmentIds = new Set<string>();
+  // Fires once a turn has been spoken for VOICE_NO_TEXT_WARNING_MS with no text at all.
+  let noTextTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function clearNoTextTimer(): void {
+    clearTimeout(noTextTimer);
+    noTextTimer = undefined;
+  }
+
+  // Listening audio waits here instead of streaming to STT. It covers the VAD confirm delay, so
+  // the first syllable of a confirmed turn is kept; older audio is dropped, so a sound the VAD
+  // rejected (a lone short word, a cough) never joins the next transcript.
+  let sttPreroll: Buffer[] = [];
+  let sttPrerollBytes = 0;
 
   function fail(error: unknown): void {
     params.callbacks.onError(error instanceof Error ? error : new Error(String(error)));
   }
 
   function firePartialTranscript(segmentId: string, transcript: string): void {
-    if (partialTranscriptFired || state.status !== "capturing") {
+    if (transcript === lastPartialTranscript || state.status !== "capturing") {
       return;
     }
 
-    partialTranscriptFired = true;
+    lastPartialTranscript = transcript;
     void runSerial(async () => {
       await params.callbacks.onPartialTranscript({ segmentId, transcript });
     });
   }
 
-  function clearFinalizingTurnTimeout(): void {
-    if (currentFinalizingTurn) {
-      clearTimeout(currentFinalizingTurn.timeout);
+  function clearFinalizingTurns(): void {
+    for (const turn of finalizingTurns) {
+      clearTimeout(turn.timeout);
     }
+    finalizingTurns = [];
   }
 
   function getFinalizingTurnForSegment(segmentId: string): FinalizingVoiceTurn | null {
-    if (!currentFinalizingTurn) {
-      return null;
+    const pending = finalizingTurns.filter((turn) => turn.outcome === null);
+    const owner = pending.find((turn) => turn.committedSegmentIds.includes(segmentId));
+    if (owner) {
+      return owner;
     }
 
-    if (currentFinalizingTurn.committedSegmentIds.includes(segmentId)) {
-      return currentFinalizingTurn;
-    }
-
-    if (currentFinalizingTurn.committedSegmentIds.length > 0) {
-      return null;
-    }
-
-    if (activeTranscriptSegmentId && activeTranscriptSegmentId !== segmentId) {
-      return null;
-    }
-
-    return currentFinalizingTurn;
-  }
-
-  function getOrderedFinalSegmentIds(turn: FinalizingVoiceTurn): string[] {
-    if (turn.committedSegmentIds.length === 0) {
-      return [...turn.finalTranscriptSegmentIds];
-    }
-
-    return turn.committedSegmentIds.filter((segmentId) =>
-      turn.finalTranscriptSegmentIds.has(segmentId),
+    return (
+      pending.find(
+        (turn) =>
+          turn.committedSegmentIds.length === 0 &&
+          (turn.activeSegmentId === null || turn.activeSegmentId === segmentId),
+      ) ?? null
     );
   }
 
+  // Each turn commits once, so the oldest pending turn without a committed segment owns the next
+  // commit. A provider that commits several segments for one turn appends them to the newest turn.
+  function getFinalizingTurnForCommit(): FinalizingVoiceTurn | null {
+    const pending = finalizingTurns.filter((turn) => turn.outcome === null);
+    return pending.find((turn) => turn.committedSegmentIds.length === 0) ?? pending.at(-1) ?? null;
+  }
+
+  function getOrderedSegmentIds(turn: FinalizingVoiceTurn): string[] {
+    if (turn.committedSegmentIds.length > 0) {
+      return turn.committedSegmentIds;
+    }
+
+    return [...new Set([...turn.finalTranscriptSegmentIds, ...turn.partialsBySegmentId.keys()])];
+  }
+
   function assembleFinalTranscript(turn: FinalizingVoiceTurn): VoiceFinalTranscript {
-    const orderedFinalSegmentIds = getOrderedFinalSegmentIds(turn);
-    const transcript = orderedFinalSegmentIds
-      .map((segmentId) => turn.transcriptsBySegmentId.get(segmentId)?.trim() ?? "")
+    const orderedSegmentIds = getOrderedSegmentIds(turn);
+    const orderedFinalSegmentIds = orderedSegmentIds.filter((segmentId) =>
+      turn.finalTranscriptSegmentIds.has(segmentId),
+    );
+    let usedPartial = false;
+    const transcript = orderedSegmentIds
+      .map((segmentId) => {
+        if (turn.finalTranscriptSegmentIds.has(segmentId)) {
+          return turn.transcriptsBySegmentId.get(segmentId)?.trim() ?? "";
+        }
+        // No final arrived (timeout): the newest partial beats dropping what the user said.
+        const partial = turn.partialsBySegmentId.get(segmentId)?.trim() ?? "";
+        if (partial) {
+          usedPartial = true;
+        }
+        return partial;
+      })
       .filter((segment) => segment.length > 0)
       .join(" ")
       .trim();
@@ -178,38 +293,45 @@ export function createVoiceTurnController(params: {
     const language = orderedFinalMeta.find((meta) => meta.language)?.language;
     const singleSegmentMeta = orderedFinalMeta.length === 1 ? orderedFinalMeta[0] : null;
     const allLowConfidence =
+      !usedPartial &&
       orderedFinalMeta.length > 0 &&
       orderedFinalMeta.every((meta) => meta.isLowConfidence === true);
 
+    const now = Date.now();
     return {
-      segmentId: turn.committedSegmentIds[0] ?? orderedFinalSegmentIds[0] ?? turn.turnId,
+      segmentId: turn.committedSegmentIds[0] ?? orderedSegmentIds[0] ?? turn.turnId,
       transcript,
       ...(language ? { language } : {}),
       ...(singleSegmentMeta?.avgLogprob !== undefined
         ? { avgLogprob: singleSegmentMeta.avgLogprob }
         : {}),
       ...(allLowConfidence ? { isLowConfidence: true } : {}),
-      durationMs: Math.max(0, Date.now() - turn.startedAt),
+      durationMs: Math.max(0, now - turn.startedAt),
+      turnId: turn.turnId,
+      speechMs: Math.max(0, turn.endedAt - turn.startedAt),
+      waitMs: Math.max(0, now - turn.endedAt),
+      partialCount: turn.partialCount,
+      outcome: turn.outcome === "timeout" ? "timeout" : "complete",
+      usedPartial,
+      ...(turn.audio ? { audio: turn.audio } : {}),
     };
   }
 
-  function fireFinalTranscript(turn: FinalizingVoiceTurn, reason: "complete" | "timeout"): void {
-    if (turn.fired || currentFinalizingTurn?.turnId !== turn.turnId) {
-      return;
-    }
-
-    turn.fired = true;
-    clearTimeout(turn.timeout);
-    currentFinalizingTurn = null;
-
+  function deliverFinalTranscript(turn: FinalizingVoiceTurn): void {
     const finalTranscript = assembleFinalTranscript(turn);
-    if (reason === "timeout") {
+    if (turn.outcome === "timeout") {
+      for (const segmentId of turn.committedSegmentIds) {
+        if (!turn.finalTranscriptSegmentIds.has(segmentId)) {
+          timedOutSegmentIds.add(segmentId);
+        }
+      }
       params.logger.warn(
         {
           turnId: turn.turnId,
           committedSegments: turn.committedSegmentIds.length,
           receivedFinals: turn.finalTranscriptSegmentIds.size,
-          timeoutMs: VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS,
+          timeoutMs: turn.timeoutMs,
+          usedPartial: finalTranscript.usedPartial,
           transcriptLength: finalTranscript.transcript.length,
         },
         "voice_turn.final_transcript_timeout",
@@ -221,8 +343,23 @@ export function createVoiceTurnController(params: {
     });
   }
 
-  function maybeFireFinalTranscript(turn: FinalizingVoiceTurn): void {
-    if (turn.fired || turn.committedSegmentIds.length === 0) {
+  function markTurnReady(turn: FinalizingVoiceTurn, outcome: "complete" | "timeout"): void {
+    if (turn.outcome !== null) {
+      return;
+    }
+
+    turn.outcome = outcome;
+    clearTimeout(turn.timeout);
+    let next = finalizingTurns[0];
+    while (next?.outcome) {
+      finalizingTurns.shift();
+      deliverFinalTranscript(next);
+      next = finalizingTurns[0];
+    }
+  }
+
+  function maybeCompleteTurn(turn: FinalizingVoiceTurn): void {
+    if (turn.outcome !== null || turn.committedSegmentIds.length === 0) {
       return;
     }
 
@@ -230,7 +367,7 @@ export function createVoiceTurnController(params: {
       turn.finalTranscriptSegmentIds.has(segmentId),
     );
     if (allCommittedSegmentsFinal) {
-      fireFinalTranscript(turn, "complete");
+      markTurnReady(turn, "complete");
     }
   }
 
@@ -265,9 +402,42 @@ export function createVoiceTurnController(params: {
     void runSerial(reconnectSttSession);
   }
 
+  // Voice went off before these turns got their text: what was heard so far, for the trace.
+  function collectTurnsLostOnStop(): VoiceLostTurn[] {
+    const now = Date.now();
+    const lost: VoiceLostTurn[] = finalizingTurns
+      .filter((turn) => turn.outcome === null)
+      .map((turn) => ({
+        turnId: turn.turnId,
+        reason: "voice turned off before the text came",
+        speechMs: Math.max(0, turn.endedAt - turn.startedAt),
+        partialText: joinPartials(turn.partialsBySegmentId),
+        audio: turn.audio,
+      }));
+    if (state.status === "capturing") {
+      lost.push({
+        turnId: state.utteranceId,
+        reason: "voice turned off mid-turn",
+        speechMs: Math.max(0, now - state.startedAt),
+        partialText: joinPartials(capturingPartialsBySegmentId),
+        audio:
+          capturingAudio && sttSession
+            ? { pcm16: capturingAudio, sampleRate: sttSession.requiredSampleRate }
+            : null,
+      });
+    }
+    return lost;
+  }
+
   function handleFinalSttTranscript(event: StreamingTranscriptionEvent): void {
     const turn = getFinalizingTurnForSegment(event.segmentId);
-    if (!turn || turn.fired) {
+    if (!turn) {
+      if (timedOutSegmentIds.delete(event.segmentId)) {
+        params.logger.warn(
+          { segmentId: event.segmentId, transcriptLength: event.transcript.trim().length },
+          "voice_turn.late_final_transcript",
+        );
+      }
       return;
     }
 
@@ -278,15 +448,21 @@ export function createVoiceTurnController(params: {
       ...(event.avgLogprob !== undefined ? { avgLogprob: event.avgLogprob } : {}),
       ...(event.isLowConfidence !== undefined ? { isLowConfidence: event.isLowConfidence } : {}),
     });
-    maybeFireFinalTranscript(turn);
+    maybeCompleteTurn(turn);
   }
 
   function handlePartialSttTranscript(event: StreamingTranscriptionEvent): void {
-    if (state.status !== "capturing" || partialTranscriptFired) {
+    const transcript = event.transcript.trim();
+    if (!transcript) {
       return;
     }
 
-    if (sealedTranscriptSegmentIds.has(event.segmentId)) {
+    if (state.status !== "capturing" || sealedTranscriptSegmentIds.has(event.segmentId)) {
+      const turn = getFinalizingTurnForSegment(event.segmentId);
+      if (turn) {
+        turn.partialsBySegmentId.set(event.segmentId, transcript);
+        turn.partialCount += 1;
+      }
       return;
     }
 
@@ -294,12 +470,9 @@ export function createVoiceTurnController(params: {
       return;
     }
 
-    const transcript = event.transcript.trim();
-    if (!transcript) {
-      return;
-    }
-
     activeTranscriptSegmentId = event.segmentId;
+    capturingPartialsBySegmentId.set(event.segmentId, transcript);
+    capturingPartialCount += 1;
 
     if (isFillerOnlyPartial(transcript)) {
       return;
@@ -317,6 +490,22 @@ export function createVoiceTurnController(params: {
     handlePartialSttTranscript(event);
   }
 
+  function handleSttCommitted(segmentId: string): void {
+    sealedTranscriptSegmentIds.add(segmentId);
+    const turn = getFinalizingTurnForCommit();
+    if (!turn) {
+      if (state.status === "capturing" && !activeTranscriptSegmentId) {
+        activeTranscriptSegmentId = segmentId;
+      }
+      return;
+    }
+
+    if (!turn.committedSegmentIds.includes(segmentId)) {
+      turn.committedSegmentIds.push(segmentId);
+      maybeCompleteTurn(turn);
+    }
+  }
+
   function createSttSession(): StreamingTranscriptionSession {
     const session = params.stt.createSession({
       logger: params.logger.child({ component: "stt" }),
@@ -324,15 +513,7 @@ export function createVoiceTurnController(params: {
     });
     session.on("transcript", handleSttTranscript);
     session.on("committed", ({ segmentId }) => {
-      sealedTranscriptSegmentIds.add(segmentId);
-      if (state.status === "capturing" && !activeTranscriptSegmentId) {
-        activeTranscriptSegmentId = segmentId;
-      }
-      const turn = currentFinalizingTurn;
-      if (turn && !turn.committedSegmentIds.includes(segmentId)) {
-        turn.committedSegmentIds.push(segmentId);
-        maybeFireFinalTranscript(turn);
-      }
+      handleSttCommitted(segmentId);
     });
     session.on("error", handleSttError);
     return session;
@@ -398,24 +579,53 @@ export function createVoiceTurnController(params: {
     return sttResampler.processChunk(pcm16);
   }
 
+  function appendToStt(pcm16: Buffer): void {
+    try {
+      sttSession?.appendPcm16(pcm16);
+    } catch (error) {
+      handleSttError(error);
+    }
+  }
+
   async function handleSpeechStarted(): Promise<void> {
     if (state.status === "capturing") {
       return;
     }
 
-    await params.callbacks.onSpeechStarted();
+    const turnId = uuidv4();
+    await params.callbacks.onSpeechStarted({ turnId });
 
     const startedAt = Date.now();
+    // A turn still waiting for its transcript keeps waiting: speaking again never discards it.
     activeTranscriptSegmentId = null;
-    partialTranscriptFired = false;
+    lastPartialTranscript = null;
     reconnectAttemptedForTurn = false;
-    clearFinalizingTurnTimeout();
-    currentFinalizingTurn = null;
+    capturingPartialsBySegmentId = new Map();
+    capturingPartialCount = 0;
+    // Two errors in one turn close the session; the next turn opens a new one.
+    if (!sttSession) {
+      await reconnectSttSession();
+    }
+    capturingAudio = params.captureAudio?.() && sttSession ? [] : null;
     state = {
       status: "capturing",
-      utteranceId: uuidv4(),
+      utteranceId: turnId,
       startedAt,
     };
+    const preroll = sttPreroll;
+    sttPreroll = [];
+    sttPrerollBytes = 0;
+    for (const pcm16 of preroll) {
+      appendToStt(pcm16);
+      capturingAudio?.push(pcm16);
+    }
+    clearNoTextTimer();
+    noTextTimer = setTimeout(() => {
+      noTextTimer = undefined;
+      if (state.status !== "capturing" || state.utteranceId !== turnId) return;
+      if (capturingPartialCount > 0) return;
+      params.callbacks.onNoText?.({ turnId, speechMs: Date.now() - startedAt });
+    }, VOICE_NO_TEXT_WARNING_MS);
     params.logger.info(
       {
         utteranceId: state.utteranceId,
@@ -434,20 +644,33 @@ export function createVoiceTurnController(params: {
     const endedAt = Date.now();
 
     state = { status: "listening" };
+    clearNoTextTimer();
 
+    const timeoutMs = finalTranscriptTimeoutMs(endedAt - startedAt);
     const finalizingTurn: FinalizingVoiceTurn = {
       turnId,
       startedAt,
+      endedAt,
+      activeSegmentId: activeTranscriptSegmentId,
       committedSegmentIds: [],
       transcriptsBySegmentId: new Map(),
       finalTranscriptSegmentIds: new Set(),
       transcriptMetaBySegmentId: new Map(),
+      partialsBySegmentId: capturingPartialsBySegmentId,
+      partialCount: capturingPartialCount,
+      audio:
+        capturingAudio && sttSession
+          ? { pcm16: capturingAudio, sampleRate: sttSession.requiredSampleRate }
+          : null,
+      timeoutMs,
       timeout: setTimeout(() => {
-        fireFinalTranscript(finalizingTurn, "timeout");
-      }, VOICE_FINAL_TRANSCRIPT_TIMEOUT_MS),
-      fired: false,
+        markTurnReady(finalizingTurn, "timeout");
+      }, timeoutMs),
+      outcome: null,
     };
-    currentFinalizingTurn = finalizingTurn;
+    capturingPartialsBySegmentId = new Map();
+    capturingAudio = null;
+    finalizingTurns.push(finalizingTurn);
 
     detector.reset();
     try {
@@ -456,7 +679,7 @@ export function createVoiceTurnController(params: {
       handleSttError(error);
     }
 
-    await params.callbacks.onSpeechStopped();
+    await params.callbacks.onSpeechStopped({ turnId, speechMs: Math.max(0, endedAt - startedAt) });
 
     params.logger.info(
       {
@@ -473,6 +696,12 @@ export function createVoiceTurnController(params: {
     void runSerial(handleSpeechStopped);
   });
   detector.on("error", fail);
+  detector.on("smart_end_verdict", (verdict: SmartEndVerdict) => {
+    params.callbacks.onSmartEndVerdict?.({
+      turnId: state.status === "capturing" ? state.utteranceId : null,
+      ...verdict,
+    });
+  });
 
   return {
     async start(): Promise<void> {
@@ -484,7 +713,9 @@ export function createVoiceTurnController(params: {
 
     async stop(): Promise<void> {
       await runSerial(async () => {
-        clearFinalizingTurnTimeout();
+        const lost = collectTurnsLostOnStop();
+        clearNoTextTimer();
+        clearFinalizingTurns();
         detector.close();
         sttSession?.close();
         resampler?.reset();
@@ -492,8 +723,31 @@ export function createVoiceTurnController(params: {
         resampler = null;
         sttResampler = null;
         sttSession = null;
-        currentFinalizingTurn = null;
+        timedOutSegmentIds.clear();
+        capturingAudio = null;
+        sttPreroll = [];
+        sttPrerollBytes = 0;
         state = { status: "idle" };
+        for (const turn of lost) {
+          params.callbacks.onTurnLost?.(turn);
+        }
+      });
+    },
+
+    setSpeechConfirmMs(ms: number | null): void {
+      detector.setSpeechConfirmMs?.(ms);
+    },
+
+    setSmartEnd(enabled: boolean): void {
+      detector.setSmartEnd?.(enabled);
+    },
+
+    dropListeningAudio(): void {
+      void runSerial(async () => {
+        if (state.status !== "listening") return;
+        sttPreroll = [];
+        sttPrerollBytes = 0;
+        detector.reset();
       });
     },
 
@@ -530,12 +784,24 @@ export function createVoiceTurnController(params: {
           detector.appendPcm16(detectorPcm16);
         }
 
-        if (sttPcm16 && sttPcm16.length > 0) {
-          try {
-            currentSttSession?.appendPcm16(sttPcm16);
-          } catch (error) {
-            handleSttError(error);
+        if (!currentSttSession || !sttPcm16 || sttPcm16.length === 0) {
+          return;
+        }
+        if (state.status === "capturing") {
+          appendToStt(sttPcm16);
+          capturingAudio?.push(sttPcm16);
+          return;
+        }
+        sttPreroll.push(sttPcm16);
+        sttPrerollBytes += sttPcm16.length;
+        const maxBytes = (currentSttSession.requiredSampleRate * 2 * STT_PREROLL_MS) / 1000;
+        for (;;) {
+          const [oldest] = sttPreroll;
+          if (!oldest || sttPreroll.length === 1 || sttPrerollBytes - oldest.length < maxBytes) {
+            break;
           }
+          sttPreroll.shift();
+          sttPrerollBytes -= oldest.length;
         }
       });
     },

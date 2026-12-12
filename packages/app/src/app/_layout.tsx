@@ -44,18 +44,21 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AppearanceProvider, useContributedThemes } from "@/appearance/provider";
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
+import { SkinBackdrop } from "@/skins";
 import { CommandCenter } from "@/command-center/command-center";
 import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { CommandCenterWorkspaceActions } from "@/command-center/workspace-registration";
 import { PluginCommandCenterActions } from "@/plugins/command-center/registration";
+import { PluginNeedsYouCounters } from "@/plugins/needs-you-items";
 import { PluginShortcuts, pluginActionOwnerOrder } from "@/plugins/shortcuts";
 import { pluginRegistry } from "@/plugins/registry";
 import { AddProjectFlowHost } from "@/components/add-project-flow-host";
 import { WorktreeSetupCalloutSource } from "@/components/worktree-setup-callout-source";
-import { DownloadToast } from "@/components/download-toast";
+import { DownloadBar } from "@/components/download-bar";
 import { QuittingOverlay } from "@/components/quitting-overlay";
+import { QuitConfirmToast } from "@/components/quit-confirm-toast";
 import { KeyboardShortcutsDialog } from "@/components/keyboard-shortcuts-dialog";
 import { ChangelogHost } from "@/changelog";
 import { OnboardingHost, useIsSetupDecisionPending } from "@/onboarding";
@@ -75,7 +78,10 @@ import { WorkspaceSetupDialog } from "@/components/workspace-setup-dialog";
 import { WorkspaceShortcutTargetsSubscriber } from "@/components/workspace-shortcut-targets-subscriber";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
 import { HostChooserModal, useHostChooser } from "@/hosts/host-chooser";
+import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
+import { SaveBeforeArchiveHost } from "@/workspace/save-before-archive";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
+import { NoteComposerHost } from "@/notes/composer/note-composer-host";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import {
@@ -115,6 +121,7 @@ import { getDesktopHost } from "@/desktop/host";
 import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/updates/rosetta-callout-source";
 import { UpdateCalloutSource } from "@/desktop/updates/update-callout-source";
+import { ForkUpdateHost } from "@/fork-updates/fork-update-host";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
@@ -160,6 +167,9 @@ import {
   parseServerIdFromPathname,
 } from "@/utils/host-routes";
 import { NotificationOpenRouter } from "@/notification-open/react";
+import { SendToHost } from "@/send-to/send-to-host";
+import { NoteRemindersHost } from "@/notes/reminders-host";
+import { ChatNoteBadgesHost } from "@/notes/chat-badges-store";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
 
 polyfillCrypto();
@@ -532,6 +542,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   // Their tracked styles update in place; web numeric styles still need remounting.
   const surface = (
     <View style={layoutStyles.surfaceFill}>
+      <SkinBackdrop />
       {workspaceChrome}
       <AddHostFlowHost />
       <HostRefusalSheetHost />
@@ -553,14 +564,16 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <FloatingPanelPortalHost />
       </AppearanceStyleBoundary>
       <AppearanceStyleBoundary>
-        <DownloadToast />
+        <DownloadBar />
         <RosettaCalloutSource />
         <UpdateCalloutSource />
+        <ForkUpdateHost />
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
+        <PluginNeedsYouCounters />
         <PluginShortcuts plugins={pluginRegistry} />
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
@@ -569,7 +582,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <WorkspaceSwitcherHud />
         <AddProjectFlowHost />
         <HostChooserModal />
+        <FileLinkChooserSheet />
+        <SaveBeforeArchiveHost />
         <HostConfirmationSheet />
+        <NoteComposerHost />
         <ExternalProtocolPromptSheet />
         <PluginExecutionApprovalSheet />
         <ProviderSettingsHost />
@@ -577,6 +593,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <KeyboardShortcutsDialog />
         <AppDiagnosticHost />
         <ChangelogHost />
+        <QuitConfirmToast />
         <QuittingOverlay />
       </AppearanceStyleBoundary>
       {/* Setup changes the theme while it is open, so it stays out of the remount above. Its
@@ -879,6 +896,11 @@ function AppShell() {
     storeReady &&
     (pathname === "/new" ||
       pathname === "/schedules" ||
+      pathname === "/notes" ||
+      pathname === "/needs-you" ||
+      pathname === "/spend" ||
+      pathname === "/saved" ||
+      pathname === "/saved/file" ||
       isCompactSettingsRoute ||
       routeHasKnownHost);
   return (
@@ -907,6 +929,9 @@ function RuntimeProviders({ children }: { children: ReactNode }) {
   return (
     <HostRuntimeBootstrapProvider>
       <NotificationOpenBridge />
+      <NoteRemindersHost />
+      <ChatNoteBadgesHost />
+      <SendToHost />
       <SidebarCalloutProvider>
         <ProvidersWrapper>{children}</ProvidersWrapper>
       </SidebarCalloutProvider>

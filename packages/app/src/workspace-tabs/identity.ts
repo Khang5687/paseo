@@ -13,7 +13,13 @@ export function normalizeWorkspaceTabTarget(
       return null;
     }
     const setup = normalizeWorkspaceDraftTabSetup(value.setup);
-    return setup ? { kind: "draft", draftId, setup } : { kind: "draft", draftId };
+    const labels = normalizeWorkspaceDraftTabLabels(value.labels);
+    return {
+      kind: "draft",
+      draftId,
+      ...(setup ? { setup } : {}),
+      ...(labels ? { labels } : {}),
+    };
   }
   if (value.kind === "new_tab") {
     return { kind: "new_tab" };
@@ -28,6 +34,10 @@ export function normalizeWorkspaceTabTarget(
     return parentAgentId && subagentId
       ? { kind: "provider_subagent", parentAgentId, subagentId }
       : null;
+  }
+  if (value.kind === "btw") {
+    const agentId = trimNonEmpty(value.agentId);
+    return agentId ? { kind: "btw", agentId } : null;
   }
   if (value.kind === "file") {
     return normalizeFileTabTarget(value);
@@ -100,6 +110,20 @@ export function normalizeWorkspaceDraftTabSetup(
   };
 }
 
+/** Agent labels the draft applies on Send: string keys and values, none empty. */
+function normalizeWorkspaceDraftTabLabels(value: unknown): Record<string, string> | undefined {
+  if (!isPlainRecord(value)) {
+    return undefined;
+  }
+  const labels: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(value)) {
+    const key = rawKey.trim();
+    if (!key || typeof rawValue !== "string") continue;
+    labels[key] = rawValue;
+  }
+  return Object.keys(labels).length > 0 ? labels : undefined;
+}
+
 export function workspaceTabTargetsEqual(
   left: WorkspaceTabTarget,
   right: WorkspaceTabTarget,
@@ -108,13 +132,16 @@ export function workspaceTabTargetsEqual(
     return false;
   }
   if (left.kind === "draft" && right.kind === "draft") {
-    return left.draftId === right.draftId && workspaceDraftTabSetupsEqual(left.setup, right.setup);
+    return draftTabTargetsEqual(left, right);
   }
   if (left.kind === "agent" && right.kind === "agent") {
     return left.agentId === right.agentId;
   }
   if (left.kind === "provider_subagent" && right.kind === "provider_subagent") {
     return left.parentAgentId === right.parentAgentId && left.subagentId === right.subagentId;
+  }
+  if (left.kind === "btw" && right.kind === "btw") {
+    return left.agentId === right.agentId;
   }
   if (left.kind === "terminal" && right.kind === "terminal") {
     return left.terminalId === right.terminalId;
@@ -123,6 +150,17 @@ export function workspaceTabTargetsEqual(
     return pluginTabTargetsEqual(left, right);
   }
   return secondaryWorkspaceTabTargetsEqual(left, right);
+}
+
+function draftTabTargetsEqual(
+  left: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+  right: Extract<WorkspaceTabTarget, { kind: "draft" }>,
+): boolean {
+  return (
+    left.draftId === right.draftId &&
+    workspaceDraftTabSetupsEqual(left.setup, right.setup) &&
+    recordsShallowEqual(left.labels ?? {}, right.labels ?? {})
+  );
 }
 
 function pluginTabTargetsEqual(
@@ -221,6 +259,9 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
   if (target.kind === "provider_subagent") {
     return `provider_subagent_${target.parentAgentId.length}_${target.parentAgentId}_${target.subagentId.length}_${target.subagentId}`;
   }
+  if (target.kind === "btw") {
+    return `btw_${target.agentId}`;
+  }
   if (target.kind === "terminal") {
     return `terminal_${target.terminalId}`;
   }
@@ -248,7 +289,8 @@ export function buildDeterministicWorkspaceTabId(target: WorkspaceTabTarget): st
       ? `plugin_workspace_${identity}`
       : `plugin_agent_${identity}_${target.agentId.length}_${target.agentId}`;
   }
-  return `file_${target.path}`;
+  // A file on another host is a different tab from the same path on the workspace's host.
+  return target.serverId ? `file@${target.serverId}:${target.path}` : `file_${target.path}`;
 }
 
 function normalizePluginTargetParams(

@@ -13,8 +13,10 @@ import type {
 } from "../../agent-timeline-store-types.js";
 import type { ProjectedTimelineRow, TimelineRetirement } from "../../timeline-projection.js";
 import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.js";
+import type { ChatMessage } from "../../assistant-message.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   TimelineChild,
   TimelineEntry,
   TimelineHead,
@@ -452,6 +454,39 @@ export class AgentTimeline {
    */
   lastAssistantMessage(scope: TimelineScope, turnId?: string): Promise<string | null> {
     return this.run(scope, () => this.backendFor(scope).lastAssistantMessage(scope, turnId));
+  }
+
+  /** The latest assistant message, when no user message came after it. Null otherwise. */
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () =>
+      this.backendFor(scope).lastAssistantMessageSinceUserMessage(scope),
+    );
+  }
+
+  /**
+   * The replies and user messages whose rows start in `(afterSeq, throughSeq]`, oldest first,
+   * each reply's chunks joined as `lastAssistantMessage` joins them.
+   */
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): Promise<ChatMessage[]> {
+    return this.run(scope, () => this.backendFor(scope).chatMessages(scope, range));
+  }
+
+  /** The text of the earliest active user message, or null when the history has none. */
+  firstUserMessage(scope: TimelineScope): Promise<string | null> {
+    return this.run(scope, () => this.backendFor(scope).firstUserMessage(scope));
+  }
+
+  /**
+   * Hands every active assistant message to `visit`, newest first, until it returns true. Queued
+   * like the other reads; `visit` must not await.
+   */
+  scanAssistantMessagesNewestFirst(
+    scope: TimelineScope,
+    visit: (text: string) => boolean,
+  ): Promise<void> {
+    return this.run(scope, () =>
+      this.backendFor(scope).scanAssistantMessagesNewestFirst(scope, visit),
+    );
   }
 
   /**

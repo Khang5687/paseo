@@ -1,4 +1,7 @@
+import { describeAgentError } from "./agent-error-reason.js";
+
 const NOTIFICATION_PREVIEW_LIMIT = 220;
+const CHAT_TITLE_LIMIT = 40;
 
 export type AgentAttentionReason = "finished" | "error" | "permission";
 
@@ -23,6 +26,12 @@ interface BuildAgentAttentionNotificationPayloadInput {
   agentId: string;
   assistantMessage?: string | null;
   permissionRequest?: NotificationPermissionRequest | null;
+  /** The chat's title, named in an error notification. */
+  agentTitle?: string | null;
+  /** The agent's raw error text, shortened to a plain reason for an error notification. */
+  errorMessage?: string | null;
+  /** Clock for reset times in error reasons; defaults to now. */
+  nowMs?: number;
 }
 
 export interface NotificationPermissionRequest {
@@ -193,7 +202,20 @@ function resolveAgentAttentionPreview(
   if (input.reason === "permission") {
     return buildNotificationPreview(buildPermissionDetails(input.permissionRequest));
   }
+  if (input.reason === "error") {
+    return buildErrorPreview(input);
+  }
   return null;
+}
+
+// "Wenan: ChatGPT usage limit, back at 18:00", so the user can tell a real problem from noise.
+function buildErrorPreview(input: BuildAgentAttentionNotificationPayloadInput): string | null {
+  const reason = describeAgentError(input.errorMessage, input.nowMs ?? Date.now());
+  const title = input.agentTitle ? normalizeNotificationText(input.agentTitle) : "";
+  if (!title) {
+    return reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}` : null;
+  }
+  return `${truncateNotificationText(title, CHAT_TITLE_LIMIT)}: ${reason ?? "encountered an error"}`;
 }
 
 function resolveAgentAttentionFallbackBody(reason: AgentAttentionReason): string {

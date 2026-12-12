@@ -1,0 +1,336 @@
+import type { DaemonDatabase, SchemaModule, WriteSql } from "../../../database/index.js";
+import { foldedWords, foldText } from "./fold.js";
+
+/**
+ * The search index's own database file. Everything in it is rebuilt from `paseo.db`, so a file
+ * that cannot be opened is deleted and built again.
+ *
+ * `message_search_docs` holds one row per indexed message: its searchable text (what chat find
+ * searches: prompt text, a reply's rendered text blocks) and where it sits in its agent's history.
+ * `host` is empty for this daemon's own chats; it leaves room for another host's copy.
+ * `message_search_fts` is a trigram index of the folded text, keyed by the doc's id, so any part of
+ * a word of three or more characters matches. `message_search_words` lists the folded words seen,
+ * for typo matching; words of messages that went away stay listed and match nothing.
+ * `message_search_scopes` is how far each agent's history is indexed. `message_search_backfill`
+ * records each old chat whose provider history was read in, so it is never read twice.
+ */
+const SCHEMA_V1 = `
+CREATE TABLE message_search_docs (
+  id INTEGER PRIMARY KEY,
+  host TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  seq_start INTEGER NOT NULL,
+  seq_end INTEGER NOT NULL,
+  role TEXT NOT NULL,
+  at TEXT NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE UNIQUE INDEX message_search_docs_row ON message_search_docs (host, agent_id, seq_start);
+CREATE VIRTUAL TABLE message_search_fts USING fts5(folded, tokenize = 'trigram');
+CREATE TABLE message_search_words (word TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TABLE message_search_scopes (
+  host TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  epoch TEXT NOT NULL,
+  retirement_count INTEGER NOT NULL,
+  synced_seq INTEGER NOT NULL,
+  target_seq INTEGER NOT NULL,
+  cursor INTEGER NOT NULL,
+  PRIMARY KEY (host, agent_id)
+);
+CREATE TABLE message_search_backfill (
+  agent_id TEXT PRIMARY KEY,
+  outcome TEXT NOT NULL,
+  at TEXT NOT NULL
+);
+`;
+
+export const messageSearchSchema: SchemaModule = {
+  name: "message_search",
+  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }],
+};
+
+/** This daemon's own chats. */
+export const LOCAL_HOST = "";
+
+export interface IndexedScope {
+  agentId: string;
+  epoch: string;
+  retirementCount: number;
+  /** Every source event before this seq is indexed. */
+  syncedSeq: number;
+  /** The history's next seq when the pass in progress started; equal to syncedSeq when idle. */
+  targetSeq: number;
+  /** The last message the pass in progress indexed, or -1. */
+  cursor: number;
+}
+
+export interface IndexedMessage {
+  seqStart: number;
+  seqEnd: number;
+  role: "user" | "assistant";
+  at: string;
+  text: string;
+}
+
+export interface DocFilter {
+  role?: "user" | "assistant";
+  since?: string;
+  until?: string;
+}
+
+export interface AgentMatches {
+  agentId: string;
+  count: number;
+  latestAt: string;
+}
+
+export interface MatchedDoc {
+  seqEnd: number;
+  role: "user" | "assistant";
+  at: string;
+  text: string;
+}
+
+/** A compiled query: an FTS5 expression for terms the trigram index holds, and short terms. */
+export interface CompiledQuery {
+  match: string | null;
+  /** Folded terms under three characters, matched by scanning. */
+  contains: string[];
+}
+
+export class MessageSearchStore {
+  constructor(private readonly database: DaemonDatabase) {}
+
+  scopes(): Map<string, IndexedScope> {
+    return this.database.read(
+      (sql) =>
+        new Map(
+          sql
+            .all<{
+              agent_id: string;
+              epoch: string;
+              retirement_count: number;
+              synced_seq: number;
+              target_seq: number;
+              cursor: number;
+            }>(
+              "SELECT agent_id, epoch, retirement_count, synced_seq, target_seq, cursor " +
+                "FROM message_search_scopes WHERE host = ?",
+              LOCAL_HOST,
+            )
+            .map((row) => [
+              row.agent_id,
+              {
+                agentId: row.agent_id,
+                epoch: row.epoch,
+                retirementCount: row.retirement_count,
+                syncedSeq: row.synced_seq,
+                targetSeq: row.target_seq,
+                cursor: row.cursor,
+              },
+            ]),
+        ),
+    );
+  }
+
+  /** Drops an agent's messages and its progress. */
+  removeAgent(agentId: string): void {
+    this.database.write((sql) => {
+      deleteAgentDocs(sql, agentId);
+      sql.run(
+        "DELETE FROM message_search_scopes WHERE host = ? AND agent_id = ?",
+        LOCAL_HOST,
+        agentId,
+      );
+    });
+  }
+
+  /** Saves a batch of messages and the progress they bring, in one transaction. */
+  saveBatch(input: {
+    scope: IndexedScope;
+    /** Start over: the history was replaced or rewound. */
+    reset: boolean;
+    messages: readonly IndexedMessage[];
+  }): void {
+    this.database.write((sql) => {
+      if (input.reset) deleteAgentDocs(sql, input.scope.agentId);
+      for (const message of input.messages) upsertDoc(sql, input.scope.agentId, message);
+      sql.run(
+        "INSERT INTO message_search_scopes " +
+          "(host, agent_id, epoch, retirement_count, synced_seq, target_seq, cursor) " +
+          "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (host, agent_id) DO UPDATE SET " +
+          "epoch = excluded.epoch, retirement_count = excluded.retirement_count, " +
+          "synced_seq = excluded.synced_seq, target_seq = excluded.target_seq, " +
+          "cursor = excluded.cursor",
+        LOCAL_HOST,
+        input.scope.agentId,
+        input.scope.epoch,
+        input.scope.retirementCount,
+        input.scope.syncedSeq,
+        input.scope.targetSeq,
+        input.scope.cursor,
+      );
+    });
+  }
+
+  /** The index file's size, without the WAL, which checkpoints keep small. */
+  sizeBytes(): number {
+    return this.database.read(
+      (sql) =>
+        sql.get<{ bytes: number }>(
+          "SELECT page_count * page_size AS bytes FROM pragma_page_count(), pragma_page_size()",
+        )!.bytes,
+    );
+  }
+
+  backfilled(): Set<string> {
+    return this.database.read(
+      (sql) =>
+        new Set(
+          sql
+            .all<{ agent_id: string }>("SELECT agent_id FROM message_search_backfill")
+            .map((row) => row.agent_id),
+        ),
+    );
+  }
+
+  recordBackfill(agentId: string, outcome: "imported" | "failed"): void {
+    this.database.write((sql) =>
+      sql.run(
+        "INSERT INTO message_search_backfill (agent_id, outcome, at) VALUES (?, ?, ?) " +
+          "ON CONFLICT (agent_id) DO UPDATE SET outcome = excluded.outcome, at = excluded.at",
+        agentId,
+        outcome,
+        new Date().toISOString(),
+      ),
+    );
+  }
+
+  /** Agents with a match, newest match first. */
+  matchAgents(query: CompiledQuery, filter: DocFilter): AgentMatches[] {
+    return this.database.read((sql) => {
+      const where = whereClause(query, filter);
+      return sql
+        .all<{ agent_id: string; count: number; latest_at: string }>(
+          "SELECT d.agent_id, COUNT(*) AS count, MAX(d.at) AS latest_at " +
+            "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
+            `WHERE ${where.sql} GROUP BY d.agent_id ORDER BY latest_at DESC, d.agent_id`,
+          ...where.params,
+        )
+        .map((row) => ({ agentId: row.agent_id, count: row.count, latestAt: row.latest_at }));
+    });
+  }
+
+  /** The agent's best matching message: highest rank, newest among equals. */
+  bestMatch(agentId: string, query: CompiledQuery, filter: DocFilter): MatchedDoc | null {
+    return this.database.read((sql) => {
+      const where = whereClause(query, filter);
+      const order = query.match ? "bm25(message_search_fts), d.at DESC" : "d.at DESC";
+      const row = sql.get<{ seq_end: number; role: string; at: string; text: string }>(
+        "SELECT d.seq_end, d.role, d.at, d.text " +
+          "FROM message_search_fts JOIN message_search_docs d ON d.id = message_search_fts.rowid " +
+          `WHERE ${where.sql} AND d.agent_id = ? ORDER BY ${order} LIMIT 1`,
+        ...where.params,
+        agentId,
+      );
+      return row
+        ? {
+            seqEnd: row.seq_end,
+            role: row.role === "user" ? "user" : "assistant",
+            at: row.at,
+            text: row.text,
+          }
+        : null;
+    });
+  }
+
+  /** Indexed words near `term`, for typo matching. */
+  words(predicate: (word: string) => boolean): string[] {
+    return this.database.read((sql) => {
+      const found: string[] = [];
+      for (const row of sql.iterate<{ word: string }>("SELECT word FROM message_search_words")) {
+        if (predicate(row.word)) found.push(row.word);
+      }
+      return found;
+    });
+  }
+}
+
+function deleteAgentDocs(sql: WriteSql, agentId: string): void {
+  sql.run(
+    "DELETE FROM message_search_fts WHERE rowid IN " +
+      "(SELECT id FROM message_search_docs WHERE host = ? AND agent_id = ?)",
+    LOCAL_HOST,
+    agentId,
+  );
+  sql.run("DELETE FROM message_search_docs WHERE host = ? AND agent_id = ?", LOCAL_HOST, agentId);
+}
+
+function upsertDoc(sql: WriteSql, agentId: string, message: IndexedMessage): void {
+  const existing = sql.get<{ id: number; text: string }>(
+    "SELECT id, text FROM message_search_docs WHERE host = ? AND agent_id = ? AND seq_start = ?",
+    LOCAL_HOST,
+    agentId,
+    message.seqStart,
+  );
+  const folded = foldText(message.text);
+  if (existing) {
+    sql.run(
+      "UPDATE message_search_docs SET seq_end = ?, role = ?, at = ?, text = ? WHERE id = ?",
+      message.seqEnd,
+      message.role,
+      message.at,
+      message.text,
+      existing.id,
+    );
+    if (existing.text === message.text) return;
+    sql.run("DELETE FROM message_search_fts WHERE rowid = ?", existing.id);
+    sql.run("INSERT INTO message_search_fts (rowid, folded) VALUES (?, ?)", existing.id, folded);
+  } else {
+    const inserted = sql.get<{ id: number }>(
+      "INSERT INTO message_search_docs (host, agent_id, seq_start, seq_end, role, at, text) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+      LOCAL_HOST,
+      agentId,
+      message.seqStart,
+      message.seqEnd,
+      message.role,
+      message.at,
+      message.text,
+    )!;
+    sql.run("INSERT INTO message_search_fts (rowid, folded) VALUES (?, ?)", inserted.id, folded);
+  }
+  for (const word of foldedWords(folded)) {
+    sql.run("INSERT OR IGNORE INTO message_search_words (word) VALUES (?)", word);
+  }
+}
+
+function whereClause(
+  query: CompiledQuery,
+  filter: DocFilter,
+): { sql: string; params: (string | number)[] } {
+  const clauses = ["d.host = ?"];
+  const params: (string | number)[] = [LOCAL_HOST];
+  if (query.match) {
+    clauses.push("message_search_fts MATCH ?");
+    params.push(query.match);
+  }
+  for (const term of query.contains) {
+    clauses.push("instr(message_search_fts.folded, ?) > 0");
+    params.push(term);
+  }
+  if (filter.role) {
+    clauses.push("d.role = ?");
+    params.push(filter.role);
+  }
+  if (filter.since) {
+    clauses.push("d.at >= ?");
+    params.push(filter.since);
+  }
+  if (filter.until) {
+    clauses.push("d.at < ?");
+    params.push(filter.until);
+  }
+  return { sql: clauses.join(" AND "), params };
+}

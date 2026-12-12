@@ -142,6 +142,56 @@ describe("deriveAgentStateBucket", () => {
     ).toBe("attention");
   });
 
+  it("puts an unread reply that asks a question in needs_input", () => {
+    expect(
+      deriveAgentStateBucket({
+        status: "idle",
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("needs_input");
+  });
+
+  it("lets a running turn and a read reply drop the question", () => {
+    expect(
+      deriveAgentStateBucket({
+        status: "running",
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("running");
+    expect(
+      deriveAgentStateBucket({ status: "idle", requiresAttention: false, awaitingAnswer: true }),
+    ).toBe("done");
+  });
+
+  it("keeps a settled agent with open questions in needs_input after it is read", () => {
+    expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 2 })).toBe("needs_input");
+    expect(deriveAgentStateBucket({ status: "running", openQuestionCount: 2 })).toBe("running");
+    expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 0 })).toBe("done");
+  });
+
+  it("keeps a settled agent that asks the user in needs_input while its background jobs run", () => {
+    const backgroundWork = { count: 1, runningCount: 1 };
+    expect(deriveAgentStateBucket({ status: "idle", backgroundWork, openQuestionCount: 2 })).toBe(
+      "needs_input",
+    );
+    expect(
+      deriveAgentStateBucket({
+        status: "idle",
+        backgroundWork,
+        requiresAttention: true,
+        attentionReason: "finished",
+        awaitingAnswer: true,
+      }),
+    ).toBe("needs_input");
+    expect(
+      deriveAgentStateBucket({ status: "running", backgroundWork, openQuestionCount: 2 }),
+    ).toBe("running");
+  });
+
   it("does not count initializing agents as running for workspace buckets", () => {
     expect(
       deriveAgentStateBucket({

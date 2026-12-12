@@ -869,15 +869,26 @@ describe("focusing and closing", () => {
     }
   });
 
-  it("archives an agent whose tab it closes, as the close button does", async () => {
-    seedAgent("a1", "Agent");
-    const layout = handle();
-    const { tabId } = layout.open({ panelId: "paseo/agent", params: { agentId: "a1" } });
+  it("archives an agent whose tab it closes once the user agrees, as the close button does", async () => {
+    const dialog = answerDialogs();
+    try {
+      seedAgent("a1", "Agent");
+      const layout = handle();
+      const { tabId } = layout.open({ panelId: "paseo/agent", params: { agentId: "a1" } });
 
-    layout.close(tabId);
+      layout.close(tabId);
+      await vi.waitFor(() => expect(dialog.prompts).toHaveLength(1));
+      expect(daemon.archived).toEqual([]);
+      expect(tabIds(layout)).toContain(tabId);
 
-    await vi.waitFor(() => expect(daemon.archived).toEqual(["a1"]));
-    expect(tabIds(layout)).not.toContain(tabId);
+      dialog.answer = true;
+      layout.close(tabId);
+      await vi.waitFor(() => expect(daemon.archived).toEqual(["a1"]));
+      expect(tabIds(layout)).not.toContain(tabId);
+      expect(dialog.prompts).toHaveLength(2);
+    } finally {
+      dialog.restore();
+    }
   });
 
   it("closes a pane with its tabs once the user agrees, as the pane's close does", async () => {

@@ -3,7 +3,6 @@ import { withUnistyles } from "react-native-unistyles";
 import type { Theme } from "@/styles/theme";
 import { MarkdownStreamingContext } from "../../streaming-context";
 import { MermaidFenceHost } from "./host";
-export { splitMermaidFences } from "./segments";
 const ThemedHost = withUnistyles(MermaidFenceHost);
 const styles = (theme: Theme) => ({
   inheritedStyles: {

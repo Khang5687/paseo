@@ -1,4 +1,14 @@
-import { copyFile, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  copyFile,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { resolvePaseoHome } from "@getpaseo/server/daemon-control";
 
@@ -6,6 +16,8 @@ const ATTACHMENTS_DIRNAME = "desktop-attachments";
 const ATTACHMENT_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 const EXTENSION_PATTERN = /^\.[A-Za-z0-9]{1,16}$/;
 const DEFAULT_WINDOW_ID = 0;
+// One upload read block; the renderer asks for 1 MiB at a time.
+const MAX_RANGE_READ_BYTES = 16 * 1024 * 1024;
 
 export interface AttachmentFileResult {
   path: string;
@@ -44,11 +56,19 @@ export interface DesktopAttachmentManager {
     input: { attachmentId?: unknown; bytes?: unknown; extension?: unknown },
     windowId?: number,
   ): Promise<AttachmentFileResult>;
+  appendAttachmentBytes(
+    input: { attachmentId?: unknown; bytes?: unknown; extension?: unknown; reset?: unknown },
+    windowId?: number,
+  ): Promise<AttachmentFileResult>;
   copyAttachmentFileToManagedStorage(
     input: { attachmentId?: unknown; sourcePath?: unknown; extension?: unknown },
     windowId?: number,
   ): Promise<AttachmentFileResult>;
   readManagedFileBase64(input: { path?: unknown }, windowId?: number): Promise<string>;
+  readManagedFileRange(
+    input: { path?: unknown; offset?: unknown; length?: unknown },
+    windowId?: number,
+  ): Promise<Uint8Array>;
   deleteManagedAttachmentFile(input: { path?: unknown }, windowId?: number): Promise<boolean>;
   garbageCollectManagedAttachmentFiles(
     input: { referencedIds?: unknown },
@@ -92,7 +112,7 @@ function normalizeExtension(value: unknown): string {
   return extension;
 }
 
-function resolveManagedAttachmentPath(inputPath: unknown): string {
+export function resolveManagedAttachmentPath(inputPath: unknown): string {
   if (typeof inputPath !== "string" || inputPath.trim().length === 0) {
     throw new Error("Attachment path is required.");
   }
@@ -120,6 +140,13 @@ function normalizeBytes(value: unknown): Uint8Array {
     return Uint8Array.from(value);
   }
   throw new Error("Attachment byte payload is required.");
+}
+
+function normalizeRangeNumber(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer.`);
+  }
+  return value;
 }
 
 function parseReferencedIds(value: unknown): Set<string> {
@@ -261,6 +288,28 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       });
     },
 
+    // Adds bytes to a managed attachment file, so a big file arrives in pieces. `reset` starts it over.
+    async appendAttachmentBytes(input, windowId = DEFAULT_WINDOW_ID) {
+      const bytes = normalizeBytes(input.bytes);
+      const attachmentId = normalizeAttachmentId(input.attachmentId);
+      const extension = normalizeExtension(input.extension);
+
+      return await withInFlightWrite(windowId, attachmentId, async () => {
+        const dirPath = await ensureAttachmentsDir();
+        const targetPath = path.join(dirPath, `${attachmentId}${extension}`);
+        if (input.reset === true) {
+          await writeFile(targetPath, bytes);
+        } else {
+          await appendFile(targetPath, bytes);
+        }
+        const fileInfo = await stat(targetPath);
+        return {
+          path: targetPath,
+          byteSize: fileInfo.size,
+        };
+      });
+    },
+
     async copyAttachmentFileToManagedStorage(input, windowId = DEFAULT_WINDOW_ID) {
       if (typeof input.sourcePath !== "string" || input.sourcePath.trim().length === 0) {
         throw new Error("Attachment source path is required.");
@@ -291,6 +340,33 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       }
       const bytes = await readFile(filePath);
       return bytes.toString("base64");
+    },
+
+    // Reads `length` bytes at `offset` so an upload never holds the whole file in the renderer.
+    async readManagedFileRange(input, windowId = DEFAULT_WINDOW_ID) {
+      const filePath = resolveManagedAttachmentPath(input.path);
+      const offset = normalizeRangeNumber(input.offset, "offset");
+      const length = normalizeRangeNumber(input.length, "length");
+      if (length > MAX_RANGE_READ_BYTES) {
+        throw new Error(`length must be at most ${MAX_RANGE_READ_BYTES} bytes.`);
+      }
+      const attachmentId = parseAttachmentIdFromPath(filePath);
+      if (attachmentId) {
+        touchWindowAttachment(windowId, attachmentId);
+      }
+      const handle = await open(filePath, "r");
+      try {
+        const buffer = Buffer.alloc(length);
+        let filled = 0;
+        while (filled < length) {
+          const { bytesRead } = await handle.read(buffer, filled, length - filled, offset + filled);
+          if (bytesRead === 0) break;
+          filled += bytesRead;
+        }
+        return buffer.subarray(0, filled);
+      } finally {
+        await handle.close();
+      }
     },
 
     async deleteManagedAttachmentFile(input, windowId = DEFAULT_WINDOW_ID) {
@@ -377,6 +453,13 @@ export function writeAttachmentBytes(
   return defaultDesktopAttachmentManager.writeAttachmentBytes(input, windowId);
 }
 
+export function appendAttachmentBytes(
+  input: { attachmentId?: unknown; bytes?: unknown; extension?: unknown; reset?: unknown },
+  windowId?: number,
+): Promise<AttachmentFileResult> {
+  return defaultDesktopAttachmentManager.appendAttachmentBytes(input, windowId);
+}
+
 export function copyAttachmentFileToManagedStorage(
   input: { attachmentId?: unknown; sourcePath?: unknown; extension?: unknown },
   windowId?: number,
@@ -389,6 +472,13 @@ export function readManagedFileBase64(
   windowId?: number,
 ): Promise<string> {
   return defaultDesktopAttachmentManager.readManagedFileBase64(input, windowId);
+}
+
+export function readManagedFileRange(
+  input: { path?: unknown; offset?: unknown; length?: unknown },
+  windowId?: number,
+): Promise<Uint8Array> {
+  return defaultDesktopAttachmentManager.readManagedFileRange(input, windowId);
 }
 
 export function deleteManagedAttachmentFile(

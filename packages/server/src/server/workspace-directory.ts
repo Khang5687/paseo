@@ -10,17 +10,19 @@ import type {
   AgentSnapshotPayload,
   SessionInboundMessage,
   SessionOutboundMessage,
+  WorkspaceArchiveSave,
   WorkspaceDescriptorPayload,
 } from "./messages.js";
 import {
   deriveAgentStateBucket,
   getAgentWaitingOn,
   isAgentBusy,
-  isAgentTurnRunning,
   getWorkspaceStateBucketPriority,
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
+import { projectSnoozeField } from "./project-snooze.js";
 import { expandUserPath, isSameOrDescendantPath } from "./path-utils.js";
 import { CursorError } from "./pagination/cursor.js";
 import { SortablePager } from "./pagination/sortable-pager.js";
@@ -61,6 +63,12 @@ const FETCH_WORKSPACES_SORT_KEYS = [
 interface WorkspaceBucketHistoryEntry {
   bucket: WorkspaceStateBucket;
   enteredAt: string;
+}
+
+/** A workspace's aggregated status, and the busy subagents its main chat waits on. */
+interface WorkspaceStatusHolder {
+  status: WorkspaceStateBucket;
+  runningSubagentCount?: number;
 }
 
 interface WorkspaceBucketTimestampEntry {
@@ -114,6 +122,8 @@ export interface WorkspaceDirectoryDeps {
     isPublicationDeferred?(workspaceId: string): boolean;
   };
   getArchivingAt(workspaceId: string): string | null;
+  /** Fork (docs/save-before-archive.md): the save running or failed before an archive. */
+  getArchiveSave?(workspaceId: string): WorkspaceArchiveSave | null;
   listAgentPayloads(workspaceIds?: Iterable<string>): Promise<AgentSnapshotPayload[]>;
   workspaceLastUserMessageTimes(
     workspaceIds?: Iterable<string>,
@@ -548,11 +558,14 @@ export class WorkspaceDirectory {
     );
     for (let i = 0; i < includedWorkspaces.length; i += 1) {
       const workspaceId = includedWorkspaces[i].workspaceId;
+      const archiveSave = this.deps.getArchiveSave?.(workspaceId) ?? null;
       descriptorsByWorkspaceId.set(workspaceId, {
         ...workspaceDescriptors[i],
         createdAt: includedWorkspaces[i].createdAt,
         lastUserMessageAt: lastUserMessageTimes.get(workspaceId) ?? null,
         archivingAt: this.deps.getArchivingAt(workspaceId),
+        // Left out when idle, so older clients and tests see the descriptor they knew.
+        ...(archiveSave ? { archiveSave } : {}),
       });
     }
 
@@ -564,7 +577,8 @@ export class WorkspaceDirectory {
       nowIso: new Date().toISOString(),
     });
     for (const [workspaceId, descriptor] of descriptorsByWorkspaceId) {
-      descriptor.status = aggregation.statusHolders.get(workspaceId)?.status ?? "done";
+      const holder = aggregation.statusHolders.get(workspaceId);
+      descriptor.status = holder?.status ?? "done";
       descriptor.statusEnteredAt = enteredAtByWorkspaceId.get(workspaceId) ?? null;
       const contributingAgents = aggregation.contributingAgentsByWorkspaceId.get(workspaceId) ?? [];
       descriptor.waitingOn = contributingAgents.reduce(
@@ -575,6 +589,9 @@ export class WorkspaceDirectory {
         (total, agent) => total + (agent.backgroundWork?.heartbeatCount ?? 0),
         0,
       );
+      if (holder?.runningSubagentCount) {
+        descriptor.runningSubagentCount = holder.runningSubagentCount;
+      }
     }
 
     return descriptorsByWorkspaceId;
@@ -584,7 +601,7 @@ export class WorkspaceDirectory {
     records: PersistedWorkspaceRecord[];
     activeWorkspaceIds: ReadonlySet<string>;
   }): Promise<{
-    statusHolders: Map<string, { status: WorkspaceStateBucket }>;
+    statusHolders: Map<string, WorkspaceStatusHolder>;
     activityEntriesByWorkspaceId: Map<string, WorkspaceBucketTimestampEntry[]>;
     contributingAgentsByWorkspaceId: Map<string, AgentSnapshotPayload[]>;
   }> {
@@ -602,7 +619,7 @@ export class WorkspaceDirectory {
         !agent.background &&
         this.deps.isProviderVisibleToClient(agent.provider),
     );
-    const statusHolders = new Map<string, { status: WorkspaceStateBucket }>(
+    const statusHolders = new Map<string, WorkspaceStatusHolder>(
       input.records.map((workspace) => [workspace.workspaceId, { status: "done" }]),
     );
     this.applyAgentBucketContributions({
@@ -613,11 +630,10 @@ export class WorkspaceDirectory {
       terminalContributions,
       statusHolders,
     );
-    this.applyProviderSubagentContributions({
+    this.applySubagentContributions({
       activeAgents,
       providerSubagentActivity,
-      descriptorsByWorkspaceId: statusHolders,
-      activityEntriesByWorkspaceId,
+      statusHolders,
     });
     return {
       statusHolders,
@@ -659,19 +675,38 @@ export class WorkspaceDirectory {
     return enteredAtByWorkspaceId;
   }
 
-  private applyProviderSubagentContributions(params: {
+  // Count busy subagents per workspace: same-workspace Paseo descendants and
+  // provider-native subagents, both owned by the nearest workspace root. The
+  // status follows the root agents: a root whose turn ended, with nothing for
+  // the user, waits on its busy subagents (`waiting`), and never reads as
+  // running because of them. The client shows the count beside it.
+  private applySubagentContributions(params: {
     activeAgents: AgentSnapshotPayload[];
     providerSubagentActivity: ProviderSubagentWorkspaceActivity[];
-    descriptorsByWorkspaceId: Map<string, { status: WorkspaceStateBucket }>;
-    activityEntriesByWorkspaceId: Map<string, WorkspaceBucketTimestampEntry[]>;
+    statusHolders: Map<string, WorkspaceStatusHolder>;
   }): void {
-    const {
-      activeAgents,
-      providerSubagentActivity,
-      descriptorsByWorkspaceId,
-      activityEntriesByWorkspaceId,
-    } = params;
+    const { activeAgents, providerSubagentActivity, statusHolders } = params;
     const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
+    const runningCountByWorkspaceId = new Map<string, number>();
+    const countRunning = (workspaceId: string | undefined) => {
+      if (!workspaceId || !statusHolders.has(workspaceId)) {
+        return;
+      }
+      runningCountByWorkspaceId.set(
+        workspaceId,
+        (runningCountByWorkspaceId.get(workspaceId) ?? 0) + 1,
+      );
+    };
+
+    for (const agent of activeAgents) {
+      if (!isAgentBusy(agent)) {
+        continue;
+      }
+      const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
+      if (workspaceAgent && workspaceAgent.id !== agent.id) {
+        countRunning(workspaceAgent.workspaceId);
+      }
+    }
 
     for (const subagent of providerSubagentActivity) {
       if (subagent.status !== "running") {
@@ -681,58 +716,50 @@ export class WorkspaceDirectory {
       if (!parent) {
         continue;
       }
-      const workspaceAgent = resolveWorkspaceRootAgent(parent, activeAgentsById);
-      const workspaceId = workspaceAgent?.workspaceId;
-      if (!workspaceId) {
+      countRunning(resolveWorkspaceRootAgent(parent, activeAgentsById)?.workspaceId);
+    }
+
+    for (const [workspaceId, count] of runningCountByWorkspaceId) {
+      const holder = statusHolders.get(workspaceId);
+      if (!holder) {
         continue;
       }
-      const descriptor = descriptorsByWorkspaceId.get(workspaceId);
-      if (!descriptor) {
-        continue;
+      holder.runningSubagentCount = count;
+      if (holder.status === "done" || holder.status === "attention") {
+        holder.status = "waiting";
       }
-      if (
-        getWorkspaceStateBucketPriority("running") <
-        getWorkspaceStateBucketPriority(descriptor.status)
-      ) {
-        descriptor.status = "running";
-      }
-      const entries = activityEntriesByWorkspaceId.get(workspaceId) ?? [];
-      entries.push({ bucket: "running", changedAtIso: subagent.updatedAt });
-      activityEntriesByWorkspaceId.set(workspaceId, entries);
     }
   }
 
-  // Aggregate each agent's state bucket into its owning workspace descriptor,
-  // keeping the highest-priority bucket. A record's owner IS its `workspaceId`;
-  // status never fans out to same-cwd siblings. A subagent in another workspace
-  // is a root for that workspace. Same-workspace descendants contribute only
-  // running (a turn) or waiting (background work) to the nearest ancestor in that workspace.
+  // Aggregate each workspace root agent's state bucket into its owning workspace
+  // descriptor, keeping the highest-priority bucket. A record's owner IS its
+  // `workspaceId`; status never fans out to same-cwd siblings. A subagent in
+  // another workspace is a root for that workspace. Same-workspace descendants
+  // are handled by `applySubagentContributions`.
   private applyAgentBucketContributions(params: {
     activeAgents: AgentSnapshotPayload[];
     descriptorsByWorkspaceId: Map<string, { status: WorkspaceStateBucket }>;
   }): void {
     const { activeAgents, descriptorsByWorkspaceId } = params;
     const activeAgentsById = new Map(activeAgents.map((agent) => [agent.id, agent] as const));
-
     for (const agent of activeAgents) {
       const workspaceAgent = resolveWorkspaceRootAgent(agent, activeAgentsById);
       if (!workspaceAgent) {
         continue;
       }
-      const isWorkspaceRoot = workspaceAgent.id === agent.id;
-      if (!isWorkspaceRoot && !isAgentBusy(agent)) {
+      if (workspaceAgent.id !== agent.id) {
         continue;
       }
-      const bucket = isWorkspaceRoot
-        ? deriveAgentStateBucket({
-            status: agent.status,
-            pendingPermissionCount: agent.pendingPermissions?.length ?? 0,
-            requiresAttention: agent.requiresAttention,
-            attentionReason: agent.attentionReason ?? null,
-            backgroundWork: agent.backgroundWork,
-            waitingOn: agent.waitingOn,
-          })
-        : descendantBucket(agent);
+      const bucket = deriveAgentStateBucket({
+        status: agent.status,
+        pendingPermissionCount: agent.pendingPermissions?.length ?? 0,
+        requiresAttention: agent.requiresAttention,
+        attentionReason: agent.attentionReason ?? null,
+        awaitingAnswer: agent.awaitingAnswer,
+        openQuestionCount: countUnheldQuestions(agent.openQuestions),
+        backgroundWork: agent.backgroundWork,
+        waitingOn: agent.waitingOn,
+      });
 
       const workspaceId = workspaceAgent.workspaceId;
       if (!workspaceId) {
@@ -880,6 +907,8 @@ export class WorkspaceDirectory {
           pendingPermissionCount: agent.pendingPermissions?.length ?? 0,
           requiresAttention: agent.requiresAttention,
           attentionReason: agent.attentionReason ?? null,
+          awaitingAnswer: agent.awaitingAnswer,
+          openQuestionCount: countUnheldQuestions(agent.openQuestions),
           backgroundWork: agent.backgroundWork,
           waitingOn: agent.waitingOn,
         });
@@ -890,6 +919,14 @@ export class WorkspaceDirectory {
         // the most accurate "entered current status" signal.
         if (agent.attentionTimestamp) {
           return agent.attentionTimestamp;
+        }
+        // A read chat still waits on its open questions since the newest was asked. Held ones
+        // do not wait on the user.
+        const lastAsked = agent.openQuestions?.findLast(
+          (question) => !isQuestionHeld(question),
+        )?.askedAt;
+        if (winningBucket === "needs_input" && lastAsked) {
+          return lastAsked;
         }
         // Fall back to updatedAt as a general proxy for recent activity.
         return agent.updatedAt;
@@ -943,6 +980,8 @@ export class WorkspaceDirectory {
         projectDisplayName: resolveProjectDisplayName(project),
         projectCustomName: project.customName ?? null,
         projectCustomIconRevision: project.customIconRevision ?? null,
+        // Undefined for a project never snoozed, so the field stays off the wire.
+        projectSnoozedUntil: project.snoozedUntil,
         projectRootPath: project.rootPath,
         projectKind: project.kind,
       }));
@@ -1431,10 +1470,6 @@ function groupAgentsByWorkspaceId(
   return byWorkspaceId;
 }
 
-function descendantBucket(agent: AgentSnapshotPayload): "running" | "waiting" {
-  return isAgentTurnRunning(agent) ? "running" : "waiting";
-}
-
 export function resolveWorkspaceDescriptorName(input: {
   workspace: PersistedWorkspaceRecord;
   includeGitData: boolean;
@@ -1505,6 +1540,7 @@ function resolveDescriptorProjectFields(
       : workspace.projectId,
     projectCustomName: resolvedProjectRecord?.customName ?? null,
     projectCustomIconRevision: resolvedProjectRecord?.customIconRevision ?? null,
+    ...projectSnoozeField(resolvedProjectRecord),
     projectRootPath: resolvedProjectRecord?.rootPath ?? workspace.cwd,
     projectKind: ((resolvedProjectRecord?.kind ?? "directory") === "git" ? "git" : "non_git") as
       | "git"

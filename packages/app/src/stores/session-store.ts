@@ -41,6 +41,8 @@ import type {
   AgentBackgroundWorkSummary,
   ServerInfoStatusPayload,
   ProjectPlacementPayload,
+  AgentOpenQuestion,
+  AgentOwnerTodo,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -58,6 +60,8 @@ import {
   buildWorkspaceAgentActivityIndex,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
+import { buildThreadAgentIndex, buildWorkspaceParentIndex } from "@/subagents/policies";
+import type { ThreadAgents } from "@/subagents/thread-children";
 import {
   resolveTimelineTurnPresentation,
   resolveTurnPresentation,
@@ -117,6 +121,14 @@ export interface Agent {
   labels: Record<string, string>;
   metadata?: Record<string, JsonValue>;
   projectPlacement?: ProjectPlacementPayload | null;
+  /** ❓ questions from the agent's replies that no user message has answered yet. */
+  openQuestions?: AgentOpenQuestion[];
+  /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
+  ownerTodos?: AgentOwnerTodo[];
+  /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
+  todoProgress?: { completed: number; total: number };
+  /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
+  pausedAt?: string;
 }
 
 export type AgentOverlay = (agent: Agent) => Agent;
@@ -130,6 +142,8 @@ export interface WorkspaceDescriptor {
   projectDisplayName: string;
   projectCustomName?: string | null;
   projectCustomIconRevision?: string | null;
+  // COMPAT(projectSnooze): ISO time a snoozed project comes back; absent or null when awake.
+  projectSnoozedUntil?: string | null;
   projectRootPath: string;
   workspaceDirectory: string;
   worktreeSlug?: WorkspaceDescriptorPayload["worktreeSlug"];
@@ -144,11 +158,15 @@ export interface WorkspaceDescriptor {
   metadata?: Record<string, JsonValue>;
   status: WorkspaceDescriptorPayload["status"];
   statusEnteredAt: Date | null;
+  // Absent when no subagent runs, or when the daemon predates the count.
+  runningSubagentCount?: number;
   /** What the workspace's agents wait on in total. Absent from older daemons. */
   waitingOn?: number;
   /** The active heartbeats on the workspace's agents. Absent from older daemons. */
   heartbeatCount?: number;
   archivingAt: string | null;
+  /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
+  archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
   diffStat: { additions: number; deletions: number } | null;
   scripts: WorkspaceDescriptorPayload["scripts"];
   gitRuntime?: WorkspaceDescriptorPayload["gitRuntime"];
@@ -156,6 +174,13 @@ export interface WorkspaceDescriptor {
   forge?: WorkspaceDescriptorPayload["forge"];
   forgeWeb?: WorkspaceDescriptorPayload["forgeWeb"];
   project?: ProjectPlacementPayload;
+}
+
+// Spread only when the host reports one, so descriptors without a save stay as they were.
+function archiveSaveField(
+  payload: WorkspaceDescriptorPayload,
+): Pick<WorkspaceDescriptor, "archiveSave"> {
+  return payload.archiveSave ? { archiveSave: payload.archiveSave } : {};
 }
 
 export function normalizeWorkspaceDescriptor(
@@ -175,6 +200,9 @@ export function normalizeWorkspaceDescriptor(
     projectDisplayName: payload.projectDisplayName,
     projectCustomName: payload.projectCustomName ?? null,
     projectCustomIconRevision: payload.projectCustomIconRevision ?? null,
+    ...(payload.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: payload.projectSnoozedUntil }
+      : {}),
     projectRootPath: payload.projectRootPath,
     // Canonicalize the workspace directory once, at the store boundary, so every
     // consumer can read workspace.workspaceDirectory directly. Empty means "no
@@ -195,9 +223,11 @@ export function normalizeWorkspaceDescriptor(
     metadata: payload.metadata ?? {},
     status: payload.status,
     statusEnteredAt,
+    runningSubagentCount: payload.runningSubagentCount,
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
     archivingAt: payload.archivingAt ?? null,
+    ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
     scripts: (payload.scripts ?? []).map((s) => Object.assign({}, s)),
     gitRuntime: payload.gitRuntime,
@@ -214,6 +244,8 @@ export interface ProjectDescriptor {
   projectDisplayName: string;
   projectCustomName: string | null;
   projectCustomIconRevision?: string | null;
+  // COMPAT(projectSnooze): ISO time a snoozed project comes back; absent or null when awake.
+  projectSnoozedUntil?: string | null;
   projectIconRevision?: string;
   projectRootPath: string;
   projectKind: WorkspaceDescriptorPayload["projectKind"];
@@ -228,6 +260,9 @@ export function normalizeProjectDescriptor(
     projectDisplayName: payload.projectDisplayName,
     projectCustomName: payload.projectCustomName ?? null,
     projectCustomIconRevision: payload.projectCustomIconRevision ?? null,
+    ...(payload.projectSnoozedUntil !== undefined
+      ? { projectSnoozedUntil: payload.projectSnoozedUntil }
+      : {}),
     projectIconRevision: payload.projectIconRevision,
     projectRootPath: payload.projectRootPath,
     projectKind: payload.projectKind,
@@ -408,6 +443,7 @@ export interface DaemonServerInfo {
   serverId: string;
   hostname: string | null;
   version: string | null;
+  homeDirectory?: string;
   machineKind?: string | null;
   desktopManaged?: boolean;
   passwordConfigured?: boolean;
@@ -423,6 +459,7 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
     serverId: serverInfo.serverId,
     hostname: serverInfo.hostname ?? null,
     version: serverInfo.version ?? null,
+    ...(serverInfo.homeDirectory ? { homeDirectory: serverInfo.homeDirectory } : {}),
     ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),
     ...(serverInfo.desktopManaged !== undefined
       ? { desktopManaged: serverInfo.desktopManaged }
@@ -716,6 +753,10 @@ export interface SessionState {
   // Agents
   agents: Map<string, Agent>;
   workspaceAgentActivity: Map<string, WorkspaceAgentActivity>;
+  // Subagent workspace id -> the workspace id it nests under in the sidebar.
+  workspaceParents: Map<string, string>;
+  // Workspace id -> its agents, and the same-workspace subagents that show as its child rows.
+  threadAgents: Map<string, ThreadAgents>;
   agentDetails: Map<string, Agent>;
   // Pending optimistic projections layered onto `agents` / `agentDetails`.
   // `agentOverlayBases` keeps the un-overlaid remote snapshot only for overlaid ids.
@@ -972,6 +1013,8 @@ function createInitialSessionState(
     initializingAgents: new Map(),
     agents: new Map(),
     workspaceAgentActivity: new Map(),
+    workspaceParents: new Map(),
+    threadAgents: new Map(),
     agentDetails: new Map(),
     agentOverlays: new Map(),
     agentOverlayBases: new Map(),
@@ -1023,10 +1066,12 @@ function areServerInfoAuthFieldsEqual(
   );
 }
 
+// oxlint-disable-next-line complexity
 function isSessionServerInfoUnchanged(input: {
   currentServerInfo: SessionState["serverInfo"] | undefined;
   nextHostname: string | null;
   nextVersion: string | null;
+  nextHomeDirectory: string | undefined;
   nextMachineKind: string | null;
   nextDesktopManaged: boolean | undefined;
   nextPasswordConfigured: boolean | undefined;
@@ -1048,6 +1093,7 @@ function isSessionServerInfoUnchanged(input: {
     currentServerInfo.serverId === input.nextServerId &&
     prevHostname === input.nextHostname &&
     prevVersion === input.nextVersion &&
+    currentServerInfo.homeDirectory === input.nextHomeDirectory &&
     prevMachineKind === input.nextMachineKind &&
     currentServerInfo.desktopManaged === input.nextDesktopManaged &&
     areServerInfoAuthFieldsEqual(currentServerInfo, input) &&
@@ -1188,6 +1234,7 @@ export const useSessionStore = create<SessionStore>()(
 
           const nextHostname = info.hostname?.trim() || null;
           const nextVersion = info.version?.trim() || null;
+          const nextHomeDirectory = info.homeDirectory?.trim() || undefined;
           const nextMachineKind = info.machineKind?.trim() || null;
           const nextDesktopManaged = info.desktopManaged;
           const nextPasswordConfigured = info.passwordConfigured;
@@ -1202,6 +1249,7 @@ export const useSessionStore = create<SessionStore>()(
               currentServerInfo: session.serverInfo,
               nextHostname,
               nextVersion,
+              nextHomeDirectory,
               nextMachineKind,
               nextDesktopManaged,
               nextPasswordConfigured,
@@ -1226,6 +1274,7 @@ export const useSessionStore = create<SessionStore>()(
                   serverId: info.serverId,
                   hostname: nextHostname,
                   version: nextVersion,
+                  ...(nextHomeDirectory ? { homeDirectory: nextHomeDirectory } : {}),
                   ...(nextMachineKind !== null ? { machineKind: nextMachineKind } : {}),
                   ...(nextDesktopManaged !== undefined
                     ? { desktopManaged: nextDesktopManaged }
@@ -1962,6 +2011,11 @@ export const useSessionStore = create<SessionStore>()(
                   projected.agents,
                   session.workspaceAgentActivity,
                 ),
+                workspaceParents: buildWorkspaceParentIndex(
+                  projected.agents,
+                  session.workspaceParents,
+                ),
+                threadAgents: buildThreadAgentIndex(projected.agents, session.threadAgents),
               },
             },
           };

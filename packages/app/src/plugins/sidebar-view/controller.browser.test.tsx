@@ -85,6 +85,8 @@ function makePlugin(
     timelineTransformers: [],
     timelineRenderers: [],
     notificationOpenHandlers: [],
+    projectRailItems: [],
+    skins: [],
   };
 }
 

@@ -1,0 +1,140 @@
+# Fork-only (Khang5687/paseo); never upstreamed. See "Build it" in CLAUDE.md.
+# The fork build's test check (scripts/fork-check.mjs), split across machines: one job for
+# typecheck + lint + unit tests, and eight e2e shards. scripts/fork-build.mjs pushes the merged commit
+# to a throwaway branch fork-check/<build>, dispatches this file from main
+# (`gh workflow run fork-check.yml --ref main -f sha=<commit> -f build=<build id>`), waits for the
+# run, and downloads each job's `results-*` artifact to name the failing fork PRs. The run name
+# carries the build id so the build can find its run. A dispatch runs the workflow file from
+# `main` and checks out the commit it is given, so a change to this file takes effect once it is on
+# main. Tags and pushes never trigger it.
+name: Fork Check
+
+run-name: Fork check ${{ inputs.build }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to check (the merged fork main of one build)"
+        required: true
+        type: string
+      build:
+        description: "Fork build id; the run is found by it"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  fast:
+    name: fast
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          # fork-check also checks that every merged fork PR has a scripts/fork-features entry,
+          # which reads the merge history back to upstream/main.
+          fetch-depth: 0
+
+      - name: Fetch upstream/main
+        run: |
+          git remote add upstream https://github.com/getpaseo/paseo.git
+          git fetch --quiet upstream main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies with retry
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build server stack
+        run: npm run build:server
+
+      - name: Build native app dependency
+        run: npm run build --workspace=@getpaseo/expo-two-way-audio
+
+      - name: Typecheck, lint and unit tests of every fork feature
+        run: |
+          mkdir -p fork-check-results
+          node scripts/fork-check.mjs --results fork-check-results/results.json
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-fast
+          path: fork-check-results/results.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-fast
+          path: /tmp/fork-check-*/
+          retention-days: 7
+
+  e2e:
+    name: e2e ${{ matrix.shard }}/8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies with retry
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build server stack
+        run: npm run build:server
+
+      - name: Build native app dependency
+        run: npm run build --workspace=@getpaseo/expo-two-way-audio
+
+      - name: Install agent CLIs for provider tests
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+
+      # fork-check installs the Playwright browser itself, then runs this shard of the specs the
+      # fork-features entries list.
+      - name: Run this shard of the e2e specs
+        run: |
+          mkdir -p fork-check-results
+          node scripts/fork-check.mjs --shard ${{ matrix.shard }}/8 --results fork-check-results/results.json
+        env:
+          E2E_WORKERS: "2"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: results-shard-${{ matrix.shard }}
+          path: fork-check-results/results.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload test artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-${{ matrix.shard }}
+          path: |
+            packages/app/test-results/
+            packages/app/playwright-report/
+            /tmp/fork-check-*/
+          retention-days: 7

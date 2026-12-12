@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import ChevronLeft from "lucide-react-native/icons/chevron-left";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useComposerPillBody } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { ComposerTrackMark } from "@/composer/tracks";
@@ -32,9 +33,10 @@ export function ParentAgentPill({
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
+  const pillBody = useComposerPillBody();
   const bodyStyle = useMemo(
-    () => [pillStyles.body, styles.body, isHovered && pillStyles.bodyActive],
-    [isHovered],
+    () => [pillBody, styles.body, isHovered && pillStyles.bodyActive],
+    [isHovered, pillBody],
   );
   const labelStyle = useMemo(
     () => [

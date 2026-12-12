@@ -1003,6 +1003,8 @@ export class PluginService {
           icon: source.icon,
           refresh: source.refresh,
           cacheTtlMs: source.cacheTtlMs,
+          action: source.action ? { ...source.action, pluginId } : undefined,
+          replaces: source.replaces,
           provider: ownsProviderLaunch ? source.provider : undefined,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
           discover: async (scope) => {

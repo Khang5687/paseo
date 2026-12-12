@@ -12,6 +12,13 @@ import { useTranslation } from "react-i18next";
 import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import {
+  openArchivedAgent,
+  showAllArchivedAgents,
+  useEmptyWorkspaceArchivedAgents,
+  type ArchivedAgent,
+} from "@/archived-agents";
+import { useProviderIcon } from "@/components/provider-icons";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { Shortcut } from "@/components/ui/shortcut";
 import { isWeb } from "@/constants/platform";
@@ -20,6 +27,7 @@ import { useActionHandler, useActionScope } from "@/actions";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { definePanel, type PanelIconProps } from "@/panels/panel-registry";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
+import { formatCompactTimeAgo } from "@/utils/time";
 import {
   useWorkspaceTabLaunchCatalog,
   type WorkspaceTabLaunchItem,
@@ -144,6 +152,70 @@ function LauncherRow({ item }: { item: WorkspaceTabLaunchItem }) {
   );
 }
 
+function ArchivedAgentRow({ agent }: { agent: ArchivedAgent }) {
+  const { t } = useTranslation();
+  const Icon = useProviderIcon(agent.provider, agent.serverId);
+  const title = agent.title || t("agentList.fallbackTitle");
+  const handlePress = useCallback(() => openArchivedAgent(agent), [agent]);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      dataSet={ROW_DATA_SET}
+      onPress={handlePress}
+      style={rowStyle}
+      tabIndex={-1}
+      testID={`workspace-new-tab-archived-agent-${agent.id}`}
+    >
+      <ThemedLauncherIcon Icon={Icon} uniProps={mutedColorMapping} />
+      <Text numberOfLines={1} style={styles.rowLabel}>
+        {title}
+      </Text>
+      <Text numberOfLines={1} style={styles.rowTrailing}>
+        {formatCompactTimeAgo(agent.archivedAt)}
+      </Text>
+    </Pressable>
+  );
+}
+
+/**
+ * A workspace whose agents are all archived would open to launchers alone, as if its chats were
+ * gone. Its latest archived agents sit under the launchers instead; opening one shows it read-only
+ * with its Unarchive action.
+ */
+function ArchivedAgentsGroup({ serverId, workspaceId }: { serverId: string; workspaceId: string }) {
+  const { t } = useTranslation();
+  const workspace = useMemo(() => ({ serverId, workspaceId }), [serverId, workspaceId]);
+  const { agents, hasMore } = useEmptyWorkspaceArchivedAgents(workspace);
+  if (agents.length === 0) return null;
+  const showAllLabel = t("archivedAgents.showAll");
+  return (
+    <View style={styles.group} testID="workspace-new-tab-archived-agents">
+      <View style={styles.groupHeader}>
+        <Text style={styles.groupLabel}>{t("archivedAgents.title")}</Text>
+      </View>
+      {agents.map((agent) => (
+        <ArchivedAgentRow key={agent.id} agent={agent} />
+      ))}
+      {hasMore ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showAllLabel}
+          dataSet={ROW_DATA_SET}
+          onPress={showAllArchivedAgents}
+          style={rowStyle}
+          tabIndex={-1}
+          testID="workspace-new-tab-archived-agents-show-all"
+        >
+          <Text numberOfLines={1} style={styles.rowLabelMuted}>
+            {showAllLabel}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 function useNewTabDescriptor() {
   const { t } = useTranslation();
   const label = t("workspace.tabs.actions.newTab");
@@ -158,7 +230,7 @@ function useNewTabDescriptor() {
 }
 
 const NewTabPanel = memo(function NewTabPanel(): ReactElement {
-  const { host, serverId, tabId } = usePaneContext();
+  const { host, serverId, workspaceId, tabId } = usePaneContext();
   const { isInteractive, focusPane } = usePaneFocus();
   const containerRef = useRef<View | null>(null);
   const groups = useWorkspaceTabLaunchCatalog({
@@ -259,6 +331,9 @@ const NewTabPanel = memo(function NewTabPanel(): ReactElement {
               ))}
             </View>
           ))}
+          {host === "main" ? (
+            <ArchivedAgentsGroup serverId={serverId} workspaceId={workspaceId} />
+          ) : null}
         </View>
       </ScrollView>
     </View>
@@ -305,6 +380,8 @@ const styles = StyleSheet.create((theme) => ({
   rowFocused: { borderColor: theme.colors.borderAccent },
   rowPressed: { opacity: 0.85 },
   rowLabel: { flex: 1, color: theme.colors.foreground },
+  rowLabelMuted: { flex: 1, color: theme.colors.foregroundMuted },
+  rowTrailing: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   groupHeader: {
     flexDirection: "row",
     alignItems: "center",

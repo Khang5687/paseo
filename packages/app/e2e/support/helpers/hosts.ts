@@ -236,6 +236,16 @@ export async function chooseHostBadgeDisplay(
   await expect(page.getByRole("button", { name: `Sidebar badge, ${option}` })).toBeVisible();
 }
 
+/** Opens a connected host's workspace from its sidebar row, as a user would. */
+export async function openHostWorkspaceFromSidebar(
+  page: Page,
+  target: { serverId: string; workspaceId: string },
+): Promise<void> {
+  const row = page.getByTestId(`sidebar-workspace-row-${target.serverId}:${target.workspaceId}`);
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  await row.click();
+}
+
 // The badge is visual-only; the workspace row owns its accessible name. Test IDs keep visual
 // assertions from coupling to that row-level accessibility contract.
 function hostBadge(page: Page, input: HostBadgeTarget) {
