@@ -92,6 +92,9 @@ with a log line.
 Any client of the target reads a copy with `files.copies.read` (bytes as file-transfer frames, then the entry) and
 lists them with `files.copies.list`. Storage and limits are in [data-model.md](data-model.md#6b-file-copies).
 
+The same target also keeps a copy of the source's search index, so search finds its chats while it
+sleeps; see [chat search](chat-search.md#copies-of-a-sleeping-host).
+
 ## Connections and recovery
 
 The shared Node connector owns the target grammar and each connection attempt, including a fresh

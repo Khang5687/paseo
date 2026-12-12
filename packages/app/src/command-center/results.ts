@@ -132,6 +132,8 @@ export interface CommandCenterMessageResult {
   /** Other messages of the chat that matched. */
   moreCount: number;
   archived: boolean;
+  /** The mark of a chat found in the copy another host keeps while its own host sleeps. */
+  asleep: string | null;
   /** Opens the chat on the shown message and marks the match. */
   run(): void;
   /** Opens the chat with find on the query, to step through every match. */

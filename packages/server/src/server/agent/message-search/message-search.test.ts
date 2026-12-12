@@ -8,7 +8,8 @@ import type { AgentTimelineItem } from "../agent-sdk-types.js";
 import type { StoredAgentRecord } from "../agent-storage.js";
 import { AgentTimeline, createStoredAgentTimeline, type TimelineEntry } from "../timeline/index.js";
 import { openTestTimelineDatabase } from "../timeline/testing.js";
-import { MessageSearch, type MessageSearchDeps } from "./index.js";
+import type { AgentMessagesCopyPut } from "@getpaseo/client/internal/daemon-client";
+import { MessageSearch, type MessageCopyTarget, type MessageSearchDeps } from "./index.js";
 
 const TIMESTAMP = "2026-12-01T10:00:00.000Z";
 const homes: string[] = [];
@@ -46,7 +47,28 @@ interface Fixture {
   open(): Promise<MessageSearch>;
 }
 
-function fixture(): Fixture {
+/** A source host pushing its copy straight into `target`, recording every put. */
+interface CopyLink {
+  sourceServerId: string;
+  target: () => MessageSearch;
+  puts: AgentMessagesCopyPut[];
+}
+
+function bridge(link: CopyLink): MessageCopyTarget {
+  return {
+    getMessageCopyState: async () => ({
+      requestId: "r",
+      error: null,
+      ...link.target().copyState(link.sourceServerId),
+    }),
+    putMessageCopy: async (put) => {
+      link.puts.push(put);
+      return link.target().applyCopy(link.sourceServerId, put);
+    },
+  };
+}
+
+function fixture(copyTo?: CopyLink): Fixture {
   const home = mkdtempSync(path.join(tmpdir(), "paseo-message-search-"));
   homes.push(home);
   const database = openTestTimelineDatabase();
@@ -64,6 +86,14 @@ function fixture(): Fixture {
     listWorkspaces: async () => [],
     listProjects: async () => [],
     backfillEnabled: () => false,
+    ...(copyTo
+      ? {
+          copies: {
+            targetServerId: async () => "omen",
+            useTarget: (_serverId, action) => action(bridge(copyTo)),
+          },
+        }
+      : {}),
     logger: createTestLogger(),
   };
   return {
@@ -220,5 +250,98 @@ describe("MessageSearch", () => {
     writeFileSync(file, "not a database");
     const second = await f.open();
     expect((await second.search({ requestId: "r", query: "rebuild" })).results).toHaveLength(1);
+  });
+});
+
+describe("MessageSearch copies", () => {
+  async function hosts() {
+    const omen = fixture();
+    const omenSearch = await omen.open();
+    const link: CopyLink = { sourceServerId: "mac", target: () => omenSearch, puts: [] };
+    const mac = fixture(link);
+    return { omen, omenSearch, mac, link };
+  }
+
+  async function ids(
+    search: MessageSearch,
+    query: string,
+    extra: Partial<Parameters<MessageSearch["search"]>[0]> = {},
+  ): Promise<string[]> {
+    const page = await search.search({ requestId: "r", query, ...extra });
+    return page.results.map((result) => result.agentId).sort();
+  }
+
+  it("finds a sleeping host's chats in the copy it pushed, never among the target's own", async () => {
+    const { omen, omenSearch, mac } = await hosts();
+    await chat(omen, "o1", [
+      entry({ type: "user_message", text: "libredesk on the omen", messageId: "m1" }),
+    ]);
+    await chat(mac, "m1", [
+      entry({ type: "user_message", text: "open the libredesk ticket", messageId: "m2" }),
+    ]);
+    await chat(mac, "m2", [entry({ type: "assistant_message", text: "libredesk is archived" })]);
+    await chat(mac, "secret", [
+      entry({ type: "user_message", text: "libredesk internal", messageId: "m3" }),
+    ]);
+    mac.records.set("m2", record("m2", { archivedAt: TIMESTAMP }));
+    mac.records.set("secret", record("secret", { internal: true }));
+    const macSearch = await mac.open();
+    expect(await ids(macSearch, "desk")).toEqual(["m1", "m2"]);
+    await macSearch.pushCopy();
+
+    expect(await ids(omenSearch, "desk", { sourceServerId: "mac" })).toEqual(["m1", "m2"]);
+    expect(await ids(omenSearch, "desk")).toEqual(["o1"]);
+    expect(
+      await ids(omenSearch, "desk", { sourceServerId: "mac", filter: { archived: "hide" } }),
+    ).toEqual(["m1"]);
+    const page = await omenSearch.search({
+      requestId: "r",
+      query: "ticket",
+      sourceServerId: "mac",
+    });
+    expect(page.results[0]).toMatchObject({ agentId: "m1", title: "Chat m1" });
+    expect(marked(page.results[0].hit.snippet, page.results[0].hit.ranges)).toEqual(["ticket"]);
+  });
+
+  it("sends only what changed, starts over on a replaced history, and drops deleted chats", async () => {
+    const { omenSearch, mac, link } = await hosts();
+    await chat(mac, "m1", [
+      entry({ type: "user_message", text: "first question", messageId: "m1" }),
+      entry({ type: "assistant_message", text: "first answer" }),
+    ]);
+    const macSearch = await mac.open();
+    await ids(macSearch, "first");
+    await macSearch.pushCopy();
+    const sentMessages = () =>
+      link.puts.flatMap((put) => put.histories ?? []).flatMap((history) => history.messages);
+    expect(sentMessages()).toHaveLength(2);
+
+    link.puts.length = 0;
+    await macSearch.pushCopy();
+    expect(link.puts).toEqual([]);
+
+    await mac.timeline.append({ agentId: "m1" }, [
+      entry({ type: "user_message", text: "second question", messageId: "m4" }),
+    ]);
+    await ids(macSearch, "second");
+    await macSearch.pushCopy();
+    expect(sentMessages().map((message) => message.text)).toEqual(["second question"]);
+    expect(await ids(omenSearch, "question", { sourceServerId: "mac" })).toEqual(["m1"]);
+
+    await mac.timeline.create(
+      { agentId: "m1" },
+      { entries: [entry({ type: "assistant_message", text: "fresh start" })] },
+    );
+    await ids(macSearch, "fresh");
+    await macSearch.pushCopy();
+    expect(await ids(omenSearch, "question", { sourceServerId: "mac" })).toEqual([]);
+    expect(await ids(omenSearch, "fresh", { sourceServerId: "mac" })).toEqual(["m1"]);
+
+    await mac.timeline.delete({ agentId: "m1" });
+    mac.records.delete("m1");
+    await ids(macSearch, "fresh");
+    await macSearch.pushCopy();
+    expect(await ids(omenSearch, "fresh", { sourceServerId: "mac" })).toEqual([]);
+    expect(omenSearch.copyState("mac")).toMatchObject({ scopes: [], chatHashes: {} });
   });
 });

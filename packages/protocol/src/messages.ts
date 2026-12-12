@@ -2767,6 +2767,76 @@ export const AgentMessagesSearchRequestMessageSchema = z.object({
   filter: AgentMessagesSearchFilterSchema.optional(),
   limit: z.number().int().positive().optional(),
   cursor: z.number().int().nonnegative().optional(),
+  /**
+   * Search the copy this host keeps of another host's chats (that host's serverId) instead of
+   * its own chats. Gate on `server_info.features.messageSearchCopies`.
+   */
+  sourceServerId: z.string().optional(),
+});
+
+/**
+ * Copies of another host's searchable messages. A host that sleeps pushes them to the host in its
+ * `files.copies.targetServerId`, so search still finds its chats while it sleeps. Only a connected
+ * host may send these; the target takes the source from the routed session, never the request.
+ * Gate on `server_info.features.messageSearchCopies`.
+ */
+export const AgentMessagesCopyStateRequestMessageSchema = z.object({
+  type: z.literal("agent.messages.copy.state.request"),
+  requestId: z.string(),
+});
+
+/** How far one chat's copy goes, the same bookkeeping the host keeps for its own index. */
+export const AgentMessagesCopyScopeSchema = z.object({
+  agentId: z.string(),
+  epoch: z.string(),
+  retirementCount: z.number().int().nonnegative(),
+  /** Every message that changed before this seq is copied. */
+  syncedSeq: z.number().int().nonnegative(),
+  /** Where the pass in progress ends; equal to `syncedSeq` when no pass is in progress. */
+  targetSeq: z.number().int().nonnegative(),
+  /** The last message the pass in progress copied, or -1. */
+  cursor: z.number().int(),
+});
+
+/** A copied chat's own fields, what a search result shows and filters on. */
+export const AgentMessagesCopyChatSchema = z.object({
+  agentId: z.string(),
+  title: z.string().nullable(),
+  provider: z.string(),
+  status: z.string(),
+  archivedAt: z.string().nullable(),
+  workspaceId: z.string().nullable(),
+  workspaceName: z.string().nullable(),
+  projectId: z.string().nullable(),
+  projectName: z.string().nullable(),
+  labels: z.record(z.string(), z.string()),
+  /** Chosen by the source; the source compares it to skip unchanged chats. */
+  hash: z.string(),
+});
+
+export const AgentMessagesCopyPutRequestMessageSchema = z.object({
+  type: z.literal("agent.messages.copy.put.request"),
+  requestId: z.string(),
+  /** Chats gone from the source, or no longer searchable there. */
+  removed: z.array(z.string()).optional(),
+  chats: z.array(AgentMessagesCopyChatSchema).optional(),
+  histories: z
+    .array(
+      AgentMessagesCopyScopeSchema.extend({
+        /** Drop what was copied before: the history was replaced or rewound. */
+        reset: z.boolean(),
+        messages: z.array(
+          z.object({
+            seqStart: z.number().int().nonnegative(),
+            seqEnd: z.number().int().nonnegative(),
+            role: z.enum(["user", "assistant"]),
+            at: z.string(),
+            text: z.string(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
 });
 
 export const AgentTimelineListPromptsRequestMessageSchema = z.object({
@@ -4890,6 +4960,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FetchAgentTimelineRequestMessageSchema,
   AgentTimelineSearchRequestMessageSchema,
   AgentMessagesSearchRequestMessageSchema,
+  AgentMessagesCopyStateRequestMessageSchema,
+  AgentMessagesCopyPutRequestMessageSchema,
   AgentTimelineListPromptsRequestMessageSchema,
   ProviderSubagentListRequestMessageSchema,
   AgentBackgroundWorkListRequestMessageSchema,
@@ -5529,6 +5601,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
         // agent.messages.search and the messageSearchBackfill config field.
         messageSearch: z.boolean().optional(),
+        // COMPAT(messageSearchCopies): fork-only. agent.messages.copy.* and
+        // agent.messages.search `sourceServerId` (docs/chat-search.md).
+        messageSearchCopies: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
@@ -6924,6 +6999,30 @@ export const AgentMessagesSearchResponseMessageSchema = z.object({
        */
       backfill: z.string(),
     }),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMessagesCopyStateResponseMessageSchema = z.object({
+  type: z.literal("agent.messages.copy.state.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** The source's chats this host keeps, with how far each is copied. */
+    scopes: z.array(AgentMessagesCopyScopeSchema),
+    /** Each kept chat's `hash`, as last sent. */
+    chatHashes: z.record(z.string(), z.string()),
+    /** The search index reached its size limit; messages are no longer taken. */
+    full: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentMessagesCopyPutResponseMessageSchema = z.object({
+  type: z.literal("agent.messages.copy.put.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** The messages were not taken: the search index reached its size limit. */
+    full: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -9921,6 +10020,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineRewindMessageSchema,
   AgentTimelineSearchResponseMessageSchema,
   AgentMessagesSearchResponseMessageSchema,
+  AgentMessagesCopyStateResponseMessageSchema,
+  AgentMessagesCopyPutResponseMessageSchema,
   AgentTimelineListPromptsResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
   ProviderSubagentTimelineResponseMessageSchema,

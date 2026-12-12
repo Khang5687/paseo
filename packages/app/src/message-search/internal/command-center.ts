@@ -9,6 +9,7 @@ import type { CommandCenterSublist } from "@/command-center/contributions";
 import type { CommandCenterMessageMatches } from "@/command-center/sections";
 import { COMMAND_CENTER_MESSAGES_SUBLIST_ID } from "@/command-center/sublist";
 import type { CommandCenterTab } from "@/command-center/tabs";
+import { useToast } from "@/contexts/toast-context";
 import { useHosts } from "@/runtime/host-runtime";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
@@ -95,6 +96,7 @@ export function useMessageSearchCommandCenter(input: {
   tab: CommandCenterTab;
 }): MessageSearchCommandCenter {
   const { t } = useTranslation();
+  const toast = useToast();
   const listing = input.sublist?.kind === "messages";
   const previewing = input.sublist === null && input.tab === "all" && input.query.trim() !== "";
   const listFilters = useMessageSearchFilters((state) => state.filters);
@@ -120,7 +122,13 @@ export function useMessageSearchCommandCenter(input: {
   const results = useMemo(
     () =>
       search.matches.map((match: MessageMatch): CommandCenterMessageResult => {
+        const host = hostLabels.get(match.serverId) ?? match.serverId;
         const open = (find: boolean) => {
+          // Its host sleeps, so the chat cannot open; say when it will.
+          if (match.heldBy) {
+            toast.show(t("messageSearch.opensWhenAwake", { host }));
+            return;
+          }
           clearCommandCenterFocusRestoreElement();
           useKeyboardShortcutsStore.getState().setCommandCenterOpen(false);
           openMessageMatch(match, query, find);
@@ -140,11 +148,12 @@ export function useMessageSearchCommandCenter(input: {
           })),
           moreCount: match.moreCount,
           archived: match.archivedAt !== null,
+          asleep: match.heldBy ? t("messageSearch.asleep", { host }) : null,
           run: () => open(false),
           openAll: () => open(true),
         };
       }),
-    [hostLabels, query, search.matches, t],
+    [hostLabels, query, search.matches, t, toast],
   );
 
   const seeAll = useMemo(
@@ -172,6 +181,9 @@ export function useMessageSearchCommandCenter(input: {
 
   const footnotes: CommandCenterFootnote[] = [
     ...search.unreached.map((host) => ({ text: t("messageSearch.notReached", { host }) })),
+    ...search.asleep.map(({ host, holder }) => ({
+      text: t("messageSearch.searchedCopy", { host, holder }),
+    })),
     ...search.outdated.map((host) => ({ text: t("messageSearch.outdated", { host }) })),
     ...(listing && search.hasMore
       ? [{ text: t("messageSearch.limited", { count: LIST_LIMIT }) }]

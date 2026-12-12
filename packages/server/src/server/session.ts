@@ -3323,6 +3323,7 @@ export class Session {
     return (
       this.dispatchAgentRewindMessage(msg, source) ??
       this.dispatchAgentRelationshipMessage(msg) ??
+      this.dispatchAgentMessagesSearchMessage(msg, source) ??
       this.dispatchAgentTimelineMessage(msg, source) ??
       this.dispatchAgentQueueControlMessage(msg)
     );
@@ -3827,6 +3828,22 @@ export class Session {
     }
   }
 
+  private dispatchAgentMessagesSearchMessage(
+    msg: SessionInboundMessage,
+    source?: object,
+  ): Promise<void> | undefined {
+    switch (msg.type) {
+      case "agent.messages.search.request":
+        return this.handleAgentMessagesSearchRequest(msg, source);
+      case "agent.messages.copy.state.request":
+        return this.handleAgentMessagesCopyStateRequest(msg, source);
+      case "agent.messages.copy.put.request":
+        return this.handleAgentMessagesCopyPutRequest(msg, source);
+      default:
+        return undefined;
+    }
+  }
+
   private dispatchAgentTimelineMessage(
     msg: SessionInboundMessage,
     source?: object,
@@ -3838,8 +3855,6 @@ export class Session {
         return this.handleAgentTimelineAppendRequest(msg);
       case "agent.timeline.search.request":
         return this.handleAgentTimelineSearchRequest(msg, source);
-      case "agent.messages.search.request":
-        return this.handleAgentMessagesSearchRequest(msg, source);
       case "agent.timeline.list_prompts.request":
         return this.handleAgentTimelineListPromptsRequest(msg, source);
       case "agent.provider_subagents.list.request":
@@ -10730,6 +10745,61 @@ export class Session {
         source,
       );
     }
+  }
+
+  /** The source of a pushed search copy: only a connected host, named by its routed link. */
+  private requireCopySource(): { search: MessageSearch; sourceServerId: string } {
+    if (!this.messageSearch) throw new Error("Search is not available on this host");
+    const sourceServerId = this.routed ? this.producerServerId : null;
+    if (!sourceServerId) throw new Error("Only a connected host can send a search copy");
+    return { search: this.messageSearch, sourceServerId };
+  }
+
+  private async handleAgentMessagesCopyStateRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.messages.copy.state.request" }>,
+    source?: object,
+  ): Promise<void> {
+    let payload: Extract<
+      SessionOutboundMessage,
+      { type: "agent.messages.copy.state.response" }
+    >["payload"];
+    try {
+      const { search, sourceServerId } = this.requireCopySource();
+      payload = { requestId: msg.requestId, ...search.copyState(sourceServerId), error: null };
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to read the search copy state");
+      payload = {
+        requestId: msg.requestId,
+        scopes: [],
+        chatHashes: {},
+        full: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    this.emitForSource({ type: "agent.messages.copy.state.response", payload }, source);
+  }
+
+  private async handleAgentMessagesCopyPutRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.messages.copy.put.request" }>,
+    source?: object,
+  ): Promise<void> {
+    let payload: Extract<
+      SessionOutboundMessage,
+      { type: "agent.messages.copy.put.response" }
+    >["payload"];
+    try {
+      const { search, sourceServerId } = this.requireCopySource();
+      const { type: _type, requestId: _requestId, ...put } = msg;
+      payload = { requestId: msg.requestId, ...search.applyCopy(sourceServerId, put), error: null };
+    } catch (error) {
+      this.sessionLogger.warn({ err: error }, "Failed to take a search copy");
+      payload = {
+        requestId: msg.requestId,
+        full: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    this.emitForSource({ type: "agent.messages.copy.put.response", payload }, source);
   }
 
   private async handleAgentTimelineSearchRequest(

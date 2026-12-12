@@ -1815,6 +1815,22 @@ async function assemblePaseoDaemon({
     listWorkspaces: () => searchWorkspaces.listAll(),
     listProjects: () => projectRegistry.list(),
     backfillEnabled: () => daemonConfigStore.get().messageSearchBackfill !== false,
+    // A host that sleeps keeps a copy of its index on the host it sends file copies to.
+    copies: {
+      targetServerId: async () => {
+        const target = (await fileCopies.readSettings()).targetServerId;
+        return target && target !== serverId ? target : null;
+      },
+      useTarget: (targetServerId, action) => {
+        if (!wsServer) throw new Error("Daemon is not accepting host operations");
+        return wsServer.toolHosts().use(targetServerId, (client) => {
+          if (client.getLastServerInfoMessage()?.features?.messageSearchCopies !== true) {
+            throw new Error(`Host ${targetServerId} does not keep search copies; update it`);
+          }
+          return action(client);
+        });
+      },
+    },
     logger,
   });
   messageSearch?.start();

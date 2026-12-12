@@ -7,7 +7,13 @@ import {
   messageSearchFacets,
   type MessageSearchFilters,
 } from "./filters";
-import { indexingProgress, mergeHostPages, type HostMessagePage } from "./merge";
+import {
+  copiedHosts,
+  indexingProgress,
+  mergeHostPages,
+  messageCopyAsks,
+  type HostMessagePage,
+} from "./merge";
 
 type Result = AgentMessagesSearchPayload["results"][number];
 
@@ -67,6 +73,66 @@ describe("mergeHostPages", () => {
       page("omen", [result("c", "2026-12-05T00:00:00Z")], { nextCursor: 20 }),
     ]);
     expect(merged.hasMore).toBe(true);
+  });
+});
+
+describe("copies of a sleeping host", () => {
+  function copy(
+    serverId: string,
+    heldBy: string,
+    results: Result[],
+    extra: Partial<AgentMessagesSearchPayload> = {},
+  ): HostMessagePage {
+    return { ...page(serverId, results, extra), heldBy };
+  }
+
+  it("shows the sleeping host's chats from the copy, each marked and only once", () => {
+    const merged = mergeHostPages([
+      page("omen", [result("o1", "2026-12-02T00:00:00Z")]),
+      copy("mac", "omen", [result("m1", "2026-12-03T00:00:00Z")]),
+      copy("mac", "box", [result("m1", "2026-12-03T00:00:00Z")]),
+    ]);
+    expect(merged.matches.map((match) => [match.serverId, match.agentId, match.heldBy])).toEqual([
+      ["mac", "m1", "omen"],
+      ["omen", "o1", undefined],
+    ]);
+  });
+
+  it("drops the copy once the host answers itself", () => {
+    const merged = mergeHostPages([
+      page("mac", [result("m1", "2026-12-03T00:00:00Z")]),
+      copy("mac", "omen", [
+        result("m1", "2026-12-03T00:00:00Z"),
+        result("m2", "2026-12-01T00:00:00Z"),
+      ]),
+    ]);
+    expect(merged.matches.map((match) => [match.agentId, match.heldBy])).toEqual([
+      ["m1", undefined],
+    ]);
+  });
+
+  it("asks every other copy-keeping host for each host that did not answer", () => {
+    expect(messageCopyAsks({ unanswered: ["mac"], holders: ["omen", "mac"] })).toEqual([
+      { sourceServerId: "mac", holderServerId: "omen" },
+    ]);
+    expect(messageCopyAsks({ unanswered: [], holders: ["omen"] })).toEqual([]);
+  });
+
+  it("counts a host as searched through a copy only when the copy holds its chats", () => {
+    const copied = copiedHosts([
+      copy("mac", "omen", [], { indexing: { indexed: 4, total: 4, backfill: "done" } }),
+      copy("box", "omen", [], { indexing: { indexed: 0, total: 0, backfill: "done" } }),
+    ]);
+    expect([...copied]).toEqual([["mac", "omen"]]);
+  });
+
+  it("leaves copies out of the indexing line", () => {
+    expect(
+      indexingProgress([
+        page("omen", []),
+        copy("mac", "omen", [], { indexing: { indexed: 0, total: 9, backfill: "done" } }),
+      ]),
+    ).toBeNull();
   });
 });
 

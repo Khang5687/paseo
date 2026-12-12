@@ -2981,7 +2981,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: true,
         // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
-        ...(this.messageSearch ? { messageSearch: true } : {}),
+        ...(this.messageSearch ? { messageSearch: true, messageSearchCopies: true } : {}),
         // COMPAT(saveBeforeArchive): fork, archive asks "save it first?" for chats with open work.
         ...(this.saveBeforeArchive ? { saveBeforeArchive: true } : {}),
         resumeOnStartupSetting: true,

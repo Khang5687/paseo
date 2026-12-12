@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Logger } from "pino";
+import type { AgentMessagesCopyPut } from "@getpaseo/client/internal/daemon-client";
 import type {
   AgentMessagesSearchRequestMessageSchema,
   AgentMessagesSearchResponseMessageSchema,
@@ -17,10 +19,20 @@ import {
   type PersistedWorkspaceRecord,
 } from "../../workspace-registry.js";
 import { HistoryBackfill } from "./internal/backfill.js";
+import {
+  readCopyState,
+  sendCopy,
+  takeCopy,
+  withHash,
+  type CopiedChatFields,
+  type MessageCopyState,
+  type MessageCopyTarget,
+} from "./internal/copies.js";
 import { queryTerms } from "./internal/fold.js";
 import { MessageIndexer } from "./internal/indexer.js";
 import { buildSnippet, compileQuery, typoAlternatives, type Snippet } from "./internal/query.js";
 import {
+  LOCAL_HOST,
   MessageSearchStore,
   messageSearchSchema,
   type CompiledQuery,
@@ -29,6 +41,7 @@ import {
 } from "./internal/store.js";
 
 export { INDEX_SIZE_LIMIT_BYTES } from "./internal/backfill.js";
+export type { MessageCopyTarget } from "./internal/copies.js";
 
 type SearchRequest = Omit<z.infer<typeof AgentMessagesSearchRequestMessageSchema>, "type">;
 type SearchPayload = z.infer<typeof AgentMessagesSearchResponseMessageSchema>["payload"];
@@ -45,6 +58,12 @@ const SLICE_GAP_MS = 5;
 const IDLE_POLL_MS = 3_000;
 /** Pause between old chats read in, so reading never crowds out the daemon. */
 const BACKFILL_GAP_MS = 2_000;
+/** How often the copy on the target host is brought up to date, while anything changed. */
+const COPY_POLL_MS = 15_000;
+/** After a failed push (the target is unreachable, say). */
+const COPY_RETRY_MS = 60_000;
+/** Ask the target even when nothing changed here, in case its copy was lost. */
+const COPY_RECHECK_MS = 10 * 60_000;
 
 export interface MessageSearchDeps {
   paseoHome: string;
@@ -66,6 +85,12 @@ export interface MessageSearchDeps {
   listProjects(): Promise<PersistedProjectRecord[]>;
   /** The host setting that lets old chats be read in. */
   backfillEnabled(): boolean;
+  /** Where this host pushes a copy of its index, and how to reach it. Absent: it pushes none. */
+  copies?: {
+    /** The always-on host this host sends copies to; null for none. */
+    targetServerId(): Promise<string | null>;
+    useTarget<T>(serverId: string, action: (target: MessageCopyTarget) => Promise<T>): Promise<T>;
+  };
   logger: Logger;
 }
 
@@ -84,18 +109,21 @@ export type MessageSearchPage = Omit<SearchPayload, "requestId" | "error" | "res
 };
 
 /**
- * Word search over every chat on this host. The index is a separate file under
- * `$PASEO_HOME/search`, built from the timeline in the background and rebuilt when it cannot be
- * read; see docs/chat-search.md.
+ * Word search over every chat on this host, and over the copies other hosts pushed here. The index
+ * is a separate file under `$PASEO_HOME/search`, built from the timeline in the background and
+ * rebuilt when it cannot be read; see docs/chat-search.md.
  */
 export class MessageSearch {
   private readonly indexer: MessageIndexer;
   private readonly backfill: HistoryBackfill;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private copyTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
   private backfillPlanned = false;
   private lastBackfillAt = 0;
   private working = false;
+  /** What the last push that reached the target sent, and when. */
+  private lastCopy: { signature: string; at: number; full: boolean } | null = null;
 
   private constructor(
     private readonly deps: MessageSearchDeps,
@@ -143,29 +171,55 @@ export class MessageSearch {
 
   start(): void {
     this.schedule(0);
+    if (this.deps.copies) this.scheduleCopy(COPY_POLL_MS);
   }
 
   async close(): Promise<void> {
     this.closed = true;
     clearTimeout(this.timer);
+    clearTimeout(this.copyTimer);
     this.timer = undefined;
+    this.copyTimer = undefined;
     this.database.close();
   }
 
+  /**
+   * Searches this host's chats, or with `sourceServerId` the copy another host pushed here. A
+   * copied chat's fields are as its host last sent them.
+   */
   async search(request: SearchRequest): Promise<MessageSearchPage> {
-    this.indexer.sync(SEARCH_SYNC_BUDGET_MS);
-    const indexing = this.indexingProgress();
+    const host = request.sourceServerId ?? LOCAL_HOST;
+    let indexing: SearchPayload["indexing"];
+    let chatOf: (agentId: string) => SearchChat | null;
+    if (host === LOCAL_HOST) {
+      this.indexer.sync(SEARCH_SYNC_BUDGET_MS);
+      indexing = this.indexingProgress();
+      const context = await this.loadContext();
+      chatOf = (agentId) => {
+        const record = context.records.get(agentId);
+        return record ? this.localChat(record, context) : null;
+      };
+    } else {
+      const chats = this.store.copiedChats(host);
+      indexing = { indexed: chats.size, total: chats.size, backfill: "done" };
+      chatOf = (agentId) => {
+        const chat = chats.get(agentId);
+        if (!chat) return null;
+        const { hash: _hash, ...fields } = chat;
+        return fields;
+      };
+    }
     const terms = queryTerms(request.query);
     const exact = compileQuery(terms);
     if (!exact) return { results: [], nextCursor: null, indexing };
 
     const filter = request.filter ?? {};
     const docFilter = toDocFilter(filter);
-    const context = await this.loadContext();
     const find = (query: CompiledQuery) =>
-      this.store
-        .matchAgents(query, docFilter)
-        .filter((match) => matchesFilter(match.agentId, filter, context, this.deps));
+      this.store.matchAgents(query, docFilter, host).flatMap((match) => {
+        const chat = chatOf(match.agentId);
+        return chat && matchesFilter(chat, filter) ? [{ ...match, chat }] : [];
+      });
 
     let query = exact;
     let needles: string[] = terms;
@@ -181,15 +235,14 @@ export class MessageSearch {
 
     const limit = Math.min(request.limit ?? DEFAULT_LIMIT, MAX_LIMIT);
     const offset = request.cursor ?? 0;
-    const scopes = this.store.scopes();
+    const scopes = this.store.scopes(host);
     const results = matches.slice(offset, offset + limit).flatMap((match) => {
-      const best = this.store.bestMatch(match.agentId, query, docFilter);
+      const best = this.store.bestMatch(match.agentId, query, docFilter, host);
       const scope = scopes.get(match.agentId);
       if (!best || !scope) return [];
       return [
-        this.toResult({
-          record: context.records.get(match.agentId)!,
-          context,
+        toResult({
+          chat: match.chat,
           hit: { ...best, head: { epoch: scope.epoch, retirementCount: scope.retirementCount } },
           snippet: buildSnippet(best.text, needles),
           moreCount: match.count - 1,
@@ -200,14 +253,53 @@ export class MessageSearch {
     return { results, nextCursor: next < matches.length ? next : null, indexing };
   }
 
-  private toResult(input: {
-    record: StoredAgentRecord;
-    context: SearchContext;
-    hit: MatchedDoc & { head: MessageSearchHead };
-    snippet: Snippet;
-    moreCount: number;
-  }): MessageSearchResult {
-    const { record, context, hit } = input;
+  /** Target side: how far the copy `sourceServerId` pushed here goes. */
+  copyState(sourceServerId: string): MessageCopyState {
+    return readCopyState(this.store, sourceServerId);
+  }
+
+  /** Target side: takes one push of `sourceServerId`'s copy. */
+  applyCopy(sourceServerId: string, put: AgentMessagesCopyPut): { full: boolean } {
+    return takeCopy(this.store, sourceServerId, put);
+  }
+
+  /**
+   * Source side: brings the target's copy up to date, when this host names a target and anything
+   * changed since the last push (or a while passed). Throws when the target cannot be reached.
+   */
+  async pushCopy(): Promise<void> {
+    const copies = this.deps.copies;
+    const targetServerId = copies ? await copies.targetServerId() : null;
+    if (!copies || !targetServerId) return;
+    const context = await this.loadContext();
+    const local = this.store.scopes();
+    const chats = [...local.keys()].flatMap((agentId) => {
+      const record = context.records.get(agentId);
+      const chat = record ? this.localChat(record, context) : null;
+      return chat ? [withHash(chat)] : [];
+    });
+    const digest = createHash("sha1").update(targetServerId);
+    for (const scope of local.values()) digest.update(JSON.stringify(scope));
+    for (const chat of chats) digest.update(chat.hash);
+    const signature = digest.digest("base64url");
+    const last = this.lastCopy;
+    if (last?.signature === signature && Date.now() - last.at < COPY_RECHECK_MS) return;
+
+    const { full } = await copies.useTarget(targetServerId, (target) =>
+      sendCopy({ store: this.store, chats, target }),
+    );
+    if (full && !last?.full) {
+      this.deps.logger.warn(
+        { targetServerId },
+        "The search index on the copy's host reached its size limit; messages are no longer copied",
+      );
+    }
+    this.lastCopy = { signature, at: Date.now(), full };
+  }
+
+  /** The chat as search shows it; null for internal chats, which search never shows. */
+  private localChat(record: StoredAgentRecord, context: SearchContext): CopiedChatFields | null {
+    if (record.internal) return null;
     const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
     const project = workspace ? context.projects.get(workspace.projectId) : undefined;
     return {
@@ -221,15 +313,6 @@ export class MessageSearch {
       projectId: workspace?.projectId ?? null,
       projectName: project ? resolveProjectDisplayName(project) : null,
       labels: record.labels,
-      hit: {
-        head: hit.head,
-        seq: hit.seqEnd,
-        role: hit.role,
-        at: hit.at,
-        snippet: input.snippet.text,
-        ranges: input.snippet.ranges,
-      },
-      moreCount: input.moreCount,
     };
   }
 
@@ -276,6 +359,25 @@ export class MessageSearch {
     this.timer.unref?.();
   }
 
+  private scheduleCopy(delayMs: number): void {
+    if (this.closed) return;
+    this.copyTimer = setTimeout(() => void this.copyTick(), delayMs);
+    this.copyTimer.unref?.();
+  }
+
+  private async copyTick(): Promise<void> {
+    let delay = COPY_POLL_MS;
+    try {
+      await this.pushCopy();
+    } catch (error) {
+      // A sleeping or unreachable target is the normal case for a while; try again later.
+      if (!this.closed) this.deps.logger.debug({ err: error }, "Could not push the search copy");
+      delay = COPY_RETRY_MS;
+    } finally {
+      this.scheduleCopy(delay);
+    }
+  }
+
   private async tick(): Promise<void> {
     if (this.closed || this.working) return;
     this.working = true;
@@ -302,10 +404,34 @@ export class MessageSearch {
   }
 }
 
+/** A chat's own fields, from this host's records or as another host sent them. */
+type SearchChat = CopiedChatFields;
+
 interface SearchContext {
   records: Map<string, StoredAgentRecord>;
   workspaces: Map<string, PersistedWorkspaceRecord>;
   projects: Map<string, PersistedProjectRecord>;
+}
+
+function toResult(input: {
+  chat: SearchChat;
+  hit: MatchedDoc & { head: MessageSearchHead };
+  snippet: Snippet;
+  moreCount: number;
+}): MessageSearchResult {
+  const { hit } = input;
+  return {
+    ...input.chat,
+    hit: {
+      head: hit.head,
+      seq: hit.seqEnd,
+      role: hit.role,
+      at: hit.at,
+      snippet: input.snippet.text,
+      ranges: input.snippet.ranges,
+    },
+    moreCount: input.moreCount,
+  };
 }
 
 function toDocFilter(filter: SearchFilter): DocFilter {
@@ -316,29 +442,17 @@ function toDocFilter(filter: SearchFilter): DocFilter {
   };
 }
 
-function matchesArchived(record: StoredAgentRecord, archived: SearchFilter["archived"]): boolean {
-  if (archived === "hide") return !record.archivedAt;
-  if (archived === "only") return Boolean(record.archivedAt);
-  return true;
-}
-
-/** The chat passes every filter on its own fields; internal chats never show. */
-function matchesFilter(
-  agentId: string,
-  filter: SearchFilter,
-  context: SearchContext,
-  deps: Pick<MessageSearchDeps, "agentManager">,
-): boolean {
-  const record = context.records.get(agentId);
-  if (!record || record.internal || !matchesArchived(record, filter.archived)) return false;
-  if (filter.providers?.length && !filter.providers.includes(record.provider)) return false;
-  if (filter.projectIds?.length) {
-    const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
-    if (!workspace || !filter.projectIds.includes(workspace.projectId)) return false;
+/** The chat passes every filter on its own fields. */
+function matchesFilter(chat: SearchChat, filter: SearchFilter): boolean {
+  if (filter.archived === "hide" && chat.archivedAt) return false;
+  if (filter.archived === "only" && !chat.archivedAt) return false;
+  if (filter.providers?.length && !filter.providers.includes(chat.provider)) return false;
+  if (
+    filter.projectIds?.length &&
+    !(chat.projectId && filter.projectIds.includes(chat.projectId))
+  ) {
+    return false;
   }
-  if (filter.statuses?.length) {
-    const status = deps.agentManager.getAgent(agentId)?.lifecycle ?? record.lastStatus;
-    if (!filter.statuses.includes(status)) return false;
-  }
-  return Object.entries(filter.labels ?? {}).every(([key, value]) => record.labels[key] === value);
+  if (filter.statuses?.length && !filter.statuses.includes(chat.status)) return false;
+  return Object.entries(filter.labels ?? {}).every(([key, value]) => chat.labels[key] === value);
 }

@@ -1087,6 +1087,8 @@ export interface AgentMessagesSearchOptions {
   filter?: AgentMessagesSearchFilter;
   limit?: number;
   cursor?: number;
+  /** Search the copy the host keeps of this host's chats. Gate on `messageSearchCopies`. */
+  sourceServerId?: string;
   timeout?: number;
 }
 
@@ -1094,6 +1096,16 @@ export type AgentMessagesSearchPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.messages.search.response" }
 >["payload"];
+
+export type AgentMessagesCopyStatePayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.messages.copy.state.response" }
+>["payload"];
+
+export type AgentMessagesCopyPut = Omit<
+  Extract<SessionInboundMessage, { type: "agent.messages.copy.put.request" }>,
+  "type" | "requestId"
+>;
 
 export type AgentTimelinePromptIndexPayload = Extract<
   SessionOutboundMessage,
@@ -5498,17 +5510,57 @@ export class DaemonClientCore {
     filter,
     limit,
     cursor,
+    sourceServerId,
     timeout,
   }: AgentMessagesSearchOptions): Promise<AgentMessagesSearchPayload> {
     const requestId = this.createRequestId();
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "agent.messages.search.request", requestId, query, filter, limit, cursor },
+      message: {
+        type: "agent.messages.search.request",
+        requestId,
+        query,
+        filter,
+        limit,
+        cursor,
+        ...(sourceServerId !== undefined ? { sourceServerId } : {}),
+      },
       responseType: "agent.messages.search.response",
       ...(timeout !== undefined ? { timeout } : {}),
     });
     if (payload.error) throw new Error(payload.error);
     return payload;
+  }
+
+  /**
+   * How far the host's copy of this host's searchable messages goes. Only over a connected-host
+   * link. Gate on `server_info.features.messageSearchCopies`.
+   */
+  async getMessageCopyState(): Promise<AgentMessagesCopyStatePayload> {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "agent.messages.copy.state.response",
+      AgentMessagesCopyStatePayload
+    >({
+      message: { type: "agent.messages.copy.state.request" },
+      selectPayload: (payload) => {
+        if (payload.error) throw new Error(payload.error);
+        return payload;
+      },
+    });
+  }
+
+  /** Adds to the host's copy of this host's messages. `full`: it refused messages for size. */
+  async putMessageCopy(put: AgentMessagesCopyPut): Promise<{ full: boolean }> {
+    return this.sendNamespacedCorrelatedSessionRequest<
+      "agent.messages.copy.put.response",
+      { full: boolean }
+    >({
+      message: { type: "agent.messages.copy.put.request", ...put },
+      selectPayload: (payload) => {
+        if (payload.error) throw new Error(payload.error);
+        return { full: payload.full };
+      },
+    });
   }
 
   async listAgentTimelinePrompts(

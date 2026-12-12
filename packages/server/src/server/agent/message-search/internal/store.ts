@@ -7,12 +7,15 @@ import { foldedWords, foldText } from "./fold.js";
  *
  * `message_search_docs` holds one row per indexed message: its searchable text (what chat find
  * searches: prompt text, a reply's rendered text blocks) and where it sits in its agent's history.
- * `host` is empty for this daemon's own chats; it leaves room for another host's copy.
+ * `host` is empty for this daemon's own chats, and the source's serverId for a copy another host
+ * pushed (see `copies.ts`).
  * `message_search_fts` is a trigram index of the folded text, keyed by the doc's id, so any part of
  * a word of three or more characters matches. `message_search_words` lists the folded words seen,
  * for typo matching; words of messages that went away stay listed and match nothing.
  * `message_search_scopes` is how far each agent's history is indexed. `message_search_backfill`
  * records each old chat whose provider history was read in, so it is never read twice.
+ * `message_search_copy_chats` holds a copied chat's own fields (title, project, labels...), which
+ * this host has no record of.
  */
 const SCHEMA_V1 = `
 CREATE TABLE message_search_docs (
@@ -45,9 +48,19 @@ CREATE TABLE message_search_backfill (
 );
 `;
 
+const SCHEMA_V2 = `
+CREATE TABLE message_search_copy_chats (
+  host TEXT NOT NULL,
+  agent_id TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  chat TEXT NOT NULL,
+  PRIMARY KEY (host, agent_id)
+);
+`;
+
 export const messageSearchSchema: SchemaModule = {
   name: "message_search",
-  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }],
+  migrations: [{ up: (sql) => sql.exec(SCHEMA_V1) }, { up: (sql) => sql.exec(SCHEMA_V2) }],
 };
 
 /** This daemon's own chats. */
@@ -71,6 +84,21 @@ export interface IndexedMessage {
   role: "user" | "assistant";
   at: string;
   text: string;
+}
+
+/** A copied chat's own fields, as its host sent them. */
+export interface CopiedChat {
+  agentId: string;
+  title: string | null;
+  provider: string;
+  status: string;
+  archivedAt: string | null;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  projectId: string | null;
+  projectName: string | null;
+  labels: Record<string, string>;
+  hash: string;
 }
 
 export interface DocFilter {
@@ -102,7 +130,7 @@ export interface CompiledQuery {
 export class MessageSearchStore {
   constructor(private readonly database: DaemonDatabase) {}
 
-  scopes(): Map<string, IndexedScope> {
+  scopes(host: string = LOCAL_HOST): Map<string, IndexedScope> {
     return this.database.read(
       (sql) =>
         new Map(
@@ -117,7 +145,7 @@ export class MessageSearchStore {
             }>(
               "SELECT agent_id, epoch, retirement_count, synced_seq, target_seq, cursor " +
                 "FROM message_search_scopes WHERE host = ?",
-              LOCAL_HOST,
+              host,
             )
             .map((row) => [
               row.agent_id,
@@ -134,13 +162,14 @@ export class MessageSearchStore {
     );
   }
 
-  /** Drops an agent's messages and its progress. */
-  removeAgent(agentId: string): void {
+  /** Drops an agent's messages and its progress, and for a copy, the chat's fields. */
+  removeAgent(agentId: string, host: string = LOCAL_HOST): void {
     this.database.write((sql) => {
-      deleteAgentDocs(sql, agentId);
+      deleteAgentDocs(sql, host, agentId);
+      sql.run("DELETE FROM message_search_scopes WHERE host = ? AND agent_id = ?", host, agentId);
       sql.run(
-        "DELETE FROM message_search_scopes WHERE host = ? AND agent_id = ?",
-        LOCAL_HOST,
+        "DELETE FROM message_search_copy_chats WHERE host = ? AND agent_id = ?",
+        host,
         agentId,
       );
     });
@@ -148,14 +177,16 @@ export class MessageSearchStore {
 
   /** Saves a batch of messages and the progress they bring, in one transaction. */
   saveBatch(input: {
+    host?: string;
     scope: IndexedScope;
     /** Start over: the history was replaced or rewound. */
     reset: boolean;
     messages: readonly IndexedMessage[];
   }): void {
+    const host = input.host ?? LOCAL_HOST;
     this.database.write((sql) => {
-      if (input.reset) deleteAgentDocs(sql, input.scope.agentId);
-      for (const message of input.messages) upsertDoc(sql, input.scope.agentId, message);
+      if (input.reset) deleteAgentDocs(sql, host, input.scope.agentId);
+      for (const message of input.messages) upsertDoc(sql, host, input.scope.agentId, message);
       sql.run(
         "INSERT INTO message_search_scopes " +
           "(host, agent_id, epoch, retirement_count, synced_seq, target_seq, cursor) " +
@@ -163,7 +194,7 @@ export class MessageSearchStore {
           "epoch = excluded.epoch, retirement_count = excluded.retirement_count, " +
           "synced_seq = excluded.synced_seq, target_seq = excluded.target_seq, " +
           "cursor = excluded.cursor",
-        LOCAL_HOST,
+        host,
         input.scope.agentId,
         input.scope.epoch,
         input.scope.retirementCount,
@@ -171,6 +202,69 @@ export class MessageSearchStore {
         input.scope.targetSeq,
         input.scope.cursor,
       );
+    });
+  }
+
+  /**
+   * This host's own indexed messages of one agent that changed at `sinceSeq` or later, after
+   * `afterSeqStart`, in order: the same rows the timeline would give the indexer.
+   */
+  localMessages(
+    agentId: string,
+    input: { sinceSeq: number; afterSeqStart: number; limit: number },
+  ): IndexedMessage[] {
+    return this.database.read((sql) =>
+      sql
+        .all<{ seq_start: number; seq_end: number; role: string; at: string; text: string }>(
+          "SELECT seq_start, seq_end, role, at, text FROM message_search_docs " +
+            "WHERE host = ? AND agent_id = ? AND seq_end >= ? AND seq_start > ? " +
+            "ORDER BY seq_start LIMIT ?",
+          LOCAL_HOST,
+          agentId,
+          input.sinceSeq,
+          input.afterSeqStart,
+          input.limit,
+        )
+        .map((row) => ({
+          seqStart: row.seq_start,
+          seqEnd: row.seq_end,
+          role: row.role === "user" ? "user" : "assistant",
+          at: row.at,
+          text: row.text,
+        })),
+    );
+  }
+
+  copiedChats(host: string): Map<string, CopiedChat> {
+    return this.database.read(
+      (sql) =>
+        new Map(
+          sql
+            .all<{ chat: string }>(
+              "SELECT chat FROM message_search_copy_chats WHERE host = ?",
+              host,
+            )
+            .map((row) => {
+              const chat = JSON.parse(row.chat) as CopiedChat;
+              return [chat.agentId, chat];
+            }),
+        ),
+    );
+  }
+
+  saveCopiedChats(host: string, chats: readonly CopiedChat[]): void {
+    if (chats.length === 0) return;
+    this.database.write((sql) => {
+      for (const chat of chats) {
+        sql.run(
+          "INSERT INTO message_search_copy_chats (host, agent_id, hash, chat) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT (host, agent_id) DO UPDATE SET hash = excluded.hash, chat = excluded.chat",
+          host,
+          chat.agentId,
+          chat.hash,
+          JSON.stringify(chat),
+        );
+      }
     });
   }
 
@@ -207,10 +301,10 @@ export class MessageSearchStore {
     );
   }
 
-  /** Agents with a match, newest match first. */
-  matchAgents(query: CompiledQuery, filter: DocFilter): AgentMatches[] {
+  /** Agents of `host` with a match, newest match first. */
+  matchAgents(query: CompiledQuery, filter: DocFilter, host: string = LOCAL_HOST): AgentMatches[] {
     return this.database.read((sql) => {
-      const where = whereClause(query, filter);
+      const where = whereClause(host, query, filter);
       return sql
         .all<{ agent_id: string; count: number; latest_at: string }>(
           "SELECT d.agent_id, COUNT(*) AS count, MAX(d.at) AS latest_at " +
@@ -223,9 +317,14 @@ export class MessageSearchStore {
   }
 
   /** The agent's best matching message: highest rank, newest among equals. */
-  bestMatch(agentId: string, query: CompiledQuery, filter: DocFilter): MatchedDoc | null {
+  bestMatch(
+    agentId: string,
+    query: CompiledQuery,
+    filter: DocFilter,
+    host: string = LOCAL_HOST,
+  ): MatchedDoc | null {
     return this.database.read((sql) => {
-      const where = whereClause(query, filter);
+      const where = whereClause(host, query, filter);
       const order = query.match ? "bm25(message_search_fts), d.at DESC" : "d.at DESC";
       const row = sql.get<{ seq_end: number; role: string; at: string; text: string }>(
         "SELECT d.seq_end, d.role, d.at, d.text " +
@@ -257,20 +356,20 @@ export class MessageSearchStore {
   }
 }
 
-function deleteAgentDocs(sql: WriteSql, agentId: string): void {
+function deleteAgentDocs(sql: WriteSql, host: string, agentId: string): void {
   sql.run(
     "DELETE FROM message_search_fts WHERE rowid IN " +
       "(SELECT id FROM message_search_docs WHERE host = ? AND agent_id = ?)",
-    LOCAL_HOST,
+    host,
     agentId,
   );
-  sql.run("DELETE FROM message_search_docs WHERE host = ? AND agent_id = ?", LOCAL_HOST, agentId);
+  sql.run("DELETE FROM message_search_docs WHERE host = ? AND agent_id = ?", host, agentId);
 }
 
-function upsertDoc(sql: WriteSql, agentId: string, message: IndexedMessage): void {
+function upsertDoc(sql: WriteSql, host: string, agentId: string, message: IndexedMessage): void {
   const existing = sql.get<{ id: number; text: string }>(
     "SELECT id, text FROM message_search_docs WHERE host = ? AND agent_id = ? AND seq_start = ?",
-    LOCAL_HOST,
+    host,
     agentId,
     message.seqStart,
   );
@@ -291,7 +390,7 @@ function upsertDoc(sql: WriteSql, agentId: string, message: IndexedMessage): voi
     const inserted = sql.get<{ id: number }>(
       "INSERT INTO message_search_docs (host, agent_id, seq_start, seq_end, role, at, text) " +
         "VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
-      LOCAL_HOST,
+      host,
       agentId,
       message.seqStart,
       message.seqEnd,
@@ -307,11 +406,12 @@ function upsertDoc(sql: WriteSql, agentId: string, message: IndexedMessage): voi
 }
 
 function whereClause(
+  host: string,
   query: CompiledQuery,
   filter: DocFilter,
 ): { sql: string; params: (string | number)[] } {
   const clauses = ["d.host = ?"];
-  const params: (string | number)[] = [LOCAL_HOST];
+  const params: (string | number)[] = [host];
   if (query.match) {
     clauses.push("message_search_fts MATCH ?");
     params.push(query.match);

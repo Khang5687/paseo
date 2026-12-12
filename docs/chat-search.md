@@ -15,7 +15,7 @@ Chat search finds any word in any chat on a host, archived chats included. The d
 - Matching uses an FTS5 `trigram` table over folded text: any part of a word of three or more characters matches ("desk" finds "libredesk"). Shorter terms are matched by scanning. Every term must appear in the message.
 - Folding lowercases, strips accents and maps đ to d, one code point at a time, keeping each folded character the same UTF-16 length as the original so match offsets in folded text mark the original text. See `internal/fold.ts`.
 - When nothing matches exactly, terms of four or more characters also match indexed words within a small edit distance (`fuzzyPolicyForToken` in `@getpaseo/protocol/search/text-match`), so "libredsk" finds "libredesk". The word list only grows; a stale word matches nothing.
-- Rows carry a `host` column, empty for the daemon's own chats, so a later change can keep another host's chats in the same file.
+- Rows carry a `host` column: empty for the daemon's own chats, the source's serverId for a copy another host pushed (see Copies of a sleeping host).
 
 ## How the index follows the timeline
 
@@ -39,6 +39,19 @@ Chats from before the timeline owned history have none in `paseo.db`. Once the i
 
 `indexing` in every response reports `indexed` of `total` histories, where `total` includes old chats still waiting to be read.
 
+## Copies of a sleeping host
+
+A laptop daemon sleeps most of the day, so its chats would drop out of search. A host that names an always-on host in `files.copies.targetServerId` (the same setting as [file copies](connected-hosts.md#file-copies)) also keeps a copy of its index there. Without that setting nothing is copied and nothing changes: the app shows the usual "not reached" line.
+
+- The source pushes; the target never connects to it. Every 15 s while anything changed (and every 10 min regardless, in case the target lost its copy), the source asks the target how far its copy goes (`agent.messages.copy.state`) and sends the difference (`agent.messages.copy.put`). An unreachable target is retried after 60 s. Code: `packages/server/src/server/agent/message-search/internal/copies.ts`.
+- What is sent is the source's own index rows, so the copy holds exactly what the source searches: no reasoning, no tool output, no internal chats. Each chat also sends its own fields (title, project, archived, labels, status), since the target has no record of it, with a hash so unchanged chats are skipped.
+- The target keeps, per copied chat, the same scope bookkeeping as its own index (epoch, retirement count, synced seq, pass cursor). A new epoch starts that chat over; a higher seq sends only messages that changed since; a cut-short pass resumes at its cursor. A chat gone from the source, or turned internal, is removed from the copy on the next push.
+- The target takes the source from the routed session's producer, never from the request, and refuses both calls from a direct client.
+- Copies share the target's index file and its 1 GB limit: past it the target still takes removals and chat fields but refuses messages, and its own reading of old chats stops with `size_limit` as usual.
+- `agent.messages.search` with `sourceServerId` searches the copy of that host instead of the target's own chats; filters apply to the copied chat fields. A plain search never returns copied chats.
+
+Gate: `server_info.features.messageSearchCopies` on the target, checked by the source before pushing and by the app before asking.
+
 ## Results
 
 One result per chat, ordered by the chat's newest matching message, since recency compares across hosts and ranks do not. The shown hit is the chat's best ranked match, as a one-line snippet with the matched ranges, plus how many other messages matched. `hit.seq` is the message's last seq, the same anchor chat find returns, and `hit.epoch` is the wire epoch for the asking client. Filters on chat fields (archived, provider, project, status, labels) apply after matching; author and date apply in SQL.
@@ -46,6 +59,8 @@ One result per chat, ordered by the chat's newest matching message, since recenc
 ## In the app
 
 Code: `packages/app/src/message-search/`. The app asks every connected host whose `server_info.features.messageSearch` is set, all at once, and merges the pages by `hit.at`. A host that has not answered within 2 s, or answered with an error, gets a "<host> not reached" line; a host without the feature gets an "update" line. The last results stay on screen while the next query runs.
+
+A host that is offline or not answering is also searched through any copy of it (`mergeHostPages`, `messageCopyAsks` in `internal/merge.ts`): the app asks each other connected host with `messageSearchCopies` for its copy of that host, with that host's own filters. Copied matches carry a "<host> asleep" badge, and tapping one shows "This chat opens when <host> wakes" instead of opening it. The line under the matches then says "<host> asleep: searched its copy on <holder>" instead of "not reached"; a holder with no chats of that host does not count. Once the host answers itself, its copy is dropped, so no chat shows twice.
 
 - Cmd+K All shows the newest 5 chats under Workspaces, then "See all". "See all" shows whenever anything matched, since it is the only way to the filter chips.
 - "See all" opens the `messages` sub-list, which keeps the typed query and shows the filter chips (Archived, Host, Project, Date, More). It asks each host for 100 chats, the most a host sends, and says so when a host had more. The chips stay set while the app runs. The Host chip shows only with two or more hosts.
@@ -64,3 +79,4 @@ Code: `packages/app/src/message-search/`. The app asks every connected host whos
 4. In the web app against that daemon, press Cmd+K and type "desk": the chat shows under Workspaces with "desk" marked. Tap it: the chat opens on the message with "desk" marked, and the mark fades. "See all" lists the same chat under the chips; set Archived to "Only archived" and it goes away. At 390 px wide, open the sidebar, tap search, and do the same: each chip opens a sheet above Cmd+K.
 5. `packages/app/src/message-search/internal/merge.test.ts`, `command-center/sections.test.ts` and `agent-stream/chat-find/model.test.ts` cover merging, per-host filters, the All preview and full list, and landing on a match. `utils/text-mark.test.ts` and `components/markdown/find-mark.browser.test.tsx` cover where the native mark goes.
 6. On a phone (fork Android build), search a word and tap the result: the chat opens with that message at the top and the word tinted for about 3 s.
+7. Copies: start two isolated daemons (`devrun`, each with its own home and port), save the second as a connected host of the first, and set the first's `files.copies.targetServerId` to the second's serverId. Send "open the libredesk ticket" on the first. Within 15 s, `searchAgentMessages({ query: "desk", sourceServerId: <first serverId> })` against the second returns that chat. Add both to the web app, stop the first daemon, search "desk": the chat shows with "<first> asleep", tapping it shows the toast, and the line reads "<first> asleep: searched its copy on <second>". Start the first again: the same chat shows once, without the badge. `message-search.test.ts` ("MessageSearch copies") and `internal/merge.test.ts` ("copies of a sleeping host") cover the push, deletion, history replacement, filters, and the merge rules.

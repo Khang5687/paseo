@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import type { AgentMessagesSearchFilter } from "@getpaseo/client/internal/daemon-client";
 import { useShallow } from "zustand/shallow";
 import { useFetchQueries } from "@/data/query";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
@@ -10,8 +11,10 @@ import {
 import { useSessionStore } from "@/stores/session-store";
 import { excludesHost, hostFilter, type MessageSearchFilters } from "./filters";
 import {
+  copiedHosts,
   indexingProgress,
   mergeHostPages,
+  messageCopyAsks,
   type HostMessagePage,
   type MessageIndexingProgress,
   type MessageMatch,
@@ -32,6 +35,8 @@ export interface MessageSearchList {
   pending: boolean;
   /** Hosts whose chats were not searched: offline, or not answering. Names, as the user set them. */
   unreached: string[];
+  /** Hosts that did not answer, searched through the copy another host keeps. Names. */
+  asleep: { host: string; holder: string }[];
   /** Hosts that answered but cannot search chats until they are updated. */
   outdated: string[];
   /** Null when every asked host searched all of its chats. */
@@ -47,36 +52,50 @@ interface SearchHost {
   outdated: boolean;
 }
 
-function useSearchHosts(filters: MessageSearchFilters): SearchHost[] {
+interface SearchHosts {
+  /** The hosts the filters leave in. */
+  hosts: SearchHost[];
+  /** Connected hosts that keep copies of other hosts' chats, whatever the filters say. */
+  holders: string[];
+  labels: ReadonlyMap<string, string>;
+}
+
+function useSearchHosts(filters: MessageSearchFilters): SearchHosts {
   const hosts = useHosts();
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
   const statuses = useHostRuntimeConnectionStatuses(serverIds);
   // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
+  // COMPAT(messageSearchCopies): fork-only.
   const capable = useSessionStore(
     useShallow((state) =>
       serverIds.map((id) => {
         const features = state.sessions[id]?.serverInfo?.features;
         if (!features) return "unknown";
-        return features.messageSearch === true ? "yes" : "no";
+        if (features.messageSearch !== true) return "no";
+        return features.messageSearchCopies === true ? "copies" : "yes";
       }),
     ),
   );
-  return useMemo(
-    () =>
-      hosts.flatMap((host, index) => {
+  return useMemo(() => {
+    const online = (serverId: string) => statuses.get(serverId) === "online";
+    return {
+      hosts: hosts.flatMap((host, index) => {
         if (excludesHost(filters, host.serverId)) return [];
-        const online = statuses.get(host.serverId) === "online";
         return [
           {
             serverId: host.serverId,
             label: host.label,
-            ready: online && capable[index] === "yes",
-            outdated: online && capable[index] === "no",
+            ready: online(host.serverId) && capable[index] !== "no" && capable[index] !== "unknown",
+            outdated: online(host.serverId) && capable[index] === "no",
           },
         ];
       }),
-    [capable, filters, hosts, statuses],
-  );
+      holders: hosts
+        .filter((host, index) => online(host.serverId) && capable[index] === "copies")
+        .map((host) => host.serverId),
+      labels: new Map(hosts.map((host) => [host.serverId, host.label])),
+    };
+  }, [capable, filters, hosts, statuses]);
 }
 
 /** True once the current request has waited `HOST_ANSWER_WAIT_MS`. */
@@ -106,26 +125,32 @@ export function useMessageSearch(input: {
 }): MessageSearchList {
   const typed = input.query.trim();
   const query = useDebouncedValue(typed, SEARCH_DEBOUNCE_MS);
-  const hosts = useSearchHosts(input.filters);
+  const { hosts, holders, labels } = useSearchHosts(input.filters);
+  const searching = input.enabled && query !== "";
   const asked = useMemo(
-    () => (input.enabled && query ? hosts.filter((host) => host.ready) : []),
-    [hosts, input.enabled, query],
+    () => (searching ? hosts.filter((host) => host.ready) : []),
+    [hosts, searching],
   );
   // Rounded so a date filter does not change the request on every render.
   const now = Math.floor(Date.now() / MINUTE_MS) * MINUTE_MS;
+  const search = (serverId: string, filter: AgentMessagesSearchFilter, sourceServerId?: string) =>
+    getHostRuntimeStore()
+      .getClient(serverId)
+      ?.searchAgentMessages({
+        query,
+        filter,
+        limit: input.limit,
+        ...(sourceServerId ? { sourceServerId } : {}),
+      }) ?? Promise.reject(new Error("Host disconnected"));
   const results = useFetchQueries(
     asked.map(({ serverId }) => {
       const filter = hostFilter(input.filters, serverId, now);
       return {
         queryKey: ["messageSearch", serverId, query, filter, input.limit],
-        queryFn: async (): Promise<HostMessagePage> => {
-          const client = getHostRuntimeStore().getClient(serverId);
-          if (!client) throw new Error("Host disconnected");
-          return {
-            serverId,
-            payload: await client.searchAgentMessages({ query, filter, limit: input.limit }),
-          };
-        },
+        queryFn: async (): Promise<HostMessagePage> => ({
+          serverId,
+          payload: await search(serverId, filter),
+        }),
         dataShape: "list" as const,
         staleTimeMs: 0,
       };
@@ -133,23 +158,6 @@ export function useMessageSearch(input: {
   );
   const requestKey = JSON.stringify([query, input.filters, input.limit]);
   const waitedLong = useWaitedLong(requestKey);
-  const data = useStableItems(results.map((result) => result.data));
-  const pages = useMemo(
-    () => data.filter((page): page is HostMessagePage => page !== undefined),
-    [data],
-  );
-  const merged = useMemo(() => mergeHostPages(pages), [pages]);
-  const indexing = useMemo(() => indexingProgress(pages), [pages]);
-  if (!input.enabled || !typed) {
-    return {
-      matches: NO_MATCHES,
-      hasMore: false,
-      pending: false,
-      unreached: [],
-      outdated: [],
-      indexing: null,
-    };
-  }
   const answered = asked.map((_, index) => {
     const result = results[index];
     return result?.data !== undefined && !result.isPlaceholderData;
@@ -157,17 +165,63 @@ export function useMessageSearch(input: {
   // A host that failed, or said it cannot search, had its chats left out like one not reached.
   const failed = (index: number) =>
     Boolean(results[index]?.error) || (answered[index] && results[index]?.data?.payload.error);
-  const unreached = [
-    ...hosts.filter((host) => !host.ready && !host.outdated).map((host) => host.label),
-    ...asked
-      .filter((_, index) => (waitedLong && !answered[index]) || failed(index))
-      .map((host) => host.label),
-  ];
+  const unanswered = useStableItems(
+    searching
+      ? [
+          ...hosts.filter((host) => !host.ready && !host.outdated),
+          ...asked.filter((_, index) => (waitedLong && !answered[index]) || failed(index)),
+        ].map((host) => host.serverId)
+      : [],
+  );
+  // A host that did not answer may have left a copy of its chats on a host that did.
+  const copyAsks = useMemo(() => messageCopyAsks({ unanswered, holders }), [holders, unanswered]);
+  const copyResults = useFetchQueries(
+    copyAsks.map(({ sourceServerId, holderServerId }) => {
+      const filter = hostFilter(input.filters, sourceServerId, now);
+      return {
+        queryKey: ["messageSearch", holderServerId, sourceServerId, query, filter, input.limit],
+        queryFn: async (): Promise<HostMessagePage> => ({
+          serverId: sourceServerId,
+          heldBy: holderServerId,
+          payload: await search(holderServerId, filter, sourceServerId),
+        }),
+        dataShape: "list" as const,
+        staleTimeMs: 0,
+      };
+    }),
+  );
+  const data = useStableItems([...results, ...copyResults].map((result) => result.data));
+  const pages = useMemo(
+    () => data.filter((page): page is HostMessagePage => page !== undefined),
+    [data],
+  );
+  const merged = useMemo(() => mergeHostPages(pages), [pages]);
+  const indexing = useMemo(() => indexingProgress(pages), [pages]);
+  const copied = useMemo(() => copiedHosts(pages), [pages]);
+  if (!input.enabled || !typed) {
+    return {
+      matches: NO_MATCHES,
+      hasMore: false,
+      pending: false,
+      unreached: [],
+      asleep: [],
+      outdated: [],
+      indexing: null,
+    };
+  }
+  const label = (serverId: string) => labels.get(serverId) ?? serverId;
+  const copyAnswered = copyResults.every(
+    (result) => (result.data !== undefined && !result.isPlaceholderData) || result.error,
+  );
   return {
     matches: merged.matches,
     hasMore: merged.hasMore,
-    pending: query !== typed || answered.includes(false),
-    unreached,
+    pending: query !== typed || answered.includes(false) || !copyAnswered,
+    unreached: unanswered.filter((serverId) => !copied.has(serverId)).map(label),
+    asleep: unanswered.flatMap((serverId) => {
+      const holder = copied.get(serverId);
+      return holder ? [{ host: label(serverId), holder: label(holder) }] : [];
+    }),
     outdated: hosts.filter((host) => host.outdated).map((host) => host.label),
     indexing,
   };
