@@ -1728,6 +1728,8 @@ export const en = {
       },
     },
     workspace: {
+      statusReorderHint: "Group by project to reorder",
+      reorderRow: "Reorder {{name}}",
       newAgent: "New",
       status: {
         serviceRunning: "Service {{name}} running",

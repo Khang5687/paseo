@@ -26,6 +26,7 @@ import {
   type UserModifiedFields,
 } from "@/provider-selection/resolve-agent-form";
 import { buildProviderDefinitions } from "@/utils/provider-definitions";
+import { buildProjectNameHints, formatProjectNameWithHint } from "@/utils/project-display-name";
 import { shortenPath } from "@/utils/shorten-path";
 import { normalizeScheduleFormCadence } from "./schedule-cadence-options";
 import { PROJECT_OPTION_PREFIX, type ScheduleProjectTarget } from "./schedule-project-targets";
@@ -82,12 +83,16 @@ export type ScheduleFormTargetKind = "agent" | "new-agent";
 type CronCadence = Extract<ScheduleCadence, { type: "cron" }>;
 type ProviderResolutionStatus = "idle" | "pending" | "complete";
 
+export type ScheduleSubmitBlocker = "prompt" | "project" | "model";
+
 export interface ScheduleFormState {
   mode: "create" | "edit";
   targetKind: ScheduleFormTargetKind;
   name: string;
   prompt: string;
   maxRuns: string;
+  /** Set when Max runs holds something other than a whole number above 0 or nothing. */
+  maxRunsError: string | null;
   cadence: ScheduleCadence;
   submitCadence: CronCadence | undefined;
   hosts: ScheduleFormHost[];
@@ -116,6 +121,8 @@ export interface ScheduleFormState {
   providerSnapshotRequest: ScheduleProviderSnapshotRequest | null;
   disclosure: ScheduleDisclosureState;
   canSubmit: boolean;
+  /** What a new-agent schedule still needs before Create turns on; null once nothing is missing. */
+  submitBlocker: ScheduleSubmitBlocker | null;
   submitError: string | null;
 }
 
@@ -158,8 +165,29 @@ function buildProjectOptionTestId(optionId: string): string {
   return `schedule-project-option-${targetKey}`;
 }
 
-function buildProjectDisplay(target: ScheduleProjectTarget): ScheduleFormDisplay {
-  return { label: target.projectName };
+/**
+ * The labels of one host's projects. Two projects with the same name read "repo1 · a" and
+ * "repo1 · b", so the picker never lists the same name twice.
+ */
+function buildProjectTargetLabels(
+  targets: readonly ScheduleProjectTarget[],
+  serverId: string,
+): Map<string, string> {
+  const onHost = targets.filter((target) => target.serverId === serverId);
+  const hints = buildProjectNameHints(
+    onHost.map((target) => ({
+      key: target.optionId,
+      name: target.projectName,
+      path: target.cwd,
+      hostLabel: target.serverName,
+    })),
+  );
+  return new Map(
+    onHost.map((target) => [
+      target.optionId,
+      formatProjectNameWithHint(target.projectName, hints.get(target.optionId)),
+    ]),
+  );
 }
 
 function buildStoredProjectDisplay(cwd: string): ScheduleFormDisplay | null {
@@ -177,12 +205,13 @@ function buildProjectOptions(
   if (!serverId) {
     return [];
   }
+  const labels = buildProjectTargetLabels(targets, serverId);
   return targets
     .filter((target) => target.serverId === serverId)
     .map((target) => ({
       id: target.optionId,
       value: target.optionId,
-      label: target.projectName,
+      label: labels.get(target.optionId) ?? target.projectName,
       testID: buildProjectOptionTestId(target.optionId),
     }));
 }
@@ -215,7 +244,8 @@ function resolveProjectDisplay(input: {
 }): ScheduleFormDisplay | null {
   const target = resolveProjectTarget(input);
   if (target) {
-    return buildProjectDisplay(target);
+    const label = buildProjectTargetLabels(input.targets, target.serverId).get(target.optionId);
+    return { label: label ?? target.projectName };
   }
   return buildStoredProjectDisplay(input.cwd);
 }
@@ -442,6 +472,26 @@ function formatInitialMaxRuns(schedule: ScheduleFormSnapshot["schedule"]): strin
   return String(schedule.maxRuns);
 }
 
+export const MAX_RUNS_ERROR = "Use a whole number above 0, or leave it empty";
+
+/**
+ * Empty means unlimited. Anything else must be a whole number above 0: "-5", "0" or "abc" used
+ * to save as unlimited without a word.
+ */
+export function parseScheduleMaxRuns(
+  raw: string,
+): { ok: true; value: number | null } | { ok: false } {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: true, value: null };
+  }
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false };
+  }
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value > 0 ? { ok: true, value } : { ok: false };
+}
+
 function resolveInitialSubmitCadence(
   schedule: ScheduleFormSnapshot["schedule"],
   initialCadence: CronCadence,
@@ -550,26 +600,38 @@ function resolveDisclosure(state: ScheduleFormState): ScheduleDisclosureState {
   };
 }
 
-function resolveCanSubmit(state: ScheduleFormState): boolean {
+/**
+ * The first thing a new-agent schedule still needs, in the order the form asks for it. The
+ * sheet names it above a grey Create button, so the button never sits grey without a reason.
+ */
+function resolveSubmitBlocker(state: ScheduleFormState): ScheduleSubmitBlocker | null {
   if (state.targetKind === "agent") {
-    return state.submitCadence !== undefined;
+    return null;
   }
   if (state.prompt.trim().length === 0) {
-    return false;
+    return "prompt";
   }
   const hasWorkingDir = state.workingDir.trim().length > 0;
   const hasMatchedProject = state.selectedProjectOptionId.trim().length > 0;
-  if (state.mode === "create" && !hasMatchedProject) {
-    return false;
+  if (!hasWorkingDir || (state.mode === "create" && !hasMatchedProject)) {
+    return "project";
   }
-  if (!hasWorkingDir) {
-    return false;
-  }
-  return isSelectedModelValidForProviders({
+  const hasValidModel = isSelectedModelValidForProviders({
     providers: state.modelSelectorProviders,
     selectedProvider: state.selectedProvider,
     selectedModel: state.selectedModel,
   });
+  return hasValidModel ? null : "model";
+}
+
+function resolveCanSubmit(state: ScheduleFormState): boolean {
+  if (state.maxRunsError !== null) {
+    return false;
+  }
+  if (state.targetKind === "agent") {
+    return state.submitCadence !== undefined;
+  }
+  return state.submitBlocker === null;
 }
 
 function updateDerivedState(input: {
@@ -632,9 +694,16 @@ function updateDerivedState(input: {
       ? input.state.archiveOnFinish
       : undefined,
     submitIsolation: canSubmitWorkspaceLifecycleOptions ? effectiveIsolation : undefined,
+    maxRunsError: parseScheduleMaxRuns(input.state.maxRuns).ok ? null : MAX_RUNS_ERROR,
   };
   const disclosure = resolveDisclosure(nextState);
-  return { ...nextState, disclosure, canSubmit: resolveCanSubmit({ ...nextState, disclosure }) };
+  const submitBlocker = resolveSubmitBlocker(nextState);
+  return {
+    ...nextState,
+    disclosure,
+    submitBlocker,
+    canSubmit: resolveCanSubmit({ ...nextState, disclosure, submitBlocker }),
+  };
 }
 
 function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
@@ -665,6 +734,7 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
     name: snapshot.schedule?.name ?? "",
     prompt: snapshot.schedule?.prompt ?? "",
     maxRuns: formatInitialMaxRuns(snapshot.schedule),
+    maxRunsError: null,
     cadence: initialCadence,
     submitCadence: resolveInitialSubmitCadence(snapshot.schedule, initialCadence),
     hosts: [...snapshot.hosts],
@@ -704,6 +774,7 @@ function buildInitialState(snapshot: ScheduleFormSnapshot): ScheduleFormState {
       showArchiveOnFinishField: false,
     },
     canSubmit: false,
+    submitBlocker: null,
     submitError: null,
   };
   return updateDerivedState({

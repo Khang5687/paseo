@@ -76,7 +76,10 @@ import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
+import {
+  formatProjectNameWithHint,
+  projectIconPlaceholderLabelFromDisplayName,
+} from "@/utils/project-display-name";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
@@ -125,12 +128,15 @@ interface ProjectStripModel {
   allProjects: SidebarProjectEntry[];
   projectKeys: string[];
   iconByViewKey: ReadonlyMap<string, string | null>;
+  /** "a" in "repo1 · a": set only for projects whose name another project shares. */
+  nameHints: ReadonlyMap<string, string>;
   allSelected: boolean;
   selectedKeys: ReadonlySet<string>;
 }
 
 function useProjectStripModel(): ProjectStripModel | null {
-  const { allProjects, resolvedProjectFilters, stripProjects } = useSidebarDisplayModel();
+  const { allProjects, resolvedProjectFilters, stripProjects, projectNameHints } =
+    useSidebarDisplayModel();
   const iconTargets = useMemo(() => resolveSidebarProjectIconTargets(allProjects), [allProjects]);
   const iconByViewKey = useProjectIcons({ projects: iconTargets });
   const projectKeys = useMemo(() => allProjects.map((project) => project.viewKey), [allProjects]);
@@ -142,6 +148,7 @@ function useProjectStripModel(): ProjectStripModel | null {
     allProjects,
     projectKeys,
     iconByViewKey,
+    nameHints: projectNameHints,
     allSelected: resolvedProjectFilters.length === 0,
     selectedKeys,
   };
@@ -201,6 +208,7 @@ function SidebarProjectRail() {
     ({ item, index }: DraggableRenderItemInfo<SidebarProjectEntry>) => (
       <RailProjectButton
         project={item}
+        nameHint={model?.nameHints.get(item.viewKey) ?? null}
         index={index}
         projectKeys={model?.projectKeys ?? EMPTY_KEYS}
         iconDataUri={model?.iconByViewKey.get(item.viewKey) ?? null}
@@ -209,7 +217,14 @@ function SidebarProjectRail() {
         open={open}
       />
     ),
-    [model?.iconByViewKey, model?.projectKeys, model?.selectedKeys, open, showNumbers],
+    [
+      model?.iconByViewKey,
+      model?.nameHints,
+      model?.projectKeys,
+      model?.selectedKeys,
+      open,
+      showNumbers,
+    ],
   );
   const extraData = useMemo(
     () => ({ selectedKeys: model?.selectedKeys, open }),
@@ -224,6 +239,7 @@ function SidebarProjectRail() {
           startIndex={model.projects.length}
           projectKeys={model.projectKeys}
           iconByViewKey={model.iconByViewKey}
+          nameHints={model.nameHints}
           selectedKeys={model.selectedKeys}
           showNumber={showNumbers}
           open={open}
@@ -417,6 +433,7 @@ function RailQuietFold({
   startIndex,
   projectKeys,
   iconByViewKey,
+  nameHints,
   selectedKeys,
   showNumber,
   open,
@@ -425,6 +442,7 @@ function RailQuietFold({
   startIndex: number;
   projectKeys: string[];
   iconByViewKey: ReadonlyMap<string, string | null>;
+  nameHints: ReadonlyMap<string, string>;
   selectedKeys: ReadonlySet<string>;
   showNumber: boolean;
   open: boolean;
@@ -475,6 +493,7 @@ function RailQuietFold({
             <RailProjectButton
               key={project.viewKey}
               project={project}
+              nameHint={nameHints.get(project.viewKey) ?? null}
               index={startIndex + index}
               projectKeys={projectKeys}
               iconDataUri={iconByViewKey.get(project.viewKey) ?? null}
@@ -687,6 +706,7 @@ function NeedsYouChip() {
 
 const RailProjectButton = memo(function RailProjectButton({
   project,
+  nameHint,
   index,
   projectKeys,
   iconDataUri,
@@ -695,6 +715,7 @@ const RailProjectButton = memo(function RailProjectButton({
   open,
 }: {
   project: SidebarProjectEntry;
+  nameHint: string | null;
   index: number;
   projectKeys: string[];
   iconDataUri: string | null;
@@ -703,6 +724,7 @@ const RailProjectButton = memo(function RailProjectButton({
   /** The open rail: a row with the name beside the icon, instead of the icon alone. */
   open: boolean;
 }) {
+  const label = formatProjectNameWithHint(project.projectName, nameHint);
   const { t } = useTranslation();
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
   const showOnlyProject = useSidebarViewStore((state) => state.showOnlyProject);
@@ -731,7 +753,8 @@ const RailProjectButton = memo(function RailProjectButton({
       <ContextMenu>
         <ContextMenuTrigger contextOnly>
           <DraggableListHandle
-            accessibilityLabel={project.projectName}
+            accessibilityLabel={label}
+            wrapsControl
             testID={`sidebar-project-rail-handle-${project.viewKey}`}
           >
             <RailPeek
@@ -739,15 +762,13 @@ const RailProjectButton = memo(function RailProjectButton({
               hasChats={hasProjectStatusChats(statusCounts)}
               waiting={statusCounts.needsInput > 0}
               open={open}
-              label={project.projectName}
+              label={label}
               subtext={statusLabel}
               chord={chord}
             >
               <PressHighlight
                 accessibilityRole="tab"
-                accessibilityLabel={
-                  statusLabel ? `${project.projectName}, ${statusLabel}` : project.projectName
-                }
+                accessibilityLabel={statusLabel ? `${label}, ${statusLabel}` : label}
                 aria-selected={selected}
                 highlightStyle={styles.railButtonPressed}
                 onPress={handlePress}
@@ -760,6 +781,7 @@ const RailProjectButton = memo(function RailProjectButton({
               >
                 <RailProjectFace
                   project={project}
+                  nameHint={nameHint}
                   iconDataUri={iconDataUri}
                   open={open}
                   statusCounts={statusCounts}
@@ -805,12 +827,14 @@ const RailProjectButton = memo(function RailProjectButton({
  */
 function RailProjectFace({
   project,
+  nameHint,
   iconDataUri,
   open,
   statusCounts,
   shortcutNumber,
 }: {
   project: SidebarProjectEntry;
+  nameHint: string | null;
   iconDataUri: string | null;
   open: boolean;
   statusCounts: ProjectStatusCounts;
@@ -829,6 +853,7 @@ function RailProjectFace({
         <>
           <Text style={styles.railRowText} numberOfLines={1}>
             {project.projectName}
+            {nameHint ? <Text style={styles.nameHint}>{` · ${nameHint}`}</Text> : null}
           </Text>
           <ProjectStatusCountList counts={statusCounts} />
           <ThemedGripVertical size={14} uniProps={allIconMapping} />
@@ -878,6 +903,7 @@ export function SidebarProjectChipRow() {
         <ProjectChip
           key={project.viewKey}
           project={project}
+          nameHint={model.nameHints.get(project.viewKey) ?? null}
           index={index}
           projectKeys={model.projectKeys}
           iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
@@ -909,7 +935,11 @@ export function SidebarProjectChipRow() {
           {chips}
         </ScrollView>
       </View>
-      <ReorderProjectsSheet projects={model.allProjects} iconByViewKey={model.iconByViewKey} />
+      <ReorderProjectsSheet
+        projects={model.allProjects}
+        iconByViewKey={model.iconByViewKey}
+        nameHints={model.nameHints}
+      />
     </>
   );
 }
@@ -977,6 +1007,7 @@ function QuietChips({
             <ProjectChip
               key={project.viewKey}
               project={project}
+              nameHint={model.nameHints.get(project.viewKey) ?? null}
               index={model.projects.length + index}
               projectKeys={model.projectKeys}
               iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
@@ -999,6 +1030,7 @@ const MOVE_LABEL_KEYS: Record<ProjectStripMove, string> = {
 
 const ProjectChip = memo(function ProjectChip({
   project,
+  nameHint,
   index,
   projectKeys,
   iconDataUri,
@@ -1006,12 +1038,14 @@ const ProjectChip = memo(function ProjectChip({
   showNumber,
 }: {
   project: SidebarProjectEntry;
+  nameHint: string | null;
   index: number;
   projectKeys: string[];
   iconDataUri: string | null;
   selected: boolean;
   showNumber: boolean;
 }) {
+  const label = formatProjectNameWithHint(project.projectName, nameHint);
   const { t } = useTranslation();
   const showOnlyProject = useSidebarViewStore((state) => state.showOnlyProject);
   const openReorder = useOpenReorderProjects();
@@ -1033,9 +1067,7 @@ const ProjectChip = memo(function ProjectChip({
     <ContextMenu>
       <ContextMenuTrigger
         accessibilityRole="tab"
-        accessibilityLabel={
-          statusLabel ? `${project.projectName}, ${statusLabel}` : project.projectName
-        }
+        accessibilityLabel={statusLabel ? `${label}, ${statusLabel}` : label}
         aria-selected={selected}
         highlightStyle={styles.chipPressed}
         enabled={
@@ -1057,6 +1089,7 @@ const ProjectChip = memo(function ProjectChip({
         />
         <Text style={styles.chipText} numberOfLines={1}>
           {project.projectName}
+          {nameHint ? <Text style={styles.nameHint}>{` · ${nameHint}`}</Text> : null}
         </Text>
         <ProjectStatusDots counts={statusCounts} direction="row" />
       </ContextMenuTrigger>
@@ -1374,6 +1407,11 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
+    color: theme.colors.foregroundMuted,
+  },
+  // The folder part of "repo1 · a"; the name keeps its weight, the hint steps back.
+  nameHint: {
+    fontWeight: theme.fontWeight.normal,
     color: theme.colors.foregroundMuted,
   },
 }));

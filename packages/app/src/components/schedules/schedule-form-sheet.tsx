@@ -54,7 +54,9 @@ import type {
   ScheduleFormModel,
   ScheduleFormSnapshot,
   ScheduleFormState,
+  ScheduleSubmitBlocker,
 } from "@/schedules/schedule-form-model";
+import { parseScheduleMaxRuns } from "@/schedules/schedule-form-model";
 import { validateCron } from "@/utils/schedule-format";
 import { toErrorMessage } from "@/utils/error-messages";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
@@ -67,10 +69,17 @@ export interface ScheduleFormSheetProps {
   schedule?: ScheduleSummary;
 }
 
+// canSubmit stays false while Max runs is invalid, so a submit only ever sees a valid value.
 function parseMaxRuns(raw: string): number | null {
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const parsed = parseScheduleMaxRuns(raw);
+  return parsed.ok ? parsed.value : null;
 }
+
+const SUBMIT_BLOCKER_LABELS: Record<ScheduleSubmitBlocker, string> = {
+  prompt: "Add a prompt",
+  project: "Pick a project",
+  model: "Pick a model",
+};
 
 function requireCronCadence(
   cadence: Extract<ScheduleCadence, { type: "cron" }> | undefined,
@@ -408,30 +417,43 @@ function OpenScheduleFormSheet({
     return { title: schedule?.target.type === "agent" ? "Edit heartbeat" : "Edit schedule" };
   }, [mode, schedule?.target.type]);
 
+  // A grey Create button says why: the first thing the form still needs. The fields' own errors
+  // (cadence, Max runs) already show under them, so they get no line here.
+  const submitBlockerLabel =
+    !canSubmit && !isSubmitting && state.submitBlocker
+      ? SUBMIT_BLOCKER_LABELS[state.submitBlocker]
+      : null;
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={styles.footerButton}
-          variant="secondary"
-          onPress={onClose}
-          disabled={isSubmitting}
-        >
-          Cancel
-        </Button>
-        <Button
-          style={styles.footerButton}
-          variant="default"
-          onPress={handleSubmitPress}
-          disabled={!canSubmit}
-          loading={isSubmitting}
-          testID="schedule-form-submit"
-        >
-          {mode === "edit" ? "Save changes" : "Create schedule"}
-        </Button>
+      <View style={styles.footerStack}>
+        {submitBlockerLabel ? (
+          <Text style={styles.submitBlocker} testID="schedule-form-submit-blocker">
+            {submitBlockerLabel}
+          </Text>
+        ) : null}
+        <View style={styles.footer}>
+          <Button
+            style={styles.footerButton}
+            variant="secondary"
+            onPress={onClose}
+            disabled={isSubmitting}
+          >
+            Cancel
+          </Button>
+          <Button
+            style={styles.footerButton}
+            variant="default"
+            onPress={handleSubmitPress}
+            disabled={!canSubmit}
+            loading={isSubmitting}
+            testID="schedule-form-submit"
+          >
+            {mode === "edit" ? "Save changes" : "Create schedule"}
+          </Button>
+        </View>
       </View>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose],
+    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, submitBlockerLabel],
   );
 
   return (
@@ -536,7 +558,7 @@ function ScheduleFormFields({
         size={controlSize}
       />
 
-      <Field label="Max runs">
+      <Field label="Max runs" error={state.maxRunsError} testID="schedule-max-runs-field">
         <FormTextInput
           size={controlSize}
           testID="schedule-max-runs-input"
@@ -1090,10 +1112,18 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
-    footer: {
+    footerStack: {
       flex: 1,
+      gap: theme.spacing[2],
+    },
+    footer: {
       flexDirection: "row",
       gap: theme.spacing[3],
+    },
+    submitBlocker: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      textAlign: "center",
     },
     footerButton: {
       flex: 1,

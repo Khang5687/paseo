@@ -29,7 +29,6 @@ import {
   useSyncExternalStore,
   type ReactNode,
   type MutableRefObject,
-  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { router, usePathname, type Href } from "expo-router";
@@ -115,7 +114,12 @@ import { getForgePresentation, normalizeForge } from "@/git/forge";
 import { hasVisibleOrderChanged, mergeWithRemainder } from "@/utils/sidebar-reorder";
 import { saveWorkspaceReorder } from "@/components/sidebar/workspace-reorder";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import type { SidebarEntriesStore } from "@/components/sidebar/sidebar-model";
+import {
+  useSidebarDisplayModel,
+  type SidebarEntriesStore,
+} from "@/components/sidebar/sidebar-model";
+import { formatProjectNameWithHint } from "@/utils/project-display-name";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { SidebarStatusWorkspaceList } from "@/components/sidebar/sidebar-status-list";
 import type { SidebarWorkspaceGroup } from "@/components/sidebar/sidebar-labels";
 import {
@@ -287,6 +291,8 @@ interface SidebarWorkspaceListProps {
 interface ProjectHeaderRowProps {
   project: SidebarProjectEntry;
   displayName: string;
+  /** "a" in "repo1 · a": set only when another project has the same name. */
+  nameHint?: string | null;
   iconDataUri: string | null;
   statusBucket: SidebarStateBucket | null;
   /** The project is working only on chats that wait on a background job: an hourglass. */
@@ -831,6 +837,7 @@ function NewWorkspaceGhostRow({
 function ProjectHeaderRow({
   project,
   displayName,
+  nameHint = null,
   iconDataUri,
   statusBucket,
   statusWaiting = false,
@@ -857,7 +864,21 @@ function ProjectHeaderRow({
   const projectPath = resolveSidebarProjectLocalPath(project, localDaemonServerId);
   const settingsTarget = project.hosts[0] ?? null;
   const menuPages = useProjectSnoozeMenuPages(project);
-  const isTouchSizing = controlSizingForLayout(useIsCompactFormFactor()) === "touch";
+  const isCompact = useIsCompactFormFactor();
+  const isTouchSizing = controlSizingForLayout(isCompact) === "touch";
+  const { t } = useTranslation();
+  // Desktop rows carry a grip on hover or focus (docs/drag-reorder.md); the grip is then the drag
+  // activator, which is what lets the keyboard pick the row up. Phone rows stay as they were.
+  const { grip, rowActivatorRef } = sidebarRowGripParts({
+    dragHandleProps,
+    enabled: !isCompact,
+    rowHovered: isHovered,
+    dragging: isDragging,
+    accessibilityLabel: t("sidebar.workspace.reorderRow", {
+      name: formatProjectNameWithHint(displayName, nameHint),
+    }),
+    testID: `sidebar-project-grip-${project.viewKey}`,
+  });
   const handleBeginWorkspaceSetup = useCallback(() => {
     if (!worktreeTarget) {
       return;
@@ -936,6 +957,7 @@ function ProjectHeaderRow({
         <View style={styles.projectTitleGroup}>
           <Text style={sidebarGroupStyles.name} numberOfLines={1}>
             {displayName}
+            {nameHint ? <Text style={styles.projectNameHint}>{` · ${nameHint}`}</Text> : null}
           </Text>
           {isTouchSizing && chevron !== null ? (
             <SidebarInlineChevron
@@ -967,7 +989,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        ref={rowActivatorRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -985,6 +1007,7 @@ function ProjectHeaderRow({
         >
           {rowChildren}
         </PressHighlight>
+        {grip}
       </View>
     );
   }
@@ -994,7 +1017,7 @@ function ProjectHeaderRow({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        ref={rowActivatorRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -1013,6 +1036,7 @@ function ProjectHeaderRow({
         >
           {rowChildren}
         </ContextMenuTrigger>
+        {grip}
       </View>
       <ContextMenuContent
         align="start"
@@ -1109,6 +1133,9 @@ function WorkspaceRowInner({
   );
   const isEditingTitle = titleEditor !== null;
   const disableDrag = isEditingTitle || isSelectionMode;
+  const { t } = useTranslation();
+  // Desktop rows carry a grip on hover or focus; see ProjectHeaderRow.
+  const gripLabel = t("sidebar.workspace.reorderRow", { name: workspace.name });
 
   return (
     <SidebarWorkspaceRowFrame
@@ -1134,11 +1161,19 @@ function WorkspaceRowInner({
           selected: rowSelected,
           isHovered,
         });
+        const { grip, rowActivatorRef } = sidebarRowGripParts({
+          dragHandleProps,
+          enabled: !isCompact && !disableDrag,
+          rowHovered: isHovered,
+          dragging: isDragging,
+          accessibilityLabel: gripLabel,
+          testID: `sidebar-workspace-grip-${workspace.workspaceKey}`,
+        });
         return (
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            ref={rowActivatorRef}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1225,6 +1260,7 @@ function WorkspaceRowInner({
               </SidebarWorkspaceRowContent>
               {feedback}
             </SidebarWorkspaceContextMenu>
+            {grip}
           </View>
         );
       }}
@@ -1678,6 +1714,7 @@ function ProjectBlock({
   entriesStore,
   collapsed,
   displayName,
+  nameHint,
   iconDataUri,
   selectionEnabled,
   showShortcutBadges,
@@ -1706,6 +1743,7 @@ function ProjectBlock({
   entriesStore: SidebarEntriesStore;
   collapsed: boolean;
   displayName: string;
+  nameHint: string | null;
   iconDataUri: string | null;
   selectionEnabled: boolean;
   showShortcutBadges: boolean;
@@ -1919,12 +1957,13 @@ function ProjectBlock({
       onLayout={groupReveal.onLayout}
       collapsable={false}
       role="group"
-      accessibilityLabel={displayName}
+      accessibilityLabel={formatProjectNameWithHint(displayName, nameHint)}
       style={sidebarGroupStyles.block}
     >
       <ProjectHeaderRow
         project={project}
         displayName={displayName}
+        nameHint={nameHint}
         iconDataUri={iconDataUri}
         statusBucket={aggregateStatus?.bucket ?? null}
         statusWaiting={aggregateStatus?.waiting ?? false}
@@ -1959,6 +1998,7 @@ function areProjectBlockPropsEqual(previous: ProjectBlockProps, next: ProjectBlo
     previous.entriesStore === next.entriesStore &&
     previous.collapsed === next.collapsed &&
     previous.displayName === next.displayName &&
+    previous.nameHint === next.nameHint &&
     previous.iconDataUri === next.iconDataUri &&
     previous.selectionEnabled === next.selectionEnabled &&
     previous.showShortcutBadges === next.showShortcutBadges &&
@@ -2320,6 +2360,7 @@ function ProjectModeList({
   onPinnedWorkspaceReorder: (workspaces: SidebarWorkspacePlacement[]) => void;
 }) {
   const { t } = useTranslation();
+  const { projectNameHints } = useSidebarDisplayModel();
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
   const [creatingWorkspaceIds, setCreatingWorkspaceIds] = useState<Set<string>>(() => new Set());
   const creatingWorkspaceTimeoutsRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
@@ -2565,6 +2606,7 @@ function ProjectModeList({
           entriesStore={entriesStore}
           collapsed={collapsedProjectKeys.has(item.viewKey)}
           displayName={item.projectName}
+          nameHint={projectNameHints.get(item.viewKey) ?? null}
           iconDataUri={projectIconByProjectViewKey.get(item.viewKey) ?? null}
           selectionEnabled={selectionEnabled}
           showShortcutBadges={showShortcutBadges}
@@ -2613,6 +2655,7 @@ function ProjectModeList({
       showShortcutBadges,
       entriesStore,
       creatingWorkspaceIds,
+      projectNameHints,
     ],
   );
 
@@ -2838,6 +2881,10 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     flex: 1,
     minWidth: 0,
+  },
+  projectNameHint: {
+    fontWeight: theme.fontWeight.normal,
+    color: theme.colors.foregroundMuted,
   },
   projectTitleGroup: {
     flexDirection: "row",

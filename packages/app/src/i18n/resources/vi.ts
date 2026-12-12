@@ -1716,6 +1716,8 @@ export const vi: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "Nhóm theo dự án để sắp xếp lại",
+      reorderRow: "Sắp xếp lại {{name}}",
       newAgent: "Mới",
       status: {
         serviceRunning: "Dịch vụ {{name}} đang chạy",

@@ -1743,6 +1743,8 @@ export const ptBR: TranslationResources = {
       },
     },
     workspace: {
+      statusReorderHint: "Agrupe por projeto para reordenar",
+      reorderRow: "Reordenar {{name}}",
       newAgent: "Novo",
       status: {
         serviceRunning: "Serviço {{name}} em execução",

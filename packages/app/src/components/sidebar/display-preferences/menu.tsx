@@ -44,7 +44,10 @@ import { useSidebarDisplayModel } from "@/components/sidebar/sidebar-model";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { useProjectIcons } from "@/projects/icons";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
-import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-display-name";
+import {
+  formatProjectNameWithHint,
+  projectIconPlaceholderLabelFromDisplayName,
+} from "@/utils/project-display-name";
 import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import type { Theme } from "@/styles/theme";
 import {
@@ -793,6 +796,7 @@ function ProjectFilterPage({
   const iconTargets = useMemo(() => resolveSidebarProjectIconTargets(projects), [projects]);
   // Shares TanStack's cache with the sidebar's own call, so this subscribes rather than refetches.
   const iconByProjectViewKey = useProjectIcons({ projects: iconTargets });
+  const { projectNameHints } = useSidebarDisplayModel();
 
   return (
     <>
@@ -808,7 +812,10 @@ function ProjectFilterPage({
         <ProjectFilterItem
           key={project.viewKey}
           viewKey={project.viewKey}
-          label={project.projectName}
+          label={formatProjectNameWithHint(
+            project.projectName,
+            projectNameHints.get(project.viewKey),
+          )}
           iconDataUri={iconByProjectViewKey.get(project.viewKey) ?? null}
           selected={resolvedProjectFilters.includes(project.viewKey)}
           onToggle={preferences.toggleProjectFilter}

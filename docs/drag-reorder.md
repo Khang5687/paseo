@@ -24,6 +24,8 @@ Inside a sheet, the `ScrollView` also registers the drag gesture with the sheet,
 
 The grip hangs in the row's leading padding, absolutely positioned over the full row height. The row's content keeps the same left rail as rows that cannot be reordered, and the grip does not take a column. On a pointer device the grip shows on hover, focus, or while dragging. On touch and compact layouts it always shows, because there is no hover.
 
+The sidebar's project and workspace rows are the exception: a pointer drags them from anywhere on the row, and a phone drags them after a long press, so phone rows draw no grip. On desktop they still carry one (`packages/app/src/components/sidebar/sidebar-row-grip.tsx`), because it is the only sign that the row moves and the keyboard's way in: Tab to the grip, Space to lift, arrows to move, Space to drop. The grip is the row's dnd-kit activator, and dnd-kit starts a keyboard drag only from the activator, so the row wrapper keeps `setActivatorNodeRef` only while no grip is mounted. Under status grouping nothing reorders but the pinned rows; the list says so in one line under the Workspaces header.
+
 ## A drag under a sort
 
 A list with a sort choice keeps its drag under every sort. The sidebar's workspaces are the case: under Created, Last prompt or Urgent, a drop switches the sort to Manual, saves every project's order as it shows at that moment, applies the drop, and shows "Sorted by hand now" (`saveWorkspaceReorder` in `packages/app/src/components/sidebar/workspace-reorder.ts`). Only the dragged row moves. A drag that lands where it started changes nothing. Desktop and phone share the rule. The sort and the orders are shared by every device ([data-model.md](data-model.md#shared-sidebar-state)).
