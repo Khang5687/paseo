@@ -351,6 +351,13 @@ test.describe("Settings sidebar navigation", () => {
     await verifyLegacyHostSettingsRedirect(page);
   });
 
+  test("an unknown settings section redirects to General", async ({ page }) => {
+    await gotoAppShell(page);
+    await page.goto("/settings/not-a-page");
+    await expect(page).toHaveURL(/\/settings\/general$/);
+    await expectSettingsHeader(page, "General");
+  });
+
   test("direct connection converts between Form and URI modes", async ({ page }) => {
     await gotoAppShell(page);
     await openSettings(page);

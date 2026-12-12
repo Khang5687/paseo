@@ -4143,6 +4143,8 @@ export const zhCN: TranslationResources = {
         previousWorkspace: "上一个 workspace",
         nextWorkspace: "下一个 workspace",
         nextWaitingWorkspace: "下一个等你处理的 workspace",
+        pinChat: "置顶对话",
+        undoArchiveWorkspace: "撤销归档工作区",
         previousTab: "上一个标签",
         nextTab: "下一个标签",
         splitPaneRight: "向右拆分窗格",

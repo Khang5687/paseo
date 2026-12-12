@@ -69,9 +69,12 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
         actionId: "paseo/workspace.waiting.next",
         labelKey: "settings.shortcuts.help.nextWaitingWorkspace",
       },
-      { actionId: "paseo/workspace.pin", labelKey: "Pin chat" },
+      { actionId: "paseo/workspace.pin", labelKey: "settings.shortcuts.help.pinChat" },
       { actionId: "paseo/workspace.archive", labelKey: "settings.shortcuts.help.archiveWorkspace" },
-      { actionId: "paseo/workspace.archive.undo", labelKey: "Undo archive workspace" },
+      {
+        actionId: "paseo/workspace.archive.undo",
+        labelKey: "settings.shortcuts.help.undoArchiveWorkspace",
+      },
     ],
   },
   {

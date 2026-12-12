@@ -86,6 +86,7 @@ test.describe("usage settings", () => {
       ],
     });
 
+    await page.emulateMedia({ colorScheme: "light" });
     await gotoAppShell(page);
     await openSettings(page);
     await openSettingsHostSection(page, serverId, "usage");
@@ -99,7 +100,10 @@ test.describe("usage settings", () => {
     await expect(card.getByText("1,234 left", { exact: true })).toBeVisible();
     await expect(card.getByText("$5.00 / $20.00", { exact: true })).toBeVisible();
     await expect(card.getByText("2026-12-31", { exact: true })).toBeVisible();
-    await expect(card.getByText("Gamma auth expired", { exact: true })).toBeVisible();
+    const loginError = card.getByText("Gamma auth expired", { exact: true });
+    await expect(loginError).toBeVisible();
+    // The light theme's statusDanger: readable on the light card (WCAG AA), not pale pink.
+    await expect(loginError).toHaveCSS("color", "rgb(157, 67, 59)");
 
     // The shared percentages setting applies to the host section.
     await expect(page.getByTestId("usage-options-menu")).toBeVisible();

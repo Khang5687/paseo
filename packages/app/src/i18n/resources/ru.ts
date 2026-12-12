@@ -4266,6 +4266,8 @@ export const ru: TranslationResources = {
         previousWorkspace: "Предыдущее рабочее пространство",
         nextWorkspace: "Следующее рабочее пространство",
         nextWaitingWorkspace: "Следующее пространство, ждущее вас",
+        pinChat: "Закрепить чат",
+        undoArchiveWorkspace: "Отменить архивацию рабочего пространства",
         previousTab: "Предыдущая вкладка",
         nextTab: "Следующая вкладка",
         splitPaneRight: "Разделить панель справа",

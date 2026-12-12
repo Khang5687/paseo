@@ -4266,6 +4266,8 @@ export const vi: TranslationResources = {
         previousWorkspace: "Workspace trước",
         nextWorkspace: "Workspace tiếp theo",
         nextWaitingWorkspace: "Workspace tiếp theo đang chờ bạn",
+        pinChat: "Ghim chat",
+        undoArchiveWorkspace: "Hoàn tác lưu trữ workspace",
         previousTab: "Tab trước",
         nextTab: "Tab tiếp theo",
         splitPaneRight: "Chia khung sang phải",

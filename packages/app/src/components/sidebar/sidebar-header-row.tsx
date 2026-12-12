@@ -16,6 +16,7 @@ import {
   HEADER_INNER_HEIGHT_MOBILE,
   useIsCompactFormFactor,
 } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { PressRow } from "@/components/ui/press-row";
@@ -126,8 +127,10 @@ export function SidebarHeaderRow({
         accessible
         accessibilityRole="button"
         accessibilityLabel={sidebarBadgeAccessibilityLabel(accessibilityLabel ?? label, badge)}
-        accessibilityState={isActive ? SELECTED_STATE : undefined}
-        aria-selected={isActive}
+        // The web marks the open place as the current page: `aria-selected` is not allowed on a
+        // button. Native keeps the selected state, which screen readers announce.
+        accessibilityState={isActive && !isWeb ? SELECTED_STATE : undefined}
+        aria-current={isActive && isWeb ? "page" : undefined}
         pressTargetStyle={styles.pressTarget}
         highlightStyle={styles.rowPressed}
         contentStyle={styles.button}

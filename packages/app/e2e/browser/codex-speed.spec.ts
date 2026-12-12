@@ -63,7 +63,7 @@ async function selectSpeed(page: Page, label: string): Promise<void> {
   if (await compactSection.isVisible().catch(() => false)) {
     const pill = compactSection.getByRole("button", { name: label, exact: true });
     await pill.click();
-    await expect(pill).toHaveAttribute("aria-selected", "true");
+    await expect(pill).toHaveAttribute("aria-pressed", "true");
     return;
   }
   await page.getByRole("option", { name: label, exact: true }).last().click();

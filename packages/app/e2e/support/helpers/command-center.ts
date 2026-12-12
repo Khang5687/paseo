@@ -58,7 +58,7 @@ export async function expectCommandCenterTab(
   panel: Locator,
   name: CommandCenterTabName,
 ): Promise<void> {
-  await expect(commandCenterTab(panel, name)).toHaveAttribute("aria-selected", "true");
+  await expect(commandCenterTab(panel, name)).toHaveAttribute("aria-pressed", "true");
   await expect(panel.getByTestId("command-center-input")).toHaveAttribute(
     "placeholder",
     TAB_PLACEHOLDERS[name],
