@@ -15,7 +15,7 @@ export async function chooseContentWidth(page: Page, option: ContentWidthOption)
   await openSettingsSection(page, "appearance");
   const button = contentWidthOption(page, option);
   await button.click();
-  await expect(button).toHaveAttribute("aria-selected", "true");
+  await expect(button).toHaveAttribute("aria-pressed", "true");
   await clickSettingsBackToWorkspace(page);
 }
 

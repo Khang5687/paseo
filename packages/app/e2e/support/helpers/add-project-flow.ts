@@ -25,7 +25,7 @@ export function addProjectFlowHostTrigger(page: Page): Locator {
 }
 
 export async function expectAddProjectTab(page: Page, tab: AddProjectTab): Promise<void> {
-  await expect(addProjectFlowTab(page, tab)).toHaveAttribute("aria-selected", "true", {
+  await expect(addProjectFlowTab(page, tab)).toHaveAttribute("aria-pressed", "true", {
     timeout: 30_000,
   });
 }

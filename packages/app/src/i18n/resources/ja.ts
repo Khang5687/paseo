@@ -4233,6 +4233,8 @@ export const ja: TranslationResources = {
         previousWorkspace: "前のワークスペース",
         nextWorkspace: "次のワークスペース",
         nextWaitingWorkspace: "あなたを待っている次のワークスペース",
+        pinChat: "チャットをピン留め",
+        undoArchiveWorkspace: "ワークスペースのアーカイブを元に戻す",
         previousTab: "前のタブ",
         nextTab: "次のタブ",
         splitPaneRight: "右にペインを分割",

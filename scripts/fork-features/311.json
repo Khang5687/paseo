@@ -1,0 +1,13 @@
+{
+  "pr": 311,
+  "title": "fix(app): settings and accessibility fixes from the QA sweep",
+  "tests": [
+    "packages/app/src/core-actions/internal/sections.test.ts",
+    "packages/app/src/components/ui/segmented-control.browser.test.tsx",
+    "packages/app/src/components/sidebar/sidebar-header-row.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/settings-navigation.spec.ts",
+    "packages/app/e2e/browser/usage-settings.spec.ts"
+  ]
+}

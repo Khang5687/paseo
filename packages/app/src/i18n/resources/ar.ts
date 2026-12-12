@@ -4233,6 +4233,8 @@ export const ar: TranslationResources = {
         previousWorkspace: "مساحة العمل السابقة",
         nextWorkspace: "مساحة العمل التالية",
         nextWaitingWorkspace: "مساحة العمل التالية التي تنتظرك",
+        pinChat: "تثبيت المحادثة",
+        undoArchiveWorkspace: "التراجع عن أرشفة مساحة العمل",
         previousTab: "علامة التبويب السابقة",
         nextTab: "علامة التبويب التالية",
         splitPaneRight: "تقسيم الجزء الأيمن",

@@ -411,7 +411,7 @@ test.describe("Usage item", () => {
       await expect(page.locator('[data-testid="usage-refresh-all"]:visible')).toBeVisible();
       await openUsageOptions(page);
       await expect(page.getByTestId("usage-display-remaining")).toHaveAttribute(
-        "aria-selected",
+        "aria-pressed",
         "true",
       );
       await qaScreenshot(page, "compact-settings-expanded");
@@ -434,7 +434,7 @@ test.describe("Usage item", () => {
       await openUsageFromItem(page);
       await openUsageOptions(page);
       await expect(page.getByTestId("usage-display-remaining")).toHaveAttribute(
-        "aria-selected",
+        "aria-pressed",
         "true",
       );
       await qaScreenshot(page, "usage-settings-expanded");

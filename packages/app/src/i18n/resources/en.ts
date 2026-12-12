@@ -4361,6 +4361,8 @@ export const en = {
         previousWorkspace: "Previous workspace",
         nextWorkspace: "Next workspace",
         nextWaitingWorkspace: "Next workspace waiting on you",
+        pinChat: "Pin chat",
+        undoArchiveWorkspace: "Undo archive workspace",
         previousTab: "Previous tab",
         nextTab: "Next tab",
         splitPaneRight: "Split pane right",

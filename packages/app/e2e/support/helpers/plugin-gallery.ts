@@ -47,7 +47,7 @@ export async function expectToast(page: Page, message: string): Promise<void> {
 export async function selectInstalledTab(page: Page): Promise<void> {
   const tab = page.getByRole("button", { name: /^Installed/ });
   await tab.click();
-  await expect(tab).toHaveAttribute("aria-selected", "true");
+  await expect(tab).toHaveAttribute("aria-pressed", "true");
 }
 
 export async function searchInstalled(page: Page, query: string): Promise<void> {

@@ -4275,6 +4275,8 @@ export const es: TranslationResources = {
         previousWorkspace: "Espacio de trabajo anterior",
         nextWorkspace: "Siguiente espacio de trabajo",
         nextWaitingWorkspace: "Siguiente espacio de trabajo que te espera",
+        pinChat: "Fijar chat",
+        undoArchiveWorkspace: "Deshacer el archivado del espacio de trabajo",
         previousTab: "Pestaña anterior",
         nextTab: "Pestaña siguiente",
         splitPaneRight: "Panel dividido a la derecha",

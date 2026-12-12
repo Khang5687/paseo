@@ -752,7 +752,7 @@ for (const theme of ["light", "dark"] as const) {
       await openUsageOptions(page);
       await expectUsageOptionsFitContent(page);
       await expect(page.getByText("Pinned windows show in the sidebar footer")).toBeVisible();
-      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-pressed", "true");
       await captureSettingsState(page, testInfo, `${size}-${theme}-settings`);
       await showUsageAs(page, "remaining");
       await expect(screen.getByText("69% left")).toBeVisible();

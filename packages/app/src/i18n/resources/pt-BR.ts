@@ -4253,6 +4253,8 @@ export const ptBR: TranslationResources = {
         previousWorkspace: "Workspace anterior",
         nextWorkspace: "Próximo workspace",
         nextWaitingWorkspace: "Próximo workspace esperando por você",
+        pinChat: "Fixar chat",
+        undoArchiveWorkspace: "Desfazer arquivamento do workspace",
         previousTab: "Aba anterior",
         nextTab: "Próxima aba",
         splitPaneRight: "Dividir painel à direita",
