@@ -32,7 +32,7 @@ type BuiltinItem<
   Id extends BuiltinSidebarItemId<Section>,
 > = BuiltinSidebarNavItem<Section> & { key: Id; id: Id };
 
-/** Fork: one built-in item a place holds (Notes, Spend, Saved in the compact More sheet). */
+/** Fork: one built-in item a place holds (Notes, Spend, Agent usage, Saved in the compact More sheet). */
 function builtinItem<Section extends SidebarSection, Id extends BuiltinSidebarItemId<Section>>(
   section: Section,
   id: Id,
@@ -52,17 +52,21 @@ function pluginItems(section: SidebarSection): Holding<PluginSidebarNavItem> {
   };
 }
 
-export type ForkHeaderBuiltinItem = BuiltinItem<"header", "notes" | "spend">;
+export type ForkHeaderBuiltinItem = BuiltinItem<"header", "notes" | "spend" | "agent-usage">;
 
 /**
  * Fork: the wide header's rows. Upstream moved New workspace and Search to the top bar and
- * Schedules to the footer; Notes and Spend stay rows above the list, ordered with the plugin items.
+ * Schedules to the footer; Notes, Spend and Agent usage stay rows above the list, ordered with the
+ * plugin items.
  */
 function wideHeaderItems(): Holding<PluginSidebarNavItem | ForkHeaderBuiltinItem> {
   return {
     section: "header",
     holds: (item): item is PluginSidebarNavItem | ForkHeaderBuiltinItem =>
-      item.kind === "plugin" || item.id === "notes" || item.id === "spend",
+      item.kind === "plugin" ||
+      item.id === "notes" ||
+      item.id === "spend" ||
+      item.id === "agent-usage",
     ordered: true,
   };
 }
@@ -97,12 +101,13 @@ const ARRANGEMENTS = {
       title: "settings.appearance.sidebar.plugins.title",
       holdings: [pluginItems("header")],
     },
-    // Fork: Notes, Spend and Saved on this device sit in More with the footer plugins.
+    // Fork: Notes, Spend, Agent usage and Saved on this device sit in More with the footer plugins.
     more: {
       title: "settings.appearance.sidebar.more.title",
       holdings: [
         builtinItem("header", "notes"),
         builtinItem("header", "spend"),
+        builtinItem("header", "agent-usage"),
         builtinItem("footer", "saved"),
         pluginItems("footer"),
       ],

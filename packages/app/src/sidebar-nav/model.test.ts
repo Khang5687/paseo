@@ -44,10 +44,11 @@ describe("resolveSidebarNavItems", () => {
       { key: "schedules", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: kanbanKey, visible: true },
       { key: notesKey, visible: true },
     ]);
-    expect(items[5]).toEqual({ kind: "plugin", key: kanbanKey, group: kanban, visible: true });
+    expect(items[6]).toEqual({ kind: "plugin", key: kanbanKey, group: kanban, visible: true });
     expect(items[0]).toEqual({
       kind: "builtin",
       key: "new-workspace",
@@ -74,6 +75,7 @@ describe("resolveSidebarNavItems", () => {
       { key: "search", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: notesKey, visible: true },
     ]);
   });
@@ -96,6 +98,7 @@ describe("resolveSidebarNavItems", () => {
       "search",
       "notes",
       "spend",
+      "agent-usage",
     ]);
   });
 
@@ -115,6 +118,7 @@ describe("resolveSidebarNavItems", () => {
       { key: "search", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
   });
 });
@@ -183,6 +187,7 @@ describe("setSidebarNavItemVisible", () => {
       { key: "schedules", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
       { key: kanbanKey, visible: true },
     ]);
   });
@@ -207,6 +212,7 @@ describe("setSidebarNavItemVisible", () => {
       { key: "search", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
   });
 
@@ -232,6 +238,7 @@ describe("setSidebarNavItemVisible", () => {
       { key: "schedules", visible: true },
       { key: "notes", visible: true },
       { key: "spend", visible: true },
+      { key: "agent-usage", visible: true },
     ]);
     expect(
       summarize(
@@ -274,6 +281,7 @@ describe("moveSidebarNavItem", () => {
       "schedules",
       "notes",
       "spend",
+      "agent-usage",
       kanbanKey,
     ]);
   });
@@ -293,6 +301,7 @@ describe("moveSidebarNavItem", () => {
       "notes",
       "schedules",
       "spend",
+      "agent-usage",
       kanbanKey,
     ]);
   });
@@ -358,6 +367,7 @@ describe("moveSidebarNavItem", () => {
       "schedules",
       "notes",
       "spend",
+      "agent-usage",
     ]);
   });
 

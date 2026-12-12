@@ -424,6 +424,11 @@ export function buildSpendRoute() {
   return "/spend" as const;
 }
 
+/** Fork: the Agent usage page (docs/usage-page.md). */
+export function buildAgentUsageRoute() {
+  return "/agent-usage" as const;
+}
+
 export function buildSavedRoute() {
   return "/saved" as const;
 }

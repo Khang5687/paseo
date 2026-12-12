@@ -899,6 +899,7 @@ function AppShell() {
       pathname === "/notes" ||
       pathname === "/needs-you" ||
       pathname === "/spend" ||
+      pathname === "/agent-usage" ||
       pathname === "/saved" ||
       pathname === "/saved/file" ||
       isCompactSettingsRoute ||
