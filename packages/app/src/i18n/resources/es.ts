@@ -259,6 +259,8 @@ export const es: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
+      notSentHostReconnecting:
+        "No enviado: el host se está reconectando. Inténtalo de nuevo en un momento.",
       failedToCreateAgent: "No se pudo crear el agente",
       noHostSelected: "Ningún anfitrión seleccionado",
       initialPromptRequired: "Se requiere aviso inicial",
@@ -3124,6 +3126,7 @@ export const es: TranslationResources = {
   turnSummary: {
     details: "Ver detalles del turno",
     sentBy: "Enviado por {{name}}",
+    sentByAnotherAgent: "Enviado por otro agente",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
   },

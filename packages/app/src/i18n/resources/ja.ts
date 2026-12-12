@@ -259,6 +259,8 @@ export const ja: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
+      notSentHostReconnecting:
+        "未送信: ホストが再接続中です。少し待ってからもう一度お試しください。",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
       initialPromptRequired: "初期プロンプトが必要です",
@@ -3090,6 +3092,7 @@ export const ja: TranslationResources = {
   turnSummary: {
     details: "ターンの詳細を表示",
     sentBy: "{{name}} から送信",
+    sentByAnotherAgent: "別のエージェントから送信",
     showMore: "もっと見る",
     showLess: "折りたたむ",
   },

@@ -101,6 +101,8 @@ interface ResolveStartupRouteBaseInput {
   startupBlocker: StartupBlocker;
   hostRegistryStatus: StartupRegistryStatus;
   hosts: readonly { serverId: string }[];
+  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
+  isWaitingForHost: boolean;
 }
 
 export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -109,8 +111,6 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
   isWorkspaceSelectionLoaded: boolean;
-  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
-  isWaitingForHost: boolean;
   /** Setup may still open over the empty home; see `useIsSetupDecisionPending`. */
   isWaitingForSetup: boolean;
 }
@@ -218,6 +218,12 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
 
 function resolveReadyHostStartupRoute(input: ResolveHostStartupRouteInput): StartupRouteDecision {
   if (hostExists(input.hosts, input.route.serverId)) {
+    return { kind: "render" };
+  }
+
+  // A fresh browser has an empty saved registry: the host this link names (often the one serving
+  // the page) arrives from the startup probe after the registry is ready. Keep the route until then.
+  if (input.isWaitingForHost) {
     return { kind: "render" };
   }
 

@@ -258,6 +258,7 @@ export const zhCN: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
+      notSentHostReconnecting: "未发送：主机正在重新连接。请稍后再试。",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
       initialPromptRequired: "初始 prompt 必填",
@@ -3028,6 +3029,7 @@ export const zhCN: TranslationResources = {
   turnSummary: {
     details: "查看轮次详情",
     sentBy: "由 {{name}} 发送",
+    sentByAnotherAgent: "由另一个 Agent 发送",
     showMore: "展开",
     showLess: "收起",
   },

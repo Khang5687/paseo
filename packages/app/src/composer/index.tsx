@@ -1887,9 +1887,12 @@ function ComposerContentImpl({
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
   const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  // A queued message taken back with Edit goes back to the queue on Enter while the turn runs,
+  // whatever the send setting says: the user already chose to queue it.
+  const [isEditingQueuedMessage, setIsEditingQueuedMessage] = useState(false);
   const activeSendBehavior = resolveActiveSendBehavior(
-    appSettings.sendBehavior,
-    hasPendingPermission,
+    isEditingQueuedMessage ? "queue" : appSettings.sendBehavior,
+    hasPendingPermission && !isEditingQueuedMessage,
     supportsQueue,
   );
   // The alternate send is a deliberate choice, so a pending permission does not turn its queue
@@ -2006,6 +2009,7 @@ function ComposerContentImpl({
         sendOriginalImages,
       );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
+      setIsEditingQueuedMessage(false);
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
@@ -2264,6 +2268,7 @@ function ComposerContentImpl({
       if (message.providerSwitch) {
         useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
       }
+      setIsEditingQueuedMessage(true);
       focusInput();
     },
     [agentId, focusInput, replaceUserInput, serverId, setSelectedAttachments],
@@ -2282,6 +2287,7 @@ function ComposerContentImpl({
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
+      setIsEditingQueuedMessage(false);
       void sendMessageWithContent(payload.text, outgoingAttachments);
     },
     [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],

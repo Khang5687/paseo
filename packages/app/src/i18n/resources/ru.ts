@@ -259,6 +259,8 @@ export const ru: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
+      notSentHostReconnecting:
+        "Не отправлено: хост переподключается. Попробуйте ещё раз через минуту.",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
       initialPromptRequired: "Необходим инициализирующий промпт",
@@ -3105,6 +3107,7 @@ export const ru: TranslationResources = {
   turnSummary: {
     details: "Показать подробности хода",
     sentBy: "Отправлено агентом {{name}}",
+    sentByAnotherAgent: "Отправлено другим агентом",
     showMore: "Показать больше",
     showLess: "Свернуть",
   },

@@ -256,6 +256,7 @@ export const en = {
     errors: {
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
+      notSentHostReconnecting: "Not sent: the host is reconnecting. Try again in a moment.",
       failedToCreateAgent: "Failed to create agent",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
@@ -3094,6 +3095,7 @@ export const en = {
   turnSummary: {
     details: "View turn details",
     sentBy: "Sent by {{name}}",
+    sentByAnotherAgent: "Sent by another agent",
     showMore: "Show more",
     showLess: "Show less",
   },

@@ -259,6 +259,8 @@ export const ptBR: TranslationResources = {
     errors: {
       removePluginCommandAttachments: "Remova os anexos para executar /{{command}}.",
       failedToSend: "Falha ao enviar mensagem",
+      notSentHostReconnecting:
+        "Não enviado: o host está reconectando. Tente novamente em instantes.",
       failedToCreateAgent: "Falha ao criar agente",
       noHostSelected: "Nenhum host selecionado",
       initialPromptRequired: "O prompt inicial é obrigatório",
@@ -3103,6 +3105,7 @@ export const ptBR: TranslationResources = {
   turnSummary: {
     details: "Ver detalhes do turno",
     sentBy: "Enviado por {{name}}",
+    sentByAnotherAgent: "Enviado por outro agente",
     showMore: "Mostrar mais",
     showLess: "Mostrar menos",
   },
