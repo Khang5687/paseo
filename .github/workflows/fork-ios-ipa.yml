@@ -122,26 +122,73 @@ jobs:
           plutil -replace CFBundleDisplayName -string "Paseo" "$plist"
           echo "$plist: $(plutil -extract CFBundleDisplayName raw "$plist")"
 
+      # xcodebuild writes to a file (its full output is tens of MB), so the step prints a heartbeat
+      # every 2 minutes: files compiled, the last script phase, the build's processes (xcodebuild,
+      # SWBBuildService and their children: what runs now and for how long) and the log's last
+      # line. A log that has not grown for 20 minutes is a stall: the step prints the same and fails
+      # at once. The step's own timeout sits under the job's so the log upload still runs.
       - name: Build unsigned app
         working-directory: packages/app/ios
+        timeout-minutes: 90
         run: |
           workspace="$(ls -d *.xcworkspace | head -n 1)"
           scheme="${workspace%.xcworkspace}"
           log="$RUNNER_TEMP/xcodebuild.log"
-          if ! xcodebuild \
+          xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -derivedDataPath build \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build > "$log" 2>&1; then
+            build > "$log" 2>&1 < /dev/null &
+          pid=$!
+          SECONDS=0
+          build_processes() {
+            roots="$pid $(pgrep -x SWBBuildService | tr '\n' ' ')"
+            ps -Ao pid=,ppid=,pcpu=,etime=,command= | awk -v roots="$roots" '
+              BEGIN { n = split(roots, r, " "); for (i = 1; i <= n; i++) keep[r[i]] = 1 }
+              { p[NR] = $1; pp[NR] = $2; line[NR] = $0 }
+              END {
+                do { grew = 0; for (i = 1; i <= NR; i++) if (!keep[p[i]] && keep[pp[i]]) { keep[p[i]] = 1; grew = 1 } } while (grew)
+                for (i = 1; i <= NR; i++) if (keep[p[i]]) print substr(line[i], 1, 240)
+              }' | head -n "$1"
+          }
+          report() {
+            compiled="$(grep -cE '^(CompileC|SwiftCompile|CompileSwift) ' "$log" || true)"
+            phase="$(grep -E '^PhaseScriptExecution ' "$log" | tail -n 1 | cut -c1-160 || true)"
+            echo "[$((SECONDS / 60)) min] $1: compiled ${compiled} files; last script phase: ${phase:-none}"
+            echo "  pid ppid %cpu elapsed command"
+            build_processes "$2"
+            echo "  last line: $(grep -v '^[[:space:]]*$' "$log" | tail -n 1 | cut -c1-300)"
+          }
+          size=0
+          still=0
+          tick=0
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 30
+            kill -0 "$pid" 2>/dev/null || break
+            tick=$((tick + 1))
+            now=$(($(wc -c < "$log")))
+            if [ "$now" -eq "$size" ]; then still=$((still + 1)); else still=0; size="$now"; fi
+            if [ "$still" -ge 40 ]; then
+              report "STALLED, the log has not grown for 20 minutes" 60
+              tail -n 60 "$log"
+              kill "$pid"
+              exit 1
+            fi
+            if [ $((tick % 4)) -eq 0 ]; then report "building" 15; fi
+          done
+          if wait "$pid"; then status=0; else status=$?; fi
+          if [ "$status" -ne 0 ]; then
             grep -E "error:" "$log" | head -n 40
             tail -n 80 "$log"
             exit 1
           fi
+          sed -n '/Build Timing Summary/,$p' "$log" | head -n 40
           tail -n 3 "$log"
         env:
           APP_VARIANT: development
@@ -158,18 +205,22 @@ jobs:
           (cd "$RUNNER_TEMP/ipa" && zip -qry ../Paseo.ipa Payload)
           ls -l "$RUNNER_TEMP/Paseo.ipa"
 
+      # A build id starting `test-` checks the IPA and prints the source it would publish, and
+      # publishes nothing.
       - name: Publish to the ios-updates release
         run: >
           node scripts/fork-ios-publish.mjs publish
           --ipa "$RUNNER_TEMP/Paseo.ipa" --info "$RUNNER_TEMP/info.json"
           --build "$BUILD" --sha "$SHA"
+          ${{ startsWith(steps.id.outputs.build, 'test-') && '--dry-run' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.id.outputs.build }}
           SHA: ${{ inputs.sha }}
 
+      # Also on a cancel or a timeout, which is when the log matters most.
       - name: Upload the build log
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
