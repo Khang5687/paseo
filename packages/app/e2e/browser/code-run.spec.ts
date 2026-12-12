@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { composerLocator } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -87,11 +88,23 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: test.info().outputPath(`${name}.png`) });
 }
 
+/**
+ * The answer box fills its row: Send ends where the output box ends, at the card's inner edge.
+ * A box that keeps its own narrow width leaves Send halfway across the card.
+ */
+async function expectAnswerFillsRow(card: Locator) {
+  const send = await card.getByTestId("code-run-answer-send").boundingBox();
+  const output = await card.getByTestId("code-run-output").boundingBox();
+  if (!send || !output) throw new Error("Expected the Send button and the output box");
+  expect(Math.abs(send.x + send.width - (output.x + output.width))).toBeLessThanOrEqual(1);
+}
+
 test("runs a shell fence from the hover control on desktop", async ({ page }) => {
   const agent = await openSeededChat(page, { width: 1280, height: 900 });
   try {
     await page.getByText('echo "hello from', { exact: false }).first().hover();
     await page.getByTestId("code-block-run").first().click();
+    await shot(page, "code-run-confirm-desktop");
     await page.getByTestId("code-run-confirm").click();
     const card = page.getByTestId("code-run-card");
     await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
@@ -115,9 +128,18 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
     await runButtons.first().click();
     const card = page.getByTestId("code-run-card");
     await expect(card.getByTestId("code-run-where")).toContainText("Runs on");
-    await expect(card.getByTestId("code-run-command")).toHaveValue(
-      'echo "hello from $(basename "$PWD")"',
-    );
+    const commandField = card.getByTestId("code-run-command");
+    await expect(commandField).toHaveValue('echo "hello from $(basename "$PWD")"');
+    // A one-line command starts as a one-line box, and a second line grows it.
+    const commandBox = card.getByTestId("code-run-command-container");
+    const oneLine = await commandBox.boundingBox();
+    expect(oneLine?.height).toBeLessThanOrEqual(36);
+    await commandField.fill('echo "hello from $(basename "$PWD")"\necho second');
+    await expect
+      .poll(async () => (await commandBox.boundingBox())?.height ?? 0)
+      .toBeGreaterThan((oneLine?.height ?? 0) + 10);
+    await commandField.fill('echo "hello from $(basename "$PWD")"');
+    await expect.poll(async () => (await commandBox.boundingBox())?.height).toBe(oneLine?.height);
     await shot(page, "code-run-confirm-390");
     await card.getByTestId("code-run-confirm").click();
 
@@ -159,6 +181,7 @@ test("answers a password prompt without showing the secret", async ({ page }) =>
     await expect(answer).toHaveAttribute("type", "password", { timeout: 20_000 });
     await expect(answer).toBeFocused();
     await expect(card.getByText("Password", { exact: true })).toBeVisible();
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-password-390");
     await answer.fill(SECRET);
     await answer.press("Enter");
@@ -295,6 +318,7 @@ test("sends several lines from the answer box with Shift+Enter on desktop", asyn
     await expect(notes).toHaveValue("first note\nsecond note\n");
     const threeLines = await notes.boundingBox();
     expect(threeLines!.height).toBeGreaterThan(oneLine!.height * 2);
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-multiline-desktop");
     await notes.press("Enter");
 
@@ -327,6 +351,7 @@ test("Enter starts a new line on a phone and Send sends every line", async ({ pa
     await notes.pressSequentially("second note");
     await notes.press("Enter");
     await expect(notes).toHaveValue("first note\nsecond note\n");
+    await expectAnswerFillsRow(card);
     await shot(page, "code-run-multiline-390");
     await card.getByTestId("code-run-answer-send").click();
 

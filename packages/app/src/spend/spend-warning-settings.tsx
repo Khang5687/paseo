@@ -2,7 +2,7 @@ import { AppearanceText as Text } from "@/appearance/text";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { View, type TextStyle } from "react-native";
+import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import {
   formatUsd,
@@ -152,7 +152,8 @@ function SpendAmountRow({
         keyboardType="decimal-pad"
         inputMode="decimal"
         selectTextOnFocus
-        style={AMOUNT_INPUT_STYLE}
+        frameStyle={styles.amountFrame}
+        inputStyle={styles.numberText}
         accessibilityLabel={t("spend.settings.amount")}
         testID="spend-warning-amount-input"
       />
@@ -224,7 +225,8 @@ function SpendWindowRow({
           keyboardType="number-pad"
           inputMode="numeric"
           selectTextOnFocus
-          style={WINDOW_INPUT_STYLE}
+          frameStyle={styles.windowFrame}
+          inputStyle={styles.numberText}
           accessibilityLabel={t("spend.settings.window")}
           testID="spend-warning-window-input"
         />
@@ -242,12 +244,10 @@ function formatWindow(t: TFunction, windowMinutes: number): string {
   return t("spend.settings.windowMinutes", { count: windowMinutes });
 }
 
-// Plain objects, not theme styles: FormTextInput flattens its style to split the box from the text,
-// and a themed unistyles entry flattens to nothing on web.
-const AMOUNT_INPUT_STYLE: TextStyle = { width: 96, textAlign: "right" };
-const WINDOW_INPUT_STYLE: TextStyle = { width: 64, textAlign: "right" };
-
 const styles = StyleSheet.create((theme) => ({
+  amountFrame: { width: 96 },
+  windowFrame: { width: 64 },
+  numberText: { textAlign: "right" },
   hostLabel: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,

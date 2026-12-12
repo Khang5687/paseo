@@ -611,7 +611,7 @@ test.describe("Settings — compact master-detail", () => {
     const originRow = page.getByTestId(
       `sidebar-workspace-row-${getServerId()}:${origin.workspaceId}`,
     );
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     const expectContextPreserved = await captureCompactSidebarContext(page);
 
     const openingFrames = await captureCompactSidebarReturn(page, () =>
@@ -625,16 +625,16 @@ test.describe("Settings — compact master-detail", () => {
     expect(openingFrames.every((frame) => frame.sidebarVisible || frame.settingsVisible)).toBe(
       true,
     );
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
 
     // Drill into a detail screen, return to Settings root, then open the sidebar over Settings.
     await openSettingsSection(page, "appearance");
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await goBackInSettings(page);
     await expectCompactSettingsList(page);
 
     await openCompactSidebarOverSettings(page);
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await expectContextPreserved();
 
     // Closing the sidebar reveals Settings right where you left it.
@@ -646,7 +646,7 @@ test.describe("Settings — compact master-detail", () => {
 
     // Reopening the sidebar and tapping the originating (highlighted) workspace navigates there cleanly.
     await openCompactSidebarOverSettings(page);
-    await expect(originRow).toHaveAttribute("aria-selected", "true");
+    await expect(originRow).toHaveAttribute("aria-current", "page");
     await openCompactWorkspaceFromSidebar(page, origin);
 
     // Re-enter Settings from the sidebar, reopen sidebar over Settings, and tap another workspace.
@@ -708,17 +708,17 @@ test.describe("Settings — compact master-detail", () => {
     const workspaceRow = page.getByTestId(
       `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
     );
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await openSettingsFromCompactSidebar(page);
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await openSettingsSection(page, "appearance");
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
 
     await goBackInSettings(page);
     await openCompactSidebarOverSettings(page);
-    await expect(workspaceRow).toHaveAttribute("aria-selected", "true");
+    await expect(workspaceRow).toHaveAttribute("aria-current", "page");
     await closeCompactSidebarToSettings(page);
     await openCompactSidebarOverSettings(page);
     await openCompactWorkspaceFromSidebar(page, workspace);
@@ -739,7 +739,7 @@ test.describe("Settings — compact master-detail", () => {
     await openCompactSidebarOverSettings(page);
     await expect(
       page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`),
-    ).toHaveAttribute("aria-selected", "false");
+    ).not.toHaveAttribute("aria-current", "page");
     await closeCompactSidebarToSettings(page);
   });
 

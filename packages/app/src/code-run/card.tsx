@@ -84,6 +84,9 @@ const COPIED_RESET_MS = 1500;
 const PINNED_SLOP = 16;
 /** The answer box grows to this many lines, then scrolls. */
 const ANSWER_MAX_LINES = 6;
+// A web textarea opens two rows tall; the command and answer boxes start at one and `fitField`
+// grows them. `rows` is a web-only TextInput prop, so it goes in through a spread.
+const ONE_WEB_ROW = isWeb ? { rows: 1 } : {};
 
 const MutedX = withUnistyles(X, mutedIconColorMapping);
 const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
@@ -255,6 +258,14 @@ function RunDraft({ runKey, place, command, client, onClose }: RunDraftProps) {
     forgetCodeRun(runKey);
     onClose();
   }, [onClose, runKey]);
+  const changeCommand = useCallback((next: string) => {
+    setDraft(next);
+    if (input.current) fitField(input.current);
+  }, []);
+  // The fence's command may already span several lines.
+  useEffect(() => {
+    if (input.current) fitField(input.current);
+  }, []);
   let failure: string | null = null;
   if (live?.kind === "startFailed")
     failure =
@@ -269,14 +280,17 @@ function RunDraft({ runKey, place, command, client, onClose }: RunDraftProps) {
       <FormTextInput
         ref={input}
         initialValue={command}
-        onChangeText={setDraft}
+        onChangeText={changeCommand}
         multiline
+        {...ONE_WEB_ROW}
         size="sm"
         autoCapitalize="none"
         autoCorrect={false}
         spellCheck={false}
         accessibilityLabel={t("codeRun.commandLabel")}
-        style={styles.commandInput}
+        monospace
+        frameStyle={styles.oneLineFrame}
+        inputStyle={styles.commandText}
         testID="code-run-command"
       />
       <CommandRiskLabel command={draft} />
@@ -684,16 +698,20 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
     label = prompt.sudo ? t("codeRun.prompt.sudoPassword") : t("codeRun.prompt.password");
   const placeholder = label ?? t("codeRun.answerPlaceholder");
   const lineProps = secret
-    ? { blurOnSubmit: false, returnKeyType: "send" as const, onSubmitEditing: send }
+    ? {
+        blurOnSubmit: false,
+        returnKeyType: "send" as const,
+        onSubmitEditing: send,
+        frameStyle: styles.answerBox,
+      }
     : {
         multiline: true,
-        // A web textarea opens two rows tall; start at one and let `fitField` grow it.
-        rows: isWeb ? 1 : undefined,
+        ...ONE_WEB_ROW,
         onChangeText: fit,
         onKeyPress: isWeb ? sendOnEnter : undefined,
         submitBehavior,
         onSubmitEditing: submitBehavior === "submit" ? send : undefined,
-        frameStyle: styles.answerFrame,
+        frameStyle: [styles.answerBox, styles.oneLineFrame],
         inputStyle: styles.answerText,
       };
   return (
@@ -716,7 +734,7 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
           textContentType="none"
           keyboardType={secret ? "default" : "visible-password"}
           {...lineProps}
-          style={styles.answerInput}
+          monospace
           testID="code-run-answer"
         />
         {secret ? (
@@ -876,11 +894,8 @@ const styles = StyleSheet.create((theme) => {
     flexButton: {
       flex: 1,
     },
-    commandInput: {
-      fontFamily: theme.fontFamily.mono,
+    commandText: {
       fontSize: theme.fontSize.code,
-      height: "auto",
-      minHeight: 44,
     },
     outputBox: {
       backgroundColor: theme.colors.surface2,
@@ -924,12 +939,14 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       gap: theme.spacing[2],
     },
-    answerInput: {
+    // The box fills the row up to its buttons.
+    answerBox: {
       flex: 1,
-      fontFamily: theme.fontFamily.mono,
+      minWidth: 0,
     },
-    // Multi-line fields frame three lines by default; this one starts as one line and grows.
-    answerFrame: {
+    // Multi-line fields frame three lines by default; the command and answer boxes start as one
+    // line and grow. Not `numberOfLines={1}`: on native that also caps the box at one line.
+    oneLineFrame: {
       minHeight: geometry.fieldControlSm.minHeight,
       paddingVertical: geometry.fieldControlSm.paddingVertical,
     },

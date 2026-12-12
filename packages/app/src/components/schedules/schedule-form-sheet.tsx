@@ -22,6 +22,7 @@ import { ComboboxItem } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { HostStatusIcon } from "@/hosts/host-status-icon";
+import { buildHostNameHints } from "@/hosts/host-name-hints";
 import { createControlGeometry, type ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
@@ -535,7 +536,6 @@ function ScheduleFormFields({
           initialValue={state.prompt}
           onChangeText={model.setPrompt}
           placeholder="What should the agent do each run?"
-          style={styles.multilineInput}
           multiline
           numberOfLines={4}
           textAlignVertical="top"
@@ -592,26 +592,30 @@ function ScheduleTargetFields({
   controlSize,
   mutationServerId,
 }: ScheduleTargetFieldsProps): ReactElement {
+  // Two hosts with the same name show their server ids in muted text, so the picker never lists
+  // the same name twice with nothing to tell them apart.
+  const hostNameHints = useMemo(() => buildHostNameHints(state.hosts), [state.hosts]);
   const hostOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
       state.hosts.map((host) => ({
         id: host.serverId,
         value: host.serverId,
         label: host.label,
+        description: hostNameHints.get(host.serverId),
         testID: buildScheduleHostOptionTestId(host.serverId),
       })),
-    [state.hosts],
+    [hostNameHints, state.hosts],
   );
   const selectedHost = state.hosts.find((host) => host.serverId === state.selectedServerId) ?? null;
   const selectedHostDisplay = useMemo<SelectFieldDisplay | null>(() => {
     if (selectedHost) {
-      return { label: selectedHost.label };
+      return { label: selectedHost.label, description: hostNameHints.get(selectedHost.serverId) };
     }
     if (state.selectedServerId) {
       return { label: state.selectedServerId };
     }
     return null;
-  }, [selectedHost, state.selectedServerId]);
+  }, [hostNameHints, selectedHost, state.selectedServerId]);
   const projectOptions = state.projectOptions;
   const modeOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
@@ -999,6 +1003,7 @@ function HostOptionItem({
     <ComboboxItem
       testID={option.testID}
       label={option.label}
+      description={option.description}
       selected={selected}
       active={active}
       onPress={onPress}
@@ -1079,9 +1084,6 @@ const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
 
   return {
-    multilineInput: {
-      minHeight: 96,
-    },
     readonlyField: {
       flexDirection: "row",
       alignItems: "center",

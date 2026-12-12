@@ -673,6 +673,10 @@ async function expectCompactCommentSheet(page: Page) {
   await expect(page.getByTestId("review-comment-sheet")).toBeVisible();
   await expect(page.getByText("README.md · +2", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Review comment" })).toBeInViewport({ ratio: 1 });
+  // The box fills the sheet's body, not only the three lines a multi-line field starts with.
+  const commentBox = await page.getByTestId("review-comment-input-container").boundingBox();
+  expect(commentBox?.height).toBeGreaterThan(150);
+  await page.screenshot({ path: test.info().outputPath("review-comment-sheet-390.png") });
   for (const action of ["Save", "Cancel"])
     await expect(
       page.getByRole("button", { name: `${action} review comment`, exact: true }),

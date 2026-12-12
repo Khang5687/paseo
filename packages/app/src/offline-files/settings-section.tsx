@@ -171,7 +171,8 @@ export function NumberLimitRow({
         keyboardType="number-pad"
         inputMode="numeric"
         selectTextOnFocus
-        style={styles.numberInput}
+        frameStyle={styles.numberFrame}
+        inputStyle={styles.numberText}
         accessibilityLabel={label}
         testID={testID}
       />
@@ -180,8 +181,10 @@ export function NumberLimitRow({
 }
 
 const styles = StyleSheet.create({
-  numberInput: {
+  numberFrame: {
     width: 96,
+  },
+  numberText: {
     textAlign: "right",
   },
 });

@@ -3893,43 +3893,53 @@ describe("ClaudeAgentSession context window usage", () => {
       },
     ];
 
-    const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
-    const nonPersistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: nonPersistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const nonPersistedSession = await nonPersistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: false },
-    );
-    await nonPersistedSession.run("turn");
-    await nonPersistedSession.close();
+    // Closing a persistSession=false session deletes its transcript; keep that away from the
+    // real ~/.claude.
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-empty-"));
+    const runtimeSettings = { env: { CLAUDE_CONFIG_DIR: emptyConfigDir } };
+    try {
+      const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
+      const nonPersistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: nonPersistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const nonPersistedSession = await nonPersistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: false },
+      );
+      await nonPersistedSession.run("turn");
+      await nonPersistedSession.close();
 
-    expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
+      expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
 
-    const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
-    const persistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: persistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const persistedSession = await persistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: true },
-    );
-    await persistedSession.run("turn");
-    await persistedSession.close();
+      const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
+      const persistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: persistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const persistedSession = await persistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: true },
+      );
+      await persistedSession.run("turn");
+      await persistedSession.close();
 
-    expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+      expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+    } finally {
+      await fs.rm(emptyConfigDir, { recursive: true, force: true });
+    }
   });
 
   test("classifies Claude root-only commands separately from inline skills and hides internal ones", async () => {
@@ -4083,6 +4093,56 @@ describe("ClaudeAgentSession context window usage", () => {
         process.env.CLAUDE_CONFIG_DIR = previousConfigDir;
       }
       await fs.rm(tmpConfigDir, { recursive: true, force: true });
+    }
+  });
+
+  test("close with persistSession=false never searches other project folders", async () => {
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-scan-"));
+    try {
+      const sessionId = "session-elsewhere";
+      // A transcript with this id in another project folder: only a search of every folder
+      // under `projects` finds it, and on a large ~/.claude that search takes many seconds.
+      const otherProjectDir = path.join(configDir, "projects", "-some-other-project");
+      await fs.mkdir(otherProjectDir, { recursive: true });
+      const otherTranscript = path.join(otherProjectDir, `${sessionId}.jsonl`);
+      await fs.writeFile(otherTranscript, '{"type":"summary"}\n', "utf-8");
+
+      const client = new ClaudeAgentClient({
+        logger,
+        queryFactory: createQueryFactoryForTurns([
+          [
+            { type: "system", subtype: "init", session_id: sessionId, permissionMode: "default" },
+            {
+              type: "result",
+              subtype: "success",
+              duration_ms: 10,
+              duration_api_ms: 8,
+              is_error: false,
+              num_turns: 1,
+              result: "done",
+              stop_reason: null,
+              total_cost_usd: 0,
+              usage: {},
+              permission_denials: [],
+              uuid: `${sessionId}-result`,
+              session_id: sessionId,
+            },
+          ],
+        ]),
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings: { env: { CLAUDE_CONFIG_DIR: configDir } },
+      });
+      const session = await client.createSession(
+        { provider: "claude", cwd: "/tmp/paseo-test-claude-scan" },
+        undefined,
+        { persistSession: false },
+      );
+      await session.run("turn");
+      await session.close();
+
+      await expect(fs.readFile(otherTranscript, "utf-8")).resolves.toBe('{"type":"summary"}\n');
+    } finally {
+      await fs.rm(configDir, { recursive: true, force: true });
     }
   });
 
