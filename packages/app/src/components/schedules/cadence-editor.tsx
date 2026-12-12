@@ -115,7 +115,7 @@ export function CadenceEditor({ value, onChange, error, size = "md" }: CadenceEd
           autoCapitalize="none"
           autoCorrect={false}
           spellCheck={false}
-          style={styles.cronInput}
+          monospace
         />
         {feedback}
       </View>
@@ -126,9 +126,6 @@ export function CadenceEditor({ value, onChange, error, size = "md" }: CadenceEd
 const styles = StyleSheet.create((theme) => ({
   stack: {
     gap: theme.spacing[3],
-  },
-  cronInput: {
-    fontFamily: theme.fontFamily.mono,
   },
   preview: {
     fontSize: theme.fontSize.sm,

@@ -88,7 +88,8 @@ function OpenReviewCommentSheet({
         placeholder={t("review.comment.placeholder")}
         initialValue={editor.body}
         onChangeText={onChangeBody}
-        style={styles.input}
+        frameStyle={styles.input}
+        testID="review-comment-input"
       />
     </AdaptiveModalSheet>
   );
@@ -98,6 +99,6 @@ const COMMENT_SNAP_POINTS = ["50%", "90%"];
 
 const styles = StyleSheet.create((theme) => ({
   context: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
-  input: { flex: 1, minHeight: 0, textAlignVertical: "top" },
+  input: { flex: 1, minHeight: 0 },
   actions: { flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: theme.spacing[2] },
 }));
