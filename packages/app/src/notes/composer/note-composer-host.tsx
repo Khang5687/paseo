@@ -359,7 +359,6 @@ function NoteComposerSheet({
             placeholder={t("notes.composer.textPlaceholder")}
             initialValue={initialForm.text}
             onChangeText={setText}
-            style={styles.textInput}
             testID="note-composer-text"
           />
         </Field>
@@ -721,7 +720,7 @@ function CommandWaitFields({
           onChangeText={setCommand}
           autoCapitalize="none"
           autoCorrect={false}
-          style={styles.monoInput}
+          monospace
           testID="note-composer-command"
         />
       </Field>
@@ -869,13 +868,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.medium,
-  },
-  textInput: {
-    minHeight: 88,
-    textAlignVertical: "top",
-  },
-  monoInput: {
-    fontFamily: theme.fontFamily.mono,
   },
   mutedText: {
     color: theme.colors.foregroundMuted,

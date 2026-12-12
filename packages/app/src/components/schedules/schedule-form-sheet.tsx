@@ -536,7 +536,6 @@ function ScheduleFormFields({
           initialValue={state.prompt}
           onChangeText={model.setPrompt}
           placeholder="What should the agent do each run?"
-          style={styles.multilineInput}
           multiline
           numberOfLines={4}
           textAlignVertical="top"
@@ -1085,9 +1084,6 @@ const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
 
   return {
-    multilineInput: {
-      minHeight: 96,
-    },
     readonlyField: {
       flexDirection: "row",
       alignItems: "center",

@@ -361,7 +361,7 @@ function BtwPanel() {
                 blurOnSubmit={false}
                 returnKeyType="send"
                 onSubmitEditing={send}
-                style={styles.replyInput}
+                frameStyle={styles.replyInput}
                 testID="btw-reply-input"
               />
             </View>
