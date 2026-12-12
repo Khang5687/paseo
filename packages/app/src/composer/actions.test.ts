@@ -570,6 +570,125 @@ describe("dispatchComposerAgentMessage", () => {
     ).rejects.toBe(transportError);
   });
 
+  describe("when the send loses its answer after the message left", () => {
+    const lostAnswer = () =>
+      Object.assign(new Error("Transport closed"), { outcome: "unknown" as const });
+    const sentTexts = (stream: FakeStream) =>
+      [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])].flatMap((item) =>
+        item.kind === "user_message" ? [item.text] : [],
+      );
+
+    it("keeps a message the host ran instead of handing it back to be sent again", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+      const stream = createFakeStream();
+      const checked: string[] = [];
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "run once",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async (clientMessageId) => {
+          checked.push(clientMessageId);
+          return "delivered";
+        },
+      });
+
+      expect(checked).toEqual([client.calls[0]!.options.messageId]);
+      expect(sentTexts(stream)).toEqual(["run once"]);
+    });
+
+    it("leaves a message the host queued to the queue", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+      const stream = createFakeStream();
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "queued behind the turn",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async () => "queued",
+      });
+
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    it("fails the send when the host never got the message", async () => {
+      const error = lostAnswer();
+      const client = createFakeSendClient({ rejection: error });
+      const stream = createFakeStream();
+
+      await expect(
+        dispatchComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "never arrived",
+          attachments: [],
+          uploadImages: passthroughUploadImages,
+          submission: stream,
+          checkDelivery: async () => "missing",
+        }),
+      ).rejects.toBe(error);
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    it("does not ask the host about a send it refused", async () => {
+      const refusal = new Error("Agent not found");
+      const client = createFakeSendClient({ rejection: refusal });
+      let asked = false;
+      const checkDelivery = async () => {
+        asked = true;
+        return "delivered" as const;
+      };
+
+      await expect(
+        dispatchComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "refused",
+          attachments: [],
+          uploadImages: passthroughUploadImages,
+          submission: createFakeStream(),
+          checkDelivery,
+        }),
+      ).rejects.toBe(refusal);
+      expect(asked).toBe(false);
+    });
+
+    it("counts a queued message the host took as queued", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+
+      await expect(
+        enqueueComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "queue me",
+          attachments: [],
+          checkDelivery: async () => "queued",
+        }),
+      ).resolves.toBeUndefined();
+    });
+
+    it("fails a queued message the host never got", async () => {
+      const error = lostAnswer();
+      const client = createFakeSendClient({ rejection: error });
+
+      await expect(
+        enqueueComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "queue me",
+          attachments: [],
+          checkDelivery: async () => "missing",
+        }),
+      ).rejects.toBe(error);
+    });
+  });
+
   it("sends text + uploaded images + structured attachments without inlining base64 and appends user_message to the tail when head is empty", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();

@@ -149,6 +149,7 @@ import { resolveActiveSendBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
+import { createMessageDeliveryCheck } from "@/composer/submission/host-delivery-check";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import {
   ComposerKeyboardScopeProvider,
@@ -1696,6 +1697,7 @@ function ComposerContentImpl({
             supportsForgeAttachments: supportsForgeSearch,
           }),
           submission: createMessageSubmissionWriter(serverId),
+          checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
           currentProvider: liveProvider ?? null,
           currentModel: sessionState?.agents.get(targetAgentId)?.model ?? null,
           stagedProviderSwitch,
@@ -1787,6 +1789,7 @@ function ComposerContentImpl({
           supportsForgeAttachments: supportsForgeSearch,
         }),
         stagedProviderSwitch: stagedSwitch,
+        checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
           if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);

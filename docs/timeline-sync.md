@@ -435,6 +435,13 @@ the wire. A correlated provider echo records the provider's native identity inte
 dispatching another timeline event. Rewind resolves the wire identity to that provider identity at
 the provider boundary. Daemon-handled prompts follow the same identity rule.
 
+A send can lose its answer after the request left the app: the socket drops, or no reply comes
+before the deadline. The client marks that failure `outcome: "unknown"`, because the host may have
+run the prompt. Handing the text back to the composer then gets it sent twice, so the composer
+keeps the submitted row and, once the host is connected again, asks it: the agent's queue first,
+then the history after the cursor the app had when it sent. Only a message found in neither fails
+the send and goes back to the composer (`packages/app/src/composer/submission/delivery.ts`).
+
 Content matching is limited to the dated compatibility path for daemon timelines created before
 that field existed. Canonical ingestion may match only an explicit unreconciled local candidate;
 the draft-create handoff is the one boundary that also permits the legacy canonical twin to have

@@ -1811,6 +1811,34 @@ test("identifies the request when marking an agent as read times out", async () 
   expect(client.isConnected).toBe(true);
 });
 
+test("a send whose answer never comes has an unknown outcome, since the host may have run it", async () => {
+  useHeartbeatClock();
+  const transport = createMockTransport();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "clsk_send_timeout",
+    reconnect: { enabled: false },
+    livenessHeartbeat: false,
+    transportFactory: () => transport.transport,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  transport.triggerOpen();
+  await connected;
+
+  const outcome = client
+    .sendAgentMessage("agent-1", "hello", { messageId: "msg-1" })
+    .catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(150_000);
+  const error = await outcome;
+  expect(error).toBeInstanceOf(DaemonConnectionError);
+  expect(error).toMatchObject({
+    code: "DAEMON_REQUEST_TIMEOUT",
+    outcome: "unknown",
+    serverId: "srv_test_1",
+  });
+});
+
 test("defaults session RPC waiters to sixty seconds", async () => {
   useHeartbeatClock();
   const logger = createMockLogger();

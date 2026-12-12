@@ -9176,10 +9176,21 @@ export class DaemonClientCore {
       const timeoutHandle =
         timeout > 0
           ? setTimeout(() => {
-              if (waiter) {
-                this.waiters.delete(waiter);
+              if (!waiter) {
+                wrappedReject(timeoutError);
+                return;
               }
-              wrappedReject(timeoutError);
+              this.waiters.delete(waiter);
+              // A request already on the socket may have run on the host: its outcome is
+              // unknown, as when the connection drops after it was sent.
+              wrappedReject(
+                waiter.submitted
+                  ? new DaemonConnectionError(timeoutError.message, timeoutError.code, {
+                      serverId: this.destinationServerId,
+                      outcome: "unknown",
+                    })
+                  : timeoutError,
+              );
             }, timeout)
           : null;
 
