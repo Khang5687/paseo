@@ -1,0 +1,6 @@
+{
+  "pr": 321,
+  "title": "ci(fork-check): install the agent CLIs in the fast job",
+  "untested": "GitHub workflow setup step; proven by the next GitHub-run fork check passing providers/claude/agent.test.ts",
+  "tests": []
+}
