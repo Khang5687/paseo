@@ -270,3 +270,29 @@ test("a provider without session forking is refused before anything runs", async
   ).rejects.toThrow("cannot fork");
   expect(sourceSession.prompts).toEqual(["remember the plan"]);
 });
+
+test("asking a chat that has not started yet says so in plain words", async () => {
+  const { client, manager } = await scenario();
+  const createSession = client.createSession.bind(client);
+  client.createSession = async (config) => {
+    const session = await createSession(config);
+    // No native session yet: nothing to persist and no session id to fall back on.
+    session.describePersistence = () => null;
+    session.getRuntimeInfo = async () => ({
+      provider: "codex",
+      sessionId: null,
+      model: null,
+      modeId: null,
+    });
+    return session;
+  };
+  const fresh = await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {
+    workspaceId: undefined,
+  });
+
+  // The copy starts from forkAgentSession, so its refusal is the text the asker sees.
+  await expect(manager.forkAgentSession(fresh.id)).rejects.toThrow(
+    "This chat has not started yet, so there is nothing to ask about.",
+  );
+  await manager.closeAgent(fresh.id);
+});
