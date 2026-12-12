@@ -42,10 +42,16 @@ app: it sends its local midnight, Monday, the 1st of the month and the last seve
 numbers follow the device's time zone. An hour row counts in a period when its hour starts inside
 it, as on the Spend page.
 
+All time reads every stored hour, one month at a time with a pause between months so the daemon
+keeps answering. The result is kept until the file changes (size or time of the file or its `-wal`).
+On a year of busy fake data (394k rows) the first read takes about 1.2 s, with no pause over 0.12 s;
+later reads take about 40 ms.
+
 ## Gating
 
-`server_info.features.usageStore` is true only when the store file exists on that host when the
-client connects. Without it the sidebar row (and the More sheet row on the phone) is hidden and
+`server_info.features.usageStore` is true only while the store file exists on that host. The daemon
+checks the file at start and then once a minute, and sends the new server info to every client when
+it appears or goes. Without it the sidebar row (and the More sheet row on the phone) is hidden and
 there is no error. The store holds every machine's numbers, so the app asks only the first host that
 has it.
 
@@ -58,11 +64,13 @@ splits, newest limits, runs per day, waits clipping, missing file and tables, re
 By hand with fake data:
 
 1. `node scripts/usage-store-fixture.mjs /tmp/usage.db` writes 120 days of made-up rows.
-2. `npm run build:server`, then start a dev daemon on its own home and port:
-   `PASEO_HOME=/tmp/paseo-usage-home PASEO_LISTEN=127.0.0.1:6868 PASEO_USAGE_DB=/tmp/usage.db node packages/server/dist/scripts/supervisor-entrypoint.js`.
-3. Start the web app (`npm run start:expo`), connect to `127.0.0.1:6868`, and open Agent usage in
-   the sidebar (on a phone-width window: More, then Agent usage).
+2. `npm run build:server`, then start a dev daemon on its own home and port (the web app's origin
+   must be allowed):
+   `PASEO_HOME=/tmp/paseo-usage-home PASEO_LISTEN=127.0.0.1:6868 PASEO_CORS_ORIGINS=http://localhost:8081 PASEO_USAGE_DB=/tmp/usage.db node packages/server/dist/scripts/supervisor-entrypoint.js`.
+3. Start the web app (`npm run start:expo`), add `127.0.0.1:6868` with Direct connection, and open
+   Agent usage in the sidebar (on a phone-width window: More, then Agent usage).
 4. You should see the Week total and project rows; switch to Account for the limit cards; open
    Runs, tap a day for its failed runs, and tap "Agents waited on you" for the longest waits.
 
-Remove the file (or point `PASEO_USAGE_DB` at a missing path) and reconnect: the row is gone.
+Move the file away: within a minute the row is gone, without a reconnect. Move it back: the row
+returns within a minute.
