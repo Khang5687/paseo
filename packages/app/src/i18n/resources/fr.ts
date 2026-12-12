@@ -404,6 +404,9 @@ export const fr: TranslationResources = {
     moreMatches_one: "+{{count}} autre résultat",
     moreMatches_other: "+{{count}} autres résultats",
     notReached: "{{host}} injoignable : ses chats n'ont pas été cherchés",
+    asleep: "{{host}} en veille",
+    opensWhenAwake: "S'ouvre quand {{host}} se réveille",
+    searchedCopy: "{{host}} en veille : recherche dans sa copie sur {{holder}}",
     outdated: "{{host}} doit être mis à jour pour chercher dans ses chats",
     limited: "Les {{count}} chats les plus récents de chaque hôte",
     reading:

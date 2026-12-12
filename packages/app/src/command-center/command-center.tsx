@@ -143,6 +143,8 @@ import { useWorkspaceFileSearch } from "./workspace-file-search";
 import { CommandCenterFullscreen } from "./fullscreen";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import MessageSquareText from "lucide-react-native/icons/message-square-text";
+import Moon from "lucide-react-native/icons/moon";
+import { StatusBadge } from "@/components/ui/status-badge";
 import type { CommandCenterMessageResult } from "./results";
 
 const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.foreground }));
@@ -152,6 +154,11 @@ const ThemedChevronRight = withUnistyles(ChevronRight, (theme) => ({
 const ThemedMessageSquareText = withUnistyles(MessageSquareText, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
+const ThemedMoon = withUnistyles(Moon, (theme) => ({
+  size: theme.fontSize.sm,
+  color: theme.colors.foregroundMuted,
+}));
+const ASLEEP_ICON = <ThemedMoon />;
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -1095,6 +1102,7 @@ function MessageResultContent({ result }: { result: CommandCenterMessageResult }
           </View>
         </View>
       </View>
+      {result.asleep ? <StatusBadge label={result.asleep} leading={ASLEEP_ICON} /> : null}
       {result.archived ? <ArchivedBadge /> : null}
     </View>
   );

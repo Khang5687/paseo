@@ -334,6 +334,7 @@ describe("command center message matches", () => {
       ranges: [{ start: 4, length: 8 }],
       moreCount: 0,
       archived: false,
+      asleep: null,
       run: () => undefined,
       openAll: () => undefined,
     };
