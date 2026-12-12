@@ -6889,7 +6889,8 @@ export class AgentManager {
     const persistence =
       live?.persistence ?? toAgentPersistenceHandle(this.clients.keys(), record?.persistence);
     if (!persistence) {
-      throw new Error(`Agent ${agentId} has no provider session to fork yet`);
+      // People see this message as is, so it names no ids.
+      throw new Error("This chat has not started yet, so there is nothing to ask about.");
     }
     const client = this.requireClient(persistence.provider);
     if (!client.forkNativeSession) {
