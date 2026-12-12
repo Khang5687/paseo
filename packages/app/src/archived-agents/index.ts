@@ -10,11 +10,8 @@ export {
   useEmptyWorkspaceArchivedAgents,
   type EmptyWorkspaceArchivedAgents,
 } from "./internal/empty-workspace";
-export {
-  archivedAgentsQueryKey,
-  useCanListArchivedAgents,
-  type WorkspaceRef,
-} from "./internal/use-archived-agents";
+export { archivedAgentsQueryKey } from "./internal/archive-changes";
+export { useCanListArchivedAgents, type WorkspaceRef } from "./internal/use-archived-agents";
 export {
   ARCHIVED_AGENTS_MENU_LIMIT,
   showAllArchivedAgents,

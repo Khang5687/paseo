@@ -78,6 +78,12 @@ export interface CommandCenterSectionsInput {
   archivedAgents?: readonly CommandCenterArchivedAgentResult[];
   /** Host answered for the current query on archived agents; retained rows otherwise filter synchronously. */
   archivedAgentsMatchedByHost?: boolean;
+  /**
+   * The Archived tab's unqueried archived agents or archived workspaces have not answered yet.
+   * Without a query the tab lists nothing until both have, so one list never paints alone and
+   * then moves when the other lands.
+   */
+  archivedListsPending?: boolean;
   /** Additional far-band remote search sources rendered strictly below local sections. */
   farSearchSources?: readonly CommandCenterSearchSource[];
   /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
@@ -209,6 +215,7 @@ function archivedAgentsForTab(
  */
 function archivedTabSections(input: CommandCenterSectionsInput): CommandCenterResultSection[] {
   const hasQuery = Boolean(input.query.trim());
+  if (!hasQuery && input.archivedListsPending) return [];
   const keepUnmatched = !hasQuery || input.archivedMatchedByHost;
   const agents = archivedAgentsForTab(input);
   const workspaces = Array.from(
