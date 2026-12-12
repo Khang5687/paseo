@@ -20,11 +20,21 @@ class FakeRequest {
 }
 
 class FakeObjectStore {
-  constructor(private readonly onPut: (record: unknown) => void) {}
+  constructor(
+    private readonly onPut: (record: unknown) => void,
+    private readonly onGet?: (key: unknown) => unknown,
+  ) {}
 
   put(record: unknown): FakeRequest {
     this.onPut(record);
     const request = new FakeRequest();
+    queueMicrotask(() => request.emit("success"));
+    return request;
+  }
+
+  get(key: unknown): FakeRequest {
+    const request = new FakeRequest();
+    request.result = this.onGet?.(key);
     queueMicrotask(() => request.emit("success"));
     return request;
   }
@@ -69,10 +79,13 @@ describe("indexeddb attachment store", () => {
       configurable: true,
       value: {
         open: () => {
-          const store = new FakeObjectStore((record) => {
-            storedRecord = record;
-            storedRecords.push(record as { id: string; blob?: Blob; chunkCount?: number });
-          });
+          const store = new FakeObjectStore(
+            (record) => {
+              storedRecord = record;
+              storedRecords.push(record as { id: string; blob?: Blob; chunkCount?: number });
+            },
+            (key) => storedRecords.find((record) => record.id === key),
+          );
           const request = new FakeRequest();
           request.result = new FakeDatabase(store);
           queueMicrotask(() => request.emit("success"));
@@ -232,6 +245,27 @@ describe("indexeddb attachment store", () => {
       expect(writable.aborted).toBe(true);
       expect(removed).toEqual(["att_big"]);
       expect(storedRecords).toEqual([]);
+    });
+  });
+
+  it("finds an existing stored Blob by attachment id without reading all bytes", async () => {
+    const store = createIndexedDbAttachmentStore();
+    await expect(store.find?.({ id: "att_missing" })).resolves.toBeNull();
+
+    await store.save({
+      id: "att_bytes",
+      mimeType: "image/png",
+      fileName: "image.png",
+      source: { kind: "bytes", bytes: new Uint8Array([0, 1, 2, 3]) },
+    });
+
+    await expect(store.find?.({ id: "att_bytes" })).resolves.toMatchObject({
+      id: "att_bytes",
+      mimeType: "image/png",
+      storageType: "web-indexeddb",
+      storageKey: "att_bytes",
+      fileName: "image.png",
+      byteSize: 4,
     });
   });
 });

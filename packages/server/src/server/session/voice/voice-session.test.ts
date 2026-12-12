@@ -142,6 +142,7 @@ function createFakeHost(): FakeVoiceHost {
         provider: "omp",
         config: { systemPrompt: undefined },
       }) as unknown as ManagedAgent,
+    rewriteClosedAgentConfig: async () => {},
     reloadAgentSession: async (agentId, overrides) => {
       reloadedAgentIds.push(agentId);
       reloads.push(overrides);

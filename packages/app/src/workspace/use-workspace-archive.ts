@@ -1,11 +1,11 @@
-import { useCallback, useRef, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
   buildWorktreeArchiveConfirmationMessage,
   confirmRiskyWorktreeArchive,
-  DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS,
+  createWorktreeArchiveWarningLabels,
   readWorktreeArchiveRisk,
   type WorktreeArchiveWarningLabels,
 } from "@/git/worktree-archive-warning";
@@ -13,6 +13,7 @@ import { confirmArchive } from "@/utils/archive-confirm";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { getCurrentWorkspaceArchiveImpact } from "@/workspace/archive-impact";
 import { archiveWorkspaceWithUndo, supportsWorkspaceArchiveUndo } from "@/workspace/archive-undo";
 import {
   archiveWorkspaceOptimistically,
@@ -65,12 +66,16 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     workspaceDirectory,
     name,
     diffStat,
-    warningLabels = DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS,
+    warningLabels: customWarningLabels,
     onArchiveStarted,
     onSetHiding,
   } = input;
   const { t } = useTranslation();
   const toast = useToast();
+  const warningLabels = useMemo(
+    () => customWarningLabels ?? createWorktreeArchiveWarningLabels(t),
+    [customWarningLabels, t],
+  );
   // The archive starts after the host answers and you confirm. By then you may have opened another
   // workspace, so the redirect reads the selection from the latest render.
   const onArchiveStartedRef = useRef(onArchiveStarted);
@@ -111,8 +116,9 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     [onSetHiding, serverId, t, toast, workspaceId],
   );
 
-  // Ask the host what the archive would lose. The sidebar may not have loaded Git status.
-  // `skipPlainConfirm`: you already chose "Archive now" in the save-before-archive box.
+  // Ask the host what the archive would lose (combined with any running agents). The sidebar may
+  // not have loaded Git status. `skipPlainConfirm`: you already chose "Archive now" in the
+  // save-before-archive box.
   const confirmWorktreeArchive = useCallback(
     async (
       context: WorkspaceArchiveConfirmContext,
@@ -134,7 +140,13 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       if (!risk) {
         return null;
       }
-      const confirmation = { workspaceName: name, diffStat, ...risk };
+      const { runningAgentCount } = getCurrentWorkspaceArchiveImpact({ serverId, workspaceId });
+      const confirmation = {
+        workspaceName: name,
+        diffStat,
+        ...risk,
+        ...(runningAgentCount > 0 ? { runningAgentCount } : {}),
+      };
       // A risky worktree gets its own warning; a clean one gets the plain confirmation.
       if (buildWorktreeArchiveConfirmationMessage(confirmation, warningLabels) === null) {
         if (skipPlainConfirm) return { force: false };
@@ -146,7 +158,26 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
       });
       return confirmed ? { force: risk.isDirty === true } : null;
     },
-    [diffStat, name, serverId, t, toast, warningLabels, workspaceDirectory],
+    [diffStat, name, serverId, t, toast, warningLabels, workspaceDirectory, workspaceId],
+  );
+
+  const confirmRunningAgentsArchive = useCallback(
+    async (context: WorkspaceArchiveConfirmContext): Promise<{ force: boolean } | null> => {
+      const { runningAgentCount } = getCurrentWorkspaceArchiveImpact({ serverId, workspaceId });
+      if (runningAgentCount === 0) {
+        return { force: false };
+      }
+      const confirmed = await confirmRiskyWorktreeArchive(
+        {
+          workspaceName: name,
+          runningAgentCount,
+        },
+        warningLabels,
+        { onPromptOpen: context.onAwaitingConfirmation },
+      );
+      return confirmed ? { force: false } : null;
+    },
+    [name, serverId, warningLabels, workspaceId],
   );
 
   const readIsConfirming = useCallback(
@@ -170,7 +201,8 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
 
   const archive = useCallback(() => {
     // Every archive asks first: "save it first?" when a chat still lists open work, then a
-    // worktree after its host reports what removing it would lose.
+    // worktree after its host reports what removing it would lose, or running agents that the
+    // archive stops. Those warnings show even after "Archive now".
     void runWorkspaceArchiveAttempt({
       workspace: { serverId, workspaceId },
       confirm: async (context) => {
@@ -190,6 +222,9 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
         if (step === "stop") return null;
         const skipPlainConfirm = step === "archive-now";
         if (workspaceKind === "worktree") return confirmWorktreeArchive(context, skipPlainConfirm);
+        if (getCurrentWorkspaceArchiveImpact({ serverId, workspaceId }).runningAgentCount > 0) {
+          return confirmRunningAgentsArchive(context);
+        }
         if (skipPlainConfirm) return { force: false };
         context.onAwaitingConfirmation();
         return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
@@ -198,6 +233,7 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     });
   }, [
     archiveWorkspaceRecord,
+    confirmRunningAgentsArchive,
     confirmWorktreeArchive,
     name,
     serverId,

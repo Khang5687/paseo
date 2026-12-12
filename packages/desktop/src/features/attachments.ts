@@ -64,6 +64,10 @@ export interface DesktopAttachmentManager {
     input: { attachmentId?: unknown; sourcePath?: unknown; extension?: unknown },
     windowId?: number,
   ): Promise<AttachmentFileResult>;
+  findManagedAttachmentFile(
+    input: { attachmentId?: unknown; extension?: unknown; path?: unknown },
+    windowId?: number,
+  ): Promise<AttachmentFileResult | null>;
   readManagedFileBase64(input: { path?: unknown }, windowId?: number): Promise<string>;
   readManagedFileRange(
     input: { path?: unknown; offset?: unknown; length?: unknown },
@@ -369,6 +373,38 @@ export function createDesktopAttachmentManager(): DesktopAttachmentManager {
       }
     },
 
+    async findManagedAttachmentFile(input, windowId = DEFAULT_WINDOW_ID) {
+      let targetPath: string;
+      let attachmentId: string | null;
+      if (typeof input.path === "string" && input.path.trim().length > 0) {
+        targetPath = resolveManagedAttachmentPath(input.path);
+        attachmentId = parseAttachmentIdFromPath(targetPath);
+      } else {
+        const normalizedId = normalizeAttachmentId(input.attachmentId);
+        const extension = normalizeExtension(input.extension);
+        targetPath = path.join(attachmentsDirPath(), `${normalizedId}${extension}`);
+        attachmentId = normalizedId;
+      }
+      try {
+        const fileInfo = await stat(targetPath);
+        if (!fileInfo.isFile()) {
+          return null;
+        }
+        if (attachmentId) {
+          touchWindowAttachment(windowId, attachmentId);
+        }
+        return {
+          path: targetPath,
+          byteSize: fileInfo.size,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+    },
+
     async deleteManagedAttachmentFile(input, windowId = DEFAULT_WINDOW_ID) {
       const filePath = resolveManagedAttachmentPath(input.path);
       const attachmentId = parseAttachmentIdFromPath(filePath);
@@ -479,6 +515,13 @@ export function readManagedFileRange(
   windowId?: number,
 ): Promise<Uint8Array> {
   return defaultDesktopAttachmentManager.readManagedFileRange(input, windowId);
+}
+
+export function findManagedAttachmentFile(
+  input: { attachmentId?: unknown; extension?: unknown; path?: unknown },
+  windowId?: number,
+): Promise<AttachmentFileResult | null> {
+  return defaultDesktopAttachmentManager.findManagedAttachmentFile(input, windowId);
 }
 
 export function deleteManagedAttachmentFile(

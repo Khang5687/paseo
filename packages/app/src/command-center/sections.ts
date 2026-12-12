@@ -3,14 +3,16 @@ import {
   buildContributionSections,
   LEADING_SECTION_BAND,
   PINNED_SECTION_BAND,
+  scoreSearchFields,
+  type CommandCenterArchivedAgentResult,
   type CommandCenterContributionResult,
   type CommandCenterFileResult,
   type CommandCenterFootnote,
   type CommandCenterMessageResult,
-  type CommandCenterResult,
   type CommandCenterResultSection,
   type CommandCenterWorkspaceResult,
 } from "./results";
+import { buildFarSearchSourceSections, type CommandCenterSearchSource } from "./search-sources";
 import type { CommandCenterTab } from "./tabs";
 import type { WorkspaceRanker } from "./workspace-search";
 
@@ -35,6 +37,9 @@ export interface CommandCenterMessageMatches {
 export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
   workspaces: string;
+  archived: string;
+  archivedAgents: string;
+  archivedWorkspaces: string;
   files: string;
 }
 
@@ -45,6 +50,8 @@ export interface CommandCenterSectionsInput {
   query: string;
   rankWorkspaces: WorkspaceRanker;
   workspaces: readonly CommandCenterWorkspaceResult[];
+  /** Warm recent archived slice searched synchronously at 0ms in the near band. */
+  warmArchivedWorkspaces?: readonly CommandCenterWorkspaceResult[];
   /**
    * Archived workspaces the hosts found: for the query at root, where there are none without
    * one, and for the archived sub-list, which lists the latest without a query.
@@ -68,7 +75,11 @@ export interface CommandCenterSectionsInput {
   contributions: readonly CommandCenterContribution[];
   files: readonly CommandCenterFileResult[];
   /** The open workspace's archived agents, as its host matched them for the query. */
-  archivedAgents?: readonly CommandCenterResult[];
+  archivedAgents?: readonly CommandCenterArchivedAgentResult[];
+  /** Host answered for the current query on archived agents; retained rows otherwise filter synchronously. */
+  archivedAgentsMatchedByHost?: boolean;
+  /** Additional far-band remote search sources rendered strictly below local sections. */
+  farSearchSources?: readonly CommandCenterSearchSource[];
   /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
   messages?: CommandCenterMessageMatches;
   titles: CommandCenterSectionTitles;
@@ -88,24 +99,66 @@ function recentWorkspacesSection(input: CommandCenterSectionsInput): CommandCent
   };
 }
 
-/** Active matches first; archived ones are appended, so active rows never move when they land. */
+/** Active workspaces only; archived results live in their own section strictly after them. */
 function workspacesSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
   const listed =
     input.query.trim() || input.showBackground
       ? input.workspaces
       : input.workspaces.filter((workspace) => !workspace.background);
-  const active = input.rankWorkspaces(listed, input.query);
-  const archived = input.query.trim()
-    ? input.rankWorkspaces(input.archivedWorkspaces, input.query, {
-        keepUnmatched: input.archivedMatchedByHost,
-      })
-    : [];
   return {
     id: "workspaces",
     band: PINNED_SECTION_BAND,
     rank: 2,
     title: input.titles.workspaces,
-    results: [...active, ...archived],
+    results: input.rankWorkspaces(listed, input.query),
+  };
+}
+
+/**
+ * Archived workspaces: warm local slice matched synchronously first (0px shift on arrival),
+ * followed by deduplicated deep hits from the host.
+ */
+function archivedSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
+  if (!input.query.trim()) {
+    return {
+      id: "archived",
+      band: PINNED_SECTION_BAND,
+      rank: 3,
+      title: input.titles.archived,
+      results: [],
+    };
+  }
+  const warmMatched = input.rankWorkspaces(input.warmArchivedWorkspaces ?? [], input.query, {
+    typoTolerant: true,
+  });
+  const serverById = new Map(
+    input.archivedWorkspaces.map((workspace) => [workspace.id, workspace]),
+  );
+  const enrichedWarm = warmMatched.map((warmRow) => {
+    const serverSource = serverById.get(warmRow.id);
+    if (!serverSource) return warmRow;
+    // Keep the warm row's position (0px shift) while upgrading to the server's fuller agent list.
+    return (
+      input.rankWorkspaces([serverSource], input.query, {
+        keepUnmatched: input.archivedMatchedByHost,
+        typoTolerant: true,
+      })[0] ?? warmRow
+    );
+  });
+  const warmMatchedIds = new Set(warmMatched.map((workspace) => workspace.id));
+  const tailCandidates = input.archivedWorkspaces.filter(
+    (workspace) => !warmMatchedIds.has(workspace.id),
+  );
+  const tailMatched = input.rankWorkspaces(tailCandidates, input.query, {
+    keepUnmatched: input.archivedMatchedByHost,
+    typoTolerant: true,
+  });
+  return {
+    id: "archived",
+    band: PINNED_SECTION_BAND,
+    rank: 3,
+    title: input.titles.archived,
+    results: [...enrichedWarm, ...tailMatched],
   };
 }
 
@@ -132,30 +185,68 @@ function byLatestActivity(
   return (right.activityAt?.getTime() ?? 0) - (left.activityAt?.getTime() ?? 0);
 }
 
-/**
- * The hosts already matched these. Ranking only names the agent a row matched through; the
- * order stays latest archived first.
- */
-function archivedListSection(input: CommandCenterSectionsInput): CommandCenterResultSection {
-  return {
-    id: "archived-workspaces",
-    band: PINNED_SECTION_BAND,
-    rank: 0,
-    // `Array.from` copies before sorting: Hermes has no `toSorted`.
-    results: Array.from(
-      input.rankWorkspaces(input.archivedWorkspaces, input.query, { keepUnmatched: true }),
-    ).sort(byLatestActivity),
-    footnotes: input.archivedFootnote ? [{ text: input.archivedFootnote }] : undefined,
-  };
+function archivedAgentsForTab(
+  input: CommandCenterSectionsInput,
+): readonly CommandCenterArchivedAgentResult[] {
+  const agents = input.archivedAgents ?? [];
+  if (agents.length === 0) return [];
+  const hasQuery = Boolean(input.query.trim());
+  if (!hasQuery || input.archivedAgentsMatchedByHost !== false) return agents;
+  return agents.filter(
+    (agent) =>
+      scoreSearchFields(
+        input.query,
+        { visible: [agent.title], hidden: [] },
+        { typoTolerant: true },
+      ) !== null,
+  );
 }
 
-/** All's preview: the newest few matching chats, then See all. Sits under Workspaces. */
+/**
+ * Inside a workspace with matching archived agents, lists them first under Archived agents and
+ * places Archived workspaces below. Outside a workspace (or when none match), lists only
+ * archived workspaces with no redundant section header.
+ */
+function archivedTabSections(input: CommandCenterSectionsInput): CommandCenterResultSection[] {
+  const hasQuery = Boolean(input.query.trim());
+  const keepUnmatched = !hasQuery || input.archivedMatchedByHost;
+  const agents = archivedAgentsForTab(input);
+  const workspaces = Array.from(
+    input.rankWorkspaces(input.archivedWorkspaces, input.query, {
+      keepUnmatched,
+      typoTolerant: hasQuery,
+    }),
+  ).sort(byLatestActivity);
+  return [
+    {
+      id: "archived-agents",
+      band: PINNED_SECTION_BAND,
+      rank: 0,
+      title: input.titles.archivedAgents,
+      results: agents,
+    },
+    {
+      id: "archived-workspaces",
+      band: PINNED_SECTION_BAND,
+      rank: 1,
+      title: agents.length > 0 ? input.titles.archivedWorkspaces : undefined,
+      // `Array.from` copies before sorting: Hermes has no `toSorted`.
+      results: workspaces,
+      footnotes: input.archivedFootnote ? [{ text: input.archivedFootnote }] : undefined,
+    },
+  ];
+}
+
+/**
+ * All's preview: the newest few matching chats, then See all. Sits under Archived, so its late
+ * answer never moves the rows above it.
+ */
 function messagesSection(messages: CommandCenterMessageMatches): CommandCenterResultSection {
   const preview = messages.results.slice(0, MESSAGE_PREVIEW_LIMIT);
   return {
     id: "messages",
     band: PINNED_SECTION_BAND,
-    rank: 3,
+    rank: 4,
     title: messages.title,
     results: messages.seeAll ? [...preview, messages.seeAll] : preview,
     footnotes: messages.footnotes,
@@ -165,7 +256,7 @@ function messagesSection(messages: CommandCenterMessageMatches): CommandCenterRe
 /**
  * The sections the current Command Center view shows. When a sub-list is active it owns the
  * whole list; otherwise All mixes top-level results and leads with recent workspaces until
- * something is typed, while Workspaces and Actions list their own kind.
+ * something is typed, while Workspaces, Archived, and Actions list their own kind.
  */
 export function buildCommandCenterSections(
   input: CommandCenterSectionsInput,
@@ -173,20 +264,6 @@ export function buildCommandCenterSections(
   if (input.sublist) {
     if (input.sublist.kind === "workspace-files") {
       return [filesSection(input, { hideTitle: true })];
-    }
-    if (input.sublist.kind === "archived-workspaces") {
-      return [archivedListSection(input)];
-    }
-    if (input.sublist.kind === "archived-agents") {
-      // The host matched these, typos forgiven, and they stay latest archived first.
-      return [
-        {
-          id: "archived-agents",
-          band: PINNED_SECTION_BAND,
-          rank: 0,
-          results: input.archivedAgents ?? [],
-        },
-      ];
     }
     if (input.sublist.kind === "messages") {
       // The hosts matched these; they stay newest match first.
@@ -209,11 +286,18 @@ export function buildCommandCenterSections(
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
       if (!input.query.trim()) return [recentWorkspacesSection(input), ...actions];
-      const all = [...actions, workspacesSection(input)];
-      return input.messages ? [...all, messagesSection(input.messages)] : all;
+      const all = [...actions, workspacesSection(input), archivedSection(input)];
+      if (input.messages) all.push(messagesSection(input.messages));
+      return [...all, ...buildFarSearchSourceSections(input.farSearchSources ?? [])];
     }
-    case "workspaces":
-      return [workspacesSection(input)];
+    case "workspaces": {
+      const farSections = input.query.trim()
+        ? buildFarSearchSourceSections(input.farSearchSources ?? [])
+        : [];
+      return [workspacesSection(input), archivedSection(input), ...farSections];
+    }
+    case "archived":
+      return archivedTabSections(input);
     case "actions":
       return buildContributionSections(input.contributions, input.query, {
         includeQueryOnly: true,

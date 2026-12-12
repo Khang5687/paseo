@@ -37,7 +37,8 @@ One in-app sheet, on every platform (`packages/app/src/workspace/save-before-arc
 confirm dialog has two buttons; this needs three.
 
 - **Save, then archive** (default): the host takes over. The row shows "Saving…".
-- **Archive now**: today's archive. A dirty worktree still gets its warning.
+- **Archive now**: today's archive. A dirty worktree, or running agents the archive would stop,
+  still get their warning.
 - **Cancel**: nothing happens.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
