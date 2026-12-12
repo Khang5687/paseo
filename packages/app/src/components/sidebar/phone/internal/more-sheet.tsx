@@ -37,7 +37,9 @@ import {
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { UsageMoreMenuItem, useOpenSidebarUsage, useUsageInSidebar } from "@/usage";
+import { useUsageStoreHost } from "@/usage-store/use-usage-store-report";
 import {
+  buildAgentUsageRoute,
   buildNotesRoute,
   buildSavedRoute,
   buildSchedulesRoute,
@@ -78,6 +80,7 @@ type MoreBuiltinId = MoreBuiltinItem["id"];
 const MORE_BUILTIN_ROUTES = {
   notes: buildNotesRoute,
   spend: buildSpendRoute,
+  "agent-usage": buildAgentUsageRoute,
   saved: buildSavedRoute,
 } satisfies Record<MoreBuiltinId, () => string>;
 
@@ -148,6 +151,7 @@ export function PhoneMoreSheet({
   const triggerRef = useRef<View | null>(null);
   const openUsage = useOpenSidebarUsage();
   const savedCount = useOfflineFiles()?.length ?? 0;
+  const hasUsageStore = useUsageStoreHost() !== null;
   const { inSidebar: usageInList } = useUsageInSidebar();
   const setCommandCenterOpen = useKeyboardShortcutsStore((state) => state.setCommandCenterOpen);
   const { closeSidebar, onAddProject, onAddHost, onManageHosts, onOpenHostSettings } = actions;
@@ -175,10 +179,13 @@ export function PhoneMoreSheet({
   );
 
   const shown = shownSidebarItems(place);
-  // Saved on this device shows once something is saved, as on the desktop footer.
+  // Saved on this device shows once something is saved, as on the desktop footer; Agent usage
+  // once a connected host has the usage store.
   const builtinItems = shown.filter(
     (item): item is MoreBuiltinItem =>
-      item.kind === "builtin" && (item.id !== "saved" || savedCount > 0),
+      item.kind === "builtin" &&
+      (item.id !== "saved" || savedCount > 0) &&
+      (item.id !== "agent-usage" || hasUsageStore),
   );
   const pluginItems = shown.filter((item): item is MorePluginItem => item.kind === "plugin");
 

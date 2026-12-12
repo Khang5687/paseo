@@ -202,6 +202,10 @@ import {
   SpendWarningConfigSchema,
 } from "./spend/schemas.js";
 import {
+  UsageStoreGetReportRequestSchema,
+  UsageStoreGetReportResponseSchema,
+} from "./usage-store/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -5062,6 +5066,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ScriptJobEndRequestSchema,
   SpendGetReportRequestSchema,
   AgentPauseSetRequestSchema,
+  UsageStoreGetReportRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5703,6 +5708,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
+        // COMPAT(usageStore): fork. Daemon reads the usage store (usage_store.get_report) for the
+        // Agent usage page. Sent only while the store file exists on the host.
+        usageStore: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -10143,6 +10151,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ScriptJobEndResponseSchema,
   SpendGetReportResponseSchema,
   AgentPauseSetResponseSchema,
+  UsageStoreGetReportResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;

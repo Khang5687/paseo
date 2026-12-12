@@ -15,7 +15,13 @@ import {
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
-import { buildNewWorkspaceRoute, buildNotesRoute, buildSpendRoute } from "@/utils/host-routes";
+import { useUsageStoreHost } from "@/usage-store/use-usage-store-report";
+import {
+  buildAgentUsageRoute,
+  buildNewWorkspaceRoute,
+  buildNotesRoute,
+  buildSpendRoute,
+} from "@/utils/host-routes";
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -26,7 +32,7 @@ interface SidebarNavRowsProps extends SidebarNavRowProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** The top-level items the user keeps visible, in display order: plugin items and the fork's Notes and Spend. */
+/** The top-level items the user keeps visible, in display order: plugin items and the fork's Notes, Spend and Agent usage. */
 export function useVisibleSidebarNavItems() {
   const { arrangement } = useSidebarArrangement("wide");
   return useMemo(() => shownSidebarItems(arrangement.header), [arrangement]);
@@ -113,7 +119,7 @@ export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
   }, [activeWorkspaceId, activeWorkspaceServerId, onBeforeNavigate]);
 }
 
-// Fork: Notes and Spend rows.
+// Fork: Notes, Spend and Agent usage rows.
 function SidebarNotesRow({ onBeforeNavigate }: SidebarNavRowProps) {
   const { t } = useTranslation();
   const pathname = usePathname();
@@ -154,8 +160,35 @@ function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
   );
 }
 
+/** Shows only while a connected host has the usage store (docs/usage-page.md). */
+function SidebarAgentUsageRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const host = useUsageStoreHost();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildAgentUsageRoute());
+  }, [onBeforeNavigate]);
+
+  if (!host) return null;
+  return (
+    <SidebarHeaderRow
+      icon={builtinSidebarNavIcon("agent-usage")}
+      label={t(builtinSidebarNavLabelKey("agent-usage"))}
+      onPress={handlePress}
+      isActive={pathname === buildAgentUsageRoute()}
+      testID="sidebar-agent-usage"
+      variant="compact"
+    />
+  );
+}
+
 /** A row for each built-in item the wide header holds. */
-const FORK_BUILTIN_ROWS: Record<"notes" | "spend", ComponentType<SidebarNavRowProps>> = {
+const FORK_BUILTIN_ROWS: Record<
+  "notes" | "spend" | "agent-usage",
+  ComponentType<SidebarNavRowProps>
+> = {
   notes: SidebarNotesRow,
   spend: SidebarSpendRow,
+  "agent-usage": SidebarAgentUsageRow,
 };

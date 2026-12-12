@@ -48,6 +48,7 @@ import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/prot
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
+import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -3295,6 +3296,28 @@ export class DaemonClientCore {
       unknownToday: response.unknownToday,
       unknownWeek: response.unknownWeek,
     };
+  }
+
+  /**
+   * What agents cost, their limits, runs and waits, from the host's usage store
+   * (docs/usage-page.md). Null when the store file is gone. Needs `features.usageStore`.
+   */
+  async getUsageStoreReport(
+    input: {
+      todayStartMs: number;
+      weekStartMs: number;
+      monthStartMs: number;
+      dayStartsMs: number[];
+    },
+    requestId?: string,
+  ): Promise<UsageStoreReport | null> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"usage_store.get_report.response">({
+        requestId,
+        message: { type: "usage_store.get_report.request", ...input },
+      });
+    if (response.error) throw new Error(response.error);
+    return response.report;
   }
 
   /** Pauses a chat after its turn, or resumes it (docs/spend.md). Needs `features.spend`. */

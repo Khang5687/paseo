@@ -1,5 +1,6 @@
 import type { LucideIcon } from "lucide-react-native";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import ChartColumn from "lucide-react-native/icons/chart-column";
 import CircleGauge from "lucide-react-native/icons/circle-gauge";
 import HardDriveDownload from "lucide-react-native/icons/hard-drive-download";
 import NotebookPen from "lucide-react-native/icons/notebook-pen";
@@ -16,7 +17,7 @@ export type SidebarSection = PluginSidebarSection;
  * (Add project and the Hosts, Help and support, Settings icons) is fixed.
  */
 export const BUILTIN_SIDEBAR_ITEM_IDS = {
-  header: ["new-workspace", "search", "schedules", "notes", "spend"],
+  header: ["new-workspace", "search", "schedules", "notes", "spend", "agent-usage"],
   footer: ["saved", "usage"],
 } as const satisfies Record<SidebarSection, readonly string[]>;
 
@@ -53,6 +54,7 @@ const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarItemId, string> = {
   schedules: "sidebar.sections.schedules",
   notes: "sidebar.sections.notes",
   spend: "sidebar.sections.spend",
+  "agent-usage": "sidebar.sections.agentUsage",
   usage: "sidebar.footer.usage",
   saved: "sidebar.footer.saved",
 };
@@ -68,6 +70,7 @@ const BUILTIN_ICONS: Record<BuiltinSidebarItemId, LucideIcon> = {
   schedules: CalendarClock,
   notes: NotebookPen,
   spend: Wallet,
+  "agent-usage": ChartColumn,
   usage: CircleGauge,
   saved: HardDriveDownload,
 };
@@ -87,6 +90,7 @@ const BUILTIN_SHORTCUT_ACTIONS: Record<BuiltinSidebarItemId, string | null> = {
   schedules: null,
   notes: null,
   spend: null,
+  "agent-usage": null,
   usage: null,
   saved: null,
 };

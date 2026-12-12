@@ -205,6 +205,7 @@ import {
   type ScriptJobs,
 } from "./agent/script-jobs/index.js";
 import { SpendTracker, type SpendWarningEvent } from "./spend/tracker.js";
+import { resolveUsageStorePath, UsageStoreReader } from "./usage-store/reader.js";
 import {
   formatSpendWindow,
   formatUsd,
@@ -305,6 +306,11 @@ interface WebSocketServerConfig {
    * nothing.
    */
   forkUpdatesFeedPath?: string;
+  /**
+   * Fork-only: the usage store the Agent usage page reads (docs/usage-page.md). Defaults to
+   * PASEO_USAGE_DB, else ~/.local/state/agent-home/usage/usage.db; the page hides while it is missing.
+   */
+  usageStorePath?: string;
   monotonicNow?: () => number;
   suspendGapDetector?: SuspendGapDetector;
 }
@@ -861,6 +867,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
   private readonly spendTracker: SpendTracker;
+  private readonly usageStore: UsageStoreReader;
   private readonly github: ForgeService;
   private readonly workspaceGitService: WorkspaceGitService;
   private readonly workspaceAutoName: WorkspaceAutoName;
@@ -1285,6 +1292,13 @@ export class VoiceAssistantWebSocketServer {
     void this.scriptJobs.start().catch((err) => {
       this.logger.warn({ err }, "Failed to restore script jobs");
     });
+    this.usageStore = new UsageStoreReader(resolveUsageStorePath(wsConfig.usageStorePath));
+    // The page appears or goes on every client when the store file does, without a reconnect.
+    void this.usageStore
+      .watch(() => this.broadcastServerInfoUpdate())
+      .catch((err) => {
+        this.logger.warn({ err }, "Failed to check the usage store");
+      });
     this.spendTracker = new SpendTracker({
       paseoHome,
       logger: this.logger.child({ module: "spend" }),
@@ -1686,6 +1700,7 @@ export class VoiceAssistantWebSocketServer {
     this.detachFileCopySender();
     this.forkUpdates.stop();
     await this.scriptJobs.close();
+    this.usageStore.close();
     await this.spendTracker.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
@@ -2298,6 +2313,7 @@ export class VoiceAssistantWebSocketServer {
       forkUpdates: this.forkUpdates,
       scriptJobs: this.scriptJobs,
       spendTracker: this.spendTracker,
+      usageStore: this.usageStore,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -2860,6 +2876,9 @@ export class VoiceAssistantWebSocketServer {
         scriptJobs: true,
         // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
         spend: true,
+        // COMPAT(usageStore): fork-only, the Agent usage page (docs/usage-page.md). True only
+        // while the store file exists, so hosts without it never show the page.
+        usageStore: this.usageStore.available,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.
