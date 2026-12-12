@@ -11,6 +11,8 @@ import {
   navigateToWorkspace,
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
+import { usePanelStore } from "@/stores/panel-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
 import { useCoreActionRuns } from "./provider";
@@ -74,6 +76,10 @@ export function useAppShellActions({
       void openProjectPicker();
     },
     toggleAgentList,
+    showSidebarProject: (projectViewKey) => {
+      useSidebarViewStore.getState().showOnlyProject(projectViewKey);
+      usePanelStore.getState().openAgentListForLayout({ isCompact: isMobile });
+    },
     cycleTheme,
     dispatch: (actionId) => actions.dispatch(actionId),
   };

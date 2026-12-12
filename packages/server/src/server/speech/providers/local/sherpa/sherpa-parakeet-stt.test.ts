@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
 import { SherpaOnnxParakeetSTT } from "./sherpa-parakeet-stt.js";
-import type { SherpaParakeetSttConfig } from "./sherpa-parakeet-stt.js";
-import type { TranscriptionResult } from "../../../speech-provider.js";
+import type { PauseDetector, SherpaParakeetSttConfig } from "./sherpa-parakeet-stt.js";
+import type {
+  StreamingTranscriptionSession,
+  TranscriptionResult,
+} from "../../../speech-provider.js";
 
 function createDeferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -56,6 +59,7 @@ describe("SherpaOnnxParakeetSTT session", () => {
     });
 
     await session.connect();
+    const flush = settle;
 
     session.appendPcm16(Buffer.from([1, 2, 3, 4]));
     session.commit();
@@ -67,15 +71,17 @@ describe("SherpaOnnxParakeetSTT session", () => {
     expect(committed[0]?.previousSegmentId).toBeNull();
     expect(committed[1]?.previousSegmentId).toBe(committed[0]?.segmentId);
 
+    // Decodes run one at a time, in commit order.
+    await flush();
+    provider.pending[0]?.resolve({ text: "first", duration: 1 });
+    await flush();
+    provider.pending[1]?.resolve({ text: "second", duration: 1 });
+    await flush();
+
     expect(provider.calls).toEqual([
       { audio: Buffer.from([1, 2, 3, 4]), format: "audio/pcm;rate=16000" },
       { audio: Buffer.from([5, 6, 7, 8]), format: "audio/pcm;rate=16000" },
     ]);
-
-    provider.pending[0]?.resolve({ text: "first", duration: 1 });
-    provider.pending[1]?.resolve({ text: "second", duration: 1 });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-
     expect(transcripts).toHaveLength(2);
     expect(transcripts).toEqual([
       expect.objectContaining({
@@ -90,4 +96,311 @@ describe("SherpaOnnxParakeetSTT session", () => {
       }),
     ]);
   });
+
+  it("sends the opening of an utterance as partials, and only the opening", async () => {
+    vi.useFakeTimers();
+    try {
+      const provider = new TestSherpaOnnxParakeetStt();
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const transcripts: Array<{ segmentId: string; transcript: string; isFinal: boolean }> = [];
+      session.on("transcript", (payload) => {
+        transcripts.push(payload);
+      });
+      await session.connect();
+      // 16 kHz PCM16: 32000 bytes a second, appended in 100 ms frames.
+      const frame = Buffer.alloc(3200, 1);
+      const speak = async (frames: number) => {
+        for (let index = 0; index < frames; index += 1) {
+          session.appendPcm16(frame);
+          await vi.advanceTimersByTimeAsync(100);
+        }
+      };
+
+      await speak(3);
+      expect(provider.calls).toHaveLength(0);
+      await speak(1);
+      expect(provider.calls.map((call) => call.audio.length)).toEqual([12800]);
+      provider.pending[0]?.resolve({ text: "Wait, run", duration: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transcripts).toEqual([
+        expect.objectContaining({ transcript: "Wait, run", isFinal: false }),
+      ]);
+
+      // One decode every 300 ms or more, and none past the opening 2.5 s.
+      await speak(40);
+      expect(provider.calls.length).toBeGreaterThan(2);
+      expect(provider.calls.length).toBeLessThanOrEqual(8);
+      expect(Math.max(...provider.calls.map((call) => call.audio.length))).toBeLessThanOrEqual(
+        80000,
+      );
+
+      // A partial decode that finishes after the utterance ended is not sent.
+      const callsBefore = provider.calls.length;
+      session.commit();
+      for (const pending of provider.pending.slice(1, callsBefore)) {
+        pending.resolve({ text: "late opening", duration: 1 });
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      expect(transcripts.some((entry) => entry.transcript === "late opening")).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("decodes a long utterance in pieces of 20 s or less, cut where it is quiet", async () => {
+    const provider = new ScriptedParakeetStt();
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const transcripts: Array<{ transcript: string; isFinal: boolean }> = [];
+    session.on("transcript", (payload) => {
+      transcripts.push({ transcript: payload.transcript, isFinal: payload.isFinal });
+    });
+    await session.connect();
+
+    // 50 s of loud speech at 16 kHz, quiet for 100 ms at 17 s and at 34 s.
+    for (let frame = 0; frame < 500; frame += 1) {
+      session.appendPcm16(pcmFrame(frame === 170 || frame === 340 ? 0 : 3000));
+    }
+    await settle();
+    session.commit();
+    await settle();
+
+    const decodes = provider.calls.filter((call) => call.audio.length > OPENING_BYTES);
+    expect(decodes.map((call) => call.audio.length)).toEqual([
+      // 17.05 s and 34.0 s: inside the quiet frames.
+      545_600, 542_400, 512_000,
+    ]);
+    expect(transcripts).toEqual([
+      { transcript: "piece 1", isFinal: false },
+      { transcript: "piece 1 piece 2", isFinal: false },
+      { transcript: "piece 1 piece 2 piece 3", isFinal: true },
+    ]);
+  });
+
+  it("keeps the other pieces when one piece fails to decode", async () => {
+    const provider = new ScriptedParakeetStt();
+    provider.failOn.add(1);
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const finals: string[] = [];
+    const errors: unknown[] = [];
+    session.on("transcript", (payload) => {
+      if (payload.isFinal) finals.push(payload.transcript);
+    });
+    session.on("error", (error) => errors.push(error));
+    await session.connect();
+
+    for (let frame = 0; frame < 300; frame += 1) {
+      session.appendPcm16(pcmFrame(3000));
+    }
+    await settle();
+    session.commit();
+    await settle();
+
+    expect(finals).toEqual(["piece 2"]);
+    expect(errors).toEqual([]);
+  });
+
+  it("marks a long turn low confidence when the words of its pieces score low, as nonsense does", async () => {
+    // 30 s: one piece and the tail, each with word scores like the Omen's Parakeet gave.
+    const decodeLongTurn = async (logprob: number) => {
+      const provider = new ScriptedParakeetStt();
+      provider.pieceLogprob = logprob;
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const finals: Array<{ transcript: string; isLowConfidence?: boolean; avgLogprob?: number }> =
+        [];
+      session.on("transcript", (payload) => {
+        if (!payload.isFinal) return;
+        const { transcript, isLowConfidence, avgLogprob } = payload;
+        finals.push({ transcript, isLowConfidence, avgLogprob });
+      });
+      await session.connect();
+      for (let frame = 0; frame < 300; frame += 1) {
+        session.appendPcm16(pcmFrame(3000));
+      }
+      await settle();
+      session.commit();
+      await settle();
+      return finals;
+    };
+
+    // 25 s of speech played backwards scored -0.42 to -0.98 per piece.
+    expect(await decodeLongTurn(-0.6)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: true, avgLogprob: expect.closeTo(-0.6) },
+    ]);
+    // Real talk scored -0.002 to -0.025.
+    expect(await decodeLongTurn(-0.02)).toEqual([
+      { transcript: "piece 1 piece 2", isLowConfidence: false, avgLogprob: expect.closeTo(-0.02) },
+    ]);
+  });
+
+  it("decodes each stretch of talk as soon as a pause ends it, so live text grows while the owner talks", async () => {
+    const provider = new ScriptedParakeetStt({ pauses: true });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    const transcripts: Array<{ transcript: string; isFinal: boolean }> = [];
+    session.on("transcript", (payload) => {
+      transcripts.push({ transcript: payload.transcript, isFinal: payload.isFinal });
+    });
+    await session.connect();
+
+    await talk(session, [3, 0.4, 4, 0.4, 3]);
+    // Two pieces are decoded before the turn ends, each as its pause began.
+    expect(pieceDecodes(provider)).toEqual([3.1, 4.4]);
+    expect(transcripts).toEqual([
+      { transcript: "opening", isFinal: false },
+      { transcript: "piece 1", isFinal: false },
+      { transcript: "piece 1 piece 2", isFinal: false },
+    ]);
+
+    session.commit();
+    await settle();
+    expect(pieceDecodes(provider)).toEqual([3.1, 4.4, 3.3]);
+    expect(transcripts.at(-1)).toEqual({ transcript: "piece 1 piece 2 piece 3", isFinal: true });
+  });
+
+  it("keeps a stretch shorter than a second for the next piece", async () => {
+    const provider = new ScriptedParakeetStt({ pauses: true });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    await session.connect();
+
+    await talk(session, [0.5, 0.4, 3, 0.4]);
+    expect(pieceDecodes(provider)).toEqual([4]);
+  });
+
+  it("judges a short turn decoded in pieces only by whether it has text, as when decoded whole", async () => {
+    const decodeTurn = async (stretches: number[]) => {
+      const provider = new ScriptedParakeetStt({ pauses: true });
+      // Short real commands scored as low as -0.47.
+      provider.pieceLogprob = -0.45;
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const finals: Array<{ isLowConfidence?: boolean }> = [];
+      session.on("transcript", (payload) => {
+        if (payload.isFinal) finals.push({ isLowConfidence: payload.isLowConfidence });
+      });
+      await session.connect();
+      await talk(session, stretches);
+      session.commit();
+      await settle();
+      return finals;
+    };
+
+    expect(await decodeTurn([3, 0.4, 3, 0.4])).toEqual([{ isLowConfidence: false }]);
+    // 20 s or more: the words decide, as for any long turn.
+    expect(await decodeTurn([6, 0.4, 6, 0.4, 6, 0.4, 3])).toEqual([{ isLowConfidence: true }]);
+  });
+
+  it("cuts by length only when the pause detector cannot start", async () => {
+    const provider = new ScriptedParakeetStt({
+      createPauseDetector: () => {
+        throw new Error("no Silero model");
+      },
+    });
+    const session = provider.createSession({ logger: pino({ level: "silent" }) });
+    await session.connect();
+
+    await talk(session, [3, 0.4, 3]);
+    session.commit();
+    await settle();
+    expect(pieceDecodes(provider)).toEqual([6.4]);
+  });
 });
+
+const OPENING_BYTES = 2.5 * 16000 * 2;
+
+/** 100 ms of 16 kHz PCM16 at one level. */
+function pcmFrame(level: number): Buffer {
+  const frame = Buffer.alloc(3200);
+  for (let index = 0; index < 1600; index += 1) {
+    frame.writeInt16LE(index % 2 === 0 ? level : -level, index * 2);
+  }
+  return frame;
+}
+
+async function settle(): Promise<void> {
+  for (let round = 0; round < 20; round += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+/**
+ * Appends talk in 100 ms frames: the stretches alternate between speech and quiet, starting with
+ * speech, each given in seconds.
+ */
+async function talk(session: StreamingTranscriptionSession, stretches: number[]): Promise<void> {
+  for (const [index, seconds] of stretches.entries()) {
+    const level = index % 2 === 0 ? 3000 : 0;
+    for (let frame = 0; frame < Math.round(seconds * 10); frame += 1) {
+      session.appendPcm16(pcmFrame(level));
+      await settle();
+    }
+  }
+}
+
+/** Seconds of audio in each decode longer than the opening, in decode order. */
+function pieceDecodes(provider: ScriptedParakeetStt): number[] {
+  return provider.calls
+    .filter((call) => call.audio.length > OPENING_BYTES)
+    .map((call) => call.audio.length / 32000);
+}
+
+/** A pause begins at the first quiet frame after speech. */
+class QuietFramePauseDetector implements PauseDetector {
+  private talking = false;
+
+  accept(pcm16: Buffer): boolean {
+    const quiet = pcm16.every((byte) => byte === 0);
+    const paused = this.talking && quiet;
+    this.talking = !quiet;
+    return paused;
+  }
+
+  reset(): void {
+    this.talking = false;
+  }
+}
+
+/** Answers each decode at once: openings get "opening", pieces "piece N" in decode order. */
+class ScriptedParakeetStt extends SherpaOnnxParakeetSTT {
+  public readonly calls: Array<{ audio: Buffer }> = [];
+  public readonly failOn = new Set<number>();
+  /** Each piece's words get this score, as Parakeet's per-word log probabilities. */
+  public pieceLogprob: number | undefined;
+  private pieces = 0;
+
+  constructor(
+    options: {
+      pauses?: boolean;
+      createPauseDetector?: SherpaParakeetSttConfig["createPauseDetector"];
+    } = {},
+  ) {
+    super(
+      {
+        engine: { sampleRate: 16000 },
+        createPauseDetector:
+          options.createPauseDetector ??
+          (options.pauses ? () => new QuietFramePauseDetector() : undefined),
+      } as unknown as SherpaParakeetSttConfig,
+      pino({ level: "silent" }),
+    );
+  }
+
+  override async transcribeAudio(audioBuffer: Buffer): Promise<TranscriptionResult> {
+    this.calls.push({ audio: Buffer.from(audioBuffer) });
+    // Parakeet gives no words for silence (`transcribeAudio` skips it by its peak).
+    if (audioBuffer.every((byte) => byte === 0)) {
+      return { text: "", duration: 1, isLowConfidence: true };
+    }
+    if (audioBuffer.length <= OPENING_BYTES) return { text: "opening", duration: 1 };
+    this.pieces += 1;
+    if (this.failOn.has(this.pieces)) throw new Error("decode failed");
+    if (this.pieceLogprob === undefined) return { text: `piece ${this.pieces}`, duration: 1 };
+    const logprobs = [
+      { token: "piece", logprob: this.pieceLogprob },
+      { token: `${this.pieces}`, logprob: this.pieceLogprob },
+    ];
+    return {
+      text: `piece ${this.pieces}`,
+      duration: 1,
+      logprobs,
+      avgLogprob: this.pieceLogprob,
+    };
+  }
+}

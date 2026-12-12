@@ -29,7 +29,7 @@ describe("classifyTerminalWorkerProtocol", () => {
   });
 });
 
-it("drains v6 terminals while v7 adds terminal palette support", () => {
+it("drains v6 terminals while v7 adds terminal palette support and each terminal's chat owner", () => {
   expect(TERMINAL_WORKER_PROTOCOL_VERSION).toBe(7);
   expect(classifyTerminalWorkerProtocol(6)).toBe("previous");
   expect(classifyTerminalWorkerProtocol(5)).toBe("obsolete");

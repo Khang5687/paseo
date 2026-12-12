@@ -1,6 +1,12 @@
 import { memo, useId, useMemo, useRef, useState, type ComponentProps } from "react";
+import { Alert, Platform } from "react-native";
+import { router } from "expo-router";
+import {
+  EnrichedMarkdownText,
+  type LinkLongPressEvent,
+  type LinkPressEvent,
+} from "react-native-enriched-markdown";
 import { useTranslation } from "react-i18next";
-import { EnrichedMarkdownText, type LinkPressEvent } from "react-native-enriched-markdown";
 import { withUnistyles } from "react-native-unistyles";
 import {
   useAssistantFileLinkActions,
@@ -17,8 +23,16 @@ import { useOptionalToast } from "@/contexts/toast-context";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
 import type { Theme } from "@/styles/theme";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
+import { useSaveFileLinkOffline } from "@/offline-files/use-save-offline";
+import { useSavedLinkCopy } from "@/offline-files/use-saved-link-copy";
+import { getFileNameFromPath } from "@/attachments/utils";
+import { copyToClipboard } from "@/utils/copy-to-clipboard";
+import { buildSavedFileRoute } from "@/utils/host-routes";
+import { formatTimeAgo } from "@/utils/time";
 import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
+import { findMarkBackground, markMarkdownSource } from "@/utils/text-mark";
+import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { MarkdownBlockStack } from "./block-stack";
 import { LinkMenu, useLinkMenuLongPress, type LinkMenuSubject } from "./link-menu";
 import { WEB_RENDERERS } from "./renderers";
@@ -31,9 +45,13 @@ import {
 } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
 import { useMarkdownSource, type MarkdownImageContext } from "./images";
+import { useChatNoteContextMenuItems } from "@/chat-notes/context";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
-import { MermaidFence, splitMermaidFences } from "./fence/mermaid";
+import { CodeFence, isRunnableShellFence, isRunnableTaggedShellFence } from "@/code-run/fence";
+import { useCodeRunScope } from "@/code-run/scope";
+import { MermaidFence } from "./fence/mermaid";
+import { splitNativeFences, type FenceSegment } from "./fence/segments";
 
 export type { MarkdownDestinations };
 export type MarkdownSoftBreaks = "break" | "join";
@@ -41,6 +59,19 @@ export type MarkdownSoftBreaks = "break" | "join";
 const ThemedMarkdown = withUnistyles(EnrichedMarkdownText);
 const MD4C_FLAGS = { latexMath: true, hardSoftBreaks: true, admonitions: true };
 const JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...MD4C_FLAGS, hardSoftBreaks: false };
+// A search mark is drawn as `==highlight==`, so the flag is on only while a mark shows: authored
+// `==` stays plain text the rest of the time.
+const MARKED_MD4C_FLAGS = { ...MD4C_FLAGS, highlight: true };
+const MARKED_JOINED_SOFT_BREAKS_MD4C_FLAGS = { ...JOINED_SOFT_BREAKS_MD4C_FLAGS, highlight: true };
+
+function pickMd4cFlags(softBreaks: MarkdownSoftBreaks, marked: boolean) {
+  if (softBreaks === "join") {
+    return marked ? MARKED_JOINED_SOFT_BREAKS_MD4C_FLAGS : JOINED_SOFT_BREAKS_MD4C_FLAGS;
+  }
+  return marked ? MARKED_MD4C_FLAGS : MD4C_FLAGS;
+}
+/** Cheap check before parsing: only a message naming a run host or folder splits on web. */
+const FENCE_RUN_OPTION = /\b(?:host|cwd)=/;
 
 const markdownStyle =
   ({ compact, muted, blockGap }: { compact: boolean; muted: boolean; blockGap: number }) =>
@@ -97,6 +128,25 @@ function pickMarkdownStyle({
   return isCompactLayout ? compactCompactLayoutStyle : compactWideLayoutStyle;
 }
 
+type MarkdownStyleProps = ReturnType<typeof createMarkdownStyles>;
+
+/** The style with the search mark's tint at this step of its fade. */
+function withFindMarkStyle(
+  base: (theme: Theme) => MarkdownStyleProps,
+  opacity: number,
+): (theme: Theme) => MarkdownStyleProps {
+  return (theme) => {
+    const style = base(theme);
+    return {
+      ...style,
+      markdownStyle: {
+        ...style.markdownStyle,
+        highlight: { backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity) },
+      },
+    };
+  };
+}
+
 export interface MarkdownRendererProps extends MarkdownImageContext {
   text: string;
   compact?: boolean;
@@ -115,8 +165,15 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   forgeShorthand?: boolean;
   /** Whether single newlines inside a paragraph break the line (`"break"`, default) or join into one line (`"join"`). */
   softBreaks?: MarkdownSoftBreaks;
+  /**
+   * When the message was written, in ms. A file link then opens the copy saved on this device
+   * after that time instead of fetching the file again (`offline-files/link-copy.ts`).
+   */
+  messageAt?: number;
   /** Stable occurrence identity for workspace image acquisitions across virtualization remounts. */
   occurrenceKey?: string;
+  /** Words a search result jumped to, marked until the mark fades (native). */
+  findMark?: ChatFindMark | null;
 }
 
 /** All Markdown surfaces share the same engine and source adaptation. */
@@ -188,9 +245,26 @@ type ReadMarkdownLink =
   | { kind: "inert" };
 
 /** The text view, with the long press its menu needs on native. */
-function MarkdownText(props: ComponentProps<typeof ThemedMarkdown> & { markdown: string }) {
+function MarkdownText({
+  onSavedCopyLongPress,
+  ...props
+}: ComponentProps<typeof ThemedMarkdown> & {
+  markdown: string;
+  /** Handles a long press for a link with a saved copy; false leaves it to the link menu. */
+  onSavedCopyLongPress?: (event: LinkLongPressEvent) => boolean;
+}) {
   const longPress = useLinkMenuLongPress(props.markdown);
-  return <ThemedMarkdown {...props} {...longPress} />;
+  const onLinkLongPress = useStableEvent((event: LinkLongPressEvent) => {
+    if (onSavedCopyLongPress?.(event)) return;
+    longPress?.onLinkLongPress(event);
+  });
+  return (
+    <ThemedMarkdown
+      {...props}
+      onTouchStart={longPress?.onTouchStart}
+      onLinkLongPress={longPress ? onLinkLongPress : undefined}
+    />
+  );
 }
 
 function resolveHostImageContext(
@@ -225,9 +299,11 @@ const MarkdownPart = memo(function MarkdownPart({
   destinations = "host",
   forgeShorthand = true,
   softBreaks = "break",
+  messageAt,
   commandHints = null,
   occurrenceKey: _occurrenceKey,
   imageOccurrence,
+  findMark = null,
   ...imageContext
 }: MarkdownPartProps & { commandHints?: CommandHints | null }) {
   const httpsOnly = destinations === "https";
@@ -250,9 +326,17 @@ const MarkdownPart = memo(function MarkdownPart({
     },
     imageOccurrence,
   );
+  const markText = findMark?.text ?? null;
+  const markOpacity = findMark?.opacity ?? 0;
+  const shownMarkdown = useMemo(
+    () => (markText === null ? markdown : markMarkdownSource(markdown, markText)),
+    [markdown, markText],
+  );
+  const marked = shownMarkdown !== markdown;
   const { t } = useTranslation();
   const toast = useOptionalToast();
   const [image, setImage] = useState<ImageLightboxSource | null>(null);
+  const findSavedCopy = useSavedLinkCopy();
   // What a link is, for pressing it and for its menu alike.
   const readLink = useStableEvent(({ url, sourceType }: LinkPressEvent): ReadMarkdownLink => {
     if (streaming && url === PENDING_MARKDOWN_LINK) return { kind: "inert" };
@@ -277,6 +361,11 @@ const MarkdownPart = memo(function MarkdownPart({
     } else if (link.kind === "command") {
       commandHints?.insert(link.command);
     } else if (link.kind === "source") {
+      const copy = messageAt === undefined ? null : findSavedCopy(link.source, messageAt);
+      if (copy) {
+        router.push(buildSavedFileRoute(copy.file));
+        return;
+      }
       actions.open(link.source, "preferred");
     }
   });
@@ -297,43 +386,105 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!inspection || !workspace) return null;
     return { kind: "path", source: link.source, inspection, workspace };
   });
+  // A link with a saved copy offers on long press to open or fetch it again; any other link
+  // gets the link menu (`link-menu`). Saving a file for offline use sits in that menu.
+  const saveOffline = useSaveFileLinkOffline();
+  const longPressLink = useStableEvent(({ url }: LinkLongPressEvent): boolean => {
+    const source = linkSource(url);
+    const copy = messageAt === undefined ? null : findSavedCopy(source, messageAt);
+    if (copy) {
+      const time = formatTimeAgo(new Date(copy.file.savedAt));
+      Alert.alert(
+        getFileNameFromPath(copy.file.path) ?? url,
+        undefined,
+        [
+          {
+            text: t("offlineFiles.openSavedCopy", { time }),
+            onPress: () => router.push(buildSavedFileRoute(copy.file)),
+          },
+          {
+            text: t("offlineFiles.downloadAgain"),
+            // A web link downloads through the browser as a tap did before; a host file is
+            // saved again from the host.
+            onPress: () => (copy.web ? actions.open(source, "preferred") : saveOffline(source)),
+          },
+          {
+            text: t("offlineFiles.copyLink"),
+            onPress: () => void copyToClipboard(url).then(() => environment.toast?.copied()),
+          },
+          // Android allows three buttons and closes on a tap outside; iOS needs a Cancel.
+          ...(Platform.OS === "ios"
+            ? [{ text: t("common.actions.cancel"), style: "cancel" as const }]
+            : []),
+        ],
+        { cancelable: true },
+      );
+      return true;
+    }
+    return false;
+  });
   const pressImage = useStableEvent(({ url }: { url: string }) => {
     if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
   });
   const closeImage = useStableEvent(() => setImage(null));
+  // Web offers "Add note" over the browser selection; native has only the selection menu.
+  const noteMenuItems = useChatNoteContextMenuItems();
+  const contextMenuItems = isWeb ? undefined : noteMenuItems;
   const isCompactLayout = useIsCompactFormFactor();
-  const segments = useMemo(
-    () =>
-      isWeb ? [{ kind: "markdown", id: "0", source: markdown }] : splitMermaidFences(markdown),
-    [markdown],
+  // Shell fences leave the library only where a Run control can work.
+  const canRun = useCodeRunScope() !== null;
+  const segments = useMemo<FenceSegment[]>(() => {
+    if (!isWeb) return splitNativeFences(shownMarkdown, canRun ? isRunnableShellFence : null);
+    // The web engine hands a code block only its first info word, so fences naming a run host
+    // or folder leave it to keep `host=`/`cwd=`.
+    const tagged = canRun && FENCE_RUN_OPTION.test(shownMarkdown);
+    return splitNativeFences(shownMarkdown, tagged ? isRunnableTaggedShellFence : null, {
+      diagrams: false,
+    });
+  }, [shownMarkdown, canRun]);
+  const baseStyle = pickMarkdownStyle({ compact, muted, isCompactLayout });
+  const textStyle = useMemo(
+    () => (marked ? withFindMarkStyle(baseStyle, markOpacity) : baseStyle),
+    [baseStyle, marked, markOpacity],
   );
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
       <LinkMenu describeLink={describeLink}>
         <MarkdownBlockStack imageSources={imageSources}>
-          {segments.map((segment) =>
-            segment.kind === "mermaid" ? (
-              <MermaidFence key={`${segment.kind}:${segment.id}`} code={segment.source} />
-            ) : (
+          {segments.map((segment) => {
+            const key = `${segment.kind}:${segment.id}`;
+            if (segment.kind === "mermaid") return <MermaidFence key={key} code={segment.source} />;
+            if (segment.kind === "shell")
+              return (
+                <CodeFence
+                  key={key}
+                  code={segment.source}
+                  language={segment.language}
+                  meta={segment.meta}
+                />
+              );
+            return (
               <MarkdownText
-                key={`${segment.kind}:${segment.id}`}
+                key={key}
                 markdown={segment.source}
-                uniProps={pickMarkdownStyle({ compact, muted, isCompactLayout })}
+                uniProps={textStyle}
                 flavor="github"
                 selectable={selectable}
-                md4cFlags={softBreaks === "join" ? JOINED_SOFT_BREAKS_MD4C_FLAGS : MD4C_FLAGS}
+                md4cFlags={pickMd4cFlags(softBreaks, marked)}
                 linkRecognition={linkRecognition}
                 enableTaskListItemToggle={false}
                 enableLinkPreview={false}
                 enableBlockContextMenu={false}
+                contextMenuItems={contextMenuItems}
                 // JS reveal owns pacing; native fade animation is a separate experiment.
                 streamingAnimation={false}
                 onLinkPress={pressLink}
+                onSavedCopyLongPress={isNative ? longPressLink : undefined}
                 onImagePress={pressImage}
                 renderers={isWeb ? WEB_RENDERERS : undefined}
               />
-            ),
-          )}
+            );
+          })}
         </MarkdownBlockStack>
       </LinkMenu>
       {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}

@@ -46,6 +46,18 @@ export function queuedRow(page: Page, text: string): Locator {
   return queuedRows(page).filter({ hasText: text });
 }
 
+/**
+ * A track longer than three rows starts collapsed; this shows every row. The open state is the
+ * track's own, so a layout switch that remounts the track collapses it again.
+ */
+export async function showAllQueuedRows(page: Page): Promise<void> {
+  const toggle = page.getByTestId("composer-queue-collapse-toggle");
+  await expect(toggle).toHaveText(/^Show (\d+ more|less)$/);
+  if ((await toggle.textContent()) === "Show less") return;
+  await toggle.click();
+  await expect(toggle).toHaveText("Show less");
+}
+
 export async function queueMessage(page: Page, text: string): Promise<void> {
   await fillComposerDraft(page, text);
   await sendDraftToQueue(page);

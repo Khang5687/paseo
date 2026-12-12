@@ -1,5 +1,7 @@
 export type {
   UsageSourceRegistration,
+  UsageSourceAction,
+  UsageSourceReplacement,
   UsageReport,
   UsageWindow,
   UsageBalance,

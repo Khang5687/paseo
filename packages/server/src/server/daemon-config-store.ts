@@ -4,6 +4,7 @@ import {
   savePersistedConfigAsync,
   loadPersistedConfigAsync,
   type PersistedConfig,
+  type PersistedFileCopiesConfig,
 } from "./persisted-config.js";
 import { ProviderOverrideSchema } from "./agent/provider-launch-config.js";
 import {
@@ -20,6 +21,7 @@ import {
 } from "@getpaseo/protocol/messages";
 import type { AgentSkillSelection } from "@getpaseo/protocol/messages";
 import type { SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
+import type { SpendWarningConfig } from "@getpaseo/protocol/spend/schemas";
 import { mergeSpeechSettingsPatch, type SpeechSettingsOwner } from "./speech/speech-settings.js";
 import { resolveDaemonToolsFromMutableConfig } from "./tools-config.js";
 
@@ -48,9 +50,13 @@ interface SupportedMutableConfigPatch {
   providers?: MutableDaemonConfig["providers"];
   removeProviders?: string[];
   metadataGeneration?: Partial<MutableDaemonConfig["metadataGeneration"]>;
+  featureDefaults?: MutableDaemonConfig["featureDefaults"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
+  draftHistoryRetentionDays?: number;
+  spendWarning?: SpendWarningConfig;
+  messageSearchBackfill?: boolean;
   resumeOnStartup?: boolean;
   resumePrompt?: string;
   appendSystemPrompt?: string;
@@ -63,11 +69,33 @@ interface SupportedMutableConfigPatch {
 }
 
 const SPEECH_PERSISTED_PATHS = ["features.dictation", "features.voiceMode"];
+// Read at use time, so changing them must not rebuild the speech providers: a rebuild restarts
+// the local speech worker and stops a live voice session from hearing anything.
+const SPEECH_LIVE_PATHS = [
+  "features.voiceMode.sendMode",
+  "features.voiceMode.listenMode",
+  "features.voiceMode.replyWindowSeconds",
+  "features.voiceMode.sideHelperModel",
+  "features.voiceMode.speechSpeed",
+  "features.voiceMode.sendBeep",
+  "features.voiceMode.noTextWarning",
+  "features.voiceMode.thinkingSound",
+  "features.voiceMode.smartEnd",
+  "features.voiceMode.traceAudio",
+  // Read by the app only: the detector runs on the device.
+  "features.voiceMode.wakeWord",
+  "features.voiceMode.wakeWordThreshold",
+];
 
 interface LoggerLike {
   child(bindings: Record<string, unknown>): LoggerLike;
   info(...args: unknown[]): void;
 }
+
+/** A change to `files.copies`; `null` clears a key back to its default. */
+export type FileCopiesConfigPatch = {
+  [Key in keyof PersistedFileCopiesConfig]?: PersistedFileCopiesConfig[Key] | null;
+};
 
 export interface DaemonConfigChangeDetails {
   removedProviders: readonly string[];
@@ -128,6 +156,22 @@ function deepMerge<T extends Record<string, unknown>>(
   }
 
   return next as T;
+}
+
+/** Feature-default maps are replaced wholesale, so leaving a key out of the patch clears it. */
+function replaceFeatureDefaults(
+  merged: MutableDaemonConfig,
+  patch: SupportedMutableConfigPatch,
+): void {
+  if (patch.featureDefaults !== undefined) {
+    merged.featureDefaults = patch.featureDefaults;
+  }
+  for (const [providerId, providerPatch] of Object.entries(patch.providers ?? {})) {
+    const mergedProvider = merged.providers[providerId];
+    if (providerPatch.featureDefaults !== undefined && mergedProvider) {
+      mergedProvider.featureDefaults = providerPatch.featureDefaults;
+    }
+  }
 }
 
 function omitProvidersFromConfig<T extends { providers?: Record<string, unknown> }>(
@@ -320,11 +364,15 @@ const RELOADABLE_PATHS = [
   "daemon.agentProfiles",
   "app.baseUrl",
   "agents.idleRuntimeCleanup",
+  "agents.draftHistoryRetentionDays",
+  "agents.spendWarning",
+  "agents.messageSearchBackfill",
   "agents.resumeOnStartup",
   "agents.resumePrompt",
   "agents.providers",
   "agents.catalogRefreshTimeoutMs",
   "agents.metadataGeneration",
+  "agents.featureDefaults",
   "agents.skills.selection",
   "pluginsEnabled",
 ] as const;
@@ -353,11 +401,15 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["daemon.agentProfiles", "agentProfiles"],
   ["app.baseUrl", "app.baseUrl"],
   ["agents.idleRuntimeCleanup", "idleRuntimeCleanup"],
+  ["agents.draftHistoryRetentionDays", "draftHistoryRetentionDays"],
+  ["agents.spendWarning", "spendWarning"],
+  ["agents.messageSearchBackfill", "messageSearchBackfill"],
   ["agents.resumeOnStartup", "resumeOnStartup"],
   ["agents.resumePrompt", "resumePrompt"],
   ["agents.providers", "providers"],
   ["agents.catalogRefreshTimeoutMs", "catalogRefreshTimeoutMs"],
   ["agents.metadataGeneration", "metadataGeneration"],
+  ["agents.featureDefaults", "featureDefaults"],
   ["agents.skills.selection", "skills.selection"],
   ["pluginsEnabled", "pluginsEnabled"],
 ]);
@@ -418,6 +470,22 @@ function pickRelayPatch(
       : {}),
   };
   return Object.keys(picked).length > 0 ? { relay: picked } : {};
+}
+
+function pickAgentRuntimePatch(
+  patch: MutableDaemonConfigPatch,
+): Pick<
+  SupportedMutableConfigPatch,
+  "featureDefaults" | "resumeOnStartup" | "resumePrompt" | "idleRuntimeCleanup"
+> {
+  return {
+    ...(patch.featureDefaults !== undefined ? { featureDefaults: patch.featureDefaults } : {}),
+    ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
+    ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
+    ...(patch.idleRuntimeCleanup !== undefined
+      ? { idleRuntimeCleanup: patch.idleRuntimeCleanup }
+      : {}),
+  };
 }
 
 function pickMetadataGenerationPatch(
@@ -522,6 +590,7 @@ function pickToolsPatch(
 function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMutableConfigPatch {
   return {
     ...pickRelayPatch(patch.relay),
+    ...pickAgentRuntimePatch(patch),
     ...pickToolsPatch(patch.tools),
     usage: patch.usage,
     ...(patch.mcp?.injectIntoAgents !== undefined
@@ -539,10 +608,10 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...(patch.enableTerminalAgentHooks !== undefined
       ? { enableTerminalAgentHooks: patch.enableTerminalAgentHooks }
       : {}),
-    ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
-    ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
-    ...(patch.idleRuntimeCleanup !== undefined
-      ? { idleRuntimeCleanup: patch.idleRuntimeCleanup }
+    ...agentHousekeepingPatch(patch),
+    ...(patch.spendWarning !== undefined ? { spendWarning: patch.spendWarning } : {}),
+    ...(patch.messageSearchBackfill !== undefined
+      ? { messageSearchBackfill: patch.messageSearchBackfill }
       : {}),
     ...(patch.appendSystemPrompt !== undefined
       ? { appendSystemPrompt: patch.appendSystemPrompt }
@@ -582,6 +651,16 @@ export function applyMutableProviderConfigToOverrides(
   }
 
   return nextOverrides;
+}
+
+/** Feature values a new agent of `provider` starts with: daemon-wide defaults under the provider's. */
+export function resolveFeatureDefaults(
+  config: MutableDaemonConfig,
+  provider: string,
+): Record<string, boolean | string> | undefined {
+  const providerDefaults = config.providers[provider]?.featureDefaults;
+  if (!config.featureDefaults) return providerDefaults;
+  return { ...config.featureDefaults, ...providerDefaults };
 }
 
 /** Shown models keep their first-picked order; an empty list means show every model. */
@@ -703,6 +782,7 @@ export class DaemonConfigStore {
     if (parsedPatch.skills?.selection !== undefined) {
       merged.skills = { selection: parsedPatch.skills.selection };
     }
+    replaceFeatureDefaults(merged, parsedPatch);
     if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
     const next = MutableDaemonConfigSchema.parse(
       normalizeMetadataGeneration(
@@ -765,8 +845,10 @@ export class DaemonConfigStore {
   }
 
   private speechPersistedChanged(previous: PersistedConfig, next: PersistedConfig): boolean {
-    return diffPaths(previous, next).some((path) =>
-      SPEECH_PERSISTED_PATHS.some((owner) => pathBelongsTo(path, owner)),
+    return diffPaths(previous, next).some(
+      (path) =>
+        SPEECH_PERSISTED_PATHS.some((owner) => pathBelongsTo(path, owner)) &&
+        !SPEECH_LIVE_PATHS.some((live) => pathBelongsTo(path, live)),
     );
   }
 
@@ -884,6 +966,8 @@ export class DaemonConfigStore {
         if (this.passwordOwner && pathBelongsTo(path, "daemon.auth.password")) return false;
         if (path === "$schema" || path === "version") return false;
         if (RELOADABLE_PATHS.some((owner) => pathBelongsTo(path, owner))) return false;
+        // The file copy service reads `files.copies` from disk on use; no restart needed.
+        if (pathBelongsTo(path, "files.copies")) return false;
         if (this.speechOwner && SPEECH_PERSISTED_PATHS.some((owner) => pathBelongsTo(path, owner)))
           return false;
         return !resolved.overrideControlledPaths.some((owner) => pathBelongsTo(path, owner));
@@ -1031,6 +1115,27 @@ export class DaemonConfigStore {
     );
   }
 
+  public readFileCopies(): Promise<PersistedFileCopiesConfig> {
+    return this.enqueue(
+      async () => (await loadPersistedConfigAsync(this.paseoHome, this.logger)).files?.copies ?? {},
+    );
+  }
+
+  public updateFileCopies(patch: FileCopiesConfigPatch): Promise<PersistedFileCopiesConfig> {
+    return this.enqueue(async () => {
+      const persisted = await loadPersistedConfigAsync(this.paseoHome, this.logger);
+      const copies: Record<string, unknown> = { ...persisted.files?.copies };
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null) delete copies[key];
+        else if (value !== undefined) copies[key] = value;
+      }
+      const files = { ...persisted.files, copies: copies as PersistedFileCopiesConfig };
+      await savePersistedConfigAsync(this.paseoHome, { ...persisted, files }, this.logger);
+      this.lastKnownPersisted = { ...this.lastKnownPersisted, files };
+      return files.copies;
+    });
+  }
+
   private async persistConfig(
     patch: Omit<SupportedMutableConfigPatch, "removeProviders">,
     removeProviders: readonly string[],
@@ -1145,12 +1250,16 @@ function mergeMutableAgentPatch(
   patch: Omit<SupportedMutableConfigPatch, "removeProviders">,
   removeProviders: readonly string[],
 ): PersistedConfig["agents"] {
+  const housekeeping = agentHousekeepingPatch(patch);
   if (
     patch.providers === undefined &&
     patch.metadataGeneration === undefined &&
+    patch.featureDefaults === undefined &&
+    patch.spendWarning === undefined &&
     patch.skills === undefined &&
     !hasRestartRecoveryPatch(patch) &&
-    patch.idleRuntimeCleanup === undefined &&
+    Object.keys(housekeeping).length === 0 &&
+    patch.messageSearchBackfill === undefined &&
     removeProviders.length === 0
   ) {
     return persistedAgents;
@@ -1176,16 +1285,36 @@ function mergeMutableAgentPatch(
   if (nextMetadataGeneration) next["metadataGeneration"] = nextMetadataGeneration;
   else delete next["metadataGeneration"];
 
+  writeFeatureDefaults(next, patch.featureDefaults);
+
   if (patch.skills?.selection !== undefined) {
     next["skills"] = { selection: patch.skills.selection };
   }
 
-  Object.assign(next, restartRecoveryPatch(patch));
-  if (patch.idleRuntimeCleanup !== undefined) {
-    next["idleRuntimeCleanup"] = patch.idleRuntimeCleanup;
+  // A partial edit (only the amount) keeps the other spend warning fields on disk.
+  if (patch.spendWarning !== undefined) {
+    next["spendWarning"] = { ...persistedAgents?.spendWarning, ...patch.spendWarning };
+  }
+  if (patch.messageSearchBackfill !== undefined) {
+    next["messageSearchBackfill"] = patch.messageSearchBackfill;
   }
 
+  Object.assign(next, restartRecoveryPatch(patch), housekeeping);
+
   return Object.keys(next).length > 0 ? (next as PersistedConfig["agents"]) : undefined;
+}
+
+/** An empty map removes the persisted key rather than storing `{}`. */
+function writeFeatureDefaults(
+  next: Record<string, unknown>,
+  featureDefaults: SupportedMutableConfigPatch["featureDefaults"],
+): void {
+  if (featureDefaults === undefined) return;
+  if (Object.keys(featureDefaults).length > 0) {
+    next["featureDefaults"] = featureDefaults;
+  } else {
+    delete next["featureDefaults"];
+  }
 }
 
 function mergeMutableDaemonPatch(
@@ -1252,5 +1381,18 @@ function restartRecoveryPatch(patch: SupportedMutableConfigPatch) {
   return {
     ...(patch.resumeOnStartup !== undefined ? { resumeOnStartup: patch.resumeOnStartup } : {}),
     ...(patch.resumePrompt !== undefined ? { resumePrompt: patch.resumePrompt } : {}),
+  };
+}
+/** Host-wide agent cleanup settings that live under `agents` in config.json. */
+function agentHousekeepingPatch(
+  patch: Pick<SupportedMutableConfigPatch, "idleRuntimeCleanup" | "draftHistoryRetentionDays">,
+) {
+  return {
+    ...(patch.idleRuntimeCleanup !== undefined
+      ? { idleRuntimeCleanup: patch.idleRuntimeCleanup }
+      : {}),
+    ...(patch.draftHistoryRetentionDays !== undefined
+      ? { draftHistoryRetentionDays: patch.draftHistoryRetentionDays }
+      : {}),
   };
 }

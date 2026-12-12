@@ -1,14 +1,21 @@
-import { router } from "expo-router";
-import { useCallback, useMemo, useRef } from "react";
+import { router, usePathname } from "expo-router";
+import { useCallback, useMemo, useRef, type ComponentType } from "react";
+import { useTranslation } from "react-i18next";
 import { View, type StyleProp, type ViewStyle } from "react-native";
+import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { canCreateWorktreeForProjectKind } from "@/projects/host-projects";
 import { selectHostFeature } from "@/runtime/host-features";
-import { shownSidebarItems, useSidebarArrangement } from "@/sidebar-nav";
+import {
+  builtinSidebarNavIcon,
+  builtinSidebarNavLabelKey,
+  shownSidebarItems,
+  useSidebarArrangement,
+} from "@/sidebar-nav";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import { selectWorkspace } from "@/stores/session-store-hooks/selectors";
-import { buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { buildNewWorkspaceRoute, buildNotesRoute, buildSpendRoute } from "@/utils/host-routes";
 
 interface SidebarNavRowProps {
   onBeforeNavigate?: () => void;
@@ -19,16 +26,16 @@ interface SidebarNavRowsProps extends SidebarNavRowProps {
   style?: StyleProp<ViewStyle>;
 }
 
-/** The top-level plugin items the user keeps visible, in display order. */
+/** The top-level items the user keeps visible, in display order: plugin items and the fork's Notes and Spend. */
 export function useVisibleSidebarNavItems() {
   const { arrangement } = useSidebarArrangement("wide");
   return useMemo(() => shownSidebarItems(arrangement.header), [arrangement]);
 }
 
 /**
- * Top-level sidebar plugin navigation, ordered and filtered by the user's
+ * Top-level sidebar navigation, ordered and filtered by the user's
  * `sidebarNavItems` preference. Renders nothing — not even the group wrapper —
- * when no plugin items are visible.
+ * when no items are visible.
  */
 export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps) {
   const visibleItems = useVisibleSidebarNavItems();
@@ -38,15 +45,21 @@ export function SidebarNavRows({ style, onBeforeNavigate }: SidebarNavRowsProps)
 
   return (
     <View ref={groupRef} collapsable={false} style={style}>
-      {visibleItems.map((item) => (
-        <PluginSidebarItem
-          key={item.key}
-          group={item.group}
-          section="header"
-          fallbackAnchorRef={groupRef}
-          onBeforeNavigate={onBeforeNavigate}
-        />
-      ))}
+      {visibleItems.map((item) => {
+        if (item.kind === "plugin") {
+          return (
+            <PluginSidebarItem
+              key={item.key}
+              group={item.group}
+              section="header"
+              fallbackAnchorRef={groupRef}
+              onBeforeNavigate={onBeforeNavigate}
+            />
+          );
+        }
+        const Row = FORK_BUILTIN_ROWS[item.id];
+        return <Row key={item.key} onBeforeNavigate={onBeforeNavigate} />;
+      })}
     </View>
   );
 }
@@ -99,3 +112,50 @@ export function useOpenNewWorkspace(onBeforeNavigate?: () => void): () => void {
     );
   }, [activeWorkspaceId, activeWorkspaceServerId, onBeforeNavigate]);
 }
+
+// Fork: Notes and Spend rows.
+function SidebarNotesRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildNotesRoute());
+  }, [onBeforeNavigate]);
+
+  return (
+    <SidebarHeaderRow
+      icon={builtinSidebarNavIcon("notes")}
+      label={t(builtinSidebarNavLabelKey("notes"))}
+      onPress={handlePress}
+      isActive={pathname === buildNotesRoute()}
+      testID="sidebar-notes"
+      variant="compact"
+    />
+  );
+}
+
+function SidebarSpendRow({ onBeforeNavigate }: SidebarNavRowProps) {
+  const { t } = useTranslation();
+  const pathname = usePathname();
+  const handlePress = useCallback(() => {
+    onBeforeNavigate?.();
+    router.push(buildSpendRoute());
+  }, [onBeforeNavigate]);
+
+  return (
+    <SidebarHeaderRow
+      icon={builtinSidebarNavIcon("spend")}
+      label={t(builtinSidebarNavLabelKey("spend"))}
+      onPress={handlePress}
+      isActive={pathname === buildSpendRoute()}
+      testID="sidebar-spend"
+      variant="compact"
+    />
+  );
+}
+
+/** A row for each built-in item the wide header holds. */
+const FORK_BUILTIN_ROWS: Record<"notes" | "spend", ComponentType<SidebarNavRowProps>> = {
+  notes: SidebarNotesRow,
+  spend: SidebarSpendRow,
+};

@@ -7,6 +7,7 @@ import type pino from "pino";
 
 import type {
   SpeechStreamResult,
+  SpeechSynthesisOptions,
   SpeechToTextProvider,
   StreamingTranscriptionSession,
   TextToSpeechProvider,
@@ -26,6 +27,14 @@ import type {
 import { bufferToWorkerBytes, workerBytesToBuffer } from "./worker-bytes.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
+const SLOW_WARN_INTERVAL_MS = 10_000;
+
+export class LocalSpeechWorkerTimeoutError extends Error {
+  constructor(type: string) {
+    super(`Local speech worker request timed out: ${type}`);
+    this.name = "LocalSpeechWorkerTimeoutError";
+  }
+}
 const DEFAULT_IDLE_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_LOCAL_SAMPLE_RATE = 16000;
 const STDERR_TAIL_MAX_CHARS = 8000;
@@ -126,6 +135,8 @@ function summarizeWorkerRequest(message: LocalSpeechWorkerRequest): Record<strin
     case "session.clear":
     case "session.flush":
     case "session.reset":
+    case "session.confirm":
+    case "session.smart_end":
     case "session.close":
       return { sessionId: message.sessionId };
     case "stt.transcribe":
@@ -193,6 +204,8 @@ export class LocalSpeechWorkerClient {
   private inFlightRequests = 0;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly intentionalWorkerCloses = new WeakSet<LocalSpeechWorkerProcess>();
+  private slowSessionRequests = 0;
+  private lastSlowWarnAt = 0;
 
   constructor(options: LocalSpeechWorkerClientOptions) {
     this.config = options.config;
@@ -202,11 +215,15 @@ export class LocalSpeechWorkerClient {
     this.forkWorker = options.forkWorker ?? (() => forkLocalSpeechWorker());
   }
 
-  async synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
+  async synthesizeSpeech(
+    text: string,
+    options?: SpeechSynthesisOptions,
+  ): Promise<SpeechStreamResult> {
     const result = await this.sendRequest<LocalSpeechTtsResult>({
       type: "tts.synthesize",
       config: this.config,
       text,
+      ...(options?.speed !== undefined ? { speed: options.speed } : {}),
     });
     return {
       stream: Readable.from([workerBytesToBuffer(result.audio)]),
@@ -248,37 +265,62 @@ export class LocalSpeechWorkerClient {
   }
 
   appendSessionAudio(sessionId: string, audio: Buffer): void {
-    void this.sendRequest({
+    this.sendSessionRequest(sessionId, {
       type: "session.append",
       sessionId,
       audio: bufferToWorkerBytes(audio),
-    }).catch((err) => {
-      this.emitSessionError(sessionId, err);
     });
   }
 
   commitSession(sessionId: string): void {
-    void this.sendRequest({ type: "session.commit", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+    this.sendSessionRequest(sessionId, { type: "session.commit", sessionId });
   }
 
   clearSession(sessionId: string): void {
-    void this.sendRequest({ type: "session.clear", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+    this.sendSessionRequest(sessionId, { type: "session.clear", sessionId });
   }
 
   flushSession(sessionId: string): void {
-    void this.sendRequest({ type: "session.flush", sessionId }).catch((err) => {
+    this.sendSessionRequest(sessionId, { type: "session.flush", sessionId });
+  }
+
+  resetSession(sessionId: string): void {
+    this.sendSessionRequest(sessionId, { type: "session.reset", sessionId });
+  }
+
+  setSessionSpeechConfirmMs(sessionId: string, confirmMs: number | null): void {
+    this.sendSessionRequest(sessionId, { type: "session.confirm", sessionId, confirmMs });
+  }
+
+  setSessionSmartEnd(sessionId: string, enabled: boolean): void {
+    this.sendSessionRequest(sessionId, { type: "session.smart_end", sessionId, enabled });
+  }
+
+  /**
+   * Session requests are fire-and-forget. A slow answer is not a failure: the worker handles
+   * requests in order, so a long decode delays the ones behind it but still runs them. Turning
+   * that delay into a session error made the voice session reconnect and lose the turn.
+   */
+  private sendSessionRequest(sessionId: string, input: LocalSpeechWorkerRequestInput): void {
+    void this.sendRequest(input).catch((err) => {
+      if (err instanceof LocalSpeechWorkerTimeoutError) {
+        this.noteSlowSessionRequest(sessionId, input.type);
+        return;
+      }
       this.emitSessionError(sessionId, err);
     });
   }
 
-  resetSession(sessionId: string): void {
-    void this.sendRequest({ type: "session.reset", sessionId }).catch((err) => {
-      this.emitSessionError(sessionId, err);
-    });
+  private noteSlowSessionRequest(sessionId: string, type: string): void {
+    this.slowSessionRequests += 1;
+    const now = Date.now();
+    if (now - this.lastSlowWarnAt < SLOW_WARN_INTERVAL_MS) return;
+    this.logger.warn(
+      { sessionId, type, slowRequests: this.slowSessionRequests, timeoutMs: this.requestTimeoutMs },
+      "Local speech worker is slow to answer session requests",
+    );
+    this.lastSlowWarnAt = now;
+    this.slowSessionRequests = 0;
   }
 
   closeSession(sessionId: string): void {
@@ -326,7 +368,7 @@ export class LocalSpeechWorkerClient {
         this.pendingRequests.delete(requestId);
         this.inFlightRequests = Math.max(0, this.inFlightRequests - 1);
         this.scheduleIdleShutdownIfReady();
-        reject(new Error(`Local speech worker request timed out: ${input.type}`));
+        reject(new LocalSpeechWorkerTimeoutError(input.type));
       }, this.requestTimeoutMs);
       this.pendingRequests.set(requestId, {
         resolve: (value) => resolve(value as T),
@@ -432,6 +474,9 @@ export class LocalSpeechWorkerClient {
         return;
       case "session.speech_stopped":
         emitter.emit("speech_stopped");
+        return;
+      case "session.smart_end_verdict":
+        emitter.emit("smart_end_verdict", message.verdict);
         return;
       case "session.error":
         emitter.emit("error", new Error(message.error));
@@ -601,8 +646,8 @@ export class LocalSpeechWorkerClient {
 export class WorkerBackedTextToSpeechProvider implements TextToSpeechProvider {
   constructor(private readonly client: LocalSpeechWorkerClient) {}
 
-  synthesizeSpeech(text: string): Promise<SpeechStreamResult> {
-    return this.client.synthesizeSpeech(text);
+  synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult> {
+    return this.client.synthesizeSpeech(text, options);
   }
 }
 
@@ -751,6 +796,20 @@ class WorkerBackedTurnDetectionSession extends EventEmitter implements TurnDetec
     const sessionId = this.connectedSessionId;
     if (sessionId) {
       this.client.resetSession(sessionId);
+    }
+  }
+
+  setSpeechConfirmMs(ms: number | null): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSpeechConfirmMs(sessionId, ms);
+    }
+  }
+
+  setSmartEnd(enabled: boolean): void {
+    const sessionId = this.connectedSessionId;
+    if (sessionId) {
+      this.client.setSessionSmartEnd(sessionId, enabled);
     }
   }
 

@@ -223,7 +223,7 @@ export function DictationOverlay({
           </Text>
         ) : null}
         {isFailed ? (
-          <Text numberOfLines={2} style={overlayTranscriptTextStyle}>
+          <Text numberOfLines={3} style={overlayTranscriptTextStyle}>
             {errorText
               ? t("message.dictation.failed", { error: errorText })
               : t("message.dictation.failedRetry")}
@@ -355,7 +355,8 @@ const overlayStyles = StyleSheet.create((theme) => ({
     justifyContent: "space-between",
     paddingHorizontal: theme.spacing[4],
     paddingVertical: OVERLAY_VERTICAL_PADDING,
-    height: FOOTER_HEIGHT,
+    // Grows past the footer height when a failure reason needs two lines under the meter.
+    minHeight: FOOTER_HEIGHT,
   },
   cancelButton: {
     width: OVERLAY_BUTTON_SIZE,

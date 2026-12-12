@@ -1,5 +1,6 @@
 import type { ActionDeclined, ActionHandler } from "@/actions";
 import { COMMAND_CENTER_FILES_SUBLIST_ID } from "@/command-center/sublist";
+import { nextWaitingWorkspace } from "@/components/sidebar/jump-targets";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import {
   buildNewWorkspaceRoute,
@@ -23,7 +24,9 @@ export const APP_SHELL_ACTION_IDS = [
   "paseo/theme.cycle",
   "paseo/sidebar.toggle.left",
   "paseo/sidebar.toggle.both",
+  "paseo/sidebar.project.navigate.index",
   "paseo/workspace.navigate.index",
+  "paseo/workspace.waiting.next",
   "paseo/workspace.previous",
   "paseo/workspace.next",
   "paseo/workspace.switcher.next",
@@ -53,6 +56,8 @@ export interface AppShell {
   cycleWorkspaceSwitcher(delta: 1 | -1): boolean;
   openProjectPicker(): void;
   toggleAgentList(): void;
+  /** Filters the sidebar to one project and opens the agent list. */
+  showSidebarProject(projectViewKey: string): void;
   cycleTheme(): void;
   dispatch(actionId: string): boolean;
 }
@@ -71,19 +76,17 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     shell.navigateToWorkspace({ serverId: target.serverId, workspaceId: target.workspaceId });
   }
 
+  function currentWorkspace(): SidebarShortcutWorkspaceTarget | null {
+    const current =
+      shell.selectedWorkspace() ?? parseHostWorkspaceRouteFromPathname(shell.pathname());
+    return current ? { serverId: current.serverId, workspaceId: current.workspaceId } : null;
+  }
+
   function jumpRelative(delta: 1 | -1): void | ActionDeclined {
     const targets = sidebarTargets();
     if (targets.length === 0) return DECLINED;
-    const current =
-      shell.selectedWorkspace() ?? parseHostWorkspaceRouteFromPathname(shell.pathname());
     return jumpTo(
-      getRelativeSidebarShortcutTarget({
-        targets,
-        currentTarget: current
-          ? { serverId: current.serverId, workspaceId: current.workspaceId }
-          : null,
-        delta,
-      }),
+      getRelativeSidebarShortcutTarget({ targets, currentTarget: currentWorkspace(), delta }),
     );
   }
 
@@ -122,10 +125,28 @@ export function createAppShellRuns(shell: AppShell): AppShellRuns {
     // A focused workspace takes both sidebars first; elsewhere only the agent list exists.
     "paseo/sidebar.toggle.left": () => shell.toggleAgentList(),
     "paseo/sidebar.toggle.both": () => shell.toggleAgentList(),
+    "paseo/sidebar.project.navigate.index": ({ index }) => {
+      if (index === undefined) return DECLINED;
+      const project =
+        useKeyboardShortcutsStore.getState().sidebarShortcutProjects[index - 1] ?? null;
+      if (!project) return DECLINED;
+      shell.showSidebarProject(project.projectViewKey);
+      // On a phone the list is the destination: you look before you open (the chip marks the chat).
+      if (project.lastChat && !shell.isMobile()) {
+        shell.navigateToWorkspace(project.lastChat);
+      }
+    },
     "paseo/workspace.navigate.index": ({ index }) => {
       if (index === undefined) return DECLINED;
       return jumpTo(sidebarTargets()[index - 1] ?? null);
     },
+    "paseo/workspace.waiting.next": () =>
+      jumpTo(
+        nextWaitingWorkspace(
+          useKeyboardShortcutsStore.getState().waitingWorkspaces,
+          currentWorkspace(),
+        ),
+      ),
     "paseo/workspace.previous": () => jumpRelative(-1),
     "paseo/workspace.next": () => jumpRelative(1),
     "paseo/workspace.switcher.next": () => cycleSwitcher(1),

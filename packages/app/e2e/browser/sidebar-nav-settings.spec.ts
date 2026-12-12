@@ -83,7 +83,8 @@ test("Usage is offered once: as the Usage item, or while it is off as the footer
   await page.keyboard.press("Escape");
   await expect(addProjectFlow(page)).toBeHidden();
   await openSidebarNavSettings(page);
-  await expectFooterSettingsKeys(page, ["usage"]);
+  // Fork: Saved on this device is a footer row too.
+  await expectFooterSettingsKeys(page, ["usage", "saved"]);
   await setFooterItemVisible(page, "usage", false);
   await leaveSettings(page);
   await expectFooterSeparator(page, false);
@@ -127,9 +128,30 @@ test.describe("Sidebar items in Appearance settings", () => {
     await expect(page.locator('[data-testid="sidebar-nav-drag-strip"]:visible')).toHaveCount(0);
     await expect(page.locator('[data-testid="sidebar-nav-separator"]:visible')).toHaveCount(0);
 
-    await openSidebarNavSettings(page);
-    await expect(page.getByTestId("sidebar-nav-section-header")).toHaveCount(0);
-    await expect(page.getByTestId("sidebar-nav-section-footer")).toBeVisible();
+    // Fork: Notes and Spend stay rows above the list, so the Header section lists them.
+    await test.step("the Header section lists Notes and Spend", async () => {
+      await openSidebarNavSettings(page);
+      await expect(page.getByTestId("sidebar-nav-section-footer")).toBeVisible();
+      await expectSidebarNavSettingsOrder(page, ["notes", "spend"]);
+      await expectSidebarNavSettingsRow(page, { key: "spend", label: "Spend", visible: true });
+    });
+
+    await test.step("moving Spend up lifts it above Notes in the sidebar", async () => {
+      await moveSidebarNavItemUp(page, "spend");
+      await expectSidebarNavSettingsOrder(page, ["spend", "notes"]);
+      await leaveSettings(page);
+      await expectSidebarOrder(page, ["spend", "notes"]);
+    });
+
+    await test.step("turning Spend off removes it from the sidebar across a reload", async () => {
+      await openSidebarNavSettings(page);
+      await setSidebarNavItemVisible(page, "spend", false);
+      await leaveSettings(page);
+      await expectSidebarItemHidden(page, "spend");
+      await page.reload();
+      await expectSidebarItemHidden(page, "spend");
+      await expect(page.locator('[data-testid="sidebar-notes"]:visible')).toBeVisible();
+    });
   });
 
   test("ignores retired built-in header keys without rendering empty header chrome", async ({
@@ -140,6 +162,9 @@ test.describe("Sidebar items in Appearance settings", () => {
       { key: "history", visible: true },
       { key: "search", visible: false },
       { key: "schedules", visible: false },
+      // Fork: Notes and Spend are top-level items too.
+      { key: "notes", visible: false },
+      { key: "spend", visible: false },
     ]);
     await gotoAppShell(page);
 
@@ -252,7 +277,8 @@ test.describe("Sidebar footer rows in Appearance settings", () => {
       await expect(page.getByTestId("sidebar-nav-section-footer-info")).toHaveAccessibleName(
         "About Footer",
       );
-      await expectFooterSettingsKeys(page, ["usage", syncKey, brokenKey]);
+      // Fork: Saved on this device sits after Usage; it shows in the footer once a file is saved.
+      await expectFooterSettingsKeys(page, ["usage", "saved", syncKey, brokenKey]);
       await leaveSettings(page);
       await expectFooterOrder(page, ["usage", syncKey]);
       await expectFooterIconRow(page, { usageIcon: false });
@@ -263,7 +289,7 @@ test.describe("Sidebar footer rows in Appearance settings", () => {
       await openSidebarNavSettings(page);
       await moveFooterItemUp(page, syncKey);
       await setFooterItemVisible(page, "usage", false);
-      await expectFooterSettingsKeys(page, [syncKey, "usage", brokenKey]);
+      await expectFooterSettingsKeys(page, ["usage", syncKey, "saved", brokenKey]);
       await leaveSettings(page);
       await expectFooterItemHidden(page, "usage");
       await expect(
@@ -282,7 +308,7 @@ test.describe("Sidebar footer rows in Appearance settings", () => {
       await expectFooterIconRow(page, { usageIcon: true });
       await expectFooterSeparator(page, true);
       await openSidebarNavSettings(page);
-      await expectFooterSettingsKeys(page, [syncKey, "usage", brokenKey]);
+      await expectFooterSettingsKeys(page, ["usage", syncKey, "saved", brokenKey]);
     });
   });
 });

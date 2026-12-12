@@ -1,11 +1,31 @@
+import type { AttachmentMetadata } from "@/attachments/types";
 import type { MessageSubmissionWriter } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
+import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import {
   appendSubmittedUserMessage,
   removeSubmittedUserMessage,
   type ProviderSwitchItem,
   type UserMessageItem,
 } from "@/types/stream";
+
+function recordSentMessageImages(serverId: string, agentId: string, message: UserMessageItem) {
+  if (!message.clientMessageId || !message.images) return;
+  const images = message.images.filter(
+    (image): image is AttachmentMetadata => image.storageType !== "daemon-upload",
+  );
+  if (images.length === 0) return;
+  useSentMessageImagesStore.getState().record({
+    serverId,
+    agentId,
+    messageId: message.clientMessageId,
+    images,
+  });
+}
+
+function forgetSentMessageImages(serverId: string, agentId: string, clientMessageId: string) {
+  useSentMessageImagesStore.getState().remove({ serverId, agentId, messageId: clientMessageId });
+}
 
 function appendUntrackedSubmission(
   serverId: string,
@@ -49,10 +69,13 @@ function removeUntrackedSubmission(
 
 function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
   return {
-    begin: (agentId, message, options) =>
-      appendUntrackedSubmission(serverId, agentId, message, options),
+    begin: (agentId, message, options) => {
+      recordSentMessageImages(serverId, agentId, message);
+      appendUntrackedSubmission(serverId, agentId, message, options);
+    },
     accept: () => undefined,
     reject: (agentId, clientMessageId) => {
+      forgetSentMessageImages(serverId, agentId, clientMessageId);
       removeUntrackedSubmission(serverId, agentId, clientMessageId);
       return "rejected";
     },
@@ -68,12 +91,18 @@ export function createMessageSubmissionWriter(serverId: string): MessageSubmissi
     return createUntrackedMessageSubmissionWriter(serverId);
   }
   return {
-    begin: (agentId, message, options) =>
-      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options),
+    begin: (agentId, message, options) => {
+      recordSentMessageImages(serverId, agentId, message);
+      useSessionStore.getState().beginAgentMessageSubmission(serverId, agentId, message, options);
+    },
     accept: (agentId, clientMessageId) =>
       useSessionStore.getState().acceptAgentMessageSubmission(serverId, agentId, clientMessageId),
-    reject: (agentId, clientMessageId) =>
-      useSessionStore.getState().rejectAgentMessageSubmission(serverId, agentId, clientMessageId),
+    reject: (agentId, clientMessageId) => {
+      forgetSentMessageImages(serverId, agentId, clientMessageId);
+      return useSessionStore
+        .getState()
+        .rejectAgentMessageSubmission(serverId, agentId, clientMessageId);
+    },
   };
 }
 
@@ -82,5 +111,6 @@ export function handoffCreatedAgentMessageSubmission(
   agentId: string,
   message: UserMessageItem,
 ): boolean {
+  recordSentMessageImages(serverId, agentId, message);
   return useSessionStore.getState().handoffCreatedAgentUserMessage(serverId, agentId, message);
 }

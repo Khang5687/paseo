@@ -2,6 +2,7 @@ import type { Logger } from "pino";
 
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import type { LocalSpeechModelId } from "./providers/local/config.js";
+import { initializeElevenLabsVoiceTts } from "./providers/elevenlabs/runtime.js";
 import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
@@ -269,10 +270,11 @@ function describeRequestedProviders(providers: RequestedSpeechProviders): {
 function resolveVoiceTtsLabel(
   ttsService: TextToSpeechProvider | null,
   localVoiceTtsProvider: TextToSpeechProvider | null,
-): "unavailable" | "local" | "openai" {
+  requested: RequestedSpeechProviders["voiceTts"]["provider"],
+): "unavailable" | "local" | "openai" | "elevenlabs" {
   if (!ttsService) return "unavailable";
   if (ttsService === localVoiceTtsProvider) return "local";
-  return "openai";
+  return requested === "elevenlabs" ? "elevenlabs" : "openai";
 }
 
 function resolveEffectiveProviderIds(params: {
@@ -281,6 +283,7 @@ function resolveEffectiveProviderIds(params: {
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
   localVoiceTtsProvider: TextToSpeechProvider | null;
+  requestedVoiceTts: RequestedSpeechProviders["voiceTts"]["provider"];
 }): {
   dictationStt: string;
   voiceTurnDetection: string;
@@ -291,7 +294,11 @@ function resolveEffectiveProviderIds(params: {
     dictationStt: params.dictationSttService?.id ?? "unavailable",
     voiceTurnDetection: params.turnDetectionService?.id ?? "unavailable",
     voiceStt: params.sttService?.id ?? "unavailable",
-    voiceTts: resolveVoiceTtsLabel(params.ttsService, params.localVoiceTtsProvider),
+    voiceTts: resolveVoiceTtsLabel(
+      params.ttsService,
+      params.localVoiceTtsProvider,
+      params.requestedVoiceTts,
+    ),
   };
 }
 
@@ -358,6 +365,7 @@ export function createSpeechService(
         requestedProviders,
         availability: {
           openai: getOpenAiSpeechAvailability(openaiConfig),
+          elevenlabs: Boolean(speechConfig?.elevenlabs),
         },
       },
       "Speech provider reconciliation started",
@@ -503,7 +511,13 @@ export function createSpeechService(
     const previousLocalCleanup = localCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
     sttService = nextOpenAiSpeech.sttService;
-    ttsService = nextOpenAiSpeech.ttsService;
+    ttsService =
+      initializeElevenLabsVoiceTts({
+        providers,
+        config: speechConfig?.elevenlabs,
+        localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
+        logger,
+      }) ?? nextOpenAiSpeech.ttsService;
     dictationSttService = nextOpenAiSpeech.dictationSttService;
     localModelConfig = nextLocalSpeech.localModelConfig;
     localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
@@ -518,6 +532,7 @@ export function createSpeechService(
       ttsService,
       dictationSttService,
       localVoiceTtsProvider,
+      requestedVoiceTts: providers.voiceTts.provider,
     });
     const unavailableFeatures = [
       providers.dictationStt.enabled !== false && !dictationSttService ? "dictation.stt" : null,

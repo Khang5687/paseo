@@ -99,7 +99,27 @@ const variants = {
 };
 
 const variant = variants[appVariant] ?? variants.production;
+// Installing an APK sent to the phone needs REQUEST_INSTALL_PACKAGES. Google Play restricts that
+// permission, so only the debug variant declares it, never the store or F-Droid build.
+const installPackages = variant !== variants.production && !isFdroidBuild;
 const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
+
+// Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
+// Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
+// project, not getpaseo's. ./.secrets/eas.json ({ "projectId", "owner" }, gitignored) holds it;
+// without the file the config is upstream's. Only native builds read it: the web export (the
+// desktop app's bundle, built with PASEO_WEB_PLATFORM set) never uses push tokens, and would
+// inline the ids into its JS.
+const forkEasProject = (() => {
+  if (process.env.PASEO_WEB_PLATFORM) return null;
+  const file = path.resolve(__dirname, "./.secrets/eas.json");
+  if (!fs.existsSync(file)) return null;
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (typeof parsed.projectId !== "string" || typeof parsed.owner !== "string") {
+    throw new Error(`${file} needs string "projectId" and "owner" fields.`);
+  }
+  return { projectId: parsed.projectId, owner: parsed.owner };
+})();
 
 export default {
   expo: {
@@ -117,6 +137,10 @@ export default {
       infoPlist: {
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
+        // Documents shows in the Files app as "On My iPhone › Paseo": that is where Download
+        // saves when "Ask where to save" is off.
+        UIFileSharingEnabled: true,
+        LSSupportsOpeningDocumentsInPlace: true,
       },
       bundleIdentifier: variant.packageId,
       ...(variant.googleServiceInfoPlist
@@ -135,7 +159,9 @@ export default {
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
-      permissions: buildProfile.androidPermissions,
+      permissions: installPackages
+        ? [...buildProfile.androidPermissions, "android.permission.REQUEST_INSTALL_PACKAGES"]
+        : buildProfile.androidPermissions,
       package: variant.packageId,
       versionCode: nativeReleaseVersion.androidVersionCode,
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
@@ -204,13 +230,23 @@ export default {
       fdroidBuild: isFdroidBuild,
       profileBuild: isProfileBuild,
       watchdogBuild: isWatchdogBuild,
+      installPackages,
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
+      // Fork-only: the fork build this APK is, so the app can tell when the update feed has a
+      // newer one (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
+      forkBuild: process.env.PASEO_FORK_BUILD_SHA
+        ? {
+            id: process.env.PASEO_FORK_BUILD_ID || null,
+            sha: process.env.PASEO_FORK_BUILD_SHA,
+            builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
+          }
+        : null,
       router: {},
       eas: {
-        projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+        projectId: forkEasProject?.projectId ?? "0e7f65ce-0367-46c8-a238-2b65963d235a",
       },
     },
-    owner: "getpaseo",
+    owner: forkEasProject?.owner ?? "getpaseo",
   },
 };

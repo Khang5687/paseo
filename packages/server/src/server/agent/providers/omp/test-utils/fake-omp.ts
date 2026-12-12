@@ -1,3 +1,8 @@
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import { cp, copyFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path, { basename, join } from "node:path";
+
 import type {
   OmpRuntime,
   OmpRuntimeLaunch,
@@ -11,6 +16,8 @@ import type {
   OmpRpcHostToolResult,
   OmpRpcHostToolUpdate,
   OmpAgentMessage,
+  OmpGoalAction,
+  OmpGoalModeState,
   OmpModel,
   OmpPromptAck,
   OmpRpcSlashCommand,
@@ -21,6 +28,17 @@ import type {
 } from "../rpc-types.js";
 import { buildOmpLaunch } from "../runtime.js";
 import { OMP_BACKGROUND_WORK_STATUS_KEY } from "../integration-extension.js";
+
+let sessionDir: string | undefined;
+let sessionFileCount = 0;
+
+// Each fake session gets its own file path, so one test's first prompt never makes
+// another test's session look persisted.
+function nextFakeSessionFile(sessionId: string): string {
+  sessionDir ??= mkdtempSync(path.join(tmpdir(), "paseo-fake-omp-"));
+  sessionFileCount += 1;
+  return path.join(sessionDir, `${sessionId}-${sessionFileCount}.jsonl`);
+}
 
 type FakeOmpSubagentSubscriptionLevel = "off" | "progress" | "events";
 type FakeOmpSubagentStatus = "pending" | "running" | "completed" | "failed" | "aborted";
@@ -62,6 +80,8 @@ export interface FakeOmpSubagentMessagesResult {
 
 export class FakeOmp implements OmpRuntime {
   readonly recordedLaunches: OmpRuntimeLaunch[] = [];
+  /** The system prompt each launch hands the integration extension, by launch. */
+  readonly recordedSystemPrompts: Array<string | undefined> = [];
   private readonly sessions: FakeOmpSession[] = [];
   private readonly command: [string, ...string[]];
   private readonly queuedCommands: OmpRpcSlashCommand[][] = [];
@@ -88,14 +108,27 @@ export class FakeOmp implements OmpRuntime {
       session: input,
     });
     this.recordedLaunches.push(launch);
+    this.recordedSystemPrompts.push(input.systemPrompt?.trim() || undefined);
+    // OMP refuses `--session` for a file it never wrote.
+    if (launch.session && !existsSync(launch.session)) {
+      throw new Error(`Session "${launch.session}" not found.`);
+    }
     if (launch.model && this.removedModels.has(launch.model)) {
       throw new Error(`Model "${launch.model}" not found`);
     }
     const sessionId =
       (launch.session ? this.sessionIdsByFile.get(launch.session) : undefined) ??
       `omp-session-${++this.nextSessionId}`;
-    const session = new FakeOmpSession(launch, sessionId, this.removedModels);
-    if (!launch.noSession) this.sessionIdsByFile.set(session.state.sessionFile, sessionId);
+    const forkSource = readFlagValue(launch.extraArgs, "--fork");
+    const session = new FakeOmpSession(
+      forkSource
+        ? { ...launch, session: await forkSessionFile(launch, forkSource, sessionId) }
+        : launch,
+      sessionId,
+      this.removedModels,
+    );
+    const sessionFile = session.state.sessionFile;
+    if (!launch.noSession && sessionFile) this.sessionIdsByFile.set(sessionFile, sessionId);
     const queuedCommands = this.queuedCommands.shift();
     if (queuedCommands) session.commands = queuedCommands;
     for (const [level, error] of this.queuedSubagentSubscriptionErrors) {
@@ -141,6 +174,30 @@ export class FakeOmp implements OmpRuntime {
   }
 }
 
+function readFlagValue(args: readonly string[] | undefined, flag: string): string | undefined {
+  const index = args?.indexOf(flag) ?? -1;
+  return index >= 0 ? args?.[index + 1] : undefined;
+}
+
+// Like `omp --fork <source> --session-dir <dir>`: copies the journal and its artifacts directory
+// under a new id, leaving the source alone, and keeps the publish-lock sidecar OMP leaves behind.
+async function forkSessionFile(
+  launch: OmpRuntimeLaunch,
+  source: string,
+  sessionId: string,
+): Promise<string> {
+  const directory = readFlagValue(launch.extraArgs, "--session-dir") ?? launch.cwd;
+  const forkFile = join(directory, `fork_${sessionId}.jsonl`);
+  await copyFile(source, forkFile);
+  await cp(source.slice(0, -".jsonl".length), forkFile.slice(0, -".jsonl".length), {
+    recursive: true,
+  }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  await writeFile(join(directory, `.${basename(forkFile)}.lock.os`), "");
+  return forkFile;
+}
+
 function asyncWorkState(runningJobs: number) {
   return { hasPendingAsyncWork: runningJobs > 0, isSettled: runningJobs === 0 };
 }
@@ -156,6 +213,9 @@ export class FakeOmpSession implements OmpRuntimeSession {
   }> = [];
   readonly compactRequests: Array<{ customInstructions?: string }> = [];
   readonly setAutoCompactionRequests: boolean[] = [];
+  readonly goalRequests: OmpGoalAction[] = [];
+  goalState: OmpGoalModeState | null = null;
+  goalError: Error | null = null;
   readonly subagentSubscriptionRequests: FakeOmpSubagentSubscriptionLevel[] = [];
   readonly subagentMessageRequests: FakeOmpSubagentMessagesSelector[] = [];
   readonly setModelRequests: Array<{ provider: string; modelId: string }> = [];
@@ -185,6 +245,8 @@ export class FakeOmpSession implements OmpRuntimeSession {
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     cost: 0,
   };
+  refreshCommandsRequestCount = 0;
+  refreshCommandsError: Error | null = null;
   commands: OmpRpcSlashCommand[] = [
     { name: "jobs", subcommands: [{ name: "full" }, { name: "kill" }] },
   ];
@@ -207,6 +269,7 @@ export class FakeOmpSession implements OmpRuntimeSession {
   activeBranchEntryId?: string;
   closed = false;
   state: OmpSessionState;
+  private readonly persistsSession: boolean;
 
   private readonly subscribers = new Set<(event: OmpRuntimeEvent) => void>();
   private readonly stateReports: OmpSessionState[] = [];
@@ -225,6 +288,7 @@ export class FakeOmpSession implements OmpRuntimeSession {
     private readonly removedModels: ReadonlySet<string> = new Set(),
   ) {
     this.environment = launch.env ?? {};
+    this.persistsSession = launch.noSession !== true;
     this.state = {
       model: null,
       thinkingLevel: "medium",
@@ -233,7 +297,8 @@ export class FakeOmpSession implements OmpRuntimeSession {
       autoCompactionEnabled: true,
       fastModeEnabled: false,
       fastModeActive: false,
-      sessionFile: launch.session ?? "/tmp/omp-session",
+      sessionFile:
+        launch.session ?? (launch.fork ? `${launch.fork}.forked` : nextFakeSessionFile(sessionId)),
       sessionId,
       messageCount: 0,
       queuedMessageCount: 0,
@@ -262,6 +327,10 @@ export class FakeOmpSession implements OmpRuntimeSession {
       imageCount: images?.length ?? 0,
       ...(streamingBehavior ? { streamingBehavior: streamingBehavior } : {}),
     });
+    // Like OMP, the session file appears with the first prompt, not at launch.
+    if (this.persistsSession && !existsSync(this.state.sessionFile)) {
+      writeFileSync(this.state.sessionFile, `${JSON.stringify({ type: "session" })}\n`);
+    }
     if (busy) {
       return {};
     }
@@ -313,6 +382,56 @@ export class FakeOmpSession implements OmpRuntimeSession {
     }
   }
 
+  async goal(action: OmpGoalAction): Promise<OmpGoalModeState | null> {
+    this.goalRequests.push(action);
+    if (this.goalError) {
+      throw this.goalError;
+    }
+    switch (action.op) {
+      case "get":
+        return this.goalState;
+      case "create": {
+        const now = Date.now();
+        const existing = this.goalState?.goal;
+        const goal = {
+          id: existing?.id ?? `goal-${this.goalRequests.length}`,
+          objective: action.objective ?? "",
+          status: "active",
+          ...(action.token_budget !== undefined ? { tokenBudget: action.token_budget } : {}),
+          tokensUsed: 0,
+          timeUsedSeconds: 0,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        this.goalState = { enabled: true, mode: "active", goal };
+        this.emit({ type: "goal_updated", goal, state: this.goalState });
+        return this.goalState;
+      }
+      case "pause":
+      case "resume": {
+        if (!this.goalState?.goal) {
+          throw new Error(
+            action.op === "pause" ? "No active goal to pause." : "No paused goal to resume.",
+          );
+        }
+        const status = action.op === "pause" ? "paused" : "active";
+        const goal = { ...this.goalState.goal, status, updatedAt: Date.now() };
+        this.goalState = { enabled: status === "active", mode: "active", goal };
+        this.emit({ type: "goal_updated", goal, state: this.goalState });
+        return this.goalState;
+      }
+      case "drop": {
+        if (!this.goalState?.goal) {
+          throw new Error("No goal to drop.");
+        }
+        const goal = { ...this.goalState.goal, status: "dropped", updatedAt: Date.now() };
+        this.goalState = null;
+        this.emit({ type: "goal_updated", goal, state: { enabled: false, mode: "none" } });
+        return null;
+      }
+    }
+  }
+
   async setAutoCompaction(enabled: boolean): Promise<void> {
     this.setAutoCompactionRequests.push(enabled);
     this.state = {
@@ -347,7 +466,8 @@ export class FakeOmpSession implements OmpRuntimeSession {
     if (report) {
       this.state = report;
     }
-    return this.state;
+    // Real OMP reports the goal mode state alongside the session state.
+    return { ...this.state, goal: this.goalState };
   }
 
   async setFastMode(enabled: boolean): Promise<{ enabled: boolean; active: boolean }> {
@@ -438,6 +558,11 @@ export class FakeOmpSession implements OmpRuntimeSession {
       throw new Error("FakeOmp branch response requires text");
     }
     this.activeBranchEntryId = entryId;
+    // Like OMP, a branch continues in a new session file and leaves the old one as it was.
+    this.state = {
+      ...this.state,
+      sessionFile: `${this.state.sessionFile}.cut-before-${entryId}`,
+    };
     return { text: this.branchResponse.text };
   }
 
@@ -547,6 +672,12 @@ export class FakeOmpSession implements OmpRuntimeSession {
     return this.commands;
   }
 
+  async refreshCommands(): Promise<OmpRpcSlashCommand[]> {
+    this.refreshCommandsRequestCount += 1;
+    if (this.refreshCommandsError) throw this.refreshCommandsError;
+    return this.commands;
+  }
+
   async handoff(customInstructions?: string): Promise<void> {
     this.handoffRequests.push(customInstructions ? { customInstructions } : {});
   }
@@ -572,10 +703,17 @@ export class FakeOmpSession implements OmpRuntimeSession {
 
   finishTurn(
     message: OmpAgentMessage = { role: "assistant", content: [] },
-    flags: { isTerminal?: boolean; awaitingAsyncWork?: boolean } = {},
+    options: { isTerminal?: boolean; awaitingAsyncWork?: boolean } = {},
   ): void {
     this.messages = [...this.messages, message];
-    this.emit({ type: "agent_end", messages: this.messages, ...flags });
+    this.emit({
+      type: "agent_end",
+      messages: this.messages,
+      ...(options.isTerminal === undefined ? {} : { isTerminal: options.isTerminal }),
+      ...(options.awaitingAsyncWork === undefined
+        ? {}
+        : { awaitingAsyncWork: options.awaitingAsyncWork }),
+    });
   }
 
   finishTurnWithEmptyAgentEnd(message: OmpAgentMessage = { role: "assistant", content: [] }): void {
