@@ -1798,7 +1798,7 @@ test(
     await paseo.hosts.add({ connection: `127.0.0.1:${b.port}`, label: "Fleet B" });
     const directory = await online(paseo);
     const workspace = await paseo.workspaces.create({
-      source: { kind: "directory", path: a.staticDir },
+      source: { kind: "directory", path: a.workDir },
     });
     const caller = await workspace.agents.create({
       config: { provider: "claude/claude-test" },
@@ -1817,7 +1817,7 @@ test(
     const destination = await call("create_workspace", {
       serverId,
       isolation: "local",
-      path: b.staticDir,
+      path: b.workDir,
       title: "Destination workspace",
     });
     const createRemote = async (title: string) =>
@@ -1843,7 +1843,7 @@ test(
       agentId: remoteId,
       provider: "claude",
       model: "claude-test",
-      cwd: a.staticDir,
+      cwd: a.workDir,
       workspaceId: workspace.id,
       title: "Local twin",
     });

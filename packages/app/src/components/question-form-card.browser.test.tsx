@@ -250,8 +250,14 @@ describe("QuestionFormCard one-tap answers", () => {
     act(() => card.view.getByRole("button", { name: "Allow for session" }).click());
 
     expect(card.onRespond).toHaveBeenCalledTimes(1);
-    expect(card.submittedAnswers()).toEqual({ Answer: "Allow for session" });
-    expect(card.submittedInput().answerLists).toEqual({ Answer: ["Allow for session"] });
+    expect(card.submittedAnswers()).toEqual({
+      Answer: "Allow for session",
+      [approvalQuestion.question]: "Allow for session",
+    });
+    expect(card.submittedInput().answerLists).toEqual({
+      Answer: ["Allow for session"],
+      [approvalQuestion.question]: ["Allow for session"],
+    });
   });
 
   it("dismisses without answering", () => {
@@ -337,7 +343,12 @@ describe("QuestionFormCard half-filled boxes", () => {
     expect(card.view.queryByRole("button", { name: "Send what I have" })).toBeNull();
     card.check("Codex");
     act(() => card.view.getByRole("button", { name: "Send what I have" }).click());
-    expect(card.submittedAnswers()).toEqual({ Provider: "Codex", Fruits: NO_ANSWER_YET });
+    expect(card.submittedAnswers()).toEqual({
+      Provider: "Codex",
+      "Which provider?": "Codex",
+      Fruits: NO_ANSWER_YET,
+      "Which fruits do you like?": NO_ANSWER_YET,
+    });
   });
 
   it("opens with the host's picks, saves new picks, and takes a newer copy from another device", () => {

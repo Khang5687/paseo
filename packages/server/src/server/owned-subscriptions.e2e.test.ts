@@ -601,24 +601,24 @@ test("directory observations report new entries and release on release and on di
         : [],
     );
   try {
-    await mkdir(path.join(daemon.staticDir, "out"), { recursive: true });
+    await mkdir(path.join(daemon.workDir, "out"), { recursive: true });
     peer = await SubscriptionPeer.connect(daemon.port, "directory-observers");
     await peer.request({
       type: "fs.directory.subscribe.request",
       requestId: "dir-a",
-      cwd: daemon.staticDir,
+      cwd: daemon.workDir,
       path: "out",
     });
     await peer.request({
       type: "fs.directory.subscribe.request",
       requestId: "dir-b",
-      cwd: daemon.staticDir,
+      cwd: daemon.workDir,
       path: "out",
     });
     await peer.request({
       type: "fs.directory.subscribe.request",
       requestId: "dir-missing",
-      cwd: daemon.staticDir,
+      cwd: daemon.workDir,
       path: "missing",
     });
     const snapshots = peer.frames.flatMap((frame) =>
@@ -639,12 +639,10 @@ test("directory observations report new entries and release on release and on di
       subscriptionId: snapshots[0].subscriptionId,
     });
     peer.frames.length = 0;
-    await writeFile(path.join(daemon.staticDir, "out", "clip.mp4"), "video");
+    await writeFile(path.join(daemon.workDir, "out", "clip.mp4"), "video");
     await expect
       .poll(() => directoryUpdates(peer!), { timeout: 5000 })
-      .toEqual([
-        { subscriptionId: snapshots[1].subscriptionId, cwd: daemon.staticDir, path: "out" },
-      ]);
+      .toEqual([{ subscriptionId: snapshots[1].subscriptionId, cwd: daemon.workDir, path: "out" }]);
 
     peer.close();
     await expect.poll(() => workspaceDirectoryObserver.size, { timeout: 5000 }).toBe(0);

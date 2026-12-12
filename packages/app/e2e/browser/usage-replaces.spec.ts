@@ -5,7 +5,6 @@ import { expect, test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { qaScreenshot } from "../support/helpers/context-window";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
-import { openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
 import { seedSidebarFooterPreferences } from "../support/helpers/sidebar-nav-settings";
 import {
@@ -80,7 +79,6 @@ for (const layout of [
       await gotoAppShell(page);
       if (layout.compact) {
         await openCompactSidebar(page);
-        await openPhoneMoreSheet(page);
       }
       await openUsageFromItem(page);
 

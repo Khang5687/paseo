@@ -44,7 +44,7 @@ test("the newest project order wins and reaches every watching device, across re
   // cleanup: false keeps the home for the second daemon; afterEach removes it.
   const first = await createTestPaseoDaemon({ paseoHomeRoot, cleanup: false });
   daemons.add(first);
-  homes.add(first.staticDir);
+  homes.add(first.workDir);
   const phone = await connect(first);
   const mac = await connect(first);
   expect(phone.getLastServerInfoMessage()?.features?.sidebarProjectOrder).toBe(true);
@@ -83,7 +83,7 @@ test("each project's workspace order and the sort keep their own newest stamp", 
   homes.add(paseoHomeRoot);
   const first = await createTestPaseoDaemon({ paseoHomeRoot, cleanup: false });
   daemons.add(first);
-  homes.add(first.staticDir);
+  homes.add(first.workDir);
   const phone = await connect(first);
   const mac = await connect(first);
   expect(phone.getLastServerInfoMessage()?.features?.sidebarWorkspaceOrder).toBe(true);
