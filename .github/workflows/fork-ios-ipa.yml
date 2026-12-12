@@ -122,26 +122,51 @@ jobs:
           plutil -replace CFBundleDisplayName -string "Paseo" "$plist"
           echo "$plist: $(plutil -extract CFBundleDisplayName raw "$plist")"
 
+      # xcodebuild writes to a file (its full output is tens of MB), so the step prints a heartbeat
+      # every 2 minutes: the running script phase, how many files compiled, the busiest processes
+      # and the log's last line. The step's own timeout sits under the job's so the log upload
+      # still runs when it is hit.
       - name: Build unsigned app
         working-directory: packages/app/ios
+        timeout-minutes: 90
         run: |
           workspace="$(ls -d *.xcworkspace | head -n 1)"
           scheme="${workspace%.xcworkspace}"
           log="$RUNNER_TEMP/xcodebuild.log"
-          if ! xcodebuild \
+          xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \
             -destination "generic/platform=iOS" \
             -derivedDataPath build \
+            -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build > "$log" 2>&1; then
+            build > "$log" 2>&1 < /dev/null &
+          pid=$!
+          while kill -0 "$pid" 2>/dev/null; do
+            for _ in 1 2 3 4; do
+              sleep 30
+              kill -0 "$pid" 2>/dev/null || break
+            done
+            kill -0 "$pid" 2>/dev/null || break
+            compiled="$(grep -cE '^(CompileC|SwiftCompile|CompileSwift) ' "$log" || true)"
+            phase="$(grep -E '^PhaseScriptExecution ' "$log" | tail -n 1 | cut -c1-160 || true)"
+            echo "::group::[$((SECONDS / 60)) min] compiled ${compiled} files; last script phase: ${phase:-none}"
+            ps -Ao pcpu,etime,command -r | head -n 6 | cut -c1-200
+            echo "scripts and node:"
+            ps -Ao etime,command | grep -E '[/]bin/(ba)?sh -c|[n]ode ' | head -n 6 | cut -c1-200 || true
+            echo "last line: $(grep -v '^\s*$' "$log" | tail -n 1 | cut -c1-300)"
+            echo "::endgroup::"
+          done
+          if wait "$pid"; then status=0; else status=$?; fi
+          if [ "$status" -ne 0 ]; then
             grep -E "error:" "$log" | head -n 40
             tail -n 80 "$log"
             exit 1
           fi
+          sed -n '/Build Timing Summary/,$p' "$log" | head -n 40
           tail -n 3 "$log"
         env:
           APP_VARIANT: development
@@ -158,18 +183,22 @@ jobs:
           (cd "$RUNNER_TEMP/ipa" && zip -qry ../Paseo.ipa Payload)
           ls -l "$RUNNER_TEMP/Paseo.ipa"
 
+      # A build id starting `test-` checks the IPA and prints the source it would publish, and
+      # publishes nothing.
       - name: Publish to the ios-updates release
         run: >
           node scripts/fork-ios-publish.mjs publish
           --ipa "$RUNNER_TEMP/Paseo.ipa" --info "$RUNNER_TEMP/info.json"
           --build "$BUILD" --sha "$SHA"
+          ${{ startsWith(steps.id.outputs.build, 'test-') && '--dry-run' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.id.outputs.build }}
           SHA: ${{ inputs.sha }}
 
+      # Also on a cancel or a timeout, which is when the log matters most.
       - name: Upload the build log
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
