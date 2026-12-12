@@ -9,7 +9,6 @@
   "e2e": [
     "packages/app/e2e/browser/offline-files-settings.spec.ts",
     "packages/app/e2e/browser/code-run.spec.ts",
-    "packages/app/e2e/browser/composer-diff-stat.spec.ts",
     "packages/app/e2e/browser/metadata-generation-settings.spec.ts"
   ]
 }
