@@ -23,10 +23,12 @@ import {
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
 import {
+  chargerOnly,
   chooseForkUpdateMode,
   createForkUpdater,
   readForkBuild,
   readForkFeedUrl,
+  type ForkPowerSource,
   type ForkUpdater,
 } from "../features/fork-update.js";
 import { createForkGithubUpdater, type ForkGithubUpdater } from "../features/fork-github-update.js";
@@ -142,7 +144,7 @@ function getPaseoHome(): string {
 
 // Fork-only: the window's Restart button for fork builds (docs/fork-updates.md). The mode is
 // chosen once: the owner's Mac runs the fork-update.sh launchers; any other fork Mac reads the
-// GitHub feed its build names.
+// GitHub feed its build names. Either way the background download waits for the charger.
 let forkUpdater: ForkUpdater | null = null;
 let forkGithubUpdater: ForkGithubUpdater | null = null;
 function getForkUpdater(): ForkUpdater {
@@ -150,6 +152,10 @@ function getForkUpdater(): ForkUpdater {
   const home = getPaseoHome();
   const build = app.isPackaged ? readForkBuild(process.resourcesPath) : null;
   const feedUrl = build ? readForkFeedUrl(process.resourcesPath) : null;
+  const power: ForkPowerSource = {
+    onBattery: () => powerMonitor.isOnBatteryPower(),
+    onCharger: (listener) => powerMonitor.on("on-ac", listener),
+  };
   if (build && feedUrl && chooseForkUpdateMode({ home, feedUrl }) === "github") {
     forkGithubUpdater = createForkGithubUpdater({
       home,
@@ -166,9 +172,9 @@ function getForkUpdater(): ForkUpdater {
         app.quit();
       },
     });
-    forkUpdater = forkGithubUpdater;
+    forkUpdater = chargerOnly(forkGithubUpdater, power);
   } else {
-    forkUpdater = createForkUpdater({ home });
+    forkUpdater = chargerOnly(createForkUpdater({ home }), power);
   }
   return forkUpdater;
 }

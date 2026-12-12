@@ -199,6 +199,8 @@ function cardTitle(card: ForkUpdateCard, github: boolean, t: TFunction): string 
       return t("forkUpdates.card.downloadingTitle");
     case "macDownloading":
       return t("forkUpdates.card.macDownloadingTitle");
+    case "macWaitingCharger":
+      return t("forkUpdates.card.macWaitingChargerTitle");
     case "downloadFailed":
     case "macDownloadFailed":
       return t("forkUpdates.card.downloadFailedTitle");
@@ -248,6 +250,7 @@ function cardDescription(
     case "waitingWifi":
     case "waitingTap":
     case "macDownloading":
+    case "macWaitingCharger":
       return summary;
   }
 }

@@ -99,10 +99,12 @@ export function macInstallAfterGithubCheck(input: {
 /**
  * The Mac's copy of the newest build, fetched and smoke-tested in the background so Restart only
  * swaps the app. `none`: no update, or no background download on this Mac yet (Restart then
- * fetches and tests it itself).
+ * fetches and tests it itself). `waitingCharger`: the Mac is on battery; the download starts by
+ * itself when the charger goes in.
  */
 export type ForkUpdatePrefetch =
   | { kind: "none" }
+  | { kind: "waitingCharger" }
   | { kind: "downloading" }
   | { kind: "ready" }
   | { kind: "failed"; message: string; logPath?: string };
@@ -111,7 +113,7 @@ export type ForkUpdatePrefetch =
 export interface DesktopForkPrefetch {
   run:
     | { status: "unavailable" | "idle" }
-    | { status: "running" | "done"; buildId: string }
+    | { status: "running" | "done" | "waitingCharger"; buildId: string }
     | { status: "failed"; buildId: string; message: string; logPath?: string };
   ready: { sha: string } | null;
 }
@@ -138,6 +140,9 @@ export function nextMacStep(input: {
   }
   if (run.status === "unavailable") return { prefetch: { kind: "none" }, start: false };
   if (run.status === "running") return { prefetch: { kind: "downloading" }, start: false };
+  if (run.status === "waitingCharger" && run.buildId === newest.id) {
+    return { prefetch: { kind: "waitingCharger" }, start: false };
+  }
   if (run.status === "failed" && run.buildId === newest.id && !input.retry) {
     return {
       prefetch: { kind: "failed", message: run.message, logPath: run.logPath },
@@ -238,6 +243,8 @@ export type ForkUpdateCard =
   | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; failure: ForkDownloadFailure; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
+  // On battery the background download waits; Restart still fetches and installs it now.
+  | { kind: "macWaitingCharger"; actions: ForkUpdateCardAction[] }
   | {
       kind: "macDownloadFailed";
       message: string;
@@ -284,6 +291,8 @@ export function describeForkUpdateCard(input: {
     switch (input.prefetch.kind) {
       case "downloading":
         return { kind: "macDownloading", actions: ["whatsNew"] };
+      case "waitingCharger":
+        return { kind: "macWaitingCharger", actions: ["whatsNew", "restart"] };
       case "failed":
         // Restart still works: it fetches and tests the build itself.
         return {

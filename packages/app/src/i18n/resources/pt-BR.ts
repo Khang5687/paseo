@@ -2841,6 +2841,7 @@ export const ptBR: TranslationResources = {
       downloadingTitle: "Baixando atualização",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Baixando atualização…",
+      macWaitingChargerTitle: "A atualização espera o carregador",
       downloadFailedTitle: "A atualização não foi baixada",
       downloadFailed: "O download falhou. Toque em Tentar de novo.",
       macReady: "{{summary}}. Os agentes continuam rodando; só esta janela reinicia.",

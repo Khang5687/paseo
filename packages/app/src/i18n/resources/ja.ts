@@ -2825,6 +2825,7 @@ export const ja: TranslationResources = {
       downloadingTitle: "アップデートをダウンロード中",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "アップデートをダウンロード中…",
+      macWaitingChargerTitle: "アップデートは充電器の接続を待っています",
       downloadFailedTitle: "アップデートをダウンロードできませんでした",
       downloadFailed: "ダウンロードに失敗しました。「再試行」をタップしてください。",
       macReady: "{{summary}}。エージェントは動き続けます。再起動するのはこのウィンドウだけです。",

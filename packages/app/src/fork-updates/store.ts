@@ -265,12 +265,15 @@ async function restartForForkUpdate(): Promise<void> {
 }
 
 const PREFETCH_POLL_MS = 5_000;
+// On battery the download waits for the charger; the card only has to notice it started.
+const CHARGER_POLL_MS = 30_000;
 let prefetchPolling = false;
 
 /**
  * Keeps the Mac's ready copy of the newest build: starts the background download (fork-update.sh
  * --prefetch) once per build when automatic downloads are on, or on Retry, and follows it until
- * it ends. Off, Restart fetches and tests the build itself.
+ * it ends. On battery the desktop app holds it until the charger goes in. Off, Restart fetches
+ * and tests the build itself.
  */
 export async function syncMacPrefetch(input: { retry: boolean }): Promise<void> {
   const status = get().source?.status;
@@ -280,7 +283,7 @@ export async function syncMacPrefetch(input: { retry: boolean }): Promise<void> 
   }
   try {
     set({ prefetch: await checkMacPrefetch(status, input.retry) });
-    if (get().prefetch.kind === "downloading") void followMacPrefetch();
+    if (followsPrefetch(get().prefetch)) void followMacPrefetch();
   } catch (error) {
     set({
       prefetch: { kind: "failed", message: error instanceof Error ? error.message : String(error) },
@@ -309,8 +312,9 @@ async function followMacPrefetch(): Promise<void> {
   if (prefetchPolling) return;
   prefetchPolling = true;
   try {
-    while (get().prefetch.kind === "downloading") {
-      await new Promise((resolve) => setTimeout(resolve, PREFETCH_POLL_MS));
+    while (followsPrefetch(get().prefetch)) {
+      const wait = get().prefetch.kind === "waitingCharger" ? CHARGER_POLL_MS : PREFETCH_POLL_MS;
+      await new Promise((resolve) => setTimeout(resolve, wait));
       const status = get().source?.status;
       if (!status) return;
       // A download of an older build that ends starts the newest one.
@@ -323,6 +327,10 @@ async function followMacPrefetch(): Promise<void> {
   } finally {
     prefetchPolling = false;
   }
+}
+
+function followsPrefetch(prefetch: ForkUpdatePrefetch): boolean {
+  return prefetch.kind === "downloading" || prefetch.kind === "waitingCharger";
 }
 
 /** Try again after a failed download: the phone's APK, or the Mac's background download. */

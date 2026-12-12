@@ -10,7 +10,9 @@
 //
 // Writes <dir>/Paseo-mac-arm64.tgz and then <dir>/Paseo-mac-arm64.json ({ sha, dirty, version,
 // sha256, ... }). The JSON is written last, so a JSON next to a tarball means the tarball is
-// complete. Only the three newest tarballs under ~/.paseo-fork-build are kept.
+// complete. Only the three newest tarballs under ~/.paseo-fork-build are kept. The tarball holds
+// Paseo.app and fork-smoke/, the smoke launch the Mac runs on the download before it installs it
+// (scripts/fork-mac-smoke.mjs).
 //
 // Why each step (trial 2026-11-13: Apple codesign --verify --deep --strict and the packaged
 // smoke passed on the Mac):
@@ -48,6 +50,7 @@ import os from "node:os";
 import path from "node:path";
 import { createTimer, gitRoot } from "./fork-build-lib.mjs";
 import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
+import { buildSmokeDriver, SMOKE_DIR } from "./fork-mac-smoke.mjs";
 import {
   bundleString,
   certificateHashes,
@@ -353,11 +356,16 @@ for (const { executable, expect } of signed) {
   }
 }
 
-// 5. Tarball, then the JSON that marks it complete.
+// 5. The smoke launch beside the app, so the Mac tests the build without building anything.
+const smokeStarted = Date.now();
+await buildSmokeDriver({ root, outDir: path.join(release, SMOKE_DIR) });
+timer.record("smoke driver", (Date.now() - smokeStarted) / 1000);
+
+// 6. Tarball, then the JSON that marks it complete.
 mkdirSync(outDir, { recursive: true });
 const tarball = path.join(outDir, TARBALL);
 const partial = path.join(outDir, `.${TARBALL}.partial`);
-run("tar", "tar", ["czf", partial, "-C", release, "Paseo.app"]);
+run("tar", "tar", ["czf", partial, "-C", release, "Paseo.app", SMOKE_DIR]);
 renameSync(partial, tarball);
 const sha256 = await new Promise((resolve, reject) => {
   const hash = createHash("sha256");
@@ -380,7 +388,7 @@ writeFileSync(path.join(outDir, META), `${JSON.stringify(meta, null, 2)}\n`);
 log(`${tarball}: ${(meta.bytes / 1024 ** 2).toFixed(0)} MB, sha256 ${sha256}`);
 log(`main ${meta.sha.slice(0, 9)}${meta.dirty ? " with uncommitted changes" : ""}`);
 
-// 6. Keep the newest tarballs only; the build logs beside them stay.
+// 7. Keep the newest tarballs only; the build logs beside them stay.
 if (existsSync(buildRoot)) {
   const builds = readdirSync(buildRoot)
     .filter((name) => existsSync(path.join(buildRoot, name, TARBALL)))

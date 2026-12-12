@@ -30,6 +30,15 @@ const OFFLINE_TOTAL_2GB_MIGRATION = "offline-total-2gb";
 const OLD_OFFLINE_TOTAL_MB = 500;
 
 /**
+ * Fork-only (Khang5687/paseo): "Download updates automatically" defaulted to off everywhere and
+ * was materialized into storage, so a stored off cannot be told apart from the old default. On
+ * the Mac the background download now waits for the charger and runs at low priority, so it
+ * defaults to on there: this turns every stored off on once. The phone keeps off, since its
+ * download is the APK over its own data. Turning it off afterwards sticks.
+ */
+const MAC_FORK_AUTO_DOWNLOAD_MIGRATION = "mac-fork-auto-download";
+
+/**
  * Brings stored settings up to date, returning what the caller should use. Owns both writes so
  * the marker can only ever be written after the settings it describes: a failed marker write
  * leaves the migration to re-run harmlessly, while a failed settings write must leave the marker
@@ -39,7 +48,7 @@ export async function migrateAppSettings(
   settings: AppSettings,
   storage: KeyValueStorage,
   stored?: PersistedAppSettings,
-  options: { native?: boolean } = {},
+  options: { native?: boolean; macDesktop?: boolean } = {},
 ): Promise<AppSettings> {
   const migrationMarker = await readValidatedJson(
     storage,
@@ -69,6 +78,14 @@ export async function migrateAppSettings(
         ? { ...migrated, offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default }
         : migrated;
     applied.add(OFFLINE_TOTAL_2GB_MIGRATION);
+    addedMigration = true;
+  }
+
+  if (options.macDesktop && !applied.has(MAC_FORK_AUTO_DOWNLOAD_MIGRATION)) {
+    migrated = migrated.forkUpdatesAutoDownload
+      ? migrated
+      : { ...migrated, forkUpdatesAutoDownload: true };
+    applied.add(MAC_FORK_AUTO_DOWNLOAD_MIGRATION);
     addedMigration = true;
   }
 

@@ -2832,6 +2832,7 @@ export const en = {
       downloadingTitle: "Downloading update",
       downloading: "{{summary}} · {{percent}}%",
       macDownloadingTitle: "Downloading update…",
+      macWaitingChargerTitle: "Update waits for the charger",
       downloadFailedTitle: "Update did not download",
       downloadFailed: "Download failed. Tap Try again.",
       macReady: "{{summary}}. Agents keep running; only this window restarts.",

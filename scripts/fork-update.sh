@@ -25,12 +25,16 @@
 #                                        when it is that build, else fetch it and smoke it first)
 #   scripts/fork-update.sh --prefetch    fetch, check and smoke the build host's newest build of
 #                                        fork main and keep it as the ready copy for --install;
-#                                        moves the checkout to fork main as --install does. The
-#                                        Paseo window runs it in the background
+#                                        never changes the checkout. The Paseo window runs it in
+#                                        the background, on the charger only
 #   scripts/fork-update.sh --fetch-only  fetch, check and smoke the build host's newest build;
 #                                        never installs and never changes the checkout
 #   scripts/fork-update.sh --restart-now switch the Mac daemon to the installed build now, without
 #                                        waiting; interrupted agents resume through restart recovery
+#
+# The smoke launch runs from the download (fork-smoke/ beside Paseo.app in the tarball, packed by
+# scripts/fork-mac-smoke.mjs) with the new app's own Electron as Node, so fetching builds nothing
+# on the Mac.
 set -euo pipefail
 
 # Overridable so the install path can be exercised against a scratch app and daemon home.
@@ -64,9 +68,9 @@ if [[ "$(uname -s)" == "Linux" && "${1:-}" != "--build-only" ]]; then
 fi
 
 # The Paseo window runs $PASEO_HOME/fork-daemon/prefetch in the background when the feed has a
-# newer Mac build, and $PASEO_HOME/fork-daemon/update when the owner taps Restart
-# (docs/fork-updates.md). Both come back to this checkout with this run's PATH, since an app
-# opened from the Dock has a bare one. They are two files, not one taking a flag: an update
+# newer Mac build and the Mac is on the charger, and $PASEO_HOME/fork-daemon/update when the owner
+# taps Restart (docs/fork-updates.md). Both come back to this checkout with this run's PATH, since
+# an app opened from the Dock has a bare one. They are two files, not one taking a flag: an update
 # launcher an older script wrote ignores flags and would install.
 if [[ "$(uname -s)" == "Darwin" ]]; then
   updater_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon"
@@ -219,8 +223,8 @@ fi
 # What would keep an app from opening: a bad signature, or hardened runtime on a signature with no
 # Team ID (ad-hoc, or the fork's own certificate).
 check_signature() {
-  codesign --verify --deep --strict "$1"
-  if codesign -dv "$1/Contents/MacOS/Paseo" 2>&1 | grep -q "flags=.*runtime"; then
+  low codesign --verify --deep --strict "$1"
+  if low codesign -dv "$1/Contents/MacOS/Paseo" 2>&1 | grep -q "flags=.*runtime"; then
     echo "$1 is signed with hardened runtime and no Team ID and will not open. Rebuild." >&2
     return 1
   fi
@@ -262,14 +266,41 @@ pick_build() {
   short="${sha:0:9}"
 }
 
-# Moves the checkout to fork main, as the default mode's sync always did: the smoke launch drives
-# the app with the checkout's client and plugin list, and the install runs the checkout's scripts.
+# Moves the checkout to fork main before an install, as the default mode's sync always did: the
+# install runs the checkout's scripts (fork-daemon.sh). It builds nothing: the smoke launch runs
+# from the download.
 update_checkout() {
   if [[ "$(git branch --show-current)" != "main" || -n "$(git status --porcelain)" ]]; then
-    echo "Check out fork main with a clean tree first; the smoke launch runs from it." >&2
+    echo "Check out fork main with a clean tree first; the install runs its scripts." >&2
     return 1
   fi
   git merge --ff-only --quiet origin/main
+}
+
+# --prefetch runs while the owner works: the transfer and checks run at macOS background priority
+# (efficiency cores, throttled disk). The smoke launch does not: it starts a whole app under a
+# 60 s deadline, which throttled disk reads could miss.
+taskpolicy="${PASEO_FORK_TASKPOLICY:-/usr/sbin/taskpolicy}"
+low() {
+  if [[ $prefetch == 1 && -x $taskpolicy ]]; then
+    "$taskpolicy" -b "$@"
+  else
+    "$@"
+  fi
+}
+
+# The packaged smoke launch on $1, from the fork-smoke/ folder unpacked beside it, run by the app's
+# Plugin Helper as Node (the CLI shim runs the same way: no Dock icon).
+smoke_app() {
+  local app=$1 driver
+  driver="$(dirname "$1")/fork-smoke/smoke.cjs"
+  if [[ ! -f $driver ]]; then
+    echo "This build has no smoke launch ($driver); it was built before builds carried one. Install it with scripts/fork-update.sh --install from a terminal on a newer build." >&2
+    return 1
+  fi
+  timed "packaged smoke" env ELECTRON_RUN_AS_NODE=1 \
+    "$app/Contents/Frameworks/Paseo Helper (Plugin).app/Contents/MacOS/Paseo Helper (Plugin)" \
+    "$driver" --app "$app"
 }
 
 # Downloads the picked build into $fetch_dir, checks its sha256 and signature, and runs the
@@ -281,31 +312,21 @@ fetch_build() {
   cp "$lock_dir/build.json" "$fetch_dir/build.json"
   echo "Fetching $build_host:$meta (main $short, version $(json_field "$fetch_dir/build.json" version), built $(json_field "$fetch_dir/build.json" builtAt))."
 
-  if [[ $install == 1 || $prefetch == 1 ]]; then
-    update_checkout
-    timed "prepare" node scripts/fork-prepare.mjs
-  elif [[ "$(git rev-parse HEAD)" != "$sha" ]]; then
-    echo "Note: this checkout is at $(git rev-parse --short HEAD), the build at $short; the smoke runs from this checkout." >&2
-  fi
-
-  timed "download" scp -q "$build_host:${meta%/*}/$(json_field "$fetch_dir/build.json" tarball)" "$fetch_dir/Paseo.tgz"
+  timed "download" low scp -q "$build_host:${meta%/*}/$(json_field "$fetch_dir/build.json" tarball)" "$fetch_dir/Paseo.tgz"
   local want got
   want="$(json_field "$fetch_dir/build.json" sha256)"
-  got="$(shasum -a 256 "$fetch_dir/Paseo.tgz" | cut -d' ' -f1)"
+  got="$(low shasum -a 256 "$fetch_dir/Paseo.tgz" | cut -d' ' -f1)"
   if [[ $got != "$want" ]]; then
     echo "Download is corrupt: sha256 $got, the build host wrote $want." >&2
     rm -f "$fetch_dir/Paseo.tgz"
     return 1
   fi
-  tar xzf "$fetch_dir/Paseo.tgz" -C "$fetch_dir"
+  low tar xzf "$fetch_dir/Paseo.tgz" -C "$fetch_dir"
   rm -f "$fetch_dir/Paseo.tgz"
   built_app="$fetch_dir/Paseo.app"
   build_label="$short"
   check_signature "$built_app"
-  (
-    cd packages/desktop
-    timed "packaged smoke" node e2e/packaged-app-smoke.js --app "$built_app"
-  )
+  smoke_app "$built_app"
 }
 
 # The ready copy: a build --prefetch fetched and smoke-tested, kept until --install takes it or a
@@ -351,6 +372,7 @@ if [[ $fetch == 1 ]]; then
     # Keep a fetched app only for --fetch-only; an install copies it in and deletes it, and any
     # ready copy is of an older build.
     if [[ $install == 1 ]]; then
+      update_checkout
       remove_fetch=1
       rm -rf "$prefetch_dir"
     fi

@@ -2865,6 +2865,7 @@ export const fr: TranslationResources = {
       downloadingTitle: "Téléchargement de la mise à jour",
       downloading: "{{summary}} · {{percent}} %",
       macDownloadingTitle: "Téléchargement de la mise à jour…",
+      macWaitingChargerTitle: "La mise à jour attend le chargeur",
       downloadFailedTitle: "La mise à jour n'a pas été téléchargée",
       downloadFailed: "Échec du téléchargement. Touchez Réessayer.",
       macReady: "{{summary}}. Les agents continuent ; seule cette fenêtre redémarre.",
