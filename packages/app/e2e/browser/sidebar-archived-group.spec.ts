@@ -325,7 +325,7 @@ test.describe("Archived Command Center tab and sidebar footer entry", () => {
 
     await test.step("another workspace never shows the last workspace's archived agents", async () => {
       await liveRow(page, other).click();
-      await expect(liveRow(page, other)).toHaveAttribute("aria-selected", "true");
+      await expect(liveRow(page, other)).toHaveAttribute("aria-current", "page");
       const { final } = await openArchived([agents]);
       expect(final[0]).toContain(`command-center-archived-agent-${otherArchived.id}@`);
       expect(final.filter(isArchivedAgentRow)).toHaveLength(1);
