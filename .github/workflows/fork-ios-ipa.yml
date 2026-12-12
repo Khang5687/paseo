@@ -123,9 +123,10 @@ jobs:
           echo "$plist: $(plutil -extract CFBundleDisplayName raw "$plist")"
 
       # xcodebuild writes to a file (its full output is tens of MB), so the step prints a heartbeat
-      # every 2 minutes: the running script phase, how many files compiled, the busiest processes
-      # and the log's last line. The step's own timeout sits under the job's so the log upload
-      # still runs when it is hit.
+      # every 2 minutes: files compiled, the last script phase, the build's processes (xcodebuild,
+      # SWBBuildService and their children: what runs now and for how long) and the log's last
+      # line. A log that has not grown for 20 minutes is a stall: the step prints the same and fails
+      # at once. The step's own timeout sits under the job's so the log upload still runs.
       - name: Build unsigned app
         working-directory: packages/app/ios
         timeout-minutes: 90
@@ -145,20 +146,41 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build > "$log" 2>&1 < /dev/null &
           pid=$!
-          while kill -0 "$pid" 2>/dev/null; do
-            for _ in 1 2 3 4; do
-              sleep 30
-              kill -0 "$pid" 2>/dev/null || break
-            done
-            kill -0 "$pid" 2>/dev/null || break
+          SECONDS=0
+          build_processes() {
+            roots="$pid $(pgrep -x SWBBuildService | tr '\n' ' ')"
+            ps -Ao pid=,ppid=,pcpu=,etime=,command= | awk -v roots="$roots" '
+              BEGIN { n = split(roots, r, " "); for (i = 1; i <= n; i++) keep[r[i]] = 1 }
+              { p[NR] = $1; pp[NR] = $2; line[NR] = $0 }
+              END {
+                do { grew = 0; for (i = 1; i <= NR; i++) if (!keep[p[i]] && keep[pp[i]]) { keep[p[i]] = 1; grew = 1 } } while (grew)
+                for (i = 1; i <= NR; i++) if (keep[p[i]]) print substr(line[i], 1, 240)
+              }' | head -n "$1"
+          }
+          report() {
             compiled="$(grep -cE '^(CompileC|SwiftCompile|CompileSwift) ' "$log" || true)"
             phase="$(grep -E '^PhaseScriptExecution ' "$log" | tail -n 1 | cut -c1-160 || true)"
-            echo "::group::[$((SECONDS / 60)) min] compiled ${compiled} files; last script phase: ${phase:-none}"
-            ps -Ao pcpu,etime,command -r | head -n 6 | cut -c1-200
-            echo "scripts and node:"
-            ps -Ao etime,command | grep -E '[/]bin/(ba)?sh -c|[n]ode ' | head -n 6 | cut -c1-200 || true
-            echo "last line: $(grep -v '^\s*$' "$log" | tail -n 1 | cut -c1-300)"
-            echo "::endgroup::"
+            echo "[$((SECONDS / 60)) min] $1: compiled ${compiled} files; last script phase: ${phase:-none}"
+            echo "  pid ppid %cpu elapsed command"
+            build_processes "$2"
+            echo "  last line: $(grep -v '^[[:space:]]*$' "$log" | tail -n 1 | cut -c1-300)"
+          }
+          size=0
+          still=0
+          tick=0
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 30
+            kill -0 "$pid" 2>/dev/null || break
+            tick=$((tick + 1))
+            now=$(($(wc -c < "$log")))
+            if [ "$now" -eq "$size" ]; then still=$((still + 1)); else still=0; size="$now"; fi
+            if [ "$still" -ge 40 ]; then
+              report "STALLED, the log has not grown for 20 minutes" 60
+              tail -n 60 "$log"
+              kill "$pid"
+              exit 1
+            fi
+            if [ $((tick % 4)) -eq 0 ]; then report "building" 15; fi
           done
           if wait "$pid"; then status=0; else status=$?; fi
           if [ "$status" -ne 0 ]; then
