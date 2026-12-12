@@ -8,6 +8,7 @@ import {
   JsonlRpcProcess,
   type JsonlRpcLaunch,
 } from "../jsonl-rpc-process.js";
+import { ProviderStreamLimitError } from "../jsonl-frame-decoder.js";
 import { writeOmpConfigOverlay } from "./config-overlay.js";
 import {
   createOmpIntegrationExtensionFile,
@@ -184,10 +185,13 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
       }
       this.emit(event);
     });
-    process.onExit(({ error, stopTimedOut }) => {
+    process.onExit(({ error, code, signal, stopTimedOut }) => {
       this.emit({
         type: "process_exit",
         error: error.message,
+        code,
+        signal,
+        ...(error instanceof ProviderStreamLimitError ? { streamLimit: true } : {}),
         ...(stopTimedOut ? { stopTimedOut } : {}),
       });
     });
@@ -382,6 +386,10 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
   ): Promise<void> {
     await this.request({ type: "steer", message, ...(images?.length ? { images } : {}) });
+  }
+
+  async resume(): Promise<void> {
+    await this.request({ type: "resume" });
   }
 
   async handoff(customInstructions?: string): Promise<void> {

@@ -540,17 +540,7 @@ function mapEntryMessage(entry: OmpSessionEntry): OmpAgentMessage | null {
       return null;
     }
     if (message.role === "developer") {
-      const content = message.content;
-      if (
-        Array.isArray(content) &&
-        content.length === 1 &&
-        content[0]?.type === "text" &&
-        typeof content[0].text === "string" &&
-        isSystemReminder(content[0].text)
-      ) {
-        return null;
-      }
-      return visibleFallback(message.role, message);
+      return mapDeveloperMessage(message);
     }
     if (["user", "assistant", "toolResult", "custom", "bashExecution"].includes(message.role)) {
       return message as unknown as OmpAgentMessage;
@@ -585,6 +575,25 @@ function mapEntryMessage(entry: OmpSessionEntry): OmpAgentMessage | null {
   const hasText =
     textOf(entry.content) !== "" || (typeof entry.text === "string" && entry.text !== "");
   return hasText ? visibleFallback(entry.type, entry) : null;
+}
+
+function mapDeveloperMessage(message: Record<string, unknown>): OmpAgentMessage | null {
+  // OMP's own prompts (the resume directive, reminders) are hidden in OMP and in the live
+  // timeline.
+  if (message.synthetic === true) {
+    return null;
+  }
+  const content = message.content;
+  if (
+    Array.isArray(content) &&
+    content.length === 1 &&
+    content[0]?.type === "text" &&
+    typeof content[0].text === "string" &&
+    isSystemReminder(content[0].text)
+  ) {
+    return null;
+  }
+  return visibleFallback("developer", message);
 }
 
 // OMP persists a compaction as a top-level entry; the live timeline shows it as a compaction row.

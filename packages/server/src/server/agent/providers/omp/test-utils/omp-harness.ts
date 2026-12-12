@@ -691,12 +691,21 @@ export class OmpHarness {
     return this.events.flatMap((event) => (event.type === "background_work" ? [event.items] : []));
   }
 
-  processExit(error: string): void {
-    this.omp.latestSession().emit({ type: "process_exit", error });
+  processExit(
+    error: string,
+    exit: { code?: number | null; signal?: string | null; stopTimedOut?: boolean } = {},
+  ): void {
+    this.omp.latestSession().emit({ type: "process_exit", error, ...exit });
   }
 
   failNextStart(error: Error): void {
     this.omp.failNextStart(error);
+  }
+
+  failNextResume(error: Error): void {
+    this.omp.queueSessionSetup((runtime) => {
+      runtime.resumeError = error;
+    });
   }
 
   turnFailures(): string[] {

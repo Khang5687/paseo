@@ -403,7 +403,7 @@ describe("OMP history mapper", () => {
     });
   });
 
-  test("hides persisted developer reminders and shows other developer messages", async () => {
+  test("hides persisted developer reminders and OMP's own prompts, shows other developer messages", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omp-developer-history-"));
     const sessionFile = join(dir, "session.jsonl");
     writeFileSync(
@@ -426,9 +426,22 @@ describe("OMP history mapper", () => {
           },
         },
         {
+          // The directive OMP's `resume` adds after Paseo restarts a crashed process.
+          type: "message",
+          id: "resume",
+          parentId: "reminder",
+          message: {
+            role: "developer",
+            attribution: "agent",
+            synthetic: true,
+            userInitiated: true,
+            content: [{ type: "text", text: "<system-notice>\nContinue.\n</system-notice>" }],
+          },
+        },
+        {
           type: "message",
           id: "other",
-          parentId: "reminder",
+          parentId: "resume",
           message: {
             role: "developer",
             content: [{ type: "text", text: "External instruction" }],
