@@ -888,17 +888,24 @@ test("a project change one session's project.list finds reaches every other sess
   writeFileSync(path.join(iconRoot, "icon.png"), ICON_PNG_1X1);
   await lister.handleMessage({ type: "project.list.request", requestId: "other", sync: {} });
 
-  const pushed = filterByType(watching, "project.update").map((message) => message.payload);
-  expect(pushed).toEqual([
-    expect.objectContaining({
-      kind: "upsert",
-      project: expect.objectContaining({
-        projectId: "project-icon",
-        projectIconRevision: expect.stringMatching(/^automatic:[a-f0-9]{64}$/),
+  const listed = findByType(listing, "project.list.response")?.payload;
+  const foundSeq = listed?.projects.find((p) => p.projectId === "project-icon")?.syncSeq;
+  expect(foundSeq).toBe(3);
+  // The watcher rebuilds the project through its live path, which keeps the sequence the
+  // lister's snapshot gave the change.
+  await expect
+    .poll(() => filterByType(watching, "project.update").map((message) => message.payload))
+    .toEqual([
+      expect.objectContaining({
+        kind: "upsert",
+        project: expect.objectContaining({
+          projectId: "project-icon",
+          projectIconRevision: expect.stringMatching(/^automatic:[a-f0-9]{64}$/),
+        }),
+        generation: "generation",
+        seq: foundSeq,
       }),
-      generation: "generation",
-    }),
-  ]);
+    ]);
   expect(filterByType(listing, "project.update")).toEqual([]);
 
   rmSync(tempDir, { recursive: true, force: true });

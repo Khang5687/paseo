@@ -147,7 +147,7 @@ import {
   CLIENT_SHUTDOWN_RPC_REASON,
   normalizeClientRestartRpcReason,
 } from "./lifecycle-reasons.js";
-import { DirectorySyncService } from "./directory-sync/index.js";
+import { DirectorySyncService, type SnapshotChange } from "./directory-sync/index.js";
 import {
   assertWorkspaceAutomationAllowedForWorkspace,
   clearWorkspaceAutomationBlock,
@@ -1100,7 +1100,7 @@ export class Session {
   private readonly orchestrationSkills: SessionOptions["orchestrationSkills"];
   private unsubscribeAgentEvents: (() => void) | null = null;
   private unsubscribeProjectMutations: (() => void) | null = null;
-  private readonly unsubscribeSnapshotProjectChanges: () => void;
+  private readonly unsubscribeSnapshotChanges: () => void;
   private unsubscribePluginChanges: (() => void) | null = null;
   private unsubscribeUsageReports: (() => void) | null = null;
   private unsubscribeWorkspaceMutations: (() => void) | null = null;
@@ -1326,10 +1326,15 @@ export class Session {
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
     this.directorySync = resolveDirectorySync(directorySync);
-    this.unsubscribeSnapshotProjectChanges = this.directorySync.observeSnapshotProjectChanges(
-      (updates, origin) => {
-        if (origin === this || !this.wantsEvent("project.update")) return;
-        for (const payload of updates) this.emit({ type: "project.update", payload });
+    this.unsubscribeSnapshotChanges = this.directorySync.observeSnapshotChanges(
+      (change, origin) => {
+        if (origin === this) return;
+        void this.republishSnapshotChange(change).catch((error) =>
+          this.sessionLogger.warn(
+            { err: error, collection: change.collection },
+            "Failed to publish a change another session's snapshot found",
+          ),
+        );
       },
     );
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
@@ -2855,6 +2860,38 @@ export class Session {
     const { agent, record } = target;
     if (agent) await this.agentUpdates.forwardLiveAgent(agent);
     else if (record) await this.agentUpdates.forwardStoredAgent(record);
+  }
+
+  // Another session's sequenced read found these entries changed with nothing live announcing them.
+  // Rerunning the live path sends each one with the sequence number that read gave it, so this
+  // session's cursor never moves past a change it never heard.
+  private async republishSnapshotChange(change: SnapshotChange): Promise<void> {
+    if (change.collection === "workspaces") {
+      await this.emitWorkspaceUpdatesForWorkspaceIds(change.ids);
+      return;
+    }
+    if (change.collection === "projects") {
+      await Promise.all(
+        change.ids.map(async (projectId) => {
+          const project = await this.projectRegistry.get(projectId);
+          await this.emitProjectUpdate(
+            project && !project.archivedAt
+              ? { kind: "upsert", project }
+              : { kind: "remove", projectId },
+          );
+        }),
+      );
+      return;
+    }
+    await Promise.all(
+      change.ids.map(async (agentId) => {
+        const agent = this.agentManager.getAgent(agentId);
+        if (agent) return this.agentUpdates.forwardLiveAgent(agent);
+        const record = await this.agentStorage.get(agentId);
+        if (record) return this.agentUpdates.forwardStoredAgent(record);
+        return this.agentUpdates.removeAgent(agentId);
+      }),
+    );
   }
 
   private async forwardBackgroundWork(agentId: string): Promise<void> {
@@ -9203,6 +9240,7 @@ export class Session {
       snapshot.entries,
       request.sync ?? {},
       backgroundVisibility,
+      this,
     );
     const snapshotAgentIds = (
       await Promise.all(
@@ -9241,6 +9279,7 @@ export class Session {
       allWorkspaces,
       request.sync ?? {},
       request.includeBackground,
+      this,
     );
     const matchesVisibility = (workspace: WorkspaceDescriptorPayload) =>
       request.includeBackground || !workspace.background;
@@ -12448,7 +12487,7 @@ export class Session {
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;
-    this.unsubscribeSnapshotProjectChanges();
+    this.unsubscribeSnapshotChanges();
     this.unsubscribePluginChanges?.();
     this.unsubscribePluginChanges = null;
     this.unsubscribeUsageReports?.();
