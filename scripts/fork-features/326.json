@@ -1,0 +1,6 @@
+{
+  "pr": 326,
+  "title": "test(app): adapt the composer diff stat spec to fork features",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/composer-diff-stat.spec.ts"]
+}

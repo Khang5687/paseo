@@ -972,7 +972,7 @@ test.describe("touch composer tracks", () => {
       // In the phone's status line the track can scroll further than one swipe across it.
       await expect(async () => {
         await swipeComposerTracks(page, touch, "right");
-        await expect.poll(() => trackScrollOffset(track), { timeout: 1_000 }).toBeLessThanOrEqual(1);
+        expect(await trackScrollOffset(track)).toBeLessThanOrEqual(1);
       }).toPass({ timeout: 10_000 });
       await swipeComposerTracks(page, touch, "left");
       await expect.poll(() => trackScrollOffset(track)).toBeGreaterThan(0);
