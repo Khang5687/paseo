@@ -1,3 +1,4 @@
+import { ARCHIVED_AGENTS_PREVIEW_LIMIT } from "@/archived-agents/limits";
 import type { PlacedRow } from "@/search";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
 import {
@@ -11,6 +12,7 @@ import {
   type CommandCenterMessageResult,
   type CommandCenterResult,
   type CommandCenterResultSection,
+  type CommandCenterShowAllResult,
   type CommandCenterWorkspaceResult,
 } from "./results";
 import type { CommandCenterTab } from "./tabs";
@@ -33,6 +35,10 @@ export interface CommandCenterMessageMatches {
   /** Hosts not searched, and how far their indexes are. */
   footnotes: readonly CommandCenterFootnote[];
 }
+/** Archived workspaces on All before Show all archived. */
+const ALL_ARCHIVED_PREVIEW_LIMIT = 2;
+/** Archived workspaces at the end of Workspaces before Show all archived. */
+const WORKSPACES_ARCHIVED_PREVIEW_LIMIT = 3;
 
 export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
@@ -42,6 +48,7 @@ export interface CommandCenterSectionTitles {
   archivedWorkspaces: string;
   moreArchivedAgents: string;
   moreArchivedWorkspaces: string;
+  recentlyArchived: string;
   files: string;
 }
 
@@ -57,6 +64,21 @@ export interface CommandCenterSectionsInput {
    * their workspaces; Archived lists only them. Empty when the view did not search the archive.
    */
   archived: readonly PlacedRow<CommandCenterResult>[];
+  /**
+   * The latest archived workspaces, taken when the user opened Command Center, switched tab or
+   * cleared the field, and held since. Latest archive first. All and Workspaces end with them
+   * before anything is typed.
+   */
+  archivedPreview: readonly CommandCenterWorkspaceResult[];
+  /** The user asked for every archived agent, not only the latest few. */
+  archivedAgentsExpanded: boolean;
+  /** The rows that show the rest of the archive. */
+  showAll: {
+    /** Opens Archived. Ends the archived preview. */
+    archived: CommandCenterShowAllResult;
+    /** Lists every archived agent in place. */
+    archivedAgents: CommandCenterShowAllResult;
+  };
   /**
    * The sidebar's Show background preference. Without a query, Workspaces lists background
    * workspaces only when the sidebar does; a query finds them either way.
@@ -100,6 +122,46 @@ function workspacesSection(input: CommandCenterSectionsInput): CommandCenterResu
   };
 }
 
+/** The latest archived workspaces and a row that opens Archived. Null with nothing archived. */
+function archivedPreviewSection(input: {
+  workspaces: readonly CommandCenterWorkspaceResult[];
+  limit: number;
+  band: number;
+  rank: number;
+  title: string;
+  showAll: CommandCenterShowAllResult;
+}): CommandCenterResultSection | null {
+  if (input.workspaces.length === 0) return null;
+  return {
+    id: "archived-preview",
+    band: input.band,
+    rank: input.rank,
+    title: input.title,
+    results: [...input.workspaces.slice(0, input.limit), input.showAll],
+  };
+}
+
+/**
+ * Archived lists every archived agent once something is typed or the user expanded the list.
+ * Otherwise it cuts the first run to the latest few, and the list end pages only workspaces.
+ */
+export function listsEveryArchivedAgent(input: {
+  query: string;
+  archivedAgentsExpanded: boolean;
+}): boolean {
+  return Boolean(input.query.trim()) || input.archivedAgentsExpanded;
+}
+
+/** The first run of archived agents, cut to the latest few with a row that lists the rest. */
+function archivedAgentsRun(
+  results: CommandCenterResult[],
+  input: CommandCenterSectionsInput,
+): CommandCenterResult[] {
+  if (listsEveryArchivedAgent(input)) return results;
+  if (results.length <= ARCHIVED_AGENTS_PREVIEW_LIMIT) return results;
+  return [...results.slice(0, ARCHIVED_AGENTS_PREVIEW_LIMIT), input.showAll.archivedAgents];
+}
+
 /**
  * Placed archived rows as sections, below every local one. Consecutive rows from one source are
  * one section, so a late row never lands inside an earlier run. A kind's first run takes its own
@@ -122,8 +184,10 @@ function archivedSections(input: CommandCenterSectionsInput): CommandCenterResul
     const first = !seen.has(run.source);
     seen.add(run.source);
     let title: string | undefined;
+    let results = run.results;
     if (run.results[0].kind === "archived-agent") {
       title = first ? titles.archivedAgents : titles.moreArchivedAgents;
+      if (first && archivedTab) results = archivedAgentsRun(results, input);
       agentsAbove = true;
     } else if (!first) {
       title = titles.moreArchivedWorkspaces;
@@ -137,7 +201,7 @@ function archivedSections(input: CommandCenterSectionsInput): CommandCenterResul
       band: REMOTE_SECTION_BAND,
       rank: index,
       title,
-      results: run.results,
+      results,
     };
   });
   return sections;
@@ -175,6 +239,10 @@ function filesSection(
   };
 }
 
+function present(section: CommandCenterResultSection | null): CommandCenterResultSection[] {
+  return section ? [section] : [];
+}
+
 /**
  * The sections the current Command Center view shows. When a sub-list is active it owns the
  * whole list; otherwise All mixes top-level results and leads with recent workspaces until
@@ -207,13 +275,33 @@ export function buildCommandCenterSections(
   switch (input.tab) {
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
-      if (!input.query.trim()) return [recentWorkspacesSection(input), ...actions];
-      const all = [...actions, workspacesSection(input), ...archivedSections(input)];
-      if (input.messages) all.push(messagesSection(input.messages));
-      return all;
+      if (input.query.trim()) {
+        const all = [...actions, workspacesSection(input), ...archivedSections(input)];
+        if (input.messages) all.push(messagesSection(input.messages));
+        return all;
+      }
+      const archivedPreview = archivedPreviewSection({
+        workspaces: input.archivedPreview,
+        limit: ALL_ARCHIVED_PREVIEW_LIMIT,
+        band: LEADING_SECTION_BAND,
+        rank: 1,
+        title: input.titles.recentlyArchived,
+        showAll: input.showAll.archived,
+      });
+      return [recentWorkspacesSection(input), ...present(archivedPreview), ...actions];
     }
-    case "workspaces":
-      return [workspacesSection(input), ...archivedSections(input)];
+    case "workspaces": {
+      if (input.query.trim()) return [workspacesSection(input), ...archivedSections(input)];
+      const archivedPreview = archivedPreviewSection({
+        workspaces: input.archivedPreview,
+        limit: WORKSPACES_ARCHIVED_PREVIEW_LIMIT,
+        band: PINNED_SECTION_BAND,
+        rank: 3,
+        title: input.titles.archivedWorkspaces,
+        showAll: input.showAll.archived,
+      });
+      return [workspacesSection(input), ...present(archivedPreview)];
+    }
     case "archived":
       return archivedSections(input);
     case "actions":

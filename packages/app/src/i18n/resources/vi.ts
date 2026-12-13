@@ -108,6 +108,9 @@ export const vi: TranslationResources = {
       archivedWorkspaces: "Workspace đã lưu trữ",
       moreArchivedAgents: "Thêm agent đã lưu trữ",
       moreArchivedWorkspaces: "Thêm workspace đã lưu trữ",
+      recentlyArchived: "Mới lưu trữ",
+      showAllArchived: "Hiện tất cả mục đã lưu trữ",
+      showAllArchivedAgents: "Hiện tất cả agent đã lưu trữ",
       archivedPlaceholder: "Tìm mục đã lưu trữ...",
       noArchivedWorkspaces: "Không có workspace đã lưu trữ",
       tabs: {
@@ -4380,6 +4383,7 @@ export const vi: TranslationResources = {
         newTerminal: "Terminal mới",
         searchFiles: "Tìm tệp",
         toggleCommandCenter: "Bật/tắt trung tâm lệnh",
+        showArchived: "Hiện mục đã lưu trữ",
         showKeyboardShortcuts: "Hiện phím tắt",
         toggleLeftSidebar: "Bật/tắt thanh bên trái",
         toggleRightSidebar: "Bật/tắt thanh bên Explorer",

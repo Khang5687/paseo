@@ -1,11 +1,45 @@
 # Changelog
 
-Not released yet. These changes are on `main` but not in 0.21.2; the next release entry includes them.
+Not released yet. These changes are on `main` but not in 0.21.3; the next release entry includes them.
 
 Added:
 
 - Agents can ask another agent questions with `ask_agent` without interrupting it: a hidden read-only copy of its conversation answers and stays open for follow-ups with the returned `threadId`, up to a round cap, then closes after the last round, on idle, on archive, or when the asker closes it. The copy cannot call mutating Paseo tools. Works on the same host or a connected one for Claude, Codex, OpenCode, and OMP agents; limits are set under `agents.askAgent` in `config.json`; `list_agents` now includes each agent's `workspaceId`
 - Agents can answer another agent's question boxes with `respond_to_permission` `answers` keyed by question header; `list_pending_permissions` filters by `agentId`, and both reach agents on connected hosts with `serverId`. The `paseo` skill now covers finding, asking, messaging, and unblocking other agents
+
+## 0.21.3 - 2026-12-13
+
+- **Reopen closed tabs:** Cmd/Ctrl+Shift+T reopens the last tab you closed, and closing an agent tab shows an Undo toast. New terminal moved to Ctrl+Shift+`. ([#13152](https://github.com/getpaseo/paseo/pull/13152))
+- **Unarchive from any tab:** Command Center now shows your latest archived workspaces under All and Workspaces, every archived row has an Unarchive button, and Cmd/Ctrl+Y opens Archived. ([#13176](https://github.com/getpaseo/paseo/pull/13176))
+- **Smaller Android app:** The Android app download is about 37 MB smaller. ([#13167](https://github.com/getpaseo/paseo/pull/13167) by [@luoph](https://github.com/luoph), [@RRD-dev](https://github.com/RRD-dev))
+
+### Improved
+
+- Showed a running turn as flat rows and folded it into its summary only when the turn ends ([#13166](https://github.com/getpaseo/paseo/pull/13166))
+- Showed archived workspaces and agents in Command Center without waiting for each host to reply ([#13165](https://github.com/getpaseo/paseo/pull/13165))
+- Stopped downloading the provider and model catalog again when a new worktree uses a catalog the app already has ([#13159](https://github.com/getpaseo/paseo/pull/13159))
+
+### Changed
+
+- Changed dictation to let the speech provider detect the language when no dictation language is set ([#13122](https://github.com/getpaseo/paseo/pull/13122) by [@fidelix](https://github.com/fidelix))
+
+### Plugins
+
+- Fixed `useComposer()` and `useComposers({ agentId })` returning different objects for the same composer ([#13168](https://github.com/getpaseo/paseo/pull/13168))
+
+### Fixed
+
+- Fixed finished turns staying expanded when you scrolled up while the agent worked ([#13150](https://github.com/getpaseo/paseo/pull/13150))
+- Fixed archived results in Command Center moving under the cursor while you type ([#13151](https://github.com/getpaseo/paseo/pull/13151))
+- Fixed the Command Center highlight flashing off on each keystroke ([#13145](https://github.com/getpaseo/paseo/pull/13145))
+- Fixed the subagents popover showing raw model IDs for a moment when it opens ([#13155](https://github.com/getpaseo/paseo/pull/13155))
+- Fixed desktop messages failing to send when the file of one attached image is missing ([#13115](https://github.com/getpaseo/paseo/pull/13115))
+- Fixed New workspace creating a second workspace and agent when reopened while the first creation is still running ([#13077](https://github.com/getpaseo/paseo/pull/13077) by [@jasonhnd](https://github.com/jasonhnd))
+- Fixed the Agent finished alert firing while a lead agent still waits for its subagents ([#13128](https://github.com/getpaseo/paseo/pull/13128) by [@TheUnlimited64](https://github.com/TheUnlimited64))
+- Fixed voice mode cutting off spoken replies longer than 60 seconds on Claude Code and Pi ([#13137](https://github.com/getpaseo/paseo/pull/13137))
+- Fixed Codex turns and chat history failing with "Maximum call stack size exceeded" on large generated images ([#13136](https://github.com/getpaseo/paseo/pull/13136) by [@m8928](https://github.com/m8928))
+- Fixed Grok background task reminders and other hidden ACP prompts showing as user messages ([#9456](https://github.com/getpaseo/paseo/pull/9456) by [@luoph](https://github.com/luoph), [@RRD-dev](https://github.com/RRD-dev))
+- Fixed `paseo terminal send-keys` over an `ssh://` host reporting keys as sent when the terminal never received them ([#13148](https://github.com/getpaseo/paseo/pull/13148))
 
 ## 0.21.2 - 2026-12-13
 

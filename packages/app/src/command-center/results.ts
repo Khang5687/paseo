@@ -4,7 +4,8 @@ import {
   textFieldsMatchClass,
   tokenizeQuery,
 } from "@getpaseo/protocol/search/text-match";
-import type { CommandCenterContribution } from "./contributions";
+import type { ShortcutKey } from "@/utils/format-shortcut";
+import type { CommandCenterContribution, CommandCenterIcon } from "./contributions";
 import type { CommandCenterListMetrics } from "./list-metrics";
 
 /** Sections pinned above every contribution section. */
@@ -156,12 +157,24 @@ export interface CommandCenterMessageResult {
   openAll(): void;
 }
 
+/** A row that shows more of the archive. Selecting it changes the list and keeps it open. */
+export interface CommandCenterShowAllResult {
+  kind: "show-all";
+  id: string;
+  title: string;
+  icon: CommandCenterIcon;
+  shortcutKeys?: ShortcutKey[][];
+  testId: string;
+  run(): void;
+}
+
 export type CommandCenterResult =
   | CommandCenterWorkspaceResult
   | CommandCenterFileResult
   | CommandCenterMessageResult
   | CommandCenterArchivedAgentResult
-  | CommandCenterContributionResult;
+  | CommandCenterContributionResult
+  | CommandCenterShowAllResult;
 
 /** A line under a section's last result. A fading line is on its way out. */
 export interface CommandCenterFootnote {
@@ -329,7 +342,7 @@ function resultLineCount(result: CommandCenterResult): 1 | 2 | 3 {
   if (result.kind === "workspace") return result.matchedAgent ? 3 : 2;
   if (result.kind === "message") return 3;
   if (result.kind === "archived-agent") return 2;
-  if (result.kind === "file") return 1;
+  if (result.kind === "file" || result.kind === "show-all") return 1;
   const presentation = result.contribution.presentation;
   return presentation.kind === "action" && presentation.subtitle ? 2 : 1;
 }

@@ -47,11 +47,11 @@ describe("shared keyboard source pipeline", () => {
   it.each([true, false])("resolves hardware input and user rebinds with mac=%s", (isMac) => {
     const { pipeline, ranIds } = createCorePipeline({
       isMac,
-      overrides: { "command-center-toggle-cmd-k-mac": "Cmd+Y" },
+      overrides: { "command-center-toggle-cmd-k-mac": "Cmd+U" },
     });
     pipeline.keyDown(nativeKeyboardInput(keyboardEvent("k", "KeyK", isMac), "message-input"));
     expect(ranIds()).toEqual(isMac ? [] : ["paseo/command-center.toggle"]);
-    pipeline.keyDown(nativeKeyboardInput(keyboardEvent("y", "KeyY", isMac), "message-input"));
+    pipeline.keyDown(nativeKeyboardInput(keyboardEvent("u", "KeyU", isMac), "message-input"));
     expect(ranIds()).toEqual(["paseo/command-center.toggle"]);
     pipeline.dispose();
   });
