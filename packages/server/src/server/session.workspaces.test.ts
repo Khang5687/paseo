@@ -68,6 +68,7 @@ import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import type { ForgeService } from "../services/forge-service.js";
 import { createNoopWorkspaceGitService } from "./test-utils/workspace-git-service-stub.js";
 import { deriveProjectKey } from "./project-key.js";
+import { DirectorySyncService } from "./directory-sync/index.js";
 import {
   asSessionLogger,
   asAgentManager,
@@ -594,6 +595,7 @@ function createSessionForWorkspaceTests(
       newName: string,
     ) => Promise<{ previousBranch: string | null; currentBranch: string | null }>;
     generateWorkspaceName?: () => Promise<GeneratedWorkspaceName | null>;
+    directorySync?: SessionOptions["directorySync"];
   } = {},
 ): TestSession {
   const logger = {
@@ -725,6 +727,7 @@ function createSessionForWorkspaceTests(
         remove: async () => {},
       },
       workspaceRegistry,
+      directorySync: options.directorySync,
       filesystem: { isDirectory: async () => true },
       scheduleService: asScheduleService(),
       checkoutDiffManager: asCheckoutDiffManager({
@@ -819,6 +822,86 @@ test("project.list.request catches up by sequence on the existing RPC", async ()
     projects: [{ projectId: "project-sequenced", projectDisplayName: "After", syncSeq: 2 }],
     sync: { mode: "changes", headSeq: 2, removals: [] },
   });
+});
+
+test("a project change one session's project.list finds reaches every other session", async () => {
+  // An icon file added to a project root changes no registry record, so only a project.list
+  // snapshot finds the new revision. If only that session hears it, another session's cursor
+  // later moves past its sequence on an unrelated live update and never catches it up.
+  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-project-icon-sync-")));
+  const iconRoot = path.join(tempDir, "school");
+  const otherRoot = path.join(tempDir, "other");
+  mkdirSync(iconRoot, { recursive: true });
+  mkdirSync(otherRoot, { recursive: true });
+  const records = [
+    createPersistedProjectRecord({
+      projectId: "project-icon",
+      rootPath: iconRoot,
+      kind: "git",
+      displayName: "school",
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }),
+    createPersistedProjectRecord({
+      projectId: "project-other",
+      rootPath: otherRoot,
+      kind: "git",
+      displayName: "other",
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }),
+  ];
+  const projectRegistry: SessionOptions["projectRegistry"] = {
+    initialize: async () => {},
+    existsOnDisk: async () => true,
+    list: async () => records,
+    get: async (projectId: string) => records.find((r) => r.projectId === projectId) ?? null,
+    getOrCreateActiveByRoot: async () => records[0]!,
+    upsert: async () => {},
+    archive: async () => {},
+    remove: async () => {},
+  };
+  const directorySync = new DirectorySyncService("generation");
+  const watching: SessionOutboundMessage[] = [];
+  const listing: SessionOutboundMessage[] = [];
+  const watcher = createSessionForWorkspaceTests({
+    paseoHome: path.join(tempDir, "paseo-home"),
+    onMessage: (message) => watching.push(message),
+    projectRegistry,
+    directorySync,
+  });
+  const lister = createSessionForWorkspaceTests({
+    paseoHome: path.join(tempDir, "paseo-home"),
+    onMessage: (message) => listing.push(message),
+    projectRegistry,
+    directorySync,
+  });
+  watcher.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
+  lister.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
+
+  await watcher.handleMessage({ type: "project.list.request", requestId: "first", sync: {} });
+  const first = findByType(watching, "project.list.response")?.payload;
+  expect(first?.projects.find((p) => p.projectId === "project-icon")).toMatchObject({
+    projectIconRevision: "automatic:none:v1",
+  });
+
+  writeFileSync(path.join(iconRoot, "icon.png"), ICON_PNG_1X1);
+  await lister.handleMessage({ type: "project.list.request", requestId: "other", sync: {} });
+
+  const pushed = filterByType(watching, "project.update").map((message) => message.payload);
+  expect(pushed).toEqual([
+    expect.objectContaining({
+      kind: "upsert",
+      project: expect.objectContaining({
+        projectId: "project-icon",
+        projectIconRevision: expect.stringMatching(/^automatic:[a-f0-9]{64}$/),
+      }),
+      generation: "generation",
+    }),
+  ]);
+  expect(filterByType(listing, "project.update")).toEqual([]);
+
+  rmSync(tempDir, { recursive: true, force: true });
 });
 
 test("agent updates preserve queued live transitions across stored metadata reads", async () => {
