@@ -31,6 +31,8 @@ test.describe("Command center archive for a non-Git workspace", () => {
       await panel.getByTestId("command-center-input").fill("archive");
       const archive = panel.getByRole("button", { name: /^Archive(?: workspace)?(?:\s|$)/ });
       await expect(archive).toBeVisible({ timeout: 30_000 });
+      // Archiving a workspace asks first.
+      page.once("dialog", (dialog) => void dialog.accept());
       await archive.click();
 
       await expectWorkspaceAbsentFromSidebar(page, seeded.workspaceId);
@@ -60,6 +62,8 @@ test.describe("Command center archive for a non-Git workspace", () => {
       await panel.getByTestId("command-center-input").fill("archive");
       const archive = panel.getByRole("button", { name: /^Archive(?: workspace)?(?:\s|$)/ });
       await expect(archive).toBeVisible({ timeout: 30_000 });
+      // Archiving a workspace asks first.
+      page.once("dialog", (dialog) => void dialog.accept());
       await archive.click();
 
       await expectWorkspaceArchivedOnDaemon(seeded);
@@ -97,6 +101,8 @@ test.describe("Command center archive for a non-Git workspace", () => {
       await panel.getByTestId("command-center-input").fill("archive");
       const archive = panel.getByRole("button", { name: /^Archive(?: workspace)?(?:\s|$)/ });
       await expect(archive).toBeVisible({ timeout: 30_000 });
+      // Archiving a workspace asks first.
+      page.once("dialog", (dialog) => void dialog.accept());
       await archive.click();
 
       await expectWorkspaceArchivedOnDaemon(seeded);
