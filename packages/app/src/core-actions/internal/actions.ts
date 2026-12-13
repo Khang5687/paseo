@@ -53,6 +53,7 @@ export const CORE_ACTIONS: readonly CoreActionDefinition[] = [
     context: "workspace",
   },
   { id: "paseo/workspace.tab.close-current", title: "Close current tab", context: "workspace" },
+  { id: "paseo/workspace.tab.reopen-closed", title: "Reopen closed tab", context: "workspace" },
   { id: "paseo/workspace.tab.navigate.index", title: "Jump to tab", context: "workspace" },
   { id: "paseo/workspace.tab.previous", title: "Previous tab", context: "workspace" },
   { id: "paseo/workspace.tab.next", title: "Next tab", context: "workspace" },
