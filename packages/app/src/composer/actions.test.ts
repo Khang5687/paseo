@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
 import { queryClient } from "@/data/query-client";
 import { DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
@@ -466,6 +467,22 @@ describe("dispatchComposerAgentMessage", () => {
     });
 
     expect(client.calls[0]?.options.activeTurnBehavior).toBe("steer");
+  });
+
+  it("sends a dictated message to the agent in the spoken-input tag", async () => {
+    const client = createFakeSendClient();
+
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "fix the login bug",
+      spoken: true,
+      attachments: [],
+      uploadImages: async () => [],
+      submission: createFakeStream(),
+    });
+
+    expect(client.calls[0]?.text).toBe(wrapSpokenInput("fix the login bug", "dictation"));
   });
 
   it("stamps only a steer optimistic row with the daemon active turn ID", async () => {
@@ -1112,6 +1129,22 @@ describe("enqueueComposerAgentMessage", () => {
           ],
         },
       },
+    ]);
+  });
+
+  it("queues a dictated message in the spoken-input tag", async () => {
+    const client = createFakeSendClient();
+
+    await enqueueComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "  run the tests  ",
+      spoken: true,
+      attachments: [],
+    });
+
+    expect(client.calls.map((call) => call.text)).toEqual([
+      wrapSpokenInput("run the tests", "dictation"),
     ]);
   });
 

@@ -275,6 +275,8 @@ export interface MessageInputRef {
   /** Clamped to the text the input holds. */
   setSelection: (selection: { start: number; end: number }) => void;
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
+  /** Marks the draft as spoken, as if its text came from the message box mic. */
+  markSpoken: () => void;
   /**
    * Web-only: return the underlying DOM element for focus assertions/retries.
    * May return null if not mounted or on native.
@@ -1123,6 +1125,7 @@ async function handleVoicePressImpl(ctx: VoicePressContext): Promise<void> {
 
 interface SendMessageContext {
   value: string;
+  spoken: boolean;
   attachments: ComposerAttachment[];
   hasExternalContent: boolean;
   allowEmptySubmit: boolean;
@@ -1152,6 +1155,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
     cwd: ctx.cwd,
     forceSend: ctx.isAgentRunning || undefined,
     activeTurnBehavior: ctx.activeTurnBehavior,
+    spoken: ctx.spoken,
   });
   // When the host preserves and locks the composer (e.g. new-workspace creation),
   // the text stays put — collapsing the height would clip it. Keep it grown.
@@ -1162,6 +1166,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
 
 interface QueueMessageContext {
   value: string;
+  spoken: boolean;
   attachments: ComposerAttachment[];
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
@@ -1175,7 +1180,7 @@ function queueMessageImpl(ctx: QueueMessageContext): void {
   const trimmed = ctx.value.trim();
   if (!trimmed && ctx.attachments.length === 0) return;
   ctx.exitFullscreen();
-  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd });
+  ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
   ctx.replaceText("");
   ctx.onMinimizeHeight();
 }
@@ -1494,6 +1499,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const isInputFocusedRef = useRef(false);
     const focusIntentRef = useRef(false);
     const valueRef = useRef(value);
+    // The draft holds words from the message box mic. Emptying the draft clears it, so a draft
+    // whose dictated words were all deleted sends as typed.
+    const spokenRef = useRef(false);
     const selectionRef = useRef({ start: value.length, end: value.length });
     const paneFocusedRef = useRef(isPaneFocused);
     paneFocusedRef.current = isPaneFocused;
@@ -1506,6 +1514,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       (text: string) => {
         if (isWeb) liveTextStore.setState(text, true);
         const nextHasLiveText = text.trim().length > 0;
+        if (!nextHasLiveText) spokenRef.current = false;
         if (hasLiveTextRef.current === nextHasLiveText) return;
         hasLiveTextRef.current = nextHasLiveText;
         setHasLiveText(nextHasLiveText);
@@ -1689,6 +1698,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         selectionRef.current = clamped;
         textInputRef.current?.setSelection(clamped);
       },
+      markSpoken: () => {
+        spokenRef.current = true;
+      },
       runKeyboardAction: (action) =>
         runMessageInputKeyboardAction(action, {
           focusInput: () => textInputRef.current?.focus(),
@@ -1756,6 +1768,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       (text: string, _meta: { requestId: string }) => {
         const autoSend = sendAfterTranscriptRef.current;
         sendAfterTranscriptRef.current = false;
+        if (text) spokenRef.current = true;
         applyDictationTranscript(text, {
           value: valueRef.current,
           defaultSendBehavior,
@@ -1964,11 +1977,14 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const handleSendMessage = useCallback(
       (activeTurnBehavior: ActiveTurnBehavior) => {
         const liveValue = textInputRef.current?.getText() ?? valueRef.current;
+        // Read before the empty-text update below clears it.
+        const spoken = spokenRef.current;
         if (!preserveHeightOnSubmit) {
           updateLiveTextPresence("");
         }
         sendMessageImpl({
           value: liveValue,
+          spoken,
           attachments,
           hasExternalContent,
           allowEmptySubmit,
@@ -1999,6 +2015,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       () =>
         queueMessageImpl({
           value: textInputRef.current?.getText() ?? valueRef.current,
+          spoken: spokenRef.current,
           attachments,
           cwd,
           onQueue,
