@@ -1,4 +1,5 @@
 import { getForgeDefinitionOrNeutral } from "@getpaseo/protocol/forge-manifest";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type {
   AgentAttachment,
   InlineAttachmentRef,
@@ -405,7 +406,9 @@ export function buildAgentBranchNameSeed(
     return undefined;
   }
   const parts: string[] = [];
-  const prompt = firstAgentContext.prompt?.trim();
+  // A dictated first message names the branch by its words, not by the spoken-input tag.
+  const rawPrompt = firstAgentContext.prompt;
+  const prompt = rawPrompt ? (unwrapSpokenInput(rawPrompt) ?? rawPrompt).trim() : undefined;
   if (prompt) {
     parts.push(["<user-prompt>", prompt, "</user-prompt>"].join("\n"));
   }

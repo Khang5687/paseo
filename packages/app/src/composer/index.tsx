@@ -1774,9 +1774,10 @@ function ComposerContentImpl({
     ) => {
       onMessageSent?.();
       // A parent-managed submit (new chat, new workspace, terminal launch) gets the words as
-      // typed: its text may become a title or a command.
+      // typed plus the spoken mark: its text may also become a title, a branch or a command, so
+      // only the parent knows which part reaches the agent.
       if (onSubmitMessageRef.current) {
-        await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
+        await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd, spoken });
         return;
       }
       if (!sendAgentMessageRef.current) {

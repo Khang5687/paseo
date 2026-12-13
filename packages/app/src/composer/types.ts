@@ -11,8 +11,8 @@ export interface MessagePayload {
   /** How a send lands on a running turn; the send action that produced it decides. */
   activeTurnBehavior?: ActiveTurnBehavior;
   /**
-   * Some of the text came from the message box mic. A chat send wraps it in the spoken-input tag
-   * so the agent knows words may be misheard.
+   * Some of the text came from the message box mic. A chat send, and the first message of a new
+   * chat, wrap it in the spoken-input tag so the agent knows words may be misheard.
    */
   spoken?: boolean;
 }

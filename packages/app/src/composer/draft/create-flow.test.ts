@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
 
 describe("useDraftAgentCreateFlow", () => {
@@ -75,6 +76,38 @@ describe("useDraftAgentCreateFlow", () => {
       cwd: "/repo",
     });
     expect(onCreateSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends a dictated first message to the agent in the spoken-input tag", async () => {
+    const createRequest = vi.fn(async (_ctx: { attempt: DraftCreateAttempt; text: string }) => ({
+      agentId: "agent-1",
+      result: { id: "agent-1" },
+    }));
+    const { result } = renderHook(() =>
+      useDraftAgentCreateFlow({
+        draftId: "draft-dictated",
+        getPendingServerId: () => "server-1",
+        buildDraftAgent: (attempt) => ({ text: attempt.text }),
+        createRequest,
+        onCreateSuccess: () => undefined,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.handleCreateFromInput({
+        text: " build this ",
+        attachments: [],
+        cwd: "/repo",
+        spoken: true,
+      });
+    });
+
+    expect(createRequest).toHaveBeenCalledTimes(1);
+    const ctx = createRequest.mock.calls[0][0];
+    expect(ctx.text).toBe(wrapSpokenInput("build this", "dictation"));
+    // The chat shows the words; only the agent's copy carries the tag.
+    expect(ctx.attempt.text).toBe("build this");
+    expect(result.current.draftAgent).toEqual({ text: "build this" });
   });
 
   it("keeps the submitted preview when the pending provider selection disappears", () => {

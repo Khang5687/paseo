@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import photon from "@silvia-odwyer/photon-node";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { afterEach, describe, expect, it } from "vitest";
 import { readImageDimensions } from "./image-dimensions.js";
 import { MAX_IMAGE_DIMENSION } from "./preprocess-image.js";
@@ -336,6 +337,14 @@ describe("prompt attachments", () => {
     ).toBe(
       "<user-prompt>\nInvestigate flaky test\n</user-prompt>\n\n<attachments>\nGitHub PR #123: Fix worktree naming\nhttps://github.com/getpaseo/paseo/pull/123\nBase: main\nHead: fix/worktree-naming\n</attachments>",
     );
+  });
+
+  it("names a branch from the words of a dictated first message, not its spoken-input tag", () => {
+    expect(
+      buildAgentBranchNameSeed({
+        prompt: wrapSpokenInput("Investigate flaky test", "dictation"),
+      }),
+    ).toBe("<user-prompt>\nInvestigate flaky test\n</user-prompt>");
   });
 });
 

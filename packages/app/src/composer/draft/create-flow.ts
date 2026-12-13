@@ -9,11 +9,14 @@ import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-
 import { handoffCreatedAgentMessageSubmission } from "@/composer/submission/writer";
 import { useSessionStore } from "@/stores/session-store";
 import { createUserMessage } from "@/types/stream";
+import { agentMessageText } from "@/composer/spoken-text";
 import type { AgentAttachment, InlineAttachmentRef } from "@getpaseo/protocol/messages";
 
 interface CreateAttempt {
   clientMessageId: string;
   text: string;
+  /** The text came from the message box mic: the agent gets it in the spoken-input tag. */
+  spoken?: boolean;
   timestamp: Date;
   images?: AttachmentMetadata[];
   attachments?: AgentAttachment[];
@@ -78,10 +81,12 @@ interface SubmitContext {
   text: string;
   attachments: ComposerAttachment[];
   cwd: string;
+  spoken?: boolean;
 }
 
 interface CreateRequestContext {
   attempt: CreateAttempt;
+  /** The agent's first message: the attempt's words, in the spoken-input tag when dictated. */
   text: string;
   images?: AttachmentMetadata[];
   attachments?: AgentAttachment[];
@@ -179,7 +184,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         });
         const createResult = await createRequest({
           attempt,
-          text: attempt.text,
+          text: agentMessageText(attempt.text, attempt.spoken),
           images: attempt.images,
           attachments: attempt.attachments,
           cwd,
@@ -229,7 +234,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   );
 
   const handleCreateFromInput = useCallback(
-    async ({ text, attachments, cwd }: SubmitContext) => {
+    async ({ text, attachments, cwd, spoken }: SubmitContext) => {
       const existing = useCreateFlowStore.getState().pendingByDraftId[draftId];
       if (
         isSubmitting ||
@@ -277,6 +282,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       const attempt: CreateAttempt = {
         clientMessageId: `${draftId}:initial-message`,
         text: trimmedPrompt,
+        spoken,
         timestamp: new Date(),
         ...(images.length > 0 ? { images } : {}),
         ...(wirePayload.attachments.length > 0 ? { attachments: wirePayload.attachments } : {}),
