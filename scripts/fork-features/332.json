@@ -1,0 +1,14 @@
+{
+  "pr": 332,
+  "title": "feat(server): ElevenLabs Scribe speech-to-text with local fallback",
+  "tests": [
+    "packages/server/src/server/speech/providers/elevenlabs/realtime-stt.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/fallback-stt.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/stt-config.test.ts",
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/app/src/screens/settings/voice/voice-settings.test.ts"
+  ]
+}
