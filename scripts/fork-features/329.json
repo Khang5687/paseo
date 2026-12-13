@@ -1,0 +1,12 @@
+{
+  "pr": 329,
+  "title": "feat(voice): wrap every spoken message in one <spoken_input> tag",
+  "tests": [
+    "packages/protocol/src/voice/spoken-input.test.ts",
+    "packages/app/src/agent-stream/presentation.test.ts",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/input/state.test.ts",
+    "packages/app/src/composer/queue/actions.test.ts",
+    "packages/server/src/server/session.test.ts"
+  ]
+}
