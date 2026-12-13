@@ -148,4 +148,3 @@ export async function scrollArchivedAgentsUntil(panel: Locator, agentId: string)
     await expect(target).toBeAttached({ timeout: 1_000 });
   }).toPass({ timeout: 30_000 });
 }
-
