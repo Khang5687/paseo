@@ -3975,6 +3975,11 @@ export const en = {
         voiceId: "Voice ID",
         voiceIdPlaceholder: "Default voice",
         missingKeyHint: "Set ELEVENLABS_API_KEY or OPENROUTER_API_KEY in the host's environment.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe hears you in the cloud and finds the language itself. If it fails or answers too slowly, the local model hears that turn instead. Extra words to expect go in config.json under keyterms.",
+        sttMissingKeyHint:
+          "Set ELEVENLABS_API_KEY in the host's environment. Until then the local model hears.",
         route: {
           direct: "Direct to ElevenLabs",
           openrouter: "via OpenRouter",

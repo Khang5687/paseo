@@ -1,6 +1,10 @@
 import type { SpeechSettings, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 
-import { selectElevenLabsRoute } from "./providers/elevenlabs/config.js";
+import {
+  firstString,
+  selectElevenLabsRoute,
+  type ElevenLabsRoute,
+} from "./providers/elevenlabs/config.js";
 
 import {
   MAX_SPEECH_SPEED,
@@ -76,6 +80,18 @@ export function createSpeechSettingsOwner(params: {
 
 export const DEFAULT_SPEECH_SPEED = 1.2;
 
+// ElevenLabs keeps its keys in the daemon environment, so only which one it found is reported.
+// Scribe takes only ELEVENLABS_API_KEY (OpenRouter has no realtime speech-to-text), so a
+// speech-to-text site reports no route.
+function elevenLabsSiteStatus(
+  kind: "stt" | "tts",
+  env: NodeJS.ProcessEnv,
+): { hasApiKey: boolean; route?: ElevenLabsRoute } {
+  if (kind === "stt") return { hasApiKey: Boolean(firstString(env.ELEVENLABS_API_KEY)) };
+  const route = selectElevenLabsRoute(env);
+  return route ? { hasApiKey: true, route } : { hasApiKey: false };
+}
+
 /**
  * How fast read-back is spoken. The chosen setting wins; before one is chosen, a local voice
  * speed set in config or `PASEO_VOICE_LOCAL_TTS_SPEED` still applies (it predates the setting);
@@ -144,23 +160,19 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         recordOverride(`${path}.confidenceThreshold`, ["STT_CONFIDENCE_THRESHOLD"]);
       } else recordOverride(`${path}.voice`, ["TTS_VOICE"]);
     } else if (provider === "elevenlabs") {
-      recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
+      if (kind === "tts") recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
     } else if (kind === "tts") {
       recordOverride(`${path}.speakerId`, ["PASEO_VOICE_LOCAL_TTS_SPEAKER_ID"]);
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
       recordOverride(`${path}.numThreads`, ["PASEO_VOICE_LOCAL_TTS_THREADS"]);
     }
-    const route = provider === "elevenlabs" ? selectElevenLabsRoute(env) : undefined;
     return {
       ...fields,
       provider,
       ...(provider === "openai"
         ? { hasApiKey: typeof apiKey === "string" && apiKey.trim().length > 0 }
         : {}),
-      // ElevenLabs keeps its keys in the daemon environment, so only which one it found is reported.
-      ...(provider === "elevenlabs"
-        ? { hasApiKey: route !== undefined, ...(route ? { route } : {}) }
-        : {}),
+      ...(provider === "elevenlabs" ? elevenLabsSiteStatus(kind, env) : {}),
     };
   }
 

@@ -61,8 +61,11 @@ const ThemedCheck = withUnistyles(Check);
 
 export interface SpeechProviderSheetProps extends SpeechProviderFormSnapshot {
   title: string;
-  /** The host accepts ElevenLabs for read-back (`server_info.features.voiceElevenLabs`). */
-  elevenLabsSupported: boolean;
+  /**
+   * The host accepts ElevenLabs for read-back (`server_info.features.voiceElevenLabs`) and for
+   * speech-to-text (`server_info.features.voiceElevenLabsStt`).
+   */
+  elevenLabsSupported: { tts: boolean; stt: boolean };
   localModels: LocalSpeechModels;
   visible: boolean;
   onClose: () => void;
@@ -180,7 +183,11 @@ function ProviderFields({
         </>
       );
     case "elevenlabs":
-      return <ElevenLabsFields state={state} model={model} />;
+      return state.kind === "stt" ? (
+        <ElevenLabsSttFields state={state} />
+      ) : (
+        <ElevenLabsFields state={state} model={model} />
+      );
     case "openai":
       return <OpenAiFields state={state} model={model} />;
   }
@@ -268,6 +275,31 @@ function ElevenLabsFields({ state, model }: FormProps) {
             disabled={state.fields.voice.readOnly}
           />
         )}
+      </SettingsCard>
+    </>
+  );
+}
+
+// Scribe takes no settings in the app: it finds the language itself and its word list lives in
+// config.json (`keyterms`).
+function ElevenLabsSttFields({ state }: Pick<FormProps, "state">) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {state.elevenLabsKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.elevenlabs.sttMissingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.voice.elevenlabs.sttTitle")}
+          hint={t("settings.voice.elevenlabs.sttHint")}
+          testID="voice-elevenlabs-stt"
+        />
       </SettingsCard>
     </>
   );

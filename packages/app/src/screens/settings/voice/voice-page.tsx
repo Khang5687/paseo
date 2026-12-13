@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -92,7 +92,12 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const sendModeSupported = useHostFeature(serverId, "voiceSendMode");
   const sideHelperSupported = useHostFeature(serverId, "voiceSideHelper");
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
-  const elevenLabsSupported = useHostFeature(serverId, "voiceElevenLabs");
+  const elevenLabsTtsSupported = useHostFeature(serverId, "voiceElevenLabs");
+  const elevenLabsSttSupported = useHostFeature(serverId, "voiceElevenLabsStt");
+  const elevenLabsSupported = useMemo(
+    () => ({ tts: elevenLabsTtsSupported, stt: elevenLabsSttSupported }),
+    [elevenLabsSttSupported, elevenLabsTtsSupported],
+  );
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
   const smartEndSupported = useHostFeature(serverId, "voiceSmartEnd");

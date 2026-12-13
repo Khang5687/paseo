@@ -1351,6 +1351,44 @@ describe("VoiceSession send words", () => {
     await voiceSession.cleanup();
   });
 
+  test("the trace says which provider heard each turn, and why the local model heard one", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const setup = createVoiceSession(playedTts, { trace });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    detector.emit("speech_started");
+    await settle();
+    detector.emit("speech_stopped");
+    await settle();
+    sttSession.emitCommitted({ segmentId: "segment-1", previousSegmentId: null });
+    sttSession.emitTranscript({
+      segmentId: "segment-1",
+      transcript: "Heard by Parakeet.",
+      isFinal: true,
+      provider: "local",
+      fallbackReason: "quota_exceeded",
+    });
+    await settle();
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+    await sayTurn(detector, sttSession, "Heard by the session's provider.", "segment-2");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    const [first, second] = trace.all("vad.speech_start").map((record) => record.turn);
+    expect(trace.all("stt.fallback")).toEqual([
+      expect.objectContaining({ turn: first, reason: "quota_exceeded" }),
+    ]);
+    const events = trace.records.filter((record) => record.turn === first).map((r) => r.event);
+    expect(events.indexOf("stt.fallback")).toBe(events.indexOf("stt.final") - 1);
+    expect(trace.all("stt.final")).toEqual([
+      expect.objectContaining({ turn: first, provider: "local" }),
+      expect.objectContaining({ turn: second, provider: "local" }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
   test("a beep the app never plays shows in the trace as sent and not played", async () => {
     vi.useFakeTimers();
     const trace = new MemoryTraceStore();

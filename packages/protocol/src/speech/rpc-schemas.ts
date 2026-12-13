@@ -46,6 +46,17 @@ export const SpeechSttSettingsSchema = z.union([
     .object({ provider: z.literal("local"), ...ModelFields, language: z.string().optional() })
     .passthrough(),
   z.object({ provider: z.literal("openai"), ...OpenAiReadFields, ...SttReadFields }).passthrough(),
+  // ElevenLabs Scribe, with the local model behind it. The key lives in the daemon environment
+  // (ELEVENLABS_API_KEY only); `hasApiKey` says whether the daemon found it.
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      ...ModelFields,
+      language: z.string().optional(),
+      keyterms: z.array(z.string()).optional(),
+      hasApiKey: z.boolean(),
+    })
+    .passthrough(),
   z.object({ provider: z.string(), ...ModelFields }).passthrough(),
 ]);
 export const SpeechTtsSettingsSchema = z.union([

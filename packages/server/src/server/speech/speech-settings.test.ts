@@ -23,10 +23,25 @@ describe("speech settings with ElevenLabs", () => {
     ).toThrow();
   });
 
-  test("speech-to-text cannot use ElevenLabs", () => {
+  test("speech-to-text can use ElevenLabs Scribe, and only the ElevenLabs key counts for it", () => {
+    const persisted = mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+      voiceMode: { stt: { provider: "elevenlabs" } },
+    });
+
+    expect(
+      readSpeechSettings(persisted, { ELEVENLABS_API_KEY: "xi-secret" }).features.voiceMode.stt,
+    ).toEqual(expect.objectContaining({ provider: "elevenlabs", hasApiKey: true }));
+    const openRouterOnly = readSpeechSettings(persisted, { OPENROUTER_API_KEY: "or-secret" });
+    expect(openRouterOnly.features.voiceMode.stt).toEqual(
+      expect.objectContaining({ provider: "elevenlabs", hasApiKey: false }),
+    );
+    expect(openRouterOnly.features.voiceMode.stt).not.toHaveProperty("route");
+  });
+
+  test("turn detection cannot use ElevenLabs", () => {
     expect(() =>
       mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
-        voiceMode: { stt: { provider: "elevenlabs" } },
+        voiceMode: { turnDetection: { provider: "elevenlabs" } },
       }),
     ).toThrow();
   });

@@ -371,7 +371,7 @@ describe("resolveSpeechConfig with ElevenLabs voice read-back", () => {
     expect(result.speech.elevenlabs).toBeUndefined();
   });
 
-  test("PASEO_VOICE_TTS_PROVIDER selects it, but only read-back can use it", () => {
+  test("the provider env vars select it for read-back and speech-to-text, never turn detection", () => {
     const persisted = PersistedConfigSchema.parse({});
     const resolve = (name: string) =>
       resolveSpeechConfig({
@@ -383,7 +383,60 @@ describe("resolveSpeechConfig with ElevenLabs voice read-back", () => {
     expect(resolve("PASEO_VOICE_TTS_PROVIDER").speech.providers.voiceTts.provider).toBe(
       "elevenlabs",
     );
-    expect(() => resolve("PASEO_VOICE_STT_PROVIDER")).toThrow();
-    expect(() => resolve("PASEO_DICTATION_STT_PROVIDER")).toThrow();
+    expect(resolve("PASEO_VOICE_STT_PROVIDER").speech.providers.voiceStt.provider).toBe(
+      "elevenlabs",
+    );
+    expect(resolve("PASEO_DICTATION_STT_PROVIDER").speech.providers.dictationStt.provider).toBe(
+      "elevenlabs",
+    );
+    expect(() => resolve("PASEO_VOICE_TURN_DETECTION_PROVIDER")).toThrow();
+  });
+});
+
+describe("resolveSpeechConfig with ElevenLabs Scribe speech-to-text", () => {
+  const scribeOn = {
+    features: {
+      voiceMode: {
+        enabled: true,
+        stt: { provider: "elevenlabs", keyterms: ["Throwback32", "Paseo"] },
+      },
+    },
+  };
+
+  test("selects Scribe for voice, keeps the local model for the fallback, and adds the site's keyterms", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: { ELEVENLABS_API_KEY: "xi-key" } as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(scribeOn),
+    });
+
+    expect(result.speech.providers.voiceStt).toEqual({
+      provider: "elevenlabs",
+      explicit: true,
+      enabled: true,
+    });
+    const voice = result.speech.elevenlabsStt?.voice;
+    expect(voice).toMatchObject({
+      apiKey: "xi-key",
+      baseUrl: "wss://api.elevenlabs.io",
+      model: "scribe_v3_live",
+    });
+    expect(voice?.keyterms).toContain("Jarvis");
+    expect(voice?.keyterms.at(-1)).toBe("Throwback32");
+    expect(voice?.keyterms.filter((term) => term === "Paseo")).toHaveLength(1);
+    expect(result.speech.elevenlabsStt?.dictation).toBeUndefined();
+    expect(result.speech.local?.models.voiceStt).toBeDefined();
+  });
+
+  test("has no Scribe config without ELEVENLABS_API_KEY, even with the OpenRouter key", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: { OPENROUTER_API_KEY: "or-key" } as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(scribeOn),
+    });
+
+    expect(result.speech.providers.voiceStt.provider).toBe("elevenlabs");
+    expect(result.speech.elevenlabsStt).toBeUndefined();
+    expect(result.speech.local).toBeDefined();
   });
 });

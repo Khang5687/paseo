@@ -3877,6 +3877,11 @@ export const ru: TranslationResources = {
         voiceId: "ID голоса",
         voiceIdPlaceholder: "Голос по умолчанию",
         missingKeyHint: "Задайте ELEVENLABS_API_KEY или OPENROUTER_API_KEY в окружении хоста.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe слушает вас в облаке и сам определяет язык. Если он не справится или ответит слишком медленно, эту реплику услышит локальная модель. Дополнительные ожидаемые слова задаются в config.json в keyterms.",
+        sttMissingKeyHint:
+          "Задайте ELEVENLABS_API_KEY в окружении хоста. До этого слушает локальная модель.",
         route: {
           direct: "Напрямую в ElevenLabs",
           openrouter: "через OpenRouter",

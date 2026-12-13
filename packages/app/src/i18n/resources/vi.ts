@@ -3885,6 +3885,11 @@ export const vi: TranslationResources = {
         voiceIdPlaceholder: "Giọng mặc định",
         missingKeyHint:
           "Đặt ELEVENLABS_API_KEY hoặc OPENROUTER_API_KEY trong môi trường của máy chủ.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe nghe bạn trên đám mây và tự nhận ra ngôn ngữ. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
+        sttMissingKeyHint:
+          "Đặt ELEVENLABS_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
         route: {
           direct: "Trực tiếp tới ElevenLabs",
           openrouter: "qua OpenRouter",

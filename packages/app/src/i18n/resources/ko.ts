@@ -3889,6 +3889,11 @@ export const ko: TranslationResources = {
         voiceId: "음성 ID",
         voiceIdPlaceholder: "기본 음성",
         missingKeyHint: "호스트 환경에 ELEVENLABS_API_KEY 또는 OPENROUTER_API_KEY를 설정하세요.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe가 클라우드에서 듣고 언어도 스스로 알아냅니다. 실패하거나 응답이 너무 느리면 그 차례는 로컬 모델이 대신 듣습니다. 예상할 추가 단어는 config.json의 keyterms에 넣습니다.",
+        sttMissingKeyHint:
+          "호스트 환경에 ELEVENLABS_API_KEY를 설정하세요. 그 전까지는 로컬 모델이 듣습니다.",
         route: {
           direct: "ElevenLabs에 직접 연결",
           openrouter: "OpenRouter 경유",

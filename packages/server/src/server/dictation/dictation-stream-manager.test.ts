@@ -731,6 +731,31 @@ describe("DictationStreamManager (a long dictation never ends empty without a wo
     ]);
   });
 
+  it("traces a segment the local model heard after a cloud failure, and the provider of the final", async () => {
+    const { session, records, manager } = setup();
+    await manager.handleStart("d-fallback", FORMAT, { agentId: "agent-1" });
+    await sendSeconds(manager, "d-fallback", 2000, 2);
+    session.emitCommitted("seg-1");
+    session.emit("transcript", {
+      segmentId: "seg-1",
+      transcript: "hello",
+      isFinal: true,
+      provider: "local",
+      fallbackReason: "timeout: no committed_transcript",
+    });
+    session.emitCommitted("seg-2");
+    session.emitTranscript("seg-2", "world", true);
+    await manager.handleFinish("d-fallback", 1);
+    await tick();
+
+    expect(records.find((record) => record.event === "stt.fallback")).toEqual(
+      expect.objectContaining({ reason: "timeout: no committed_transcript" }),
+    );
+    expect(records.find((record) => record.event === "stt.final")).toEqual(
+      expect.objectContaining({ text: "hello world", provider: "local" }),
+    );
+  });
+
   // App ids share their start for days: two dictations once showed as one row in the trace.
   it("shows each app dictation as its own row in the trace", async () => {
     const { records, manager } = setup();

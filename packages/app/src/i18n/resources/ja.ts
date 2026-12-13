@@ -3846,6 +3846,11 @@ export const ja: TranslationResources = {
         voiceIdPlaceholder: "既定の音声",
         missingKeyHint:
           "ホストの環境に ELEVENLABS_API_KEY または OPENROUTER_API_KEY を設定してください。",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe がクラウドで聞き取り、言語も自動で判別します。失敗したり応答が遅すぎたりした場合は、そのターンをローカルモデルが聞き取ります。想定する追加の単語は config.json の keyterms に書きます。",
+        sttMissingKeyHint:
+          "ホストの環境に ELEVENLABS_API_KEY を設定してください。それまではローカルモデルが聞き取ります。",
         route: {
           direct: "ElevenLabs に直接接続",
           openrouter: "OpenRouter 経由",

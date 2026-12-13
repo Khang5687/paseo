@@ -3859,6 +3859,11 @@ export const ar: TranslationResources = {
         voiceId: "معرّف الصوت",
         voiceIdPlaceholder: "الصوت الافتراضي",
         missingKeyHint: "عيّن ELEVENLABS_API_KEY أو OPENROUTER_API_KEY في بيئة المضيف.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "يسمعك ElevenLabs Scribe في السحابة ويكتشف اللغة بنفسه. إذا فشل أو تأخر في الرد، يسمع النموذج المحلي ذلك الدور بدلاً منه. ضع الكلمات الإضافية المتوقعة في config.json تحت keyterms.",
+        sttMissingKeyHint:
+          "عيّن ELEVENLABS_API_KEY في بيئة المضيف. حتى ذلك الحين يسمع النموذج المحلي.",
         route: {
           direct: "مباشرةً إلى ElevenLabs",
           openrouter: "عبر OpenRouter",

@@ -2,7 +2,10 @@ import type { Logger } from "pino";
 
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import type { LocalSpeechModelId } from "./providers/local/config.js";
-import { initializeElevenLabsVoiceTts } from "./providers/elevenlabs/runtime.js";
+import {
+  initializeElevenLabsStt,
+  initializeElevenLabsVoiceTts,
+} from "./providers/elevenlabs/runtime.js";
 import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
@@ -510,7 +513,14 @@ export function createSpeechService(
 
     const previousLocalCleanup = localCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
-    sttService = nextOpenAiSpeech.sttService;
+    sttService =
+      initializeElevenLabsStt({
+        requested: providers.voiceStt,
+        site: "voice",
+        config: speechConfig?.elevenlabsStt?.voice,
+        localSttProvider: nextLocalSpeech.localVoiceSttProvider,
+        logger,
+      }) ?? nextOpenAiSpeech.sttService;
     ttsService =
       initializeElevenLabsVoiceTts({
         providers,
@@ -518,7 +528,14 @@ export function createSpeechService(
         localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
         logger,
       }) ?? nextOpenAiSpeech.ttsService;
-    dictationSttService = nextOpenAiSpeech.dictationSttService;
+    dictationSttService =
+      initializeElevenLabsStt({
+        requested: providers.dictationStt,
+        site: "dictation",
+        config: speechConfig?.elevenlabsStt?.dictation,
+        localSttProvider: nextLocalSpeech.localDictationSttProvider,
+        logger,
+      }) ?? nextOpenAiSpeech.dictationSttService;
     localModelConfig = nextLocalSpeech.localModelConfig;
     localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
     localCleanup = nextLocalSpeech.cleanup;

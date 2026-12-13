@@ -125,6 +125,8 @@ function outcomeStep(record: VoiceTraceRecord): string | null {
   switch (record.event) {
     case "stt.final":
       return record.outcome === "timeout" ? "stt timeout" : null;
+    case "stt.fallback":
+      return `local stt: ${stringField(record, "reason") ?? "?"}`;
     case "turn.dropped":
       return `dropped: ${stringField(record, "reason") ?? "?"}`;
     case "turn.lost":

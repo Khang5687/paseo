@@ -5618,6 +5618,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceElevenLabs): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `features.voiceMode.tts.provider: "elevenlabs"`.
         voiceElevenLabs: z.boolean().optional(),
+        // COMPAT(voiceElevenLabsStt): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it accept `features.voiceMode.stt.provider` and
+        // `features.dictation.stt.provider` set to "elevenlabs" (Scribe, local model behind it).
+        voiceElevenLabsStt: z.boolean().optional(),
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it play the send beep unless `features.voiceMode.sendBeep` is `false`.
         voiceSendBeep: z.boolean().optional(),

@@ -12,13 +12,13 @@ Paseo has first-class voice support for dictation and voice mode conversations w
 
 ## Philosophy
 
-Voice is local-first. You can run speech fully on-device, or choose OpenAI for speech features, or ElevenLabs for the spoken voice. For voice reasoning/orchestration, Paseo reuses agent providers already installed and authenticated on your machine.
+Voice is local-first. You can run speech fully on-device, or choose OpenAI for speech features, or ElevenLabs for the spoken voice and for listening. For voice reasoning/orchestration, Paseo reuses agent providers already installed and authenticated on your machine.
 
 This keeps credentials and execution in your environment and avoids introducing a separate cloud-only voice stack.
 
 ## Architecture
 
-- Speech I/O: STT and TTS providers per feature (`local` or `openai`; ElevenLabs for the spoken voice only)
+- Speech I/O: STT and TTS providers per feature (`local`, `openai` or `elevenlabs`; turn detection is always local)
 - Local speech runtime: ONNX models executed on CPU by default
 - Voice mode conversation: the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the `speak` tool.
 - Tooling path: `speak` is part of the [Paseo tools](/docs/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
@@ -255,7 +255,7 @@ Paseo uses these paths under the configured OpenAI base URL:
 
 ## ElevenLabs Voice Option
 
-ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. It is for the spoken voice only; dictation and voice listening stay local or OpenAI.
+ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. To have ElevenLabs listen as well, see [ElevenLabs Scribe Option](#elevenlabs-scribe-option).
 
 Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"elevenlabs"` (or `PASEO_VOICE_TTS_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
 
@@ -273,6 +273,28 @@ Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.vo
 - **`voice`** is an ElevenLabs voice ID on the direct route; leave it empty for the default voice. On the OpenRouter route it is a voice name (`george`, `sarah`, `adam`, `alice`, `bella`, `bill`, `brian`, `callum`, `charlie`, `chris`, `daniel`, `eric`, `harry`, `jessica`, `laura`, `liam`, `lily`, `matilda`, `river`, `roger`, `will`), which Settings offers as a list, and anything else, a voice ID included, reads as `sarah`, the same voice as the direct default. `ELEVENLABS_VOICE_ID` overrides it on both routes. The list appears once ElevenLabs is the saved voice: choose it, save, and open Speaking again.
 - **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from ElevenLabs or OpenRouter), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
 - **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x on both routes. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
+
+## ElevenLabs Scribe Option
+
+ElevenLabs Scribe (v3 Live) can do the listening: what you say in voice mode, and dictation in the message box. It streams, so live text keeps working, and it finds the language by itself, including a switch mid-sentence. It costs about $0.22 per hour of audio sent, plus a small extra for the word list.
+
+Choose **ElevenLabs** under **Settings > Voice > Listening** (voice mode) or **Speech-to-text** (dictation), or set `features.voiceMode.stt.provider` or `features.dictation.stt.provider` to `"elevenlabs"` (or `PASEO_VOICE_STT_PROVIDER=elevenlabs`, `PASEO_DICTATION_STT_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "stt": { "provider": "elevenlabs", "keyterms": ["Throwback32"] }
+    }
+  }
+}
+```
+
+- **It needs `ELEVENLABS_API_KEY`** in the host's environment. OpenRouter has no live Scribe, so `OPENROUTER_API_KEY` does not work here. Settings shows "API key missing" when the daemon does not find the key, and the local model listens until it does.
+- **The local model stands by.** If Scribe fails (no network, no credits, an error) or gives no answer within 3 seconds, the local model hears that turn instead, from its first word, so nothing you said is lost. Paseo then uses the local model for 30 seconds before it tries Scribe again. Choosing ElevenLabs downloads the local model so it is ready.
+- **`keyterms`** are extra words Scribe should expect, such as names. Paseo already sends a short list (Paseo, Omen, Jarvis, subagent, worktree, fork, OMP, Claude, Opus, FitUp, Fretz, Codex, APK, daemon); yours are added to it, up to 100 words.
+- **`language`** sets one language, such as `"en"`. Leave it out to let Scribe detect it.
+- **The voice trace says who heard each turn.** `stt.final` has `provider`, and a turn the local model heard after Scribe failed has an `stt.fallback` line with the reason.
 
 ## What Voice Reads Aloud
 
@@ -296,11 +318,11 @@ Keys and base URLs follow the fallback rule above.
 - `TTS_MODEL`, `TTS_VOICE`, OpenAI speaking model and voice
 
 - `PASEO_VOICE_LLM_PROVIDER`, voice agent provider override
-- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local` or `openai`)
+- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local`, `openai` or `elevenlabs`)
 - `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)
-- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, ElevenLabs and OpenRouter keys, voice and endpoints (voice mode TTS only). The keys are only read from the environment.
+- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, ElevenLabs and OpenRouter keys, voice and endpoints. Scribe listening uses only `ELEVENLABS_API_KEY` and `ELEVENLABS_BASE_URL`. The keys are only read from the environment.
 - `PASEO_LOCAL_MODELS_DIR`, local model storage directory
 - `PASEO_DICTATION_LOCAL_STT_MODEL`, local dictation STT model ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`, `PASEO_VOICE_LOCAL_TTS_MODEL`, local voice STT/TTS model IDs

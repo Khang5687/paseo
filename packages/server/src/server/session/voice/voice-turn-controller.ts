@@ -105,6 +105,8 @@ interface TranscriptSegmentMeta {
   language?: string;
   avgLogprob?: number;
   isLowConfidence?: boolean;
+  provider?: string;
+  fallbackReason?: string;
 }
 
 export interface VoiceFinalTranscript {
@@ -113,6 +115,10 @@ export interface VoiceFinalTranscript {
   language?: string;
   avgLogprob?: number;
   isLowConfidence?: boolean;
+  /** The speech-to-text provider that heard the turn ("local" after a cloud fallback). */
+  provider: string;
+  /** Set when the cloud provider was skipped or failed and the local model heard the turn. */
+  fallbackReason?: string;
   durationMs: number;
   turnId: string;
   speechMs: number;
@@ -291,6 +297,10 @@ export function createVoiceTurnController(params: {
       .map((segmentId) => turn.transcriptMetaBySegmentId.get(segmentId))
       .filter((meta): meta is TranscriptSegmentMeta => Boolean(meta));
     const language = orderedFinalMeta.find((meta) => meta.language)?.language;
+    // A fallback in any segment is what the trace should show for the turn.
+    const fallbackMeta = orderedFinalMeta.find((meta) => meta.fallbackReason);
+    const fallbackReason = fallbackMeta?.fallbackReason;
+    const provider = (fallbackMeta ?? orderedFinalMeta.at(-1))?.provider ?? params.stt.id;
     const singleSegmentMeta = orderedFinalMeta.length === 1 ? orderedFinalMeta[0] : null;
     const allLowConfidence =
       !usedPartial &&
@@ -306,6 +316,8 @@ export function createVoiceTurnController(params: {
         ? { avgLogprob: singleSegmentMeta.avgLogprob }
         : {}),
       ...(allLowConfidence ? { isLowConfidence: true } : {}),
+      provider,
+      ...(fallbackReason ? { fallbackReason } : {}),
       durationMs: Math.max(0, now - turn.startedAt),
       turnId: turn.turnId,
       speechMs: Math.max(0, turn.endedAt - turn.startedAt),
@@ -447,6 +459,8 @@ export function createVoiceTurnController(params: {
       ...(event.language ? { language: event.language } : {}),
       ...(event.avgLogprob !== undefined ? { avgLogprob: event.avgLogprob } : {}),
       ...(event.isLowConfidence !== undefined ? { isLowConfidence: event.isLowConfidence } : {}),
+      ...(event.provider ? { provider: event.provider } : {}),
+      ...(event.fallbackReason ? { fallbackReason: event.fallbackReason } : {}),
     });
     maybeCompleteTurn(turn);
   }

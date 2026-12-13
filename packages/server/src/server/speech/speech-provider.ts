@@ -29,6 +29,10 @@ export interface StreamingTranscriptionEvent {
   logprobs?: LogprobToken[];
   avgLogprob?: number;
   isLowConfidence?: boolean;
+  /** Which provider heard it, set by a session that can switch providers (a cloud with a fallback). */
+  provider?: string;
+  /** On a final the fallback produced: why the cloud provider was not used for this segment. */
+  fallbackReason?: string;
 }
 
 export interface StreamingTranscriptionSession {
