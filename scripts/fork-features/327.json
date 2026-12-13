@@ -1,0 +1,6 @@
+{
+  "pr": 327,
+  "title": "fix(app): show a waiting chat as a dashed ring on the project rail and chips",
+  "tests": ["packages/app/src/components/sidebar/project-strip-model.test.ts"],
+  "e2e": ["packages/app/e2e/browser/sidebar-project-strip.spec.ts"]
+}
