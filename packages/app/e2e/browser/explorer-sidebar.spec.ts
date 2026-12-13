@@ -50,7 +50,7 @@ async function expectExplorerActiveTabForeground(
     .locator('[aria-selected="true"]')
     .getByText("New tab", { exact: true });
   const foreground = await activeMainLabel.evaluate((element) => getComputedStyle(element).color);
-  const activeFiles = explorerSidebar(page).getByRole("button", {
+  const activeFiles = explorerSidebar(page).getByRole("tab", {
     name: "Browse workspace files",
     exact: true,
   });
@@ -92,6 +92,38 @@ test.describe("Explorer sidebar", () => {
       await workspace.cleanup();
     }
   });
+
+  test("exposes each tab row as a tab list and selects a tab with Space", async ({ page }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "explorer-sidebar-tablist-" });
+
+    try {
+      await gotoWorkspace(page, workspace.workspaceId);
+      await waitForWorkspaceTabsVisible(page);
+      const mainTabs = page.getByTestId("workspace-pane-main").getByRole("tablist");
+      await expect(mainTabs).toHaveCount(1);
+      await expect(mainTabs.getByRole("tab", { selected: true })).toHaveCount(1);
+      // The close control sits beside its tab, never inside it, and stays a button.
+      await expect(mainTabs.getByRole("tab").getByRole("button")).toHaveCount(0);
+      await expect(mainTabs.getByRole("button", { name: "Close", exact: true })).not.toHaveCount(0);
+
+      const explorer = await ensureExplorerSidebar(page);
+      const explorerTabs = explorer.getByRole("tablist");
+      await expect(explorerTabs).toMatchAriaSnapshot(`
+        - tablist:
+          - tab "Browse workspace files" [selected]
+          - tab "Working tree diff"
+      `);
+
+      await explorerTabs.getByRole("tab", { name: "Working tree diff" }).focus();
+      await page.keyboard.press("Space");
+      await expect(
+        explorerTabs.getByRole("tab", { name: "Working tree diff", selected: true }),
+      ).toBeVisible();
+      await expect(explorer.getByTestId("changes-tree-panel")).toBeVisible();
+    } finally {
+      await workspace.cleanup();
+    }
+  });
 });
 
 async function launchExplorerPanel(
@@ -110,7 +142,7 @@ async function closeExplorerFilesFromContextMenu(
   page: Parameters<typeof ensureExplorerSidebar>[0],
 ) {
   const explorer = explorerSidebar(page);
-  const files = explorer.getByRole("button", { name: "Browse workspace files", exact: true });
+  const files = explorer.getByRole("tab", { name: "Browse workspace files", exact: true });
   await files.hover();
   await expect(explorer.getByTestId("workspace-files-close")).toHaveCount(0);
   await explorer.getByTestId("workspace-tab-changes_tree").hover();
@@ -131,7 +163,7 @@ async function expectWorkspaceCloseOnHover(page: Parameters<typeof ensureExplore
 }
 
 async function closeOtherExplorerTabs(page: Parameters<typeof ensureExplorerSidebar>[0]) {
-  const files = explorerSidebar(page).getByRole("button", {
+  const files = explorerSidebar(page).getByRole("tab", {
     name: "Browse workspace files",
     exact: true,
   });
@@ -152,7 +184,7 @@ test("Explorer keeps Files and Changes close actions in the context menu", async
     await gotoWorkspace(page, workspace.workspaceId);
     await waitForWorkspaceTabsVisible(page);
     const main = page.getByTestId("workspace-pane-main");
-    const mainTabsBefore = await main.getByTestId("workspace-tabs-row").getByRole("button").count();
+    const mainTabsBefore = await main.getByTestId("workspace-tabs-row").getByRole("tab").count();
     const explorer = await ensureExplorerSidebar(page);
     await expectTabTitleFits(page, "Files", { min: 64, max: 90 });
 
@@ -181,7 +213,7 @@ test("Explorer keeps Files and Changes close actions in the context menu", async
       await closeExplorerFilesFromContextMenu(page);
       await launchExplorerPanel(page, "Files");
       await expect(
-        explorer.getByRole("button", { name: "Browse workspace files", exact: true }),
+        explorer.getByRole("tab", { name: "Browse workspace files", exact: true }),
       ).toBeVisible();
       await expect(explorer.getByTestId("file-explorer-tree-scroll")).toBeVisible();
     });
@@ -190,7 +222,7 @@ test("Explorer keeps Files and Changes close actions in the context menu", async
       await closeOtherExplorerTabs(page);
       await expect(explorer.getByTestId("workspace-tab-changes_tree")).toHaveCount(0);
       await expect(explorer.getByTestId("workspace-tab-files")).toBeVisible();
-      await expect(main.getByTestId("workspace-tabs-row").getByRole("button")).toHaveCount(
+      await expect(main.getByTestId("workspace-tabs-row").getByRole("tab")).toHaveCount(
         mainTabsBefore,
       );
       await launchExplorerPanel(page, "Changes");
@@ -258,7 +290,7 @@ test("tablet prototype keeps Explorer tabs when resizing down to a phone", async
     await waitForWorkspaceTabsVisible(page);
     await ensureExplorerSidebar(page);
     await expect(
-      explorerSidebar(page).getByRole("button", { name: "Browse workspace files", exact: true }),
+      explorerSidebar(page).getByRole("tab", { name: "Browse workspace files", exact: true }),
     ).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("tablet-951.png") });
     await openExplorerAgentDraft(page);
@@ -350,7 +382,7 @@ test("reorders compact Explorer tabs with a pointer without changing selection",
     await openFilesPanel(page);
     await reorderCompactExplorerTabs(page);
     await expect(
-      explorerSidebar(page).getByRole("button", { name: "Browse workspace files", exact: true }),
+      explorerSidebar(page).getByRole("tab", { name: "Browse workspace files", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
   } finally {
     await workspace.cleanup();
