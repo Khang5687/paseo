@@ -84,16 +84,23 @@ export function usesLocalVoiceTts(providers: RequestedSpeechProviders): boolean 
   );
 }
 
+// The local model hears when it is selected, and stands behind ElevenLabs Scribe when that is
+// selected, so both need its model installed.
+export function usesLocalStt(requested: RequestedSpeechProviders["voiceStt"]): boolean {
+  return (
+    requested.enabled !== false &&
+    (requested.provider === "local" || requested.provider === "elevenlabs")
+  );
+}
+
 function shouldIncludeLocalProviderConfig(params: {
   providers: RequestedSpeechProviders;
   env: NodeJS.ProcessEnv;
   persisted: PersistedConfig;
 }): boolean {
   const localRequestedByFeature =
-    (params.providers.dictationStt.enabled !== false &&
-      params.providers.dictationStt.provider === "local") ||
-    (params.providers.voiceStt.enabled !== false &&
-      params.providers.voiceStt.provider === "local") ||
+    usesLocalStt(params.providers.dictationStt) ||
+    usesLocalStt(params.providers.voiceStt) ||
     usesLocalVoiceTts(params.providers) ||
     // Turn detection is always local, so an enabled local turn detector
     // needs the local provider config even when no speech site uses it.

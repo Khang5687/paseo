@@ -3882,6 +3882,11 @@ export const es: TranslationResources = {
         voiceId: "ID de voz",
         voiceIdPlaceholder: "Voz predeterminada",
         missingKeyHint: "Define ELEVENLABS_API_KEY u OPENROUTER_API_KEY en el entorno del host.",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe te escucha en la nube y detecta el idioma por sí mismo. Si falla o tarda demasiado, el modelo local escucha ese turno. Las palabras extra que debe esperar van en config.json, en keyterms.",
+        sttMissingKeyHint:
+          "Define ELEVENLABS_API_KEY en el entorno del host. Mientras tanto escucha el modelo local.",
         route: {
           direct: "Directo a ElevenLabs",
           openrouter: "vía OpenRouter",

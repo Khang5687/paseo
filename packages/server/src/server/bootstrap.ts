@@ -115,6 +115,7 @@ import { formatAttachmentContentDisposition } from "./file-download/content-disp
 import type { OpenAiSpeechProviderConfig } from "./speech/providers/openai/config.js";
 import type { LocalSpeechProviderConfig } from "./speech/providers/local/config.js";
 import type { ElevenLabsTtsConfig } from "./speech/providers/elevenlabs/config.js";
+import type { ElevenLabsSttSiteConfigs } from "./speech/providers/elevenlabs/stt-config.js";
 import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
@@ -366,6 +367,9 @@ export interface PaseoSpeechConfig {
   local?: PaseoLocalSpeechConfig;
   // Present when ElevenLabs is selected for voice read-back and ELEVENLABS_API_KEY is set.
   elevenlabs?: ElevenLabsTtsConfig;
+  // Per site, present when ElevenLabs Scribe is selected for its speech-to-text and
+  // ELEVENLABS_API_KEY is set.
+  elevenlabsStt?: ElevenLabsSttSiteConfigs;
 }
 
 export type DaemonLifecycleIntent =

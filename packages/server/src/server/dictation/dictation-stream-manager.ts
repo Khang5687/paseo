@@ -115,6 +115,8 @@ interface DictationStreamState {
   /** Loudest sample of the whole dictation. */
   maxPeak: number;
   finishRequestedAt: number | null;
+  /** The provider that heard the newest final segment ("local" after a cloud fallback). */
+  sttProvider: string;
 }
 
 export type DictationStreamOutboundMessage =
@@ -298,6 +300,7 @@ export class DictationStreamManager {
       finalTimeout: null,
       trace,
       turn,
+      sttProvider: sttProvider.id,
       micLevel: new MicLevelMeter(),
       audioBytes: 0,
       maxPeak: 0,
@@ -321,7 +324,7 @@ export class DictationStreamManager {
       this.maybeFinalizeDictationStream(dictationId);
     });
 
-    stt.on("transcript", ({ segmentId, transcript, isFinal }) => {
+    stt.on("transcript", ({ segmentId, transcript, isFinal, provider, fallbackReason }) => {
       const state = this.streams.get(dictationId);
       if (state?.stt !== stt) {
         return;
@@ -329,6 +332,8 @@ export class DictationStreamManager {
       state.transcriptsBySegmentId.set(segmentId, transcript);
       if (isFinal) {
         state.finalTranscriptSegmentIds.add(segmentId);
+        if (provider) state.sttProvider = provider;
+        if (fallbackReason) state.trace.event("stt.fallback", { reason: fallbackReason });
       }
 
       if (state.finishRequested && state.awaitingFinalCommit && isFinal) {
@@ -850,6 +855,7 @@ export class DictationStreamManager {
       if (this.streams.get(dictationId) !== state) return;
       state.trace.event("stt.final", {
         text: orderedText,
+        provider: state.sttProvider,
         audioMs: Math.round(audioSeconds * 1000),
         waitMs: state.finishRequestedAt === null ? null : Date.now() - state.finishRequestedAt,
         segments: orderedSegmentIds.length,

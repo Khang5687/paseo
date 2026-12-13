@@ -1150,6 +1150,8 @@ export class VoiceSession {
           durationMs,
           avgLogprob,
           isLowConfidence,
+          provider,
+          fallbackReason,
           turnId,
           speechMs,
           waitMs,
@@ -1164,8 +1166,10 @@ export class VoiceSession {
           const audioPath = audio
             ? this.trace.saveTurnAudio(turn, audio.pcm16, audio.sampleRate)
             : null;
+          if (fallbackReason) this.trace.event("stt.fallback", { reason: fallbackReason });
           this.trace.event("stt.final", {
             text: transcript,
+            provider,
             speechMs,
             waitMs,
             partials: partialCount,

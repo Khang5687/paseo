@@ -2931,6 +2931,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSpeechSpeed: true,
         // COMPAT(voiceElevenLabs): added after v0.18.1, remove gate after 2027-12-01.
         voiceElevenLabs: true,
+        // COMPAT(voiceElevenLabsStt): added after v0.18.1, remove gate after 2027-12-01.
+        voiceElevenLabsStt: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
         voiceSendBeep: true,
         // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.

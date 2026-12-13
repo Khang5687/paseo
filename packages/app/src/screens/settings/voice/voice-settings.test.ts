@@ -124,10 +124,13 @@ describe("voice settings", () => {
 });
 
 describe("voice settings with ElevenLabs", () => {
-  it("offers ElevenLabs for read-back only, and only on hosts that know it", () => {
-    expect(speechProvidersFor("tts", true)).toEqual(["local", "openai", "elevenlabs"]);
-    expect(speechProvidersFor("tts", false)).toEqual(["local", "openai"]);
-    expect(speechProvidersFor("stt", true)).toEqual(["local", "openai"]);
+  it("offers ElevenLabs for each kind only on hosts that know it for that kind", () => {
+    const ttsOnly = { tts: true, stt: false };
+    const both = { tts: true, stt: true };
+    expect(speechProvidersFor("tts", ttsOnly)).toEqual(["local", "openai", "elevenlabs"]);
+    expect(speechProvidersFor("tts", { tts: false, stt: true })).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("stt", ttsOnly)).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("stt", both)).toEqual(["local", "openai", "elevenlabs"]);
   });
 
   it("reads an ElevenLabs site and says when the host has no key", () => {

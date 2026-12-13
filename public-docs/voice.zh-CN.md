@@ -10,13 +10,13 @@ Paseo 对语音提供一流的支持，可用于口述输入，以及与编程�
 
 ## 设计理念 {#philosophy}
 
-语音以本地优先。你可以完全在设备上运行语音功能，也可以为语音功能选择 OpenAI，或为朗读选择 ElevenLabs。对于语音推理和编排，Paseo 复用你机器上已安装并完成认证的 Agent Provider。
+语音以本地优先。你可以完全在设备上运行语音功能，也可以为语音功能选择 OpenAI，或为朗读和收听选择 ElevenLabs。对于语音推理和编排，Paseo 复用你机器上已安装并完成认证的 Agent Provider。
 
 这让凭据和执行都留在你的环境中，也避免了引入一套独立的、只能在云端运行的语音系统。
 
 ## 架构 {#architecture}
 
-- 语音输入输出：每个功能各自的 STT 和 TTS Provider（`local` 或 `openai`；ElevenLabs 仅用于朗读）
+- 语音输入输出：每个功能各自的 STT 和 TTS Provider（`local`、`openai` 或 `elevenlabs`；轮次检测始终在本地）
 - 本地语音运行时：默认在 CPU 上执行的 ONNX 模型
 - 语音模式对话：聊天自己的 Agent，以语音提示词重新加载。它通过调用 `speak` 工具出声回答。
 - 工具路径：`speak` 属于 [Paseo 工具](/docs/mcp)。有原生工具接口的 Provider（OMP）直接获得它；其他 Provider 通过 Paseo MCP 服务器获得它。
@@ -238,7 +238,7 @@ Paseo 在配置的 OpenAI base URL 下使用以下路径：
 
 ## ElevenLabs 语音选项 {#elevenlabs-voice-option}
 
-ElevenLabs 可以用快速的云端声音（Flash v2.5）朗读回答，可以直连，也可以经 OpenRouter。它只用于朗读；口述和语音收听仍然使用本地或 OpenAI。
+ElevenLabs 可以用快速的云端声音（Flash v2.5）朗读回答，可以直连，也可以经 OpenRouter。如果也想让 ElevenLabs 负责收听，见 [ElevenLabs Scribe 选项](#elevenlabs-scribe-option)。
 
 在 **设置 > 语音 > 朗读** 中选择 **ElevenLabs**，也可以把 `features.voiceMode.tts.provider` 设为 `"elevenlabs"`（或设置 `PASEO_VOICE_TTS_PROVIDER=elevenlabs`）。主机运行支持该功能的版本后，才会出现这个选项。
 
@@ -257,6 +257,28 @@ ElevenLabs 可以用快速的云端声音（Flash v2.5）朗读回答，可以�
 - **本地语音随时待命。** 如果连不上 ElevenLabs（没有密钥、2 秒内没有响应、数据流卡住、ElevenLabs 或 OpenRouter 返回错误），Paseo 会用本地 Kokoro 声音朗读这一句，并在接下来的 30 秒内继续使用它，之后再尝试 ElevenLabs。不会朗读任何关于故障的提示；主机日志只记一条警告。选择 ElevenLabs 会下载本地语音模型作为备用。下载完成前，语音模式显示为不可用。完全没有密钥时，全部由本地语音朗读。
 - **朗读速度仍然有效。** 两条路线的 ElevenLabs 都接受 0.7x 到 1.2x。超出这个范围的速度在 ElevenLabs 一侧取最接近的上下限，其余部分由 Paseo 在不改变音调的情况下拉伸音频。
 
+## ElevenLabs Scribe 选项 {#elevenlabs-scribe-option}
+
+ElevenLabs Scribe（v3 Live）可以负责收听：语音模式中你说的话，以及消息框里的口述。它以流式方式工作，所以实时文字照常显示；它会自己识别语言，包括一句话中途切换语言。费用约为每小时发送音频 0.22 美元，词表另有少量附加费用。
+
+在 **设置 > 语音 > 聆听**（语音模式）或 **语音转文字**（口述）中选择 **ElevenLabs**，也可以把 `features.voiceMode.stt.provider` 或 `features.dictation.stt.provider` 设为 `"elevenlabs"`（或设置 `PASEO_VOICE_STT_PROVIDER=elevenlabs`、`PASEO_DICTATION_STT_PROVIDER=elevenlabs`）。主机运行支持该功能的版本后，才会出现这个选项。
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "stt": { "provider": "elevenlabs", "keyterms": ["Throwback32"] }
+    }
+  }
+}
+```
+
+- **它需要主机环境中的 `ELEVENLABS_API_KEY`。** OpenRouter 没有实时 Scribe，所以 `OPENROUTER_API_KEY` 在这里无效。守护进程找不到密钥时，设置中会显示“缺少 API 密钥”，在此之前由本地模型收听。
+- **本地模型随时待命。** 如果 Scribe 出错（没有网络、额度用完、返回错误）或 3 秒内没有回应，这一轮会改由本地模型从第一个词开始听写，你说的话不会丢失。之后 Paseo 会在 30 秒内继续使用本地模型，再尝试 Scribe。选择 ElevenLabs 会下载本地模型，让它随时可用。
+- **`keyterms`** 是 Scribe 应该预期的额外词语，例如人名。Paseo 已经发送一个简短列表（Paseo、Omen、Jarvis、subagent、worktree、fork、OMP、Claude、Opus、FitUp、Fretz、Codex、APK、daemon）；你的词会加在后面，最多 100 个。
+- **`language`** 指定一种语言，例如 `"en"`。不设置时由 Scribe 自动识别。
+- **语音追踪会记录每一轮由谁听写。** `stt.final` 带有 `provider`；Scribe 出错后由本地模型听写的一轮会多一行 `stt.fallback`，写明原因。
+
 ## 语音朗读的内容 {#what-voice-reads-aloud}
 
 Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被替换成“Code block”这几个词（每条消息只说一次），文件路径缩短为最后一段，URL 缩短为主机名。行内代码保留其中的词。聊天记录保留原文。语音提示词还会要求 Agent 先给出答案，最多三句短句，并把代码和路径留在屏幕上。
@@ -271,11 +293,11 @@ Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被�
 ## 环境变量 {#environment-variables}
 
 - `PASEO_VOICE_LLM_PROVIDER`：覆盖语音 Agent 的 Provider
-- `PASEO_DICTATION_STT_PROVIDER`、`PASEO_VOICE_STT_PROVIDER`：选择语音转文字 Provider（`local` 或 `openai`）
+- `PASEO_DICTATION_STT_PROVIDER`、`PASEO_VOICE_STT_PROVIDER`：选择语音转文字 Provider（`local`、`openai` 或 `elevenlabs`）
 - `PASEO_VOICE_TTS_PROVIDER`：选择语音模式 TTS Provider（`local`、`openai` 或 `elevenlabs`）
 - `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL`：OpenAI 语音转文字端点（口述 + 语音模式 STT）
 - `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL`：OpenAI 文字转语音端点（语音模式 TTS）
-- `ELEVENLABS_API_KEY`、`ELEVENLABS_VOICE_ID`、`ELEVENLABS_BASE_URL`、`OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL`：ElevenLabs 和 OpenRouter 的密钥、音色和端点（仅限语音模式 TTS）。密钥只从环境变量读取。
+- `ELEVENLABS_API_KEY`、`ELEVENLABS_VOICE_ID`、`ELEVENLABS_BASE_URL`、`OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL`：ElevenLabs 和 OpenRouter 的密钥、音色和端点。Scribe 收听只使用 `ELEVENLABS_API_KEY` 和 `ELEVENLABS_BASE_URL`。密钥只从环境变量读取。
 - `PASEO_LOCAL_MODELS_DIR`：本地模型存储目录
 - `PASEO_DICTATION_LOCAL_STT_MODEL`：本地口述 STT 模型 ID
 - `PASEO_VOICE_LOCAL_STT_MODEL`、`PASEO_VOICE_LOCAL_TTS_MODEL`：本地语音 STT/TTS 模型 ID

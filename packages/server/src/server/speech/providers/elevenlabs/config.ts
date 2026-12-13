@@ -28,7 +28,7 @@ export interface ElevenLabsTtsConfig {
   baseUrl: string;
 }
 
-function firstString(...values: (string | undefined)[]): string | undefined {
+export function firstString(...values: (string | undefined)[]): string | undefined {
   return values.map((value) => value?.trim()).find((value) => Boolean(value));
 }
 

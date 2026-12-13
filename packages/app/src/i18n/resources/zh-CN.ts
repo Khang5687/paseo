@@ -3772,6 +3772,10 @@ export const zhCN: TranslationResources = {
         voiceId: "语音 ID",
         voiceIdPlaceholder: "默认语音",
         missingKeyHint: "请在主机环境中设置 ELEVENLABS_API_KEY 或 OPENROUTER_API_KEY。",
+        sttTitle: "Scribe v3 Live",
+        sttHint:
+          "ElevenLabs Scribe 在云端听写，并自动识别语言。如果它出错或响应太慢，这一轮会改由本地模型听写。需要它预期的额外词语写在 config.json 的 keyterms 中。",
+        sttMissingKeyHint: "请在主机环境中设置 ELEVENLABS_API_KEY。在此之前由本地模型听写。",
         route: {
           direct: "直连 ElevenLabs",
           openrouter: "经 OpenRouter",

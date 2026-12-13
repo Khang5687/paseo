@@ -4,9 +4,11 @@ import type { PersistedConfig } from "../persisted-config.js";
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import { resolveLocalSpeechConfig } from "./providers/local/config.js";
 import { resolveElevenLabsSpeechConfig } from "./providers/elevenlabs/config.js";
+import { resolveElevenLabsSttConfig } from "./providers/elevenlabs/stt-config.js";
 import { resolveOpenAiSpeechConfig } from "./providers/openai/config.js";
 import {
   SpeechProviderIdSchema,
+  SttProviderIdSchema,
   VoiceTtsProviderIdSchema,
   type RequestedSpeechProvider,
   type RequestedSpeechProviders,
@@ -17,6 +19,13 @@ const OptionalSpeechProviderSchema = z
   .trim()
   .toLowerCase()
   .pipe(SpeechProviderIdSchema)
+  .optional();
+
+const OptionalSttProviderSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .pipe(SttProviderIdSchema)
   .optional();
 
 const OptionalVoiceTtsProviderSchema = z
@@ -46,9 +55,9 @@ const OptionalBooleanFlagSchema = z
   });
 
 const RequestedSpeechProvidersSchema = z.object({
-  dictationStt: OptionalSpeechProviderSchema.default("local"),
+  dictationStt: OptionalSttProviderSchema.default("local"),
   voiceTurnDetection: OptionalSpeechProviderSchema.default("local"),
-  voiceStt: OptionalSpeechProviderSchema.default("local"),
+  voiceStt: OptionalSttProviderSchema.default("local"),
   voiceTts: OptionalVoiceTtsProviderSchema.default("local"),
 });
 
@@ -191,6 +200,12 @@ export function resolveSpeechConfig(params: {
     providers,
   });
 
+  const elevenlabsStt = resolveElevenLabsSttConfig({
+    env: params.env,
+    persisted: params.persisted,
+    providers,
+  });
+
   return {
     openai,
     speech: {
@@ -199,6 +214,7 @@ export function resolveSpeechConfig(params: {
       sttLanguages: local.sttLanguages,
       ...(local.local ? { local: local.local } : {}),
       ...(elevenlabs ? { elevenlabs } : {}),
+      ...(elevenlabsStt ? { elevenlabsStt } : {}),
     },
   };
 }

@@ -18,16 +18,15 @@ export type SpeechProvider = "local" | "openai" | "elevenlabs";
 export type SpeechModelKind = "stt" | "tts";
 
 /**
- * The providers a site can choose from. ElevenLabs only reads aloud, and only on hosts that
- * know it (`server_info.features.voiceElevenLabs`).
+ * The providers a site can choose from. ElevenLabs is offered only on hosts that know it for that
+ * kind: read-back (`server_info.features.voiceElevenLabs`) or speech-to-text with Scribe
+ * (`server_info.features.voiceElevenLabsStt`).
  */
 export function speechProvidersFor(
   kind: SpeechModelKind,
-  elevenLabsSupported: boolean,
+  support: { tts: boolean; stt: boolean },
 ): readonly SpeechProvider[] {
-  return kind === "tts" && elevenLabsSupported
-    ? ["local", "openai", "elevenlabs"]
-    : ["local", "openai"];
+  return support[kind] ? ["local", "openai", "elevenlabs"] : ["local", "openai"];
 }
 
 // The three places that use speech. Each carries its own provider settings in config.json

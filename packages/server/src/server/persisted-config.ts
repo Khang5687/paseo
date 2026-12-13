@@ -126,6 +126,17 @@ export const SpeechSttConfigSchema = z.discriminatedUnion("provider", [
       confidenceThreshold: z.number().optional(),
     })
     .strict(),
+  // ElevenLabs Scribe with the local model behind it. The key comes from ELEVENLABS_API_KEY in
+  // the daemon environment, never from this file. `keyterms` are added to the built-in list of
+  // words it should expect (`providers/elevenlabs/stt-config.ts`).
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      model: SpeechModelSchema,
+      language: z.string().trim().min(1).optional(),
+      keyterms: z.array(z.string().trim().min(1).max(50)).max(100).optional(),
+    })
+    .strict(),
 ]);
 
 export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
