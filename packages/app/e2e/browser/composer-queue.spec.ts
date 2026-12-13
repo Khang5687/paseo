@@ -249,10 +249,10 @@ test.describe("Composer queue", () => {
       await expectComposerVisible(page);
       await queueMessage(page, initial);
 
-      await page.getByRole("button", { name: "Queue second", exact: true }).click();
+      await page.getByRole("tab", { name: "Queue second", exact: true }).click();
       await queueThroughHost(agent, [hidden]);
 
-      await page.getByRole("button", { name: "Queue first", exact: true }).click();
+      await page.getByRole("tab", { name: "Queue first", exact: true }).click();
       await expect(queuedRows(page)).toContainText([initial, hidden]);
     } finally {
       await agent.cleanup();

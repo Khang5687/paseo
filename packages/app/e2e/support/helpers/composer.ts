@@ -585,7 +585,7 @@ export async function roundTripComposerTabBeforePaint(
   page: Page,
   activeChatTitle: string,
 ): Promise<void> {
-  const activeTab = page.getByRole("button", {
+  const activeTab = page.getByRole("tab", {
     name: activeChatTitle,
     exact: true,
   });
