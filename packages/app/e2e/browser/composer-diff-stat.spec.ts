@@ -365,7 +365,8 @@ test.describe("send review feedback", () => {
       await test.step("Return to the untouched composer draft", async () => {
         await showWideLayout(page);
         await selectAgentTab(page, workspace.agentId);
-        await expectComposerDraft(page, "Keep this thought");
+        // A picked file puts its inline reference in the draft at the caret.
+        await expectComposerDraft(page, "Keep this thought [File #1] ");
         await expect(page.getByText("unrelated.txt", { exact: true })).toBeVisible();
         await expect(page.getByTestId("composer-review-attachment-pill")).toHaveCount(0);
       });
@@ -724,8 +725,16 @@ async function captureFeedback(page: Page, name: string) {
 
 async function closeAgentTab(page: Page, agentId: string) {
   await page.getByTestId(`workspace-tab-agent_${agentId}`).click({ button: "right" });
+  // Closing an agent tab archives the agent, so the app asks first. The browser confirm blocks
+  // the page, so answer it from the listener before the click can settle.
+  let confirmMessage = "";
+  page.once("dialog", (dialog) => {
+    confirmMessage = dialog.message();
+    void dialog.accept();
+  });
   await page.getByTestId(`workspace-tab-context-agent_${agentId}-close`).click();
   await expect(page.getByTestId(`workspace-tab-agent_${agentId}`)).toHaveCount(0);
+  expect(confirmMessage).toContain("You can restore it from Archived.");
 }
 async function expectFeedbackUnavailable(page: Page) {
   await expect(page.getByRole("button", { name: "Send feedback (1)", exact: true })).toBeDisabled();
@@ -911,6 +920,16 @@ async function trackScrollOffset(track: Locator): Promise<number> {
   return track.evaluate((node) => node.scrollLeft);
 }
 
+/** True when nothing inside the pill is cut off or overflows it, so its label shows whole. */
+async function pillFitsItsContent(pill: Locator): Promise<boolean> {
+  return pill.evaluate((node) =>
+    [node, ...node.querySelectorAll("*")].every(
+      (element) =>
+        !(element instanceof HTMLElement) || element.scrollWidth <= element.clientWidth + 1,
+    ),
+  );
+}
+
 test.describe("touch composer tracks", () => {
   test.use({ hasTouch: true, isMobile: true });
   test("compact composer scrolls its task, subagent and changes tracks without squeezing them", async ({
@@ -935,24 +954,26 @@ test.describe("touch composer tracks", () => {
       await expect(tasks).toBeVisible();
       await expect(subagents).toBeVisible();
       await expect(changes).toBeVisible();
-      const wideWidths = await Promise.all(
-        [tasks, subagents, changes].map(async (pill) => (await pill.boundingBox())!.width),
-      );
+      const pills = [tasks, subagents, changes];
+      for (const pill of pills) expect(await pillFitsItsContent(pill)).toBe(true);
       await page.setViewportSize({ width: 200, height: 844 });
       // The compact layout mounts a new composer, so measure only after it replaces the wide one.
+      // Its status-line pills drop the border and padding, so they are narrower than the wide
+      // ones; the track scrolls instead of squeezing their labels.
       await expectWorkspaceHeaderVisible(page);
-      for (const [index, pill] of [tasks, subagents, changes].entries())
-        await expect
-          .poll(async () => (await pill.boundingBox())?.width ?? 0)
-          .toBeGreaterThanOrEqual(wideWidths[index] - 1);
+      await expect(page.getByTestId("composer-status-line")).toBeVisible();
+      for (const pill of pills) await expect.poll(() => pillFitsItsContent(pill)).toBe(true);
       const track = page.getByTestId("composer-track-scroll");
       expect(await track.evaluate((node) => node.scrollWidth)).toBeGreaterThan(
         await track.evaluate((node) => node.clientWidth),
       );
       await swipeComposerTracks(page, touch, "left");
       await expect.poll(() => trackScrollOffset(track)).toBeGreaterThan(0);
-      await swipeComposerTracks(page, touch, "right");
-      await expect.poll(() => trackScrollOffset(track)).toBeLessThanOrEqual(1);
+      // In the phone's status line the track can scroll further than one swipe across it.
+      await expect(async () => {
+        await swipeComposerTracks(page, touch, "right");
+        await expect.poll(() => trackScrollOffset(track), { timeout: 1_000 }).toBeLessThanOrEqual(1);
+      }).toPass({ timeout: 10_000 });
       await swipeComposerTracks(page, touch, "left");
       await expect.poll(() => trackScrollOffset(track)).toBeGreaterThan(0);
       await expect(page.getByTestId("sidebar-search")).not.toBeInViewport();
@@ -966,7 +987,12 @@ test.describe("touch composer tracks", () => {
         await swipeTouch(touch, 180, 10, 400);
         await expect(page.getByTestId("sidebar-search")).not.toBeInViewport({ timeout: 1_500 });
       }).toPass({ timeout: 10_000 });
-      await expect(changes).toBeInViewport();
+      // The status line leaves the track a narrow window here, so the changes pill may still be
+      // scrolled out of it.
+      await expect(async () => {
+        await swipeComposerTracks(page, touch, "left");
+        await expect(changes).toBeInViewport({ timeout: 1_000 });
+      }).toPass({ timeout: 10_000 });
       await changes.click();
       await expect(
         page.getByTestId("changes-header").filter({ visible: true }).first(),
