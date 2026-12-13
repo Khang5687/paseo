@@ -110,16 +110,20 @@ test.describe("Explorer sidebar", () => {
       const explorerTabs = explorer.getByRole("tablist");
       await expect(explorerTabs).toMatchAriaSnapshot(`
         - tablist:
-          - tab "Browse workspace files" [selected]
+          - tab "Browse workspace files"
           - tab "Working tree diff"
       `);
+      await explorerTabs.getByRole("tab", { name: "Working tree diff" }).click();
+      await expect(explorerTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(
+        "Working tree diff",
+      );
 
-      await explorerTabs.getByRole("tab", { name: "Working tree diff" }).focus();
+      await explorerTabs.getByRole("tab", { name: "Browse workspace files" }).focus();
       await page.keyboard.press("Space");
-      await expect(
-        explorerTabs.getByRole("tab", { name: "Working tree diff", selected: true }),
-      ).toBeVisible();
-      await expect(explorer.getByTestId("changes-tree-panel")).toBeVisible();
+      await expect(explorerTabs.getByRole("tab", { selected: true })).toHaveAccessibleName(
+        "Browse workspace files",
+      );
+      await expect(explorer.getByTestId("file-explorer-tree-scroll")).toBeVisible();
     } finally {
       await workspace.cleanup();
     }
