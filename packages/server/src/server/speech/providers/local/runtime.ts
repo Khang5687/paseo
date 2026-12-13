@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import type { PaseoSpeechConfig } from "../../../bootstrap.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech-provider.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
+import { usesLocalVoiceTts } from "./config.js";
 import type { TurnDetectionProvider } from "../../turn-detection-provider.js";
 import {
   DEFAULT_LOCAL_STT_MODEL,
@@ -86,10 +87,7 @@ function computeRequiredLocalModelIds(params: {
   ) {
     ids.add(params.models.voiceLocalSttModel);
   }
-  if (
-    params.providers.voiceTts.enabled !== false &&
-    params.providers.voiceTts.provider === "local"
-  ) {
+  if (usesLocalVoiceTts(params.providers)) {
     ids.add(params.models.voiceLocalTtsModel);
   }
   return Array.from(ids);
@@ -163,7 +161,7 @@ export async function initializeLocalSpeechServices(params: {
           dictationSttModel: localModels.dictationLocalSttModel,
           voiceTtsModel: localModels.voiceLocalTtsModel,
           voiceTtsSpeakerId: speechConfig?.local?.models.voiceTtsSpeakerId,
-          voiceTtsSpeed: speechConfig?.local?.models.voiceTtsSpeed,
+          voiceTtsThreads: speechConfig?.local?.models.voiceTtsThreads,
         },
       })
     : null;
@@ -192,13 +190,14 @@ export async function initializeLocalSpeechServices(params: {
     }
   }
 
-  if (isLocalProviderEnabled(providers.voiceTts)) {
+  if (usesLocalVoiceTts(providers)) {
     if (workerClient) {
       localVoiceTtsProvider = initializeLocalVoiceTts({ client: workerClient });
     } else {
       warnLocalConfigMissing(logger, "voice TTS");
     }
-    if (localVoiceTtsProvider) {
+    // With ElevenLabs selected the local voice only stands behind it (see the ElevenLabs runtime).
+    if (localVoiceTtsProvider && providers.voiceTts.provider === "local") {
       ttsService = localVoiceTtsProvider;
     }
   }

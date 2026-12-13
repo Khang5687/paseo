@@ -345,6 +345,9 @@ export async function expectMobileAgentSidebarVisible(page: Page): Promise<void>
  */
 export async function expectMobileAgentSidebarHidden(page: Page): Promise<void> {
   await expect(page.getByTestId("sidebar-search")).toBeHidden({ timeout: 5_000 });
+  // The row leaves the viewport before the close settles, and a panel gesture that starts before
+  // then is dropped. The backdrop goes when the panel is closed.
+  await expect(page.getByTestId("agent-list-backdrop")).toHaveCount(0, { timeout: 5_000 });
 }
 
 /** Opens navigation without moving focus to the header, including over a fullscreen editor. */

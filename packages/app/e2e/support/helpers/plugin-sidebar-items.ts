@@ -304,8 +304,8 @@ export function footerItem(page: Page, pluginId: string, itemId: string): Locato
 }
 
 export async function expectRowActive(row: Locator, active: boolean): Promise<void> {
-  if (active) await expect(row).toHaveAttribute("aria-selected", "true");
-  else await expect(row).not.toHaveAttribute("aria-selected", "true");
+  if (active) await expect(row).toHaveAttribute("aria-current", "page");
+  else await expect(row).not.toHaveAttribute("aria-current", "page");
 }
 
 export async function runCommand(page: Page, title: string): Promise<void> {

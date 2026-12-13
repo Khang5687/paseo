@@ -50,7 +50,7 @@ import { resolveAppClientIdentity } from "@/devices/client-info";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import { HostConfirmations, type HostConfirmationRequest } from "./host-confirmation";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import { connectToDaemon, getConnectionHelloRejection } from "@/utils/test-daemon-connection";
 import { isPasswordRefusal } from "@/hosts/host-refusal";
 import { getOrCreateClientId } from "@/utils/client-id";
@@ -99,6 +99,7 @@ import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory
 import {
   createTimelineReplica,
   createViewedTimelineOwner,
+  type TimelineLiveScope,
   type TimelineReplica,
   type ViewedTimelineOwner,
   type ViewedTimelineOwnerPorts,
@@ -272,6 +273,28 @@ const ADAPTIVE_SWITCH_MIN_IMPROVEMENT_RATIO = 0.35;
 const MAX_STALE_TIMELINE_PAGE_ATTEMPTS = 3;
 const ADAPTIVE_SWITCH_CONSECUTIVE_PROBES = 3;
 const CONFIGURED_OVERRIDE_BOOTSTRAP_RETRY_MS = 1_000;
+
+/**
+ * How much work the app keeps doing for hosts while it is not on screen. Phones pay for every
+ * live socket and timeline subscription in battery, and push notifications cover attention while
+ * the app is away. Desktop and browser keep both warm so coming back is instant.
+ */
+export interface HostRuntimeBackgroundPolicy {
+  /** Close host sockets this long after the app leaves the foreground; null keeps them open. */
+  suspendSocketsAfterMs: number | null;
+  timelineLiveScope: TimelineLiveScope;
+}
+
+export const NATIVE_BACKGROUND_POLICY: HostRuntimeBackgroundPolicy = {
+  // Long enough to ride out a notification-shade pull or a quick app switch without a reconnect.
+  suspendSocketsAfterMs: 10_000,
+  timelineLiveScope: "visible",
+};
+
+const DESKTOP_BACKGROUND_POLICY: HostRuntimeBackgroundPolicy = {
+  suspendSocketsAfterMs: null,
+  timelineLiveScope: "opened",
+};
 
 function toActiveConnection(connection: HostConnection): ActiveConnection {
   if (connection.type === "routed")
@@ -663,6 +686,10 @@ function createDefaultDeps(
           ...base,
           url: "ws://routed-host/ws",
           transportFactory: createHostChannelTransport(origin, host.serverId, clientId, null),
+          // The origin connection and the origin daemon's host link each run liveness and close
+          // the route on loss. A routed ping queues behind uploads on the slower link, so it would
+          // tear down a healthy route during a large send.
+          livenessHeartbeat: false,
         });
       }
       if (connection.type === "directSocket" || connection.type === "directPipe") {
@@ -721,14 +748,15 @@ function createDefaultDeps(
         const origin = resolveOrigin(connection.originServerId);
         if (!origin?.isConnected)
           throw new Error(`Origin host ${connection.originServerId} is unavailable`);
-        const client = new DaemonClient(
-          await buildRoutedProbeClientConfig({
+        const client = new DaemonClient({
+          ...(await buildRoutedProbeClientConfig({
             origin,
             serverId: host.serverId,
             capabilities: appCapabilities,
             trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
-          }),
-        );
+          })),
+          livenessHeartbeat: false,
+        });
         try {
           await client.connect();
           return { client, serverId: host.serverId, hostname: null };
@@ -790,6 +818,9 @@ export class HostRuntimeController {
   private unsubscribeClientHandlers: (() => void) | null = null;
   private probeIntervalHandle: ReturnType<typeof setInterval> | null = null;
   private started = false;
+  private autoProbe = true;
+  // Backgrounded: the socket is closed and nothing probes until resume().
+  private suspended = false;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
   private switchCandidateConnectionId: string | null = null;
@@ -868,11 +899,15 @@ export class HostRuntimeController {
     if (!this.started) {
       return;
     }
-    if (options?.autoProbe !== false) {
-      this.probeIntervalHandle = setInterval(() => {
-        void this.runProbeCycleNow();
-      }, PROBE_TICK_MS);
-    }
+    this.autoProbe = options?.autoProbe !== false;
+    if (!this.suspended) this.startProbeInterval();
+  }
+
+  private startProbeInterval(): void {
+    if (!this.autoProbe || this.probeIntervalHandle) return;
+    this.probeIntervalHandle = setInterval(() => {
+      void this.runProbeCycleNow();
+    }, PROBE_TICK_MS);
   }
 
   async stop(): Promise<void> {
@@ -880,6 +915,7 @@ export class HostRuntimeController {
     this.switchRequestVersion += 1;
     this.probeRequestVersion += 1;
     this.started = false;
+    this.suspended = false;
     if (this.probeIntervalHandle) {
       clearInterval(this.probeIntervalHandle);
       this.probeIntervalHandle = null;
@@ -978,6 +1014,30 @@ export class HostRuntimeController {
     this.activeClient?.ensureConnected(options);
   }
 
+  /**
+   * Closes the socket and stops probing while the app is in the background. Probing would
+   * otherwise open a fresh socket to every connection on its own schedule.
+   */
+  suspend(): void {
+    if (!this.started || this.suspended) return;
+    this.suspended = true;
+    this.probeRequestVersion += 1;
+    if (this.probeIntervalHandle) {
+      clearInterval(this.probeIntervalHandle);
+      this.probeIntervalHandle = null;
+    }
+    this.activeClient?.suspend();
+  }
+
+  /** Reconnects right away, skipping backoff, and confirms a socket that stayed open still works. */
+  resume(): void {
+    if (this.suspended) {
+      this.suspended = false;
+      if (this.started) this.startProbeInterval();
+    }
+    this.activeClient?.ensureConnected({ verify: true });
+  }
+
   async reconnectVia(originServerId: string): Promise<void> {
     const routes = this.host.connections.filter(
       (connection) =>
@@ -985,11 +1045,13 @@ export class HostRuntimeController {
         connection.originServerId === originServerId &&
         !this.refusedConnectionIds.has(connection.id),
     );
-    if (routes.length === 0 || !this.started || isHostRuntimeConnected(this.snapshot)) return;
+    // A suspended host stays closed until resume() reconnects it.
+    if (routes.length === 0 || !this.started || this.suspended) return;
+    if (isHostRuntimeConnected(this.snapshot)) return;
     if (routes.some((route) => route.id === this.snapshot.activeConnectionId))
       this.ensureConnected();
     await this.probeCycleInFlight;
-    if (!this.started || this.snapshot.connectionStatus === "online") return;
+    if (!this.started || this.suspended || this.snapshot.connectionStatus === "online") return;
     for (const route of routes) this.connectionLastProbedAt.delete(route.id);
     await this.runProbeCycleNow();
   }
@@ -2068,6 +2130,8 @@ export class HostRuntimeStore {
   private storage: HostRuntimeStorage;
   private replicaCache: ReplicaCache;
   private readonly revokePushNotifications: typeof revokePushNotifications;
+  private readonly backgroundPolicy: HostRuntimeBackgroundPolicy;
+  private suspendSocketsTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly onHostTrustReset: (serverId: string) => void;
 
   constructor(input?: {
@@ -2075,12 +2139,15 @@ export class HostRuntimeStore {
     storage?: HostRuntimeStorage;
     replicaRowStore?: ReplicaRowStore;
     revokePushNotifications?: typeof revokePushNotifications;
+    backgroundPolicy?: HostRuntimeBackgroundPolicy;
     onHostTrustReset?: (serverId: string) => void;
   }) {
     this.deps = input?.deps ?? createDefaultDeps((serverId) => this.getClient(serverId));
     this.storage = input?.storage ?? AsyncStorage;
     this.replicaCache = new ReplicaCache(input?.replicaRowStore ?? createReplicaRowStore());
     this.revokePushNotifications = input?.revokePushNotifications ?? revokePushNotifications;
+    this.backgroundPolicy =
+      input?.backgroundPolicy ?? (isNative ? NATIVE_BACKGROUND_POLICY : DESKTOP_BACKGROUND_POLICY);
     this.onHostTrustReset =
       input?.onHostTrustReset ?? ((serverId) => pluginExecutionApprovals.clearHost(serverId));
   }
@@ -3179,14 +3246,34 @@ export class HostRuntimeStore {
   }
 
   setAppVisible(visible: boolean): void {
-    // Keep normal reconnect backoff running while hidden, for as long as the OS
-    // lets us execute. Foregrounding bypasses that backoff without closing healthy sockets.
     if (!visible) {
       void this.replicaCache.flush();
+      this.scheduleSocketSuspend();
       return;
     }
 
-    this.ensureConnectedAll({ verify: true });
+    if (this.suspendSocketsTimer) {
+      clearTimeout(this.suspendSocketsTimer);
+      this.suspendSocketsTimer = null;
+    }
+    // Foregrounding bypasses reconnect backoff, reopens suspended sockets, and verifies the
+    // ones that stayed open.
+    for (const controller of this.controllers.values()) {
+      controller.resume();
+    }
+  }
+
+  private scheduleSocketSuspend(): void {
+    const delayMs = this.backgroundPolicy.suspendSocketsAfterMs;
+    // Without a suspend delay, normal reconnect backoff keeps running while hidden for as long
+    // as the OS lets the app execute.
+    if (delayMs === null || this.suspendSocketsTimer) return;
+    this.suspendSocketsTimer = setTimeout(() => {
+      this.suspendSocketsTimer = null;
+      for (const controller of this.controllers.values()) {
+        controller.suspend();
+      }
+    }, delayMs);
   }
 
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {
@@ -3287,6 +3374,7 @@ export class HostRuntimeStore {
       serverId,
       replica,
       replaceDemandedAgentIds: (agentIds) => directory.setAgentRouteDemand(agentIds),
+      liveScope: this.backgroundPolicy.timelineLiveScope,
       applyTurnLiveness: (agentId, transitions) =>
         directory.applyAgentTurnLiveness(agentId, transitions),
       ports: {

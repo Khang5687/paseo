@@ -38,6 +38,12 @@ type FetchAgentsResponse = Extract<
   { type: "fetch_agents_response" }
 >["payload"];
 
+type ProjectUpdatePayload = ProjectUpdate["payload"];
+type SnapshotProjectChangeListener = (
+  updates: readonly ProjectUpdatePayload[],
+  origin: object | undefined,
+) => void;
+
 /** Daemon-global latest-state sequence owner for the active app directory. */
 export class DirectorySyncService {
   private readonly generation: string;
@@ -50,16 +56,47 @@ export class DirectorySyncService {
   private readonly agents = new VersionedCollection<AgentDirectoryEntry>({
     getId: (entry) => entry.agent.id,
   });
+  private readonly snapshotProjectChangeListeners = new Set<SnapshotProjectChangeListener>();
 
   constructor(generation = randomUUID()) {
     this.generation = generation;
   }
 
+  /**
+   * Hears project changes a `synchronizeProjects` snapshot found that no live update announced,
+   * such as an icon file appearing under a project root. Each one takes a sequence number, so a
+   * session that never hears it skips it for good once a later live update moves its cursor.
+   */
+  observeSnapshotProjectChanges(listener: SnapshotProjectChangeListener): () => void {
+    this.snapshotProjectChangeListeners.add(listener);
+    return () => this.snapshotProjectChangeListeners.delete(listener);
+  }
+
   synchronizeProjects(
     snapshot: Iterable<WorkspaceProjectDescriptorPayload>,
     cursor: DirectorySyncCursor,
+    origin?: object,
   ): Pick<ProjectListResponse, "projects" | "sync"> {
-    this.projects.replaceAll(snapshot);
+    // Before the first sequence number no cursor exists that a change could be skipped by.
+    const sequenced = this.projects.headSeq > 0;
+    const changes = this.projects.replaceAll(snapshot);
+    if (sequenced && (changes.upserts.length > 0 || changes.removals.length > 0)) {
+      const updates: ProjectUpdatePayload[] = [
+        ...changes.upserts.map(({ seq, value }) => ({
+          kind: "upsert" as const,
+          project: value,
+          generation: this.generation,
+          seq,
+        })),
+        ...changes.removals.map(({ id, seq }) => ({
+          kind: "remove" as const,
+          projectId: id,
+          generation: this.generation,
+          seq,
+        })),
+      ];
+      for (const listener of this.snapshotProjectChangeListeners) listener(updates, origin);
+    }
     const read = this.read(this.projects, cursor);
     return {
       projects: read.values.map(({ seq, value }) => ({ ...value, syncSeq: seq })),

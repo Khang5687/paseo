@@ -93,6 +93,9 @@ export function MessageSender({
   const openSender = useCallback(() => {
     if (host) navigateToAgent({ serverId: host, agentId: sender.id });
   }, [host, sender.id]);
+  // A sender this host does not know (another host's agent, a deleted one) has no name to show;
+  // its raw id means nothing to the reader.
+  const senderName = agent?.title || sender.title;
   return (
     <Button
       variant="ghost"
@@ -104,7 +107,9 @@ export function MessageSender({
       disabled={!host}
       onPress={openSender}
     >
-      {t("turnSummary.sentBy", { name: agent?.title ?? sender.title ?? sender.id })}
+      {senderName
+        ? t("turnSummary.sentBy", { name: senderName })
+        : t("turnSummary.sentByAnotherAgent")}
     </Button>
   );
 }

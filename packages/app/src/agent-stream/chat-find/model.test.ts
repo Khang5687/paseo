@@ -447,3 +447,34 @@ it("counts one match per message from a host that reports no counts", async () =
     model.close();
   }
 });
+
+it("lands on a known match without opening find, loading the message first", async () => {
+  const loaded: number[] = [];
+  const revealed: Array<{ id: string; query: string }> = [];
+  const model = new ChatFindModel({
+    async search() {
+      throw new Error("Landing never searches");
+    },
+    async load(_epoch, seq) {
+      loaded.push(seq);
+      model.updateHistory("epoch", [message(4), message(9)], null);
+    },
+    async reveal(id, query) {
+      revealed.push({ id, query });
+      return { count: 1, occurrence: 0 };
+    },
+    clear() {},
+  });
+  try {
+    model.updateHistory("epoch", [message(9)], null);
+    model.land({ query: "Đặng", epoch: "epoch", seq: 4, role: "assistant" });
+    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-4");
+    expect(loaded).toEqual([4]);
+    expect(revealed).toEqual([{ id: "row-4", query: "Đặng" }]);
+    expect(model.getSnapshot()).toMatchObject({ open: false, phase: "ready" });
+    model.close();
+    expect(model.getSnapshot().selectedItemId).toBeNull();
+  } finally {
+    model.close();
+  }
+});

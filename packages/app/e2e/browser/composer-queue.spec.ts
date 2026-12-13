@@ -29,6 +29,7 @@ import {
   scrollQueueFrom,
   seedAgentWithOpenTurn,
   sendQueuedMessageNow,
+  showAllQueuedRows,
   startQueuedHandoffRecorder,
 } from "../support/helpers/composer-queue";
 import {
@@ -83,6 +84,37 @@ test.describe("Composer queue", () => {
         await expectDeliveredImage(page, revised);
         await expect(queuedRows(page)).toHaveCount(0);
       });
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("Enter after Edit puts a queued prompt back in the queue instead of steering", async ({
+    page,
+  }) => {
+    const prompt = "Wait for the build.";
+    const revised = "Wait for the build, then run the tests.";
+    // The default send behavior steers: Enter on a fresh draft would join the running turn.
+    const agent = await seedAgentWithOpenTurn({
+      repoPrefix: "queue-edit-enter-",
+      title: "Queue edit Enter",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await queueMessage(page, prompt);
+
+      await editQueuedMessage(page, prompt);
+      await expectComposerDraft(page, prompt);
+      await fillComposerDraft(page, revised);
+      await composerLocator(page).press("Enter");
+
+      await expect(queuedRow(page, revised)).toBeVisible();
+      await expectComposerDraft(page, "");
+
+      await agent.finishTurn();
+      await expectDeliveredOnce(page, revised);
+      await expect(queuedRows(page)).toHaveCount(0);
     } finally {
       await agent.cleanup();
     }
@@ -236,6 +268,7 @@ test.describe("Composer queue", () => {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       await queueThroughHost(agent, texts);
+      await showAllQueuedRows(page);
       await expect(queuedRows(page)).toHaveCount(20);
 
       for (const viewport of [
@@ -248,6 +281,7 @@ test.describe("Composer queue", () => {
           await page.setViewportSize(viewport);
           await expect(queuedRow(page, first)).toBeVisible();
           await expectComposerOnScreen(page);
+          await showAllQueuedRows(page);
 
           await scrollQueueFrom(page, first, 5000);
           // Scrolled to the end, a fractional frame height can clip a sub-pixel of the row.
@@ -322,6 +356,7 @@ test.describe("Composer queue", () => {
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await queueMessage(page, withImage);
       await queueThroughHost(agent, remaining);
+      await showAllQueuedRows(page);
       await expect(queuedRows(page)).toHaveCount(5);
 
       await page.setViewportSize({ width: 390, height: 500 });
@@ -329,11 +364,12 @@ test.describe("Composer queue", () => {
       await expectComposerDraft(page, withImage);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await expect(composerLocator(page)).toBeInViewport({ ratio: 1 });
-      await expect(
-        page.getByRole("button", { name: "Send and steer", exact: true }),
-      ).toBeInViewport({
-        ratio: 1,
-      });
+      // While a queued prompt is being edited, the send button puts it back in the queue.
+      await expect(page.getByRole("button", { name: "Queue message", exact: true })).toBeInViewport(
+        {
+          ratio: 1,
+        },
+      );
 
       // The queue scroll viewport must keep a readable slice (>= 90px) above the restored image pill,
       // not collapse to a sliver inside a 0.6*viewport slot clamp.

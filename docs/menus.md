@@ -59,6 +59,12 @@ closes, because the tab replaces the pane the menu belongs to. The subagents tra
 store which sheet tab a row would show (`useSubagentSheetTab`), since the answer changes with the
 layout; a row with none opens its tab.
 
+On a popover the same `opensPage` row opens its page as a flyout beside the row, so the row has to
+tell the surface where it is: `ComposerTrackRow` registers itself as the page's anchor, the way a
+`MenuSubTrigger` does. A row that names a page without an anchor opens nothing on a wide screen
+(the flyout has nothing to sit beside), while the same row works on a phone, where pages replace
+the list.
+
 ## Pages
 
 A submenu is a page, declared as data on the surface and reached by a `MenuSubTrigger` whose `id`

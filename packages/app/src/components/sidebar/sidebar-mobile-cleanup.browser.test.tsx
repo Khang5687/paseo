@@ -161,6 +161,7 @@ function SidebarListHarness() {
       collapsedProjectKeys={model.collapsedProjectKeys}
       onToggleProjectCollapsed={model.toggleProjectCollapsed}
       shortcutIndexByWorkspaceKey={model.shortcutModel.shortcutIndexByWorkspaceKey}
+      nestingDepthByWorkspaceKey={new Map()}
       groupMode={model.groupMode}
     />
   );

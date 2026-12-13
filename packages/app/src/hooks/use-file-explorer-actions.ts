@@ -4,6 +4,7 @@ import { useSessionStore, type AgentFileExplorerState } from "@/stores/session-s
 import { revealExplorerDirectory } from "@/file-explorer/tree";
 import { clearFileFilter } from "@/file-explorer/filter";
 import {
+  reloadExplorerDirectory,
   type DirectoryListingResult,
   invalidateExplorerDirectoryListings,
 } from "@/file-explorer/directory-listings";
@@ -64,6 +65,19 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
     [tree],
   );
 
+  const reloadDirectoryListing = useCallback(
+    (path: string): Promise<void> => {
+      if (!tree || !normalizedWorkspaceRoot || !client) return Promise.resolve();
+      return reloadExplorerDirectory({
+        readState: () =>
+          useSessionStore.getState().sessions[serverId]?.fileExplorer.get(tree.stateKey),
+        updateState: updateExplorerState,
+        listDirectory: () => client.listDirectory(normalizedWorkspaceRoot, path),
+      });
+    },
+    [client, normalizedWorkspaceRoot, serverId, tree, updateExplorerState],
+  );
+
   const selectExplorerEntry = useCallback(
     (path: string | null) => {
       updateExplorerState((state) => ({
@@ -110,21 +124,6 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
         throw new Error(payload.error);
       }
       return payload;
-    },
-    [client, normalizedWorkspaceRoot, t],
-  );
-
-  const requestFileBytes = useCallback(
-    async (path: string, maxBytes: number, root: string | null = normalizedWorkspaceRoot) => {
-      if (!root) {
-        throw new Error(t("workspace.fileExplorer.states.unavailable"));
-      }
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      // No request timeout: a large file over a slow relay legitimately takes longer than the
-      // 60 s default, and a dead connection still rejects on disconnect.
-      return client.readFile(root, path, undefined, maxBytes, 0);
     },
     [client, normalizedWorkspaceRoot, t],
   );
@@ -215,8 +214,8 @@ export function useFileExplorerActions(params: { serverId: string } & FileExplor
     revealEntry,
     requestDirectoryListing,
     invalidateDirectoryListings,
+    reloadDirectoryListing,
     requestFileDownloadToken,
-    requestFileBytes,
     createEntry,
     renameEntry,
     duplicateEntry,

@@ -54,6 +54,7 @@ import { showWindowWhenReady } from "./window/show-when-ready.js";
 import { resolveDesktopWindowChromeMode, windowChromeModeArgument } from "./window/chrome.js";
 import { registerDialogHandlers, showExternalProtocolPrompt } from "./features/dialogs.js";
 import { createExternalProtocolPolicy } from "./features/external-protocol-policy.js";
+import { registerFileSaveHandlers } from "./features/file-save-handlers.js";
 import {
   registerNotificationHandlers,
   ensureNotificationCenterRegistration,
@@ -63,6 +64,7 @@ import { createBrowserCaptureService } from "./features/browser-capture.js";
 import { registerEditorTargetHandlers } from "./features/editor-targets/ipc.js";
 import { resolveAppIconPath } from "./features/stamped-icon.js";
 import { setupApplicationMenu } from "./features/menu.js";
+import { registerQuitConfirm } from "./features/quit-confirm/index.js";
 import {
   BROWSER_NEW_TAB_REQUEST_EVENT,
   buildBrowserPopupWebPreferences,
@@ -1233,17 +1235,20 @@ async function bootstrap(): Promise<void> {
   });
 
   await applyAppIcon();
+  const onQuitShortcut = registerQuitConfirm();
   setupApplicationMenu({
     onNewWindow: () => {
       void desktopWindowOwner.openAdditional().catch((error) => {
         log.error("[window] failed to create window from menu", error);
       });
     },
+    onQuitShortcut,
   });
   ensureNotificationCenterRegistration();
   registerDaemonManager({ attachments: desktopAttachments });
   registerWindowManager({ mode: DESKTOP_WINDOW_CHROME_MODE });
   registerDialogHandlers();
+  registerFileSaveHandlers();
   registerNotificationHandlers();
   ipcMain.handle("paseo:opener:openUrl", async (event, value: unknown) => {
     await externalUrlOpener.open(value, {

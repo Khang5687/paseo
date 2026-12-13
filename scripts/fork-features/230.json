@@ -1,0 +1,13 @@
+{
+  "pr": 230,
+  "title": "feat(voice): read answers with ElevenLabs Flash v2.5 through OpenRouter",
+  "tests": [
+    "packages/server/src/server/config-environment.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/config.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/tts.test.ts",
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/app/src/screens/settings/voice/speech-provider-form.test.ts",
+    "packages/app/src/screens/settings/voice/voice-settings.test.ts"
+  ]
+}

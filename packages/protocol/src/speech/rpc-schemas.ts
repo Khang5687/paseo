@@ -1,5 +1,32 @@
 import { z } from "zod";
 
+// The voices OpenRouter's ElevenLabs Flash v2.5 accepts (`GET /api/v1/audio/speech/models`,
+// checked 2026-11-29). The direct ElevenLabs route takes a voice id instead.
+export const OPENROUTER_ELEVENLABS_VOICES = [
+  "george",
+  "sarah",
+  "adam",
+  "alice",
+  "bella",
+  "bill",
+  "brian",
+  "callum",
+  "charlie",
+  "chris",
+  "daniel",
+  "eric",
+  "harry",
+  "jessica",
+  "laura",
+  "liam",
+  "lily",
+  "matilda",
+  "river",
+  "roger",
+  "will",
+] as const;
+export const DEFAULT_OPENROUTER_ELEVENLABS_VOICE = "sarah";
+
 // Per-site settings mirror config.json. Unknown providers remain parseable by older
 // clients; the feature UI decides whether it knows how to edit them.
 const ModelFields = { model: z.string().optional() };
@@ -26,6 +53,18 @@ export const SpeechTtsSettingsSchema = z.union([
   z
     .object({ provider: z.literal("openai"), ...OpenAiReadFields, voice: z.string().optional() })
     .passthrough(),
+  // The key lives in the daemon environment; `hasApiKey` says whether the daemon found it.
+  // `route` says which key it found: "direct" (ELEVENLABS_API_KEY) or "openrouter"
+  // (OPENROUTER_API_KEY). Absent without a key, and from a host that predates the OpenRouter route.
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      ...ModelFields,
+      voice: z.string().optional(),
+      hasApiKey: z.boolean(),
+      route: z.string().optional(),
+    })
+    .passthrough(),
   z.object({ provider: z.string(), ...ModelFields }).passthrough(),
 ]);
 
@@ -42,6 +81,38 @@ export const SpeechSettingsSchema = z
           .passthrough()
           .optional(),
         turnDetection: z.object({ provider: z.string().optional() }).passthrough().optional(),
+        // COMPAT(voiceSendMode): added after v0.18.1; older daemons omit it. "auto" or "over".
+        sendMode: z.string().optional(),
+        // COMPAT(voiceMicFlow): added after v0.18.1; older daemons omit it. "always" or "wake":
+        // "wake" sleeps the mic while the agent works. Seconds the mic stays open after a reply.
+        listenMode: z.string().optional(),
+        replyWindowSeconds: z.number().optional(),
+        // COMPAT(voiceSpeechSpeed): added after v0.18.1; older daemons omit it.
+        // Read-back speed, 1 = normal.
+        speechSpeed: z.number().optional(),
+        // COMPAT(voiceSendBeep): added after v0.18.1; older daemons omit it.
+        // `false` silences the send beep.
+        sendBeep: z.boolean().optional(),
+        // COMPAT(voiceAlerts): added after v0.18.1; older daemons omit it.
+        // `false` turns off the "I'm not getting your words" warning.
+        noTextWarning: z.boolean().optional(),
+        // COMPAT(voiceThinkingSound): added after v0.18.1; older daemons omit it.
+        // `true` lets the app play its repeating waiting tone; off by default.
+        thinkingSound: z.boolean().optional(),
+        // COMPAT(voiceSmartEnd): added after v0.18.1; older daemons omit it.
+        // `true` ends a turn when the speaker sounds finished, not after a fixed silence.
+        smartEnd: z.boolean().optional(),
+        // COMPAT(voiceSideHelper): added after v0.18.1; older daemons omit it.
+        // "<provider>/<model>" that answers "Paseo, ..." questions.
+        sideHelperModel: z.string().optional(),
+        // COMPAT(voiceWakeWord): added after v0.18.1; older daemons omit both.
+        // `false` turns "Hey Jarvis" off for this host's voice. `wakeWordThreshold` is the
+        // detector score (0-1) that wakes it; no settings row sets it.
+        wakeWord: z.boolean().optional(),
+        wakeWordThreshold: z.number().optional(),
+        // COMPAT(voiceTraceAudio): added after v0.18.1; older daemons omit it.
+        // `false` stops saving each voice turn's audio next to the voice trace.
+        traceAudio: z.boolean().optional(),
       })
       .passthrough(),
   })
@@ -88,6 +159,13 @@ const SpeechTtsSettingsPatchSchema = z.union([
       voice: z.string().nullable().optional(),
     })
     .passthrough(),
+  z
+    .object({
+      provider: z.literal("elevenlabs"),
+      ...ModelPatchFields,
+      voice: z.string().nullable().optional(),
+    })
+    .passthrough(),
   z.object({ provider: z.string().nullable() }).passthrough(),
   z
     .object({
@@ -123,6 +201,18 @@ export const SpeechSettingsPatchSchema = z
           .object({ provider: z.string().nullable().optional() })
           .passthrough()
           .optional(),
+        sendMode: z.string().nullable().optional(),
+        listenMode: z.string().nullable().optional(),
+        replyWindowSeconds: z.number().nullable().optional(),
+        speechSpeed: z.number().nullable().optional(),
+        sendBeep: z.boolean().nullable().optional(),
+        noTextWarning: z.boolean().nullable().optional(),
+        thinkingSound: z.boolean().nullable().optional(),
+        smartEnd: z.boolean().nullable().optional(),
+        sideHelperModel: z.string().nullable().optional(),
+        wakeWord: z.boolean().nullable().optional(),
+        wakeWordThreshold: z.number().nullable().optional(),
+        traceAudio: z.boolean().nullable().optional(),
       })
       .passthrough()
       .optional(),

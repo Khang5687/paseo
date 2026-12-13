@@ -13,7 +13,6 @@ import {
   useState,
   type MutableRefObject,
   type ReactNode,
-  type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
 import { View, Text } from "react-native";
@@ -53,9 +52,13 @@ import {
   SidebarWorkspaceTrailingActionBase,
   SidebarWorkspaceTrailingActionOverlay,
   SidebarWorkspaceTrailingActionSlot,
+  type SidebarWorkspaceTrailingSlotReservation,
+  sidebarWorkspaceRowStyles,
 } from "@/components/sidebar/sidebar-workspace-row-content";
+import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
 import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row";
 import {
@@ -135,6 +138,8 @@ interface StatusWorkspaceListProps {
   pinnedWorkspaces: SidebarWorkspaceEntry[];
   projectIconByProjectViewKey: ReadonlyMap<string, string | null>;
   shortcutIndexByWorkspaceKey: Map<string, number>;
+  /** Indent level of each subagent workspace row nested under its parent; top-level rows absent. */
+  nestingDepthByWorkspaceKey: ReadonlyMap<string, number>;
   showShortcutBadges: boolean;
   onWorkspacePress?: () => void;
   hostBadgeByServerId: ReadonlyMap<string, HostBadgeModel>;
@@ -154,6 +159,7 @@ export function SidebarStatusWorkspaceList({
   pinnedWorkspaces,
   projectIconByProjectViewKey,
   shortcutIndexByWorkspaceKey,
+  nestingDepthByWorkspaceKey,
   showShortcutBadges,
   onWorkspacePress,
   hostBadgeByServerId,
@@ -286,6 +292,7 @@ export function SidebarStatusWorkspaceList({
           projectIconByProjectViewKey,
           hostBadgeByServerId,
         })}
+        nestingDepth={nestingDepthByWorkspaceKey.get(workspace.workspaceKey) ?? 0}
         shortcutNumber={statusShortcutIndex.get(workspace.workspaceKey) ?? null}
         showShortcutBadge={showShortcutBadges}
         canPin={supportsPinningByServerId.get(workspace.serverId) === true}
@@ -301,6 +308,7 @@ export function SidebarStatusWorkspaceList({
       onToggleWorkspacePin,
       onWorkspacePress,
       projectIconByProjectViewKey,
+      nestingDepthByWorkspaceKey,
       showShortcutBadges,
       statusShortcutIndex,
       supportsPinningByServerId,
@@ -330,6 +338,7 @@ export function SidebarStatusWorkspaceList({
       onToggleGroupWorkspacesExpanded={toggleGroupWorkspacesExpanded}
       projectIconByProjectViewKey={projectIconByProjectViewKey}
       shortcutIndex={statusShortcutIndex}
+      nestingDepthByWorkspaceKey={nestingDepthByWorkspaceKey}
       showShortcutBadges={showShortcutBadges}
       onWorkspacePress={onWorkspacePress}
       hostBadgeByServerId={hostBadgeByServerId}
@@ -384,6 +393,13 @@ export function SidebarStatusWorkspaceList({
         </View>
       ) : null}
       <WorkspacesSectionHeader ruled={pinnedWorkspaces.length > 0} peek={workspacesPeek !== null} />
+      {workspacesCollapsed || sidebarFilterEmpty || groups.length === 0 ? null : (
+        // Rows only reorder under project grouping; say where that is instead of a drag that
+        // does nothing.
+        <Text style={styles.reorderHint} numberOfLines={1} testID="sidebar-status-reorder-hint">
+          {t("sidebar.workspace.statusReorderHint")}
+        </Text>
+      )}
       {workspacesCollapsed ? (
         workspacesPeekBody
       ) : (
@@ -412,6 +428,7 @@ function StatusGroupList({
   onToggleGroupWorkspacesExpanded,
   projectIconByProjectViewKey,
   shortcutIndex,
+  nestingDepthByWorkspaceKey,
   showShortcutBadges,
   onWorkspacePress,
   hostBadgeByServerId,
@@ -424,6 +441,7 @@ function StatusGroupList({
   onToggleGroupWorkspacesExpanded: (groupKey: string) => void;
   projectIconByProjectViewKey: ReadonlyMap<string, string | null>;
   shortcutIndex: Map<string, number>;
+  nestingDepthByWorkspaceKey: ReadonlyMap<string, number>;
   showShortcutBadges: boolean;
   onWorkspacePress?: () => void;
   hostBadgeByServerId: ReadonlyMap<string, HostBadgeModel>;
@@ -441,6 +459,7 @@ function StatusGroupList({
           onToggleWorkspacesExpanded={onToggleGroupWorkspacesExpanded}
           projectIconByProjectViewKey={projectIconByProjectViewKey}
           shortcutIndex={shortcutIndex}
+          nestingDepthByWorkspaceKey={nestingDepthByWorkspaceKey}
           showShortcutBadges={showShortcutBadges}
           onWorkspacePress={onWorkspacePress}
           hostBadgeByServerId={hostBadgeByServerId}
@@ -464,6 +483,7 @@ function StatusGroupRows({
   onToggleWorkspacesExpanded,
   projectIconByProjectViewKey,
   shortcutIndex,
+  nestingDepthByWorkspaceKey,
   showShortcutBadges,
   onWorkspacePress,
   hostBadgeByServerId,
@@ -476,6 +496,7 @@ function StatusGroupRows({
   onToggleWorkspacesExpanded: (groupKey: string) => void;
   projectIconByProjectViewKey: ReadonlyMap<string, string | null>;
   shortcutIndex: Map<string, number>;
+  nestingDepthByWorkspaceKey: ReadonlyMap<string, number>;
   showShortcutBadges: boolean;
   onWorkspacePress?: () => void;
   hostBadgeByServerId: ReadonlyMap<string, HostBadgeModel>;
@@ -515,6 +536,7 @@ function StatusGroupRows({
           hostBadgeByServerId,
         })}
         shortcutNumber={shortcutIndex.get(workspace.workspaceKey) ?? null}
+        nestingDepth={nestingDepthByWorkspaceKey.get(workspace.workspaceKey) ?? 0}
         showShortcutBadge={showShortcutBadges}
         canPin={supportsPinningByServerId.get(workspace.serverId) === true}
         onToggleWorkspacePin={onToggleWorkspacePin}
@@ -661,6 +683,7 @@ const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
   canPin,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
+  nestingDepth,
   drag,
   isDragging = false,
   dragHandleProps,
@@ -674,6 +697,8 @@ const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
   canPin: boolean;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
+  /** How many parent rows this subagent workspace row sits under; 0 for a top-level row. */
+  nestingDepth: number;
   onWorkspacePress?: () => void;
   drag?: () => void;
   isDragging?: boolean;
@@ -690,22 +715,31 @@ const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
   }, [workspace.serverId, workspace.workspaceId]);
 
   return (
-    <StatusWorkspaceRowWithMenu
-      workspace={workspace}
-      hostBadge={hostBadge}
-      projectName={projectName}
-      projectIconDataUri={projectIconDataUri}
-      selected={selected}
-      shortcutNumber={shortcutNumber}
-      showShortcutBadge={showShortcutBadge}
-      canPin={canPin}
-      onToggleWorkspacePin={onToggleWorkspacePin}
-      reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
-      onPress={handlePress}
-      drag={drag}
-      isDragging={isDragging}
-      dragHandleProps={dragHandleProps}
-    />
+    <>
+      <StatusWorkspaceRowWithMenu
+        workspace={workspace}
+        hostBadge={hostBadge}
+        projectName={projectName}
+        projectIconDataUri={projectIconDataUri}
+        selected={selected}
+        shortcutNumber={shortcutNumber}
+        showShortcutBadge={showShortcutBadge}
+        canPin={canPin}
+        onToggleWorkspacePin={onToggleWorkspacePin}
+        reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+        nestingDepth={nestingDepth}
+        onPress={handlePress}
+        drag={drag}
+        isDragging={isDragging}
+        dragHandleProps={dragHandleProps}
+      />
+      <SidebarThreadChildren
+        serverId={workspace.serverId}
+        workspaceId={workspace.workspaceId}
+        workspaceKey={workspace.workspaceKey}
+        indentLevel={nestingDepth + 1}
+      />
+    </>
   );
 });
 
@@ -720,6 +754,7 @@ function StatusWorkspaceRowWithMenu({
   canPin,
   onToggleWorkspacePin,
   reserveIdleStatusIndicatorSpace = true,
+  nestingDepth,
   onPress,
   drag,
   isDragging = false,
@@ -735,6 +770,7 @@ function StatusWorkspaceRowWithMenu({
   canPin: boolean;
   onToggleWorkspacePin: ToggleSidebarWorkspacePin;
   reserveIdleStatusIndicatorSpace?: boolean;
+  nestingDepth: number;
   onPress: () => void;
   drag?: () => void;
   isDragging?: boolean;
@@ -825,7 +861,11 @@ function StatusWorkspaceRowWithMenu({
         onPress={onPress}
         isArchiving={isArchiving}
         showArchiveIndicator={showArchiveIndicator}
-        archiveLabel={t("sidebar.workspace.actions.archive")}
+        archiveLabel={
+          workspace.archiveSaveStatus === "failed"
+            ? t("saveBeforeArchive.archiveNow")
+            : t("sidebar.workspace.actions.archive")
+        }
         archiveStatus={showArchiveIndicator ? "pending" : "idle"}
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}
@@ -840,6 +880,7 @@ function StatusWorkspaceRowWithMenu({
         isPinned={isPinned}
         onTogglePin={onTogglePin}
         reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+        nestingDepth={nestingDepth}
         drag={drag}
         isDragging={isDragging}
         dragHandleProps={dragHandleProps}
@@ -876,6 +917,7 @@ interface StatusWorkspaceRowInnerProps {
   isPinned?: boolean;
   onTogglePin?: () => void;
   reserveIdleStatusIndicatorSpace?: boolean;
+  nestingDepth: number;
   drag?: () => void;
   isDragging?: boolean;
   dragHandleProps?: DraggableListDragHandleProps;
@@ -924,6 +966,7 @@ function StatusWorkspaceRowInnerContent({
   isPinned,
   onTogglePin,
   reserveIdleStatusIndicatorSpace = true,
+  nestingDepth,
   isDragging = false,
   dragHandleProps,
   dragInteraction,
@@ -950,12 +993,17 @@ function StatusWorkspaceRowInnerContent({
     : null;
 
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
-  const accessibilityState = useMemo(
-    () => (isSelectionMode ? { checked: isBulkSelected } : { selected }),
-    [isSelectionMode, isBulkSelected, selected],
-  );
+  // The web marks the open chat as the current page: `aria-selected` is not allowed on a button.
+  // Native keeps the selected state, which screen readers announce.
+  const accessibilityState = useMemo(() => {
+    if (isSelectionMode) return { checked: isBulkSelected };
+    return platformIsWeb ? undefined : { selected };
+  }, [isSelectionMode, isBulkSelected, selected]);
   const isEditingTitle = titleEditor !== null;
   const disableDrag = isEditingTitle || isSelectionMode;
+  const { t } = useTranslation();
+  // Desktop rows carry a grip on hover or focus; only pinned rows drag in this list.
+  const gripLabel = t("sidebar.workspace.reorderRow", { name: workspace.name });
   const didLongPressRef = dragInteraction?.didLongPressRef;
   const startDragPress = dragInteraction?.handlePressIn;
   const moveDragPress = dragInteraction?.handleTouchMove;
@@ -1009,6 +1057,7 @@ function StatusWorkspaceRowInnerContent({
         const workspaceRowStyle = getStatusWorkspaceRowStyle({
           selected: rowSelected,
           isHovered,
+          nestingDepth,
           isDragging,
         });
         const backdrop = getSidebarRowBackdrop({
@@ -1017,11 +1066,19 @@ function StatusWorkspaceRowInnerContent({
           selected: rowSelected,
           isHovered,
         });
+        const { grip, rowActivatorRef } = sidebarRowGripParts({
+          dragHandleProps,
+          enabled: !isCompact && !disableDrag,
+          rowHovered: isHovered,
+          dragging: isDragging,
+          accessibilityLabel: gripLabel,
+          testID: `sidebar-workspace-grip-${workspace.workspaceKey}`,
+        });
         return (
           <View
             {...dragAttributes}
             {...(disableDrag ? null : dragHandleProps?.listeners)}
-            ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+            ref={rowActivatorRef}
             style={styles.workspaceRowContainer}
             {...hoverHandlers}
           >
@@ -1049,7 +1106,7 @@ function StatusWorkspaceRowInnerContent({
               openInFileManagerPath={workspace.workspaceDirectory}
               disabled={isArchiving}
               enabled={!isEditingTitle && !isSelectionMode}
-              aria-selected={isSelectionMode ? undefined : selected}
+              aria-current={!isSelectionMode && selected && platformIsWeb ? "page" : undefined}
               aria-checked={isSelectionMode ? isBulkSelected : undefined}
               accessibilityRole={isSelectionMode ? "checkbox" : "button"}
               accessibilityState={accessibilityState}
@@ -1109,6 +1166,7 @@ function StatusWorkspaceRowInnerContent({
               </SidebarWorkspaceRowContent>
               {feedback}
             </SidebarWorkspaceContextMenu>
+            {grip}
           </View>
         );
       }}
@@ -1148,7 +1206,7 @@ function StatusWorkspaceActionSlot({
   showArchiveButton: boolean;
   showArchivingSpinner: boolean;
   showScrim: boolean;
-  reserveSlotWidth: boolean;
+  reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation;
   isPinned?: boolean;
   onTogglePin?: () => void;
   onCopyPath?: () => void;
@@ -1177,6 +1235,8 @@ function StatusWorkspaceActionSlot({
         visible={kebab.showKebab}
         scrimBackdrop={showScrim ? backdrop : undefined}
         workspaceKey={workspace.workspaceKey}
+        serverId={onArchive ? workspace.serverId : undefined}
+        workspaceId={onArchive ? workspace.workspaceId : undefined}
         onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
         showArchiveIndicator={showArchivingSpinner}
       >
@@ -1210,14 +1270,17 @@ function StatusWorkspaceActionSlot({
 function getStatusWorkspaceRowStyle({
   selected,
   isHovered,
+  nestingDepth,
   isDragging,
 }: {
   selected: boolean;
   isHovered: boolean;
+  nestingDepth: number;
   isDragging: boolean;
 }) {
   return [
     styles.workspaceRow,
+    nestingDepth > 0 && sidebarWorkspaceRowStyles.rowNested(nestingDepth),
     isHovered && styles.workspaceRowHovered,
     selected && styles.sidebarRowSelected,
     isDragging && styles.workspaceRowDragging,
@@ -1229,6 +1292,14 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
   },
   statusWorkspaceListContainer: {},
+  // One quiet line under the section header: smaller than a row, the section titles' colour.
+  reorderHint: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    paddingLeft: theme.spacing[2],
+    paddingRight: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+  },
   statusGroupLeadingVisualSlot: {
     position: "relative",
     width: densityIconBox("md"),

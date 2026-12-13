@@ -302,6 +302,11 @@ export interface MenuItemProps {
   active?: boolean;
   leading?: ReactElement | null;
   trailing?: ReactElement | null;
+  /**
+   * `trailing` is a value that can shorten (a submenu's current value). The label keeps its width
+   * and the value is cut with an ellipsis, instead of the other way round.
+   */
+  trailingYields?: boolean;
   /** @deprecated Use `status` instead */
   loading?: boolean;
   status?: ActionStatus;
@@ -358,6 +363,7 @@ function MenuRow({
   active = false,
   leading,
   trailing,
+  trailingYields = false,
   loading,
   status,
   pendingLabel,
@@ -385,6 +391,7 @@ function MenuRow({
   const label = resolveItemLabel({ children, isPending, isSuccess, pendingLabel, successLabel });
 
   const trailingContent = resolveTrailingContent({ trailing, showSelectedCheck, selected });
+  const slotStyles = resolveSlotStyles(trailingYields);
 
   const handleItemPress = useCallback(() => {
     if (isDisabled) return;
@@ -457,7 +464,7 @@ function MenuRow({
       {isValidElement(label) ? (
         <View style={styles.customItemContent}>{label}</View>
       ) : (
-        <View style={styles.itemContent}>
+        <View style={slotStyles.content}>
           <Text numberOfLines={1} style={itemTextStyle}>
             {label}
           </Text>
@@ -468,7 +475,7 @@ function MenuRow({
           ) : null}
         </View>
       )}
-      {trailingContent ? <View style={styles.trailingSlot}>{trailingContent}</View> : null}
+      {trailingContent ? <View style={slotStyles.trailing}>{trailingContent}</View> : null}
     </Pressable>
   );
 
@@ -484,6 +491,17 @@ function MenuRow({
       </TooltipContent>
     </Tooltip>
   );
+}
+
+// With a yielding trailing value the label keeps its width and the value is cut instead.
+function resolveSlotStyles(trailingYields: boolean) {
+  if (trailingYields) {
+    return {
+      content: [styles.itemContent, styles.itemContentKeepsWidth],
+      trailing: [styles.trailingSlot, styles.trailingSlotYields],
+    };
+  }
+  return { content: styles.itemContent, trailing: styles.trailingSlot };
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -650,6 +668,15 @@ const styles = StyleSheet.create((theme) => ({
     justifyContent: "center",
   },
   itemContent: {
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  // With a yielding trailing value: the label is never squeezed, up to most of the row.
+  itemContentKeepsWidth: {
+    flexShrink: 0,
+    maxWidth: "70%",
+  },
+  trailingSlotYields: {
     flexShrink: 1,
     minWidth: 0,
   },

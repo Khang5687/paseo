@@ -3,6 +3,7 @@ import type {
   StreamingTranscriptionEvent,
   TranscriptionResult,
 } from "../../speech-provider.js";
+import type { SmartEndVerdict } from "../../turn-detection-provider.js";
 import type { LocalSpeechWorkerBytes } from "./worker-bytes.js";
 
 export interface LocalSpeechWorkerConfig {
@@ -11,7 +12,7 @@ export interface LocalSpeechWorkerConfig {
   dictationSttModel: string;
   voiceTtsModel: string;
   voiceTtsSpeakerId?: number;
-  voiceTtsSpeed?: number;
+  voiceTtsThreads?: number;
 }
 
 export type LocalSpeechSessionKind = "voiceStt" | "dictationStt" | "vad";
@@ -22,6 +23,7 @@ export type LocalSpeechWorkerRequest =
       requestId: string;
       config: LocalSpeechWorkerConfig;
       text: string;
+      speed?: number;
     }
   | {
       type: "stt.transcribe";
@@ -65,6 +67,20 @@ export type LocalSpeechWorkerRequest =
       sessionId: string;
     }
   | {
+      type: "session.confirm";
+      requestId: string;
+      sessionId: string;
+      /** Turn detection only: speech confirm window in ms; `null` restores the default. */
+      confirmMs: number | null;
+    }
+  | {
+      type: "session.smart_end";
+      requestId: string;
+      sessionId: string;
+      /** Turn detection only: end turns with Smart Turn instead of a fixed silence. */
+      enabled: boolean;
+    }
+  | {
       type: "session.close";
       requestId: string;
       sessionId: string;
@@ -102,6 +118,11 @@ export type LocalSpeechWorkerEvent =
   | {
       type: "session.speech_stopped";
       sessionId: string;
+    }
+  | {
+      type: "session.smart_end_verdict";
+      sessionId: string;
+      verdict: SmartEndVerdict;
     }
   | {
       type: "session.error";

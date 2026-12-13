@@ -1,0 +1,84 @@
+import { useMemo } from "react";
+import { useShallow } from "zustand/shallow";
+import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
+import { useFetchQuery } from "@/data/query";
+import { hostSupportsFeature } from "@/runtime/host-features";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import { usageStoreRangeStarts, type UsageStoreRangeStarts } from "./model";
+
+const REFRESH_MS = 60_000;
+
+export interface UsageStoreHost {
+  serverId: string;
+  label: string;
+}
+
+/**
+ * The host whose daemon has the usage store, or null when none does. The store already holds
+ * every machine's numbers, so one host answers for all; with several, the first in the host list.
+ */
+export function useUsageStoreHost(): UsageStoreHost | null {
+  const hosts = useHosts();
+  const supported = useSessionStore(
+    useShallow((state) =>
+      hosts.map((host) =>
+        hostSupportsFeature(state.sessions[host.serverId]?.serverInfo, "usageStore"),
+      ),
+    ),
+  );
+  return useMemo(() => {
+    const index = supported.indexOf(true);
+    const host = index === -1 ? undefined : hosts[index];
+    return host ? { serverId: host.serverId, label: host.label } : null;
+  }, [hosts, supported]);
+}
+
+function usageStoreReportQueryKey(serverId: string, starts: UsageStoreRangeStarts) {
+  return [
+    "usage-store-report",
+    serverId,
+    starts.todayStartMs,
+    starts.weekStartMs,
+    starts.monthStartMs,
+    starts.dayStartsMs[0] ?? 0,
+  ] as const;
+}
+
+async function fetchUsageStoreReport(
+  serverId: string,
+  starts: UsageStoreRangeStarts,
+): Promise<UsageStoreReport | null> {
+  const client = getHostRuntimeStore().getClient(serverId);
+  // The page shows this host as failed; the message itself is never shown.
+  if (!client) throw new Error(`No connection to ${serverId}`);
+  return client.getUsageStoreReport(starts);
+}
+
+export interface UsageStoreReportState {
+  host: UsageStoreHost | null;
+  report: UsageStoreReport | null;
+  loading: boolean;
+  failed: boolean;
+}
+
+/** The usage store's report from the host that has it, refreshed each minute while mounted. */
+export function useUsageStoreReport(): UsageStoreReportState {
+  const host = useUsageStoreHost();
+  const starts = usageStoreRangeStarts(new Date());
+  const serverId = host?.serverId ?? "";
+  const query = useFetchQuery({
+    queryKey: usageStoreReportQueryKey(serverId, starts),
+    queryFn: () => fetchUsageStoreReport(serverId, starts),
+    enabled: host !== null,
+    refetchInterval: REFRESH_MS,
+    dataShape: "value",
+    staleTimeMs: 10_000,
+  });
+  return {
+    host,
+    report: query.data ?? null,
+    loading: host !== null && query.isPending,
+    failed: query.isError,
+  };
+}

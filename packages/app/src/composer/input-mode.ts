@@ -28,6 +28,8 @@ export interface ComposerInputModePresentation {
   isMonospace: boolean;
   /** i18n key for the text input's accessible name. */
   accessibilityLabelKey: string;
+  /** i18n key for the fullscreen editor's title bar. */
+  fullscreenTitleKey: string;
 }
 
 const PRESENTATION_BY_MODE: Record<ComposerInputMode, ComposerInputModePresentation> = {
@@ -40,6 +42,7 @@ const PRESENTATION_BY_MODE: Record<ComposerInputMode, ComposerInputModePresentat
     runsClientCommands: true,
     isMonospace: false,
     accessibilityLabelKey: "composer.input.accessibilityLabel",
+    fullscreenTitleKey: "composer.input.fullscreenTitle",
   },
   message: {
     showAttachments: false,
@@ -50,6 +53,7 @@ const PRESENTATION_BY_MODE: Record<ComposerInputMode, ComposerInputModePresentat
     runsClientCommands: false,
     isMonospace: false,
     accessibilityLabelKey: "composer.input.accessibilityLabel",
+    fullscreenTitleKey: "composer.input.fullscreenTitle",
   },
   terminal: {
     showAttachments: false,
@@ -60,6 +64,7 @@ const PRESENTATION_BY_MODE: Record<ComposerInputMode, ComposerInputModePresentat
     runsClientCommands: true,
     isMonospace: true,
     accessibilityLabelKey: "composer.input.terminalAccessibilityLabel",
+    fullscreenTitleKey: "composer.placeholders.terminal",
   },
 };
 

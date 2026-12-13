@@ -1,0 +1,9 @@
+{
+  "pr": 291,
+  "title": "feat(server): 'over' sends a voice message at once and stops the agent's voice",
+  "tests": [
+    "packages/server/src/server/session/voice/send-gate.test.ts",
+    "packages/server/src/server/session/voice/stop-words.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts"
+  ]
+}

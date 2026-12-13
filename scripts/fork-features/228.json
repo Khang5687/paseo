@@ -1,0 +1,10 @@
+{
+  "pr": 228,
+  "title": "feat(app): Highlight color setting: purple or orange for every purple mark",
+  "tests": [
+    "packages/app/src/appearance/apply.test.ts",
+    "packages/app/src/utils/status-dot-color.test.ts",
+    "packages/app/src/composer/agent-controls/utils.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/chat-waiting-status.spec.ts"]
+}

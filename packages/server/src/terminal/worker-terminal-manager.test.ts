@@ -2947,6 +2947,34 @@ it("adopts terminals over the authenticated socket after a daemon restart", asyn
   expect(await workerRecords(paseoHome)).toHaveLength(1);
 }, 30000);
 
+it("keeps each terminal's chat owner, and owner moves, across a daemon restart", async () => {
+  const paseoHome = createTemporaryHome();
+  const first = await startRealWorkerManager({ paseoHome });
+  const drawer = await first.createTerminal({
+    workspaceId: "ws-owner",
+    cwd: paseoHome,
+    ownerAgentId: "agent-a",
+    ...echoTerminalCommand("drawer:"),
+  });
+  const tab = await first.createTerminal({
+    workspaceId: "ws-owner",
+    cwd: paseoHome,
+    ...echoTerminalCommand("tab:"),
+  });
+  expect(drawer.getOwnerAgentId()).toBe("agent-a");
+  expect(tab.getOwnerAgentId()).toBeNull();
+
+  // Pop the drawer terminal out to a tab, and move the tab terminal into another chat's drawer.
+  expect(first.setTerminalOwner(drawer.id, null)).toBe(true);
+  expect(first.setTerminalOwner(tab.id, "agent-b")).toBe(true);
+  await first.detach({ afterPendingRequests: true });
+
+  manager = await startRealWorkerManager({ paseoHome });
+
+  expect(manager.getTerminal(drawer.id)?.getOwnerAgentId()).toBeNull();
+  expect(manager.getTerminal(tab.id)?.getOwnerAgentId()).toBe("agent-b");
+}, 30000);
+
 it("closes terminals and their worker through authenticated shutdown", async () => {
   const paseoHome = createTemporaryHome();
   const stopping = await startRealWorkerManager({ paseoHome });

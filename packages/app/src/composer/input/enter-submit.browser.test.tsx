@@ -75,6 +75,7 @@ function renderComposer(options: {
                   attachmentMenuItems={EMPTY_MENU_ITEMS}
                   client={null}
                   defaultSendBehavior="interrupt"
+                  alternateSendBehavior="queue"
                   sendShortcut={options.sendShortcut ?? "enter"}
                   textReplacement={EMPTY_REPLACEMENT}
                 />

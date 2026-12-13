@@ -1,0 +1,6 @@
+{
+  "pr": 289,
+  "title": "fix(fork): run the local daemon switch as a user service, not a scope",
+  "untested": "shell script that drives the host's systemd user manager; checked by hand on the build host against a throwaway HOME (see PR body), a real switch would restart the daemon",
+  "tests": []
+}

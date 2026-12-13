@@ -451,6 +451,7 @@ describe("desktop packaging", () => {
         sipEnabled?: boolean;
         missingRuntimeFlagFor?: string;
         entitlementsOverride?: Map<string, string>;
+        teamIdentifier?: string;
       }) => {
         const map = overrides?.entitlementsOverride ?? entitlementsByPath;
         const sipStatusLine = `System Integrity Protection status: ${overrides?.sipEnabled === false ? "disabled" : "enabled"}.\n`;
@@ -468,7 +469,12 @@ describe("desktop packaging", () => {
                 overrides?.missingRuntimeFlagFor === args[2]
                   ? "flags=0x0(none)"
                   : "flags=0x10000(runtime)";
-              return { status: 0, stdout: "", stderr: `CodeDirectory v=20500 size=100 ${flags}\n` };
+              const teamIdentifier = overrides?.teamIdentifier ?? "ABCDE12345";
+              return {
+                status: 0,
+                stdout: "",
+                stderr: `CodeDirectory v=20500 size=100 ${flags}\nTeamIdentifier=${teamIdentifier}\n`,
+              };
             }
             if (args[0] === "-d" && args[1] === "--entitlements") {
               return { status: 0, stdout: map.get(args[3]!) ?? "", stderr: "" };
@@ -569,6 +575,33 @@ describe("desktop packaging", () => {
           spawnSync: createFakeSpawn({ entitlementsOverride: badEntitlements }),
         }),
       ).toThrow(/Unexpected macOS entitlements on Paseo\.app/);
+
+      // A fork build (self-signed or ad-hoc, no Team ID) runs without Hardened Runtime, so the
+      // Hardened Runtime, entitlement and Library Validation checks are skipped with a log line.
+      const forkLogs: string[] = [];
+      invocations.length = 0;
+      smoke.assertDarwinSigningAndLibraryValidation(appPath, {
+        platform: "darwin",
+        arch: "arm64",
+        log: (message) => forkLogs.push(message),
+        spawnSync: createFakeSpawn({
+          teamIdentifier: "not set",
+          missingRuntimeFlagFor: appPath,
+          entitlementsOverride: new Map(),
+        }),
+      });
+      expect(forkLogs.some((line) => line.includes("signed without a Team ID"))).toBe(true);
+      expect(invocations.some((call) => call.command === genericHelperExe)).toBe(false);
+
+      // The same bundle with a Team ID still has to carry the Hardened Runtime flag.
+      expect(() =>
+        smoke.assertDarwinSigningAndLibraryValidation(appPath, {
+          platform: "darwin",
+          arch: "arm64",
+          log: () => {},
+          spawnSync: createFakeSpawn({ missingRuntimeFlagFor: appPath }),
+        }),
+      ).toThrow(/Expected Hardened Runtime flag on Paseo\.app/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

@@ -1,6 +1,7 @@
 import { useAddHost } from "@/hosts/add-host";
 import type { CreateWorkspaceRequestOptions } from "@getpaseo/client/internal/daemon-client";
 import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/messages";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -9,6 +10,7 @@ import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { Text, View } from "react-native";
+import { ScrollView } from "@/components/ui/scroll-view";
 import { StyleSheet } from "react-native-unistyles";
 import { createNameId } from "mnemonic-id";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -544,6 +546,11 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
+    attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+      uploadedCount: imagePayload.attachments?.length ?? 0,
+      imageCount: wirePayload.images.length,
+      attachmentOffset: wirePayload.attachments.length,
+    }),
   };
   const execute = async (): Promise<AgentSnapshotPayload> => {
     const { agent } = await ensureWorkspace({
@@ -989,11 +996,17 @@ export function NewWorkspaceScreen({
   const projectPickerAnchorRef = useRef<View>(null);
   const isolationPickerAnchorRef = useRef<View>(null);
   const hostPickerAnchorRef = useRef<View | null>(null);
+  const draftKey = buildNewWorkspaceDraftKey({
+    draftId,
+    serverId,
+    sourceDirectory: sourceDirectoryProp,
+    projectId,
+  });
   const isDraftHandoffActive = useIsNewWorkspaceDraftHandoffActive({ draftId, selectedServerId });
   const isSubmissionInFlight = useIsSlotSubmissionInFlight(
     buildSubmissionSlot({
       serverId: selectedServerId,
-      draftKey: buildNewWorkspaceDraftKey(draftId),
+      draftKey,
     }),
   );
   const isStillOnCreateScreen = useNewWorkspaceScreenPresence();
@@ -1079,7 +1092,6 @@ export function NewWorkspaceScreen({
   const projectIconDataByProjectViewKey = useProjectIcons({
     projects: projectIconTargets,
   });
-  const draftKey = buildNewWorkspaceDraftKey(draftId);
   const forkDraftSetup = usePendingWorkspaceDraftSetup(draftId);
   const draftContextScopeKey = useDraftWorkspaceAttachmentScopeKey(draftId);
   const visibleDraftContextScopeKeys = useMemo(
@@ -1842,10 +1854,17 @@ function NewWorkspaceLayout({
   // Compact has no title: the fields name themselves. The free space above pushes them down onto
   // the composer, where the thumb is.
   const setupFields = isCompact ? (
-    <>
+    // Scrolls when the fields don't fit, as with the keyboard up on a short phone: the dock's
+    // content clips at its top, so without it the first fields sat under the header for good.
+    <ScrollView
+      style={styles.compactSetupScroll}
+      contentContainerStyle={styles.compactSetupContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
       <View style={styles.compactSetupSpace} pointerEvents="none" />
       {formStack}
-    </>
+    </ScrollView>
   ) : (
     <>
       <View style={styles.composerTitleContainer} pointerEvents="none">
@@ -1880,12 +1899,18 @@ function NewWorkspaceLayout({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     userSelect: "none",
   },
   content: {
     position: "relative",
     flex: 1,
+  },
+  compactSetupScroll: {
+    flex: 1,
+  },
+  compactSetupContent: {
+    flexGrow: 1,
   },
   compactSetupSpace: {
     flex: 1,

@@ -370,14 +370,14 @@ describe("live agent settings sheet (browser geometry & races)", () => {
     fireEvent.click(fastSwitch);
     expect(fastSwitch.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(flexPill);
-    expect(flexPill.getAttribute("aria-selected")).toBe("true");
+    expect(flexPill.getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(planRow);
     expect(planRow.getAttribute("aria-checked")).toBe("true");
 
     // Unrelated update does not revert any field.
     act(() => pushServerUpdate({ lastUsage: { inputTokens: 3000, outputTokens: 800 } }));
     expect(fastSwitch.getAttribute("aria-checked")).toBe("false");
-    expect(flexPill.getAttribute("aria-selected")).toBe("true");
+    expect(flexPill.getAttribute("aria-pressed")).toBe("true");
     expect(planRow.getAttribute("aria-checked")).toBe("true");
     expect(calls.map((c) => [c.kind, c.value] as [string, ProviderOptions | string])).toEqual([
       ["options", { fast_mode: true }],

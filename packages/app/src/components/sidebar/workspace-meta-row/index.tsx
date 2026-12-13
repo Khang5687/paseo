@@ -3,6 +3,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type GestureResponderEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import Clock from "lucide-react-native/icons/clock";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import Folder from "lucide-react-native/icons/folder";
 import GitBranch from "lucide-react-native/icons/git-branch";
@@ -11,6 +12,7 @@ import {
   workspaceLabelKey,
   type WorkspaceLabelDefinition,
 } from "@getpaseo/protocol/workspace-labels";
+import { formatNextRunLabel, formatTodoSteps, formatWaitingLabel } from "@/background-work";
 import type { HostBadgeModel } from "@/hosts/appearance";
 import { HostBadge, HOST_BADGE_ICON_SIZE } from "@/hosts/host-badge";
 import { WorkspaceLabelChip, WORKSPACE_LABEL_CHIP_INSET } from "@/workspace-labels/chip";
@@ -46,6 +48,7 @@ export {
  */
 const META_ICON_SIZE = HOST_BADGE_ICON_SIZE;
 
+const ThemedClock = withUnistyles(Clock);
 const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedGitBranch = withUnistyles(GitBranch);
@@ -72,6 +75,10 @@ export function WorkspaceMetaRow({
   hostBadge,
   prHint,
   serviceSummary,
+  nextRunAt = null,
+  waitingOn = null,
+  steps = null,
+  paused = false,
   labels = EMPTY_LABELS,
   workspace = null,
 }: {
@@ -80,6 +87,14 @@ export function WorkspaceMetaRow({
   hostBadge: HostBadgeModel | null;
   prHint: PrHint | null;
   serviceSummary: WorkspaceServiceSummary | null;
+  /** When a heartbeat next wakes the workspace. Previews have none. */
+  nextRunAt?: string | null;
+  /** The job the working chat waits on ("" when unnamed). Previews have none. */
+  waitingOn?: string | null;
+  /** How far the working chat is through its own to-do list. Previews have none. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). Previews have none. */
+  paused?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
   /** The real workspace behind the row; previews leave it out and get no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
@@ -91,6 +106,10 @@ export function WorkspaceMetaRow({
     hasHostBadge: hostBadge !== null,
     prHint,
     serviceSummary,
+    nextRunAt,
+    waitingOn,
+    steps,
+    paused,
     labels,
     visible: rowItems,
     checksDisplay,
@@ -173,7 +192,36 @@ function MetaItemNode({
   if (item.kind === "labels") {
     return <LabelsItem labels={item.labels} leading={leading} />;
   }
+  if (item.kind === "nextRun") {
+    return <NextRunItem at={item.at} />;
+  }
+  if (item.kind === "waiting") {
+    return <WaitingItem title={item.title} />;
+  }
+  if (item.kind === "steps") {
+    return (
+      <View style={styles.waitingItem} testID="sidebar-workspace-steps">
+        <Text style={styles.prText} numberOfLines={1}>
+          {formatTodoSteps(item)}
+        </Text>
+      </View>
+    );
+  }
+  if (item.kind === "paused") {
+    return <PausedItem />;
+  }
   return <ServiceItem summary={item.summary} />;
+}
+
+function PausedItem() {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-paused">
+      <Text style={styles.prText} numberOfLines={1}>
+        {t("spend.paused")}
+      </Text>
+    </View>
+  );
 }
 
 function IdentityItem({ kind, name }: { kind: "branch" | "project"; name: string }) {
@@ -352,6 +400,33 @@ function ServiceItem({ summary }: { summary: WorkspaceServiceSummary }) {
   );
 }
 
+/**
+ * When a heartbeat next wakes one of the workspace's chats. A clock, not the running ring: the
+ * row is idle until then, and a ring would say it is working.
+ */
+function NextRunItem({ at }: { at: string }) {
+  const label = formatNextRunLabel(at);
+  return (
+    <View style={styles.item} testID="sidebar-workspace-next-run">
+      <ThemedClock size={META_ICON_SIZE} uniProps={mutedMapping} />
+      <Text style={styles.prText} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+/** Why the status slot shows an hourglass: the chat's turn is blocked on this job. */
+function WaitingItem({ title }: { title: string }) {
+  return (
+    <View style={styles.waitingItem} testID="sidebar-workspace-waiting">
+      <Text style={styles.prText} numberOfLines={1}>
+        {formatWaitingLabel(title)}
+      </Text>
+    </View>
+  );
+}
+
 const successMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
 
 const PR_STATE_LABEL_KEYS = {
@@ -383,6 +458,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: 3,
     minWidth: 0,
     flexShrink: 1,
+  },
+  // A long command shrinks before the identity beside it does.
+  waitingItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    minWidth: 0,
+    flexShrink: 2,
   },
   identityIcon: {
     flexShrink: 0,

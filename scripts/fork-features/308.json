@@ -1,0 +1,9 @@
+{
+  "pr": 308,
+  "title": "feat(desktop): fork Mac updates download on the charger only, no rebuild on the Mac",
+  "tests": [
+    "packages/desktop/src/features/fork-update.test.ts",
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/hooks/use-settings/migrations.test.ts"
+  ]
+}

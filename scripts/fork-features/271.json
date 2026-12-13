@@ -1,0 +1,9 @@
+{
+  "pr": 271,
+  "title": "feat(desktop): update a fork Mac app from the mac-updates GitHub release",
+  "tests": [
+    "packages/desktop/src/features/fork-update.test.ts",
+    "packages/app/src/fork-updates/store.test.ts",
+    "packages/app/src/fork-updates/model.test.ts"
+  ]
+}

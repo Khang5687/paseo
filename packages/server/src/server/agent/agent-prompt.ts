@@ -7,7 +7,11 @@ import type { DirectSendResult } from "./agent-messages/delivery.js";
 import type { Logger } from "pino";
 
 import type { UploadedImage } from "@getpaseo/protocol/agent-types";
-import type { ActiveTurnBehavior, AgentAttachment } from "@getpaseo/protocol/messages";
+import type {
+  ActiveTurnBehavior,
+  AgentAttachment,
+  InlineAttachmentRef,
+} from "@getpaseo/protocol/messages";
 import type { AgentPromptInput, AgentRunOptions } from "./agent-sdk-types.js";
 import type { AgentManager, AgentPromptSubmissionOptions, ManagedAgent } from "./agent-manager.js";
 import { ForegroundPromptStart } from "./agent-run-state.js";
@@ -34,6 +38,12 @@ export class AgentTurnBusyError extends Error {}
 
 /** The turn a steer targeted ended or changed before the provider took the steer. */
 export class AgentTurnChangedError extends Error {}
+
+/**
+ * Fork (docs/spend.md): the owner paused the chat. Only the owner's own message starts a turn on
+ * it, and that path resumes the chat before sending.
+ */
+export class AgentPausedError extends Error {}
 
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
@@ -232,6 +242,7 @@ export async function startAgentRun(
     options?.onDispatch?.("out_of_band");
     return { disposition: "out_of_band" };
   }
+  throwIfPaused(agentManager, agentId);
   const promptStart = new ForegroundPromptStart(agentId, admit, options?.switchReservationToken);
   try {
     return await startAgentRunWithPluginRecovery(
@@ -245,6 +256,12 @@ export async function startAgentRun(
   } catch (error) {
     promptStart.end();
     throw error;
+  }
+}
+
+function throwIfPaused(agentManager: AgentRunController, agentId: string): void {
+  if (agentManager.getAgent(agentId)?.pausedAt) {
+    throw new AgentPausedError(`Agent ${agentId} is paused; the owner's next message resumes it`);
   }
 }
 
@@ -387,6 +404,8 @@ export interface SendDirectPromptParams extends SendPromptToAgentParams {
   attachments?: readonly AgentAttachment[];
   /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
   resolveAttachments?: () => Promise<AgentAttachment[]>;
+  /** Fork: inline labels on `attachments` (or what `resolveAttachments` returns) if queued. */
+  attachmentRefs?: readonly InlineAttachmentRef[];
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
   /** Resumes a turn the daemon's restart cut off, so queued messages stay behind it. */
@@ -507,6 +526,7 @@ export async function sendPromptToAgent(
     text,
     attachments,
     resolveAttachments,
+    attachmentRefs,
     fingerprint,
     resumesTurn,
     ...send
@@ -518,6 +538,7 @@ export async function sendPromptToAgent(
       text,
       attachments,
       resolveAttachments,
+      attachmentRefs,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
       messageId,

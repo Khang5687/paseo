@@ -1,5 +1,8 @@
+import type { PluginBadge } from "@getpaseo/plugin/client";
 import {
+  createContext,
   useCallback,
+  useContext,
   useMemo,
   useState,
   type ComponentType,
@@ -13,6 +16,7 @@ import {
   HEADER_INNER_HEIGHT_MOBILE,
   useIsCompactFormFactor,
 } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { PressRow } from "@/components/ui/press-row";
@@ -23,6 +27,7 @@ import {
 } from "@/components/sidebar/sidebar-metrics";
 import { densityIconBox, type DensityIconSizes } from "@/styles/density";
 import type { ShortcutKey } from "@/utils/format-shortcut";
+import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "@/components/sidebar/sidebar-badge";
 
 type SidebarHeaderRowVariant = "header" | "compact" | "inline";
 
@@ -52,8 +57,16 @@ interface SidebarHeaderRowProps {
    * press on the slot presses the row; a button inside it presses on its own.
    */
   trailing?: ReactNode;
+  /** Fork: a plugin row's count or dot, after the label. */
+  badge?: PluginBadge | null;
   rowRef?: Ref<View>;
 }
+
+/**
+ * Fork: what a long press on a row does, set by the group the rows sit in. The phone's Plugins
+ * group opens "Buttons to show" with it. Unset, a long press does nothing.
+ */
+export const SidebarRowLongPressContext = createContext<(() => void) | null>(null);
 
 export function SidebarHeaderRow({
   icon,
@@ -66,8 +79,10 @@ export function SidebarHeaderRow({
   variant = "header",
   shortcutKeys = null,
   trailing,
+  badge,
   rowRef,
 }: SidebarHeaderRowProps) {
+  const onLongPress = useContext(SidebarRowLongPressContext) ?? undefined;
   const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setIsHovered(true), []);
@@ -105,14 +120,17 @@ export function SidebarHeaderRow({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
         onPress={onPress}
+        onLongPress={onLongPress}
         hitSlop={SIDEBAR_ITEM_HIT_SLOP}
         pressTestID={testID}
         nativeID={nativeID}
         accessible
         accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel ?? label}
-        accessibilityState={isActive ? SELECTED_STATE : undefined}
-        aria-selected={isActive}
+        accessibilityLabel={sidebarBadgeAccessibilityLabel(accessibilityLabel ?? label, badge)}
+        // The web marks the open place as the current page: `aria-selected` is not allowed on a
+        // button. Native keeps the selected state, which screen readers announce.
+        accessibilityState={isActive && !isWeb ? SELECTED_STATE : undefined}
+        aria-current={isActive && isWeb ? "page" : undefined}
         pressTargetStyle={styles.pressTarget}
         highlightStyle={styles.rowPressed}
         contentStyle={styles.button}
@@ -124,6 +142,7 @@ export function SidebarHeaderRow({
           iconSize={iconSize}
           isHighlighted={isHighlighted}
         />
+        <SidebarBadge badge={badge} placement="inline" ownerTestID={testID} />
       </PressRow>
     </View>
   );

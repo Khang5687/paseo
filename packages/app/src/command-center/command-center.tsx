@@ -4,6 +4,7 @@ import {
   type KeyboardInputEvent,
 } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
+import { SheetHostScope } from "@/components/ui/isolated-bottom-sheet-modal";
 import equal from "fast-deep-equal";
 import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import {
@@ -127,7 +128,13 @@ import {
 import { buildCommandCenterSections } from "./sections";
 import { aggregateSearchSourcesStatus, type CommandCenterSearchSource } from "./search-sources";
 import type { CommandCenterSublist } from "./contributions";
-import { resolveCommandCenterSublist } from "./sublist";
+import { COMMAND_CENTER_MESSAGES_SUBLIST_ID, resolveCommandCenterSublist } from "./sublist";
+import {
+  MESSAGE_SEARCH_FADE_MS,
+  MessageSearchChips,
+  useMessageSearchCommandCenter,
+  type MessageSearchFacets,
+} from "@/message-search";
 import {
   availableCommandCenterTabs,
   resolveCommandCenterTab,
@@ -144,11 +151,24 @@ import {
 } from "./row-state";
 import { useWorkspaceFileSearch } from "./workspace-file-search";
 import { CommandCenterFullscreen } from "./fullscreen";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
+import MessageSquareText from "lucide-react-native/icons/message-square-text";
+import Moon from "lucide-react-native/icons/moon";
+import { StatusBadge } from "@/components/ui/status-badge";
+import type { CommandCenterMessageResult } from "./results";
 
 const ThemedCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.foreground }));
 const ThemedChevronRight = withUnistyles(ChevronRight, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
+const ThemedMessageSquareText = withUnistyles(MessageSquareText, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedMoon = withUnistyles(Moon, (theme) => ({
+  size: theme.fontSize.sm,
+  color: theme.colors.foregroundMuted,
+}));
+const ASLEEP_ICON = <ThemedMoon />;
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -434,6 +454,8 @@ interface CommandCenterState {
   emptyText: string;
   /** Asks for the next page when the list reaches its end. */
   loadMore: (() => void) | undefined;
+  /** What the filter chips offer while the full message list is open. */
+  messageFacets: MessageSearchFacets;
   close(): void;
   requestClose(): void;
   select(result: CommandCenterResult): void;
@@ -541,6 +563,7 @@ function buildRemoteSearchSources(input: {
   fileSearchError: string | null;
   archived: CommandCenterArchive;
   archivedAgents: CommandCenterArchivedAgents;
+  messagesPending: boolean;
   searchingArchivedLabel: string;
 }): CommandCenterSearchSource[] {
   if (!input.open) return [];
@@ -588,15 +611,29 @@ function buildRemoteSearchSources(input: {
       sections: [],
     });
   }
+  if (input.messagesPending) {
+    // Message matches render in their own sections; this source only holds the spinner.
+    sources.push({
+      id: "messages",
+      band: "far",
+      order: 20,
+      pending: true,
+      error: null,
+      sections: [],
+    });
+  }
   return sources;
 }
 
 function resolveEmptyText(input: {
   isArchivedTab: boolean;
   query: string;
+  /** What the full message list says before anything is typed; wins when set. */
+  messagesEmptyText: string | null;
   noArchivedWorkspacesText: string;
   noMatchesText: string;
 }): string {
+  if (input.messagesEmptyText) return input.messagesEmptyText;
   if (input.isArchivedTab && !input.query.trim()) {
     return input.noArchivedWorkspacesText;
   }
@@ -726,18 +763,22 @@ function useCommandCenterNavigation(input: {
   }, [getInputHandle, interaction]);
 
   const enterSublist = useCallback(
-    (sublistId: string) => {
-      setSublist({ id: sublistId, openedDirectly: false });
-      clearQueryAndFocus();
+    (sublist: CommandCenterSublist) => {
+      setSublist({ id: sublist.id, openedDirectly: false });
+      // The full message list goes on with what was typed; every other list starts empty.
+      if (sublist.kind === "messages") getInputHandle()?.focus();
+      else clearQueryAndFocus();
     },
-    [clearQueryAndFocus, setSublist],
+    [clearQueryAndFocus, getInputHandle, setSublist],
   );
 
   const exitSublist = useCallback(() => {
     interaction.cancelConfirm();
     setSublist(null);
-    clearQueryAndFocus();
-  }, [clearQueryAndFocus, interaction, setSublist]);
+    // Back from the full message list, All shows the same query's preview.
+    if (activeSublist?.kind === "messages") getInputHandle()?.focus();
+    else clearQueryAndFocus();
+  }, [activeSublist?.kind, clearQueryAndFocus, getInputHandle, interaction, setSublist]);
 
   const close = useCallback(() => {
     interaction.cancelConfirm();
@@ -755,7 +796,7 @@ function useCommandCenterNavigation(input: {
   const select = useCallback(
     (result: CommandCenterResult) => {
       if (result.kind === "contribution" && result.contribution.sublist) {
-        enterSublist(result.contribution.sublist.id);
+        enterSublist(result.contribution.sublist);
         return;
       }
       setOpen(false);
@@ -831,13 +872,23 @@ function useCommandCenterState(
   const hasWorkspace = activeWorkspace !== null;
   const tabs = availableCommandCenterTabs();
   const tab = resolveCommandCenterTab(requestedTab, tabs);
+  const messagesSublist = useMemo<CommandCenterSublist>(
+    () => ({
+      kind: "messages",
+      id: COMMAND_CENTER_MESSAGES_SUBLIST_ID,
+      title: t("messageSearch.title"),
+      placeholder: t("messageSearch.placeholder"),
+    }),
+    [t],
+  );
   const activeSublist = useMemo(
     () =>
       resolveCommandCenterSublist({
         activeSublist: requestedSublist,
         contributions: snapshot.contributions,
+        builtIn: [messagesSublist],
       }),
-    [requestedSublist, snapshot.contributions],
+    [messagesSublist, requestedSublist, snapshot.contributions],
   );
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const listsWorkspaces = !activeSublist && (tab === "all" || tab === "workspaces");
@@ -855,6 +906,7 @@ function useCommandCenterState(
     listing: open && isArchivedTab,
     showBackground,
   });
+  const messages = useMessageSearchCommandCenter({ query, open, sublist: activeSublist, tab });
   const archivedListsPending = archivedListsArePending({
     query,
     workspacesPending: archived.listPending,
@@ -904,6 +956,7 @@ function useCommandCenterState(
             contributions: snapshot.contributions,
             files,
             archivedAgents: archivedAgents.results,
+            messages: messages.matches,
             archivedAgentsMatchedByHost: archivedAgents.matchedByHost,
             archivedListsPending,
             titles: {
@@ -922,6 +975,7 @@ function useCommandCenterState(
       archived.matchedByHost,
       archivedAgents.matchedByHost,
       archivedAgents.results,
+      messages.matches,
       archivedListsPending,
       currentWorkspaceId,
       deferredQuery,
@@ -967,6 +1021,7 @@ function useCommandCenterState(
         fileSearchError,
         archived,
         archivedAgents,
+        messagesPending: messages.pending,
         searchingArchivedLabel,
       }),
     [
@@ -978,6 +1033,7 @@ function useCommandCenterState(
       isArchivedTab,
       isFileSublist,
       listsWorkspaces,
+      messages.pending,
       open,
       query,
       searchingArchivedLabel,
@@ -993,6 +1049,7 @@ function useCommandCenterState(
   const emptyText = resolveEmptyText({
     isArchivedTab,
     query,
+    messagesEmptyText: messages.emptyText,
     noArchivedWorkspacesText: t("shell.commandCenter.noArchivedWorkspaces"),
     noMatchesText: t("shell.commandCenter.noMatches"),
   });
@@ -1053,6 +1110,7 @@ function useCommandCenterState(
     showArchivedSkeleton,
     emptyText,
     loadMore: archivedAgents.loadMore,
+    messageFacets: messages.facets,
     close,
     requestClose,
     select,
@@ -1099,6 +1157,8 @@ function PlainResultRow({ result, height, onSelect }: Omit<ResultRowProps, "show
   let accessibilityLabel = choice?.path.join(" › ");
   if (result.kind === "file") {
     accessibilityLabel = [result.title, result.subtitle].filter(Boolean).join(" ");
+  } else if (result.kind === "message") {
+    accessibilityLabel = [result.title, result.snippet, result.subtitle].join(", ");
   } else if (result.kind === "archived-agent") {
     accessibilityLabel = result.title;
   }
@@ -1579,6 +1639,66 @@ function WorkspaceResultContent({
   );
 }
 
+/**
+ * A chat whose messages matched: its title, the best matching message with the match marked,
+ * then where it lives and when. "+N more" opens the chat with find on the query.
+ */
+function MessageResultContent({ result }: { result: CommandCenterMessageResult }) {
+  const { t } = useTranslation();
+  const key = result.id.slice("message:".length);
+  const openAll = useCallback(() => result.openAll(), [result]);
+  return (
+    <View style={styles.rowContent} testID={`command-center-message-${key}`}>
+      <View style={[styles.rowMain, styles.rowMainMultiLine]}>
+        <View
+          style={[styles.iconSlot, styles.iconSlotMultiLine]}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          aria-hidden
+        >
+          <ThemedMessageSquareText size={16} />
+        </View>
+        <View style={styles.textContent}>
+          <Text style={styles.title} numberOfLines={1}>
+            {result.title}
+          </Text>
+          <HighlightedText
+            text={result.snippet}
+            ranges={result.ranges}
+            style={[styles.subtitle, styles.messageSnippet]}
+            numberOfLines={1}
+            testID="command-center-message-snippet"
+          />
+          <View style={styles.subtitleLine}>
+            <View style={styles.subtitleText}>
+              <SubtitleWithTimestamp
+                subtitle={result.subtitle}
+                activityAt={result.at}
+                testID="command-center-message-subtitle"
+              />
+            </View>
+            {result.moreCount > 0 ? (
+              <Pressable
+                onPress={openAll}
+                hitSlop={8}
+                accessibilityRole="button"
+                style={styles.messageMore}
+                testID="command-center-message-more"
+              >
+                <Text style={[styles.subtitle, styles.messageMoreText]} numberOfLines={1}>
+                  {t("messageSearch.moreMatches", { count: result.moreCount })}
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+        </View>
+      </View>
+      {result.asleep ? <StatusBadge label={result.asleep} leading={ASLEEP_ICON} /> : null}
+      {result.archived ? <ArchivedBadge /> : null}
+    </View>
+  );
+}
+
 function ActionResultContent({
   result,
 }: {
@@ -1707,6 +1827,9 @@ function ResultContent({
   if (result.kind === "workspace") {
     return <WorkspaceResultContent result={result} backdrop={backdrop} />;
   }
+  if (result.kind === "message") {
+    return <MessageResultContent result={result} />;
+  }
   if (result.kind === "archived-agent") {
     return (
       <View style={styles.rowContent}>
@@ -1724,13 +1847,22 @@ const SectionRow = memo(function SectionRow({
   title,
   divider,
   height,
-}: Pick<Extract<CommandCenterListRow, { kind: "section" }>, "title" | "divider" | "height">) {
+  fading,
+}: Pick<
+  Extract<CommandCenterListRow, { kind: "section" }>,
+  "title" | "divider" | "height" | "fading"
+>) {
   const style = useMemo(() => [styles.section, { height }], [height]);
+  const opacity = useSharedValue(1);
+  useEffect(() => {
+    opacity.value = withTiming(fading ? 0 : 1, { duration: MESSAGE_SEARCH_FADE_MS });
+  }, [fading, opacity]);
+  const fadeStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
   return (
-    <View style={style}>
+    <Animated.View style={[style, fadeStyle]}>
       {divider ? <View style={styles.sectionDivider} /> : null}
       {title ? <Text style={styles.sectionLabel}>{title}</Text> : null}
-    </View>
+    </Animated.View>
   );
 });
 
@@ -1853,7 +1985,12 @@ export function CommandCenter({
   const renderRow = useCallback(
     (row: CommandCenterListRow) =>
       row.kind === "section" ? (
-        <SectionRow title={row.title} divider={row.divider} height={row.height} />
+        <SectionRow
+          title={row.title}
+          divider={row.divider}
+          height={row.height}
+          fading={row.fading}
+        />
       ) : (
         <CommandCenterResultRow
           result={row.result}
@@ -1988,19 +2125,24 @@ export function CommandCenter({
   const scopeBar = useMemo(
     () =>
       state.activeSublist ? (
-        <View style={styles.sublistBar} testID="command-center-sublist-header">
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={ArrowLeft}
-            onPress={state.exitSublist}
-            accessibilityHint={t("common.actions.back")}
-            testID="command-center-sublist-back"
-            style={styles.sublistBackButton}
-            textStyle={styles.sublistTitle}
-          >
-            {state.activeSublist.title}
-          </Button>
+        <View>
+          <View style={styles.sublistBar} testID="command-center-sublist-header">
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={ArrowLeft}
+              onPress={state.exitSublist}
+              accessibilityHint={t("common.actions.back")}
+              testID="command-center-sublist-back"
+              style={styles.sublistBackButton}
+              textStyle={styles.sublistTitle}
+            >
+              {state.activeSublist.title}
+            </Button>
+          </View>
+          {state.activeSublist.kind === "messages" ? (
+            <MessageSearchChips facets={state.messageFacets} />
+          ) : null}
         </View>
       ) : (
         <CommandCenterTabPills
@@ -2014,6 +2156,7 @@ export function CommandCenter({
       showFullscreen,
       state.activeSublist,
       state.exitSublist,
+      state.messageFacets,
       state.selectTab,
       state.tab,
       t,
@@ -2080,6 +2223,11 @@ export function CommandCenter({
       </OverlayLayerProvider>
     );
   }
+  const resultsList = (
+    <CommandCenterRowStateProvider value={interaction}>
+      <FlatList ref={setList} {...commonListProps} />
+    </CommandCenterRowStateProvider>
+  );
   return (
     <OverlayLayerProvider layer={modalLayer}>
       {/* On web, useOverlayRegistration owns Escape on keydown; React Native Web's Modal listens
@@ -2090,32 +2238,33 @@ export function CommandCenter({
         animationType="fade"
         onRequestClose={isNative ? state.requestClose : undefined}
       >
-        <ActionScope activation={overlayHandle.actionScope}>
-          <View style={styles.overlay}>
-            <Pressable style={styles.backdrop} onPress={state.close} />
-            <View
-              ref={overlayHandle.ref}
-              testID="command-center-panel"
-              tabIndex={isWeb ? -1 : undefined}
-              style={styles.panel}
-              onPointerMove={isWeb ? interaction.pointerMoved : undefined}
-            >
-              <CommandCenterSearchHeader
-                inputRef={inputRef}
-                query={state.query}
-                onChangeQuery={state.setQuery}
-                placeholder={placeholder}
-                loading={state.remoteSearchLoading}
-                loadingLabel={state.remoteSearchLoadingLabel}
-              />
-              <View style={styles.tabBar}>{scopeBar}</View>
-              {searchError}
-              <CommandCenterRowStateProvider value={interaction}>
-                <FlatList ref={setList} {...commonListProps} />
-              </CommandCenterRowStateProvider>
+        {/* Filter chip sheets draw inside the modal, not under it at the app root. */}
+        <SheetHostScope>
+          <ActionScope activation={overlayHandle.actionScope}>
+            <View style={styles.overlay}>
+              <Pressable style={styles.backdrop} onPress={state.close} />
+              <View
+                ref={overlayHandle.ref}
+                testID="command-center-panel"
+                tabIndex={isWeb ? -1 : undefined}
+                style={styles.panel}
+                onPointerMove={isWeb ? interaction.pointerMoved : undefined}
+              >
+                <CommandCenterSearchHeader
+                  inputRef={inputRef}
+                  query={state.query}
+                  onChangeQuery={state.setQuery}
+                  placeholder={placeholder}
+                  loading={state.remoteSearchLoading}
+                  loadingLabel={state.remoteSearchLoadingLabel}
+                />
+                <View style={styles.tabBar}>{scopeBar}</View>
+                {searchError}
+                {resultsList}
+              </View>
             </View>
-          </View>
-        </ActionScope>
+          </ActionScope>
+        </SheetHostScope>
       </Modal>
     </OverlayLayerProvider>
   );
@@ -2504,6 +2653,9 @@ const styles = StyleSheet.create((theme) => ({
   subtitleText: { flexShrink: 1, minWidth: 0 },
   // Web text shrinks unless told not to.
   subtitleTime: { flexShrink: 0 },
+  messageSnippet: { color: theme.colors.foreground },
+  messageMore: { flexShrink: 0, marginLeft: theme.spacing[2] },
+  messageMoreText: { textDecorationLine: "underline" },
   agentLine: {
     flexDirection: "row",
     alignItems: "center",

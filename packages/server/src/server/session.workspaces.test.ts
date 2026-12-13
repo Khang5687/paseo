@@ -27,7 +27,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { z } from "zod";
 
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
-import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { PARENT_AGENT_ID_LABEL, UNSEEN_AGENT_LABEL } from "@getpaseo/protocol/agent-labels";
 import { createTestLogger } from "../test-utils/test-logger.js";
 import { Session } from "./session.js";
 import type { SessionOptions } from "./session.js";
@@ -68,6 +68,7 @@ import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import type { ForgeService } from "../services/forge-service.js";
 import { createNoopWorkspaceGitService } from "./test-utils/workspace-git-service-stub.js";
 import { deriveProjectKey } from "./project-key.js";
+import { DirectorySyncService } from "./directory-sync/index.js";
 import {
   asSessionLogger,
   asAgentManager,
@@ -594,6 +595,7 @@ function createSessionForWorkspaceTests(
       newName: string,
     ) => Promise<{ previousBranch: string | null; currentBranch: string | null }>;
     generateWorkspaceName?: () => Promise<GeneratedWorkspaceName | null>;
+    directorySync?: SessionOptions["directorySync"];
   } = {},
 ): TestSession {
   const logger = {
@@ -725,6 +727,7 @@ function createSessionForWorkspaceTests(
         remove: async () => {},
       },
       workspaceRegistry,
+      directorySync: options.directorySync,
       filesystem: { isDirectory: async () => true },
       scheduleService: asScheduleService(),
       checkoutDiffManager: asCheckoutDiffManager({
@@ -819,6 +822,86 @@ test("project.list.request catches up by sequence on the existing RPC", async ()
     projects: [{ projectId: "project-sequenced", projectDisplayName: "After", syncSeq: 2 }],
     sync: { mode: "changes", headSeq: 2, removals: [] },
   });
+});
+
+test("a project change one session's project.list finds reaches every other session", async () => {
+  // An icon file added to a project root changes no registry record, so only a project.list
+  // snapshot finds the new revision. If only that session hears it, another session's cursor
+  // later moves past its sequence on an unrelated live update and never catches it up.
+  const tempDir = realpathSync(mkdtempSync(path.join(tmpdir(), "session-project-icon-sync-")));
+  const iconRoot = path.join(tempDir, "school");
+  const otherRoot = path.join(tempDir, "other");
+  mkdirSync(iconRoot, { recursive: true });
+  mkdirSync(otherRoot, { recursive: true });
+  const records = [
+    createPersistedProjectRecord({
+      projectId: "project-icon",
+      rootPath: iconRoot,
+      kind: "git",
+      displayName: "school",
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }),
+    createPersistedProjectRecord({
+      projectId: "project-other",
+      rootPath: otherRoot,
+      kind: "git",
+      displayName: "other",
+      createdAt: "2026-12-12T08:00:00.000Z",
+      updatedAt: "2026-12-12T08:00:00.000Z",
+    }),
+  ];
+  const projectRegistry: SessionOptions["projectRegistry"] = {
+    initialize: async () => {},
+    existsOnDisk: async () => true,
+    list: async () => records,
+    get: async (projectId: string) => records.find((r) => r.projectId === projectId) ?? null,
+    getOrCreateActiveByRoot: async () => records[0]!,
+    upsert: async () => {},
+    archive: async () => {},
+    remove: async () => {},
+  };
+  const directorySync = new DirectorySyncService("generation");
+  const watching: SessionOutboundMessage[] = [];
+  const listing: SessionOutboundMessage[] = [];
+  const watcher = createSessionForWorkspaceTests({
+    paseoHome: path.join(tempDir, "paseo-home"),
+    onMessage: (message) => watching.push(message),
+    projectRegistry,
+    directorySync,
+  });
+  const lister = createSessionForWorkspaceTests({
+    paseoHome: path.join(tempDir, "paseo-home"),
+    onMessage: (message) => listing.push(message),
+    projectRegistry,
+    directorySync,
+  });
+  watcher.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
+  lister.updateClientCapabilities({ [CLIENT_CAPS.projectUpdates]: true });
+
+  await watcher.handleMessage({ type: "project.list.request", requestId: "first", sync: {} });
+  const first = findByType(watching, "project.list.response")?.payload;
+  expect(first?.projects.find((p) => p.projectId === "project-icon")).toMatchObject({
+    projectIconRevision: "automatic:none:v1",
+  });
+
+  writeFileSync(path.join(iconRoot, "icon.png"), ICON_PNG_1X1);
+  await lister.handleMessage({ type: "project.list.request", requestId: "other", sync: {} });
+
+  const pushed = filterByType(watching, "project.update").map((message) => message.payload);
+  expect(pushed).toEqual([
+    expect.objectContaining({
+      kind: "upsert",
+      project: expect.objectContaining({
+        projectId: "project-icon",
+        projectIconRevision: expect.stringMatching(/^automatic:[a-f0-9]{64}$/),
+      }),
+      generation: "generation",
+    }),
+  ]);
+  expect(filterByType(listing, "project.update")).toEqual([]);
+
+  rmSync(tempDir, { recursive: true, force: true });
 });
 
 test("agent updates preserve queued live transitions across stored metadata reads", async () => {
@@ -1883,6 +1966,89 @@ test("archive emits an authoritative agent_update upsert for subscribed clients"
   });
 });
 
+test("workspace mark read clears new main agents, keeping a pending permission", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const workspace = createPersistedWorkspaceRecord({
+    workspaceId: REPO_CWD,
+    projectId: REPO_CWD,
+    cwd: REPO_CWD,
+    kind: "directory",
+    displayName: "repo",
+    createdAt: "2026-03-30T15:00:00.000Z",
+    updatedAt: "2026-03-30T15:00:00.000Z",
+  });
+  const project = createPersistedProjectRecord({
+    projectId: REPO_CWD,
+    rootPath: REPO_CWD,
+    kind: "non_git",
+    displayName: "repo",
+    createdAt: "2026-03-30T15:00:00.000Z",
+    updatedAt: "2026-03-30T15:00:00.000Z",
+  });
+  const unseenLabels = { role: "main", [UNSEEN_AGENT_LABEL]: "true" };
+  const storedRecord = makeStoredAgent({
+    id: "new-main",
+    cwd: REPO_CWD,
+    workspaceId: workspace.workspaceId,
+    updatedAt: "2026-03-30T15:00:00.000Z",
+    labels: unseenLabels,
+  });
+  const seenAgentIds: string[] = [];
+  const clearedAgentIds: string[] = [];
+  const session = createSessionForWorkspaceTests({
+    onMessage: (message) => emitted.push(message),
+    agentManager: {
+      markAgentSeen: async (agentId: string) => {
+        seenAgentIds.push(agentId);
+      },
+      clearAgentAttention: async (agentId: string) => {
+        clearedAgentIds.push(agentId);
+      },
+    },
+  });
+
+  session.workspaceRegistry.get = async (id: string) =>
+    id === workspace.workspaceId ? workspace : null;
+  session.projectRegistry.get = async (id: string) => (id === project.projectId ? project : null);
+  session.agentStorage.get = async (agentId: string) =>
+    agentId === storedRecord.id ? storedRecord : null;
+  session.listAgentPayloads = async () => [
+    // Nothing to read but the label: a new main agent the user never opened.
+    makeAgent({
+      id: storedRecord.id,
+      cwd: REPO_CWD,
+      workspaceId: workspace.workspaceId,
+      status: "closed",
+      updatedAt: storedRecord.updatedAt,
+      labels: unseenLabels,
+    }),
+    // A new main agent asking for permission stops being new; the question stays.
+    makeAgent({
+      id: "new-main-asking",
+      cwd: REPO_CWD,
+      workspaceId: workspace.workspaceId,
+      status: "running",
+      updatedAt: storedRecord.updatedAt,
+      pendingPermissions: 1,
+      requiresAttention: true,
+      attentionReason: "permission",
+      labels: unseenLabels,
+    }),
+  ];
+
+  await session.handleMessage({
+    type: "workspace.clear_attention.request",
+    workspaceId: workspace.workspaceId,
+    requestId: "req-1",
+  });
+
+  expect(clearedAgentIds).toEqual(["new-main"]);
+  expect(seenAgentIds).toEqual(["new-main-asking"]);
+  expect(findByType(emitted, "workspace.clear_attention.response").payload).toMatchObject({
+    clearedAgentIds: ["new-main"],
+    success: true,
+  });
+});
 test("workspace clear attention responds with an error instead of timing out", async () => {
   const emitted: SessionOutboundMessage[] = [];
   const session = createSessionForWorkspaceTests({ onMessage: (message) => emitted.push(message) });
@@ -8846,6 +9012,93 @@ test("project.rename.request stores customName and emits an updated workspace de
       projectDisplayName: "My Fork",
       projectCustomName: "My Fork",
     },
+  });
+});
+
+test("project.snooze.set.request stores the snooze, sends it on the descriptor, and wakes with null", async () => {
+  const emitted: SessionOutboundMessage[] = [];
+  const session = asTestSession(
+    createSessionForWorkspaceTests({ onMessage: (message) => emitted.push(message) }),
+  );
+  const project = createPersistedProjectRecord({
+    projectId: "prj_snooze",
+    rootPath: REPO_CWD,
+    kind: "git",
+    displayName: "acme/repo",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const workspace = createPersistedWorkspaceRecord({
+    workspaceId: "ws-snooze",
+    projectId: project.projectId,
+    cwd: REPO_CWD,
+    kind: "local_checkout",
+    displayName: "main",
+    createdAt: "2026-03-01T12:00:00.000Z",
+    updatedAt: "2026-03-01T12:00:00.000Z",
+  });
+  const projects = new Map([[project.projectId, project]]);
+  session.projectRegistry.get = async (id: string) => projects.get(id) ?? null;
+  session.projectRegistry.list = async () => Array.from(projects.values());
+  session.projectRegistry.upsert = async (record: unknown) => {
+    const parsed = record as typeof project;
+    projects.set(parsed.projectId, parsed);
+  };
+  session.workspaceRegistry.listAll = session.workspaceRegistry.listActive = async () => [
+    workspace,
+  ];
+  session.workspaceRegistry.get = async (id: string) =>
+    id === workspace.workspaceId ? workspace : null;
+  await session.handleMessage({
+    type: "fetch_workspaces_request",
+    requestId: "sub-workspaces",
+    subscribe: { subscriptionId: "sub-workspaces" },
+  });
+
+  const until = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  await session.handleMessage({
+    type: "project.snooze.set.request",
+    projectId: project.projectId,
+    snoozedUntil: until,
+    requestId: "req-snooze-1",
+  });
+  expect(findByType(emitted, "project.snooze.set.response")?.payload).toEqual({
+    requestId: "req-snooze-1",
+    projectId: project.projectId,
+    accepted: true,
+    snoozedUntil: until,
+    error: null,
+  });
+  expect(projects.get(project.projectId)?.snoozedUntil).toBe(until);
+  expect(findByType(emitted, "workspace_update")?.payload).toMatchObject({
+    kind: "upsert",
+    workspace: { id: "ws-snooze", projectSnoozedUntil: until },
+  });
+
+  emitted.length = 0;
+  await session.handleMessage({
+    type: "project.snooze.set.request",
+    projectId: project.projectId,
+    snoozedUntil: null,
+    requestId: "req-snooze-2",
+  });
+  expect(projects.get(project.projectId)?.snoozedUntil).toBeNull();
+  // A woken project still sends the field, as null, so a client that merges descriptors wakes it.
+  expect(findByType(emitted, "workspace_update")?.payload).toMatchObject({
+    kind: "upsert",
+    workspace: { id: "ws-snooze", projectSnoozedUntil: null },
+  });
+
+  emitted.length = 0;
+  await session.handleMessage({
+    type: "project.snooze.set.request",
+    projectId: project.projectId,
+    snoozedUntil: "next week",
+    requestId: "req-snooze-3",
+  });
+  expect(findByType(emitted, "project.snooze.set.response")?.payload).toMatchObject({
+    accepted: false,
+    error: "Not a time",
   });
 });
 

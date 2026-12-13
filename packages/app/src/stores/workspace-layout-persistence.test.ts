@@ -220,6 +220,39 @@ it("keeps every saved layout when a draft tab's setup carries a nested provider 
   );
 });
 
+it("keeps a draft tab's labels across a reload so Send still applies them", async () => {
+  const values = new Map<string, string>();
+  const storage: StateStorage = {
+    getItem: (name) => values.get(name) ?? null,
+    setItem: (name, value) => {
+      values.set(name, value);
+    },
+    removeItem: (name) => {
+      values.delete(name);
+    },
+  };
+  const store = createWorkspaceLayoutStore(undefined, storage);
+  await store.persist.rehydrate();
+  store.getState().openTab({
+    workspaceKey: "server:labelled",
+    target: { kind: "draft", draftId: "draft-1", labels: { task: "HOME-7", project: "home" } },
+    intent: "reveal",
+  });
+
+  const restored = createWorkspaceLayoutStore(undefined, storage);
+  await restored.persist.rehydrate();
+
+  const layout = restored.getState().layoutByWorkspace["server:labelled"];
+  const drafts = layout
+    ? collectAllTabs(layout.root)
+        .map((tab) => tab.target)
+        .filter((target) => target.kind === "draft")
+    : [];
+  expect(drafts).toEqual([
+    { kind: "draft", draftId: "draft-1", labels: { task: "HOME-7", project: "home" } },
+  ]);
+});
+
 it.each([1, 2])(
   "restores the agent pane after parked focus in storage version %i",
   async (version) => {

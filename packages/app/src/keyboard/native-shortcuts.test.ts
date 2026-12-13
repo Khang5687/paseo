@@ -47,11 +47,11 @@ describe("shared keyboard source pipeline", () => {
   it.each([true, false])("resolves hardware input and user rebinds with mac=%s", (isMac) => {
     const { pipeline, ranIds } = createCorePipeline({
       isMac,
-      overrides: { "command-center-toggle-cmd-k-mac": "Cmd+J" },
+      overrides: { "command-center-toggle-cmd-k-mac": "Cmd+Y" },
     });
     pipeline.keyDown(nativeKeyboardInput(keyboardEvent("k", "KeyK", isMac), "message-input"));
     expect(ranIds()).toEqual(isMac ? [] : ["paseo/command-center.toggle"]);
-    pipeline.keyDown(nativeKeyboardInput(keyboardEvent("j", "KeyJ", isMac), "message-input"));
+    pipeline.keyDown(nativeKeyboardInput(keyboardEvent("y", "KeyY", isMac), "message-input"));
     expect(ranIds()).toEqual(["paseo/command-center.toggle"]);
     pipeline.dispose();
   });
@@ -107,11 +107,11 @@ describe("overlay and focus precedence in the source pipeline", () => {
   });
 
   it.each([true, false])(
-    "uses hardware conventions for workspace index jumps with mac=%s",
+    "uses hardware conventions for project index jumps with mac=%s",
     (isMac) => {
       const { pipeline, ran } = createCorePipeline({ isMac });
       pipeline.keyDown(nativeKeyboardInput(keyboardEvent("3", "Digit3", isMac), "message-input"));
-      expect(ran).toEqual([{ actionId: "paseo/workspace.navigate.index", index: 3 }]);
+      expect(ran).toEqual([{ actionId: "paseo/sidebar.project.navigate.index", index: 3 }]);
       pipeline.dispose();
     },
   );

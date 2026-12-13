@@ -6,15 +6,17 @@ import {
   SidebarSectionBody,
   SidebarSectionHeader,
 } from "@/components/sidebar/sidebar-section-header";
+import { SidebarRowLongPressContext } from "@/components/sidebar/sidebar-header-row";
 import { SIDEBAR_ITEM_GAP } from "@/components/sidebar/sidebar-metrics";
 import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import type { PluginSidebarNavItem } from "@/sidebar-nav";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { openPhoneButtonsSheetFromLongPress } from "./buttons-sheet";
 
 /**
  * The plugin header items under a "Plugins" header, one row each, with their icons on the avatar
  * rail and their labels on the titles' rail. The header folds the group like Pinned, and the fold
- * is remembered per device.
+ * is remembered per device. Fork: a long press on a row opens "Buttons to show".
  */
 export function PhonePluginsGroup({
   items,
@@ -42,16 +44,18 @@ export function PhonePluginsGroup({
       {collapsed ? null : (
         <SidebarSectionBody first="headerRow" last="headerRow">
           <View ref={rowsRef} collapsable={false} style={styles.rows} testID="sidebar-plugins">
-            {items.map((item) => (
-              <PluginSidebarItem
-                key={item.key}
-                group={item.group}
-                section="header"
-                presentation="inline"
-                fallbackAnchorRef={rowsRef}
-                onBeforeNavigate={onBeforeNavigate}
-              />
-            ))}
+            <SidebarRowLongPressContext.Provider value={openPhoneButtonsSheetFromLongPress}>
+              {items.map((item) => (
+                <PluginSidebarItem
+                  key={item.key}
+                  group={item.group}
+                  section="header"
+                  presentation="inline"
+                  fallbackAnchorRef={rowsRef}
+                  onBeforeNavigate={onBeforeNavigate}
+                />
+              ))}
+            </SidebarRowLongPressContext.Provider>
           </View>
         </SidebarSectionBody>
       )}

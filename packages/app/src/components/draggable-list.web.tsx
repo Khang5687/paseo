@@ -44,6 +44,7 @@ const GRAB_CURSOR = { cursor: "grab" } as object;
 
 export function DraggableListHandle({
   accessibilityLabel,
+  wrapsControl = false,
   testID,
   style,
   children,
@@ -63,8 +64,8 @@ export function DraggableListHandle({
       {...attributes}
       {...handle?.listeners}
       ref={handle?.setActivatorNodeRef as unknown as Ref<View>}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
+      accessibilityRole={wrapsControl ? undefined : "button"}
+      accessibilityLabel={wrapsControl ? undefined : accessibilityLabel}
       style={handleStyle}
       testID={testID}
     >

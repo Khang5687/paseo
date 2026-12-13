@@ -1374,93 +1374,87 @@ describe("ClaudeAgentSession features", () => {
   });
 
   test("lists Claude controls by model capability", async () => {
-    const client = new ClaudeAgentClient({ logger, resolveVersion: async () => "2.1.284" });
+    const client = new ClaudeAgentClient({
+      logger,
+      resolveVersion: async () => "2.1.284",
+      discoverOutputStyles: async () => [],
+    });
+    const listControlKeys = async (model: string) =>
+      (await client.listControls({ provider: "claude", cwd: process.cwd(), model })).controls.map(
+        (control) => control.key,
+      );
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+    for (const model of [
+      "claude-opus-4-8",
+      "claude-opus-4-8[1m]",
+      "claude-opus-4-8-20260101",
+      "claude-opus-5",
+    ]) {
+      await expect(listControlKeys(model)).resolves.toEqual([
+        "fast_mode",
+        "ultracode",
+        "output_style",
+      ]);
+    }
+    for (const model of ["openrouter/anthropic/claude-opus-4-8", "claude-sonnet-5"]) {
+      await expect(listControlKeys(model)).resolves.toEqual(["ultracode", "output_style"]);
+    }
+    await expect(listControlKeys("claude-sonnet-4-6")).resolves.toEqual(["output_style"]);
+  });
+
+  test("launches with the selected output style and switches it on the live query", async () => {
+    const { queryFactory, queryMock, launches } = createQueryMock();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      discoverOutputStyles: async () => [
+        { name: "ELI5", description: "keep it simple pls", body: "Small words." },
       ],
-      options: {},
+    });
+    const session = await client.createSession({
+      provider: "claude",
+      cwd: process.cwd(),
+      providerOptions: { output_style: "ELI5" },
     });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8[1m]",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+    await session.startTurn("hello");
+    expect(launches[0]?.options.settings).toMatchObject({ outputStyle: "ELI5" });
+    expect(session.controls.find((control) => control.key === "output_style")).toMatchObject({
+      type: "select",
+      choices: [
+        { value: "default", label: "Default" },
+        { value: "Proactive" },
+        { value: "Concise" },
+        { value: "Explanatory" },
+        { value: "Learning" },
+        { value: "ELI5", description: "keep it simple pls" },
       ],
-      options: {},
     });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8-20260101",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
-      ],
-      options: {},
-    });
+    await session.applyOptions?.({ output_style: "Explanatory" });
+    expect(queryMock.applyFlagSettings).toHaveBeenLastCalledWith({ outputStyle: "Explanatory" });
+    expect(queryFactory).toHaveBeenCalledTimes(1);
+    await expect(session.applyOptions?.({ output_style: "Missing" })).rejects.toThrow(
+      "Claude output style 'Missing' is not available",
+    );
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-5",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
-      ],
-      options: {},
-    });
+    await session.close();
+  });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "openrouter/anthropic/claude-opus-4-8",
-      }),
-    ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
-    });
+  test("leaves Claude's own output style setting alone when none is selected", async () => {
+    const { queryFactory, launches } = createQueryMock();
+    const session = await new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      discoverOutputStyles: async () => [],
+    }).createSession({ provider: "claude", cwd: process.cwd() });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-sonnet-5",
-      }),
-    ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
-    });
+    await session.startTurn("hello");
+    expect(launches[0]?.options.settings).toBeUndefined();
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-sonnet-4-6",
-      }),
-    ).resolves.toEqual({ controls: [], options: {} });
+    await session.close();
   });
 
   test("opens with Fast off on a model that has none, so unrelated options still apply", async () => {
@@ -1630,10 +1624,14 @@ describe("ClaudeAgentSession features", () => {
 
   test("keeps turn identities distinct across resumed session objects", async () => {
     const { queryFactory } = createQueryMock();
+    // Resume looks for the transcript in every folder under the config dir's `projects`;
+    // against a real ~/.claude with many projects that scan outlasts the test timeout.
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-resume-empty-"));
     const client = new ClaudeAgentClient({
       logger,
       queryFactory,
       resolveBinary: async () => "/test/claude/bin",
+      runtimeSettings: { env: { CLAUDE_CONFIG_DIR: emptyConfigDir } },
     });
     const handle = {
       provider: "claude" as const,
@@ -1649,6 +1647,7 @@ describe("ClaudeAgentSession features", () => {
       expect(nextTurn.turnId).not.toBe(firstTurn.turnId);
     } finally {
       await resumed.close();
+      await fs.rm(emptyConfigDir, { recursive: true, force: true });
     }
   });
 
@@ -2324,7 +2323,7 @@ describe("normalizeClaudeAskUserQuestionUpdatedInput", () => {
     });
   });
 
-  test("maps frontend header-keyed answers to Claude question text keys", () => {
+  test("maps frontend header-keyed answers to Claude question text keys and drops answer lists", () => {
     expect(
       normalizeClaudeAskUserQuestionUpdatedInput(
         {
@@ -2337,6 +2336,7 @@ describe("normalizeClaudeAskUserQuestionUpdatedInput", () => {
             },
           ],
           answers: { Provider: "Claude" },
+          answerLists: { Provider: ["Claude"] },
         },
         undefined,
       ),
@@ -3893,43 +3893,53 @@ describe("ClaudeAgentSession context window usage", () => {
       },
     ];
 
-    const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
-    const nonPersistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: nonPersistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const nonPersistedSession = await nonPersistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: false },
-    );
-    await nonPersistedSession.run("turn");
-    await nonPersistedSession.close();
+    // Closing a persistSession=false session deletes its transcript; keep that away from the
+    // real ~/.claude.
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-empty-"));
+    const runtimeSettings = { env: { CLAUDE_CONFIG_DIR: emptyConfigDir } };
+    try {
+      const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
+      const nonPersistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: nonPersistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const nonPersistedSession = await nonPersistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: false },
+      );
+      await nonPersistedSession.run("turn");
+      await nonPersistedSession.close();
 
-    expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
+      expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
 
-    const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
-    const persistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: persistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const persistedSession = await persistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: true },
-    );
-    await persistedSession.run("turn");
-    await persistedSession.close();
+      const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
+      const persistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: persistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const persistedSession = await persistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: true },
+      );
+      await persistedSession.run("turn");
+      await persistedSession.close();
 
-    expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+      expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+    } finally {
+      await fs.rm(emptyConfigDir, { recursive: true, force: true });
+    }
   });
 
   test("classifies Claude root-only commands separately from inline skills and hides internal ones", async () => {
@@ -4086,6 +4096,56 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  test("close with persistSession=false never searches other project folders", async () => {
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-scan-"));
+    try {
+      const sessionId = "session-elsewhere";
+      // A transcript with this id in another project folder: only a search of every folder
+      // under `projects` finds it, and on a large ~/.claude that search takes many seconds.
+      const otherProjectDir = path.join(configDir, "projects", "-some-other-project");
+      await fs.mkdir(otherProjectDir, { recursive: true });
+      const otherTranscript = path.join(otherProjectDir, `${sessionId}.jsonl`);
+      await fs.writeFile(otherTranscript, '{"type":"summary"}\n', "utf-8");
+
+      const client = new ClaudeAgentClient({
+        logger,
+        queryFactory: createQueryFactoryForTurns([
+          [
+            { type: "system", subtype: "init", session_id: sessionId, permissionMode: "default" },
+            {
+              type: "result",
+              subtype: "success",
+              duration_ms: 10,
+              duration_api_ms: 8,
+              is_error: false,
+              num_turns: 1,
+              result: "done",
+              stop_reason: null,
+              total_cost_usd: 0,
+              usage: {},
+              permission_denials: [],
+              uuid: `${sessionId}-result`,
+              session_id: sessionId,
+            },
+          ],
+        ]),
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings: { env: { CLAUDE_CONFIG_DIR: configDir } },
+      });
+      const session = await client.createSession(
+        { provider: "claude", cwd: "/tmp/paseo-test-claude-scan" },
+        undefined,
+        { persistSession: false },
+      );
+      await session.run("turn");
+      await session.close();
+
+      await expect(fs.readFile(otherTranscript, "utf-8")).resolves.toBe('{"type":"summary"}\n');
+    } finally {
+      await fs.rm(configDir, { recursive: true, force: true });
+    }
+  });
+
   test("preserves the persisted session jsonl on close when persistSession is undefined", async () => {
     const tmpConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-"));
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -4225,6 +4285,39 @@ describe("ClaudeAgentSession context window usage", () => {
         contextWindowMaxTokens: 200_000,
         contextWindowUsedTokens: 175,
       });
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("a queued task notification answered before the prompt does not end the prompt's turn", async () => {
+    // A resumed session with a finished background task: Claude runs the notification turn first.
+    const session = await createSessionForTurns([
+      [
+        createInitMessage(),
+        createSuccessResult({
+          num_turns: 0,
+          result: "",
+          usage: { input_tokens: 0, output_tokens: 0 },
+          origin: { kind: "task-notification" },
+          uuid: "result-notification",
+        }),
+        createInitMessage(),
+        {
+          type: "assistant",
+          message: { id: "msg-1", role: "assistant", content: [{ type: "text", text: "PONG" }] },
+          parent_tool_use_id: null,
+          uuid: "assistant-1",
+          session_id: "session-1",
+        },
+        createSuccessResult({ uuid: "result-prompt" }),
+      ],
+    ]);
+
+    try {
+      const result = await session.run("turn");
+
+      expect(result.finalText).toBe("PONG");
     } finally {
       await session.close();
     }

@@ -30,6 +30,7 @@ import {
   resolveComposerAttachmentSubmitFormat,
   splitComposerAttachmentsForSubmit,
 } from "@/composer/attachments/submit";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import type {
   CreateAgentRequestOptions,
   DaemonClient,
@@ -354,6 +355,11 @@ export function WorkspaceSetupDialog() {
           agent: {
             ...agentInput,
             clientMessageId: `${pendingWorkspaceSetup.creationId}:initial-message`,
+            attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+              uploadedCount: imagePayload.attachments?.length ?? 0,
+              imageCount: wirePayload.images.length,
+              attachmentOffset: wirePayload.attachments.length,
+            }),
           },
           onAgentCreated: (value) => {
             createdAgent = value;

@@ -1,0 +1,5 @@
+{
+  "pr": 257,
+  "title": "run the build's check on GitHub Actions in 8 e2e shards",
+  "tests": ["scripts/fork-build-lib.test.mjs", "scripts/fork-lib.test.mjs"]
+}

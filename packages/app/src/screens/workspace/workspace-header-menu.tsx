@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import Archive from "lucide-react-native/icons/archive";
 import Copy from "lucide-react-native/icons/copy";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
+import ExternalLink from "lucide-react-native/icons/external-link";
 import Globe from "lucide-react-native/icons/globe";
 import ImportIcon from "lucide-react-native/icons/import";
 import Settings from "lucide-react-native/icons/settings";
@@ -40,10 +41,13 @@ import {
   type UseWorkspaceScriptsMenuPagesInput,
 } from "@/screens/workspace/scripts";
 import { usePluginWorkspaceMenu } from "@/plugins";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { ChatSpendMenuItems, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedArchive = withUnistyles(Archive);
 const ThemedCopy = withUnistyles(Copy);
+const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedImport = withUnistyles(ImportIcon);
 const ThemedSettings = withUnistyles(Settings);
@@ -51,6 +55,7 @@ const ThemedSettings = withUnistyles(Settings);
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const MENU_NEW_BROWSER_ICON = <ThemedGlobe size={16} uniProps={mutedColorMapping} />;
+const MENU_OPEN_TASK_ICON = <ThemedExternalLink size={16} uniProps={mutedColorMapping} />;
 const MENU_IMPORT_ICON = <ThemedImport size={16} uniProps={mutedColorMapping} />;
 const MENU_COPY_ICON = <ThemedCopy size={16} uniProps={mutedColorMapping} />;
 const MENU_ARCHIVE_ICON = <ThemedArchive size={16} uniProps={mutedColorMapping} />;
@@ -175,11 +180,14 @@ function workspaceHeaderMenuButtonStyle({
 export interface WorkspaceHeaderMenuDesktopProps extends WorkspaceHeaderWorkspaceActions {
   normalizedServerId: string;
   normalizedWorkspaceId: string;
+  /** The chat in the active tab: its spend and Pause sit at the top of the menu. */
+  activeChat: SpendMenuChat | null;
 }
 
 export function WorkspaceHeaderMenuDesktop({
   normalizedServerId,
   normalizedWorkspaceId,
+  activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuDesktopProps) {
   const { t } = useTranslation();
@@ -201,10 +209,11 @@ export function WorkspaceHeaderMenuDesktop({
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="start"
-        width={220}
+        width={260}
         testID="workspace-header-menu"
         pages={archivedAgents.pages}
       >
+        <ChatSpendMenuItems chat={activeChat} />
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
           archivedAgentsTrigger={archivedAgents.trigger}
@@ -245,12 +254,14 @@ function HeaderMenuProfileItem({
   );
 }
 
-export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderWorkspaceActions {
+export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDesktopProps {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
   normalizedServerId: string;
   normalizedWorkspaceId: string;
   scripts: UseWorkspaceScriptsMenuPagesInput;
+  /** Board task of the active agent tab, when it has one. */
+  taskUrl: string | null;
   showCreateBrowserTab: boolean;
   createTerminalDisabled: boolean;
   onCreateTerminalWithProfile: (profile: TerminalProfile, paneId?: string) => void;
@@ -269,12 +280,14 @@ export function WorkspaceHeaderMenuMobile({
   normalizedServerId,
   normalizedWorkspaceId,
   scripts,
+  taskUrl,
   showCreateBrowserTab,
   createTerminalDisabled,
   onCreateTerminalWithProfile,
   onCreateBrowser,
   pane,
   onExitFocusMode,
+  activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const paneId = pane?.id;
@@ -298,6 +311,9 @@ export function WorkspaceHeaderMenuMobile({
   const handleEditProfiles = useCallback(() => {
     router.push(buildSettingsHostSectionRoute(normalizedServerId, "terminals") as Href);
   }, [normalizedServerId, router]);
+  const handleOpenTask = useCallback(() => {
+    if (taskUrl) void openExternalUrl(taskUrl).catch(console.error);
+  }, [taskUrl]);
   const { canArchive, archive } = useActiveWorkspaceArchive();
   const handleArchiveWorkspace = useCallback(() => {
     archive();
@@ -341,6 +357,16 @@ export function WorkspaceHeaderMenuMobile({
         pages={pages}
         sheetTitle={t("workspace.header.actions.workspaceActions")}
       >
+        <ChatSpendMenuItems chat={activeChat} />
+        {taskUrl ? (
+          <DropdownMenuItem
+            testID="workspace-header-open-task"
+            leading={MENU_OPEN_TASK_ICON}
+            onSelect={handleOpenTask}
+          >
+            {t("workspace.header.actions.openTask")}
+          </DropdownMenuItem>
+        ) : null}
         {onExitFocusMode ? (
           <DropdownMenuItem onSelect={onExitFocusMode}>
             {t("workspace.tabs.actions.exitFocusMode")}

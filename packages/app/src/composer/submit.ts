@@ -1,5 +1,20 @@
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
+import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { i18n } from "@/i18n/i18next";
+
+function describeSendError(error: unknown, failedToSendMessage: string | undefined): string {
+  // A lost connection reads as raw transport text ("Transport closed (code 1005)"). When the
+  // message never left (no "unknown" outcome), say so in plain words; the text stays in the box.
+  if (
+    error instanceof DaemonConnectionError &&
+    error.code === "DAEMON_CONNECTION_LOST" &&
+    error.outcome !== "unknown"
+  ) {
+    return i18n.t("composer.errors.notSentHostReconnecting");
+  }
+  if (error instanceof Error) return error.message;
+  return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");
+}
 
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
 
@@ -112,11 +127,7 @@ export async function submitAgentInput<TAttachment>(
         input.setUserInput(trimmedMessage);
         input.setAttachments(attachments);
       }
-      input.setSendError(
-        error instanceof Error
-          ? error.message
-          : (input.failedToSendMessage ?? i18n.t("composer.errors.failedToSend")),
-      );
+      input.setSendError(describeSendError(error, input.failedToSendMessage));
       input.setIsProcessing(false);
       return "failed";
     }

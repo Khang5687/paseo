@@ -17,7 +17,16 @@ export interface ChatFindProps {
   visibleMessageIds: MountedMessageIds;
   children: ReactNode;
 }
+/**
+ * Words a search result jumped to, marked in their message until the mark fades. Native only:
+ * web marks the rendered text with a CSS highlight instead.
+ */
+export interface ChatFindMark {
+  text: string;
+  /** 1 while the mark holds, down to 0 as it fades. */
+  opacity: number;
+}
 export interface ChatFindExpansionProps {
   messageId: string;
-  children(renderFullContent: boolean): ReactNode;
+  children(renderFullContent: boolean, mark: ChatFindMark | null): ReactNode;
 }

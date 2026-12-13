@@ -1,0 +1,9 @@
+{
+  "pr": 226,
+  "title": "feat(voice): softer send beep and a Send beep switch",
+  "tests": [
+    "packages/server/src/server/session/voice/send-cue.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/daemon-config-store.test.ts"
+  ]
+}

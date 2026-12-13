@@ -3819,3 +3819,48 @@ test("refreshing an expired discoveryCache key at capacity does not evict an unr
   await registry.listReports({ agentId: "agent-0" });
   expect(discoverCountAgent0).toBe(2);
 });
+
+test("a source that repeats another source's cards hides them from the host list only while registered", async () => {
+  const sessions = new Map([["agent", { provider: "omp", env: {}, sessionKey: "launch" }]]);
+  const registry = new UsageSourceRegistry(Date.now, 300_000, undefined, {
+    hasAgent: (id) => sessions.has(id),
+    usageSession: (id) => sessions.get(id) ?? null,
+  });
+  const fetched: string[] = [];
+  const fetch = async (input: unknown) => {
+    fetched.push(String(input));
+    return { status: "available", windows: [] };
+  };
+  registry.register({
+    id: "omp",
+    label: "Oh My Pi",
+    discover: async (scope) =>
+      (scope.kind === "global" ? ["anthropic.a", "openai-codex.b", "kiro.c"] : ["anthropic.a"]).map(
+        (key) => ({ key, input: key }),
+      ),
+    fetch,
+  });
+  const every = {
+    id: "every",
+    label: "Every login",
+    replaces: [
+      { sourceId: "omp", accountKeyPrefix: "anthropic." },
+      { sourceId: "omp", accountKeyPrefix: "openai-codex." },
+    ],
+    discover: async (scope: { kind: string }) =>
+      scope.kind === "global" ? [{ key: "anthropic.a", input: "every:a" }] : [],
+    fetch,
+  };
+  registry.register(every);
+  const hostIds = async () => (await registry.listReports()).map((entry) => entry.id).sort();
+
+  expect(await hostIds()).toEqual(["every:anthropic.a", "omp:kiro.c"]);
+  expect(fetched.sort()).toEqual(["every:a", "kiro.c"]);
+  // An agent's own login is still its own card: the replacing source has none for sessions.
+  expect((await registry.listReports({ agentId: "agent" })).map((entry) => entry.id)).toEqual([
+    "omp:anthropic.a",
+  ]);
+
+  registry.unregister("every");
+  expect(await hostIds()).toEqual(["omp:anthropic.a", "omp:kiro.c", "omp:openai-codex.b"]);
+});

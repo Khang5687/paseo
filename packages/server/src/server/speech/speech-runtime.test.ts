@@ -305,3 +305,60 @@ describe("createSpeechService settings changes", () => {
     await runtime.stop();
   });
 });
+
+describe("createSpeechService with ElevenLabs voice read-back", () => {
+  const localVoice = createStubTts("tts-local");
+  const elevenlabsProviders: PaseoSpeechConfig["providers"] = {
+    dictationStt: { provider: "local", enabled: false, explicit: true },
+    voiceTurnDetection: { provider: "local", enabled: true, explicit: true },
+    voiceStt: { provider: "local", enabled: true, explicit: true },
+    voiceTts: { provider: "elevenlabs", enabled: true, explicit: true },
+  };
+
+  async function start(elevenlabs: PaseoSpeechConfig["elevenlabs"]) {
+    initializeLocalSpeechServicesMock.mockResolvedValue({
+      turnDetectionService: createStubTurnDetection("turn-local"),
+      sttService: createStubStt("voice-local"),
+      ttsService: null,
+      dictationSttService: null,
+      localVoiceTtsProvider: localVoice,
+      localModelConfig: null,
+      availability: { configured: false, modelsDir: null },
+      cleanup: () => {},
+    });
+    const runtime = createSpeechService({
+      logger: pino({ level: "silent" }),
+      speechConfig: {
+        ...createSpeechConfig(elevenlabsProviders),
+        ...(elevenlabs && { elevenlabs }),
+      },
+    });
+    runtime.start();
+    await runtime.ready;
+    return runtime;
+  }
+
+  it("reads back with ElevenLabs, the local voice behind it, when a key is set", async () => {
+    const runtime = await start({
+      apiKey: "xi-key",
+      voiceId: "voice",
+      model: "eleven_flash_v2_5",
+      baseUrl: "http://127.0.0.1:9",
+    });
+
+    expect(runtime.resolveTts()).not.toBeNull();
+    expect(runtime.resolveTts()).not.toBe(localVoice);
+    expect(runtime.getReadiness().realtimeVoice.available).toBe(true);
+
+    await runtime.stop();
+  });
+
+  it("reads back with the local voice when no key is set", async () => {
+    const runtime = await start(undefined);
+
+    expect(runtime.resolveTts()).toBe(localVoice);
+    expect(runtime.getReadiness().realtimeVoice.available).toBe(true);
+
+    await runtime.stop();
+  });
+});

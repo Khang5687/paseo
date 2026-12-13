@@ -1,4 +1,5 @@
-import { renderPromptAttachmentAsText } from "../prompt-attachments.js";
+import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import { renderPromptAttachmentAsText, splitInlineRefNotes } from "../prompt-attachments.js";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import type {
@@ -298,9 +299,28 @@ export function envelopeMessage(
 /** The same projection owns provider echoes, acceptance, import, and replay. */
 export function projectAgentMessages(item: AgentTimelineItem): AgentTimelineItem[] {
   if (item.type !== "user_message") return [item];
-  const messages = parseAgentMessages(item.text);
-  if (!messages) return [item];
-  return messages.map((message) => projectAgentMessage(item, message));
+  const notes = splitInlineRefNotes(item.text);
+  // An envelope carries the notes of its own message, so a batch is split per message. Notes
+  // outside the envelopes would hide them; the split text still parses then.
+  const messages = parseAgentMessages(item.text) ?? parseAgentMessages(notes.text);
+  if (messages) {
+    return messages.map((message) => {
+      const own = splitInlineRefNotes(message.text);
+      return withAttachmentFiles(
+        projectAgentMessage(item, { ...message, text: own.text }),
+        own.files,
+      );
+    });
+  }
+  return [withAttachmentFiles({ ...item, text: notes.text }, notes.files)];
+}
+
+function withAttachmentFiles(
+  item: AgentTimelineItem,
+  files: readonly UserMessageAttachmentFile[],
+): AgentTimelineItem {
+  if (item.type !== "user_message" || files.length === 0) return item;
+  return { ...item, attachmentFiles: [...(item.attachmentFiles ?? []), ...files] };
 }
 
 const AGENT_MESSAGE_CALL = "paseo-agent-message:";

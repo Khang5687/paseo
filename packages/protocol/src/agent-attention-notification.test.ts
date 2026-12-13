@@ -145,6 +145,30 @@ describe("buildAgentAttentionNotificationPayload", () => {
       },
     });
   });
+
+  it("names the chat and a short reason in an error notification", () => {
+    const nowMs = new Date(2026, 11, 10, 17, 15).getTime();
+    const errorBody = (agentTitle: string | null, errorMessage: string | null) =>
+      buildAgentAttentionNotificationPayload({
+        reason: "error",
+        serverId: "srv-3",
+        workspaceId: "workspace-3",
+        agentId: "agent-3",
+        agentTitle,
+        errorMessage,
+        nowMs,
+      }).body;
+    const usageLimit = "You have hit your ChatGPT usage limit (plus plan). Try again in ~45 min.";
+
+    expect(errorBody("Wenan chat", usageLimit)).toBe(
+      "Wenan chat: ChatGPT usage limit, back at 18:00",
+    );
+    expect(errorBody(null, usageLimit)).toBe("ChatGPT usage limit, back at 18:00");
+    expect(errorBody("Wenan chat", null)).toBe("Wenan chat: encountered an error");
+    expect(errorBody(`Retire the ${"very ".repeat(20)}old chat`, "401 Unauthorized")).toBe(
+      "Retire the very very very very very v...: login expired",
+    );
+  });
 });
 
 describe("findLatestAssistantMessageFromTimeline", () => {

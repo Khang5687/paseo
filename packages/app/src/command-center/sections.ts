@@ -5,7 +5,10 @@ import {
   PINNED_SECTION_BAND,
   scoreSearchFields,
   type CommandCenterArchivedAgentResult,
+  type CommandCenterContributionResult,
   type CommandCenterFileResult,
+  type CommandCenterFootnote,
+  type CommandCenterMessageResult,
   type CommandCenterResultSection,
   type CommandCenterWorkspaceResult,
 } from "./results";
@@ -18,6 +21,18 @@ import type { WorkspaceRanker } from "./workspace-search";
  * out, as the sidebar leaves them out by default.
  */
 const RECENT_WORKSPACE_LIMIT = 3;
+/** How many matching chats All shows under Workspaces; See all lists the rest. */
+const MESSAGE_PREVIEW_LIMIT = 5;
+
+/** Chats whose messages matched the query on their hosts, newest match first. */
+export interface CommandCenterMessageMatches {
+  title: string;
+  results: readonly CommandCenterMessageResult[];
+  /** Opens the full list with the filter chips. Null when nothing matched. */
+  seeAll: CommandCenterContributionResult | null;
+  /** Hosts not searched, and how far their indexes are. */
+  footnotes: readonly CommandCenterFootnote[];
+}
 
 export interface CommandCenterSectionTitles {
   recentWorkspaces: string;
@@ -71,6 +86,8 @@ export interface CommandCenterSectionsInput {
   archivedListsPending?: boolean;
   /** Additional far-band remote search sources rendered strictly below local sections. */
   farSearchSources?: readonly CommandCenterSearchSource[];
+  /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
+  messages?: CommandCenterMessageMatches;
   titles: CommandCenterSectionTitles;
 }
 
@@ -222,9 +239,25 @@ function archivedTabSections(input: CommandCenterSectionsInput): CommandCenterRe
       title: agents.length > 0 ? input.titles.archivedWorkspaces : undefined,
       // `Array.from` copies before sorting: Hermes has no `toSorted`.
       results: workspaces,
-      footnote: input.archivedFootnote,
+      footnotes: input.archivedFootnote ? [{ text: input.archivedFootnote }] : undefined,
     },
   ];
+}
+
+/**
+ * All's preview: the newest few matching chats, then See all. Sits under Archived, so its late
+ * answer never moves the rows above it.
+ */
+function messagesSection(messages: CommandCenterMessageMatches): CommandCenterResultSection {
+  const preview = messages.results.slice(0, MESSAGE_PREVIEW_LIMIT);
+  return {
+    id: "messages",
+    band: PINNED_SECTION_BAND,
+    rank: 4,
+    title: messages.title,
+    results: messages.seeAll ? [...preview, messages.seeAll] : preview,
+    footnotes: messages.footnotes,
+  };
 }
 
 /**
@@ -239,6 +272,18 @@ export function buildCommandCenterSections(
     if (input.sublist.kind === "workspace-files") {
       return [filesSection(input, { hideTitle: true })];
     }
+    if (input.sublist.kind === "messages") {
+      // The hosts matched these; they stay newest match first.
+      return [
+        {
+          id: "messages",
+          band: PINNED_SECTION_BAND,
+          rank: 0,
+          results: input.messages?.results ?? [],
+          footnotes: input.messages?.footnotes,
+        },
+      ];
+    }
     return buildContributionSections(input.sublist.items, input.query, {
       includeQueryOnly: true,
       hideSectionTitle: true,
@@ -248,12 +293,9 @@ export function buildCommandCenterSections(
     case "all": {
       const actions = buildContributionSections(input.contributions, input.query);
       if (!input.query.trim()) return [recentWorkspacesSection(input), ...actions];
-      return [
-        ...actions,
-        workspacesSection(input),
-        archivedSection(input),
-        ...buildFarSearchSourceSections(input.farSearchSources ?? []),
-      ];
+      const all = [...actions, workspacesSection(input), archivedSection(input)];
+      if (input.messages) all.push(messagesSection(input.messages));
+      return [...all, ...buildFarSearchSourceSections(input.farSearchSources ?? [])];
     }
     case "workspaces": {
       const farSections = input.query.trim()

@@ -1,0 +1,5 @@
+{
+  "pr": 244,
+  "title": "fix(server): real-SSH host test ignores the ambient SSH agent",
+  "tests": ["packages/server/src/server/connected-hosts/hosts.e2e.test.ts"]
+}

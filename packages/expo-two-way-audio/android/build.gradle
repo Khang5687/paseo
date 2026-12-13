@@ -38,6 +38,12 @@ android {
     versionName "0.1.0"
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
   }
+  // "Hey Jarvis" models (assets/wakeword), shared with the web app.
+  sourceSets {
+    main {
+      assets.srcDirs += ["../assets"]
+    }
+  }
   lintOptions {
     abortOnError false
   }
@@ -46,4 +52,5 @@ android {
 dependencies {
   androidTestImplementation 'androidx.test:runner:1.6.2'
   androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+  implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
 }

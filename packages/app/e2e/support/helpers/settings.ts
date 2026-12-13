@@ -275,7 +275,7 @@ export async function selectDirectConnectionMode(page: Page, mode: "Form" | "URI
 }
 
 export async function expectDirectConnectionMode(page: Page, mode: "Form" | "URI"): Promise<void> {
-  await expect(directConnectionModeSegment(page, mode)).toHaveAttribute("aria-selected", "true");
+  await expect(directConnectionModeSegment(page, mode)).toHaveAttribute("aria-pressed", "true");
 }
 
 export async function expectDirectFormModeDisabled(page: Page): Promise<void> {

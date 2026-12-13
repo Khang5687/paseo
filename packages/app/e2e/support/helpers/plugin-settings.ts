@@ -181,7 +181,7 @@ export async function selectSettingsTab(page: Page, title: "General" | "Advanced
 }
 export async function expectSettingsTab(page: Page, title: "General" | "Advanced") {
   const other = title === "General" ? "Advanced" : "General";
-  await expect(settingsTab(page, title)).toHaveAttribute("aria-selected", "true");
+  await expect(settingsTab(page, title)).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByText(`${title} settings body`, { exact: true })).toBeVisible();
   await expect(page.getByText(`${other} settings body`, { exact: true })).toHaveCount(0);
   await expect(pluginPageName(page)).toHaveText(TABBED_PLUGIN_NAME);

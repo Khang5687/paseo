@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FILE_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import { uploadSourceFromBytes } from "@/attachments/upload-source";
 import { TerminalFilePasteQueue, type TerminalFile, type TerminalFilePasteTarget } from "./index";
 
 function deferred<T>() {
@@ -12,8 +12,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const UPLOAD_LIMIT_BYTES = 1024;
+
 function file(fileName: string, bytes: number[] = [1, 2, 3]): TerminalFile {
-  return { fileName, mimeType: "image/png", bytes: new Uint8Array(bytes) };
+  return { fileName, mimeType: "image/png", source: uploadSourceFromBytes(new Uint8Array(bytes)) };
 }
 
 function settle(): Promise<void> {
@@ -21,6 +23,7 @@ function settle(): Promise<void> {
 }
 
 class FakeHost implements TerminalFilePasteTarget {
+  readonly uploadLimitBytes = UPLOAD_LIMIT_BYTES;
   readonly uploads: TerminalFile[] = [];
   readonly pasted: string[] = [];
   private readonly results = new Map<string, Promise<string>>();
@@ -126,17 +129,16 @@ describe("terminal file paste queue", () => {
 
   it("reports unreadable and oversized files without uploading them", async () => {
     const { queue, host, events } = createQueue();
-    const oversized = {
-      ...file("big.png"),
-      bytes: new Uint8Array(FILE_UPLOAD_MAX_BYTES + 1),
-    };
+    const atLimit = { ...file("fits.png"), source: unreadSource(UPLOAD_LIMIT_BYTES) };
+    const oversized = { ...file("big.png"), source: unreadSource(UPLOAD_LIMIT_BYTES + 1) };
 
     queue.add(Promise.reject(new Error("unreadable")), host);
     queue.add(Promise.resolve(oversized), host);
+    queue.add(Promise.resolve(atLimit), host);
     await settle();
 
     expect(events.failures).toEqual(["unreadable", "big.png exceeds the upload limit"]);
-    expect(host.uploads).toEqual([]);
+    expect(host.uploads.map((upload) => upload.fileName)).toEqual(["fits.png"]);
   });
 
   it("never pastes the path of an upload cancelled mid-flight", async () => {
@@ -172,3 +174,13 @@ describe("terminal file paste queue", () => {
     expect(queue.cancel()).toBe(false);
   });
 });
+
+/** A source of the given size whose bytes are never read; size alone decides the limit. */
+function unreadSource(size: number) {
+  return {
+    size,
+    read: async () => {
+      throw new Error("the size check must not read the file");
+    },
+  };
+}

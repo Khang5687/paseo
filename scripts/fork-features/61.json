@@ -1,0 +1,9 @@
+{
+  "pr": 61,
+  "title": "fix(queue): never drop or strand queued messages",
+  "retired": "upstream #11424 (6fffbb8c1) persists every queued message in sqlite and restores queues on start; the fork queue was removed when fork main took upstream's queue",
+  "tests": [
+    "packages/server/src/server/agent/agent-message-queue.test.ts",
+    "packages/server/src/server/daemon-e2e/message-queue.e2e.test.ts"
+  ]
+}

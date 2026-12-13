@@ -34,19 +34,12 @@ export async function expectSidebarWorkspaceSelected(input: {
 }): Promise<void> {
   const row = workspaceRowLocator(input.page, input.serverId, input.workspaceId);
   await expect(row).toBeVisible({ timeout: 30_000 });
-  const expected = input.selected === false ? "false" : "true";
-
-  const hasDataSelected = await row.getAttribute("data-selected");
-  if (hasDataSelected !== null) {
-    await expect(row).toHaveAttribute("data-selected", expected, {
-      timeout: 30_000,
-    });
+  // The open row is the current page; other rows carry no aria-current.
+  if (input.selected === false) {
+    await expect(row).not.toHaveAttribute("aria-current", "page", { timeout: 30_000 });
     return;
   }
-
-  await expect(row).toHaveAttribute("aria-selected", expected, {
-    timeout: 30_000,
-  });
+  await expect(row).toHaveAttribute("aria-current", "page", { timeout: 30_000 });
 }
 
 export async function switchWorkspaceViaSidebar(input: {

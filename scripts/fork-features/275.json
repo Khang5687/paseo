@@ -1,0 +1,14 @@
+{
+  "pr": 275,
+  "title": "feat(app): file upload limit on fork paths (voice attach, dated uploads, vi)",
+  "tests": [
+    "packages/client/src/daemon-client.test.ts",
+    "packages/server/src/server/file-upload/index.test.ts",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/hooks/use-settings/storage.test.ts",
+    "packages/app/src/terminal/file-paste/index.test.ts",
+    "packages/desktop/src/features/attachments.test.ts",
+    "packages/app/src/voice/voice-attach-media-upload.test.ts",
+    "packages/server/src/server/session/voice/voice-attach-media.test.ts"
+  ]
+}
