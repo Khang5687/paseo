@@ -1,3 +1,4 @@
+import { spawn, type ChildProcess } from "node:child_process";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { test } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
@@ -33,6 +34,47 @@ async function startNeedsInputAgent(project: SeededWorkspace): Promise<void> {
     model: "thirty-minute-stream",
     initialPrompt: "emit a synthetic plan approval",
   });
+}
+
+/**
+ * A chat whose turn ended while a script job it started still runs: it waits, with nothing for
+ * you. The returned stop ends the job and its owner process.
+ */
+async function startWaitingChat(project: SeededWorkspace): Promise<() => Promise<void>> {
+  const created = await project.client.createAgent({
+    provider: "mock",
+    cwd: project.repoPath,
+    workspaceId: project.workspaceId,
+    title: "Waiting chat",
+    modeId: "load-test",
+    model: "e2e-fast-stream",
+    initialPrompt: "Start the build.",
+    featureValues: { mockAssistantResponses: ["The build runs in the background."] },
+  });
+  await project.client.waitForFinish(created.id, 30_000);
+  const owner: ChildProcess = spawn("sleep", ["600"], { stdio: "ignore" });
+  const job = await project.client.startScriptJob({
+    agentId: created.id,
+    name: `Strip build ${Date.now().toString(36).slice(-4)}`,
+    logPath: test.info().outputPath("job.log"),
+    pid: owner.pid,
+  });
+  return async () => {
+    await project.client.endScriptJob({ jobId: job.jobId, status: "ok", summary: "OK" });
+    owner.kill();
+  };
+}
+
+// The waiting mark is the list row's dashed ring at dot size (owner decision Q432): an unfilled
+// dashed circle, never the steady filled dot it replaced.
+async function expectOneWaitingRing(item: Locator): Promise<void> {
+  const mark = item.getByTestId("sidebar-project-status-dot-waiting");
+  await expect(mark).toHaveCount(1, { timeout: 60_000 });
+  await expect(mark).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const ring = mark.locator("circle");
+  await expect(ring).toHaveAttribute("fill", "none");
+  await expect(ring).toHaveAttribute("stroke-dasharray", /\d/);
+  await expect(item).toHaveAttribute("aria-label", /Waiting: 1/);
 }
 
 function workspaceRow(page: Page, project: SeededWorkspace): Locator {
@@ -208,6 +250,26 @@ test.describe("Sidebar project strip", () => {
       }
     });
 
+    test("a chat that only waits shows a dashed ring on its rail icon", async ({ page }) => {
+      const [alpha, beta] = await seedTwoProjects();
+      let stop: (() => Promise<void>) | null = null;
+      try {
+        stop = await startWaitingChat(beta);
+        await gotoAppShell(page);
+        await expect(workspaceRow(page, beta)).toBeVisible({ timeout: 30_000 });
+        await expectOneWaitingRing(railItem(page, beta));
+        await page.mouse.move(700, 400);
+        await railItem(page, beta).screenshot({
+          path: test.info().outputPath("desktop-rail-waiting-ring.png"),
+        });
+        await screenshot(page, "desktop-rail-waiting.png");
+      } finally {
+        await stop?.();
+        await beta.cleanup();
+        await alpha.cleanup();
+      }
+    });
+
     test("opens wide with names, drags there, remembers it, and opens from Reorder projects", async ({
       page,
     }) => {
@@ -366,6 +428,26 @@ test.describe("Sidebar project strip", () => {
         await page.getByTestId("sidebar-project-chip-move-earlier").tap();
         await expectStripIndex(page, prefix, laterKey, laterIndex - 1);
       } finally {
+        await beta.cleanup();
+        await alpha.cleanup();
+      }
+    });
+
+    test("a chat that only waits shows a dashed ring on its chip", async ({ page }) => {
+      const [alpha, beta] = await seedTwoProjects();
+      let stop: (() => Promise<void>) | null = null;
+      try {
+        stop = await startWaitingChat(beta);
+        await gotoAppShell(page);
+        await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+        await expect(page.getByTestId("sidebar-project-chip-row")).toBeVisible({ timeout: 30_000 });
+        await expectOneWaitingRing(chip(page, beta));
+        await chip(page, beta).screenshot({
+          path: test.info().outputPath("compact-chip-waiting-ring.png"),
+        });
+        await screenshot(page, "compact-chip-waiting.png");
+      } finally {
+        await stop?.();
         await beta.cleanup();
         await alpha.cleanup();
       }

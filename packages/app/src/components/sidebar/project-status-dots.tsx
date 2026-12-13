@@ -9,18 +9,31 @@ import Animated, {
   withRepeat,
   withTiming,
 } from "react-native-reanimated";
-import { StyleSheet } from "react-native-unistyles";
+import Svg, { Circle } from "react-native-svg";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { STATUS_RING_STROKE } from "@/components/status-ring/geometry";
+import { isNative } from "@/constants/platform";
 import type { ProjectStatusCounts } from "@/hooks/sidebar-workspaces-view-model";
+import type { Theme } from "@/styles/theme";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { listProjectStatusDots, type ProjectStatusDot } from "./project-strip-model";
 
 const BLINK_HALF_MS = 700;
 const DOT_SIZE = 6;
+// The waiting mark is the list row's dashed ring at dot size (owner decision Q432). An open ring
+// reads lighter than a filled dot, so it gets one pixel more. Four dashes, not the row ring's
+// eight: at this size eight dashes blur into a plain circle.
+const WAITING_RING_SIZE = DOT_SIZE + 1;
+const WAITING_RING_RADIUS = (WAITING_RING_SIZE - STATUS_RING_STROKE) / 2;
+const WAITING_RING_DASHES = 4;
+const WAITING_RING_DASH = (2 * Math.PI * WAITING_RING_RADIUS) / WAITING_RING_DASHES / 2;
+// Half a dash short of twelve o'clock, so a dash sits across the top, as on the row ring.
+const WAITING_RING_START_ANGLE = -90 - 360 / WAITING_RING_DASHES / 4;
 
 /**
- * One dot per chat beside a project icon on the strip: purple asks you, red failed, green is done
- * and not opened yet, blue blinks while working and stays still while it only waits on background
- * jobs or subagents. Past four, the last place is a "+".
+ * One mark per chat beside a project icon on the strip: purple asks you, red failed, green is done
+ * and not opened yet, blue blinks while working, and a blue dashed ring while it only waits on
+ * background jobs or subagents. Past four, the last place is a "+".
  */
 export function ProjectStatusDots({
   counts,
@@ -70,10 +83,47 @@ function PlainDot({ dot, testID }: { dot: ProjectStatusDot; testID?: string }) {
     case "attention":
       return <View style={[styles.dot, styles.attention]} testID={testID} />;
     case "running":
-    case "waiting":
       return <View style={[styles.dot, styles.running]} testID={testID} />;
+    case "waiting":
+      return (
+        <View style={styles.waiting} testID={testID}>
+          <WaitingRing uniProps={waitingColorMapping} />
+        </View>
+      );
   }
 }
+
+// Wrap the whole SVG: withUnistyles adds a div on web, which cannot sit inside an SVG.
+const WaitingRing = withUnistyles(function WaitingRing({ color }: { color?: string }) {
+  const center = WAITING_RING_SIZE / 2;
+  return (
+    <Svg
+      width={WAITING_RING_SIZE}
+      height={WAITING_RING_SIZE}
+      viewBox={`0 0 ${WAITING_RING_SIZE} ${WAITING_RING_SIZE}`}
+      {...(isNative
+        ? { accessibilityElementsHidden: true, importantForAccessibility: "no-hide-descendants" }
+        : { "aria-hidden": true })}
+    >
+      <Circle
+        cx={center}
+        cy={center}
+        r={WAITING_RING_RADIUS}
+        fill="none"
+        stroke={color}
+        strokeWidth={STATUS_RING_STROKE}
+        strokeLinecap="butt"
+        strokeDasharray={`${WAITING_RING_DASH} ${WAITING_RING_DASH}`}
+        transform={`rotate(${WAITING_RING_START_ANGLE} ${center} ${center})`}
+      />
+    </Svg>
+  );
+});
+
+// The list row's waiting ring colour (status-ring/waiting.tsx).
+const waitingColorMapping = (theme: Theme) => ({
+  color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
+});
 
 // Unistyles styles never go on the Animated.View (docs/unistyles.md): it only fades, and the
 // themed dot sits inside it.
@@ -187,6 +237,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   running: {
     backgroundColor: theme.colors.statusDotRunning,
+  },
+  waiting: {
+    width: WAITING_RING_SIZE,
+    height: WAITING_RING_SIZE,
   },
   more: {
     fontSize: 9,
