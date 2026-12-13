@@ -82,7 +82,7 @@ async function waitForAssistantTextToGrow(page: Page, previous: string): Promise
 }
 
 async function expectRunningStatusPreserved(page: Page, agentTitle: string): Promise<void> {
-  const tab = page.getByRole("button", { name: agentTitle, exact: true });
+  const tab = page.getByRole("tab", { name: agentTitle, exact: true });
   await expect(tab.getByRole("progressbar", { name: "Agent running" })).toBeVisible();
 }
 

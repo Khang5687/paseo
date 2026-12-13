@@ -1,0 +1,10 @@
+{
+  "pr": 325,
+  "title": "fix(app): expose workspace tab rows as tab lists",
+  "tests": [],
+  "e2e": [
+    "packages/app/e2e/browser/explorer-sidebar.spec.ts",
+    "packages/app/e2e/browser/workspace-tab-relative-navigation.spec.ts",
+    "packages/app/e2e/browser/workspace-tabs-wheel-scroll.spec.ts"
+  ]
+}

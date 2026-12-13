@@ -49,9 +49,7 @@ async function openBlankTabAfterTerminal(page: Page) {
   });
   await terminalTab.focus();
   await openNewTabMenuWithShortcut(page);
-  return page
-    .getByRole("button", { name: "New tab", exact: true })
-    .and(page.locator('[aria-selected="true"]'));
+  return page.getByRole("tab", { name: "New tab", exact: true, selected: true });
 }
 
 async function middleClickWithoutDefaultMouseUp(tab: Locator) {
