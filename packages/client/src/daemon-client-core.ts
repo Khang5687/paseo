@@ -6768,6 +6768,13 @@ export class DaemonClientCore {
     return this.sendSessionMessageStrict({ type: "voice.wake", ...(source ? { source } : {}) });
   }
 
+  /** What this device's voice capture used, for the host's voice trace. Fire-and-forget. */
+  async reportVoiceCapture(
+    capture: Extract<SessionInboundMessage, { type: "voice.capture" }>["capture"],
+  ): Promise<void> {
+    return this.sendSessionMessageStrict({ type: "voice.capture", capture });
+  }
+
   async startDictationStream(
     dictationId: string,
     format: string,

@@ -3903,6 +3903,15 @@ export const en = {
         enabled: "Dictation",
         enabledHint: "Speak into the message box instead of typing",
       },
+      phone: {
+        title: "This phone",
+        noiseFilter: "Phone noise filter",
+        noiseFilterHint:
+          "The phone's call noise filter. It cuts background noise but can drop quiet words. Used from the next voice start.",
+        callMic: "Call mic",
+        callMicHint:
+          "The phone's call microphone, tuned to cancel the agent's voice. Off uses the speech mic: no call processing, but the agent may hear itself. Used from the next voice start.",
+      },
       voiceMode: {
         title: "Voice mode",
         info: "Voice mode transcribes what you say and reads agent replies aloud.",

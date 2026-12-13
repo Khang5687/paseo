@@ -40,6 +40,7 @@ function createSessionAdapter(serverId = "server-1"): VoiceSessionAdapter {
     audioPlayed: vi.fn().mockResolvedValue(undefined),
     abortRequest: vi.fn().mockResolvedValue(undefined),
     wake: vi.fn().mockResolvedValue(undefined),
+    reportCapture: vi.fn().mockResolvedValue(undefined),
     setAssistantAudioPlaying: vi.fn(),
   };
 }
@@ -696,6 +697,38 @@ describe("voice runtime", () => {
     await Promise.resolve();
 
     expect(adapter.setVoiceMode).toHaveBeenCalledWith(true, "agent-1");
+  });
+
+  it("tells the host what the capture used at each voice start, and again after a reconnect", async () => {
+    const capture = {
+      source: "voice_communication",
+      route: "phone",
+      echoCanceler: { state: "on" },
+      noiseSuppressor: { state: "off", wasOn: true },
+      gainControl: { state: "unavailable" },
+    };
+    const engine = { ...createAudioEngineMock(), captureInfo: vi.fn().mockReturnValue(capture) };
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime({ engine });
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+    expect(adapter.reportCapture).toHaveBeenCalledTimes(1);
+    expect(adapter.reportCapture).toHaveBeenCalledWith(capture);
+
+    runtime.updateSessionConnection("server-1", false);
+    runtime.updateSessionConnection("server-1", true);
+    await vi.waitFor(() => expect(adapter.reportCapture).toHaveBeenCalledTimes(2));
+  });
+
+  it("reports no capture where the engine cannot say what it used", async () => {
+    const adapter = createSessionAdapter();
+    const { runtime } = createRuntime();
+    runtime.registerSession(adapter);
+
+    await runtime.startVoice("server-1", "agent-1");
+
+    expect(adapter.reportCapture).not.toHaveBeenCalled();
   });
 
   it("does not emit when the snapshot is unchanged", async () => {

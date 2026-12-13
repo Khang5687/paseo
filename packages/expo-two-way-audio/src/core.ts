@@ -122,6 +122,57 @@ export function setPreferredMicrophone(key: string | null): boolean {
   return ExpoTwoWayAudioModule.setPreferredMicrophone(key);
 }
 
+/** How voice capture is set up on this phone (Android). Read at each voice start. */
+export interface CaptureSettings {
+  /** The phone's call noise suppressor. Off by default: on some phones it drops quiet words. */
+  noiseFilter: boolean;
+  /** The call microphone source (VOICE_COMMUNICATION). Off uses the speech recognition source. */
+  callMic: boolean;
+}
+
+/** Null on iOS and on a binary without the setting. */
+export function getCaptureSettings(): CaptureSettings | null {
+  if (typeof ExpoTwoWayAudioModule.getCaptureSettings !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getCaptureSettings();
+}
+
+/** Saves the given settings; the next voice start uses them. */
+export function setCaptureSettings(patch: Partial<CaptureSettings>): boolean {
+  if (typeof ExpoTwoWayAudioModule.setCaptureSettings !== "function") {
+    return false;
+  }
+  return ExpoTwoWayAudioModule.setCaptureSettings(patch.noiseFilter ?? null, patch.callMic ?? null);
+}
+
+export interface CaptureEffectInfo {
+  /** "on", "off" or "unavailable". */
+  state: string;
+  implementor?: string;
+  /** The platform had already attached and enabled it before the app touched it. */
+  wasOn?: boolean;
+  /** The app's handle could change it. */
+  control?: boolean;
+}
+
+/** What the running voice capture used: the mic source and its effects. */
+export interface CaptureInfo {
+  source: string;
+  route: string | null;
+  echoCanceler: CaptureEffectInfo;
+  noiseSuppressor: CaptureEffectInfo;
+  gainControl: CaptureEffectInfo;
+}
+
+/** Null on iOS, on a binary without it, and while voice capture is not running. */
+export function getCaptureInfo(): CaptureInfo | null {
+  if (typeof ExpoTwoWayAudioModule.getCaptureInfo !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getCaptureInfo();
+}
+
 export interface WakeWordStats {
   frames: number;
   averageMs: number;

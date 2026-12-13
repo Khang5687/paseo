@@ -292,6 +292,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         if (client.getLastServerInfoMessage()?.features?.voiceMicFlow !== true) return;
         await client.wakeVoice(source);
       },
+      reportCapture: async (capture) => {
+        // COMPAT(voiceCaptureInfo): added after v0.18.1, remove gate after 2027-12-01.
+        if (!client || client.getLastServerInfoMessage()?.features?.voiceCaptureInfo !== true) {
+          return;
+        }
+        await client.reportVoiceCapture(capture);
+      },
       setAssistantAudioPlaying: (isPlaying) => {
         setIsPlayingAudio(serverId, isPlaying);
       },

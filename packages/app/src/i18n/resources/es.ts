@@ -3807,6 +3807,15 @@ export const es: TranslationResources = {
         enabled: "Dictado",
         enabledHint: "Habla en el cuadro de mensaje en lugar de escribir",
       },
+      phone: {
+        title: "Este teléfono",
+        noiseFilter: "Filtro de ruido del teléfono",
+        noiseFilterHint:
+          "El filtro de ruido de llamadas del teléfono. Reduce el ruido de fondo, pero puede borrar palabras dichas en voz baja. Se usa desde el próximo inicio de voz.",
+        callMic: "Micrófono de llamada",
+        callMicHint:
+          "El micrófono de llamadas del teléfono, ajustado para cancelar la voz del agente. Desactivado usa el micrófono de voz: sin procesado de llamada, pero el agente puede oírse a sí mismo. Se usa desde el próximo inicio de voz.",
+      },
       voiceMode: {
         title: "Modo de voz",
         info: "El modo de voz transcribe lo que dices y lee en voz alta las respuestas del agente.",

@@ -1141,6 +1141,29 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
+  test("the trace says what the phone's capture used, only while voice is on", async () => {
+    const trace = new MemoryTraceStore();
+    const { voiceSession } = createVoiceSession(playedTts, { trace });
+    const capture = {
+      source: "voice_communication",
+      route: "phone",
+      echoCanceler: { state: "on", wasOn: true, control: true },
+      noiseSuppressor: { state: "off", wasOn: true, control: true },
+      gainControl: { state: "unavailable" },
+    };
+
+    voiceSession.handleCaptureInfo(capture);
+    expect(trace.all("mic.capture")).toEqual([]);
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    voiceSession.handleCaptureInfo(capture);
+    expect(trace.all("mic.capture")).toEqual([
+      expect.objectContaining({ agentId: VOICE_AGENT_ID, ...capture }),
+    ]);
+    expect(trace.all("mic.capture")[0]).not.toHaveProperty("turn");
+    await voiceSession.cleanup();
+  });
+
   test("two words over its voice are noise: ignored, never sent", async () => {
     vi.useFakeTimers();
     const trace = new MemoryTraceStore();

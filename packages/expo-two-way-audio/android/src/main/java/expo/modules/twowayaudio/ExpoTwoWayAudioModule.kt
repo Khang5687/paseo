@@ -1,6 +1,7 @@
 package expo.modules.twowayaudio
 
 import AudioEngine
+import CaptureEffectInfo
 import androidx.core.os.bundleOf
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -51,6 +52,33 @@ class ExpoTwoWayAudioModule : Module() {
 
          Function("setPreferredMicrophone") { key: String? ->
              audioEngine?.setPreferredMicrophone(key) ?: false
+         }
+
+         // Stored per phone and read at each voice start, so these work before initialize().
+         Function("getCaptureSettings") {
+             appContext.reactContext?.let { context ->
+                 val settings = AudioEngine.readCaptureSettings(context)
+                 mapOf("noiseFilter" to settings.noiseFilter, "callMic" to settings.callMic)
+             }
+         }
+
+         Function("setCaptureSettings") { noiseFilter: Boolean?, callMic: Boolean? ->
+             val context = appContext.reactContext ?: return@Function false
+             AudioEngine.writeCaptureSettings(context, noiseFilter, callMic)
+             true
+         }
+
+         // What the running voice capture used; null while dictating, idle, or before initialize().
+         Function("getCaptureInfo") {
+             audioEngine?.getCaptureInfo()?.let { info ->
+                 mapOf(
+                     "source" to info.source,
+                     "route" to info.route,
+                     "echoCanceler" to effectMap(info.echoCanceler),
+                     "noiseSuppressor" to effectMap(info.noiseSuppressor),
+                     "gainControl" to effectMap(info.gainControl)
+                 )
+             }
          }
 
          // "Hey Jarvis" on the voice capture. False when the models cannot load or before initialize().
@@ -168,6 +196,14 @@ class ExpoTwoWayAudioModule : Module() {
             ON_WAKE_WORD_EVENT
         )
     }
+
+    private fun effectMap(effect: CaptureEffectInfo): Map<String, Any?> =
+        mapOf(
+            "state" to effect.state,
+            "implementor" to effect.implementor,
+            "wasOn" to effect.wasOn,
+            "control" to effect.control
+        ).filterValues { it != null }
 
     private fun setupCallbacks() {
         audioEngine?.apply {
