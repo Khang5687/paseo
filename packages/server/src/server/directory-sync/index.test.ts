@@ -89,4 +89,19 @@ describe("DirectorySyncService", () => {
       headSeq: 1,
     });
   });
+
+  test("announces only what a snapshot changed after the first one seeded the collection", () => {
+    const service = new DirectorySyncService("generation");
+    const heard: unknown[] = [];
+    service.observeSnapshotChanges((change, origin) => heard.push({ ...change, origin }));
+    const lister = {};
+    // Live updates before the first snapshot leave nothing a client cursor could have skipped.
+    service.sequenceProjectUpdate({ kind: "upsert", project: project("one", "One") }, true);
+    service.synchronizeProjects([project("one", "One"), project("two", "Two")], {}, lister);
+    service.synchronizeProjects([project("one", "One"), project("two", "Two")], {}, lister);
+    expect(heard).toEqual([]);
+
+    service.synchronizeProjects([project("one", "Renamed")], {}, lister);
+    expect(heard).toEqual([{ collection: "projects", ids: ["one", "two"], origin: lister }]);
+  });
 });

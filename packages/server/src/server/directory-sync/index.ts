@@ -38,11 +38,12 @@ type FetchAgentsResponse = Extract<
   { type: "fetch_agents_response" }
 >["payload"];
 
-type ProjectUpdatePayload = ProjectUpdate["payload"];
-type SnapshotProjectChangeListener = (
-  updates: readonly ProjectUpdatePayload[],
-  origin: object | undefined,
-) => void;
+/** Entries of one collection a snapshot found changed, with nothing live announcing them. */
+export interface SnapshotChange {
+  collection: "projects" | "workspaces" | "agents";
+  ids: string[];
+}
+type SnapshotChangeListener = (change: SnapshotChange, origin: object | undefined) => void;
 
 /** Daemon-global latest-state sequence owner for the active app directory. */
 export class DirectorySyncService {
@@ -56,20 +57,24 @@ export class DirectorySyncService {
   private readonly agents = new VersionedCollection<AgentDirectoryEntry>({
     getId: (entry) => entry.agent.id,
   });
-  private readonly snapshotProjectChangeListeners = new Set<SnapshotProjectChangeListener>();
+  private readonly snapshotChangeListeners = new Set<SnapshotChangeListener>();
+  // Collections a full snapshot has seeded. Every cursor a client holds comes from a sequenced
+  // read, or a live update after one, so before the first snapshot no change can be skipped.
+  private readonly seeded = new Set<SnapshotChange["collection"]>();
 
   constructor(generation = randomUUID()) {
     this.generation = generation;
   }
 
   /**
-   * Hears project changes a `synchronizeProjects` snapshot found that no live update announced,
-   * such as an icon file appearing under a project root. Each one takes a sequence number, so a
-   * session that never hears it skips it for good once a later live update moves its cursor.
+   * Hears entries a `synchronize*` snapshot found changed that no live update announced, such as
+   * an icon file appearing under a project root or a project rename moving an agent's placement.
+   * Each change takes a sequence number, so a session that never hears it skips it for good once
+   * a later live update moves its cursor. Listeners re-run their live path for these ids.
    */
-  observeSnapshotProjectChanges(listener: SnapshotProjectChangeListener): () => void {
-    this.snapshotProjectChangeListeners.add(listener);
-    return () => this.snapshotProjectChangeListeners.delete(listener);
+  observeSnapshotChanges(listener: SnapshotChangeListener): () => void {
+    this.snapshotChangeListeners.add(listener);
+    return () => this.snapshotChangeListeners.delete(listener);
   }
 
   synchronizeProjects(
@@ -77,26 +82,7 @@ export class DirectorySyncService {
     cursor: DirectorySyncCursor,
     origin?: object,
   ): Pick<ProjectListResponse, "projects" | "sync"> {
-    // Before the first sequence number no cursor exists that a change could be skipped by.
-    const sequenced = this.projects.headSeq > 0;
-    const changes = this.projects.replaceAll(snapshot);
-    if (sequenced && (changes.upserts.length > 0 || changes.removals.length > 0)) {
-      const updates: ProjectUpdatePayload[] = [
-        ...changes.upserts.map(({ seq, value }) => ({
-          kind: "upsert" as const,
-          project: value,
-          generation: this.generation,
-          seq,
-        })),
-        ...changes.removals.map(({ id, seq }) => ({
-          kind: "remove" as const,
-          projectId: id,
-          generation: this.generation,
-          seq,
-        })),
-      ];
-      for (const listener of this.snapshotProjectChangeListeners) listener(updates, origin);
-    }
+    this.replaceAll("projects", this.projects, snapshot, origin);
     const read = this.read(this.projects, cursor);
     return {
       projects: read.values.map(({ seq, value }) => ({ ...value, syncSeq: seq })),
@@ -108,8 +94,9 @@ export class DirectorySyncService {
     snapshot: Iterable<WorkspaceDescriptorPayload>,
     cursor: DirectorySyncCursor,
     includeBackground: BackgroundVisibility = false,
+    origin?: object,
   ): Pick<FetchWorkspacesResponse, "entries" | "emptyProjects" | "pageInfo" | "sync"> {
-    this.workspaces.replaceAll(snapshot);
+    this.replaceAll("workspaces", this.workspaces, snapshot, origin);
     const read = this.read(this.workspaces, cursor, includeBackground);
     return {
       entries: read.values.map(({ seq, value }) => ({ ...value, syncSeq: seq })),
@@ -123,8 +110,9 @@ export class DirectorySyncService {
     snapshot: Iterable<AgentDirectoryEntry>,
     cursor: DirectorySyncCursor,
     includeBackground: BackgroundVisibility = false,
+    origin?: object,
   ): Pick<FetchAgentsResponse, "entries" | "pageInfo" | "sync"> {
-    this.agents.replaceAll(snapshot);
+    this.replaceAll("agents", this.agents, snapshot, origin);
     const read = this.read(this.agents, cursor, includeBackground);
     return {
       entries: read.values.map(({ seq, value }) => ({ ...value, syncSeq: seq })),
@@ -184,6 +172,28 @@ export class DirectorySyncService {
       this.version(this.agents, id),
       includeBackground,
     );
+  }
+
+  private replaceAll<T>(
+    collection: SnapshotChange["collection"],
+    values: VersionedCollection<T>,
+    snapshot: Iterable<T>,
+    origin: object | undefined,
+  ): void {
+    const changes = values.replaceAll(snapshot);
+    if (!this.seeded.has(collection)) {
+      this.seeded.add(collection);
+      return;
+    }
+    if (changes.upserts.length === 0 && changes.removals.length === 0) return;
+    const change: SnapshotChange = {
+      collection,
+      ids: [
+        ...changes.upserts.map(({ value }) => values.idOf(value)),
+        ...changes.removals.map(({ id }) => id),
+      ],
+    };
+    for (const listener of this.snapshotChangeListeners) listener(change, origin);
   }
 
   private metadata(
