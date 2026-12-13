@@ -10,6 +10,8 @@ import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
@@ -38,13 +40,89 @@ data class MicrophoneRoutes(
     val activeKey: String?,
 )
 
+/**
+ * How voice capture is set up on this phone, kept in [AudioEngine.PREFERENCES_NAME] and read at
+ * each voice start. [noiseFilter]: the phone's call noise suppressor, which on some phones (the
+ * OnePlus 12) replaces quiet speech with exact digital silence. [callMic]: the
+ * VOICE_COMMUNICATION source, tuned for calls; off uses VOICE_RECOGNITION, which Android requires
+ * to have no noise suppressor, with the echo canceller still asked for.
+ */
+data class CaptureSettings(val noiseFilter: Boolean, val callMic: Boolean)
+
+/**
+ * One capture effect as voice started with it. [state] is on, off or unavailable; [wasOn] is
+ * whether the platform had already attached and enabled it (audio_effects.xml preprocess) before
+ * the app touched it; [control] is whether the app's handle could change it.
+ */
+data class CaptureEffectInfo(
+    val state: String,
+    val implementor: String? = null,
+    val wasOn: Boolean? = null,
+    val control: Boolean? = null,
+)
+
+/** What the running voice capture used, for the daemon's voice trace (`mic.capture`). */
+data class CaptureInfo(
+    val source: String,
+    val route: String?,
+    val echoCanceler: CaptureEffectInfo,
+    val noiseSuppressor: CaptureEffectInfo,
+    val gainControl: CaptureEffectInfo,
+)
+
 class AudioEngine (context: Context) {
     companion object {
         /** Kept per phone, so the pick survives app restarts and is shared by voice and dictation. */
         const val PREFERENCES_NAME = "expo-two-way-audio"
         private const val PREFERRED_KEY = "preferredMicrophoneKey"
         private const val PREFERRED_NAME = "preferredMicrophoneName"
+        private const val NOISE_FILTER_KEY = "phoneNoiseFilter"
+        private const val CALL_MIC_KEY = "phoneCallMic"
         const val PHONE_ROUTE_KEY = "phone"
+
+        /** Settings live in preferences, so they can be read and changed before an engine exists. */
+        fun readCaptureSettings(context: Context): CaptureSettings {
+            val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            return CaptureSettings(
+                noiseFilter = preferences.getBoolean(NOISE_FILTER_KEY, false),
+                callMic = preferences.getBoolean(CALL_MIC_KEY, true),
+            )
+        }
+
+        fun writeCaptureSettings(context: Context, noiseFilter: Boolean?, callMic: Boolean?) {
+            val editor = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            noiseFilter?.let { editor.putBoolean(NOISE_FILTER_KEY, it) }
+            callMic?.let { editor.putBoolean(CALL_MIC_KEY, it) }
+            editor.apply()
+        }
+
+        /**
+         * Take a handle on [effect] for the capture session and set it to [wanted]. A platform
+         * that attaches the effect by default (audio_effects.xml preprocess for
+         * voice_communication) hands this handle the same instance, so off really turns it off;
+         * leaving the effect uncreated would leave the platform's default on.
+         */
+        private fun <T : AudioEffect> applyEffect(
+            available: Boolean,
+            wanted: Boolean,
+            create: () -> T?,
+        ): Pair<T?, CaptureEffectInfo> {
+            if (!available) return null to CaptureEffectInfo("unavailable")
+            val effect = create() ?: return null to CaptureEffectInfo("unavailable")
+            val wasOn = effect.enabled
+            val implementor = try {
+                effect.descriptor.implementor
+            } catch (_: RuntimeException) {
+                null
+            }
+            effect.enabled = wanted
+            return effect to CaptureEffectInfo(
+                state = if (effect.enabled) "on" else "off",
+                implementor = implementor,
+                wasOn = wasOn,
+                control = effect.hasControl(),
+            )
+        }
     }
 
     private val SAMPLE_RATE = 16000
@@ -58,6 +136,10 @@ class AudioEngine (context: Context) {
     private val audioSampleQueue: Queue<ByteArray> = LinkedList()
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
+    private var captureSettings = CaptureSettings(noiseFilter = false, callMic = true)
+    private var captureInfo: CaptureInfo? = null
+    private val appContext = context.applicationContext
     private val executorServiceMicrophone = Executors.newFixedThreadPool(1)
     private val executorServicePlayback = Executors.newFixedThreadPool(1)
     private enum class CaptureMode { CONVERSATION, DICTATION }
@@ -425,10 +507,13 @@ class AudioEngine (context: Context) {
             if (captureMode == CaptureMode.CONVERSATION) return false
         }
 
+        val conversation = captureMode == CaptureMode.CONVERSATION
+        if (conversation) captureSettings = readCaptureSettings(appContext)
+        val callMic = conversation && captureSettings.callMic
         val bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         audioRecord = AudioRecord(
-            if (captureMode == CaptureMode.DICTATION) MediaRecorder.AudioSource.VOICE_RECOGNITION
-            else MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            if (callMic) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             CHANNEL_CONFIG,
             AUDIO_FORMAT,
@@ -439,21 +524,7 @@ class AudioEngine (context: Context) {
             throw RuntimeException("Audio Record can't initialize!")
         }
 
-        if (captureMode == CaptureMode.CONVERSATION && AcousticEchoCanceler.isAvailable()){
-            echoCanceler = AcousticEchoCanceler.create(audioRecord.audioSessionId)
-            if (echoCanceler != null) {
-                echoCanceler?.enabled = true
-                Log.i("AudioEngine", "Echo Canceler enabled")
-            }
-        }
-
-        if (captureMode == CaptureMode.CONVERSATION && NoiseSuppressor.isAvailable()){
-            noiseSuppressor = NoiseSuppressor.create(audioRecord.audioSessionId)
-            if (noiseSuppressor != null) {
-                noiseSuppressor?.enabled = true
-                Log.i("AudioEngine", "Noise Suppressor enabled")
-            }
-        }
+        captureInfo = if (conversation) attachConversationEffects(callMic) else null
 
         audioRecord.startRecording()
         isRecording = true
@@ -461,6 +532,42 @@ class AudioEngine (context: Context) {
         startMicSampleTap(audioRecord)
         return true
     }
+
+    /**
+     * Voice capture keeps the echo canceller on, so the agent does not hear its own voice, and
+     * sets the noise suppressor from the "Phone noise filter" setting. The gain control is only
+     * looked at, never changed. Dictation attaches none of these.
+     */
+    private fun attachConversationEffects(callMic: Boolean): CaptureInfo {
+        val session = audioRecord.audioSessionId
+        val (aec, aecInfo) = applyEffect(AcousticEchoCanceler.isAvailable(), true) {
+            AcousticEchoCanceler.create(session)
+        }
+        val (ns, nsInfo) = applyEffect(NoiseSuppressor.isAvailable(), captureSettings.noiseFilter) {
+            NoiseSuppressor.create(session)
+        }
+        val agcInfo = if (!AutomaticGainControl.isAvailable()) {
+            CaptureEffectInfo("unavailable")
+        } else {
+            gainControl = AutomaticGainControl.create(session)
+            gainControl?.let { CaptureEffectInfo(if (it.enabled) "on" else "off") }
+                ?: CaptureEffectInfo("unavailable")
+        }
+        echoCanceler = aec
+        noiseSuppressor = ns
+        val info = CaptureInfo(
+            source = if (callMic) "voice_communication" else "voice_recognition",
+            route = activeRouteKey,
+            echoCanceler = aecInfo,
+            noiseSuppressor = nsInfo,
+            gainControl = agcInfo,
+        )
+        Log.i("AudioEngine", "Voice capture: $info")
+        return info
+    }
+
+    /** What the running voice capture used; null while dictating or not recording. */
+    fun getCaptureInfo(): CaptureInfo? = if (isRecording) captureInfo else null
 
     private fun setCaptureSilenced(silenced: Boolean) {
         if (captureSilenced == silenced) return
@@ -513,6 +620,9 @@ class AudioEngine (context: Context) {
         echoCanceler = null
         noiseSuppressor?.release()
         noiseSuppressor = null
+        gainControl?.release()
+        gainControl = null
+        captureInfo = null
         setCaptureSilenced(false)
         onInputVolumeCallback?.invoke(0.0F)
     }
@@ -596,13 +706,8 @@ class AudioEngine (context: Context) {
     }
 
     fun bypassVoiceProcessing(bypass: Boolean) {
-        if (bypass) {
-            echoCanceler?.enabled = false
-            noiseSuppressor?.enabled = false
-        } else {
-            echoCanceler?.enabled = true
-            noiseSuppressor?.enabled = true
-        }
+        echoCanceler?.enabled = !bypass
+        noiseSuppressor?.enabled = !bypass && captureSettings.noiseFilter
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)

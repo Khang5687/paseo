@@ -2941,6 +2941,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSmartEnd: true,
         // COMPAT(voiceWakeWord): added after v0.18.1, remove gate after 2027-12-01.
         voiceWakeWord: true,
+        // COMPAT(voiceCaptureInfo): added after v0.18.1, remove gate after 2027-12-01.
+        voiceCaptureInfo: true,
         // COMPAT(voiceNavigate): added after v0.18.1, remove gate after 2027-12-01.
         voiceNavigate: true,
         // COMPAT(voiceSideHelper): added after v0.18.1, remove gate after 2027-12-01.

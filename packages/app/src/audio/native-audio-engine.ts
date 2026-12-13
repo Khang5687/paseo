@@ -3,6 +3,7 @@ import type {
   AudioEngineCallbacks,
   AudioEngineOptions,
   AudioPlaybackSource,
+  CaptureInfo,
 } from "./audio-engine-types";
 
 import { AudioCaptureStartError } from "./audio-engine-types";
@@ -24,6 +25,8 @@ export interface TwoWayAudioModule {
   tearDown(): void;
   toggleRecording(value: boolean): boolean;
   startDictation(): boolean;
+  /** Null on iOS, on a binary without it, and while voice capture is not running. */
+  getCaptureInfo?(): CaptureInfo | null;
   releaseAudioSession(): void;
   playPCMData(data: Uint8Array): void;
   getMicrophonePermissionsAsync(): Promise<MicrophonePermission>;
@@ -259,6 +262,10 @@ export function createNativeAudioEngine(
         throw new Error("Microphone capture could not start.");
       }
       refs.captureActive = true;
+    },
+
+    captureInfo() {
+      return refs.captureActive ? (native.getCaptureInfo?.() ?? null) : null;
     },
 
     async stopCapture() {

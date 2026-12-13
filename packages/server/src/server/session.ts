@@ -3821,6 +3821,7 @@ export class Session {
       case "voice.navigate.find_chats.response":
       case "voice.attach_media.response":
       case "voice.wake":
+      case "voice.capture":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
       case "dictation_stream_finish":

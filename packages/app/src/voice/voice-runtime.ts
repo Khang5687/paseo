@@ -8,6 +8,7 @@ import type {
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import type { AudioEngine } from "@/audio";
+import type { CaptureInfo } from "@/audio/audio-engine-types";
 import type { ThinkingCue } from "@/voice/thinking-cue";
 import { createWakeWordController } from "@/voice/wake-word/wake-word-controller";
 import { createWakeWordDetector } from "@/voice/wake-word/wake-word-detector";
@@ -110,6 +111,8 @@ export interface VoiceSessionAdapter {
   abortRequest(): Promise<void>;
   /** Open a sleeping mic; a host without the mic flow ignores it. */
   wake(source: string): Promise<void>;
+  /** What the capture used, for the host's voice trace; a host without it ignores it. */
+  reportCapture(capture: CaptureInfo): Promise<void>;
   setAssistantAudioPlaying(isPlaying: boolean): void;
 }
 
@@ -684,6 +687,15 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     resetToDisabledState();
   }
 
+  /** Once per voice start on a host: the trace then says which capture made each turn. */
+  function reportCapture(adapter: VoiceSessionAdapter): void {
+    const capture = deps.engine.captureInfo?.();
+    if (!capture) return;
+    adapter.reportCapture(capture).catch((error: unknown) => {
+      console.warn("[VoiceRuntime] Failed to report the capture:", error);
+    });
+  }
+
   async function resyncVoiceMode(serverId: string): Promise<void> {
     if (
       !state.snapshot.isVoiceMode ||
@@ -702,6 +714,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     try {
       await activeSession.adapter.setVoiceMode(true, state.snapshot.activeAgentId);
       state.transportReady = true;
+      reportCapture(activeSession.adapter);
     } finally {
       patchSnapshot((prev) => ({ ...prev, isVoiceSwitching: false }));
     }
@@ -900,6 +913,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         if (state.generation !== generation) {
           return;
         }
+        reportCapture(session.adapter);
 
         state.transportReady = true;
         state.turnInProgress = false;

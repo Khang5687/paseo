@@ -127,6 +127,8 @@ import {
   type VoiceTraceStore,
 } from "./voice-trace.js";
 
+type VoiceCaptureInfo = Extract<SessionInboundMessage, { type: "voice.capture" }>["capture"];
+
 /** How long a send beep the app has not acked stays known to the trace, for a late ack. */
 const UNPLAYED_BEEP_KEPT_MS = 60_000;
 const PCM_SAMPLE_RATE = 16000;
@@ -2518,6 +2520,15 @@ export class VoiceSession {
     this.sessionLogger.debug({ listenState: state }, "voice listen state");
     this.trace.event("mic.state", { state }, { turn: null });
     this.emit({ type: "voice.listen_state", payload: state });
+  }
+
+  /**
+   * What the device's voice capture used (mic source, echo canceller, noise suppressor), once per
+   * voice start, so a chopped or echoing turn can be matched to the capture that made it.
+   */
+  handleCaptureInfo(capture: VoiceCaptureInfo): void {
+    if (!this.isVoiceMode) return;
+    this.trace.event("mic.capture", capture, { turn: null });
   }
 
   /**

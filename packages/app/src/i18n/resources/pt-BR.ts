@@ -3786,6 +3786,15 @@ export const ptBR: TranslationResources = {
         enabled: "Ditado",
         enabledHint: "Fale na caixa de mensagem em vez de digitar",
       },
+      phone: {
+        title: "Este telefone",
+        noiseFilter: "Filtro de ruído do telefone",
+        noiseFilterHint:
+          "O filtro de ruído de chamadas do telefone. Reduz o ruído de fundo, mas pode apagar palavras ditas baixinho. Usado a partir do próximo início de voz.",
+        callMic: "Microfone de chamada",
+        callMicHint:
+          "O microfone de chamadas do telefone, ajustado para cancelar a voz do agente. Desligado usa o microfone de fala: sem processamento de chamada, mas o agente pode ouvir a si mesmo. Usado a partir do próximo início de voz.",
+      },
       voiceMode: {
         title: "Modo de voz",
         info: "O modo de voz transcreve o que você diz e lê em voz alta as respostas do agente.",

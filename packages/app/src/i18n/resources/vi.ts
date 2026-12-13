@@ -3813,6 +3813,15 @@ export const vi: TranslationResources = {
         enabled: "Đọc chính tả",
         enabledHint: "Nói vào ô soạn tin thay vì gõ",
       },
+      phone: {
+        title: "Điện thoại này",
+        noiseFilter: "Lọc ồn của điện thoại",
+        noiseFilterHint:
+          "Bộ lọc ồn cuộc gọi của điện thoại. Nó giảm tiếng ồn nền nhưng có thể làm mất những từ nói nhỏ. Áp dụng từ lần bật giọng nói tiếp theo.",
+        callMic: "Micro cuộc gọi",
+        callMicHint:
+          "Micro cuộc gọi của điện thoại, được chỉnh để khử giọng của agent. Tắt sẽ dùng micro nhận dạng giọng nói: không xử lý cuộc gọi, nhưng agent có thể nghe lại chính nó. Áp dụng từ lần bật giọng nói tiếp theo.",
+      },
       voiceMode: {
         title: "Chế độ giọng nói",
         info: "Chế độ giọng nói chép lại lời bạn nói và đọc to câu trả lời của agent.",

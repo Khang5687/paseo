@@ -3702,6 +3702,15 @@ export const zhCN: TranslationResources = {
         enabled: "听写",
         enabledHint: "对着消息框说话，无需打字",
       },
+      phone: {
+        title: "这部手机",
+        noiseFilter: "手机降噪",
+        noiseFilterHint:
+          "手机的通话降噪。它会减少背景噪音，但可能吞掉小声说的词。从下次开启语音时生效。",
+        callMic: "通话麦克风",
+        callMicHint:
+          "手机的通话麦克风，经过调校可消除智能体的声音。关闭后使用语音识别麦克风：没有通话处理，但智能体可能听到自己的声音。从下次开启语音时生效。",
+      },
       voiceMode: {
         title: "语音模式",
         info: "语音模式会转写你说的话，并朗读智能体的回复。",

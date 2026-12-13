@@ -3814,6 +3814,15 @@ export const fr: TranslationResources = {
         enabled: "Dictée",
         enabledHint: "Parlez dans la zone de message au lieu de taper",
       },
+      phone: {
+        title: "Ce téléphone",
+        noiseFilter: "Filtre anti-bruit du téléphone",
+        noiseFilterHint:
+          "Le filtre anti-bruit d'appel du téléphone. Il réduit le bruit de fond mais peut effacer les mots dits à voix basse. Appliqué au prochain démarrage de la voix.",
+        callMic: "Micro d'appel",
+        callMicHint:
+          "Le micro d'appel du téléphone, réglé pour annuler la voix de l'agent. Désactivé, le micro de reconnaissance vocale est utilisé : pas de traitement d'appel, mais l'agent peut s'entendre lui-même. Appliqué au prochain démarrage de la voix.",
+      },
       voiceMode: {
         title: "Mode vocal",
         info: "Le mode vocal transcrit ce que vous dites et lit à voix haute les réponses de l'agent.",

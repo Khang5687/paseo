@@ -25,6 +25,7 @@ type VoiceMessage = Extract<
       | "voice.navigate.find_chats.response"
       | "voice.attach_media.response"
       | "voice.wake"
+      | "voice.capture"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
       | "dictation_stream_finish"
@@ -189,6 +190,12 @@ export class VoiceSessions {
       if (active && !active.closing) active.voice.handleWake(message.source);
       return Promise.resolve();
     }
+    // A capture report only describes a voice session that is already on.
+    if (message.type === "voice.capture") {
+      const active = this.sources.get(source);
+      if (active && !active.closing) active.voice.handleCaptureInfo(message.capture);
+      return Promise.resolve();
+    }
     const existing = this.sources.get(source);
     if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
     const active = existing ?? this.startSource(source);
@@ -280,6 +287,7 @@ export class VoiceSessions {
       case "voice.navigate.find_chats.response":
       case "voice.attach_media.response":
       case "voice.wake":
+      case "voice.capture":
         return;
       case "dictation_stream_start":
         return voice.handleDictationStreamStart(message);
