@@ -1,3 +1,5 @@
+import { PortalProvider } from "@gorhom/portal";
+import type { ReactNode } from "react";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ArchivedWorkspacePayload } from "@getpaseo/protocol/messages";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -285,6 +287,15 @@ function unarchivedAgent(id: string, title: string): Agent {
   };
 }
 
+/** The message search shows toasts, and the toast viewport mounts a portal host. */
+function ToastProviders({ children }: { children: ReactNode }) {
+  return (
+    <PortalProvider>
+      <ToastProvider>{children}</ToastProvider>
+    </PortalProvider>
+  );
+}
+
 // The archive search reads the app's query cache, as the app provides it.
 function mountCommandCenter() {
   return render(
@@ -292,11 +303,11 @@ function mountCommandCenter() {
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
           <CoreRegistriesProvider>
-            <ToastProvider>
+            <ToastProviders>
               <CommandCenterProvider>
                 <CommandCenter />
               </CommandCenterProvider>
-            </ToastProvider>
+            </ToastProviders>
           </CoreRegistriesProvider>
         </QueryClientProvider>
       </I18nextProvider>
