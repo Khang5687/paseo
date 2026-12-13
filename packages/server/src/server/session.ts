@@ -68,6 +68,8 @@ import { formatPluginSourceReference } from "@getpaseo/protocol/plugin-source-re
 import type { InlineAttachmentRef } from "@getpaseo/protocol/messages";
 import {
   AgentQueueCollection,
+  ArchivedAgentHead,
+  ArchivedWorkspaceHead,
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
   type AgentAttachment,
@@ -298,7 +300,7 @@ import {
   archiveWorkspaceContents,
   unarchiveWorkspaceAgents,
 } from "./workspace-archive-service.js";
-import { listArchivedWorkspaces } from "./workspace-archive-list.js";
+import { createArchiveHeads, listArchivedWorkspaces, type ArchiveHeads } from "./archive/index.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
 import {
   createGitMutationService,
@@ -621,6 +623,8 @@ export interface SessionOptions {
   /** Fork (docs/save-before-archive.md); null on hosts without it. */
   saveBeforeArchive?: SaveBeforeArchive | null;
   agentQueue?: AgentQueueBackend;
+  /** The daemon's archive heads, shared by every session. A session without them builds its own. */
+  archiveHeads?: ArchiveHeads;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
   workspaceRegistry: WorkspaceRegistry;
@@ -1182,6 +1186,8 @@ export class Session {
   private readonly saveBeforeArchive: SaveBeforeArchive | null | undefined;
   private readonly agentQueue: AgentQueueBackend;
   private readonly ownsAgentQueue: boolean;
+  private readonly archiveHeads: ArchiveHeads;
+  private readonly ownsArchiveHeads: boolean;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1286,6 +1292,8 @@ export class Session {
     this.saveBeforeArchive = options.saveBeforeArchive;
     this.ownsAgentQueue = !options.agentQueue;
     this.agentQueue = this.resolveAgentQueue(options);
+    this.ownsArchiveHeads = !options.archiveHeads;
+    this.archiveHeads = this.resolveArchiveHeads(options);
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
     this.daemonState = new DaemonStateGuard({
@@ -3927,6 +3935,10 @@ export class Session {
         return this.handleAgentBackgroundWorkStopRequest(msg);
       case "agent.queue.sync.request":
         return this.handleAgentQueueSyncRequest(msg, source);
+      case "agent.archive.sync.request":
+        return this.handleArchivedAgentHeadSyncRequest(msg, source);
+      case "workspace.archive.sync.request":
+        return this.handleArchivedWorkspaceHeadSyncRequest(msg, source);
       case "agent.queue.withdraw.request":
         return this.handleAgentQueueWithdrawRequest(msg);
       case "agent.queue.promote.request":
@@ -11058,6 +11070,17 @@ export class Session {
     }
   }
 
+  private resolveArchiveHeads(options: SessionOptions): ArchiveHeads {
+    if (options.archiveHeads) return options.archiveHeads;
+    return createArchiveHeads({
+      workspaceRegistry: options.workspaceRegistry,
+      projectRegistry: options.projectRegistry,
+      agentStorage: options.agentStorage,
+      onError: (error, resource) =>
+        this.sessionLogger.error({ err: error, resource }, "Failed to emit archive head update"),
+    });
+  }
+
   private resolveAgentQueue(options: SessionOptions): AgentQueueBackend {
     if (options.agentQueue) return options.agentQueue;
     return createAgentQueueBackend({
@@ -11081,6 +11104,41 @@ export class Session {
       authorize: async ({ agentId }) => {
         const target = await this.resolveVisibleAgent(agentId);
         if ("error" in target) throw new Error(target.error);
+      },
+    });
+  }
+
+  private handleArchivedWorkspaceHeadSyncRequest(
+    msg: Extract<SessionInboundMessage, { type: "workspace.archive.sync.request" }>,
+    source?: object,
+  ): Promise<void> {
+    // No per-row authorization, as `workspace.archive.list.request` has none.
+    return handleSyncRequest({
+      resource: ArchivedWorkspaceHead,
+      backend: this.archiveHeads.workspaces,
+      delivery: this.delivery,
+      emitForSource: (message, target) => this.emitForSource(message, target),
+      request: msg,
+      sourceSocket: source,
+      authorize: () => {},
+    });
+  }
+
+  private handleArchivedAgentHeadSyncRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.archive.sync.request" }>,
+    source?: object,
+  ): Promise<void> {
+    return handleSyncRequest({
+      resource: ArchivedAgentHead,
+      backend: this.archiveHeads.agents,
+      delivery: this.delivery,
+      emitForSource: (message, target) => this.emitForSource(message, target),
+      request: msg,
+      sourceSocket: source,
+      authorize: async ({ workspaceId }) => {
+        if (!(await this.workspaceRegistry.get(workspaceId))) {
+          throw new Error("Workspace not found");
+        }
       },
     });
   }
@@ -12484,6 +12542,9 @@ export class Session {
     }
     if (this.ownsAgentQueue) {
       this.agentQueue.close();
+    }
+    if (this.ownsArchiveHeads) {
+      this.archiveHeads.close();
     }
     this.unsubscribeProjectMutations?.();
     this.unsubscribeProjectMutations = null;

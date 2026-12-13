@@ -110,8 +110,6 @@ export const vi: TranslationResources = {
       moreArchivedWorkspaces: "Thêm workspace đã lưu trữ",
       archivedPlaceholder: "Tìm mục đã lưu trữ...",
       noArchivedWorkspaces: "Không có workspace đã lưu trữ",
-      archivedCut: "Đang hiện {{count}} mục mới nhất. Gõ để tìm tất cả.",
-      archivedMatchesCut: "Đang hiện {{count}} kết quả mới nhất. Gõ thêm để thu hẹp.",
       tabs: {
         all: "Tất cả",
         workspaces: "Workspace",

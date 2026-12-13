@@ -268,13 +268,14 @@ describe("Command Center result projection", () => {
     const bottomUp = projectCommandCenterRows(sections, metrics, "bottom-up");
     const twoLine = metrics.twoLineRow;
     const bestLabel = metrics.sectionDivider + metrics.sectionTitle;
+    const footnote = metrics.sectionTitle;
     expect(bottomUp.offsets).toEqual([
       0,
       twoLine,
       2 * twoLine,
-      2 * twoLine + metrics.sectionTitle,
-      2 * twoLine + metrics.sectionTitle + bestLabel,
-      3 * twoLine + metrics.sectionTitle + bestLabel,
+      2 * twoLine + footnote,
+      2 * twoLine + footnote + bestLabel,
+      3 * twoLine + footnote + bestLabel,
     ]);
     // The best match is the first selectable row and sits at the field's offset.
     expect(bottomUp.selectableResults[0].id).toBe("workspace:best");

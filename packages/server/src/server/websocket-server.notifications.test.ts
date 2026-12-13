@@ -132,7 +132,10 @@ function createServer(
     createStub<pino.Logger>(createLogger()),
     "srv-test",
     createStub<AgentManager>(agentManager),
-    createStub<AgentStorage>({ get: vi.fn(async () => ({ title: storedTitle })) }),
+    createStub<AgentStorage>({
+      get: vi.fn(async () => ({ title: storedTitle })),
+      onRecordChange: () => () => {},
+    }),
     createStub<DownloadTokenStore>({}),
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),

@@ -119,7 +119,6 @@ function listed(
     extraWorkspaces?: readonly CommandCenterWorkspaceResult[];
     /** What the archive search placed. By default, Billing cleanup once something is typed. */
     archived?: readonly CommandCenterResult[];
-    archivedFootnote?: string;
     messages?: CommandCenterMessageMatches;
   } = {},
 ) {
@@ -130,7 +129,6 @@ function listed(
     rankWorkspaces: createWorkspaceRanker(),
     workspaces: options.extraWorkspaces ? [...workspaces, ...options.extraWorkspaces] : workspaces,
     archived: (options.archived ?? (query ? archived : [])).map(placed),
-    archivedFootnote: options.archivedFootnote,
     messages: options.messages,
     showBackground: options.showBackground ?? false,
     currentWorkspaceId: "workspace:server:current",
@@ -346,15 +344,6 @@ describe("command center archived tab", () => {
       "workspace:server:export",
       "workspace:server:receipts",
     ]);
-  });
-
-  it("ends with a note when the list was cut", () => {
-    const rows = listed("archived", "", {
-      archived: archivedWorkspaces,
-      archivedFootnote: "Showing the latest 200",
-    });
-
-    expect(rows.at(-1)).toBe("# Showing the latest 200");
   });
 
   it("titles archived workspaces only below archived agents", () => {
