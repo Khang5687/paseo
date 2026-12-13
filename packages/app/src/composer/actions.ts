@@ -3,8 +3,8 @@ import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attac
 import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { isLeadingSlashCommand } from "@getpaseo/protocol/timeline-turn";
-import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
+import { agentMessageText } from "@/composer/spoken-text";
 import type { SyncClient } from "@/sync";
 import type {
   ActiveTurnBehavior,
@@ -250,11 +250,6 @@ function buildPendingProviderSwitch(
     toModel: input.stagedProviderSwitch.model,
     timestamp,
   });
-}
-
-/** Send and queue both wrap dictated words, so the agent knows they may be misheard. */
-function agentMessageText(text: string, spoken: boolean | undefined): string {
-  return spoken && text.trim() ? wrapSpokenInput(text, "dictation") : text;
 }
 
 function isQueuedDeliveryResult(result: unknown): boolean {
