@@ -230,6 +230,8 @@ export async function selectWorkspaceAgentTab(page: Page, agentId: string): Prom
 }
 
 export async function closeActiveAgentWithShortcut(page: Page, agentId: string): Promise<void> {
+  // Closing a root agent tab archives it, which asks first.
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.keyboard.press("Alt+Shift+w");
   await expectWorkspaceTabHidden(page, agentId);
 }

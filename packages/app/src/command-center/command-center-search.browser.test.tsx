@@ -19,6 +19,7 @@ vi.mock("expo-router", async (importActual) => {
   };
 });
 import { CoreRegistriesProvider } from "@/core-actions/testing";
+import { ToastProvider } from "@/contexts/toast-context";
 import { queryClient } from "@/data/query-client";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
@@ -291,9 +292,11 @@ function mountCommandCenter() {
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
           <CoreRegistriesProvider>
-            <CommandCenterProvider>
-              <CommandCenter />
-            </CommandCenterProvider>
+            <ToastProvider>
+              <CommandCenterProvider>
+                <CommandCenter />
+              </CommandCenterProvider>
+            </ToastProvider>
           </CoreRegistriesProvider>
         </QueryClientProvider>
       </I18nextProvider>
