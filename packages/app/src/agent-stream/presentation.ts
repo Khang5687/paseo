@@ -11,6 +11,7 @@ import {
 } from "@/tool-calls/detail-level/projection";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   getAssistantReply,
   getStreamItemMessageId,
@@ -99,13 +100,9 @@ export function createStreamPresentation() {
     const cached = userMessageCache.get(item);
     if (cached) return cached;
 
-    // Recognize the complete voice envelope, including older messages without the
-    // instruction suffix. Leave quoted examples and unrelated XML untouched.
-    const spokenInput =
-      /^\s*<spoken-input>([\s\S]*?)<\/spoken-input>(?:\s*<instruction>This message was spoken by the user\.[\s\S]*?<\/instruction>)?\s*$/.exec(
-        item.text,
-      );
-    const projected = spokenInput ? { ...item, text: spokenInput[1].trim() } : item;
+    // Show only the words of a spoken message (Voice mode or the message box mic).
+    const spokenWords = unwrapSpokenInput(item.text);
+    const projected = spokenWords === null ? item : { ...item, text: spokenWords };
     userMessageCache.set(item, projected);
     return projected;
   }

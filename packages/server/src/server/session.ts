@@ -251,7 +251,7 @@ import {
   type WorkspaceRegistry,
 } from "./workspace-registry.js";
 import { normalizeSnoozedUntil, projectSnoozeField } from "./project-snooze.js";
-import { wrapSpokenInput } from "./voice-config.js";
+import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
 import {
   ProjectIconReader,
   removeProjectCustomIcon,
@@ -1770,8 +1770,7 @@ export class Session {
               attachments,
               undefined,
               {
-                spokenInput: true,
-                speakToolReady,
+                spokenInput: speakToolReady ? "voice" : "voice-without-speak-tool",
                 ...(attachments ? { attachmentRefs: spokenAttachmentRefs(attachments) } : {}),
               },
             );
@@ -5824,8 +5823,8 @@ export class Session {
     attachments?: AgentAttachment[],
     runOptions?: AgentRunOptions,
     options?: {
-      spokenInput?: boolean;
-      speakToolReady?: boolean;
+      /** The message was spoken: the agent gets it in the spoken-input tag. */
+      spokenInput?: SpokenInputSource;
       steer?: boolean;
       attachmentRefs?: InlineAttachmentRef[];
     },
@@ -5846,9 +5845,7 @@ export class Session {
       }`,
     );
 
-    const promptText = options?.spokenInput
-      ? wrapSpokenInput(text, options.speakToolReady ?? true)
-      : text;
+    const promptText = options?.spokenInput ? wrapSpokenInput(text, options.spokenInput) : text;
     // Uploads with `role: "image"` become image blocks, as for a typed message.
     await assertUploadedFilesExist(attachments);
     const { prompt, uploadedImages } = await resolveAgentPrompt({

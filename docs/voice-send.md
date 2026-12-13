@@ -1,6 +1,6 @@
 # Voice send
 
-How Voice mode decides that a spoken message is finished and sends it: the two send modes, the beep, the 2 s hold and the spoken "cancel". User-facing behavior is in `public-docs/voice.md`. This doc holds what the code can't tell you.
+How Voice mode decides that a spoken message is finished and sends it: the two send modes, the beep, the 2 s hold and the spoken "cancel", and the tag every spoken message reaches the agent in. User-facing behavior is in `public-docs/voice.md`. This doc holds what the code can't tell you.
 
 ## Shape
 
@@ -38,6 +38,14 @@ Why holds run on the final transcript and not the partials: Parakeet re-decodes 
 Why `onnxruntime-web` and not `onnxruntime-node`: the node package is 566 MB installed with per-platform binaries; the web package is plain WebAssembly, so one build runs on every desktop platform. Only `ort.wasm.bundle.min.mjs`, `ort-wasm-simd-threaded.mjs` and `.wasm` (15 MB) are loaded; `electron-builder.yml` drops the other builds. The model bytes are read with `fs` and handed to the runtime, so nothing has to be copied out of the asar. The wasm runs on the worker's main thread for about half a second per pause on a loaded machine, so the worker does nothing else during that time. The packaged Mac and Windows builds have not been run with it.
 
 Limits you can't see in the code: Smart Turn is weakest on Vietnamese (79.4% on its authors' set) and was not trained on mixed Vietnamese-English. On clean synthetic speech (edge-tts) it called 88-100% of mid-sentence pauses "done"; on two real human recordings it got 12 of 15 mid-sentence pauses right and 7 of 7 sentence ends. That is why the setting ships off.
+
+## What the agent gets
+
+Every spoken message reaches the agent as `<spoken_input>words</spoken_input>` followed by an `<instruction>`: the words came through speech-to-text, so words, names and numbers may be misheard or missing; read for meaning and ask before acting when something that matters is unclear. Voice mode adds how to answer (the speak tool, or normal messages while the agent has no speak tool yet). The message box mic adds nothing, since the user reads the chat. The instruction explains itself because many agents never get Paseo's voice system prompt: a dictated message, or a provider without one.
+
+- One function owns the wording: `wrapSpokenInput` in `packages/protocol/src/voice/spoken-input.ts`. The daemon calls it for Voice mode (`handleSendAgentMessage` in `session.ts`). The app calls it for dictation (`agentMessageText` in `packages/app/src/composer/actions.ts`), so dictation needs no new wire field or host flag, and a stock daemon passes the tagged text through like any message.
+- The composer marks its draft spoken when a transcript lands in it (`spokenRef` in `composer/input/input.tsx`) and clears the mark when the draft becomes empty, so a draft whose dictated words were all deleted sends as typed. Only chat sends and the queue wrap: a new chat, a new workspace and a terminal launch take the composer text as typed, because it may become a title, a branch or a command.
+- `unwrapSpokenInput` is the only reader. The app shows only the words in the timeline, the queue, Edit on a queued message (which marks the draft spoken again) and message recall; the daemon titles a new chat by the words. It accepts the old `<spoken-input>` tag too, so old history stays clean. It needs the instruction to start "This message was spoken by the user": every instruction, old and new, starts that way, and user-written XML that only looks similar stays as typed. The old app regex wanted a period after "user", so the "while you were working" variant leaked the raw tag into the chat.
 
 ## Stop listening
 

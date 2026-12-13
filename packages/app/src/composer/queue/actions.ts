@@ -1,10 +1,14 @@
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { AgentQueueModel } from "@/agent-queue";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { SendBehavior } from "@/composer/input/state";
 import { toStagedProviderSwitch, type StagedProviderSwitch } from "@/composer/provider-switch";
 
 export interface RestoredQueuedMessage {
+  /** The user's words; a dictated message comes back without its spoken-input tag. */
   text: string;
+  /** The message came from the message box mic, so sending it again wraps it again. */
+  spoken: boolean;
   attachments: UserComposerAttachment[];
   /** The switch the message was queued with, to stage again. */
   providerSwitch: StagedProviderSwitch | null;
@@ -27,8 +31,10 @@ export async function editQueuedMessage(
     input.alreadySending();
     return;
   }
+  const spokenWords = unwrapSpokenInput(result.item.text);
   input.restore({
-    text: result.item.text,
+    text: spokenWords ?? result.item.text,
+    spoken: spokenWords !== null,
     attachments: (result.item.attachments ?? []).map((attachment) => ({
       kind: "agent_attachment",
       attachment,

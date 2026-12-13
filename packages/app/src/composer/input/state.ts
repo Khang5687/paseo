@@ -99,7 +99,7 @@ export function applyDictationTranscript(text: string, ctx: DictationTranscriptC
   ctx.replaceText(nextValue);
 
   if (ctx.defaultSendBehavior === "queue" && ctx.isAgentRunning && ctx.onQueue) {
-    ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd });
+    ctx.onQueue({ text: nextValue, attachments: ctx.attachments, cwd: ctx.cwd, spoken: true });
     ctx.replaceText("");
     return;
   }
@@ -111,6 +111,7 @@ export function applyDictationTranscript(text: string, ctx: DictationTranscriptC
     forceSend: ctx.isAgentRunning || undefined,
     activeTurnBehavior:
       ctx.defaultSendBehavior === "queue" ? ctx.sendNowBehavior : ctx.defaultSendBehavior,
+    spoken: true,
   });
 }
 

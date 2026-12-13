@@ -190,7 +190,10 @@ describe("dictation transcript behavior", () => {
       isAgentRunning: false,
       onQueue: undefined,
       replaceText: (text) => actions.push(`replace:${text}`),
-      onSubmit: (payload) => actions.push(`submit:${payload.text}:${payload.activeTurnBehavior}`),
+      onSubmit: (payload) =>
+        actions.push(
+          `submit:${payload.text}:${payload.activeTurnBehavior}${payload.spoken ? ":spoken" : ""}`,
+        ),
       attachments: [],
       cwd: "/repo",
       autoSend: true,
@@ -205,7 +208,27 @@ describe("dictation transcript behavior", () => {
 
     expect(actions).toEqual([
       "replace:typed context spoken prompt",
-      "submit:typed context spoken prompt:interrupt",
+      "submit:typed context spoken prompt:interrupt:spoken",
+    ]);
+  });
+
+  it("queues an auto-sent transcript as spoken", () => {
+    const actions: string[] = [];
+
+    applyDictationTranscript(
+      "spoken prompt",
+      transcriptContext(actions, {
+        defaultSendBehavior: "queue",
+        isAgentRunning: true,
+        onQueue: (payload) =>
+          actions.push(`queue:${payload.text}${payload.spoken ? ":spoken" : ""}`),
+      }),
+    );
+
+    expect(actions).toEqual([
+      "replace:typed context spoken prompt",
+      "queue:typed context spoken prompt:spoken",
+      "replace:",
     ]);
   });
 
@@ -219,7 +242,7 @@ describe("dictation transcript behavior", () => {
 
     expect(actions).toEqual([
       "replace:typed context spoken prompt",
-      "submit:typed context spoken prompt:steer",
+      "submit:typed context spoken prompt:steer:spoken",
     ]);
   });
 });

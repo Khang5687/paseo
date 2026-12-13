@@ -25,6 +25,7 @@ import {
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type {
   AgentPermissionRequest,
   AgentOptionControl,
@@ -558,7 +559,10 @@ export function selectAgentTimelineState(
   return items.length > 0 ? { status: "painted", items } : { status: "cold" };
 }
 
-/** Text of the loaded user messages, newest first, with back-to-back repeats collapsed. */
+/**
+ * Text of the loaded user messages, newest first, with back-to-back repeats collapsed. A spoken
+ * message gives its words, without the spoken-input tag.
+ */
 export function selectAgentSentMessages(
   session: SessionState | undefined,
   agentId: string,
@@ -571,9 +575,11 @@ export function selectAgentSentMessages(
   const messages: string[] = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (item.kind !== "user_message" || item.text.trim().length === 0) continue;
-    if (messages[messages.length - 1] === item.text) continue;
-    messages.push(item.text);
+    if (item.kind !== "user_message") continue;
+    const text = unwrapSpokenInput(item.text) ?? item.text;
+    if (text.trim().length === 0) continue;
+    if (messages[messages.length - 1] === text) continue;
+    messages.push(text);
   }
   return messages;
 }

@@ -7,6 +7,7 @@ import {
   createMessageReceiptsStub,
   createTestCreationService,
 } from "./test-utils/session-stubs.js";
+import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
 import { execSync } from "child_process";
 import {
   existsSync,
@@ -95,7 +96,7 @@ interface SessionHandlerInternals {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: unknown[],
     runOptions?: unknown,
-    options?: { spokenInput?: boolean },
+    options?: { spokenInput?: SpokenInputSource },
   ): Promise<{ ok: true } | { ok: false; error: string }>;
   handleCheckoutMergeRequest(params: unknown): Promise<unknown>;
   handleCheckoutMergeFromBaseRequest(params: unknown): Promise<unknown>;
@@ -175,11 +176,14 @@ test("a spoken message steers a running turn and never replaces it", async () =>
     undefined,
     undefined,
     undefined,
-    { spokenInput: true },
+    { spokenInput: "voice" },
   );
 
   expect(result).toEqual({ ok: true });
   expect(steerOrReplaceActiveTurn).toHaveBeenCalledTimes(1);
+  expect(steerOrReplaceActiveTurn.mock.calls[0]).toContain(
+    wrapSpokenInput("also check the logs", "voice"),
+  );
   expect(replaceAgentRun).not.toHaveBeenCalled();
   expect(cancelAgentRun).not.toHaveBeenCalled();
 });

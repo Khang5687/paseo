@@ -1646,6 +1646,7 @@ function ComposerContentImpl({
         text: string,
         attachments: ComposerAttachment[],
         activeTurnBehavior: "interrupt" | "steer",
+        spoken: boolean,
       ) => Promise<void>)
     | null
   >(null);
@@ -1769,8 +1770,11 @@ function ComposerContentImpl({
       text: string,
       submitAttachments: ComposerAttachment[],
       activeTurnBehavior: ActiveTurnBehavior = sendNowBehavior,
+      spoken = false,
     ) => {
       onMessageSent?.();
+      // A parent-managed submit (new chat, new workspace, terminal launch) gets the words as
+      // typed: its text may become a title or a command.
       if (onSubmitMessageRef.current) {
         await onSubmitMessageRef.current({ text, attachments: submitAttachments, cwd });
         return;
@@ -1783,6 +1787,7 @@ function ComposerContentImpl({
         text,
         submitAttachments,
         activeTurnBehavior,
+        spoken,
       );
     },
     [sendNowBehavior, cwd, onMessageSent, t],
@@ -1798,6 +1803,7 @@ function ComposerContentImpl({
       text: string,
       sendAttachments: ComposerAttachment[],
       activeTurnBehavior: "interrupt" | "steer",
+      spoken: boolean,
     ) => {
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -1816,6 +1822,7 @@ function ComposerContentImpl({
           client,
           agentId: targetAgentId,
           text,
+          spoken,
           attachments: sendAttachments,
           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
             supportsForgeAttachments: supportsForgeSearch,
@@ -1907,7 +1914,7 @@ function ComposerContentImpl({
   const hasAgent = agentState.status !== null;
 
   const enqueueMessage = useCallback(
-    async (text: string, queuedAttachments: ComposerAttachment[]) => {
+    async (text: string, queuedAttachments: ComposerAttachment[], spoken: boolean) => {
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
@@ -1916,6 +1923,7 @@ function ComposerContentImpl({
         client,
         agentId: targetAgentId,
         text,
+        spoken,
         attachments: queuedAttachments,
         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
           supportsForgeAttachments: supportsForgeSearch,
@@ -1937,6 +1945,7 @@ function ComposerContentImpl({
       outgoingAttachments: ComposerAttachment[],
       forceSend?: boolean,
       activeTurnBehavior?: ActiveTurnBehavior,
+      spoken = false,
     ) => {
       const result = await submitAgentInput({
         message: outgoingMessage,
@@ -1953,17 +1962,21 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
-          await enqueueMessage(queuedText, queuedAttachments);
+          await enqueueMessage(queuedText, queuedAttachments, spoken);
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(submitAttachments);
           }
-          await submitMessage(submitText, submitAttachments, activeTurnBehavior);
+          await submitMessage(submitText, submitAttachments, activeTurnBehavior, spoken);
         },
         clearDraft,
         getDraftRevision,
-        setUserInput: replaceUserInput,
+        setUserInput: (text) => {
+          replaceUserInput(text);
+          // A failed send hands the words back; sending them again still says they were spoken.
+          if (spoken && text) messageInputRef.current?.markSpoken();
+        },
         setAttachments: (nextAttachments) => {
           setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
         },
@@ -2021,6 +2034,7 @@ function ComposerContentImpl({
         outgoingAttachments,
         payload.forceSend,
         payload.activeTurnBehavior,
+        payload.spoken,
       );
     },
     [
@@ -2266,6 +2280,7 @@ function ComposerContentImpl({
   const handleRestoreQueuedMessage = useCallback(
     (message: RestoredQueuedMessage) => {
       replaceUserInput(message.text);
+      if (message.spoken) messageInputRef.current?.markSpoken();
       setSelectedAttachments(message.attachments);
       if (message.providerSwitch) {
         useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
@@ -2290,7 +2305,13 @@ function ComposerContentImpl({
       const outgoingAttachments = buildOutgoingAttachments(attachments);
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
       setIsEditingQueuedMessage(false);
-      void sendMessageWithContent(payload.text, outgoingAttachments);
+      void sendMessageWithContent(
+        payload.text,
+        outgoingAttachments,
+        undefined,
+        undefined,
+        payload.spoken,
+      );
     },
     [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],
   );

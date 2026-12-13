@@ -3,6 +3,7 @@ import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attac
 import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { isLeadingSlashCommand } from "@getpaseo/protocol/timeline-turn";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import type { SyncClient } from "@/sync";
 import type {
@@ -207,6 +208,8 @@ export interface DispatchComposerAgentMessageInput {
   client: ComposerSendClient;
   agentId: string;
   text: string;
+  /** Some of the text came from the message box mic: the agent gets it in the spoken-input tag. */
+  spoken?: boolean;
   attachments: ComposerAttachment[];
   attachmentSubmitFormat?: ComposerAttachmentSubmitFormat;
   uploadImages?: (images: AttachmentMetadata[]) => Promise<UploadedFileAttachment[] | undefined>;
@@ -247,6 +250,11 @@ function buildPendingProviderSwitch(
     toModel: input.stagedProviderSwitch.model,
     timestamp,
   });
+}
+
+/** Send and queue both wrap dictated words, so the agent knows they may be misheard. */
+function agentMessageText(text: string, spoken: boolean | undefined): string {
+  return spoken && text.trim() ? wrapSpokenInput(text, "dictation") : text;
 }
 
 function isQueuedDeliveryResult(result: unknown): boolean {
@@ -303,6 +311,7 @@ export async function dispatchComposerAgentMessage(
   });
   const clientMessageId = generateMessageId();
   const timestamp = new Date();
+  const text = agentMessageText(input.text, input.spoken);
   const sent = separateUploadedImages(wirePayload.attachments);
   const optimisticTurnId = resolveOptimisticSteerTurnId({
     activeTurnBehavior: input.activeTurnBehavior,
@@ -313,7 +322,7 @@ export async function dispatchComposerAgentMessage(
   });
   const userMessage = createUserMessage({
     clientMessageId,
-    text: input.text,
+    text,
     timestamp,
     images: [...wirePayload.images, ...sent.images],
     attachments: sent.attachments,
@@ -334,7 +343,7 @@ export async function dispatchComposerAgentMessage(
         modeId: input.stagedProviderSwitch.modeId,
         thinkingOptionId: input.stagedProviderSwitch.thinkingOptionId,
         providerOptions: input.stagedProviderSwitch.providerOptions,
-        text: input.text,
+        text,
         messageId: clientMessageId,
         ...(imagePayload.images ? { images: imagePayload.images } : {}),
         attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
@@ -350,7 +359,7 @@ export async function dispatchComposerAgentMessage(
     }
     const delivery = await sendAndConfirm(
       () =>
-        input.client.sendAgentMessage(input.agentId, input.text, {
+        input.client.sendAgentMessage(input.agentId, text, {
           messageId: clientMessageId,
           ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
           ...(imagePayload.images ? { images: imagePayload.images } : {}),
@@ -469,8 +478,9 @@ export async function enqueueComposerAgentMessage(
     | "onProviderSwitchCommitted"
   > & { onProviderSwitchQueued?: () => void },
 ): Promise<void> {
-  const text = input.text.trim();
-  if (!text && input.attachments.length === 0) return;
+  const trimmed = input.text.trim();
+  if (!trimmed && input.attachments.length === 0) return;
+  const text = agentMessageText(trimmed, input.spoken);
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });

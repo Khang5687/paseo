@@ -10,6 +10,11 @@ export interface MessagePayload {
   forceSend?: boolean;
   /** How a send lands on a running turn; the send action that produced it decides. */
   activeTurnBehavior?: ActiveTurnBehavior;
+  /**
+   * Some of the text came from the message box mic. A chat send wraps it in the spoken-input tag
+   * so the agent knows words may be misheard.
+   */
+  spoken?: boolean;
 }
 
 /**
