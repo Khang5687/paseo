@@ -2,7 +2,7 @@
 
 A message with photos survives a lost connection and the app leaving the screen. The send is saved on the device before the first upload, retried by itself, and kept running after Home. The user never presses Send twice.
 
-Code: `packages/app/src/composer/outbox/` and the native module `packages/app/modules/paseo-send-keep-alive/`. Settings > Sending > "Keep sending photos in the background" turns all of it off; off means one inline try, as before.
+Code: `packages/app/src/composer/outbox/` and the native module `packages/app/modules/paseo-send-keep-alive/`. Settings > Chat & panes > Sending > "Keep sending photos in the background" turns all of it off; off means one inline try, as before.
 
 ## Why it was needed
 
@@ -41,13 +41,16 @@ A send cut off by the app being killed resumes at the next launch (`startSendOut
 
 ## Check route
 
-Android emulator or phone, fork APK, paired with a dev daemon:
+Android emulator or phone, fork APK, paired with a dev daemon (`PASEO_NODE_ENV=development` gives the `mock` provider, so no model is called):
 
-1. Open a chat, attach 4 large photos (several MB each). To slow the upload, throttle the link: `adb -s emulator-5554 emu network speed gsm` (restore with `full`).
-2. Press Send. The composer shows "Sending 1 of 4 photos…", counting up.
-3. Within a second press Home. About 10 s later the notice "Sending 4 photos to <chat>" appears in the shade.
-4. Wait 30 s, open the app. The message is in the chat once, with 4 photos, and no error. The notice is gone.
-5. Repeat with the daemon stopped after Send: the line keeps showing; start the daemon within 5 minutes and the message goes once. Leave it stopped for 5 minutes with the app open: the message comes back with "Not sent: the host has been offline for 5 minutes." and Retry.
-6. Settings > Sending > turn off "Keep sending photos in the background": step 3 ends in the old transport error.
+1. Slow the link so a send takes about a minute: put a rate-limited TCP proxy (about 300 KB/s each way) in front of the daemon, `adb -s emulator-5554 reverse tcp:<proxy port> tcp:<proxy port>`, and connect the app to `localhost:<proxy port>`.
+2. Open a chat, attach 4 photos of about 4 MB each. Wait about 30 s: the draft sync uploads its own copy of the photos, and starting earlier halves the send's speed.
+3. Press Send. The composer shows "Sending 1 of 4 photos…", counting up.
+4. Within a second press Home. About 10 s later the notice "Sending 4 photos to <chat>" appears in the shade.
+5. Stay away 100 s; the host gets the message while the app is in the background (`timeline_rows` in the dev home's `paseo.db`). Open the app: the message is in the chat once, with 4 photos, no error, and the notice is gone.
+6. Drop the proxy's sockets mid-send, or `am force-stop` the app mid-send and open it again: the send goes on, each photo is stored once on the host, the message arrives once.
+7. Settings > Chat & panes > Sending, turn off "Keep sending photos in the background", repeat steps 3 to 5: nothing uploads while away, and the app comes back with "Transport closed (code 1006)". Away only 30 s, the old path finished late without an error in our run, so stay away long enough.
 
-Unit tests: `packages/app/src/composer/outbox/deliver.test.ts` (resume after a drop, no double send, offline limit, real failures) and the to-send list cases in `packages/app/src/composer/actions.test.ts`.
+The 5-minute offline limit is covered by the unit tests, not by this route.
+
+Unit tests: `packages/app/src/composer/outbox/deliver.test.ts` (resume after a drop, no double send, offline limit, real failures), the to-send list cases in `packages/app/src/composer/actions.test.ts`, and the socket hold in `packages/app/src/runtime/host-runtime.test.ts`.
