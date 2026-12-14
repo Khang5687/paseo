@@ -1,0 +1,11 @@
+{
+  "pr": 338,
+  "title": "test(app): repair fork specs that fail on main",
+  "tests": ["packages/app/src/components/sidebar/phone/internal/floating-controls.browser.test.tsx"],
+  "e2e": [
+    "packages/app/e2e/browser/plugin-sidebar-items.spec.ts",
+    "packages/app/e2e/browser/sidebar-nav-settings.spec.ts",
+    "packages/app/e2e/browser/sidebar-settings-places.spec.ts",
+    "packages/app/e2e/browser/usage-modal.spec.ts"
+  ]
+}

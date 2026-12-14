@@ -231,6 +231,9 @@ export async function startIsolatedHostDaemon(
       cwd: serverDir,
       env: withDisabledE2ESpeechEnv({
         ...process.env,
+        // Fork: without this the daemon reads the build host's real feed
+        // (~/.paseo-fork-build/updates.json) and the sidebar grows an "Update available" card.
+        PASEO_FORK_UPDATES_FEED: path.join(paseoHome, "fork-updates-feed.json"),
         ...options.environment,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,

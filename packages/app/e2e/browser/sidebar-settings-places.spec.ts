@@ -147,7 +147,8 @@ test.describe("Settings › Sidebar lists the places of the layout on screen", (
       );
     });
     await openSidebarSettings(page);
-    await expectPlaceCards(page, []);
+    // Fork: Notes, Spend, Agent usage and Saved on this device live in More on a phone.
+    await expectPlaceCards(page, ["more"]);
     await qaScreenshot(page, "phone-stock-settings");
 
     await openPhoneSidebar(page, workspaceId);
@@ -160,12 +161,13 @@ test.describe("Settings › Sidebar lists the places of the layout on screen", (
 
     await page.setViewportSize(DESKTOP);
     await openSidebarSettings(page);
-    await expectPlaceCards(page, ["footer"]);
+    // Fork: on desktop the same rows sit above the list, so the Header card lists them.
+    await expectPlaceCards(page, ["header", "footer"]);
     await qaScreenshot(page, "desktop-stock-settings");
 
     // Crossing the width class switches the page with the sidebar, without a reload.
     await page.setViewportSize(PHONE);
-    await expectPlaceCards(page, []);
+    await expectPlaceCards(page, ["more"]);
   });
 
   test("one header plugin adds a Plugins card", async ({ page }) => {
@@ -174,7 +176,7 @@ test.describe("Settings › Sidebar lists the places of the layout on screen", (
     await gotoWorkspace(page, workspaceId);
     await approveClientPluginsInUi(page, [INBOX]);
     await openSidebarSettings(page);
-    await expectPlaceCards(page, ["plugins"]);
+    await expectPlaceCards(page, ["plugins", "more"]);
     // One pill has nothing to reorder, so its row has no arrows.
     await expect(placeCard(page, "plugins").getByTestId(/^sidebar-nav-move-/)).toHaveCount(0);
     await qaScreenshot(page, "phone-one-plugin-settings");
