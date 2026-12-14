@@ -3461,6 +3461,7 @@ describe("create_agent MCP tool", () => {
       isolation: "managed",
       title: "Standalone work",
       metadata: { notes: "kept" },
+      detail: "full",
     });
     expect(managedCalls).toEqual([{ title: "Standalone work", metadata: { notes: "kept" } }]);
     expect(created.structuredContent).toMatchObject({
@@ -3527,6 +3528,7 @@ describe("create_agent MCP tool", () => {
       const created = await invokeToolWithParsedInput(registeredTool(server, "create_workspace"), {
         isolation: "local",
         title: "Sibling inside managed dir",
+        detail: "full",
       });
       expect(created.structuredContent).toMatchObject({
         projectId: null,

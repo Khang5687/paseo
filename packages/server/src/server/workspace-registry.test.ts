@@ -514,7 +514,7 @@ describe("workspace registries", () => {
 
   test("loads a workspace record that still carries the removed settledAt field", async () => {
     // Daemons that shipped the Settle feature wrote `settledAt` on workspace records.
-    const filePath = path.join(tmpDir, "projects", "workspaces.json");
+    const filePath = path.join(tmpDir, "projects", "workspaces.v2.json");
     mkdirSync(path.dirname(filePath), { recursive: true });
     const record = createPersistedWorkspaceRecord({
       workspaceId: "/tmp/repo",
