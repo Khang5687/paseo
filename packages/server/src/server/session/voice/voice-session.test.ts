@@ -1164,6 +1164,24 @@ describe("VoiceSession stop words while the agent speaks", () => {
     await voiceSession.cleanup();
   });
 
+  test("the trace says when the phone's wake word failed, only while voice is on", async () => {
+    const trace = new MemoryTraceStore();
+    const { voiceSession } = createVoiceSession(playedTts, { trace });
+
+    voiceSession.handleWakeWordError("score: java.lang.IllegalStateException: boom");
+    expect(trace.all("wake.error")).toEqual([]);
+
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+    voiceSession.handleWakeWordError("score: java.lang.IllegalStateException: boom");
+    expect(trace.all("wake.error")).toEqual([
+      expect.objectContaining({
+        agentId: VOICE_AGENT_ID,
+        message: "score: java.lang.IllegalStateException: boom",
+      }),
+    ]);
+    await voiceSession.cleanup();
+  });
+
   test("two words over its voice are noise: ignored, never sent", async () => {
     vi.useFakeTimers();
     const trace = new MemoryTraceStore();

@@ -43,6 +43,16 @@ class WakeWordDetector(private val context: Context) {
 
     var onHit: ((Hit) -> Unit)? = null
 
+    /**
+     * Scoring threw: the detector has turned itself off. Called on the scoring thread, once per
+     * start. A JNI abort (a stripped ONNX Runtime class) kills the process before this can run.
+     */
+    var onError: ((String) -> Unit)? = null
+
+    /** Why the last start or scoring run failed; null until one does. */
+    @Volatile var lastError: String? = null
+        private set
+
     @Volatile var threshold = 0.5f
     @Volatile var enabled = false
         private set
@@ -79,8 +89,12 @@ class WakeWordDetector(private val context: Context) {
         if (enabled) return true
         try {
             if (melSession == null) loadModels()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Throwable, not Exception: a missing native library or class is an Error
+            // (UnsatisfiedLinkError, NoClassDefFoundError) and would kill the JS thread.
             Log.e(TAG, "Wake word models failed to load", e)
+            lastError = describe("load", e)
+            release()
             return false
         }
         generation += 1
@@ -163,6 +177,22 @@ class WakeWordDetector(private val context: Context) {
         }
     }
 
+    private fun describe(step: String, e: Throwable): String =
+        "$step: ${e.javaClass.name}: ${e.message ?: "no message"}"
+
+    /** Scoring failed on the scoring thread: turn the detector off and tell the app, once per run. */
+    private fun fail(runGeneration: Int, e: Throwable) {
+        val message = synchronized(this) {
+            if (runGeneration != generation || !enabled) return
+            Log.e(TAG, "Wake word scoring failed; turning the wake word off", e)
+            describe("score", e).also {
+                lastError = it
+                stop()
+            }
+        }
+        onError?.invoke(message)
+    }
+
     private fun loadModels() {
         val ortEnv = OrtEnvironment.getEnvironment()
         val options = OrtSession.SessionOptions().apply {
@@ -243,8 +273,8 @@ class WakeWordDetector(private val context: Context) {
                 )
                 onHit?.invoke(Hit(score, lagMs))
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Wake word scoring failed", e)
+        } catch (e: Throwable) {
+            fail(runGeneration, e)
         } finally {
             val elapsed = System.nanoTime() - started
             synchronized(this) {

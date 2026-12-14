@@ -12,35 +12,46 @@ export function isWakeWordSupported(): boolean {
 }
 
 export function createWakeWordDetector(): WakeWordDetector {
-  let subscription: { remove(): void } | null = null;
+  let subscriptions: { remove(): void }[] = [];
   let threshold = 0.5;
+
+  function unsubscribe(): void {
+    for (const subscription of subscriptions) subscription.remove();
+    subscriptions = [];
+  }
 
   return {
     async start(options) {
       if (!isWakeWordSupported()) return false;
       const native = nativeModule();
       threshold = options.threshold;
-      subscription?.remove();
-      subscription = null;
-      const listener = native.addExpoTwoWayAudioEventListener("onWakeWord", (event) => {
-        options.onHit({ score: event.score, lagMs: event.lagMs });
-      });
+      unsubscribe();
+      const listeners = [
+        native.addExpoTwoWayAudioEventListener("onWakeWord", (event) => {
+          options.onHit({ score: event.score, lagMs: event.lagMs });
+        }),
+        // Scoring threw; the native detector has already turned itself off.
+        native.addExpoTwoWayAudioEventListener("onWakeWordError", (event) => {
+          unsubscribe();
+          options.onError(event.message);
+        }),
+      ];
       if (!native.setWakeWord(true, threshold)) {
-        listener.remove();
+        for (const listener of listeners) listener.remove();
+        options.onError(native.getWakeWordError() ?? "the wake word did not start");
         return false;
       }
-      subscription = listener;
+      subscriptions = listeners;
       return true;
     },
     stop() {
-      subscription?.remove();
-      subscription = null;
+      unsubscribe();
       if (isWakeWordSupported()) nativeModule().setWakeWord(false, threshold);
     },
     feed() {},
     setThreshold(next) {
       threshold = next;
-      if (subscription) nativeModule().setWakeWord(true, next);
+      if (subscriptions.length > 0) nativeModule().setWakeWord(true, next);
     },
   };
 }

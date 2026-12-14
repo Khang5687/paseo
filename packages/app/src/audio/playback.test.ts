@@ -120,6 +120,7 @@ test("ending the voice waiting cue leaves a plugin's active audio playing", asyn
     abortRequest: async () => {},
     wake: async () => {},
     reportCapture: async () => {},
+    reportWakeWordError: async () => {},
     setAssistantAudioPlaying: () => {},
   });
   try {

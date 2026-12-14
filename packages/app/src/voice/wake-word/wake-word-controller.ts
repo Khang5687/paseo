@@ -21,6 +21,11 @@ export interface WakeWordControllerDeps {
   wake(): void;
   /** Send held audio the way a capture chunk is sent. */
   send(pcm: Uint8Array): void;
+  /**
+   * The detector failed and is off until voice stops or mutes; the mic keeps working and a tap
+   * still wakes it. Tell the daemon (`voice.wake_error`).
+   */
+  reportError(message: string): void;
   now?(): number;
 }
 
@@ -42,6 +47,9 @@ export function createWakeWordController(deps: WakeWordControllerDeps): WakeWord
   let daemonHolding = false;
   let wokeAt: number | null = null;
   let generation = 0;
+  // A failed detector stays off until it is turned off, so one broken model is one report, not
+  // one per voice state change.
+  let failed = false;
 
   function holding(): boolean {
     if (!daemonHolding) return false;
@@ -61,10 +69,21 @@ export function createWakeWordController(deps: WakeWordControllerDeps): WakeWord
     if (pcm.byteLength > 0) deps.send(pcm);
   }
 
+  function onError(run: number, message: string): void {
+    if (run !== generation || failed) return;
+    failed = true;
+    enabled = false;
+    deps.detector.stop();
+    replay.clear();
+    deps.reportError(message);
+  }
+
   return {
     async setEnabled(next, nextThreshold) {
       const thresholdChanged = nextThreshold !== threshold;
       threshold = nextThreshold;
+      if (!next) failed = false;
+      if (next && failed) return;
       if (next === enabled) {
         if (enabled && thresholdChanged) deps.detector.setThreshold(threshold);
         return;
@@ -76,7 +95,11 @@ export function createWakeWordController(deps: WakeWordControllerDeps): WakeWord
         replay.clear();
         return;
       }
-      const started = await deps.detector.start({ threshold, onHit });
+      const started = await deps.detector.start({
+        threshold,
+        onHit,
+        onError: (message) => onError(run, message),
+      });
       if (run !== generation) return;
       if (!started) enabled = false;
     },

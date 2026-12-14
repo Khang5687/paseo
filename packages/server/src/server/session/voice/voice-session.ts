@@ -2536,6 +2536,16 @@ export class VoiceSession {
   }
 
   /**
+   * The device's wake word detector failed and is off until voice restarts. The mic keeps its
+   * flow: a tap still wakes it. Traced so a wake word that "stopped hearing" can be explained.
+   */
+  handleWakeWordError(message: string): void {
+    if (!this.isVoiceMode) return;
+    this.sessionLogger.warn({ wakeWordError: message }, "Device wake word failed");
+    this.trace.event("wake.error", { message }, { turn: null });
+  }
+
+  /**
    * The wake word or a tap opens a sleeping mic, and stops the agent's voice if it is speaking
    * (the app stops its own player first). The soft cue plays when the mic was closed or the voice
    * was cut, so the owner hears that it is listening.

@@ -14,8 +14,11 @@ function setup(options: { starts?: boolean } = {}) {
   const sent: Uint8Array[] = [];
   let wakes = 0;
   let clock = 0;
+  let starts = 0;
+  const errors: string[] = [];
   const detector: WakeWordDetector = {
     async start(next) {
+      starts += 1;
       detectorOptions = next;
       return options.starts ?? true;
     },
@@ -33,14 +36,19 @@ function setup(options: { starts?: boolean } = {}) {
       wakes += 1;
     },
     send: (pcm) => sent.push(pcm),
+    reportError: (message) => errors.push(message),
     now: () => clock,
   });
   return {
     controller,
     fed,
     sent,
+    errors,
+    starts: () => starts,
     wakes: () => wakes,
     hit: (lagMs: number) => detectorOptions!.onHit({ score: 0.9, lagMs }),
+    fail: (message: string) => detectorOptions!.onError(message),
+    options: () => detectorOptions,
     advance: (ms: number) => {
       clock += ms;
     },
@@ -108,6 +116,43 @@ describe("wake word controller", () => {
 
     expect(t.wakes()).toBe(1);
     expect(t.sent).toHaveLength(0);
+  });
+
+  it("after a scoring failure stops the detector, reports once, and stays off until voice stops", async () => {
+    const t = setup();
+    await t.controller.setEnabled(true, 0.3);
+    t.controller.setHolding(true);
+    t.fail("score: java.lang.IllegalStateException: boom");
+
+    expect(t.errors).toEqual(["score: java.lang.IllegalStateException: boom"]);
+    // The mic keeps its flow: capture is still held for the sleeping daemon, nothing is scored.
+    expect(t.controller.handleCapture(pcmOfMs(100, 1))).toBe(true);
+    expect(t.fed).toHaveLength(0);
+
+    // Voice state changes do not restart a broken detector or report again.
+    await t.controller.setEnabled(true, 0.3);
+    await t.controller.setEnabled(true, 0.5);
+    expect(t.starts()).toBe(1);
+    expect(t.errors).toHaveLength(1);
+
+    // Voice off and on again gives it another try.
+    await t.controller.setEnabled(false, 0.5);
+    await t.controller.setEnabled(true, 0.5);
+    expect(t.starts()).toBe(2);
+  });
+
+  it("ignores a failure from an earlier run once voice restarted", async () => {
+    const t = setup();
+    await t.controller.setEnabled(true, 0.3);
+    const staleOnError = t.options()!.onError;
+    await t.controller.setEnabled(false, 0.3);
+    await t.controller.setEnabled(true, 0.3);
+
+    staleOnError("late");
+
+    expect(t.errors).toEqual([]);
+    t.controller.handleCapture(pcmOfMs(100, 1));
+    expect(t.fed).toHaveLength(1);
   });
 
   it("does not run the detector when it cannot start", async () => {

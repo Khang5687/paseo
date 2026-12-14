@@ -240,6 +240,7 @@ const INBOUND_PERMISSION = {
   "voice.attach_media.response": "workspace.write",
   "voice.wake": "workspace.write",
   "voice.capture": "workspace.write",
+  "voice.wake_error": "workspace.write",
   shutdown_server_request: "daemon.manage",
   start_workspace_script_request: "workspace.write",
   stash_list_request: "workspace.read",

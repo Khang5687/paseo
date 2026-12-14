@@ -3911,6 +3911,7 @@ export class Session {
       case "voice.attach_media.response":
       case "voice.wake":
       case "voice.capture":
+      case "voice.wake_error":
       case "dictation_stream_start":
       case "dictation_stream_chunk":
       case "dictation_stream_finish":
