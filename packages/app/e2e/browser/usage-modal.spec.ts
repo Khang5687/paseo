@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -36,6 +37,7 @@ import {
   openUsageSources,
   closeUsageOptions,
   pickUsageHost,
+  resizeSidebarTo,
   usageModalHost,
   dragUsageCardAbove,
   recordUsageCardPositionsAfterRelease,
@@ -50,8 +52,16 @@ import {
 } from "../support/helpers/usage-sidebar-item";
 
 const emptyHome = path.join(tmpdir(), `paseo-usage-empty-${randomUUID()}`);
+// A Codex login is shown by default only while the Codex CLI is installed. CI installs it; a host
+// without it would start the Codex windows hidden, so the daemon gets a stand-in `codex`.
+const fakeCodexBin = path.join(tmpdir(), `paseo-usage-codex-bin-${randomUUID()}`);
+mkdirSync(fakeCodexBin, { recursive: true });
+writeFileSync(path.join(fakeCodexBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.105.0'\n", {
+  mode: 0o755,
+});
 test.use({
   e2eDaemonEnvironment: {
+    PATH: `${fakeCodexBin}${path.delimiter}${process.env.PATH ?? ""}`,
     HOME: emptyHome,
     USERPROFILE: emptyHome,
     CODEX_HOME: emptyHome,
@@ -71,6 +81,8 @@ test.use({
     MINIMAX_API_KEY: "",
     ZAI_API_KEY: "",
     GLM_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    OPENROUTER_MANAGEMENT_KEY: "",
   },
 });
 
@@ -243,7 +255,10 @@ test.describe("usage modal", () => {
       ],
     });
     await gotoAppShell(page);
-    // Three Weekly labels overflow the summary, so it falls back to compact shorthands.
+    // Three Weekly labels overflow the summary, so it falls back to compact shorthands. A narrower
+    // sidebar makes them overflow whatever font the host has; at the default width whether they fit
+    // depends on the host's sans-serif font.
+    await resizeSidebarTo(page, 280);
     await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
     await openUsageFromItem(page);
     await expectUsageCardOrder(page, ["alpha:a", "beta:home", "beta:work"]);

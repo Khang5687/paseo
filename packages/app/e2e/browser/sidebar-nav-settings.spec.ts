@@ -127,19 +127,20 @@ test.describe("Sidebar items in Appearance settings", () => {
     ).toBeVisible();
     await expect(page.locator('[data-testid="sidebar-schedules"]:visible')).toBeVisible();
     await expect(page.locator('[data-testid="sidebar-nav-drag-strip"]:visible')).toHaveCount(0);
-    await expect(page.locator('[data-testid="sidebar-nav-separator"]:visible')).toHaveCount(0);
+    // Fork: Notes, Spend and Agent usage are rows above the list, so the divider below them shows.
+    await expect(page.locator('[data-testid="sidebar-nav-separator"]:visible')).toHaveCount(1);
 
-    // Fork: Notes and Spend stay rows above the list, so the Header section lists them.
-    await test.step("the Header section lists Notes and Spend", async () => {
+    // Fork: Notes, Spend and Agent usage stay rows above the list, so the Header section lists them.
+    await test.step("the Header section lists Notes, Spend and Agent usage", async () => {
       await openSidebarNavSettings(page);
       await expect(page.getByTestId("sidebar-nav-section-footer")).toBeVisible();
-      await expectSidebarNavSettingsOrder(page, ["notes", "spend"]);
+      await expectSidebarNavSettingsOrder(page, ["notes", "spend", "agent-usage"]);
       await expectSidebarNavSettingsRow(page, { key: "spend", label: "Spend", visible: true });
     });
 
     await test.step("moving Spend up lifts it above Notes in the sidebar", async () => {
       await moveSidebarNavItemUp(page, "spend");
-      await expectSidebarNavSettingsOrder(page, ["spend", "notes"]);
+      await expectSidebarNavSettingsOrder(page, ["spend", "notes", "agent-usage"]);
       await leaveSettings(page);
       await expectSidebarOrder(page, ["spend", "notes"]);
     });
@@ -163,9 +164,10 @@ test.describe("Sidebar items in Appearance settings", () => {
       { key: "history", visible: true },
       { key: "search", visible: false },
       { key: "schedules", visible: false },
-      // Fork: Notes and Spend are top-level items too.
+      // Fork: Notes, Spend and Agent usage are top-level items too.
       { key: "notes", visible: false },
       { key: "spend", visible: false },
+      { key: "agent-usage", visible: false },
     ]);
     await gotoAppShell(page);
 
