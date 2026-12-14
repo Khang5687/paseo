@@ -6,7 +6,14 @@ Code: `packages/app/src/composer/outbox/` and the native module `packages/app/mo
 
 ## Why it was needed
 
-On Android, Home pauses the React Native host. React Native then stops JS timers, so the connection's 10 s ping stops; the daemon closes the socket when its 45 s lease runs out, and an upload in flight dies with "Transport closed" or "Connection aborted". The composer showed that error and handed the message back.
+Two things closed the connection under an upload once the app left the screen:
+
+- The app itself closes host sockets 10 s after it leaves the screen on phones (`NATIVE_BACKGROUND_POLICY` in `packages/app/src/runtime/host-runtime.ts`), to save battery.
+- On Android, Home pauses the React Native host, and React Native stops JS timers. The connection's 10 s ping stops, and the daemon closes the socket when its 45 s lease runs out.
+
+The upload in flight died with "Client suspended", "Transport closed" or "Connection aborted", and the composer handed the message back with that error.
+
+While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); the 10 s suspend starts from when it is done.
 
 ## The to-send list
 

@@ -2,6 +2,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { readAttachmentBytes } from "@/attachments/service";
 import { getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import { i18n } from "@/i18n/i18next";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { ComposerOutbox } from "@/composer/actions";
 import type { MessageDelivery } from "@/composer/submission/delivery";
@@ -19,6 +20,7 @@ export type { OutboxEntry } from "./model";
 
 const running = new Map<string, OutboxEntry>();
 const idleWaiters = new Set<() => void>();
+let releaseSockets: (() => void) | null = null;
 
 function toOutboxClient(client: DaemonClient, serverId: string): OutboxClient {
   return {
@@ -102,10 +104,14 @@ function whenOutboxIdle(): Promise<void> {
 function refreshKeepAlive(): void {
   if (running.size === 0) {
     stopSendKeepAlive();
+    releaseSockets?.();
+    releaseSockets = null;
     for (const resolve of idleWaiters) resolve();
     idleWaiters.clear();
     return;
   }
+  // The phone closes host sockets 10 s after the app leaves the screen; not while photos upload.
+  releaseSockets ??= getHostRuntimeStore().holdSocketsOpen();
   const entries = [...running.values()];
   const photos = entries.reduce((sum, entry) => sum + countOutboxPhotos(entry), 0);
   const first = entries[0]!;
