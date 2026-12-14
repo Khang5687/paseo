@@ -17,7 +17,7 @@ const apk = vi.hoisted(() => ({
 }));
 vi.mock("../../modules/paseo-apk-download", () => ({ apkDownloader: apk }));
 
-const MB = 1024 * 1024;
+const MB = 1_000_000;
 const apkUrl =
   "https://github.com/Khang5687/paseo/releases/download/android-updates/Paseo-android-arm64-b2.apk";
 

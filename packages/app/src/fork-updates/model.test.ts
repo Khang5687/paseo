@@ -163,7 +163,12 @@ describe("fork update card", () => {
   });
 
   it("counts the card's download in whole MB once the size is known", () => {
-    const mb = 1024 * 1024;
+    // Decimal, like Android's download notification: the 161,611,279-byte APK reads 162 MB.
+    const mb = 1_000_000;
+    expect(formatForkDownloadedMb({ receivedBytes: 0, totalBytes: 161_611_279 })).toEqual({
+      received: 0,
+      total: 162,
+    });
     expect(formatForkDownloadedMb({ receivedBytes: 141.4 * mb, totalBytes: 190 * mb })).toEqual({
       received: 141,
       total: 190,

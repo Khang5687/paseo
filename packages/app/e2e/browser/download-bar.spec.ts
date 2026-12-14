@@ -50,6 +50,9 @@ test.describe("files sent to this device", () => {
     const composerBox = (await composerLocator(page).boundingBox())!;
     expect(Math.abs(noteBox.y - COMPACT_HEADER_BOTTOM)).toBeLessThan(1);
     expect(noteBox.y + noteBox.height).toBeLessThan(composerBox.y);
+    // The note is a row of its own: the chat starts under it instead of behind it.
+    const chatBox = (await page.getByTestId("agent-chat-scroll").boundingBox())!;
+    expect(chatBox.y).toBeGreaterThanOrEqual(noteBox.y + noteBox.height - 1);
     // Install is for an APK on Android only.
     await expect(page.getByTestId("download-note-install")).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath("sent-file-note.png") });

@@ -68,7 +68,8 @@ export function forkDownloadProgress(input: {
   return { kind: "downloading", percent, receivedBytes: received, totalBytes: total, cancellable };
 }
 
-const MB = 1024 * 1024;
+// Decimal MB, like Android's own download notification.
+const MB = 1_000_000;
 
 /** The card's "141 of 190 MB", in whole MB; null until the size is known. */
 export function formatForkDownloadedMb(
