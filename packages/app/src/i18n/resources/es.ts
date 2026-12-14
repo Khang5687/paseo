@@ -2951,6 +2951,9 @@ export const es: TranslationResources = {
       autoDownload: "Descargar actualizaciones automáticamente",
       autoDownloadHint: "Desactivado: la actualización espera a que toques Descargar ahora.",
       autoDownloadHintMac: "Desactivado: la actualización se descarga cuando tocas Reiniciar.",
+      autoDownloadHintOn: "Activado: la actualización se descarga sola con Wi-Fi.",
+      autoDownloadHintMacOn:
+        "Activado: la actualización se descarga en segundo plano mientras carga.",
     },
     updatedToast: "Actualizado a la compilación {{build}}",
   },

@@ -2920,6 +2920,8 @@ export const en = {
       autoDownload: "Download updates automatically",
       autoDownloadHint: "Off: the update waits until you tap Download now.",
       autoDownloadHintMac: "Off: the update downloads when you tap Restart.",
+      autoDownloadHintOn: "On: the update downloads by itself on Wi-Fi.",
+      autoDownloadHintMacOn: "On: the update downloads in the background while charging.",
     },
     updatedToast: "Updated to build {{build}}",
   },

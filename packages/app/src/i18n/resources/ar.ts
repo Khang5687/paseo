@@ -2900,6 +2900,8 @@ export const ar: TranslationResources = {
       autoDownload: "نزّل التحديثات تلقائيًا",
       autoDownloadHint: "عند الإيقاف: ينتظر التحديث حتى تضغط نزّل الآن.",
       autoDownloadHintMac: "عند الإيقاف: يُنزَّل التحديث عندما تضغط إعادة التشغيل.",
+      autoDownloadHintOn: "عند التشغيل: يُنزَّل التحديث تلقائيًا عبر Wi-Fi.",
+      autoDownloadHintMacOn: "عند التشغيل: يُنزَّل التحديث في الخلفية أثناء الشحن.",
     },
     updatedToast: "تم التحديث إلى البناء {{build}}",
   },

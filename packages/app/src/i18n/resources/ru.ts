@@ -2937,6 +2937,8 @@ export const ru: TranslationResources = {
       autoDownload: "Загружать обновления автоматически",
       autoDownloadHint: "Выкл.: обновление ждёт, пока вы нажмёте «Загрузить сейчас».",
       autoDownloadHintMac: "Выкл.: обновление загружается, когда вы нажмёте «Перезапустить».",
+      autoDownloadHintOn: "Вкл.: обновление загружается само по Wi-Fi.",
+      autoDownloadHintMacOn: "Вкл.: обновление загружается в фоне во время зарядки.",
     },
     updatedToast: "Обновлено до сборки {{build}}",
   },

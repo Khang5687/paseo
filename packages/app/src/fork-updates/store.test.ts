@@ -178,6 +178,72 @@ describe("the phone's update download", () => {
     expect(phone.addSavedFile).toHaveBeenCalledTimes(1);
     expect(phone.apk.start).not.toHaveBeenCalled();
   });
+
+  it("moves to a newer build's GitHub download while the older daemon download still runs", async () => {
+    ownPhone(null);
+    let oldProgress: (received: number, total: number) => void = () => undefined;
+    const old = Promise.withResolvers<{ status: "saved" }>();
+    phone.addSavedFile.mockImplementation(
+      (input: { onProgress: (received: number, total: number) => void }) => {
+        oldProgress = input.onProgress;
+        return old.promise;
+      },
+    );
+    hostConnected(true);
+    const oldSync = syncPhoneDownload({ asked: true });
+    await vi.waitFor(() => expect(phone.addSavedFile).toHaveBeenCalledTimes(1));
+    oldProgress(50, 200);
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "downloading", percent: 25 });
+
+    // Build b3 lands, uploaded to GitHub.
+    const b3Url = apkUrl.replace("b2", "b3");
+    useForkUpdatesStore.setState({
+      source: {
+        serverId: "omen",
+        status: {
+          ...github,
+          newest: {
+            ...newest,
+            id: "b3",
+            path: "/home/k/.paseo-fork-build/b3/Paseo-android-arm64.apk",
+            bytes: 300,
+            url: b3Url,
+          },
+        },
+      },
+    });
+    phone.apk.status.mockResolvedValueOnce(null).mockResolvedValue({
+      state: "running",
+      downloaded: 30,
+      total: 300,
+      reason: 0,
+      contentUri: null,
+    });
+    phone.apk.start.mockResolvedValue(8);
+    void syncPhoneDownload({ asked: true });
+    // Before the fix this waited for b2's download to end.
+    await vi.waitFor(() => expect(phone.apk.start).toHaveBeenCalledTimes(1));
+    expect(phone.apk.start.mock.calls[0]?.[0]).toBe(b3Url);
+    await vi.waitFor(() =>
+      expect(useForkUpdatesStore.getState().download).toEqual({
+        kind: "downloading",
+        percent: 10,
+      }),
+    );
+
+    // b2's download keeps going unseen and its end does not take the card back.
+    oldProgress(150, 200);
+    old.resolve({ status: "saved" });
+    await oldSync;
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "downloading", percent: 10 });
+
+    // Let b3's reader stop.
+    useForkUpdatesStore.setState({ source: null });
+    await vi.waitFor(
+      () => expect(useForkUpdatesStore.getState().download).toEqual({ kind: "none" }),
+      { timeout: 3_000 },
+    );
+  });
 });
 
 describe("fork updates on a Mac that reaches no build host", () => {

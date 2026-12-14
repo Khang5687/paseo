@@ -2954,6 +2954,9 @@ export const fr: TranslationResources = {
       autoDownloadHint: "Désactivé : la mise à jour attend que vous touchiez Télécharger.",
       autoDownloadHintMac:
         "Désactivé : la mise à jour se télécharge quand vous touchez Redémarrer.",
+      autoDownloadHintOn: "Activé : la mise à jour se télécharge toute seule en Wi-Fi.",
+      autoDownloadHintMacOn:
+        "Activé : la mise à jour se télécharge en arrière-plan pendant la charge.",
     },
     updatedToast: "Mis à jour vers le build {{build}}",
   },

@@ -143,7 +143,10 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
     set({ download: { kind: "none" } });
     return;
   }
-  if (get().download.kind === "downloading") return;
+  // A daemon-path download of an older build cannot be stopped; it finishes unseen, and the newer
+  // build goes on now instead of after it.
+  const hostReplaced = hostDownloadPath !== null && hostDownloadPath !== target.apkPath;
+  if (get().download.kind === "downloading" && !hostReplaced) return;
   // A system download outlives the app: one started before a restart is still running or done.
   const system = await readSystemDownload(target);
   if (system && system.kind !== "failed" && !(input.asked && system.kind === "waitingWifi")) {
@@ -203,9 +206,14 @@ async function downloadWithSystem(target: PhoneDownloadTarget, url: string, aske
   await followSystemDownload(target, asked);
 }
 
+// The host APK the running daemon-path download saves; null when none runs.
+let hostDownloadPath: string | null = null;
+
 /** The APK over the daemon connection into Saved, for a build with no GitHub copy. */
 async function downloadFromHost(target: PhoneDownloadTarget, asked: boolean) {
   const { serverId, apkPath } = target;
+  const stillNewest = () => phoneDownloadTarget(get().source)?.apkPath === apkPath;
+  hostDownloadPath = apkPath;
   // Try again right after the connection dropped fails at once ("Transport not connected");
   // give the app its reconnect first.
   if (asked) await waitForHost(serverId);
@@ -215,6 +223,8 @@ async function downloadFromHost(target: PhoneDownloadTarget, asked: boolean) {
       path: apkPath,
       onProgress: (received, total) => {
         onProgress?.(received, total);
+        // A newer build replaced this one: its card belongs to that build now.
+        if (!stillNewest()) return;
         const percent = total > 0 ? Math.round((received / total) * 100) : 0;
         const current = get().download;
         if (current.kind === "downloading" && current.percent === percent) return;
@@ -223,10 +233,20 @@ async function downloadFromHost(target: PhoneDownloadTarget, asked: boolean) {
     });
   // Asked for: the download bar shows it too. By itself: only the card does.
   const fileName = apkPath.slice(apkPath.lastIndexOf("/") + 1);
-  const result = asked
-    ? await withTransferProgress({ serverId, scopeId: serverId, fileName }, save)
-    : await save();
-  finishPhoneDownload(result, apkPath);
+  let result: OfflineSaveResult;
+  try {
+    result = asked
+      ? await withTransferProgress({ serverId, scopeId: serverId, fileName }, save)
+      : await save();
+  } finally {
+    if (hostDownloadPath === apkPath) hostDownloadPath = null;
+  }
+  if (stillNewest()) {
+    finishPhoneDownload(result, apkPath);
+    return;
+  }
+  // The copy of a replaced build only takes space.
+  await removeStaleApks(phoneDownloadTarget(get().source)?.apkPath ?? null);
 }
 
 interface PhoneDownloadTarget {
