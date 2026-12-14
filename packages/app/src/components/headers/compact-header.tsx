@@ -6,6 +6,7 @@ import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
+import { DownloadStrip } from "@/components/download-bar";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import {
@@ -77,7 +78,7 @@ export function CompactHeader({
     [usesTitlebarHeight, insets.top, insets.left, insets.right],
   );
 
-  return (
+  const header = (
     <IconButtonChromeProvider value="header-island">
       <TitlebarDragSurface style={styles.chromeContainer}>
         <WindowChromeSafeArea placement="inline">
@@ -105,6 +106,14 @@ export function CompactHeader({
         </WindowChromeSafeArea>
       </TitlebarDragSurface>
     </IconButtonChromeProvider>
+  );
+
+  // The download strip is its own row under the header: it pushes the screen down.
+  return (
+    <>
+      {header}
+      <DownloadStrip />
+    </>
   );
 }
 

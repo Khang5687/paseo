@@ -5,16 +5,12 @@ import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { installPackageUri, installSavedPackage } from "@/downloads/install-package";
 import { i18n } from "@/i18n/i18next";
 import { isOnUnmeteredNetwork } from "@/offline-files/network";
-import {
-  addSavedFile,
-  type OfflineSaveProgress,
-  type OfflineSaveResult,
-} from "@/offline-files/saver";
+import { addSavedFile, type OfflineSaveResult } from "@/offline-files/saver";
 import { getOfflineFile, peekOfflineFiles, removeOfflineFiles } from "@/offline-files/store";
 import { getPushToken } from "@/push-notifications";
 import { useSessionStore } from "@/stores/session-store";
-import { withTransferProgress } from "@/stores/download-store";
 import {
+  forkDownloadProgress,
   macInstallAfterGithubCheck,
   nextMacStep,
   nextPhoneStep,
@@ -136,6 +132,8 @@ async function readGithubSource(): Promise<ForkUpdateSource | null> {
  * connection into Saved.
  */
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
+  // A tap on Download now undoes Cancel.
+  if (input.asked) cancelledPath = null;
   const target = phoneDownloadTarget(get().source);
   await removeStaleApks(target?.apkPath ?? null);
   await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
@@ -150,7 +148,7 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
   // A system download outlives the app: one started before a restart is still running or done.
   const system = await readSystemDownload(target);
   if (system && system.kind !== "failed" && !(input.asked && system.kind === "waitingWifi")) {
-    await followSystemDownload(target, input.asked);
+    await followSystemDownload(target);
     return;
   }
   const step = await choosePhoneStep(target, input.asked, system?.kind === "failed");
@@ -158,10 +156,29 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
     set({ download: phoneDownloadForStep(step, system) });
     return;
   }
-  set({ download: { kind: "downloading", percent: 0 } });
-  await (target.url && apkDownloader
-    ? downloadWithSystem(target, target.url, input.asked)
+  const url = apkDownloader ? target.url : null;
+  set({
+    download: forkDownloadProgress({ received: 0, total: target.bytes ?? 0, cancellable: !!url }),
+  });
+  await (url
+    ? downloadWithSystem(target, url, input.asked)
     : downloadFromHost(target, input.asked));
+}
+
+// The APK whose download the owner cancelled: it waits for Download now, even with automatic
+// downloads on. Kept for this run of the app only.
+let cancelledPath: string | null = null;
+
+/**
+ * Cancel on the card: removes the DownloadManager download (and its partial file). The card goes
+ * back to Download now. A download over the daemon connection cannot be stopped and has no Cancel.
+ */
+export async function cancelForkDownload(): Promise<void> {
+  const target = phoneDownloadTarget(get().source);
+  if (!target?.url || !apkDownloader) return;
+  cancelledPath = target.apkPath;
+  set({ download: { kind: "waitingTap" } });
+  await apkDownloader.removeExcept(null, target.url).catch(() => 0);
 }
 
 async function choosePhoneStep(target: PhoneDownloadTarget, asked: boolean, systemFailed: boolean) {
@@ -174,6 +191,7 @@ async function choosePhoneStep(target: PhoneDownloadTarget, asked: boolean, syst
     asked,
     autoDownload: await readAutoDownload(),
     failedBefore: (previous.kind === "failed" && previous.path === target.apkPath) || systemFailed,
+    cancelled: cancelledPath === target.apkPath,
   });
 }
 
@@ -203,7 +221,7 @@ async function downloadWithSystem(target: PhoneDownloadTarget, url: string, aske
     set({ download: { kind: "failed", path: target.apkPath, failure: { kind: "error" } } });
     return;
   }
-  await followSystemDownload(target, asked);
+  await followSystemDownload(target);
 }
 
 // The host APK the running daemon-path download saves; null when none runs.
@@ -217,27 +235,18 @@ async function downloadFromHost(target: PhoneDownloadTarget, asked: boolean) {
   // Try again right after the connection dropped fails at once ("Transport not connected");
   // give the app its reconnect first.
   if (asked) await waitForHost(serverId);
-  const save = (onProgress?: (received: number, total: number) => void) =>
-    addSavedFile({
+  let result: OfflineSaveResult;
+  try {
+    // Only the card, the ☰ ring and the Update row show it; the download bar is for files.
+    result = await addSavedFile({
       serverId,
       path: apkPath,
       onProgress: (received, total) => {
-        onProgress?.(received, total);
         // A newer build replaced this one: its card belongs to that build now.
         if (!stillNewest()) return;
-        const percent = total > 0 ? Math.round((received / total) * 100) : 0;
-        const current = get().download;
-        if (current.kind === "downloading" && current.percent === percent) return;
-        set({ download: { kind: "downloading", percent } });
+        showProgress(forkDownloadProgress({ received, total, cancellable: false }));
       },
     });
-  // Asked for: the download bar shows it too. By itself: only the card does.
-  const fileName = apkPath.slice(apkPath.lastIndexOf("/") + 1);
-  let result: OfflineSaveResult;
-  try {
-    result = asked
-      ? await withTransferProgress({ serverId, scopeId: serverId, fileName }, save)
-      : await save();
   } finally {
     if (hostDownloadPath === apkPath) hostDownloadPath = null;
   }
@@ -291,50 +300,20 @@ let following: { url: string; done: Promise<void> } | null = null;
  * download process; this only reads it once a second while the app is on screen, and picks up
  * again on resume or relaunch. One reader per download, however many taps and refreshes ask.
  */
-function followSystemDownload(target: PhoneDownloadTarget, asked: boolean): Promise<void> {
+function followSystemDownload(target: PhoneDownloadTarget): Promise<void> {
   const url = target.url;
   if (!url) return Promise.resolve();
   if (following?.url === url) return following.done;
   const entry = { url, done: Promise.resolve() };
-  entry.done = readUntilDone(target, url, asked).finally(() => {
+  entry.done = readUntilDone(target, url).finally(() => {
     if (following === entry) following = null;
   });
   following = entry;
   return entry.done;
 }
 
-async function readUntilDone(target: PhoneDownloadTarget, url: string, asked: boolean) {
-  const read = async (onProgress?: OfflineSaveProgress): Promise<ForkUpdateDownload | null> => {
-    for (;;) {
-      // A newer build replaced this one (its stale download was just removed).
-      if (phoneDownloadTarget(get().source)?.url !== url) return null;
-      const status = await apkDownloader?.status(url).catch(() => null);
-      if (!status) return { kind: "failed", path: target.apkPath, failure: { kind: "error" } };
-      const next = phoneDownloadFromSystem(status, {
-        path: target.apkPath,
-        expectedBytes: target.bytes,
-      });
-      onProgress?.(status.downloaded, status.total > 0 ? status.total : (target.bytes ?? 0));
-      if (next.kind !== "downloading") {
-        if (next.kind === "failed") {
-          console.warn("[fork-updates] APK download failed", `DownloadManager ${status.reason}`);
-        }
-        return next;
-      }
-      const current = get().download;
-      if (current.kind !== "downloading" || current.percent !== next.percent) {
-        set({ download: next });
-      }
-      await sleep(SYSTEM_POLL_MS);
-    }
-  };
-  // Asked for: the download bar shows it too. By itself: only the card does.
-  const result = asked
-    ? await withTransferProgress(
-        { serverId: target.serverId, scopeId: target.serverId, fileName: apkFileName(target) },
-        read,
-      )
-    : await read();
+async function readUntilDone(target: PhoneDownloadTarget, url: string) {
+  const result = await readSystemUntilDone(target, url);
   if (result) {
     set({ download: result });
     return;
@@ -342,6 +321,47 @@ async function readUntilDone(target: PhoneDownloadTarget, url: string, asked: bo
   // The newer build's own sync returned early while this one showed; it decides now.
   set({ download: { kind: "none" } });
   await syncPhoneDownload({ asked: false });
+}
+
+/** The download's end state; null when a newer build replaced it. */
+async function readSystemUntilDone(
+  target: PhoneDownloadTarget,
+  url: string,
+): Promise<ForkUpdateDownload | null> {
+  for (;;) {
+    // A newer build replaced this one (its stale download was just removed).
+    if (phoneDownloadTarget(get().source)?.url !== url) return null;
+    const status = await apkDownloader?.status(url).catch(() => null);
+    // Cancel removed the download, maybe while this read was on its way.
+    if (cancelledPath === target.apkPath) return { kind: "waitingTap" };
+    if (!status) return { kind: "failed", path: target.apkPath, failure: { kind: "error" } };
+    const next = phoneDownloadFromSystem(status, {
+      path: target.apkPath,
+      expectedBytes: target.bytes,
+    });
+    if (next.kind !== "downloading") {
+      if (next.kind === "failed") {
+        console.warn("[fork-updates] APK download failed", `DownloadManager ${status.reason}`);
+      }
+      return next;
+    }
+    showProgress(next);
+    await sleep(SYSTEM_POLL_MS);
+  }
+}
+
+/** Sets the download's progress when its whole-percent step changed; the card counts in MB. */
+function showProgress(next: ForkUpdateDownload): void {
+  const current = get().download;
+  if (
+    current.kind === "downloading" &&
+    next.kind === "downloading" &&
+    current.percent === next.percent &&
+    current.totalBytes === next.totalBytes
+  ) {
+    return;
+  }
+  set({ download: next });
 }
 
 /** Only the console gets the raw error; the card and the Update row say "Download failed". */
