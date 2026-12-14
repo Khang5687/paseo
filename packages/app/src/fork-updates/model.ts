@@ -36,14 +36,65 @@ export type ForkDownloadFailure =
   | { kind: "tooLarge"; maxFileMb: number }
   | { kind: "noSpace" };
 
+/**
+ * How far the phone's download is. `totalBytes` is 0 until the size is known. Only Android's
+ * DownloadManager can stop a download (`cancellable`); one over the daemon connection runs to its
+ * end.
+ */
+export interface ForkDownloadProgress {
+  percent: number;
+  receivedBytes: number;
+  totalBytes: number;
+  cancellable: boolean;
+}
+
 /** The phone's copy of the newest APK. `path` is the APK whose download failed. */
 export type ForkUpdateDownload =
   | { kind: "none" }
   | { kind: "waitingWifi" }
   | { kind: "waitingTap" }
-  | { kind: "downloading"; percent: number }
+  | ({ kind: "downloading" } & ForkDownloadProgress)
   | { kind: "ready" }
   | { kind: "failed"; path: string; failure: ForkDownloadFailure };
+
+/** The phone's download as it reads at `received` of `total` bytes; 100% is for a finished file. */
+export function forkDownloadProgress(input: {
+  received: number;
+  total: number;
+  cancellable: boolean;
+}): ForkUpdateDownload {
+  const { received, total, cancellable } = input;
+  const percent = total > 0 ? Math.min(99, Math.round((received / total) * 100)) : 0;
+  return { kind: "downloading", percent, receivedBytes: received, totalBytes: total, cancellable };
+}
+
+const MB = 1024 * 1024;
+
+/** The card's "141 of 190 MB", in whole MB; null until the size is known. */
+export function formatForkDownloadedMb(
+  progress: Pick<ForkDownloadProgress, "receivedBytes" | "totalBytes">,
+): { received: number; total: number } | null {
+  if (progress.totalBytes <= 0) return null;
+  return {
+    received: Math.round(progress.receivedBytes / MB),
+    total: Math.round(progress.totalBytes / MB),
+  };
+}
+
+/**
+ * The ☰ button on the phone: a ring that fills while the update downloads, and a dot while a
+ * downloaded update waits to install.
+ */
+export function forkUpdateMenuMark(input: {
+  updateAvailable: boolean;
+  download: ForkUpdateDownload;
+}): { kind: "ring"; percent: number } | { kind: "dot" } | null {
+  if (!input.updateAvailable) return null;
+  if (input.download.kind === "downloading")
+    return { kind: "ring", percent: input.download.percent };
+  if (input.download.kind === "ready") return { kind: "dot" };
+  return null;
+}
 
 /** The phone's copy after a download of `path` ended. */
 export function phoneDownloadAfterSave(
@@ -110,9 +161,7 @@ function systemProgress(
   expectedBytes: number | null,
 ): ForkUpdateDownload {
   const total = download.total > 0 ? download.total : (expectedBytes ?? 0);
-  // Rounded like the download bar; 100% is for a finished file only.
-  const percent = total > 0 ? Math.min(99, Math.round((download.downloaded / total) * 100)) : 0;
-  return { kind: "downloading", percent };
+  return forkDownloadProgress({ received: download.downloaded, total, cancellable: true });
 }
 
 /**
@@ -232,8 +281,8 @@ export type PhoneStep = "ready" | "download" | "waitWifi" | "waitTap" | "keepFai
 /**
  * The phone's next step for an update it has not installed. A saved copy of the right size is
  * ready. A tap (`asked`) downloads on any network. Without one: a failed download of this build
- * stays failed; with automatic downloads off it waits for a tap; on it downloads on Wi-Fi and
- * waits on mobile data.
+ * stays failed; a cancelled one waits for a tap; with automatic downloads off it waits for a tap;
+ * on it downloads on Wi-Fi and waits on mobile data.
  */
 export function nextPhoneStep(input: {
   savedBytes: number | null;
@@ -243,11 +292,13 @@ export function nextPhoneStep(input: {
   autoDownload: boolean;
   /** This build's download failed and nobody tapped since. */
   failedBefore: boolean;
+  /** The owner cancelled this build's download and has not tapped Download now since. */
+  cancelled: boolean;
 }): PhoneStep {
   if (input.savedBytes !== null && input.savedBytes === input.expectedBytes) return "ready";
   if (input.asked) return "download";
   if (input.failedBefore) return "keepFailed";
-  if (!input.autoDownload) return "waitTap";
+  if (input.cancelled || !input.autoDownload) return "waitTap";
   return input.onUnmeteredNetwork ? "download" : "waitWifi";
 }
 
@@ -294,13 +345,20 @@ export function describeForkBuilds(status: ForkUpdatesStatus, ownSha: string): F
   }));
 }
 
-export type ForkUpdateCardAction = "whatsNew" | "update" | "downloadNow" | "restart" | "retry";
+export type ForkUpdateCardAction =
+  | "whatsNew"
+  | "update"
+  | "downloadNow"
+  | "cancel"
+  | "restart"
+  | "retry";
 
 export type ForkUpdateCard =
   | { kind: "phoneReady"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingTap"; actions: ForkUpdateCardAction[] }
-  | { kind: "downloading"; percent: number; actions: ForkUpdateCardAction[] }
+  // The bar and "X of Y MB" read the store, so the card stays the same object as it counts up.
+  | { kind: "downloading"; actions: ForkUpdateCardAction[] }
   | { kind: "downloadFailed"; failure: ForkDownloadFailure; actions: ForkUpdateCardAction[] }
   | { kind: "macDownloading"; actions: ForkUpdateCardAction[] }
   // On battery the background download waits; Restart still fetches and installs it now.
@@ -374,7 +432,10 @@ export function describeForkUpdateCard(input: {
     case "waitingTap":
       return { kind: "waitingTap", actions: ["whatsNew", "downloadNow"] };
     case "downloading":
-      return { kind: "downloading", percent: input.download.percent, actions: ["whatsNew"] };
+      return {
+        kind: "downloading",
+        actions: input.download.cancellable ? ["whatsNew", "cancel"] : ["whatsNew"],
+      };
     case "failed":
       return {
         kind: "downloadFailed",

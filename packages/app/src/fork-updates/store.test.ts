@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
+import { useDownloadStore } from "@/stores/download-store";
 import {
+  cancelForkDownload,
   refreshForkUpdates,
   startForkUpdate,
   syncPhoneDownload,
@@ -132,6 +134,77 @@ describe("the phone's update download", () => {
     expect(phone.installPackageUri).toHaveBeenCalledWith("content://downloads/my_downloads/7");
   });
 
+  it("shows the update's progress on the card only, never in the download bar", async () => {
+    ownPhone(null);
+    hostConnected(true);
+    let progress: (received: number, total: number) => void = () => undefined;
+    const save = Promise.withResolvers<{ status: "saved" }>();
+    phone.addSavedFile.mockImplementation(
+      (input: { onProgress: (received: number, total: number) => void }) => {
+        progress = input.onProgress;
+        return save.promise;
+      },
+    );
+
+    const sync = syncPhoneDownload({ asked: true });
+    await vi.waitFor(() => expect(phone.addSavedFile).toHaveBeenCalledTimes(1));
+    progress(80, 200);
+    expect(useForkUpdatesStore.getState().download).toEqual({
+      kind: "downloading",
+      percent: 40,
+      receivedBytes: 80,
+      totalBytes: 200,
+      // The daemon connection has no way to stop a transfer.
+      cancellable: false,
+    });
+    expect(useDownloadStore.getState().activeDownloadId).toBe(null);
+    save.resolve({ status: "saved" });
+    await sync;
+  });
+
+  it("stops the download on Cancel and starts it again only on Download now", async () => {
+    ownPhone(apkUrl);
+    const running = {
+      state: "running",
+      downloaded: 50,
+      total: 200,
+      reason: 0,
+      contentUri: null,
+    };
+    phone.apk.status.mockResolvedValueOnce(null).mockResolvedValue(running);
+    phone.apk.start.mockResolvedValue(7);
+    const sync = syncPhoneDownload({ asked: true });
+    await vi.waitFor(() =>
+      expect(useForkUpdatesStore.getState().download).toMatchObject({
+        kind: "downloading",
+        cancellable: true,
+      }),
+    );
+
+    phone.apk.status.mockResolvedValue(null);
+    await cancelForkDownload();
+    await sync;
+    // Only this build's download goes.
+    expect(phone.apk.removeExcept).toHaveBeenLastCalledWith(null, apkUrl);
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "waitingTap" });
+
+    // A refresh (app back on screen, a new feed read) does not start it again.
+    await syncPhoneDownload({ asked: false });
+    expect(phone.apk.start).toHaveBeenCalledTimes(1);
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "waitingTap" });
+
+    // Download now does.
+    phone.apk.status.mockResolvedValueOnce(null).mockResolvedValue({
+      ...running,
+      state: "successful",
+      downloaded: 200,
+      contentUri: "content://downloads/my_downloads/8",
+    });
+    await syncPhoneDownload({ asked: true });
+    expect(phone.apk.start).toHaveBeenCalledTimes(2);
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "ready" });
+  });
+
   it("picks up a download Android kept running after the app closed, without a tap", async () => {
     ownPhone(apkUrl);
     phone.apk.status
@@ -193,7 +266,10 @@ describe("the phone's update download", () => {
     const oldSync = syncPhoneDownload({ asked: true });
     await vi.waitFor(() => expect(phone.addSavedFile).toHaveBeenCalledTimes(1));
     oldProgress(50, 200);
-    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "downloading", percent: 25 });
+    expect(useForkUpdatesStore.getState().download).toMatchObject({
+      kind: "downloading",
+      percent: 25,
+    });
 
     // Build b3 lands, uploaded to GitHub.
     const b3Url = apkUrl.replace("b2", "b3");
@@ -225,7 +301,7 @@ describe("the phone's update download", () => {
     await vi.waitFor(() => expect(phone.apk.start).toHaveBeenCalledTimes(1));
     expect(phone.apk.start.mock.calls[0]?.[0]).toBe(b3Url);
     await vi.waitFor(() =>
-      expect(useForkUpdatesStore.getState().download).toEqual({
+      expect(useForkUpdatesStore.getState().download).toMatchObject({
         kind: "downloading",
         percent: 10,
       }),
@@ -235,7 +311,10 @@ describe("the phone's update download", () => {
     oldProgress(150, 200);
     old.resolve({ status: "saved" });
     await oldSync;
-    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "downloading", percent: 10 });
+    expect(useForkUpdatesStore.getState().download).toMatchObject({
+      kind: "downloading",
+      percent: 10,
+    });
 
     // Let b3's reader stop.
     useForkUpdatesStore.setState({ source: null });

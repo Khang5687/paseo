@@ -3,6 +3,7 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Portal, PortalHost } from "@gorhom/portal";
 import { WINDOW_OVERLAY_HOST_DATASET } from "@/components/desktop/titlebar-drag-region";
+import { useDownloadStripShown } from "@/components/download-bar";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { useCenterChromeLayout } from "@/shell-layout/provider";
@@ -44,10 +45,13 @@ interface FloatingHeaderLayoutProps {
  */
 export function FloatingHeaderLayout({
   header,
-  floating,
+  floating: floatingProp,
   headerHeight: headerHeightProp,
   children,
 }: FloatingHeaderLayoutProps) {
+  // The download strip sits under the header; over the content it would cover the newest text.
+  const stripShown = useDownloadStripShown();
+  const floating = floatingProp && !stripShown;
   const overlayHostName = useId();
   const centerChrome = useCenterChromeLayout();
   const resolvedHeaderHeight = headerHeightProp ?? centerChrome.headerHeight;

@@ -5,8 +5,11 @@ import {
   describeForkBuilds,
   describeForkUpdateCard,
   describeForkUpdateFailure,
+  forkDownloadProgress,
   forkUpdateCardDismissalKey,
+  forkUpdateMenuMark,
   formatForkBuildLabel,
+  formatForkDownloadedMb,
   macInstallAfterGithubCheck,
   nextMacStep,
   nextPhoneStep,
@@ -47,6 +50,7 @@ describe("phone download step", () => {
     asked: false,
     autoDownload: true,
     failedBefore: false,
+    cancelled: false,
   };
 
   it("waits for Wi-Fi on mobile data until the owner asks", () => {
@@ -72,6 +76,12 @@ describe("phone download step", () => {
     expect(nextPhoneStep(failed)).toBe("keepFailed");
     expect(nextPhoneStep({ ...failed, autoDownload: false })).toBe("keepFailed");
     expect(nextPhoneStep({ ...failed, asked: true })).toBe("download");
+  });
+
+  it("waits for Download now after Cancel, even on Wi-Fi with automatic downloads on", () => {
+    const cancelled = { ...base, cancelled: true, onUnmeteredNetwork: true };
+    expect(nextPhoneStep(cancelled)).toBe("waitTap");
+    expect(nextPhoneStep({ ...cancelled, asked: true })).toBe("download");
   });
 });
 
@@ -114,6 +124,51 @@ describe("fork update card", () => {
       failure: { kind: "error" },
       actions: ["whatsNew", "retry"],
     });
+  });
+
+  it("offers Cancel only for a download Android's download manager runs", () => {
+    const card = (cancellable: boolean) =>
+      describeForkUpdateCard({
+        platform: "android",
+        updateAvailable: true,
+        download: {
+          kind: "downloading",
+          percent: 40,
+          receivedBytes: 80,
+          totalBytes: 200,
+          cancellable,
+        },
+        install: { kind: "idle" },
+        prefetch: { kind: "none" },
+      });
+    expect(card(true)).toEqual({ kind: "downloading", actions: ["whatsNew", "cancel"] });
+    // A download over the daemon connection cannot be stopped.
+    expect(card(false)).toEqual({ kind: "downloading", actions: ["whatsNew"] });
+  });
+
+  it("puts a ring on ☰ while the update downloads and a dot once it is ready", () => {
+    const progress = forkDownloadProgress({ received: 141, total: 190, cancellable: true });
+    expect(forkUpdateMenuMark({ updateAvailable: true, download: progress })).toEqual({
+      kind: "ring",
+      percent: 74,
+    });
+    expect(forkUpdateMenuMark({ updateAvailable: true, download: { kind: "ready" } })).toEqual({
+      kind: "dot",
+    });
+    expect(forkUpdateMenuMark({ updateAvailable: true, download: { kind: "waitingTap" } })).toBe(
+      null,
+    );
+    // Installed already: the copy left on the phone is no update.
+    expect(forkUpdateMenuMark({ updateAvailable: false, download: { kind: "ready" } })).toBe(null);
+  });
+
+  it("counts the card's download in whole MB once the size is known", () => {
+    const mb = 1024 * 1024;
+    expect(formatForkDownloadedMb({ receivedBytes: 141.4 * mb, totalBytes: 190 * mb })).toEqual({
+      received: 141,
+      total: 190,
+    });
+    expect(formatForkDownloadedMb({ receivedBytes: 5 * mb, totalBytes: 0 })).toBe(null);
   });
 
   it("keeps the raw download error off the phone's screen, and the size limit on it", () => {
@@ -167,14 +222,23 @@ describe("fork update card", () => {
     });
 
     it("keeps showing progress through a lost network, and uses the feed's size before the server's", () => {
-      expect(read({ state: "pending" })).toEqual({ kind: "downloading", percent: 0 });
-      expect(read({ downloaded: 50 })).toEqual({ kind: "downloading", percent: 25 });
+      expect(read({ state: "pending" })).toMatchObject({ kind: "downloading", percent: 0 });
+      expect(read({ downloaded: 50 })).toEqual({
+        kind: "downloading",
+        percent: 25,
+        receivedBytes: 50,
+        totalBytes: 200,
+        cancellable: true,
+      });
       // PAUSED_WAITING_FOR_NETWORK: the system resumes it when the network comes back.
-      expect(read({ state: "paused", reason: 2, downloaded: 100, total: 200 })).toEqual({
+      expect(read({ state: "paused", reason: 2, downloaded: 100, total: 200 })).toMatchObject({
         kind: "downloading",
         percent: 50,
       });
-      expect(read({ downloaded: 200, total: 200 })).toEqual({ kind: "downloading", percent: 99 });
+      expect(read({ downloaded: 200, total: 200 })).toMatchObject({
+        kind: "downloading",
+        percent: 99,
+      });
     });
 
     it("offers the tap again when a download it started by itself waits for Wi-Fi", () => {

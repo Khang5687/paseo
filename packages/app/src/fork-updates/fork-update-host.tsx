@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { AppState, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -9,8 +9,10 @@ import {
   type SidebarCalloutAction,
 } from "@/components/sidebar-callout";
 import { useSidebarCallouts } from "@/contexts/sidebar-callout-context";
+import { Button } from "@/components/ui/button";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
+import { ForkUpdateCardProgress } from "./card-progress";
 import {
   describeForkUpdateCard,
   describeForkUpdateFailure,
@@ -19,8 +21,10 @@ import {
   FORK_UPDATE_CALLOUT_ID,
   type ForkUpdateCard,
   type ForkUpdateCardAction,
+  type ForkUpdateDownload,
 } from "./model";
 import {
+  cancelForkDownload,
   loadOwnForkBuild,
   openForkWhatsNew,
   refreshForkUpdates,
@@ -38,6 +42,8 @@ const REFRESH_MS = 10 * 60_000;
 const LAST_BUILD_KEY = "fork-updates:last-build";
 // Above the store app's update card (200): a fork build never gets that one anyway.
 const CALLOUT_PRIORITY = 300;
+// The "Update ready" note goes by itself; the card and the dot on ☰ keep the update waiting.
+const READY_NOTE_MS = 6_000;
 
 /** Build summary for the card: "Build Nov 30 · 08:56 · 15 changes". */
 export function useForkBuildSummary(): string | null {
@@ -81,6 +87,7 @@ export function ForkUpdateHost() {
   }, [own, feedHosts]);
 
   useUpdatedToast();
+  useReadyNote();
   useForkUpdateCallout();
 
   return own ? <ForkWhatsNewSheet /> : null;
@@ -113,6 +120,56 @@ function useUpdatedToast() {
   }, [build, t, toast]);
 }
 
+/**
+ * "Update ready · Install" for a few seconds when a download this app watched finishes. An update
+ * that was ready when the app opened gets only the card and the dot.
+ */
+function useReadyNote() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const kind = useForkUpdatesStore((state) => state.download.kind);
+  const previous = useRef(kind);
+
+  useEffect(() => {
+    const finished = previous.current === "downloading" && kind === "ready";
+    previous.current = kind;
+    if (!finished) return;
+    return toast.show(
+      <View style={styles.noteRow}>
+        <Text style={styles.toastText}>{t("forkUpdates.card.readyTitle")}</Text>
+        <Button
+          size="sm"
+          variant="default"
+          onPress={installFromNote}
+          testID="fork-update-note-install"
+        >
+          {t("forkUpdates.actions.install")}
+        </Button>
+      </View>,
+      { layout: "action", durationMs: READY_NOTE_MS, testID: "fork-update-ready-note" },
+    );
+  }, [kind, t, toast]);
+}
+
+function installFromNote() {
+  void startForkUpdate();
+}
+
+// The card only changes when the download's kind does; the bar and the MB read the store.
+const DOWNLOADING_CANCELLABLE: ForkUpdateDownload = {
+  kind: "downloading",
+  percent: 0,
+  receivedBytes: 0,
+  totalBytes: 0,
+  cancellable: true,
+};
+const DOWNLOADING_FIXED: ForkUpdateDownload = { ...DOWNLOADING_CANCELLABLE, cancellable: false };
+
+function withoutProgress(download: ForkUpdateDownload): ForkUpdateDownload {
+  if (download.kind !== "downloading") return download;
+  return download.cancellable ? DOWNLOADING_CANCELLABLE : DOWNLOADING_FIXED;
+}
+
 function useForkUpdateCallout() {
   const { t } = useTranslation();
   const callouts = useSidebarCallouts();
@@ -120,7 +177,7 @@ function useForkUpdateCallout() {
   const updateAvailable = useForkUpdatesStore(
     (state) => state.source?.status.updateAvailable ?? false,
   );
-  const download = useForkUpdatesStore((state) => state.download);
+  const download = useForkUpdatesStore((state) => withoutProgress(state.download));
   const install = useForkUpdatesStore((state) => state.install);
   const prefetch = useForkUpdatesStore((state) => state.prefetch);
   const summary = useForkBuildSummary();
@@ -147,9 +204,8 @@ function useForkUpdateCallout() {
     // Only the error cards close; a closed one stays closed for that failure of that build.
     const dismissalKey = forkUpdateCardDismissalKey(card, newestBuildId);
     const line = cardDescription(card, summary ?? "", github, t);
-    const failed = card.kind === "installFailed" || card.kind === "macDownloadFailed";
-    const logPath = failed ? card.logPath : undefined;
-    const reason = failed ? describeForkUpdateFailure(card.message).reason : null;
+    // While it downloads, What's new and Cancel sit in the progress row, beside the MB.
+    const downloading = card.kind === "downloading";
     return callouts.show({
       id: FORK_UPDATE_CALLOUT_ID,
       priority: CALLOUT_PRIORITY,
@@ -163,27 +219,36 @@ function useForkUpdateCallout() {
           ? "error"
           : "default",
       title: cardTitle(card, github, t),
-      description: failed ? (
-        <View style={styles.description}>
-          <SidebarCalloutDescriptionText>{line}</SidebarCalloutDescriptionText>
-          {reason ? (
-            <Text style={styles.logPath} selectable testID="fork-update-failure-reason">
-              {reason}
-            </Text>
-          ) : null}
-          {logPath ? (
-            <Text style={styles.logPath} selectable testID="fork-update-log-path">
-              {t("forkUpdates.card.logPath", { path: logPath })}
-            </Text>
-          ) : null}
-        </View>
+      description: downloading ? (
+        <ForkUpdateCardProgress summary={line} />
       ) : (
-        line
+        cardBody(card, line, t)
       ),
-      actions: card.actions.map((action, index) => cardAction(action, index, t)),
+      actions: downloading ? [] : card.actions.map((action, index) => cardAction(action, index, t)),
       testID: "fork-update-callout",
     });
   }, [callouts, card, github, newestBuildId, summary, t]);
+}
+
+/** The card's text; a failed update adds why and, on the Mac, where its log is. */
+function cardBody(card: ForkUpdateCard, line: string, t: TFunction): ReactNode {
+  if (card.kind !== "installFailed" && card.kind !== "macDownloadFailed") return line;
+  const reason = describeForkUpdateFailure(card.message).reason;
+  return (
+    <View style={styles.description}>
+      <SidebarCalloutDescriptionText>{line}</SidebarCalloutDescriptionText>
+      {reason ? (
+        <Text style={styles.logPath} selectable testID="fork-update-failure-reason">
+          {reason}
+        </Text>
+      ) : null}
+      {card.logPath ? (
+        <Text style={styles.logPath} selectable testID="fork-update-log-path">
+          {t("forkUpdates.card.logPath", { path: card.logPath })}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 function cardTitle(card: ForkUpdateCard, github: boolean, t: TFunction): string {
@@ -228,8 +293,6 @@ function cardDescription(
       return github
         ? t("forkUpdates.card.macReadyGithub", { summary })
         : t("forkUpdates.card.macReady", { summary });
-    case "downloading":
-      return t("forkUpdates.card.downloading", { summary, percent: card.percent });
     case "installing":
       return github ? t("forkUpdates.card.installingGithub") : t("forkUpdates.card.installing");
     // The error cards say one plain line, then the last log line and the log path.
@@ -250,6 +313,7 @@ function cardDescription(
       return describeForkUpdateFailure(card.message).offline
         ? t("forkUpdates.card.installFailedOffline")
         : t("forkUpdates.card.installFailed");
+    case "downloading":
     case "waitingWifi":
     case "waitingTap":
     case "macDownloading":
@@ -275,10 +339,17 @@ function cardAction(
       };
     case "update":
       return {
-        label: t("forkUpdates.actions.update"),
+        label: t("forkUpdates.actions.install"),
         onPress: () => void startForkUpdate(),
         variant,
         testID: "fork-update-install",
+      };
+    case "cancel":
+      return {
+        label: t("forkUpdates.actions.cancel"),
+        onPress: () => void cancelForkDownload(),
+        variant,
+        testID: "fork-update-cancel",
       };
     case "restart":
       return {
@@ -308,6 +379,11 @@ const styles = StyleSheet.create((theme) => ({
   toastText: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  noteRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[3],
   },
   description: {
     gap: theme.spacing[1],

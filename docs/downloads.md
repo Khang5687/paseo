@@ -19,7 +19,10 @@ Share on the offline copy bar is a separate action. It always opens the share sh
 
 ## The download bar
 
-`components/download-bar.tsx` shows the newest entry in `download-store.ts`, app-wide, right under the screen header: a full-width strip on a phone, a centered box on a wide window so it leaves the sidebar alone. It holds the file name and percent while the download runs, then a one-line note. It never covers the composer. It is mounted once at the root, so it stays at the same place when the owner leaves the chat that started it, and shows over whatever screen is open (Saved, Settings, another chat). A copy under 5 MB gets no bar (`withTransferProgress`), only the note.
+`components/download-bar.tsx` shows the newest entry in `download-store.ts`, app-wide, right under the screen header. It holds the file name and percent while the download runs, then a one-line note. It never covers the composer. A copy under 5 MB gets no bar (`withTransferProgress`), only the note. Fork app updates never use it; their progress is on the Update card ([fork updates](fork-updates.md#phone)).
+
+- **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, so it stays in view when the owner leaves the chat that started it; only the newest mounted header in an active panel draws it, so a screen under a pushed one or a kept workspace never shows a second copy.
+- **Wide window:** a centered box over the content, mounted once at the root, so it leaves the sidebar alone.
 
 The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android.
 

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { create } from "zustand";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
@@ -9,12 +10,8 @@ import Check from "lucide-react-native/icons/check";
 import X from "lucide-react-native/icons/x";
 import XCircle from "lucide-react-native/icons/circle-x";
 import { Button } from "@/components/ui/button";
-import {
-  HEADER_INNER_HEIGHT,
-  HEADER_INNER_HEIGHT_MOBILE,
-  HEADER_TOP_PADDING_MOBILE,
-  useIsCompactFormFactor,
-} from "@/constants/layout";
+import { useRetainedPanelActive } from "@/components/retained-panel";
+import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectronMac } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
 import { canInstallPackage, installSavedPackage } from "@/downloads/install-package";
@@ -46,17 +43,30 @@ function getNoteText(download: Download, t: TFunction): string {
   }`;
 }
 
+function useActiveDownload(): Download | undefined {
+  return useDownloadStore((state) =>
+    state.activeDownloadId ? state.downloads.get(state.activeDownloadId) : undefined,
+  );
+}
+
+/** A phone screen shows the download strip under its header, so a floating header stops floating. */
+export function useDownloadStripShown(): boolean {
+  const isCompact = useIsCompactFormFactor();
+  const hasDownload = useDownloadStore((state) => state.activeDownloadId !== null);
+  return isCompact && hasDownload;
+}
+
 /**
- * The one download the app is showing, as a thin bar under the screen header: name and percent
- * while it runs, then a short note with what the file can do next. It sits at the same place on
- * every screen, so a download started from a chat stays in view when the owner leaves the chat.
+ * The one download the app is showing: name and percent while it runs, then a short note with what
+ * the file can do next. A wide window shows it as a box over the content under the header. A phone
+ * shows it as a strip in its own row under the screen header (`DownloadStrip`), which pushes the
+ * screen down instead of covering it. Either way it is in view on every screen, so a download
+ * started from a chat stays in view when the owner leaves the chat.
  */
 export function DownloadBar() {
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
-  const download = useDownloadStore((state) =>
-    state.activeDownloadId ? state.downloads.get(state.activeDownloadId) : undefined,
-  );
+  const download = useActiveDownload();
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
 
   const hasActions = Boolean(download?.saved || download?.revealPath);
@@ -69,25 +79,61 @@ export function DownloadBar() {
     return () => clearTimeout(timeout);
   }, [download, dismissDownload, hasActions]);
 
-  const top = isCompact
-    ? insets.top + HEADER_TOP_PADDING_MOBILE + HEADER_INNER_HEIGHT_MOBILE
-    : insets.top + HEADER_INNER_HEIGHT + SPACING[2];
-  // A phone gets a full-width strip; a wide window a centered box, so it leaves the sidebar alone.
+  // A centered box, so it leaves the sidebar alone.
   const containerStyle = useMemo(
-    () => [isCompact ? styles.container : styles.containerFloating, { top }],
-    [isCompact, top],
+    () => [styles.containerFloating, { top: insets.top + HEADER_INNER_HEIGHT + SPACING[2] }],
+    [insets.top],
   );
 
-  if (!download) return null;
+  if (!download || isCompact) return null;
 
   return (
     <View style={containerStyle} pointerEvents="box-none">
-      {download.status === "downloading" ? (
-        <DownloadProgressRow download={download} floating={!isCompact} />
-      ) : (
-        <DownloadNoteRow download={download} floating={!isCompact} onDismiss={dismissDownload} />
-      )}
+      <DownloadRow download={download} floating onDismiss={dismissDownload} />
     </View>
+  );
+}
+
+// Several phone headers can be mounted at once: screens under a pushed one, kept workspaces. The
+// strip shows under the newest active one only, so there is one strip and it is on screen.
+const useStripSlots = create<{ slots: number[] }>(() => ({ slots: [] }));
+let lastStripSlot = 0;
+
+function useOwnsStrip(active: boolean): boolean {
+  const [slot] = useState(() => ++lastStripSlot);
+  useEffect(() => {
+    if (!active) return;
+    useStripSlots.setState((state) => ({ slots: [...state.slots, slot] }));
+    return () => {
+      useStripSlots.setState((state) => ({ slots: state.slots.filter((id) => id !== slot) }));
+    };
+  }, [active, slot]);
+  return useStripSlots((state) => state.slots.at(-1) === slot);
+}
+
+/** The phone's download strip: a full-width row under the header it sits in. */
+export function DownloadStrip() {
+  const isCompact = useIsCompactFormFactor();
+  const ownsStrip = useOwnsStrip(useRetainedPanelActive() && isCompact);
+  const download = useActiveDownload();
+  const dismissDownload = useDownloadStore((state) => state.dismissDownload);
+  if (!download || !ownsStrip) return null;
+  return <DownloadRow download={download} floating={false} onDismiss={dismissDownload} />;
+}
+
+function DownloadRow({
+  download,
+  floating,
+  onDismiss,
+}: {
+  download: Download;
+  floating: boolean;
+  onDismiss: (id: string) => void;
+}) {
+  return download.status === "downloading" ? (
+    <DownloadProgressRow download={download} floating={floating} />
+  ) : (
+    <DownloadNoteRow download={download} floating={floating} onDismiss={onDismiss} />
   );
 }
 
@@ -199,12 +245,6 @@ function DownloadNoteRow({
 }
 
 const styles = StyleSheet.create((theme) => ({
-  container: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    zIndex: OVERLAY_Z.toast,
-  },
   containerFloating: {
     position: "absolute",
     left: theme.spacing[4],
