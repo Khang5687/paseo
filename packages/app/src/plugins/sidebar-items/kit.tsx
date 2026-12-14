@@ -2,6 +2,7 @@ import type { PluginIconProps } from "@getpaseo/plugin";
 import type { SidebarRowProps } from "@getpaseo/plugin/client/ui";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -11,7 +12,7 @@ import {
 } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { SidebarHeaderRow } from "@/components/sidebar/sidebar-header-row";
+import { SidebarHeaderRow, SidebarIconRowContext } from "@/components/sidebar/sidebar-header-row";
 import { DensityIcon } from "@/components/ui/density-icon";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { SidebarSeparator as AppSidebarSeparator } from "@/components/sidebar/sidebar-separator";
@@ -124,6 +125,8 @@ const ROW_VARIANTS = {
 /** The sidebar's separator line, run edge to edge across the section like the app's own. */
 export function SidebarSeparator() {
   const frame = useSidebarItemFrame("SidebarSeparator");
+  const inIconRow = useContext(SidebarIconRowContext);
+  if (inIconRow) return null;
   if (frame.presentation === "menu") return <DropdownMenuSeparator />;
   return (
     <View style={frame.presentation === "row" ? styles.header : styles.footer}>

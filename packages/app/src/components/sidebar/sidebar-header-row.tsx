@@ -18,6 +18,7 @@ import {
 } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { DensityIcon } from "@/components/ui/density-icon";
+import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { PressRow } from "@/components/ui/press-row";
 import { Shortcut } from "@/components/ui/shortcut";
@@ -28,6 +29,7 @@ import {
 import { densityIconBox, type DensityIconSizes } from "@/styles/density";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "@/components/sidebar/sidebar-badge";
+import { PLUGIN_SIDEBAR_NAV_ICON } from "@/sidebar-nav/item-presentation";
 
 type SidebarHeaderRowVariant = "header" | "compact" | "inline";
 
@@ -68,7 +70,57 @@ interface SidebarHeaderRowProps {
  */
 export const SidebarRowLongPressContext = createContext<(() => void) | null>(null);
 
-export function SidebarHeaderRow({
+/**
+ * Fork: set by the phone's icon row. A row inside it, built-in or plugin, draws as a round icon
+ * button with its badge on the corner. Its label becomes the button's accessible name; trailing
+ * content and shortcut hints have no room and are dropped.
+ */
+export const SidebarIconRowContext = createContext(false);
+
+export function SidebarHeaderRow(props: SidebarHeaderRowProps) {
+  const inIconRow = useContext(SidebarIconRowContext);
+  if (inIconRow) return <SidebarIconButton {...props} />;
+  return <SidebarFullRow {...props} />;
+}
+
+function SidebarIconButton({
+  icon,
+  label,
+  onPress,
+  isActive = false,
+  testID,
+  nativeID,
+  accessibilityLabel,
+  badge,
+  rowRef,
+}: SidebarHeaderRowProps) {
+  const onLongPress = useContext(SidebarRowLongPressContext) ?? undefined;
+  return (
+    <View ref={rowRef} collapsable={false}>
+      <ToolbarButton
+        size="large"
+        compact
+        round
+        selected={isActive}
+        label={sidebarBadgeAccessibilityLabel(accessibilityLabel ?? label, badge)}
+        onPress={onPress}
+        onLongPress={onLongPress}
+        testID={testID}
+        nativeID={nativeID}
+        aria-current={isActive && isWeb ? "page" : undefined}
+      >
+        <DensityIcon
+          icon={icon ?? PLUGIN_SIDEBAR_NAV_ICON}
+          size="md"
+          color={isActive ? "foreground" : "foregroundMuted"}
+        />
+        <SidebarBadge badge={badge} placement="corner" ownerTestID={testID} />
+      </ToolbarButton>
+    </View>
+  );
+}
+
+function SidebarFullRow({
   icon,
   label,
   onPress,
