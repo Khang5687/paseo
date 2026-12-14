@@ -11,6 +11,7 @@ import {
   StrokeCap,
   type SkCanvas,
   type SkImage,
+  type SkPaint,
 } from "@shopify/react-native-skia";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useTranslation } from "react-i18next";
@@ -73,10 +74,16 @@ import type { PhotoEditorProps } from "./types";
 
 export const photoEditorAvailable = true;
 
-/** Room around the photo inside the canvas, so crop handles at the edge stay reachable. */
+/** Room around the photo inside the canvas. */
 const CANVAS_PADDING = 20;
+/**
+ * Wider room while cropping: a corner dragged from the screen's edge starts Android's back
+ * gesture, which is about 24 points wide and wider at higher gesture sensitivity.
+ */
+const CROP_CANVAS_PADDING = 44;
 const CROP_HANDLE_REACH = 36;
 const CROP_HANDLE_LENGTH = 18;
+const CROP_EDGE_COLOR = "rgba(0,0,0,0.55)";
 const TOOLS: PhotoEditorTool[] = ["crop", "pen", "arrow", "box", "text"];
 
 /** Full-screen editor for one draft photo. Closed when `metadata` is null. */
@@ -156,7 +163,13 @@ function PhotoEditorScreen({
   const viewport = useMemo<Viewport | null>(
     () =>
       area && shown
-        ? fitViewport({ area, shown, crop: edit.crop, cropping, padding: CANVAS_PADDING })
+        ? fitViewport({
+            area,
+            shown,
+            crop: edit.crop,
+            cropping,
+            padding: cropping ? CROP_CANVAS_PADDING : CANVAS_PADDING,
+          })
         : null,
     [area, shown, edit.crop, cropping],
   );
@@ -382,14 +395,13 @@ function PhotoEditorScreen({
   }, []);
 
   const gesture = useMemo(() => {
-    let start: Point = { x: 0, y: 0 };
     const pan = Gesture.Pan()
       .runOnJS(true)
       .minDistance(4)
-      .onBegin((event) => {
-        start = { x: event.x, y: event.y };
-      })
-      .onStart(() => beginDrag(start))
+      // The pan starts after the finger moved a few points; step back to where it touched down.
+      .onStart((event) =>
+        beginDrag({ x: event.x - event.translationX, y: event.y - event.translationY }),
+      )
       .onUpdate((event) => updateDrag({ x: event.x, y: event.y }))
       .onFinalize(endDrag);
     const tap = Gesture.Tap()
@@ -675,19 +687,20 @@ function paintCropFrame(canvas: SkCanvas, crop: Rect, viewport: Viewport): void 
   dimPaint.setColor(Skia.Color("rgba(0,0,0,0.6)"));
   canvas.drawPath(dim, dimPaint);
 
-  const frame = Skia.Paint();
-  frame.setAntiAlias(true);
-  frame.setStyle(PaintStyle.Stroke);
-  frame.setStrokeWidth(1.5);
-  frame.setColor(Skia.Color("white"));
-  canvas.drawRect(Skia.XYWHRect(a.x, a.y, b.x - a.x, b.y - a.y), frame);
+  // White lines over a dark edge, so the frame shows on a white photo and on a light canvas.
+  const stroke = (width: number, color: string): SkPaint => {
+    const paint = Skia.Paint();
+    paint.setAntiAlias(true);
+    paint.setStyle(PaintStyle.Stroke);
+    paint.setStrokeWidth(width);
+    paint.setStrokeCap(StrokeCap.Square);
+    paint.setColor(Skia.Color(color));
+    return paint;
+  };
+  const frameRect = Skia.XYWHRect(a.x, a.y, b.x - a.x, b.y - a.y);
+  canvas.drawRect(frameRect, stroke(3.5, CROP_EDGE_COLOR));
+  canvas.drawRect(frameRect, stroke(1.5, "white"));
 
-  const handle = Skia.Paint();
-  handle.setAntiAlias(true);
-  handle.setStyle(PaintStyle.Stroke);
-  handle.setStrokeWidth(4);
-  handle.setStrokeCap(StrokeCap.Square);
-  handle.setColor(Skia.Color("white"));
   const length = Math.min(CROP_HANDLE_LENGTH, (b.x - a.x) / 2, (b.y - a.y) / 2);
   const corners: [number, number, number, number][] = [
     [a.x, a.y, 1, 1],
@@ -701,7 +714,8 @@ function paintCropFrame(canvas: SkCanvas, crop: Rect, viewport: Viewport): void 
     path.lineTo(x, y);
     path.lineTo(x, y + dy * length);
   }
-  canvas.drawPath(path, handle);
+  canvas.drawPath(path, stroke(6, CROP_EDGE_COLOR));
+  canvas.drawPath(path, stroke(4, "white"));
 }
 
 const SELECTED = { selected: true };
