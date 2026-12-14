@@ -38,6 +38,7 @@ class PaseoSendKeepAliveModule : Module() {
     Function("stop") {
       val context = context ?: return@Function
       context.stopService(Intent(context, PaseoSendService::class.java))
+      Unit
     }
   }
 
