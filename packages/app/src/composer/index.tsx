@@ -2801,6 +2801,7 @@ function ComposerContentImpl({
           size="sm"
           description={sendingPhotosText}
           testID="composer-send-progress"
+          role="status"
         />
       ) : null;
     }
