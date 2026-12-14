@@ -31,7 +31,7 @@ import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { formatCompactTimeAgo } from "@/utils/time";
-import type { HeldQuestionsChat, NeedsYouChat } from "./model";
+import { chatLabel, type HeldQuestionsChat, type NeedsYouChat } from "./model";
 import { OwnerTodosSection } from "./owner-todos";
 import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
 
@@ -134,7 +134,7 @@ function HeldQuestionLine({ chat }: { chat: HeldQuestionsChat }): ReactElement {
   const handleOpen = useCallback(() => {
     navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
   }, [chat.serverId, chat.workspaceId]);
-  const values = { chat: `${chat.projectName} › ${chat.title}`, count: chat.count };
+  const values = { chat: chatLabel(chat), count: chat.count };
   // A phone has no room for the reason; the chat's own pill says it.
   const text =
     chat.reason && !isCompact
@@ -273,7 +273,7 @@ function NeedsYouFooter({
 
 /** What a chat's section heading says; Copy answers uses it as the chat's header line. */
 function chatHeading(chat: NeedsYouChat): string {
-  return `${chat.projectName} › ${chat.title}`;
+  return chatLabel(chat);
 }
 
 /** What Copy answers copies: the lines `sendEveryChat` would send, under each chat's heading. */

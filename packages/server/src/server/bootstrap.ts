@@ -5,10 +5,11 @@ import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js"
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
 import {
-  createFinishSubscriptions,
-  createFinishObservation,
-  createJsonFinishSubscriptionStore,
-} from "./agent/finish-subscriptions/index.js";
+  agentSubscriptionsSchema,
+  createAgentSubscriptions,
+  createSqliteAgentSubscriptionStore,
+  createSubscriptionObservation,
+} from "./agent/agent-subscriptions/index.js";
 import {
   agentMessageQueueSchema,
   createSqliteAgentMessageQueueStore,
@@ -131,7 +132,9 @@ import { AgentStorage } from "./agent/agent-storage.js";
 import { importForkQueuedMessages } from "./agent/fork-queue-import.js";
 import { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { attachAgentStoragePersistence } from "./persistence-hooks.js";
-import { createAgentMcpServer } from "./agent/mcp-server.js";
+import { createAgentMcpServer, createPaseoMcpServer } from "./agent/mcp-server.js";
+import { mcpServerSchema, PaseoMcpServer } from "./mcp-server/index.js";
+import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import {
   createPaseoToolCatalog,
   createPaseoAgentToolManifest,
@@ -665,7 +668,7 @@ export async function createPaseoDaemon(
   await mkdir(config.paseoHome, { recursive: true });
   const database = openDaemonDatabase({
     path: path.join(config.paseoHome, "paseo.db"),
-    modules: [timelineSchema, agentMessageQueueSchema],
+    modules: [timelineSchema, agentMessageQueueSchema, agentSubscriptionsSchema, mcpServerSchema],
     logger: rootLogger.child({ module: "database" }),
   });
   const timeline = createStoredAgentTimeline(database);
@@ -802,7 +805,7 @@ async function assemblePaseoDaemon({
   });
 
   // Per-agent capability tokens authenticating local agent processes to the
-  // Agent MCP endpoint (/mcp/agents). Random 256-bit tokens kept strictly in
+  // Agent MCP endpoint (/_internal/mcp/agents). Random 256-bit tokens kept strictly in
   // memory and revoked on close, archive, delete, or daemon shutdown.
   const agentMcpTokens = new AgentMcpTokenRegistry();
 
@@ -877,6 +880,20 @@ async function assemblePaseoDaemon({
       }
     }
     next();
+  });
+
+  // External MCP endpoint (/mcp, with /mcp/agents aliased on the main daemon port):
+  // mounted after Host allowlist (DNS-rebinding check) and before global CORS, Web UI, and
+  // daemon bearer auth so browser requests carrying Origin are always refused with 403 and
+  // External MCP uses its own auth independent of daemon credentials.
+  let mcpHttpHandler: express.RequestHandler | null = null;
+  // COMPAT(legacyExternalMcpPath): added in v0.21.4, remove after 2027-06-14.
+  app.all(["/mcp", "/mcp/agents"], (req, res, next) => {
+    if (!mcpHttpHandler) {
+      res.status(404).setHeader("Cache-Control", "no-store").json({ error: "not_found" });
+      return;
+    }
+    mcpHttpHandler(req, res, next);
   });
 
   // CORS - allow same-origin + configured origins
@@ -1670,7 +1687,7 @@ async function assemblePaseoDaemon({
   void askThreads.discardLeftovers();
   askThreads.setRemoteCloser(async (ref) => {
     if (!wsServer) return;
-    await wsServer.toolHosts().use(ref.serverId, (client) =>
+    await wsServer.toolHosts(OWNER_PERMISSIONS).use(ref.serverId, (client) =>
       client.askAgent(ref.agentId, "", {
         askerAgentId: ref.askerId,
         threadId: ref.threadId,
@@ -1710,10 +1727,11 @@ async function assemblePaseoDaemon({
 
   agentManager.setArchivedQueueBoundary({
     pendingIds: (agentId) => wsServer?.agentMessages.pendingMessageIds(agentId) ?? [],
-    clearArchived: async (agentId) => {
+    pendingSources: (agentId) => wsServer?.agentMessages.pendingMessageSources(agentId) ?? [],
+    clearArchived: async (agentId, options) => {
       if (!wsServer) return { cleared: false, unclearedIds: [] };
       try {
-        await wsServer.agentMessages.clearRecipient(agentId, "archived");
+        await wsServer.agentMessages.clearRecipient(agentId, "archived", options);
         return { cleared: true };
       } catch (err) {
         logger.warn({ err, agentId }, "Could not clear archived agent's queue");
@@ -1725,7 +1743,47 @@ async function assemblePaseoDaemon({
     },
   });
 
-  agentManager.setAgentArchivedCallback(async (agentId) => {
+  const agentSubscriptions = createAgentSubscriptions({
+    store: createSqliteAgentSubscriptionStore(database),
+    serverId,
+    paseoHome: config.paseoHome,
+    logger,
+    messages: () => {
+      if (!wsServer) throw new Error("Daemon is not accepting agent messages");
+      return wsServer.agentMessages;
+    },
+    callerIsActive: async (agentId) => {
+      const record = await agentStorage.get(agentId);
+      return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
+    },
+    ...createSubscriptionObservation({
+      agentManager,
+      agentStorage,
+      waitForResume: restartRecovery.waitForResume,
+      serverId,
+      logger,
+      holdPermissionNotices: () => pluginRuntime.hasHook("agent.permission.before"),
+      messages: () => {
+        if (!wsServer) throw new Error("Daemon is not accepting agent messages");
+        return wsServer.agentMessages;
+      },
+      hosts: () => {
+        if (!wsServer) throw new Error("Daemon is not accepting host operations");
+        return wsServer.toolHosts(OWNER_PERMISSIONS);
+      },
+    }),
+  });
+
+  agentManager.setAwaitedAgents(agentSubscriptions);
+  agentManager.setAgentDetachedCallback(async (agentId) => {
+    await agentSubscriptions
+      .onAgentDetached(agentId)
+      .catch((err) =>
+        logger.warn({ err, agentId }, "Could not remove parent-bound subscriptions on detach"),
+      );
+  });
+
+  agentManager.setAgentArchivedCallback(async (agentId, context) => {
     await askThreads.handleAgentArchived(agentId).catch((error: unknown) => {
       logger.warn({ err: error, agentId }, "Failed to close ask_agent threads for archived agent");
     });
@@ -1734,6 +1792,18 @@ async function assemblePaseoDaemon({
     });
     wsServer?.agentQueue.evict({ agentId });
     wsServer?.evictAgentNotificationState(agentId);
+    await agentSubscriptions
+      .onAgentClosed({
+        agentId,
+        reason: "archived",
+        actorAgentId: context?.actorAgentId,
+        title: context?.title,
+        wasActive: context?.wasActive ?? false,
+        hasQueuedMessageFrom: context?.hasQueuedMessageFrom,
+      })
+      .catch((err) =>
+        logger.warn({ err, agentId }, "Could not update agent subscriptions on archive"),
+      );
     await changeRequestWatches
       .archive(agentId)
       .catch((err) =>
@@ -1764,70 +1834,54 @@ async function assemblePaseoDaemon({
   );
   logger.info({ elapsed: elapsed() }, "Preparing voice and MCP runtime");
 
-  const finishSubscriptions = createFinishSubscriptions({
-    store: createJsonFinishSubscriptionStore(config.paseoHome),
-    serverId,
-    logger,
-    messages: () => {
-      if (!wsServer) throw new Error("Daemon is not accepting agent messages");
-      return wsServer.agentMessages;
-    },
-    callerIsActive: async (agentId) => {
-      const record = await agentStorage.get(agentId);
-      return record ? !record.archivedAt : Boolean(agentManager.getAgent(agentId));
-    },
-    ...createFinishObservation({
-      agentManager,
-      agentStorage,
-      waitForResume: restartRecovery.waitForResume,
-      serverId,
-      logger,
-      holdPermissionNotices: () => pluginRuntime.hasHook("agent.permission.before"),
-      messages: () => {
-        if (!wsServer) throw new Error("Daemon is not accepting agent messages");
-        return wsServer.agentMessages;
-      },
-      hosts: () => {
-        if (!wsServer) throw new Error("Daemon is not accepting host operations");
-        return wsServer.toolHosts();
-      },
-    }),
-  });
-
-  agentManager.setAwaitedAgents(finishSubscriptions);
-
-  /** A deleted agent's queue goes with it, and a withdrawn message has no completion to report. */
+  /** A deleted agent's queue and subscriptions go with it, awaited before delete teardown releases its guard. */
   function connectAgentMessageLifecycle(
     agentMessages: AgentMessageDelivery,
     agentQueue: AgentQueueBackend,
     onAgentRemoved?: (agentId: string) => void,
   ): void {
-    agentManager.subscribe(
-      (event) => {
-        if (event.type !== "agent_removed") return;
-        void agentMessages
-          .clearRecipient(event.agentId, "deleted")
-          .catch((err) =>
-            logger.warn({ err, agentId: event.agentId }, "Could not clear deleted agent's queue"),
-          );
-        agentQueue.evict({ agentId: event.agentId });
-        onAgentRemoved?.(event.agentId);
-      },
-      { replayState: false, includeInternal: true },
-    );
-    agentMessages.onWithdrawn(({ id, reason }) => {
-      if (reason === "withdrawn") {
-        return finishSubscriptions.withdraw(id);
-      }
-      return finishSubscriptions.recipientClosed(id, reason);
+    agentManager.setAgentRemovedCallback(async (agentId, context) => {
+      await agentMessages
+        .clearRecipient(
+          agentId,
+          "deleted",
+          context?.title !== undefined ? { recipientTitle: context.title } : undefined,
+        )
+        .catch((err) => logger.warn({ err, agentId }, "Could not clear deleted agent's queue"));
+      await agentSubscriptions
+        .onAgentClosed({
+          agentId,
+          reason: "deleted",
+          title: context?.title,
+          wasActive: context?.wasActive ?? false,
+          hasQueuedMessageFrom: context?.hasQueuedMessageFrom,
+        })
+        .catch((err) =>
+          logger.warn({ err, agentId }, "Could not update agent subscriptions on delete"),
+        );
+      agentQueue.evict({ agentId });
+      onAgentRemoved?.(agentId);
     });
+    agentMessages.onWithdrawn(
+      ({ recipientId, recipientTitle, id, reason, source, actorAgentId, alreadyAnnounced }) => {
+        if (reason === "withdrawn" || alreadyAnnounced) return;
+        return agentSubscriptions.onQueuedMessageDropped({
+          recipientId,
+          ...(recipientTitle !== undefined ? { title: recipientTitle } : {}),
+          messageId: id,
+          reason,
+          source,
+          actorAgentId,
+        });
+      },
+    );
   }
 
   const idleRuntimeCleanup = createIdleRuntimeCleanup({
     enabled: daemonConfigStore.get().idleRuntimeCleanup !== false,
     runtimes: () => agentManager.getRuntimeCleanupCandidates(),
     isProtected: (agentId) =>
-      finishSubscriptions.hasPendingForCaller(agentId) ||
+      agentSubscriptions.hasPendingForCaller(agentId) ||
       (wsServer?.agentMessages.hasPending(agentId) ?? false),
     logger,
   });
@@ -1854,7 +1908,7 @@ async function assemblePaseoDaemon({
       },
       useTarget: (targetServerId, action) => {
         if (!wsServer) throw new Error("Daemon is not accepting host operations");
-        return wsServer.toolHosts().use(targetServerId, (client) => {
+        return wsServer.toolHosts(OWNER_PERMISSIONS).use(targetServerId, (client) => {
           if (client.getLastServerInfoMessage()?.features?.messageSearchCopies !== true) {
             throw new Error(`Host ${targetServerId} does not keep search copies; update it`);
           }
@@ -1870,7 +1924,7 @@ async function assemblePaseoDaemon({
     runtime: PaseoToolRuntimeContext,
   ): PaseoToolHostDependencies => ({
     changeRequestWatches,
-    finishSubscriptions: () => finishSubscriptions,
+    agentSubscriptions: () => agentSubscriptions,
     askThreads: () => askThreads,
     sideTopicCopies: () => sideTopics,
     agentMessages: () => {
@@ -1880,7 +1934,7 @@ async function assemblePaseoDaemon({
     serverId,
     hosts: () => {
       if (!wsServer) throw new Error("Daemon is not accepting host operations");
-      return wsServer.toolHosts();
+      return wsServer.toolHosts(OWNER_PERMISSIONS);
     },
     agentManager,
     agentStorage,
@@ -1979,6 +2033,33 @@ async function assemblePaseoDaemon({
   const createAgentToolCatalog = (runtime: PaseoToolRuntimeContext) =>
     createPaseoToolCatalog(createAgentToolHostDependencies(runtime));
   const getCurrentToolsConfig = () => resolveDaemonToolsFromMutableConfig(daemonConfigStore.get());
+  const mcpServer = new PaseoMcpServer({
+    database,
+    config: {
+      read: () => daemonConfigStore.readMcpServer(),
+      update: (change) => daemonConfigStore.updateMcpServer(change),
+    },
+    getDaemonAddress: () =>
+      boundListenTarget?.type === "tcp"
+        ? { host: boundListenTarget.host, port: boundListenTarget.port }
+        : null,
+    tunnels: tunnelManager,
+    createMcpServer: (permissions) =>
+      createPaseoMcpServer(
+        createPaseoToolCatalog({
+          ...createAgentToolHostDependencies({}),
+          toolsConfig: undefined,
+          allowedPermissions: new Set(permissions),
+          hosts: () => {
+            if (!wsServer) throw new Error("Daemon is not accepting host operations");
+            return wsServer.toolHosts(permissions);
+          },
+        }),
+        { name: "paseo", version: daemonVersion },
+      ),
+    logger: logger.child({ module: "mcp-server" }),
+  });
+  mcpHttpHandler = mcpServer.httpHandler;
   let mcpEnabled = config.mcpEnabled ?? true;
   const setAgentProviderToolsEnabled = (enabled: boolean) => {
     agentProviderRuntime.setPaseoToolCatalogFactory(
@@ -1992,7 +2073,7 @@ async function assemblePaseoDaemon({
   setAgentProviderToolsEnabled(initialInject);
 
   {
-    const agentMcpRoute = "/mcp/agents";
+    const agentMcpRoute = "/_internal/mcp/agents";
 
     // Stateless serving: createMcpHandler builds a fresh server per request and
     // serves both protocol eras — modern 2026-07-28 (per-request envelope) and
@@ -2335,6 +2416,7 @@ async function assemblePaseoDaemon({
               agentMessageQueueStore,
               messageSearch,
               saveBeforeArchive,
+              mcpServer,
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2350,8 +2432,12 @@ async function assemblePaseoDaemon({
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
             });
             restartRecovery.resumePending();
-            await finishSubscriptions.start();
+            // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
+            await agentSubscriptions.start();
+            await mcpServer.start().catch((error) => {
+              logger.error({ err: error }, "MCP Server failed to start");
+            });
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
             const relaySecurityLogger = logger.child({ module: "relay-security" });
@@ -2416,6 +2502,7 @@ async function assemblePaseoDaemon({
       await deleteLocalCredential(config.paseoHome);
       unsubscribePluginProviders();
       unsubscribeServiceTunnelStatus();
+      await mcpServer.stop().catch(() => undefined);
       await tunnelManager.closeAll().catch(() => undefined);
       unsubscribeObservedUsage();
       await pluginRuntime.stopAllPlugins().catch(() => undefined);
@@ -2448,6 +2535,10 @@ async function assemblePaseoDaemon({
       unsubscribePluginProviders();
       unsubscribeObservedUsage();
       unsubscribeServiceTunnelStatus();
+      // Stop outside apps before agents close, so no tool call starts work mid-shutdown.
+      await mcpServer
+        .stop()
+        .catch((error) => logger.warn({ err: error }, "Failed to stop MCP Server"));
       await hubRelationships.stop();
       workspaceReconciliation.dispose();
       scriptHealthMonitor.stop();
@@ -2457,7 +2548,7 @@ async function assemblePaseoDaemon({
       // Freeze both ingress and registration before taking the agent closure snapshot.
       wsServer?.prepareForShutdown();
       await changeRequestWatches.close();
-      await finishSubscriptions.close();
+      await agentSubscriptions.close();
       await askThreads.closeAll();
       await sideTopics.stop();
       // Queued messages stay saved. Only a dispatch already in flight is given time to commit.

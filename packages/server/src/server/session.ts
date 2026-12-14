@@ -19,6 +19,8 @@ import {
   type TunnelManager,
 } from "./tunnels/index.js";
 import type { ConnectedHosts } from "./connected-hosts/index.js";
+import type { PaseoMcpServer } from "./mcp-server/index.js";
+import { McpServerSession } from "./mcp-server/session.js";
 import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
@@ -593,6 +595,7 @@ type AgentMcpTransportFactory = () => Promise<unknown>;
 export interface SessionOptions {
   connectedHosts?: ConnectedHosts;
   tunnelManager?: TunnelManager;
+  mcpServer?: PaseoMcpServer;
   sourceId?: string;
   routed?: boolean;
   browserToolsBroker?: BrowserToolsBroker | null;
@@ -930,6 +933,7 @@ const pendingAgentRefreshes = new WeakMap<
 export class Session {
   private readonly connectedHostSession: ConnectedHostSession | null;
   private readonly tunnelSession: TunnelSession | null;
+  private readonly mcpServerSession: McpServerSession | null;
   private routed = false;
   isRouted(): boolean {
     return this.routed;
@@ -1277,6 +1281,7 @@ export class Session {
     this.hostSourceId = hostSource(options);
     this.connectedHostSession = createHostSession(options, this);
     this.tunnelSession = createTunnelSession(options, this);
+    this.mcpServerSession = createMcpServerSession(options, this);
     this.onMessage = onMessage;
     this.onMessageToSource = onMessageToSource
       ? (source, message) => this.observeSourceSend(() => onMessageToSource(source, message))
@@ -2208,9 +2213,23 @@ export class Session {
         const workspace = await this.workspaceRegistry.get(workspaceId);
         if (workspace && !workspace.archivedAt) {
           await this.syncWorkspaceGitObserverForWorkspace(workspace);
+          // Reconciliation read Git before this session started observing, so the observer has
+          // no change to report. A directory that just became Git still needs its status.
+          await this.publishCurrentCheckoutStatus(workspace, { force: false });
         }
       }),
     );
+  }
+
+  private async publishCurrentCheckoutStatus(
+    workspace: PersistedWorkspaceRecord,
+    options: { force: boolean },
+  ): Promise<void> {
+    if (workspace.kind === "directory" || !this.wantsEvent("checkout_status_update")) return;
+    const snapshot = await this.workspaceGitService.getSnapshot(workspace.cwd, {
+      includeForge: false,
+    });
+    this.checkoutSession.emitStatusUpdate(workspace.cwd, snapshot, options);
   }
 
   async warmWorkspaceGitDataForWorkspace(workspace: PersistedWorkspaceRecord): Promise<void> {
@@ -2224,14 +2243,9 @@ export class Session {
     try {
       await this.agentUpdates.flushPendingUpdates();
       await this.syncWorkspaceGitObserverForWorkspace(workspace);
-      if (workspace.kind !== "directory" && this.wantsEvent("checkout_status_update")) {
-        // Recovery can refresh Git before this session starts observing again.
-        // Publish the current status to replace any read made while archived.
-        const snapshot = await this.workspaceGitService.getSnapshot(workspace.cwd, {
-          includeForge: false,
-        });
-        this.checkoutSession.emitStatusUpdate(workspace.cwd, snapshot, { force: true });
-      }
+      // Recovery can refresh Git before this session starts observing again.
+      // Publish the current status to replace any read made while archived.
+      await this.publishCurrentCheckoutStatus(workspace, { force: true });
       await this.emitWorkspaceUpdateForWorkspaceId(workspace.workspaceId);
     } catch (error) {
       this.sessionLogger.warn(
@@ -3027,6 +3041,10 @@ export class Session {
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
       payload.waitingOn = this.agentManager.getAgentWaitingOn(payload.id);
+      payload.localWaitingOn =
+        typeof this.agentManager.getAgentLocalWaitingOn === "function"
+          ? this.agentManager.getAgentLocalWaitingOn(payload.id)
+          : payload.waitingOn;
     }
     return payload;
   }
@@ -3058,6 +3076,9 @@ export class Session {
       (provider, own) => this.agentManager.effectiveOptionsFor(provider, own),
       this.agentManager.getAgentBackgroundWorkSummary(record.id),
       this.agentManager.getAgentWaitingOn(record.id),
+      typeof this.agentManager.getAgentLocalWaitingOn === "function"
+        ? this.agentManager.getAgentLocalWaitingOn(record.id)
+        : this.agentManager.getAgentWaitingOn(record.id),
     );
   }
 
@@ -3445,7 +3466,11 @@ export class Session {
   }
 
   private dispatchDomainSessionMessage(msg: SessionInboundMessage): Promise<void> | undefined {
-    return this.connectedHostSession?.dispatch(msg) ?? this.tunnelSession?.dispatch(msg);
+    return (
+      this.connectedHostSession?.dispatch(msg) ??
+      this.tunnelSession?.dispatch(msg) ??
+      this.mcpServerSession?.dispatch(msg)
+    );
   }
 
   private async dispatchInboundMessage(msg: SessionInboundMessage, source?: object): Promise<void> {
@@ -4971,34 +4996,54 @@ export class Session {
 
     const knownAgent =
       this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
+    const preClosure = this.agentManager.capturePreClosureActiveState(agentId);
+    const releaseTeardownGuard = this.agentManager.beginAgentArchive(agentId);
 
     // File-backed storage still needs an early delete fence before closeAgent().
     beginAgentDeleteIfSupported(this.agentStorage, agentId);
 
     try {
-      await closeAgentCommand({ agentManager: this.agentManager }, agentId);
-    } catch (error) {
-      this.sessionLogger.warn(
-        { err: error, agentId },
-        `Failed to close agent ${agentId} during delete`,
-      );
-    }
+      try {
+        await closeAgentCommand({ agentManager: this.agentManager }, agentId);
+      } catch (error) {
+        this.sessionLogger.warn(
+          { err: error, agentId },
+          `Failed to close agent ${agentId} during delete`,
+        );
+      }
 
-    // Drain queued persistence from the just-closed agent before removing its
-    // durable snapshot, otherwise an in-flight background write can recreate it.
-    await this.agentManager.flush();
+      // Drain queued persistence from the just-closed agent before removing its
+      // durable snapshot, otherwise an in-flight background write can recreate it.
+      await this.agentManager.flush();
 
-    // History goes before the record: if it cannot be removed, the request fails and the record
-    // stays, so the user still sees the agent, can keep using it, and can delete it again.
-    try {
-      await this.agentManager.deleteAgentState(agentId);
-    } catch (error) {
-      abandonAgentDeleteIfSupported(this.agentStorage, agentId);
-      throw error;
+      // History goes before the record: if it cannot be removed, the request fails and the record
+      // stays, so the user still sees the agent, can keep using it, and can delete it again.
+      try {
+        await this.agentManager.deleteAgentState(agentId);
+      } catch (error) {
+        abandonAgentDeleteIfSupported(this.agentStorage, agentId);
+        throw error;
+      }
+      await this.agentStorage.remove(agentId);
+      // Directory removal is daemon-wide; agent_deleted below stays a source-scoped RPC reply.
+      if (knownAgent) {
+        const title =
+          "lifecycle" in knownAgent
+            ? (knownAgent.config.title ?? null)
+            : (knownAgent.title ?? null);
+        await this.agentManager.notifyAgentRemoved(
+          {
+            id: knownAgent.id,
+            workspaceId: knownAgent.workspaceId,
+            internal: knownAgent.internal,
+            title,
+          },
+          preClosure,
+        );
+      }
+    } finally {
+      releaseTeardownGuard();
     }
-    await this.agentStorage.remove(agentId);
-    // Directory removal is daemon-wide; agent_deleted below stays a source-scoped RPC reply.
-    if (knownAgent) this.agentManager.notifyAgentRemoved(knownAgent);
 
     this.emit({
       type: "agent_deleted",
@@ -13170,6 +13215,19 @@ function createTunnelSession(options: SessionOptions, session: Session): TunnelS
   if (!options.tunnelManager) return null;
   return new TunnelSession(options.tunnelManager, session.delivery, (message) =>
     session.publish(message),
+  );
+}
+
+function createMcpServerSession(
+  options: SessionOptions,
+  session: Session,
+): McpServerSession | null {
+  if (!options.mcpServer) return null;
+  return new McpServerSession(
+    options.mcpServer,
+    session.delivery,
+    (message) => session.publish(message),
+    () => session.getPermissions(),
   );
 }
 

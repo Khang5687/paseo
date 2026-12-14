@@ -22,9 +22,10 @@ export interface NeedsYouChat {
   key: string;
   serverId: string;
   workspaceId: string;
-  /** The host-local project, so the rail can peek at one project's waiting chats. */
-  projectId: string;
-  projectName: string;
+  /** The host-local project, so the rail can peek at one project's waiting chats; null for a
+   *  chat in no project. */
+  projectId: string | null;
+  projectName: string | null;
   title: string;
   /** When the chat started waiting, in ms; null when the host did not say. */
   waitingSince: number | null;
@@ -37,11 +38,19 @@ export interface HeldQuestionsChat {
   key: string;
   serverId: string;
   workspaceId: string;
-  projectName: string;
+  projectName: string | null;
   title: string;
   count: number;
   /** The newest hold's reason; empty when the agent gave none. */
   reason: string;
+}
+
+/** "Project › chat"; a chat in no project shows its title alone. */
+export function chatLabel(
+  chat: { projectName: string | null; title: string },
+  separator = " › ",
+): string {
+  return chat.projectName ? `${chat.projectName}${separator}${chat.title}` : chat.title;
 }
 
 /** The parts of a host's session the to-do list reads. */
@@ -56,7 +65,7 @@ export interface OwnerTodoRow {
   serverId: string;
   workspaceId: string;
   agentId: string;
-  projectName: string;
+  projectName: string | null;
   title: string;
   /** The agent's folder: an untagged command runs there, as the chat's Run does. */
   cwd: string;
@@ -83,7 +92,7 @@ export function listOwnerTodos(
             serverId,
             workspaceId,
             agentId,
-            projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
+            projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
             title: workspace.title ?? workspace.name,
             cwd: agent?.cwd ?? workspace.workspaceDirectory,
             todo,
@@ -140,7 +149,7 @@ export function listNeedsYouChats(
         serverId,
         workspaceId,
         projectId: workspace.projectId,
-        projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
+        projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
         waitingSince: workspace.statusEnteredAt?.getTime() ?? null,
         questionGroups: agentIds.flatMap((agentId) => {
@@ -181,7 +190,7 @@ export function listHeldQuestionChats(
         key: `${serverId}:${workspaceId}`,
         serverId,
         workspaceId,
-        projectName: workspace.projectCustomName ?? workspace.projectDisplayName,
+        projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
         count: held.length,
         reason: latest.hold?.reason ?? "",

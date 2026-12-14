@@ -41,6 +41,17 @@ describe("selectActiveGitWorkspaceProject", () => {
       }),
     ).toBeNull();
   });
+
+  it("ignores a workspace that belongs to no project", () => {
+    expect(
+      selectActiveGitWorkspaceProject("server-1", {
+        projectId: null,
+        projectKind: null,
+        projectRootPath: null,
+        workspaceKind: "directory",
+      }),
+    ).toBeNull();
+  });
 });
 
 describe("shouldShowWorktreeSetupCallout", () => {

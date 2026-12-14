@@ -14,6 +14,7 @@ import {
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
+  type SidebarWorkspacePlacement,
   type SidebarWorkspacesListResult,
 } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
@@ -49,6 +50,7 @@ import {
 } from "@/workspace-labels";
 
 const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
+const EMPTY_PLACEMENTS: SidebarWorkspacePlacement[] = [];
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
 export interface SidebarEntriesStore {
@@ -305,7 +307,32 @@ export function SidebarModelProvider({
       sortsByUrgency ? sortProjectsByUrgency(filteredProjects, urgencyEntries) : filteredProjects,
     [filteredProjects, sortsByUrgency, urgencyEntries],
   );
-  const pinnedKeys = usePinnedSidebarKeys(orderedProjects, { enabled: modelActive });
+  // A project filter names projects, and a workspace with no project is in none of them.
+  const filteredUnownedWorkspaces = useMemo(() => {
+    if (hasActiveProjectFilter) {
+      return EMPTY_PLACEMENTS;
+    }
+    if (!hasActiveLabelFilter && showBackground) {
+      return list.unownedWorkspaces;
+    }
+    const workspaces = list.unownedWorkspaces.filter((workspace) =>
+      displayWorkspaceKeys.has(workspace.workspaceKey),
+    );
+    return workspaces.length === list.unownedWorkspaces.length
+      ? list.unownedWorkspaces
+      : workspaces;
+  }, [
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    list.unownedWorkspaces,
+    showBackground,
+    displayWorkspaceKeys,
+  ]);
+  const pinnable = useMemo(
+    () => ({ projects: orderedProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
+    [orderedProjects, filteredUnownedWorkspaces],
+  );
+  const pinnedKeys = usePinnedSidebarKeys(pinnable, { enabled: modelActive });
   const openWorkspace = useLastWorkspaceSelection();
   const quietKeep = useMemo(
     () =>
@@ -350,6 +377,7 @@ export function SidebarModelProvider({
     () =>
       buildSidebarStructuralProjection({
         projects: listFold.projects,
+        unownedWorkspaces: filteredUnownedWorkspaces,
         pinnedKeys,
         pinnedWorkspaceOrder,
         groupMode,
@@ -358,6 +386,7 @@ export function SidebarModelProvider({
       }),
     [
       expandedThreadKeys,
+      filteredUnownedWorkspaces,
       groupMode,
       listFold.projects,
       parentKeyByWorkspaceKey,
@@ -473,9 +502,10 @@ export function SidebarModelProvider({
       entriesStore,
       workspaceEntriesByKey: dynamicEntriesByKey,
       projects: listFold.projects,
+      unownedWorkspaces: filteredUnownedWorkspaces,
       allProjects: list.projects,
       resolvedProjectFilters,
-      hasProjectsBeforeFilter: list.projects.length > 0,
+      hasProjectsBeforeFilter: list.projects.length > 0 || list.unownedWorkspaces.length > 0,
       groupMode,
       workspaceGroups,
       projectIconTargets: structuralProjection.projectIconTargets,
@@ -489,6 +519,7 @@ export function SidebarModelProvider({
       collapsedProjectKeys,
       dynamicEntriesByKey,
       entriesStore,
+      filteredUnownedWorkspaces,
       groupMode,
       list,
       listFold.projects,

@@ -18,7 +18,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
-import type { OwnerTodoRow } from "./model";
+import { chatLabel, type OwnerTodoRow } from "./model";
 
 /**
  * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
@@ -121,7 +121,7 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
             {row.todo.text}
           </Text>
           <Text style={styles.itemChat} numberOfLines={1}>
-            {`${row.projectName} › ${row.title}`}
+            {chatLabel(row)}
           </Text>
         </PressHighlight>
         <View style={styles.actions}>

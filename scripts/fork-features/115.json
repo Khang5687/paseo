@@ -2,7 +2,7 @@
   "pr": 115,
   "title": "fix(server): keep finish subscriptions through a host outage",
   "tests": [
-    "packages/server/src/server/agent/finish-subscriptions/finish-subscriptions.test.ts",
-    "packages/server/src/server/agent/finish-subscriptions/internal/observation-stream.test.ts"
+    "packages/server/src/server/agent/agent-subscriptions/agent-subscriptions.test.ts",
+    "packages/server/src/server/agent/agent-subscriptions/internal/observation-stream.test.ts"
   ]
 }

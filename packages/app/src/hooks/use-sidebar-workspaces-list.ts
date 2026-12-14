@@ -47,6 +47,7 @@ export {
   type ProjectStatusSummary,
   type SidebarLoadingState,
   type SidebarOrderUpdates,
+  type SidebarPlacementStructure,
   type SidebarStatusWorkspacePlacement,
   type SidebarWorkspacePlacement,
   type SidebarWorkspacePlacementModel,
@@ -222,6 +223,8 @@ export interface SidebarWorkspacesListResult {
   workspaceSortSupported: boolean;
   workspacePlacements: SidebarWorkspacePlacement[];
   projects: SidebarProjectEntry[];
+  /** Workspaces that belong to no project, across every host, in the active sort. */
+  unownedWorkspaces: SidebarWorkspacePlacement[];
   projectNamesByViewKey: Map<string, string>;
   isLoading: boolean;
   isInitialLoad: boolean;
@@ -283,15 +286,25 @@ export function useSidebarWorkspacesList(options?: {
     groupMode === "project" && (projectSort === "manual" || workspaceSortSupported)
       ? projectSort
       : undefined;
-  const { projects: hostProjects } = useWorkspaceStructure(directoryServerIds, sort);
+  const { projects: hostProjects, unownedWorkspaceKeys } = useWorkspaceStructure(
+    directoryServerIds,
+    sort,
+  );
 
   const selectPlacements = useMemo(createSidebarWorkspacePlacementSelector, []);
   const sidebarModel = useMemo(
-    () => selectPlacements(hostProjects),
-    [hostProjects, selectPlacements],
+    () =>
+      selectPlacements({
+        projects: hostProjects,
+        unownedWorkspaceKeys,
+        serverIds: directoryServerIds,
+      }),
+    [directoryServerIds, hostProjects, selectPlacements, unownedWorkspaceKeys],
   );
 
   const projects = sidebarModel.projects.length > 0 ? sidebarModel.projects : EMPTY_PROJECTS;
+  const unownedWorkspaces =
+    sidebarModel.unownedWorkspaces.length > 0 ? sidebarModel.unownedWorkspaces : EMPTY_WORKSPACES;
   const workspacePlacements =
     sidebarModel.workspaces.length > 0 ? sidebarModel.workspaces : EMPTY_WORKSPACES;
   const projectNamesByViewKey =
@@ -333,7 +346,7 @@ export function useSidebarWorkspacesList(options?: {
     isActive,
     serverIds,
     hydratedServerIds: directoryServerIds,
-    hasProjects: projects.length > 0,
+    hasProjects: projects.length > 0 || unownedWorkspaces.length > 0,
   });
 
   // The sidebar model spreads this into the value every sidebar surface reads, so it changes only
@@ -343,6 +356,7 @@ export function useSidebarWorkspacesList(options?: {
       workspaceSortSupported,
       workspacePlacements,
       projects,
+      unownedWorkspaces,
       projectNamesByViewKey,
       isLoading,
       isInitialLoad,
@@ -353,6 +367,7 @@ export function useSidebarWorkspacesList(options?: {
       workspaceSortSupported,
       workspacePlacements,
       projects,
+      unownedWorkspaces,
       projectNamesByViewKey,
       isLoading,
       isInitialLoad,

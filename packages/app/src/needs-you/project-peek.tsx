@@ -14,7 +14,7 @@ import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
-import type { NeedsYouChat } from "./model";
+import { chatLabel, type NeedsYouChat } from "./model";
 import { useNeedsYouChats } from "./use-needs-you";
 
 /** One host's copy of a sidebar project. */
@@ -99,7 +99,7 @@ export function ProjectPeek({
   return (
     <View style={styles.container} testID={testID}>
       <Text style={styles.heading} numberOfLines={1}>
-        {`${chat.projectName} · ${chat.title}`}
+        {chatLabel(chat, " · ")}
       </Text>
       <PeekBody
         chat={chat}

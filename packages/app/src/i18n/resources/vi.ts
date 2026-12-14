@@ -1,4 +1,5 @@
 import type { TranslationResources } from "./en";
+import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const vi: TranslationResources = {
@@ -1687,6 +1688,10 @@ export const vi: TranslationResources = {
     pinned: {
       title: "Đã ghim",
     },
+    noProject: {
+      title: "Không có dự án",
+      createWorkspace: "Tạo workspace mới không thuộc dự án nào",
+    },
     plugins: {
       title: "Plugin",
     },
@@ -1868,6 +1873,7 @@ export const vi: TranslationResources = {
       branch: "Branch",
       baseNotApplicable: "Không áp dụng",
       host: "Máy chủ",
+      noProject: "Không có dự án",
     },
     titlePlaceholder: "Tiêu đề (không bắt buộc)",
     errors: {
@@ -1879,6 +1885,7 @@ export const vi: TranslationResources = {
         "{{branch}} đang được checkout trong thư mục dự án. Chọn Thư mục dự án để làm việc trên nó, hoặc tạo branch mới từ nó.",
       branchInWorktree:
         "{{branch}} đang được checkout trong {{path}}. Chọn worktree đó ở mục Worktree có sẵn, hoặc tạo branch mới từ nó.",
+      noProjectUnsupported: "Cập nhật máy chủ để tạo workspace không thuộc dự án nào.",
     },
     tooltips: {
       project: "Chọn dự án",
@@ -5104,4 +5111,6 @@ export const vi: TranslationResources = {
       cancel: "hủy",
     },
   },
+  // Not translated yet: the MCP Server screen shows English.
+  mcpServer: mcpServer.en,
 };

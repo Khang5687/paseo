@@ -29,12 +29,13 @@ export function buildHostVoiceDirectory(
   }
   const workspaces = [];
   for (const workspace of session.workspaces.values()) {
-    if (workspace.archivingAt) continue;
+    // The voice directory is grouped by project; a chat in no project is not in it yet.
+    if (workspace.archivingAt || workspace.projectId === null) continue;
     workspaces.push({ workspaceId: workspace.id, projectId: workspace.projectId });
     // A workspace can arrive before its project list does; it carries the project's names too.
     if (!projects.has(workspace.projectId)) {
       projects.set(workspace.projectId, {
-        displayName: workspace.projectDisplayName,
+        displayName: workspace.projectDisplayName ?? workspace.projectId,
         customName: workspace.projectCustomName ?? null,
       });
     }

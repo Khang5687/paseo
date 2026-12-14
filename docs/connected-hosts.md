@@ -32,15 +32,16 @@ Trusted server plugins retain the authority of their runtime; they are not sandb
 ## Delegating agents
 
 Agent MCP discovers destination IDs with `list_hosts`. `create_workspace`, `list_workspaces`,
-`create_agent`, `send_agent_prompt`, `fork_agent`, `get_agent_status`, `get_agent_activity`,
-`ask_agent`, `list_pending_permissions`, `respond_to_permission`, `list_agents`, `archive_agent`,
-`cancel_agent`, `kill_agent`, `set_agent_mode`, `update_agent`, and `search_agents` accept
-`serverId`; omission selects the calling daemon. Remote creation requires a
-destination workspace and explicit provider/model. Caller filesystem defaults apply only on the
-calling daemon. Prompting a remote child acknowledges acceptance and uses the existing idle wait for
-finish notifications. Remote agent lists have no caller-directory default; pass `cwd` to filter them.
-`fork_agent` forks on the destination from a source agent that lives there, so a remote call needs
-an explicit `agentId`; the fork is a main agent with no parent link and no finish notification.
+`create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `fork_agent`,
+`get_agent_status`, `get_agent_activity`, `ask_agent`, `list_pending_permissions`,
+`respond_to_permission`, `list_agents`, `archive_agent`, `cancel_agent`, `kill_agent`,
+`set_agent_mode`, `update_agent`, and `search_agents` accept `serverId`; omission selects the
+calling daemon. Remote creation requires a destination workspace and explicit provider/model.
+Caller filesystem defaults apply only on the calling daemon. Prompting a remote agent leaves
+existing subscriptions untouched and reports `subscribed: true | false`. Remote agent lists have no
+caller-directory default; pass `cwd` to filter them. `fork_agent` forks on the destination from a
+source agent that lives there, so a remote call needs an explicit `agentId`; the fork is a main
+agent with no parent link and no subscription.
 
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's
@@ -48,27 +49,21 @@ connection candidates, including direct connections and routes discovered throug
 Adding a direct connection to a discovered host adds another candidate. If no candidate connects,
 the destination workspace keeps its existing disconnected or reconnecting behavior.
 
-Finish notifications name the destination server and child agent. The caller's daemon owns durable
-subscription intent and restores observation through the same routed wait and permission observation
-used during ordinary operation. Restarting the caller's daemon does not imply that a remote child
-stopped. An unreachable host never ends the subscription, and neither does a failing remote RPC
-(the origin cannot tell those apart from an offline host): the observation reopens with backoff
-capped at 60 s until the host answers, then reports the child's real outcome, including a finish
-that happened while the host was away. A connection still in progress is retried the same way. Only
-a confirmed removed registration ends the subscription, with a notice that host availability and
-the child's status are unknown; that notice never claims the child finished. Archiving the parent
-also ends it. Intent remains stored until the parent accepts dispatch, then is consumed;
-reconnecting does not restore a consumed watch. The parent decides whether to inspect the child or
-delegate again.
-
-A definitely unsent prompt returns a tool error and creates no notification. An ambiguous prompt
-response retains intent because the destination may have admitted it; observation then follows the
-same retry policy. A confirmed missing child reports unavailability.
+Subscription notifications name the destination server and target agent. The caller's daemon owns
+durable `agent_subscriptions` rows in SQLite and restores observation across reconnects and daemon
+restarts. Restarting the caller's daemon does not imply that a remote target stopped. An unreachable
+host never ends a subscription, and neither does a failing remote RPC (the origin cannot tell those
+apart from an offline host): the observation reopens with capped backoff until the host answers,
+then reports the target's real outcome, including a finish that happened while the host was away.
+A confirmed removed host registration ends subscriptions to that host and notifies subscribers of
+host unavailability; that notice never claims the target finished. Archiving or deleting the remote
+target ends the subscription according to the
+[agent subscription archive rules](agent-lifecycle.md#relationships).
 
 Remote creation and local subscription persistence are separate commits. A failed local write reports
-failure even if the destination already created the child; inspect it before retrying creation.
-See [finish notification lifetime](agent-lifecycle.md#relationships) for registration, acknowledgment,
-and duplicate-delivery semantics. Concurrent prompts gain no turn attribution.
+failure even if the destination already created the agent; inspect it before retrying creation.
+See [agent subscription lifetime](agent-lifecycle.md#relationships) for durability, settlement,
+and loop-suppression semantics.
 
 ## File copies
 

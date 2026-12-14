@@ -407,7 +407,7 @@ function SubagentLocation({
   );
 }
 
-function selectProjectId(workspace: { projectId: string }): string {
+function selectProjectId(workspace: { projectId: string | null }): string | null {
   return workspace.projectId;
 }
 

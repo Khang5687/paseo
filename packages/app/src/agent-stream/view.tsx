@@ -574,7 +574,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         workspaces,
         workspaceId: context.workspaceId,
       });
-      return key ? workspaces?.get(key)?.projectRootPath : undefined;
+      return key ? (workspaces?.get(key)?.projectRootPath ?? undefined) : undefined;
     });
     const searchRoots = useMemo(
       () => resolveFileLinkSearchRoots({ workspaceRoot, workspaceFolder, projectFolder }),
