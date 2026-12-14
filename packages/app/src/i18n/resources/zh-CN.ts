@@ -2853,6 +2853,8 @@ export const zhCN: TranslationResources = {
       autoDownload: "自动下载更新",
       autoDownloadHint: "关闭时：更新会等你点「立即下载」。",
       autoDownloadHintMac: "关闭时：点「重启」时才下载更新。",
+      autoDownloadHintOn: "开启时：连上 Wi-Fi 时自动下载更新。",
+      autoDownloadHintMacOn: "开启时：充电时在后台下载更新。",
     },
     updatedToast: "已更新到构建 {{build}}",
   },

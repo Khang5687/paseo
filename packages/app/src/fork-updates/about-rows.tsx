@@ -121,17 +121,23 @@ function AutoDownloadRow({ platform }: { platform: ForkUpdatePlatform }) {
     <View style={settingsStyles.rowBorder}>
       <SettingsSwitch
         label={t("forkUpdates.about.autoDownload")}
-        hint={
-          platform === "mac"
-            ? t("forkUpdates.about.autoDownloadHintMac")
-            : t("forkUpdates.about.autoDownloadHint")
-        }
+        hint={autoDownloadHint(t, platform, !isLoading && settings.forkUpdatesAutoDownload)}
         value={isLoading ? null : settings.forkUpdatesAutoDownload}
         onValueChange={change}
         testID="fork-about-auto-download"
       />
     </View>
   );
+}
+
+/** The hint says what the switch does in its current position. */
+function autoDownloadHint(t: TFunction, platform: ForkUpdatePlatform, on: boolean): string {
+  if (platform === "mac") {
+    return on
+      ? t("forkUpdates.about.autoDownloadHintMacOn")
+      : t("forkUpdates.about.autoDownloadHintMac");
+  }
+  return on ? t("forkUpdates.about.autoDownloadHintOn") : t("forkUpdates.about.autoDownloadHint");
 }
 
 function updateHint(

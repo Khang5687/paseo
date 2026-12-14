@@ -2917,6 +2917,8 @@ export const ko: TranslationResources = {
       autoDownload: "업데이트 자동 다운로드",
       autoDownloadHint: "끄면: 지금 다운로드를 누를 때까지 업데이트가 기다립니다.",
       autoDownloadHintMac: "끄면: 다시 시작을 누를 때 업데이트를 다운로드합니다.",
+      autoDownloadHintOn: "켜면: Wi-Fi에서 업데이트를 자동으로 다운로드합니다.",
+      autoDownloadHintMacOn: "켜면: 충전 중에 백그라운드에서 업데이트를 다운로드합니다.",
     },
     updatedToast: "빌드 {{build}}(으)로 업데이트됨",
   },

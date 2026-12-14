@@ -2915,6 +2915,8 @@ export const ja: TranslationResources = {
       autoDownload: "アップデートを自動でダウンロード",
       autoDownloadHint: "オフ: 「今すぐダウンロード」をタップするまでダウンロードしません。",
       autoDownloadHintMac: "オフ: 「再起動」をタップしたときにダウンロードします。",
+      autoDownloadHintOn: "オン: Wi-Fi 接続中に自動でダウンロードします。",
+      autoDownloadHintMacOn: "オン: 充電中にバックグラウンドでダウンロードします。",
     },
     updatedToast: "ビルド {{build}} にアップデートしました",
   },

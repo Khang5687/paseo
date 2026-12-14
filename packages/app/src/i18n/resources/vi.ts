@@ -2922,6 +2922,8 @@ export const vi: TranslationResources = {
       autoDownload: "Tự động tải bản cập nhật",
       autoDownloadHint: "Tắt: bản cập nhật chờ tới khi bạn chạm Tải ngay.",
       autoDownloadHintMac: "Tắt: bản cập nhật sẽ tải khi bạn chạm Khởi động lại.",
+      autoDownloadHintOn: "Bật: bản cập nhật tự tải khi có Wi-Fi.",
+      autoDownloadHintMacOn: "Bật: bản cập nhật tự tải ngầm khi đang sạc.",
     },
     updatedToast: "Đã cập nhật lên bản build {{build}}",
   },

@@ -2930,6 +2930,8 @@ export const ptBR: TranslationResources = {
       autoDownload: "Baixar atualizações automaticamente",
       autoDownloadHint: "Desligado: a atualização aguarda você tocar em Baixar agora.",
       autoDownloadHintMac: "Desligado: a atualização é baixada quando você toca em Reiniciar.",
+      autoDownloadHintOn: "Ligado: a atualização é baixada sozinha no Wi-Fi.",
+      autoDownloadHintMacOn: "Ligado: a atualização é baixada em segundo plano enquanto carrega.",
     },
     updatedToast: "Atualizado para o build {{build}}",
   },
