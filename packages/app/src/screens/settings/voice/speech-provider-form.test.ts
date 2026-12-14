@@ -258,3 +258,30 @@ describe("speech provider form with ElevenLabs", () => {
     });
   });
 });
+
+describe("speech provider form for dictation following voice mode", () => {
+  const following = {
+    siteId: "dictation.stt" as const,
+    site: {
+      provider: "voice" as const,
+      uses: { provider: "elevenlabs" as const, hasApiKey: true },
+    },
+  };
+
+  it("has nothing to save until another provider is picked", async () => {
+    const form = open(following);
+    expect(form.getState()).toMatchObject({ provider: "voice", canSave: false });
+    form.setProvider("local");
+    expect(await savedPatch(form)).toEqual({ dictation: { stt: { provider: "local" } } });
+  });
+
+  it('saves "voice" when picked over a provider of its own, with no other field', async () => {
+    const form = open({
+      siteId: "dictation.stt",
+      site: { provider: "local", language: "fr", model: "whisper-base" },
+    });
+    form.setLanguage("de");
+    form.setProvider("voice");
+    expect(await savedPatch(form)).toEqual({ dictation: { stt: { provider: "voice" } } });
+  });
+});

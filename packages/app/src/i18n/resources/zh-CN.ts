@@ -3735,6 +3735,7 @@ export const zhCN: TranslationResources = {
         local: "本地",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "与语音模式相同",
       },
       voice: "音色",
       save: "保存",
@@ -3745,6 +3746,7 @@ export const zhCN: TranslationResources = {
       languagePlaceholder: "自动检测",
       setBy: "由 {{name}} 设置",
       unknownProvider: "更新应用以配置 {{provider}}",
+      followVoiceHint: "使用与语音模式「聆听」相同的语音转文字，并随其变化。",
       sites: {
         dictationStt: "语音转文字",
         voiceModeStt: "聆听",

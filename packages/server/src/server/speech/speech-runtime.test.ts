@@ -1,10 +1,18 @@
+import { EventEmitter } from "node:events";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
 import type { PaseoSpeechConfig } from "../bootstrap.js";
+import { PersistedConfigSchema } from "../persisted-config.js";
 import type { LocalSpeechModelId } from "./providers/local/models.js";
 import type { InitializedLocalSpeech } from "./providers/local/runtime.js";
-import type { SpeechToTextProvider, TextToSpeechProvider } from "./speech-provider.js";
+import { resolveSpeechConfig } from "./speech-config-resolver.js";
+import type {
+  SpeechToTextProvider,
+  StreamingTranscriptionEvent,
+  StreamingTranscriptionSession,
+  TextToSpeechProvider,
+} from "./speech-provider.js";
 import type { TurnDetectionProvider } from "./turn-detection-provider.js";
 import { createSpeechService, LocalSpeechModelInUseError } from "./speech-runtime.js";
 
@@ -359,6 +367,83 @@ describe("createSpeechService with ElevenLabs voice read-back", () => {
     expect(runtime.resolveTts()).toBe(localVoice);
     expect(runtime.getReadiness().realtimeVoice.available).toBe(true);
 
+    await runtime.stop();
+  });
+});
+
+describe("createSpeechService with dictation following voice mode's Scribe", () => {
+  /** A local model that answers every commit with one final transcript. */
+  function localModel(text: string): SpeechToTextProvider {
+    return {
+      id: "local",
+      createSession: () => {
+        const session = new EventEmitter() as EventEmitter & StreamingTranscriptionSession;
+        let segment = 0;
+        Object.assign(session, {
+          requiredSampleRate: 16000,
+          connect: async () => {},
+          appendPcm16: () => {},
+          clear: () => {},
+          close: () => {},
+          commit: () => {
+            const segmentId = `local-${segment++}`;
+            session.emit("committed", { segmentId, previousSegmentId: null });
+            session.emit("transcript", { segmentId, transcript: text, isFinal: true });
+          },
+        });
+        return session;
+      },
+    };
+  }
+
+  beforeEach(() => {
+    initializeLocalSpeechServicesMock.mockReset();
+  });
+
+  it("falls back to the local model when Scribe fails, like voice mode does", async () => {
+    // Nothing listens on port 1, so Scribe's socket fails at the first audio.
+    const resolved = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: { ELEVENLABS_API_KEY: "xi-key", ELEVENLABS_BASE_URL: "http://127.0.0.1:1" },
+      persisted: PersistedConfigSchema.parse({
+        features: { voiceMode: { stt: { provider: "elevenlabs" } } },
+      }),
+    });
+    const localDictation = localModel("heard locally");
+    initializeLocalSpeechServicesMock.mockResolvedValue({
+      turnDetectionService: null,
+      sttService: null,
+      ttsService: null,
+      dictationSttService: null,
+      localVoiceTtsProvider: null,
+      localVoiceSttProvider: null,
+      localDictationSttProvider: localDictation,
+      localModelConfig: null,
+      availability: { configured: true, modelsDir: "/tmp/missing-local-speech-models" },
+      cleanup: () => {},
+    });
+    const runtime = createSpeechService({
+      logger: pino({ level: "silent" }),
+      speechConfig: resolved.speech,
+    });
+    runtime.start();
+    await runtime.ready;
+
+    const dictation = runtime.resolveDictationStt();
+    expect(dictation).not.toBe(localDictation);
+    const session = dictation!.createSession({ logger: pino({ level: "silent" }) });
+    const finals: StreamingTranscriptionEvent[] = [];
+    session.on("transcript", (event) => {
+      if (event.isFinal) finals.push(event);
+    });
+    await session.connect();
+    session.appendPcm16(Buffer.alloc(320, 1));
+    session.commit();
+
+    await vi.waitFor(() => expect(finals).toHaveLength(1), { timeout: 5_000 });
+    expect(finals[0]).toMatchObject({ transcript: "heard locally", provider: "local" });
+    expect(finals[0]?.fallbackReason).toBeTruthy();
+    session.close();
     await runtime.stop();
   });
 });

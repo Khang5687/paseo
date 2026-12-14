@@ -3936,6 +3936,7 @@ export const en = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "Same as voice mode",
       },
       voice: "Voice",
       save: "Save",
@@ -3946,6 +3947,8 @@ export const en = {
       languagePlaceholder: "Auto-detect",
       setBy: "Set by {{name}}",
       unknownProvider: "Update the app to configure {{provider}}",
+      followVoiceHint:
+        "Uses the speech-to-text that Voice mode's Listening uses, and changes when it does.",
       sites: {
         dictationStt: "Speech-to-text",
         voiceModeStt: "Listening",

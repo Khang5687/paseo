@@ -3851,6 +3851,7 @@ export const ko: TranslationResources = {
         local: "로컬",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "음성 모드와 동일",
       },
       voice: "목소리",
       save: "저장",
@@ -3861,6 +3862,7 @@ export const ko: TranslationResources = {
       languagePlaceholder: "자동 감지",
       setBy: "{{name}}에서 설정됨",
       unknownProvider: "{{provider}}을(를) 설정하려면 앱을 업데이트하세요",
+      followVoiceHint: "음성 모드의 듣기와 같은 음성 인식을 사용하고, 바뀌면 함께 바뀝니다.",
       sites: {
         dictationStt: "음성 텍스트 변환",
         voiceModeStt: "듣기",

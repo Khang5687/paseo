@@ -14,19 +14,17 @@ import {
  * OPENROUTER_API_KEY. Absent from hosts that predate the OpenRouter route.
  */
 export type ElevenLabsRoute = "direct" | "openrouter";
-export type SpeechProvider = "local" | "openai" | "elevenlabs";
+/** `voice` is dictation's "Same as voice mode": it uses whatever voice mode listens with. */
+export type SpeechProvider = "voice" | "local" | "openai" | "elevenlabs";
 export type SpeechModelKind = "stt" | "tts";
 
-/**
- * The providers a site can choose from. ElevenLabs is offered only on hosts that know it for that
- * kind: read-back (`server_info.features.voiceElevenLabs`) or speech-to-text with Scribe
- * (`server_info.features.voiceElevenLabsStt`).
- */
-export function speechProvidersFor(
-  kind: SpeechModelKind,
-  support: { tts: boolean; stt: boolean },
-): readonly SpeechProvider[] {
-  return support[kind] ? ["local", "openai", "elevenlabs"] : ["local", "openai"];
+export interface SpeechProviderSupport {
+  /** Read-back with ElevenLabs (`server_info.features.voiceElevenLabs`). */
+  tts: boolean;
+  /** Speech-to-text with ElevenLabs Scribe (`server_info.features.voiceElevenLabsStt`). */
+  stt: boolean;
+  /** Dictation can follow voice mode (`server_info.features.dictationSttFollowsVoice`). */
+  followVoice: boolean;
 }
 
 // The three places that use speech. Each carries its own provider settings in config.json
@@ -42,6 +40,21 @@ export const SPEECH_SITE_KIND: Record<SpeechSiteId, SpeechModelKind> = {
 /** The config path the daemon names in `envOverrides` for a field of a site. */
 export function speechSiteFieldPath(siteId: SpeechSiteId, field: string): string {
   return `features.${siteId}.${field}`;
+}
+
+/**
+ * The providers a site can choose from, the host's support decides which. Dictation lists
+ * "Same as voice mode" first: it is the default.
+ */
+export function speechProvidersFor(
+  siteId: SpeechSiteId,
+  support: SpeechProviderSupport,
+): readonly SpeechProvider[] {
+  const kind = SPEECH_SITE_KIND[siteId];
+  const providers: SpeechProvider[] = support[kind]
+    ? ["local", "openai", "elevenlabs"]
+    : ["local", "openai"];
+  return siteId === "dictation.stt" && support.followVoice ? ["voice", ...providers] : providers;
 }
 
 /** One site's settings as the daemon reports them, narrowed to what the app can edit. */
@@ -62,6 +75,8 @@ export type SpeechSite =
       voice?: string;
       language?: undefined;
     }
+  /** Dictation following voice mode; `uses` is voice mode's speech-to-text. */
+  | { provider: "voice"; uses: SpeechSite; language?: undefined }
   | { provider: "unknown"; id: string };
 
 type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["voiceMode"]["tts"];
@@ -69,7 +84,9 @@ type SpeechSiteSettings = SpeechSettings["dictation"]["stt"] | SpeechSettings["v
 export function getSpeechSite(features: SpeechSettings, siteId: SpeechSiteId): SpeechSite {
   switch (siteId) {
     case "dictation.stt":
-      return toSpeechSite(features.dictation.stt);
+      return features.dictation.sttFollowsVoiceMode === true
+        ? { provider: "voice", uses: toSpeechSite(features.dictation.stt) }
+        : toSpeechSite(features.dictation.stt);
     case "voiceMode.stt":
       return toSpeechSite(features.voiceMode.stt);
     case "voiceMode.tts":
@@ -197,6 +214,7 @@ export type SpeechSiteSummary =
   | { kind: "local"; model: string | null }
   | { kind: "openai"; model: string; missingKey: boolean }
   | { kind: "elevenlabs"; missingKey: boolean; route?: ElevenLabsRoute }
+  | { kind: "voice"; uses: SpeechSiteSummary }
   | { kind: "unknown"; provider: string };
 
 export function summarizeSpeechSite(input: {
@@ -220,6 +238,11 @@ export function summarizeSpeechSite(input: {
       };
     case "elevenlabs":
       return { kind: "elevenlabs", missingKey: !site.hasApiKey, route: site.route };
+    case "voice":
+      return {
+        kind: "voice",
+        uses: summarizeSpeechSite({ ...input, siteId: "voiceMode.stt", site: site.uses }),
+      };
     case "unknown":
       return { kind: "unknown", provider: site.id };
   }

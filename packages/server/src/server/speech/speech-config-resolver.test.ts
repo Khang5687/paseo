@@ -220,9 +220,10 @@ describe("resolveSpeechConfig", () => {
       explicit: true,
       enabled: true,
     });
+    // Unset dictation follows voice mode's speech-to-text, even while it is off.
     expect(result.speech.providers.dictationStt).toEqual({
-      provider: "local",
-      explicit: false,
+      provider: "openai",
+      explicit: true,
       enabled: false,
     });
     // Turn detection is always local, so the local provider config must be
@@ -424,7 +425,6 @@ describe("resolveSpeechConfig with ElevenLabs Scribe speech-to-text", () => {
     expect(voice?.keyterms).toContain("Jarvis");
     expect(voice?.keyterms.at(-1)).toBe("Throwback32");
     expect(voice?.keyterms.filter((term) => term === "Paseo")).toHaveLength(1);
-    expect(result.speech.elevenlabsStt?.dictation).toBeUndefined();
     expect(result.speech.local?.models.voiceStt).toBeDefined();
   });
 
@@ -438,5 +438,109 @@ describe("resolveSpeechConfig with ElevenLabs Scribe speech-to-text", () => {
     expect(result.speech.providers.voiceStt.provider).toBe("elevenlabs");
     expect(result.speech.elevenlabsStt).toBeUndefined();
     expect(result.speech.local).toBeDefined();
+  });
+});
+
+describe("resolveSpeechConfig with dictation following voice mode", () => {
+  const resolve = (config: unknown, env: Record<string, string> = {}) =>
+    resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: env as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(config),
+    });
+
+  test("unset dictation uses voice mode's local model and language, even with voice mode off", () => {
+    const result = resolve({
+      features: {
+        voiceMode: {
+          stt: { provider: "local", model: "parakeet-tdt-0.6b-v3-int8", language: "vi" },
+        },
+      },
+    });
+
+    expect(result.speech.providers.dictationStt).toEqual({
+      provider: "local",
+      explicit: true,
+      enabled: true,
+    });
+    expect(result.speech.local?.models.dictationStt).toBe("parakeet-tdt-0.6b-v3-int8");
+    expect(result.speech.sttLanguages.dictation).toBe("vi");
+  });
+
+  test("unset dictation uses voice mode's Scribe with the same keyterms and the local model behind it", () => {
+    const result = resolve(
+      {
+        features: {
+          voiceMode: {
+            enabled: true,
+            stt: { provider: "elevenlabs", keyterms: ["Throwback32"] },
+          },
+        },
+      },
+      { ELEVENLABS_API_KEY: "xi-key" },
+    );
+
+    expect(result.speech.providers.dictationStt.provider).toBe("elevenlabs");
+    expect(result.speech.elevenlabsStt?.dictation).toEqual(result.speech.elevenlabsStt?.voice);
+    expect(result.speech.elevenlabsStt?.dictation?.keyterms).toContain("Throwback32");
+    expect(result.speech.local?.models.dictationStt).toBeDefined();
+  });
+
+  test('"voice", in config or env, follows like unset', () => {
+    const voice = { stt: { provider: "elevenlabs" } };
+    const env = { ELEVENLABS_API_KEY: "xi-key" };
+    const saved = resolve(
+      { features: { dictation: { stt: { provider: "voice" } }, voiceMode: voice } },
+      env,
+    );
+    const fromEnv = resolve(
+      { features: { dictation: { stt: { provider: "local" } }, voiceMode: voice } },
+      { ...env, PASEO_DICTATION_STT_PROVIDER: "voice" },
+    );
+
+    expect(saved.speech.providers.dictationStt.provider).toBe("elevenlabs");
+    expect(fromEnv.speech.providers.dictationStt.provider).toBe("elevenlabs");
+  });
+
+  test("a provider of dictation's own wins, in config or env", () => {
+    const voice = { stt: { provider: "elevenlabs" } };
+    const env = { ELEVENLABS_API_KEY: "xi-key" };
+    const saved = resolve(
+      {
+        features: {
+          dictation: { stt: { provider: "local", model: "whisper-base" } },
+          voiceMode: voice,
+        },
+      },
+      env,
+    );
+    const fromEnv = resolve(
+      { features: { voiceMode: voice } },
+      { ...env, PASEO_DICTATION_STT_PROVIDER: "local" },
+    );
+
+    expect(saved.speech.providers.dictationStt).toEqual({
+      provider: "local",
+      explicit: true,
+      enabled: true,
+    });
+    expect(saved.speech.local?.models.dictationStt).toBe("whisper-base");
+    expect(saved.speech.elevenlabsStt?.dictation).toBeUndefined();
+    expect(fromEnv.speech.providers.dictationStt.provider).toBe("local");
+    expect(fromEnv.speech.elevenlabsStt?.dictation).toBeUndefined();
+  });
+
+  test("follows voice mode's env provider and model", () => {
+    const result = resolve(
+      {},
+      {
+        PASEO_VOICE_STT_PROVIDER: "local",
+        PASEO_VOICE_LOCAL_STT_MODEL: "parakeet-tdt-110m-en-int8",
+        PASEO_DICTATION_LOCAL_STT_MODEL: "whisper-base",
+      },
+    );
+
+    expect(result.speech.providers.dictationStt.explicit).toBe(true);
+    expect(result.speech.local?.models.dictationStt).toBe("parakeet-tdt-110m-en-int8");
   });
 });

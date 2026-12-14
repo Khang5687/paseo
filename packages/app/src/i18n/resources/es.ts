@@ -3841,6 +3841,7 @@ export const es: TranslationResources = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "Igual que el modo de voz",
       },
       voice: "Voz",
       save: "Guardar",
@@ -3851,6 +3852,8 @@ export const es: TranslationResources = {
       languagePlaceholder: "Detección automática",
       setBy: "Definido por {{name}}",
       unknownProvider: "Actualiza la app para configurar {{provider}}",
+      followVoiceHint:
+        "Usa la misma conversión de voz a texto que Escucha en el modo de voz, y cambia cuando cambia.",
       sites: {
         dictationStt: "Voz a texto",
         voiceModeStt: "Escucha",

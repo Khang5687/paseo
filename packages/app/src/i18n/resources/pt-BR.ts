@@ -3819,6 +3819,7 @@ export const ptBR: TranslationResources = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "Igual ao modo de voz",
       },
       voice: "Voz",
       save: "Salvar",
@@ -3829,6 +3830,7 @@ export const ptBR: TranslationResources = {
       languagePlaceholder: "Detecção automática",
       setBy: "Definido por {{name}}",
       unknownProvider: "Atualize o app para configurar {{provider}}",
+      followVoiceHint: "Usa a mesma transcrição que Escuta no modo de voz e muda quando ela muda.",
       sites: {
         dictationStt: "Fala para texto",
         voiceModeStt: "Escuta",

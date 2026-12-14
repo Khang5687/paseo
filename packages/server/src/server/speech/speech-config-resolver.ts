@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import type { PersistedConfig } from "../persisted-config.js";
+import { DICTATION_STT_FOLLOWS_VOICE, type PersistedConfig } from "../persisted-config.js";
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import { resolveLocalSpeechConfig } from "./providers/local/config.js";
 import { resolveElevenLabsSpeechConfig } from "./providers/elevenlabs/config.js";
@@ -133,6 +133,54 @@ function buildFeatureProviderInputs(params: {
   };
 }
 
+interface SpeechInputs {
+  env: NodeJS.ProcessEnv;
+  persisted: PersistedConfig;
+}
+
+/**
+ * Dictation follows voice mode's speech-to-text ("Same as voice mode") unless the env or config
+ * names a provider of its own. Unset follows.
+ */
+export function dictationSttFollowsVoiceMode({ env, persisted }: SpeechInputs): boolean {
+  const configured = firstSpeechDefinedValue<string>([
+    env.PASEO_DICTATION_STT_PROVIDER,
+    persisted.features?.dictation?.stt?.provider,
+  ]);
+  return (
+    configured === undefined || configured.trim().toLowerCase() === DICTATION_STT_FOLLOWS_VOICE
+  );
+}
+
+/**
+ * The inputs dictation's speech-to-text resolves from. When it follows voice mode, voice mode's
+ * site and env vars take dictation's place, so every provider resolver (local model, OpenAI,
+ * Scribe with its keyterms and local fallback) gives dictation what it gives voice mode. Whether
+ * dictation is on stays its own.
+ */
+export function resolveDictationSttInputs(inputs: SpeechInputs): SpeechInputs {
+  if (!dictationSttFollowsVoiceMode(inputs)) return inputs;
+  const { env, persisted } = inputs;
+  const dictation = { ...persisted.features?.dictation };
+  delete dictation.stt;
+  const voiceStt = persisted.features?.voiceMode?.stt;
+  return {
+    env: {
+      ...env,
+      PASEO_DICTATION_STT_PROVIDER: env.PASEO_VOICE_STT_PROVIDER,
+      PASEO_DICTATION_LOCAL_STT_MODEL: env.PASEO_VOICE_LOCAL_STT_MODEL,
+      PASEO_DICTATION_LANGUAGE: env.PASEO_VOICE_LANGUAGE ?? env.PASEO_DICTATION_LANGUAGE,
+    },
+    persisted: {
+      ...persisted,
+      features: {
+        ...persisted.features,
+        dictation: { ...dictation, ...(voiceStt ? { stt: voiceStt } : {}) },
+      },
+    },
+  };
+}
+
 function buildRequestedFeatureProvider<Id extends string>(
   inputs: FeatureProviderInputs,
   parsedValue: Id,
@@ -148,7 +196,7 @@ export function resolveRequestedSpeechProviders(params: {
   env: NodeJS.ProcessEnv;
   persisted: PersistedConfig;
 }): RequestedSpeechProviders {
-  const featureProviders = buildFeatureProviderInputs(params);
+  const featureProviders = buildFeatureProviderInputs(resolveDictationSttInputs(params));
 
   const parsed = RequestedSpeechProvidersSchema.parse({
     dictationStt: featureProviders.dictationStt.configuredValue ?? "local",
@@ -180,31 +228,20 @@ export function resolveSpeechConfig(params: {
     env: params.env,
     persisted: params.persisted,
   });
+  const { env, persisted } = resolveDictationSttInputs(params);
 
   const local = resolveLocalSpeechConfig({
     paseoHome: params.paseoHome,
-    env: params.env,
-    persisted: params.persisted,
+    env,
+    persisted,
     providers,
   });
 
-  const openai = resolveOpenAiSpeechConfig({
-    env: params.env,
-    persisted: params.persisted,
-    providers,
-  });
+  const openai = resolveOpenAiSpeechConfig({ env, persisted, providers });
 
-  const elevenlabs = resolveElevenLabsSpeechConfig({
-    env: params.env,
-    persisted: params.persisted,
-    providers,
-  });
+  const elevenlabs = resolveElevenLabsSpeechConfig({ env, persisted, providers });
 
-  const elevenlabsStt = resolveElevenLabsSttConfig({
-    env: params.env,
-    persisted: params.persisted,
-    providers,
-  });
+  const elevenlabsStt = resolveElevenLabsSttConfig({ env, persisted, providers });
 
   return {
     openai,

@@ -2129,7 +2129,7 @@ describe("DaemonConfigStore speech settings", () => {
 
   test("reports language env overrides for both local STT sites", async () => {
     const { store } = createSpeechStore(
-      {},
+      { features: { dictation: { stt: { provider: "local" } } } },
       { PASEO_DICTATION_LANGUAGE: "fr", PASEO_VOICE_LANGUAGE: "de" },
     );
     expect(store.get().envOverrides).toMatchObject({
@@ -2446,7 +2446,12 @@ describe("DaemonConfigStore speech settings", () => {
       "features.voiceMode.stt.provider": "PASEO_VOICE_STT_PROVIDER",
     });
     const other = createSpeechStore(
-      { features: { voiceMode: { stt: { provider: "openai" } } } },
+      {
+        features: {
+          dictation: { stt: { provider: "local" } },
+          voiceMode: { stt: { provider: "openai" } },
+        },
+      },
       {
         OPENAI_API_KEY: "env-secret",
         OPENAI_STT_BASE_URL: "https://env/v1",

@@ -3807,6 +3807,7 @@ export const ja: TranslationResources = {
         local: "ローカル",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "ボイスモードと同じ",
       },
       voice: "ボイス",
       save: "保存",
@@ -3817,6 +3818,7 @@ export const ja: TranslationResources = {
       languagePlaceholder: "自動検出",
       setBy: "{{name}} で設定",
       unknownProvider: "{{provider}} を設定するにはアプリを更新してください",
+      followVoiceHint: "ボイスモードの「聞き取り」と同じ音声認識を使い、変更にも追従します。",
       sites: {
         dictationStt: "音声入力",
         voiceModeStt: "聞き取り",

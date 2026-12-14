@@ -86,7 +86,7 @@ export function resolveElevenLabsSttConfig(params: {
   );
   const siteConfig = (
     requested: RequestedSpeechProviders["voiceStt"],
-    site: NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>["stt"],
+    site: NonNullable<NonNullable<PersistedConfig["features"]>["dictation"]>["stt"],
   ): ElevenLabsSttConfig | undefined => {
     if (requested.provider !== "elevenlabs" || requested.enabled === false) return undefined;
     const configured = site?.provider === "elevenlabs" ? site : undefined;

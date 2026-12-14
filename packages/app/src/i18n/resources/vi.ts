@@ -3846,6 +3846,7 @@ export const vi: TranslationResources = {
         local: "Cục bộ",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "Giống chế độ giọng nói",
       },
       voice: "Giọng",
       save: "Lưu",
@@ -3856,6 +3857,8 @@ export const vi: TranslationResources = {
       languagePlaceholder: "Tự nhận diện",
       setBy: "Do {{name}} đặt",
       unknownProvider: "Cập nhật app để cấu hình {{provider}}",
+      followVoiceHint:
+        "Dùng cùng bộ chuyển giọng nói thành chữ với mục Nghe của chế độ giọng nói, và đổi theo khi mục đó đổi.",
       sites: {
         dictationStt: "Chuyển giọng nói thành văn bản",
         voiceModeStt: "Nghe",
