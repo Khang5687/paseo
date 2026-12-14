@@ -18,6 +18,8 @@ export function useIsProjectLastOpenRow(
       state.projectFilters.length === 1 && state.projectFilters[0] === workspace.projectViewKey,
   );
   const isRemembered = useSidebarLastChatStore((state) => {
+    // A chat in no project has no project chip to remember it under.
+    if (workspace.projectViewKey === null) return false;
     const remembered = state.byProject[workspace.projectViewKey];
     return (
       remembered?.serverId === workspace.serverId &&

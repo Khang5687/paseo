@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ar: TranslationResources = {
@@ -1691,6 +1692,10 @@ export const ar: TranslationResources = {
     pinned: {
       title: "المثبتة",
     },
+    noProject: {
+      title: "بلا مشروع",
+      createWorkspace: "إنشاء مساحة عمل جديدة بلا مشروع",
+    },
     plugins: {
       title: "الإضافات",
     },
@@ -1885,6 +1890,7 @@ export const ar: TranslationResources = {
       branch: "الفرع",
       baseNotApplicable: "غير قابل للتطبيق",
       host: "المضيف",
+      noProject: "بلا مشروع",
     },
     titlePlaceholder: "العنوان (اختياري)",
     errors: {
@@ -1896,6 +1902,7 @@ export const ar: TranslationResources = {
         "الفرع {{branch}} مفعّل في مجلد المشروع. اختر مجلد المشروع للعمل عليه، أو أنشئ فرعًا جديدًا منه.",
       branchInWorktree:
         "الفرع {{branch}} مفعّل في {{path}}. اختر شجرة العمل هذه من شجرة عمل موجودة، أو أنشئ فرعًا جديدًا منه.",
+      noProjectUnsupported: "حدّث المضيف لبدء مساحة عمل بلا مشروع.",
     },
     tooltips: {
       project: "Choose the project",
@@ -5075,4 +5082,5 @@ export const ar: TranslationResources = {
       cancel: "إلغاء",
     },
   },
+  mcpServer: mcpServer.ar,
 };

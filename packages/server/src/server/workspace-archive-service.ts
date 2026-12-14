@@ -100,6 +100,7 @@ export interface ArchiveByScopeRequest {
   scope: ArchiveScope;
   force?: boolean;
   requestId: string;
+  actorAgentId?: string;
   // Aborting cancels the archive at its next checkpoint. Removing the worktree directory is the
   // point of no return: once it starts the archive completes.
   signal?: AbortSignal;
@@ -223,7 +224,12 @@ async function archiveByScopeWithPriority(
       const { archivedAgents, archivedWorkspaceIds } = await archiveTargetRecords(
         dependencies,
         targetWorkspaceIds,
-        { requestId: request.requestId, checkpoint, archivedAt },
+        {
+          requestId: request.requestId,
+          checkpoint,
+          archivedAt,
+          ...(request.actorAgentId ? { actorAgentId: request.actorAgentId } : {}),
+        },
       );
       checkpoint();
 
@@ -538,6 +544,7 @@ async function archiveTargetRecords(
     requestId: string;
     checkpoint: () => void;
     archivedAt: string;
+    actorAgentId?: string;
   },
 ): Promise<{ archivedAgents: Set<string>; archivedWorkspaceIds: string[] }> {
   const archivedAgents = new Set<string>();
@@ -549,6 +556,7 @@ async function archiveTargetRecords(
         dependencies,
         workspaceId,
         options.archivedAt,
+        options.actorAgentId ? { actorAgentId: options.actorAgentId } : undefined,
       );
       // Agents and terminals are down, the record is not: an abort here leaves the workspace
       // listed, and cancellation restores agents carrying this operation stamp.
@@ -777,6 +785,7 @@ export async function archiveWorkspaceContents(
   dependencies: ArchiveWorkspaceContentsDependencies,
   workspaceId: string,
   archivedAt = new Date().toISOString(),
+  options?: { actorAgentId?: string },
 ): Promise<Set<string>> {
   const archivedAgents = new Set<string>();
 
@@ -809,11 +818,19 @@ export async function archiveWorkspaceContents(
   ];
   const [agentResults, [terminalResult]] = await Promise.all([
     Promise.allSettled(
-      agentIdsToArchive.map((agentId) =>
-        dependencies.agentManager.getAgent(agentId)
-          ? dependencies.agentManager.archiveAgent(agentId, archivedAt)
-          : dependencies.agentManager.archiveSnapshot(agentId, archivedAt),
-      ),
+      agentIdsToArchive.map((agentId) => {
+        const archiveOptions = options?.actorAgentId
+          ? { actorAgentId: options.actorAgentId }
+          : undefined;
+        if (dependencies.agentManager.getAgent(agentId)) {
+          return archiveOptions
+            ? dependencies.agentManager.archiveAgent(agentId, archivedAt, archiveOptions)
+            : dependencies.agentManager.archiveAgent(agentId, archivedAt);
+        }
+        return archiveOptions
+          ? dependencies.agentManager.archiveSnapshot(agentId, archivedAt, archiveOptions)
+          : dependencies.agentManager.archiveSnapshot(agentId, archivedAt);
+      }),
     ),
     Promise.allSettled([dependencies.killTerminalsForWorkspace(workspaceId)]),
   ]);

@@ -77,6 +77,7 @@ import {
 } from "@/components/sidebar/sidebar-section-header";
 import { SidebarShowMoreLink } from "@/components/sidebar/sidebar-group-link";
 import { SidebarGroupChevron, sidebarGroupStyles } from "@/components/sidebar/sidebar-group-header";
+import { projectIconForViewKey } from "@/projects/icons";
 import { WorkspacesSectionHeader } from "@/components/sidebar/workspaces-section-header";
 import {
   selectCollapsedRow,
@@ -583,7 +584,7 @@ function StatusGroupRows({
 
 interface StatusRowProjectPresentation {
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
 }
 
@@ -599,7 +600,10 @@ function buildStatusRowProjectPresentation({
   return {
     hostBadge: hostBadgeByServerId.get(workspace.serverId) ?? null,
     projectName: workspace.projectName,
-    projectIconDataUri: projectIconByProjectViewKey.get(workspace.projectViewKey) ?? null,
+    projectIconDataUri: projectIconForViewKey(
+      projectIconByProjectViewKey,
+      workspace.projectViewKey,
+    ),
   };
 }
 
@@ -690,7 +694,7 @@ const StatusWorkspaceRow = memo(function StatusWorkspaceRow({
 }: {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   shortcutNumber: number | null;
   showShortcutBadge: boolean;
@@ -762,7 +766,7 @@ function StatusWorkspaceRowWithMenu({
 }: {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   selected: boolean;
   shortcutNumber: number | null;
@@ -870,7 +874,7 @@ function StatusWorkspaceRowWithMenu({
         archivePendingLabel={t("sidebar.workspace.actions.archiving")}
         onSelectWorkspace={handleSelectWorkspace}
         onArchive={handleArchive}
-        onCopyBranchName={workspace.projectKind === "git" ? handleCopyBranchName : undefined}
+        onCopyBranchName={workspace.currentBranch ? handleCopyBranchName : undefined}
         onCopyPath={handleCopyPath}
         onRename={rename.begin}
         titleEditor={rename.titleEditor}
@@ -893,7 +897,7 @@ function StatusWorkspaceRowWithMenu({
 interface StatusWorkspaceRowInnerProps {
   workspace: SidebarWorkspaceEntry;
   hostBadge: HostBadgeModel | null;
-  projectName: string;
+  projectName: string | null;
   projectIconDataUri: string | null;
   selected: boolean;
   shortcutNumber: number | null;

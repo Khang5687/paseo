@@ -1118,7 +1118,7 @@ export class ScheduleService {
         thinking: config.thinkingOptionId,
         unattended: true,
         promptFailure: "return-error",
-        notifyOnFinish: false,
+        subscribe: false,
       });
       const agent = created.snapshot;
       agentId = agent.id;

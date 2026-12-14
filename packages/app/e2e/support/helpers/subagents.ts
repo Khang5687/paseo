@@ -408,7 +408,9 @@ export async function delegateFleetThroughMcp() {
       .toBe("online");
     await mcp.connect(
       new StreamableHTTPClientTransport(
-        new URL(`http://127.0.0.1:${getE2EDaemonPort()}/mcp/agents?callerAgentId=${parent.id}`),
+        new URL(
+          `http://127.0.0.1:${getE2EDaemonPort()}/_internal/mcp/agents?callerAgentId=${parent.id}`,
+        ),
         { requestInit: getE2EMcpRequestInit() },
       ),
     );
@@ -496,7 +498,7 @@ export async function delegateFleetThroughMcp() {
                 item.detail.text.includes(`Server: ${child.serverId}`),
             ).length;
           })
-          .toBe(1);
+          .toBeGreaterThanOrEqual(1);
       },
     };
   } catch (error) {

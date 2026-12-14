@@ -9,6 +9,7 @@ import {
 import type {
   SidebarProjectEntry,
   SidebarWorkspaceEntry,
+  SidebarWorkspacePlacement,
 } from "@/hooks/use-sidebar-workspaces-list";
 import type { SidebarGroupMode } from "@/stores/sidebar-view-store";
 import {
@@ -30,6 +31,8 @@ import {
 import { resolveUngroupedSortForHosts, type SidebarSort } from "./sidebar-sort";
 
 const UNGROUPED_GROUP_KEY = "all";
+/** The project-mode group of workspaces that belong to no project. Folds like any group. */
+export const NO_PROJECT_GROUP_KEY = "no-project";
 const EMPTY_WORKSPACE_GROUPS: SidebarWorkspaceGroup[] = [];
 const EMPTY_PARENT_KEYS: ReadonlyMap<string, string> = new Map();
 const EMPTY_EXPANDED_THREADS: ReadonlySet<string> = new Set();
@@ -74,6 +77,7 @@ export interface SidebarProjection extends SidebarNesting {
 
 export interface SidebarProjectionInput extends SidebarNestingInput {
   projects: SidebarProjectEntry[];
+  unownedWorkspaces: SidebarWorkspacePlacement[];
   pinnedKeys: PinnedSidebarKeys;
   pinnedWorkspaceOrder: string[];
   workspaceEntriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>;
@@ -100,6 +104,7 @@ function nesterFor(nesting: Partial<SidebarNestingInput> | undefined): Workspace
 export function buildSidebarStructuralProjection(
   input: {
     projects: SidebarProjectEntry[];
+    unownedWorkspaces: SidebarWorkspacePlacement[];
     pinnedKeys: PinnedSidebarKeys;
     pinnedWorkspaceOrder: string[];
     /** Project rows nest only in project mode; pinned rows nest in every mode. */
@@ -107,11 +112,12 @@ export function buildSidebarStructuralProjection(
   } & Partial<SidebarNestingInput>,
 ): SidebarStructuralProjection {
   const parentKeyByWorkspaceKey = input.parentKeyByWorkspaceKey ?? EMPTY_PARENT_KEYS;
-  const visibleWorkspaceKeys = new Set(
-    input.projects.flatMap((project) =>
+  const visibleWorkspaceKeys = new Set([
+    ...input.projects.flatMap((project) =>
       project.workspaces.map((workspace) => workspace.workspaceKey),
     ),
-  );
+    ...input.unownedWorkspaces.map((workspace) => workspace.workspaceKey),
+  ]);
   const pinnedWorkspaceKeys = inheritParentPins({
     pinnedWorkspaceKeys: input.pinnedKeys.pinnedWorkspaceKeys,
     visibleWorkspaceKeys,
@@ -123,24 +129,29 @@ export function buildSidebarStructuralProjection(
       : { ...input.pinnedKeys, pinnedWorkspaceKeys };
   const pinned = splitPinnedSidebarGroups({
     projects: input.projects,
+    unownedWorkspaces: input.unownedWorkspaces,
     keys: pinnedKeys,
     pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
   });
   // Each mode nests only the lists it renders, so the depth map describes the rows on screen.
   const nester = nesterFor(input);
   let unpinnedProjects = pinned.unpinnedProjects;
+  let unpinnedUnownedWorkspaces = pinned.unpinnedUnownedWorkspaces;
   if (input.groupMode === "project") {
     unpinnedProjects = unpinnedProjects.map((project) => {
       const workspaces = nester.nest(project.workspaces);
       return workspaces === project.workspaces ? project : { ...project, workspaces };
     });
+    unpinnedUnownedWorkspaces = nester.nest(unpinnedUnownedWorkspaces);
   }
   const pinnedChats = nester.nest(pinned.pinnedChats);
   return {
     pinnedGroups:
-      pinnedChats === pinned.pinnedChats && unpinnedProjects === pinned.unpinnedProjects
+      pinnedChats === pinned.pinnedChats &&
+      unpinnedProjects === pinned.unpinnedProjects &&
+      unpinnedUnownedWorkspaces === pinned.unpinnedUnownedWorkspaces
         ? pinned
-        : { pinnedChats, unpinnedProjects },
+        : { pinnedChats, unpinnedProjects, unpinnedUnownedWorkspaces },
     projectIconTargets: resolveSidebarProjectIconTargets(input.projects),
     pinnedKeys,
     nestingDepthByWorkspaceKey: nester.depthByWorkspaceKey,
@@ -273,10 +284,19 @@ function workspaceSections(
   workspaceGroups: SidebarWorkspaceGroup[],
 ): SidebarShortcutSection[] {
   if (input.groupMode === "project") {
-    return pinnedGroups.unpinnedProjects.map((project) => ({
+    const projectSections = pinnedGroups.unpinnedProjects.map((project) => ({
       workspaces: project.workspaces,
       collapsed: input.collapsedProjectKeys.has(project.viewKey),
     }));
+    if (pinnedGroups.unpinnedUnownedWorkspaces.length === 0) {
+      return projectSections;
+    }
+    // The No project group sits above the projects, so its rows take the first numbers.
+    const noProjectSection = {
+      workspaces: pinnedGroups.unpinnedUnownedWorkspaces,
+      collapsed: input.collapsedWorkspaceGroupKeys.has(NO_PROJECT_GROUP_KEY),
+    };
+    return [noProjectSection, ...projectSections];
   }
   return workspaceGroups.map((group) => ({
     workspaces: group.rows,

@@ -61,7 +61,7 @@ function formatHostForHttpUrl(host: string): string {
 
 function buildExpectedAgentMcpUrl(params: { host: string; port: number; agentId: string }): string {
   const baseUrl = new URL(
-    "/mcp/agents",
+    "/_internal/mcp/agents",
     `http://${formatHostForHttpUrl(params.host)}:${params.port}`,
   );
   baseUrl.searchParams.set("callerAgentId", params.agentId);
@@ -236,7 +236,7 @@ async function createChildAgent(args?: Partial<StructuredContent>): Promise<stri
     title: "Parity child",
     provider: "claude/claude-test-model",
     initialPrompt: "say done and stop",
-    notifyOnFinish: false,
+    subscribe: false,
     ...args,
   });
   return str(payload.agentId);
@@ -286,7 +286,7 @@ beforeAll(async () => {
   });
   const localToken = readLocalCredential(daemonHandle.paseoHome)!;
   topLevelClient = await createMcpClient(
-    `http://127.0.0.1:${daemonHandle.port}/mcp/agents`,
+    `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents`,
     localToken,
   );
 
@@ -301,7 +301,7 @@ beforeAll(async () => {
   parentAgentId = str(parentPayload.agentId);
 
   agentScopedClient = await createMcpClient(
-    `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${parentAgentId}`,
+    `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents?callerAgentId=${parentAgentId}`,
     localToken,
   );
 
@@ -382,7 +382,7 @@ describe("Suite A: Core Fixes", () => {
           provider: "codex/gpt-5.4",
           title: "Notification child",
           initialPrompt: "Hold notification child",
-          notifyOnFinish: true,
+          subscribe: true,
           settings: { modeId: "full-access" },
         });
         const childId = str(created.agentId);
@@ -502,7 +502,7 @@ describe("Suite A: Core Fixes", () => {
           title: "Watched child",
           provider: "codex/gpt-5.4",
           initialPrompt: "Hold this child turn",
-          notifyOnFinish: true,
+          subscribe: true,
           settings: { modeId: "full-access" },
         });
         const childId = str(created.agentId);
@@ -573,10 +573,12 @@ describe("Suite A: Core Fixes", () => {
           check: () =>
             daemonHandle.daemon.agentManager.getAgent(childId)?.lifecycle === "idle" ? true : null,
         });
+        await callToolStructured(agentScopedClient, "subscribe_agent", {
+          agentId: childId,
+        });
         await callToolStructured(agentScopedClient, "send_agent_prompt", {
           agentId: childId,
           prompt,
-          notifyOnFinish: true,
         });
         const notifications = await waitFor({
           timeoutMs: 10000,
@@ -709,7 +711,7 @@ describe("Suite A: Core Fixes", () => {
       agentId = snapshot.id;
 
       const expectedUrl = new URL(
-        "/mcp/agents",
+        "/_internal/mcp/agents",
         `http://${formatHostForHttpUrl(listenTarget!.host)}:${listenTarget!.port}`,
       ).toString();
       const expectedToken = daemonHandle.daemon.agentManager.getAgentMcpToken(agentId);
@@ -1265,7 +1267,7 @@ describe("Suite E: Workspace Tools", () => {
       });
       const agentId = str(child.agentId);
       const workerClient = await createMcpClient(
-        `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${agentId}`,
+        `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents?callerAgentId=${agentId}`,
         readLocalCredential(daemonHandle.paseoHome)!,
       );
       let terminalId: string;
@@ -1318,7 +1320,7 @@ describe("Suite E: Workspace Tools", () => {
         initialPrompt: "Say done.",
       });
       scoped = await createMcpClient(
-        `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${str(parent.agentId)}`,
+        `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents?callerAgentId=${str(parent.agentId)}`,
         readLocalCredential(daemonHandle.paseoHome)!,
       );
       const inherited = await callToolStructured(scoped, "create_workspace", {
@@ -1423,7 +1425,7 @@ describe("Suite E: Workspace Tools", () => {
         initialPrompt: "Say done.",
       });
       scoped = await createMcpClient(
-        `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${str(child.agentId)}`,
+        `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents?callerAgentId=${str(child.agentId)}`,
         readLocalCredential(daemonHandle.paseoHome)!,
       );
 
@@ -1509,7 +1511,7 @@ describe("Suite E: Workspace Tools", () => {
       daemonHandle.daemon.agentManager.getAgent(agentId)?.background;
     expect(background(callerId)).toBe(true);
     const scoped = await createMcpClient(
-      `http://127.0.0.1:${daemonHandle.port}/mcp/agents?callerAgentId=${callerId}`,
+      `http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents?callerAgentId=${callerId}`,
       readLocalCredential(daemonHandle.paseoHome)!,
     );
     const ownedWorkspaces: string[] = [];
@@ -1520,7 +1522,7 @@ describe("Suite E: Workspace Tools", () => {
         title: "Inherited child",
         provider: "claude/claude-test-model",
         initialPrompt: "Say done.",
-        notifyOnFinish: false,
+        subscribe: false,
       });
       expect(background(str(inheritedChild.agentId))).toBe(true);
       const visibleChild = await callToolStructured(scoped, "create_agent", {
@@ -1529,7 +1531,7 @@ describe("Suite E: Workspace Tools", () => {
         title: "Visible child",
         provider: "claude/claude-test-model",
         initialPrompt: "Say done.",
-        notifyOnFinish: false,
+        subscribe: false,
         background: false,
       });
       expect(background(str(visibleChild.agentId))).toBe(false);
@@ -1579,7 +1581,7 @@ describe("Suite E: Workspace Tools", () => {
         provider: "codex/gpt-5.4",
         title: "Background child",
         initialPrompt: "say done and stop",
-        notifyOnFinish: true,
+        subscribe: true,
         background: true,
         settings: { modeId: "full-access" },
       });

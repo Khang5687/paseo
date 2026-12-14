@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
 export const ja: TranslationResources = {
@@ -1702,6 +1703,10 @@ export const ja: TranslationResources = {
     pinned: {
       title: "固定済み",
     },
+    noProject: {
+      title: "プロジェクトなし",
+      createWorkspace: "プロジェクトなしで新しいワークスペースを作成",
+    },
     plugins: {
       title: "プラグイン",
     },
@@ -1884,6 +1889,7 @@ export const ja: TranslationResources = {
       branch: "ブランチ",
       baseNotApplicable: "該当なし",
       host: "ホスト",
+      noProject: "プロジェクトなし",
     },
     titlePlaceholder: "タイトル（任意）",
     errors: {
@@ -1895,6 +1901,8 @@ export const ja: TranslationResources = {
         "{{branch}} はプロジェクトディレクトリでチェックアウト済みです。そこで作業するにはプロジェクトディレクトリを選ぶか、そこから新しいブランチを作成してください。",
       branchInWorktree:
         "{{branch}} は {{path}} でチェックアウト済みです。既存のワークツリーでそのワークツリーを選ぶか、そこから新しいブランチを作成してください。",
+      noProjectUnsupported:
+        "プロジェクトなしでワークスペースを始めるには、ホストを更新してください。",
     },
     tooltips: {
       project: "Choose the project",
@@ -5072,4 +5080,5 @@ export const ja: TranslationResources = {
       cancel: "キャンセル",
     },
   },
+  mcpServer: mcpServer.ja,
 } as const;

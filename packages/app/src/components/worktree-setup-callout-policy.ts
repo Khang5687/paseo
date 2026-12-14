@@ -3,9 +3,9 @@ import { i18n } from "@/i18n/i18next";
 import { buildProjectSettingsRoute } from "@/utils/host-routes";
 
 export interface WorktreeSetupWorkspaceInput {
-  projectId: string;
-  projectKind: string;
-  projectRootPath: string;
+  projectId: string | null;
+  projectKind: string | null;
+  projectRootPath: string | null;
   workspaceKind: string;
 }
 
@@ -37,12 +37,16 @@ export function selectActiveGitWorkspaceProject(
 ): ActiveGitWorkspaceProject | null {
   // The tip is about worktree setup scripts, so it shows only inside a worktree. A chat in the
   // main checkout or a plain folder has no use for it.
-  if (workspace.projectKind !== "git" || workspace.workspaceKind !== "worktree") {
+  const projectId = workspace.projectId;
+  if (
+    workspace.projectKind !== "git" ||
+    workspace.workspaceKind !== "worktree" ||
+    projectId === null
+  ) {
     return null;
   }
 
-  const projectId = workspace.projectId;
-  const repoRoot = workspace.projectRootPath.trim();
+  const repoRoot = workspace.projectRootPath?.trim();
   if (!projectId.trim() || !repoRoot) {
     return null;
   }

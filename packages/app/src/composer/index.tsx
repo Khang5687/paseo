@@ -14,7 +14,7 @@ import {
   beginStagedProviderSwitch,
   clearStagedProviderSwitch,
   endStagedProviderSwitch,
-  getStagedProviderSwitch,
+  captureStagedProviderSwitch,
   isStagedProviderSwitchInFlight,
   settleCommittedProviderSwitch,
   settleStagedProviderSwitch,
@@ -349,6 +349,19 @@ const EMPTY_AGENT_STATE = {
   sessionMetrics: EMPTY_METRICS,
   model: null,
 };
+
+function captureComposerTarget(serverId: string, agentId: string) {
+  const session = useSessionStore.getState().sessions[serverId];
+  const agent = session?.agents.get(agentId);
+  const staged = session?.serverInfo?.features?.providerSwitching
+    ? captureStagedProviderSwitch(serverId, agentId)
+    : null;
+  return {
+    currentProvider: agent?.provider ?? null,
+    currentModel: agent?.model ?? null,
+    stagedProviderSwitch: staged && staged.snapshot.provider !== agent?.provider ? staged : null,
+  };
+}
 
 function buildAgentStateSelector(serverId: string, agentId: string) {
   return (state: ReturnType<typeof useSessionStore.getState>) => {
@@ -1817,12 +1830,10 @@ function ComposerContentImpl({
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
-      const sessionState = useSessionStore.getState().sessions[serverId];
-      const liveProvider = sessionState?.agents.get(targetAgentId)?.provider;
-      const canSwitch = sessionState?.serverInfo?.features?.providerSwitching === true;
-      const pendingSwitch = canSwitch ? getStagedProviderSwitch(serverId, targetAgentId) : null;
-      const stagedProviderSwitch =
-        pendingSwitch && pendingSwitch.provider !== liveProvider ? pendingSwitch : null;
+      const { currentProvider, currentModel, stagedProviderSwitch } = captureComposerTarget(
+        serverId,
+        targetAgentId,
+      );
       if (stagedProviderSwitch) {
         beginStagedProviderSwitch(serverId, targetAgentId);
       }
@@ -1841,9 +1852,9 @@ function ComposerContentImpl({
           ...(sendPhotosInBackground
             ? { outbox: createComposerOutbox(serverId, targetAgentId) }
             : {}),
-          currentProvider: liveProvider ?? null,
-          currentModel: sessionState?.agents.get(targetAgentId)?.model ?? null,
-          stagedProviderSwitch,
+          currentProvider,
+          currentModel,
+          stagedProviderSwitch: stagedProviderSwitch?.snapshot,
           onProviderSwitchCommitted: async (agent) => {
             if (agent) {
               getHostRuntimeStore().tryAcceptAgentSnapshot(
@@ -1931,6 +1942,7 @@ function ComposerContentImpl({
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const targetAgentId = agentIdRef.current;
+      const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
       await enqueueComposerAgentMessage({
         client,
         agentId: targetAgentId,
@@ -1940,18 +1952,18 @@ function ComposerContentImpl({
         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
           supportsForgeAttachments: supportsForgeSearch,
         }),
-        stagedProviderSwitch: stagedSwitch,
+        stagedProviderSwitch: sent?.snapshot,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
         ...(sendPhotosInBackground
           ? { outbox: createComposerOutbox(serverId, targetAgentId) }
           : {}),
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
-          if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
+          if (sent) settleStagedProviderSwitch(serverId, targetAgentId, sent);
         },
       });
     },
-    [client, sendPhotosInBackground, serverId, stagedSwitch, supportsForgeSearch, t],
+    [client, sendPhotosInBackground, serverId, supportsForgeSearch, t],
   );
 
   const sendMessageWithContent = useCallback(

@@ -554,6 +554,7 @@ function SidebarWorkspaceBody({
   const hasActiveHostFilter = useSidebarViewStore((state) => state.hostFilters.length > 0);
   const {
     projects,
+    unownedWorkspaces,
     hasProjectsBeforeFilter,
     resolvedProjectFilters,
     entriesStore,
@@ -607,6 +608,7 @@ function SidebarWorkspaceBody({
             projectIconTargets={projectIconTargets}
             pinnedGroups={pinnedGroups}
             projects={projects}
+            unownedWorkspaces={unownedWorkspaces}
             hasProjectsBeforeFilter={hasProjectsBeforeFilter}
             hasActiveProjectFilter={resolvedProjectFilters.length > 0}
             entriesStore={entriesStore}
