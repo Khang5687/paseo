@@ -229,6 +229,8 @@ test.describe("Plugin sidebar items", () => {
     await page.setViewportSize({ width: 390, height: 420 });
     await gotoAppShell(page);
     await approveSidebarPluginsInUi(page);
+    // The icon row is one short line, so only a very short phone pushes the workspace row below.
+    await page.setViewportSize({ width: 390, height: 180 });
     await openMobileAgentSidebar(page);
     await expect(botRow(page, "status")).toBeAttached();
     const workspace = visibleTestId(page, `sidebar-workspace-row-${getServerId()}:${workspaceId}`);

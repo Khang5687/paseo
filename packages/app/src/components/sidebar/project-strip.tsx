@@ -903,10 +903,14 @@ export function SidebarProjectChipRow() {
   // (see docs/mobile-panels.md).
   const chipScrollRef = useRef<NativeScrollView>(null);
   // "More" sits near the rows' end, so the quiet chips it opens land past the right edge. Opening
-  // scrolls the rows so "More" and the first quiet chip, which sit in different rows, both start
-  // at the left inset or right of it, or the tap looks like it did nothing. The first quiet chip
-  // mounts only on opening, so its layout is the moment to scroll.
+  // scrolls the rows so "More" and the first quiet chip, which sit in different rows, both show,
+  // or the tap looks like it did nothing. When both do not fit, the quiet chip wins. The first
+  // quiet chip mounts only on opening, so its layout is the moment to scroll.
   const moreXRef = useRef(0);
+  const rowWidthRef = useRef(0);
+  const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
+    rowWidthRef.current = event.nativeEvent.layout.width;
+  }, []);
   const revealRef = useRef(false);
   const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
     moreXRef.current = event.nativeEvent.layout.x;
@@ -918,9 +922,12 @@ export function SidebarProjectChipRow() {
   const handleFirstQuietLayout = useCallback((event: LayoutChangeEvent) => {
     if (!revealRef.current) return;
     revealRef.current = false;
-    // Both x values are measured inside their rows, which start at the content's left inset.
-    const x = Math.min(moreXRef.current, event.nativeEvent.layout.x);
-    chipScrollRef.current?.scrollTo({ x, animated: true });
+    // x values are measured inside their rows, which start at the content's left inset, so a row
+    // x is the scroll offset that puts that chip at the inset.
+    const { x, width } = event.nativeEvent.layout;
+    const quietRightFits = x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
+    const offset = Math.max(Math.min(moreXRef.current, x), quietRightFits);
+    chipScrollRef.current?.scrollTo({ x: offset, animated: true });
   }, []);
 
   if (!model) return null;
@@ -992,6 +999,7 @@ export function SidebarProjectChipRow() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRowContent}
+          onLayout={handleRowLayout}
           testID="sidebar-project-chip-scroll"
         >
           <View style={styles.chipLine} testID="sidebar-project-chip-line-top">

@@ -108,7 +108,8 @@ test("Usage is offered once: as the Usage item, or while it is off as the footer
   await openCompactSidebar(page);
   await expectCompactSidebarOpen(page);
   await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
-  await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+  // On a phone the Usage item is a plain icon in the sidebar's icon row, with no numbers.
+  await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveAccessibleName("Usage");
   await openPhoneMoreSheet(page);
   await expect(phoneMoreRow(page, "Usage")).toHaveCount(0);
   await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
