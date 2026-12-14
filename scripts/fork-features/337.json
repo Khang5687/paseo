@@ -3,6 +3,7 @@
   "title": "fix(app): keep sending photos after a lost connection or Home",
   "tests": [
     "packages/app/src/composer/outbox/deliver.test.ts",
-    "packages/app/src/composer/actions.test.ts"
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/runtime/host-runtime.test.ts"
   ]
 }
