@@ -94,9 +94,14 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsTtsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const elevenLabsSttSupported = useHostFeature(serverId, "voiceElevenLabsStt");
-  const elevenLabsSupported = useMemo(
-    () => ({ tts: elevenLabsTtsSupported, stt: elevenLabsSttSupported }),
-    [elevenLabsSttSupported, elevenLabsTtsSupported],
+  const followVoiceSupported = useHostFeature(serverId, "dictationSttFollowsVoice");
+  const providerSupport = useMemo(
+    () => ({
+      tts: elevenLabsTtsSupported,
+      stt: elevenLabsSttSupported,
+      followVoice: followVoiceSupported,
+    }),
+    [elevenLabsSttSupported, elevenLabsTtsSupported, followVoiceSupported],
   );
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
@@ -320,7 +325,7 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           siteId={sheet.siteId}
           site={sheetSite}
           envOverrides={envOverrides}
-          elevenLabsSupported={elevenLabsSupported}
+          providerSupport={providerSupport}
           localModels={localModels}
           visible={sheet.visible}
           onClose={closeSheet}
@@ -652,6 +657,8 @@ function summaryLabel(t: TFunction, summary: SpeechSiteSummary): string {
       return summary.route === "openrouter"
         ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.elevenlabs.route.openrouter")}`
         : t("settings.voice.providers.elevenlabs");
+    case "voice":
+      return `${t("settings.voice.providers.voice")} · ${summaryLabel(t, summary.uses)}`;
     case "unknown":
       return t("settings.voice.unknownProvider", { provider: summary.provider });
   }

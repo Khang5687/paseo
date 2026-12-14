@@ -3812,6 +3812,7 @@ export const ar: TranslationResources = {
         local: "محلي",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "مثل وضع الصوت",
       },
       voice: "الصوت",
       save: "حفظ",
@@ -3822,6 +3823,7 @@ export const ar: TranslationResources = {
       languagePlaceholder: "اكتشاف تلقائي",
       setBy: "محدد بواسطة {{name}}",
       unknownProvider: "حدّث التطبيق لإعداد {{provider}}",
+      followVoiceHint: "يستخدم تحويل الكلام إلى نص نفسه في «الاستماع» ضمن وضع الصوت، ويتغيّر معه.",
       sites: {
         dictationStt: "تحويل الكلام إلى نص",
         voiceModeStt: "الاستماع",

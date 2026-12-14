@@ -55,17 +55,15 @@ import {
   resolveLocalModel,
   type LocalModelState,
   type SpeechProvider,
+  type SpeechProviderSupport,
 } from "./voice-settings";
 
 const ThemedCheck = withUnistyles(Check);
 
 export interface SpeechProviderSheetProps extends SpeechProviderFormSnapshot {
   title: string;
-  /**
-   * The host accepts ElevenLabs for read-back (`server_info.features.voiceElevenLabs`) and for
-   * speech-to-text (`server_info.features.voiceElevenLabsStt`).
-   */
-  elevenLabsSupported: { tts: boolean; stt: boolean };
+  /** Which optional providers the host accepts. */
+  providerSupport: SpeechProviderSupport;
   localModels: LocalSpeechModels;
   visible: boolean;
   onClose: () => void;
@@ -90,7 +88,7 @@ export function SpeechProviderSheet({
   siteId,
   site,
   envOverrides,
-  elevenLabsSupported,
+  providerSupport,
   localModels,
   visible,
   onClose,
@@ -152,7 +150,7 @@ export function SpeechProviderSheet({
         <ProviderRow
           state={state}
           model={model}
-          providers={speechProvidersFor(state.kind, elevenLabsSupported)}
+          providers={speechProvidersFor(siteId, providerSupport)}
         />
       </SettingsCard>
       <ProviderFields state={state} model={model} localModels={localModels} />
@@ -171,6 +169,8 @@ function ProviderFields({
   localModels,
 }: FormProps & { localModels: LocalSpeechModels }) {
   switch (state.provider) {
+    case "voice":
+      return <FollowVoiceModeNote />;
     case "local":
       return (
         <>
@@ -193,9 +193,24 @@ function ProviderFields({
   }
 }
 
+function FollowVoiceModeNote() {
+  const { t } = useTranslation();
+  return (
+    <SettingsCard>
+      <SettingsRow
+        label={t("settings.voice.providers.voice")}
+        hint={t("settings.voice.followVoiceHint")}
+        testID="voice-follow-voice-note"
+      />
+    </SettingsCard>
+  );
+}
+
 function setByHint(t: TFunction, source: SpeechProviderFieldSource): string | undefined {
   return source.envVar ? t("settings.voice.setBy", { name: source.envVar }) : undefined;
 }
+
+const MAX_PROVIDER_SEGMENTS = 3;
 
 function ProviderRow({
   state,
@@ -213,6 +228,19 @@ function ProviderRow({
       })),
     [providers, source.readOnly, t],
   );
+  // Four segments overflow a phone-width sheet, so dictation's longer list is a dropdown.
+  if (options.length > MAX_PROVIDER_SEGMENTS) {
+    return (
+      <SettingsSelect<SpeechProvider>
+        label={t("settings.voice.provider")}
+        hint={setByHint(t, source)}
+        value={state.provider}
+        options={options}
+        onValueChange={model.setProvider}
+        disabled={source.readOnly}
+      />
+    );
+  }
   return (
     <SettingsRow label={t("settings.voice.provider")} hint={setByHint(t, source)}>
       <SegmentedControl<SpeechProvider>

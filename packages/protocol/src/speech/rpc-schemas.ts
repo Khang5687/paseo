@@ -81,7 +81,16 @@ export const SpeechTtsSettingsSchema = z.union([
 
 export const SpeechSettingsSchema = z
   .object({
-    dictation: z.object({ enabled: z.boolean(), stt: SpeechSttSettingsSchema }).passthrough(),
+    dictation: z
+      .object({
+        enabled: z.boolean(),
+        stt: SpeechSttSettingsSchema,
+        // COMPAT(dictationSttFollowsVoice): added after v0.18.1; older daemons omit it.
+        // `true`: dictation uses voice mode's speech-to-text ("Same as voice mode"), and `stt`
+        // reports voice mode's site. Choose it by saving `stt.provider: "voice"`.
+        sttFollowsVoiceMode: z.boolean().optional(),
+      })
+      .passthrough(),
     voiceMode: z
       .object({
         enabled: z.boolean(),

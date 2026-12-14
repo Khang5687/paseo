@@ -436,8 +436,16 @@ remains authoritative during reload.
 
 Each use site owns its provider settings: `features.dictation.stt`,
 `features.voiceMode.stt`, and `features.voiceMode.tts`. `provider` selects a strict
-`local` or `openai` variant. Both STT variants carry `language`; normalization preserves
+`local`, `openai` or `elevenlabs` variant. STT variants carry `language`; normalization preserves
 it regardless of provider. `providers.local.modelsDir` remains shared storage.
+
+Dictation has one more variant, `{ provider: "voice" }`, also what an unset dictation site means:
+it follows voice mode's speech-to-text. `resolveDictationSttInputs` in
+`speech-config-resolver.ts` puts voice mode's site and env vars in dictation's place before any
+provider resolver runs, so local, OpenAI and Scribe need no case for it, and a reload that
+changes voice mode moves dictation too. The read reports voice mode's site as `dictation.stt`
+with `sttFollowsVoiceMode: true`, so an app that predates the choice still shows the engine in
+use instead of an unknown provider.
 See [Voice configuration](../public-docs/voice.md) for fields, examples and env precedence.
 
 On load, `persisted-config.ts` folds legacy `providers.openai` credentials and URLs
@@ -451,7 +459,7 @@ that names its path, without logging its value.
 `features` structure. Reads replace OpenAI keys with `hasApiKey` (saved in config)
 and report effective env sources in `envOverrides`. A site patch that changes
 `provider` replaces the entire object. The same or omitted `provider` merges fields
-into the current variant, preserving the write-only key when a form re-saves it. `null` clears a value. Switching providers discards credentials and
+into the current variant (an unset dictation site counts as `voice`, every other unset site as `local`), preserving the write-only key when a form re-saves it. `null` clears a value. Switching providers discards credentials and
 options from the previous variant.
 
 ---

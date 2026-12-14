@@ -149,6 +149,12 @@ Paseo reads answers at 1.2x by default. Pick **Normal**, **1.2x** or **1.4x** in
 
 With ElevenLabs the speed is also applied from the next sentence; see [ElevenLabs Voice Option](#elevenlabs-voice-option) for the 0.7x to 1.2x limit.
 
+## Dictation Follows Voice Mode
+
+Dictation in the message box uses the same speech-to-text as voice mode's listening unless you give it its own. In **Settings > Voice > Dictation > Speech-to-text** this is **Same as voice mode**, the first choice and the default. It takes everything voice mode's listening has: provider, model, language, and with ElevenLabs Scribe the word list and the local model behind it. Change listening and dictation changes with it, also while voice mode is off. Only how the mic records stays separate.
+
+In config this is `features.dictation.stt` unset, or `{ "provider": "voice" }` (`PASEO_DICTATION_STT_PROVIDER=voice`). Any other provider there gives dictation its own speech-to-text, as before. While dictation follows, the dictation-only env vars `PASEO_DICTATION_LOCAL_STT_MODEL` and `PASEO_DICTATION_LANGUAGE` give way to their voice mode ones.
+
 ## Local Speech
 
 Local speech defaults to model IDs `parakeet-tdt-0.6b-v2-int8` (STT) and `kokoro-en-v0_19` (TTS, speaker 0 / voice 00).
@@ -195,7 +201,7 @@ For multilingual local dictation, set a multilingual model. No `language` field 
 }
 ```
 
-For either STT provider, set `features.dictation.stt.language` for dictation and `features.voiceMode.stt.language` for voice mode. Leave the dictation language unset for automatic detection. If voice language is omitted, Paseo uses the dictation language before falling back to `en`.
+For either STT provider, set `features.dictation.stt.language` for dictation (when it has its own provider) and `features.voiceMode.stt.language` for voice mode. Leave the dictation language unset for automatic detection. If voice language is omitted, Paseo uses the dictation language before falling back to `en`.
 
 ## OpenAI Voice Option
 
@@ -318,7 +324,7 @@ Keys and base URLs follow the fallback rule above.
 - `TTS_MODEL`, `TTS_VOICE`, OpenAI speaking model and voice
 
 - `PASEO_VOICE_LLM_PROVIDER`, voice agent provider override
-- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local`, `openai` or `elevenlabs`)
+- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local`, `openai` or `elevenlabs`; dictation also takes `voice`, the same as voice mode)
 - `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
 - `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
 - `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)

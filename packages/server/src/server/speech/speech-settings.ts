@@ -7,6 +7,8 @@ import {
 } from "./providers/elevenlabs/config.js";
 
 import {
+  DICTATION_STT_FOLLOWS_VOICE,
+  DictationSttConfigSchema,
   MAX_SPEECH_SPEED,
   MIN_SPEECH_SPEED,
   PersistedConfigSchema,
@@ -14,7 +16,11 @@ import {
   SpeechTtsConfigSchema,
   type PersistedConfig,
 } from "../persisted-config.js";
-import { resolveRequestedSpeechProviders, resolveSpeechConfig } from "./speech-config-resolver.js";
+import {
+  dictationSttFollowsVoiceMode,
+  resolveRequestedSpeechProviders,
+  resolveSpeechConfig,
+} from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
@@ -111,6 +117,9 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
   const dictation = persisted.features?.dictation;
   const voiceMode = persisted.features?.voiceMode;
   const providers = resolveRequestedSpeechProviders({ persisted, env });
+  // Following voice mode, dictation reports voice mode's speech-to-text as its own, so an app
+  // that predates "Same as voice mode" still shows the engine in use.
+  const dictationFollows = dictationSttFollowsVoiceMode({ persisted, env });
   const envOverrides: Record<string, string> = {};
   const recordOverride = (path: string, names: string[], fallback?: unknown) => {
     if (fallback !== undefined) return;
@@ -140,7 +149,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     }
     if (kind === "stt") {
       const languageVars =
-        path === "features.dictation.stt"
+        path === "features.dictation.stt" && !dictationFollows
           ? ["PASEO_DICTATION_LANGUAGE"]
           : ["PASEO_VOICE_LANGUAGE", "PASEO_DICTATION_LANGUAGE"];
       recordOverride(`${path}.language`, languageVars);
@@ -181,13 +190,14 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       dictation: {
         enabled: providers.dictationStt.enabled !== false,
         stt: readSite(
-          dictation?.stt,
+          dictationFollows ? voiceMode?.stt : dictation?.stt,
           providers.dictationStt.provider,
           "features.dictation.stt",
           "stt",
           "PASEO_DICTATION_STT_PROVIDER",
-          "PASEO_DICTATION_LOCAL_STT_MODEL",
+          dictationFollows ? "PASEO_VOICE_LOCAL_STT_MODEL" : "PASEO_DICTATION_LOCAL_STT_MODEL",
         ),
+        sttFollowsVoiceMode: dictationFollows,
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
@@ -235,25 +245,34 @@ function mergeFields(current: Record<string, unknown> | undefined, patch: Record
   return next;
 }
 
+const SITE_SCHEMAS = {
+  dictationStt: DictationSttConfigSchema,
+  stt: SpeechSttConfigSchema,
+  tts: SpeechTtsConfigSchema,
+} as const;
+
 function mergeSite(
   current: Record<string, unknown> | undefined,
   patch: Record<string, unknown>,
-  kind: "stt" | "tts",
+  site: keyof typeof SITE_SCHEMAS,
 ) {
+  const kind = site === "tts" ? "tts" : "stt";
+  // Unset dictation follows voice mode; every other unset site is local.
+  const defaultProvider = site === "dictationStt" ? DICTATION_STT_FOLLOWS_VOICE : "local";
   const providerChanged =
-    patch.provider !== undefined && patch.provider !== (current?.provider ?? "local");
+    patch.provider !== undefined && patch.provider !== (current?.provider ?? defaultProvider);
   const next = mergeFields(providerChanged ? undefined : current, patch);
-  next.provider ??= "local";
-  const site = (kind === "stt" ? SpeechSttConfigSchema : SpeechTtsConfigSchema).parse(next);
-  if (site.provider === "local" && site.model !== undefined) {
+  next.provider ??= defaultProvider;
+  const parsed = SITE_SCHEMAS[site].parse(next);
+  if (parsed.provider === "local" && parsed.model !== undefined) {
     const schema = kind === "stt" ? LocalSttModelIdSchema : LocalTtsModelIdSchema;
-    if (!schema.safeParse(site.model).success) {
+    if (!schema.safeParse(parsed.model).success) {
       throw new Error(
-        `Unknown local ${kind === "stt" ? "speech-to-text" : "voice"} model: ${site.model}`,
+        `Unknown local ${kind === "stt" ? "speech-to-text" : "voice"} model: ${parsed.model}`,
       );
     }
   }
-  return site;
+  return parsed;
 }
 
 export function mergeSpeechSettingsPatch(
@@ -264,7 +283,7 @@ export function mergeSpeechSettingsPatch(
   if (patch.dictation) {
     const { stt, ...rest } = patch.dictation;
     const next = mergeFields(features.dictation, rest);
-    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "stt");
+    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "dictationStt");
     features.dictation = PersistedConfigSchema.shape.features.unwrap().shape.dictation.parse(next);
   }
   if (patch.voiceMode) {

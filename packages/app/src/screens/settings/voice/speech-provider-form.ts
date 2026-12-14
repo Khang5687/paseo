@@ -149,6 +149,7 @@ export function openSpeechProviderForm(
 
   function isChanged(next: SpeechProviderFormState): boolean {
     if (next.provider !== site.provider) return true;
+    if (next.provider === "voice") return false;
     if (kind === "stt" && next.language.trim() !== initialLanguage) return true;
     if (next.provider === "elevenlabs") {
       return next.elevenLabsVoice.trim() !== initialElevenLabsVoice;
@@ -166,6 +167,8 @@ export function openSpeechProviderForm(
   }
 
   function buildSitePatch(next: SpeechProviderFormState): SpeechSitePatch {
+    // Following voice mode has no fields of its own.
+    if (next.provider === "voice") return { provider: "voice" };
     const language = next.language.trim();
     const languagePatch: Record<string, string | null> =
       kind === "stt" &&

@@ -1,6 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { PersistedConfigSchema } from "../persisted-config.js";
-import { mergeSpeechSettingsPatch, readSpeechSettings } from "./speech-settings.js";
+import {
+  createSpeechSettingsOwner,
+  mergeSpeechSettingsPatch,
+  readSpeechSettings,
+} from "./speech-settings.js";
 
 describe("speech settings with ElevenLabs", () => {
   test("choosing ElevenLabs for read-back saves the provider and voice, and replaces the old provider's fields", () => {
@@ -94,5 +98,56 @@ describe("speech settings with ElevenLabs", () => {
         voiceMode: { tts: { provider: "elevenlabs", apiKey: "or-key" } },
       }),
     ).toThrow();
+  });
+});
+
+describe("speech settings with dictation following voice mode", () => {
+  const scribeVoice = PersistedConfigSchema.parse({
+    features: { voiceMode: { stt: { provider: "elevenlabs" } } },
+  });
+
+  test("unset dictation reports that it follows, and voice mode's provider as its own", () => {
+    const read = readSpeechSettings(scribeVoice, { ELEVENLABS_API_KEY: "xi-secret" });
+
+    expect(read.features.dictation.sttFollowsVoiceMode).toBe(true);
+    expect(read.features.dictation.stt).toEqual(
+      expect.objectContaining({ provider: "elevenlabs", hasApiKey: true }),
+    );
+  });
+
+  test('choosing "voice" saves it, and choosing a provider of its own stops following', () => {
+    const own = mergeSpeechSettingsPatch(scribeVoice, {
+      dictation: { stt: { provider: "local" } },
+    });
+    expect(own.features?.dictation?.stt).toEqual({ provider: "local" });
+    expect(readSpeechSettings(own, {}).features.dictation).toMatchObject({
+      sttFollowsVoiceMode: false,
+      stt: { provider: "local" },
+    });
+
+    const following = mergeSpeechSettingsPatch(own, { dictation: { stt: { provider: "voice" } } });
+    expect(following.features?.dictation?.stt).toEqual({ provider: "voice" });
+    expect(readSpeechSettings(following, {}).features.dictation.sttFollowsVoiceMode).toBe(true);
+  });
+
+  test("a change to voice mode's speech-to-text reaches dictation on the next apply", () => {
+    const reconfigure = vi.fn();
+    const owner = createSpeechSettingsOwner({
+      paseoHome: "/tmp/paseo-home",
+      env: { ELEVENLABS_API_KEY: "xi-key" },
+      speechService: { reconfigure },
+    });
+    const dictationProvider = () =>
+      reconfigure.mock.lastCall?.[0].speechConfig.providers.dictationStt.provider;
+
+    owner.apply(PersistedConfigSchema.parse({}));
+    expect(dictationProvider()).toBe("local");
+
+    owner.apply(
+      mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+        voiceMode: { stt: { provider: "elevenlabs" } },
+      }),
+    );
+    expect(dictationProvider()).toBe("elevenlabs");
   });
 });

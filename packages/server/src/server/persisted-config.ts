@@ -168,10 +168,18 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
     .strict(),
 ]);
 
+// Dictation can also follow voice mode's speech-to-text, whatever that is ("Same as voice mode",
+// the default when unset). It then has no fields of its own: voice mode's site is used.
+export const DICTATION_STT_FOLLOWS_VOICE = "voice";
+export const DictationSttConfigSchema = z.discriminatedUnion("provider", [
+  ...SpeechSttConfigSchema.options,
+  z.object({ provider: z.literal(DICTATION_STT_FOLLOWS_VOICE) }).strict(),
+]);
+
 const FeatureDictationSchema = z
   .object({
     enabled: z.boolean().optional(),
-    stt: SpeechSttConfigSchema.optional(),
+    stt: DictationSttConfigSchema.optional(),
   })
   .strict();
 
@@ -618,6 +626,10 @@ function normalizeSpeechSite(
       : (site.provider ?? "local");
   if (kind === "stt" && site.provider === "local") {
     delete site.confidenceThreshold;
+  }
+  if (kind === "stt" && site.provider === "voice") {
+    for (const key of Object.keys(site)) if (key !== "provider") delete site[key];
+    return;
   }
   if (kind === "tts") {
     if (site.provider === "local") delete site.voice;

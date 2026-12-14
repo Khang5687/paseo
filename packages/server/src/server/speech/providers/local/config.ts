@@ -138,16 +138,17 @@ function buildLocalSpeechLanguageResolutionInput(params: {
   persisted: PersistedConfig;
 }): Record<string, unknown> {
   const { env, persisted } = params;
+  const dictationStt = persisted.features?.dictation?.stt;
+  // A dictation site that follows voice mode carries no language of its own.
+  const dictationSiteLanguage =
+    dictationStt && "language" in dictationStt ? dictationStt.language : undefined;
   return {
-    dictationLanguage: firstNonEmptyString([
-      env.PASEO_DICTATION_LANGUAGE,
-      persisted.features?.dictation?.stt?.language,
-    ]),
+    dictationLanguage: firstNonEmptyString([env.PASEO_DICTATION_LANGUAGE, dictationSiteLanguage]),
     voiceLanguage: firstNonEmptyString([
       env.PASEO_VOICE_LANGUAGE,
       env.PASEO_DICTATION_LANGUAGE,
       persisted.features?.voiceMode?.stt?.language,
-      persisted.features?.dictation?.stt?.language,
+      dictationSiteLanguage,
       DEFAULT_STT_LANGUAGE,
     ]),
   };

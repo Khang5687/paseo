@@ -3828,6 +3828,7 @@ export const ru: TranslationResources = {
         local: "Локально",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        voice: "Как в голосовом режиме",
       },
       voice: "Голос",
       save: "Сохранить",
@@ -3838,6 +3839,8 @@ export const ru: TranslationResources = {
       languagePlaceholder: "Автоопределение",
       setBy: "Задано через {{name}}",
       unknownProvider: "Обновите приложение, чтобы настроить {{provider}}",
+      followVoiceHint:
+        "Использует то же распознавание речи, что и «Прослушивание» в голосовом режиме, и меняется вместе с ним.",
       sites: {
         dictationStt: "Распознавание речи",
         voiceModeStt: "Прослушивание",
