@@ -301,7 +301,7 @@ export class MessageSearch {
   private localChat(record: StoredAgentRecord, context: SearchContext): CopiedChatFields | null {
     if (record.internal) return null;
     const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
-    const project = workspace ? context.projects.get(workspace.projectId) : undefined;
+    const project = workspace?.projectId ? context.projects.get(workspace.projectId) : undefined;
     return {
       agentId: record.id,
       title: record.title ?? null,

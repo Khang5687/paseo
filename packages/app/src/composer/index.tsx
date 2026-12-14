@@ -2792,18 +2792,8 @@ function ComposerContentImpl({
         />
       ) : null;
     }
-    return (
+    const alert = (
       <Alert variant="error" size="sm" description={displayError} testID="composer-error">
-        {canRetrySend && !failedStartupSettings ? (
-          <Button
-            variant="secondary"
-            size="sm"
-            onPress={handleRetrySend}
-            testID="composer-retry-send"
-          >
-            {t("common.actions.retry")}
-          </Button>
-        ) : null}
         {failedStartupSettings ? (
           <>
             <Button
@@ -2825,6 +2815,22 @@ function ComposerContentImpl({
           </>
         ) : null}
       </Alert>
+    );
+    if (!canRetrySend || failedStartupSettings) return alert;
+    // Retry sits outside the alert, so the alert reads as just the error.
+    return (
+      <View style={styles.sendError}>
+        {alert}
+        <Button
+          variant="secondary"
+          size="sm"
+          onPress={handleRetrySend}
+          style={styles.sendErrorRetry}
+          testID="composer-retry-send"
+        >
+          {t("common.actions.retry")}
+        </Button>
+      </View>
     );
   }, [
     canRetrySend,
@@ -3144,6 +3150,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   buttonDisabled: {
     opacity: 0.5,
+  },
+  sendError: {
+    gap: theme.spacing[2],
+  },
+  sendErrorRetry: {
+    alignSelf: "flex-start",
   },
   stagedSwitchBanner: {
     flexDirection: "row",
