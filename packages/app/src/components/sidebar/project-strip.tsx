@@ -903,8 +903,9 @@ export function SidebarProjectChipRow() {
   // (see docs/mobile-panels.md).
   const chipScrollRef = useRef<NativeScrollView>(null);
   // "More" sits near the rows' end, so the quiet chips it opens land past the right edge. Opening
-  // scrolls the rows to put "More" at the left inset, once the content has grown to hold them, or
-  // the tap looks like it did nothing.
+  // scrolls the rows so "More" and the first quiet chip, which sit in different rows, both start
+  // at the left inset or right of it, or the tap looks like it did nothing. The first quiet chip
+  // mounts only on opening, so its layout is the moment to scroll.
   const moreXRef = useRef(0);
   const revealRef = useRef(false);
   const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
@@ -914,11 +915,12 @@ export function SidebarProjectChipRow() {
     revealRef.current = !quietOpen;
     toggleQuiet();
   }, [quietOpen, toggleQuiet]);
-  const handleContentSizeChange = useCallback(() => {
+  const handleFirstQuietLayout = useCallback((event: LayoutChangeEvent) => {
     if (!revealRef.current) return;
     revealRef.current = false;
-    // `moreXRef` is measured inside its row, which starts at the content's left inset.
-    chipScrollRef.current?.scrollTo({ x: moreXRef.current, animated: true });
+    // Both x values are measured inside their rows, which start at the content's left inset.
+    const x = Math.min(moreXRef.current, event.nativeEvent.layout.x);
+    chipScrollRef.current?.scrollTo({ x, animated: true });
   }, []);
 
   if (!model) return null;
@@ -937,20 +939,19 @@ export function SidebarProjectChipRow() {
       <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>
     </PressHighlight>,
   ];
-  const pushProjectChip = (project: SidebarProjectEntry, index: number) =>
-    chips.push(
-      <ProjectChip
-        key={project.viewKey}
-        project={project}
-        nameHint={model.nameHints.get(project.viewKey) ?? null}
-        index={index}
-        projectKeys={model.projectKeys}
-        iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
-        selected={model.selectedKeys.has(project.viewKey)}
-        showNumber={showNumbers}
-      />,
-    );
-  model.projects.forEach(pushProjectChip);
+  const projectChip = (project: SidebarProjectEntry, index: number) => (
+    <ProjectChip
+      key={project.viewKey}
+      project={project}
+      nameHint={model.nameHints.get(project.viewKey) ?? null}
+      index={index}
+      projectKeys={model.projectKeys}
+      iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
+      selected={model.selectedKeys.has(project.viewKey)}
+      showNumber={showNumbers}
+    />
+  );
+  model.projects.forEach((project, index) => chips.push(projectChip(project, index)));
   if (model.quietProjects.length > 0) {
     chips.push(
       <QuietMoreChip
@@ -962,9 +963,18 @@ export function SidebarProjectChipRow() {
       />,
     );
     if (quietOpen) {
-      model.quietProjects.forEach((project, index) =>
-        pushProjectChip(project, model.projects.length + index),
-      );
+      model.quietProjects.forEach((project, index) => {
+        const quietChip = projectChip(project, model.projects.length + index);
+        chips.push(
+          index === 0 ? (
+            <View key={project.viewKey} onLayout={handleFirstQuietLayout}>
+              {quietChip}
+            </View>
+          ) : (
+            quietChip
+          ),
+        );
+      });
     }
   }
   const [topRow, bottomRow] = dealIntoTwoRows(chips);
@@ -982,7 +992,6 @@ export function SidebarProjectChipRow() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRowContent}
-          onContentSizeChange={handleContentSizeChange}
           testID="sidebar-project-chip-scroll"
         >
           <View style={styles.chipLine} testID="sidebar-project-chip-line-top">

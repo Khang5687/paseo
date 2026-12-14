@@ -58,7 +58,10 @@ export function PhoneIconRow({
   );
 }
 
-/** Usage opens its modal over the sidebar, as the strip it replaces did. */
+/**
+ * Usage opens its modal over the sidebar, as the strip it replaces did. It keeps the strip's test
+ * ID: it is the same sidebar item, drawn as an icon.
+ */
 function UsageIconButton() {
   const { t } = useTranslation();
   const openUsage = useOpenSidebarUsage();
@@ -67,7 +70,7 @@ function UsageIconButton() {
       icon={builtinSidebarNavIcon("usage")}
       label={t(builtinSidebarNavLabelKey("usage"))}
       onPress={openUsage}
-      testID="sidebar-phone-usage-icon"
+      testID="sidebar-usage"
     />
   );
 }

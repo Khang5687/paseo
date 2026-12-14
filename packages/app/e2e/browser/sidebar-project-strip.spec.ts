@@ -93,18 +93,32 @@ function chip(page: Page, project: SeededWorkspace): Locator {
   );
 }
 
+async function testIDsIn(scope: Locator, prefix: string): Promise<string[]> {
+  return scope
+    .locator(`[data-testid^="${prefix}"]`)
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+}
+
 /**
- * The strip's project keys in on-screen order. With `only`, just those projects: other tests
- * on the same daemon may have projects of their own in the strip.
+ * The strip's project keys in strip order. With `only`, just those projects: other tests on the
+ * same daemon may have projects of their own in the strip. The phone's chips are dealt over two
+ * rows a column at a time after Needs you and All, so the first project leads the top row and the
+ * order reads top, bottom, top.
  */
 async function stripOrder(
   page: Page,
   prefix: string,
   only?: readonly SeededWorkspace[],
 ): Promise<string[]> {
-  const ids = await page
-    .locator(`[data-testid^="${prefix}"]`)
-    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-testid") ?? ""));
+  let ids: string[];
+  if (prefix === "sidebar-project-chip-item-") {
+    const scroll = page.getByTestId("sidebar-project-chip-scroll");
+    const top = await testIDsIn(scroll.getByTestId("sidebar-project-chip-line-top"), prefix);
+    const bottom = await testIDsIn(scroll.getByTestId("sidebar-project-chip-line-bottom"), prefix);
+    ids = top.flatMap((id, index) => (index < bottom.length ? [id, bottom[index]!] : [id]));
+  } else {
+    ids = await testIDsIn(page.locator("body"), prefix);
+  }
   const keys = ids.map((id) => id.slice(prefix.length));
   if (!only) return keys;
   const wanted = new Set(only.map((project) => projectEquivalenceViewKey(project.projectKey)));
