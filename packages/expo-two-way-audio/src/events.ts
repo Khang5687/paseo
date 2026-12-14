@@ -21,6 +21,10 @@ export interface WakeWordEvent {
   lagMs: number;
 }
 
+export interface WakeWordErrorEvent {
+  message: string;
+}
+
 export interface ExpoTwoWayAudioEventMap {
   onMicrophoneData: MicrophoneDataEvent;
   onInputVolumeLevelData: VolumeLevelEvent;
@@ -34,6 +38,8 @@ export interface ExpoTwoWayAudioEventMap {
    * the frame that fired, by the time the hit was scored.
    */
   onWakeWord: WakeWordEvent;
+  /** Android: scoring failed and the detector turned itself off. Sent once per start. */
+  onWakeWordError: WakeWordErrorEvent;
 }
 
 // These are useful for defining `useCallback` types inline

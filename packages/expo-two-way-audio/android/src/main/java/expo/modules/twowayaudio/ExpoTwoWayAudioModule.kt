@@ -17,6 +17,7 @@ class ExpoTwoWayAudioModule : Module() {
         private const val ON_AUDIO_INTERRUPTION_EVENT = "onAudioInterruption"
         private const val ON_MICROPHONE_ROUTES_CHANGE_EVENT = "onMicrophoneRoutesChange"
         private const val ON_WAKE_WORD_EVENT = "onWakeWord"
+        private const val ON_WAKE_WORD_ERROR_EVENT = "onWakeWordError"
         var audioEngine: AudioEngine? = null
     }
 
@@ -88,6 +89,11 @@ class ExpoTwoWayAudioModule : Module() {
                  detector.stop()
                  true
              }
+         }
+
+         // Why the last start or scoring run failed (setWakeWord returned false, or onWakeWordError).
+         Function("getWakeWordError") {
+             audioEngine?.wakeWord?.lastError
          }
 
          Function("getWakeWordStats") {
@@ -193,7 +199,8 @@ class ExpoTwoWayAudioModule : Module() {
             ON_RECORDING_CHANGE_EVENT,
             ON_AUDIO_INTERRUPTION_EVENT,
             ON_MICROPHONE_ROUTES_CHANGE_EVENT,
-            ON_WAKE_WORD_EVENT
+            ON_WAKE_WORD_EVENT,
+            ON_WAKE_WORD_ERROR_EVENT
         )
     }
 
@@ -218,6 +225,9 @@ class ExpoTwoWayAudioModule : Module() {
             }
             wakeWord.onHit = { hit ->
                 sendEvent(ON_WAKE_WORD_EVENT, bundleOf("score" to hit.score.toDouble(), "lagMs" to hit.lagMs))
+            }
+            wakeWord.onError = { message ->
+                sendEvent(ON_WAKE_WORD_ERROR_EVENT, bundleOf("message" to message))
             }
             onMicrophoneRoutesChangeCallback = {
                 sendEvent(ON_MICROPHONE_ROUTES_CHANGE_EVENT, bundleOf())

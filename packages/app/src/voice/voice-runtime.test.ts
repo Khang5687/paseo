@@ -41,6 +41,7 @@ function createSessionAdapter(serverId = "server-1"): VoiceSessionAdapter {
     abortRequest: vi.fn().mockResolvedValue(undefined),
     wake: vi.fn().mockResolvedValue(undefined),
     reportCapture: vi.fn().mockResolvedValue(undefined),
+    reportWakeWordError: vi.fn().mockResolvedValue(undefined),
     setAssistantAudioPlaying: vi.fn(),
   };
 }
@@ -766,6 +767,7 @@ describe("voice runtime: Hey Jarvis", () => {
       detector,
       running: () => options !== null,
       hit: (lagMs: number) => options!.onHit({ score: 0.9, lagMs }),
+      fail: (message: string) => options!.onError(message),
     };
   }
 
@@ -780,6 +782,18 @@ describe("voice runtime: Hey Jarvis", () => {
     await Promise.resolve();
     return { adapter, fake, runtime, engine };
   }
+
+  it("a detector failure is reported to the host and voice keeps running", async () => {
+    const { adapter, fake, runtime } = await startWakeVoice();
+
+    fake.fail("score: java.lang.NoClassDefFoundError: ai.onnxruntime.TensorInfo");
+
+    expect(adapter.reportWakeWordError).toHaveBeenCalledWith(
+      "score: java.lang.NoClassDefFoundError: ai.onnxruntime.TensorInfo",
+    );
+    expect(fake.running()).toBe(false);
+    expect(runtime.getSnapshot().isVoiceMode).toBe(true);
+  });
 
   it("runs only on a host with the mic flow and the switch on", async () => {
     const { fake, runtime } = await startWakeVoice();

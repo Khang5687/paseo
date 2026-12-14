@@ -33,6 +33,7 @@ import {
   hashInputs,
   readStamp,
 } from "./fork-build-lib.mjs";
+import { checkApk } from "./fork-android-r8.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -236,6 +237,19 @@ if (!dryRun) {
   const want = `${PACKAGE_ID} ${expected.appVersion} (${expected.androidVersionCode})`;
   if (actual !== want) fail(`APK is ${actual}, expected ${want}`);
   log(`${args.out}: ${actual}`);
+  // R8 must keep what native libraries find by name, or the app aborts at first use
+  // (docs/realtime-voice.md, Hey Jarvis). No mapping means the build was not minified.
+  const mappingPath = path.join(android, "app/build/outputs/mapping/release/mapping.txt");
+  if (existsSync(mappingPath)) {
+    const problems = checkApk(args.out, readFileSync(mappingPath, "utf8"));
+    for (const problem of problems) log(`R8: ${problem}`);
+    if (problems.length > 0) {
+      fail("R8 stripped classes a native library finds by name; add a keep rule");
+    }
+    log("R8: every class a native library names is kept");
+  } else {
+    log("R8: no mapping.txt (build not minified), JNI keep check skipped");
+  }
   const size = spawnSync("du", ["-sh", path.join(android, "app/build")], { encoding: "utf8" });
   log(`android build dir: ${size.stdout.split("\t")[0]}`);
 }

@@ -10,6 +10,11 @@ export interface WakeWordDetectorHit {
 export interface WakeWordDetectorOptions {
   threshold: number;
   onHit(hit: WakeWordDetectorHit): void;
+  /**
+   * The models failed to load or scoring threw: the detector is off. Called at most once per
+   * start; `start` resolving false for a load failure calls it first.
+   */
+  onError(message: string): void;
 }
 
 /**
@@ -17,7 +22,7 @@ export interface WakeWordDetectorOptions {
  * audio module, web scores the chunks passed to `feed`.
  */
 export interface WakeWordDetector {
-  /** Loads the models the first time. False when this platform or binary cannot run it. */
+  /** Loads the models the first time. False when this platform or binary cannot run it, or they fail to load. */
   start(options: WakeWordDetectorOptions): Promise<boolean>;
   stop(): void;
   /** Capture PCM16 mono 16 kHz. Ignored on native, where the audio module feeds the detector. */

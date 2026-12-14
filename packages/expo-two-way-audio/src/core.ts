@@ -196,6 +196,14 @@ export function hasWakeWord(): boolean {
   return typeof ExpoTwoWayAudioModule.setWakeWord === "function";
 }
 
+/** Android: why the last wake word start or scoring run failed; null when none did. */
+export function getWakeWordError(): string | null {
+  if (typeof ExpoTwoWayAudioModule.getWakeWordError !== "function") {
+    return null;
+  }
+  return ExpoTwoWayAudioModule.getWakeWordError() ?? null;
+}
+
 /** Scoring cost so far: frames scored, milliseconds per 80 ms frame, frames dropped. */
 export function getWakeWordStats(): WakeWordStats | null {
   if (typeof ExpoTwoWayAudioModule.getWakeWordStats !== "function") {

@@ -113,6 +113,8 @@ export interface VoiceSessionAdapter {
   wake(source: string): Promise<void>;
   /** What the capture used, for the host's voice trace; a host without it ignores it. */
   reportCapture(capture: CaptureInfo): Promise<void>;
+  /** The wake word detector failed and is off, for the host's voice trace; a host without it ignores it. */
+  reportWakeWordError(message: string): Promise<void>;
   setAssistantAudioPlaying(isPlaying: boolean): void;
 }
 
@@ -313,6 +315,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     detector: deps.wakeWordDetector ?? createWakeWordDetector(),
     wake: () => onWakeWordHit(),
     send: (pcm) => uploader.pushPcmChunk(pcm),
+    reportError: (message) => onWakeWordError(message),
   });
   function emit(): void {
     for (const listener of listeners) {
@@ -358,6 +361,15 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
   function onWakeWordHit(): void {
     // wake() cuts the agent's voice first: only a word stops it (talking over it does not).
     api.wake("wake_word");
+  }
+
+  function onWakeWordError(message: string): void {
+    console.warn("[VoiceRuntime] Wake word failed; it stays off until voice restarts:", message);
+    getActiveSession()
+      ?.adapter.reportWakeWordError(message)
+      .catch((error) =>
+        console.warn("[VoiceRuntime] Failed to report the wake word error:", error),
+      );
   }
 
   function patchTelemetry(

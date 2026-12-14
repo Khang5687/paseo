@@ -37,6 +37,7 @@ android {
     versionCode 1
     versionName "0.1.0"
     testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    consumerProguardFiles "proguard-rules.pro"
   }
   // "Hey Jarvis" models (assets/wakeword), shared with the web app.
   sourceSets {

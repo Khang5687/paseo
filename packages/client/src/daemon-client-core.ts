@@ -6788,6 +6788,11 @@ export class DaemonClientCore {
     return this.sendSessionMessageStrict({ type: "voice.capture", capture });
   }
 
+  /** This device's wake word detector failed and is off, for the host's voice trace. Fire-and-forget. */
+  async reportVoiceWakeWordError(message: string): Promise<void> {
+    return this.sendSessionMessageStrict({ type: "voice.wake_error", message });
+  }
+
   async startDictationStream(
     dictationId: string,
     format: string,

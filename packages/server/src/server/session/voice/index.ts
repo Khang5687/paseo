@@ -26,6 +26,7 @@ type VoiceMessage = Extract<
       | "voice.attach_media.response"
       | "voice.wake"
       | "voice.capture"
+      | "voice.wake_error"
       | "dictation_stream_start"
       | "dictation_stream_chunk"
       | "dictation_stream_finish"
@@ -196,6 +197,12 @@ export class VoiceSessions {
       if (active && !active.closing) active.voice.handleCaptureInfo(message.capture);
       return Promise.resolve();
     }
+    // A wake word failure only matters to a voice session that is already on.
+    if (message.type === "voice.wake_error") {
+      const active = this.sources.get(source);
+      if (active && !active.closing) active.voice.handleWakeWordError(message.message);
+      return Promise.resolve();
+    }
     const existing = this.sources.get(source);
     if (existing?.closing) return existing.owner.release().then(() => this.handleMessage(message));
     const active = existing ?? this.startSource(source);
@@ -288,6 +295,7 @@ export class VoiceSessions {
       case "voice.attach_media.response":
       case "voice.wake":
       case "voice.capture":
+      case "voice.wake_error":
         return;
       case "dictation_stream_start":
         return voice.handleDictationStreamStart(message);

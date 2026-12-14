@@ -1,5 +1,6 @@
 import type { InferenceSession, Tensor as OrtTensor } from "onnxruntime-web/wasm";
 import { Asset } from "expo-asset";
+import { toErrorMessage } from "@/utils/error-messages";
 import type { WakeWordDetector } from "./wake-word-detector-types";
 import {
   createWakeWordFrameScorer,
@@ -66,17 +67,26 @@ export function createWakeWordDetector(): WakeWordDetector {
       } catch (error) {
         modelsPromise = null;
         console.warn("[WakeWord] Failed to load the models:", error);
+        if (token === startToken) options.onError(`load: ${toErrorMessage(error)}`);
         return false;
       }
       if (token !== startToken) return false;
       fedSamples = 0;
-      stream = createWakeWordStream(createWakeWordFrameScorer(models), {
+      const running = createWakeWordStream(createWakeWordFrameScorer(models), {
         threshold: options.threshold,
         onHit: ({ score, atSample }) => {
           options.onHit({ score, lagMs: ((fedSamples - atSample) * 1000) / WAKE_WORD_SAMPLE_RATE });
         },
-        onError: (error) => console.warn("[WakeWord] Scoring failed:", error),
+        // One failure turns the detector off, as on Android, instead of a warning per frame.
+        onError: (error) => {
+          if (stream !== running) return;
+          console.warn("[WakeWord] Scoring failed:", error);
+          running.reset();
+          stream = null;
+          options.onError(`score: ${toErrorMessage(error)}`);
+        },
       });
+      stream = running;
       return true;
     },
     stop() {

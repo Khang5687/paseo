@@ -1808,6 +1808,15 @@ export const VoiceCaptureMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceWakeWordError): added after v0.18.1. Fire-and-forget, no response: the device's
+// wake word detector failed (models did not load, or scoring threw) and turned itself off until
+// voice restarts. Written to the voice trace as `wake.error`. Sent only to hosts with
+// `features.voiceWakeWordError`.
+export const VoiceWakeErrorMessageSchema = z.object({
+  type: z.literal("voice.wake_error"),
+  message: z.string(),
+});
+
 // COMPAT(githubAttachmentKinds): legacy wire attachment retained when
 // forge-neutral attachments shipped in v0.2.0-beta.1. Stop emitting it after
 // 2027-01-17 once supported client and daemon floors are >= v0.2.0.
@@ -5010,6 +5019,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   VoiceAttachMediaResponseSchema,
   VoiceWakeMessageSchema,
   VoiceCaptureMessageSchema,
+  VoiceWakeErrorMessageSchema,
   SendAgentMessageRequestSchema,
   AgentProviderSwitchRequestSchema,
   WaitForFinishRequestSchema,
@@ -5682,6 +5692,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceCaptureInfo): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it take `voice.capture` and write it to the voice trace as `mic.capture`.
         voiceCaptureInfo: z.boolean().optional(),
+        // COMPAT(voiceWakeWordError): added after v0.18.1, remove gate after 2027-12-01.
+        // Hosts with it take `voice.wake_error` and write it to the voice trace as `wake.error`.
+        voiceWakeWordError: z.boolean().optional(),
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         relayConfig: z.boolean().optional(),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

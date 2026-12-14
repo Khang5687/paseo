@@ -299,6 +299,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
         }
         await client.reportVoiceCapture(capture);
       },
+      reportWakeWordError: async (message) => {
+        // COMPAT(voiceWakeWordError): added after v0.18.1, remove gate after 2027-12-01.
+        if (!client || client.getLastServerInfoMessage()?.features?.voiceWakeWordError !== true) {
+          return;
+        }
+        await client.reportVoiceWakeWordError(message);
+      },
       setAssistantAudioPlaying: (isPlaying) => {
         setIsPlayingAudio(serverId, isPlaying);
       },
