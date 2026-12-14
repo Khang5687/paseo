@@ -23,7 +23,14 @@ export function canInstallPackage(fileName: string): boolean {
  * shares, so nothing is copied out first.
  */
 export async function installSavedPackage(file: OfflineFile): Promise<void> {
-  const { contentUri } = new FSFile(pathToFileUri(file.attachment.storageKey));
+  await installPackageUri(new FSFile(pathToFileUri(file.attachment.storageKey)).contentUri);
+}
+
+/**
+ * Opens Android's installer on a `content://` APK this app may share: a Saved copy through the
+ * FileProvider, or a finished DownloadManager download (`content://downloads/...`).
+ */
+export async function installPackageUri(contentUri: string): Promise<void> {
   await startActivityAsync("android.intent.action.VIEW", {
     data: contentUri,
     type: APK_MIME_TYPE,

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -17,6 +17,7 @@ import {
 import {
   applyForkAutoDownload,
   openForkWhatsNew,
+  refreshForkUpdates,
   startForkUpdate,
   syncPhoneDownload,
   useForkUpdatesStore,
@@ -35,6 +36,11 @@ export function ForkUpdateAboutRows() {
   const install = useForkUpdatesStore((state) => state.install);
   const prefetch = useForkUpdatesStore((state) => state.prefetch);
   const github = useForkUpdatesStore((state) => state.source?.serverId === null);
+  // Opening About asks the build host again: the rows otherwise wait for the 10-minute refresh
+  // and can offer a build the feed already replaced.
+  useEffect(() => {
+    if (own) void refreshForkUpdates();
+  }, [own]);
   if (!own) return null;
 
   return (
@@ -163,8 +169,11 @@ function updateHint(
     case "downloading":
       return t("forkUpdates.about.updateDownloading", { percent: download.percent });
     case "failed":
-      return download.failure.kind === "tooLarge"
-        ? t("forkUpdates.downloadTooLarge", { size: download.failure.maxFileMb })
+      if (download.failure.kind === "tooLarge") {
+        return t("forkUpdates.downloadTooLarge", { size: download.failure.maxFileMb });
+      }
+      return download.failure.kind === "noSpace"
+        ? t("forkUpdates.downloadNoSpace")
         : t("forkUpdates.about.updateDownloadFailed");
     case "none":
       return t("forkUpdates.about.updateAvailable");

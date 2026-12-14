@@ -2836,6 +2836,8 @@ export const ar: TranslationResources = {
     changes_other: "{{count}} تغييرات",
     summary: "بناء {{build}} · {{changes}}",
     downloadTooLarge: "أكبر من {{size}} ميغابايت",
+    downloadNoSpace: "لا توجد مساحة كافية على هذا الهاتف",
+    systemDownloadTitle: "تحديث Paseo",
     card: {
       readyTitle: "التحديث جاهز",
       phoneReady: "{{summary}} · تم التنزيل",

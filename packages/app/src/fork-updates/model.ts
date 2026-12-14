@@ -1,5 +1,6 @@
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import type { OfflineSaveResult } from "@/offline-files/saver";
+import type { ApkDownloadStatus } from "../../modules/paseo-apk-download";
 
 // Fork-only (Khang5687/paseo): the fork update feed in the app. The build host's daemon says
 // which fork build is newest; this decides what the card and Settings › About show and what the
@@ -30,7 +31,10 @@ export interface ForkUpdateSource {
  * Why the phone's download failed. The raw error goes to the console only: on a phone it is a long
  * `ENOENT … /path` line that tells the owner nothing he can act on.
  */
-export type ForkDownloadFailure = { kind: "error" } | { kind: "tooLarge"; maxFileMb: number };
+export type ForkDownloadFailure =
+  | { kind: "error" }
+  | { kind: "tooLarge"; maxFileMb: number }
+  | { kind: "noSpace" };
 
 /** The phone's copy of the newest APK. `path` is the APK whose download failed. */
 export type ForkUpdateDownload =
@@ -53,8 +57,62 @@ export function phoneDownloadAfterSave(
     case "tooLarge":
       return { kind: "failed", path, failure: { kind: "tooLarge", maxFileMb: result.maxFileMb } };
     case "failed":
-      return { kind: "failed", path, failure: { kind: "error" } };
+      return {
+        kind: "failed",
+        path,
+        failure: NO_SPACE_ERROR.test(result.error) ? { kind: "noSpace" } : { kind: "error" },
+      };
   }
+}
+
+// What expo-file-system says when the phone's storage is full mid-write.
+const NO_SPACE_ERROR = /no space left on device|ENOSPC/i;
+// android.app.DownloadManager.ERROR_INSUFFICIENT_SPACE
+const DOWNLOAD_MANAGER_NO_SPACE = 1006;
+// android.app.DownloadManager.PAUSED_QUEUED_FOR_WIFI
+const DOWNLOAD_MANAGER_QUEUED_FOR_WIFI = 3;
+
+/**
+ * The phone's copy from what Android's DownloadManager says about the download of `path`'s
+ * GitHub copy. A finished file must have the size the feed gave. A download that started by
+ * itself on Wi-Fi and lost it waits for Wi-Fi (a tap downloads on mobile data); any other pause
+ * (no network, waiting to retry) still reads as downloading, since the system resumes it.
+ */
+export function phoneDownloadFromSystem(
+  download: ApkDownloadStatus,
+  input: { path: string; expectedBytes: number | null },
+): ForkUpdateDownload {
+  const { path, expectedBytes } = input;
+  switch (download.state) {
+    case "successful":
+      return expectedBytes === null || download.downloaded === expectedBytes
+        ? { kind: "ready" }
+        : { kind: "failed", path, failure: { kind: "error" } };
+    case "failed":
+      return {
+        kind: "failed",
+        path,
+        failure:
+          download.reason === DOWNLOAD_MANAGER_NO_SPACE ? { kind: "noSpace" } : { kind: "error" },
+      };
+    case "paused":
+      return download.reason === DOWNLOAD_MANAGER_QUEUED_FOR_WIFI
+        ? { kind: "waitingWifi" }
+        : systemProgress(download, expectedBytes);
+    case "pending":
+    case "running":
+      return systemProgress(download, expectedBytes);
+  }
+}
+
+function systemProgress(
+  download: ApkDownloadStatus,
+  expectedBytes: number | null,
+): ForkUpdateDownload {
+  const total = download.total > 0 ? download.total : (expectedBytes ?? 0);
+  // Rounded like the download bar; 100% is for a finished file only.
+  const percent = total > 0 ? Math.min(99, Math.round((download.downloaded / total) * 100)) : 0;
+  return { kind: "downloading", percent };
 }
 
 /**
@@ -169,6 +227,8 @@ export function pickForkUpdateSource(
   return answers.find((answer) => answer.status.feed) ?? null;
 }
 
+export type PhoneStep = "ready" | "download" | "waitWifi" | "waitTap" | "keepFailed";
+
 /**
  * The phone's next step for an update it has not installed. A saved copy of the right size is
  * ready. A tap (`asked`) downloads on any network. Without one: a failed download of this build
@@ -183,7 +243,7 @@ export function nextPhoneStep(input: {
   autoDownload: boolean;
   /** This build's download failed and nobody tapped since. */
   failedBefore: boolean;
-}): "ready" | "download" | "waitWifi" | "waitTap" | "keepFailed" {
+}): PhoneStep {
   if (input.savedBytes !== null && input.savedBytes === input.expectedBytes) return "ready";
   if (input.asked) return "download";
   if (input.failedBefore) return "keepFailed";

@@ -11,6 +11,7 @@ import {
   nextMacStep,
   nextPhoneStep,
   phoneDownloadAfterSave,
+  phoneDownloadFromSystem,
   pickForkUpdateSource,
   type DesktopForkPrefetch,
   type ForkUpdateInstall,
@@ -123,6 +124,71 @@ describe("fork update card", () => {
       kind: "failed",
       path: "/x/app.apk",
       failure: { kind: "tooLarge", maxFileMb: 150 },
+    });
+  });
+
+  it("says the phone is full instead of 'Download failed' when storage ran out", () => {
+    const full = { kind: "failed", path: "/x/app.apk", failure: { kind: "noSpace" } };
+    expect(
+      phoneDownloadAfterSave(
+        { status: "failed", error: "Failed to write: No space left on device" },
+        "/x/app.apk",
+      ),
+    ).toEqual(full);
+    expect(
+      phoneDownloadFromSystem(
+        { state: "failed", downloaded: 0, total: 100, reason: 1006, contentUri: null },
+        { path: "/x/app.apk", expectedBytes: 100 },
+      ),
+    ).toEqual(full);
+  });
+
+  describe("from Android's download manager", () => {
+    const read = (
+      download: Partial<Parameters<typeof phoneDownloadFromSystem>[0]>,
+      expectedBytes: number | null = 200,
+    ) =>
+      phoneDownloadFromSystem(
+        { state: "running", downloaded: 0, total: -1, reason: 0, contentUri: null, ...download },
+        { path: "/x/app.apk", expectedBytes },
+      );
+
+    it("is ready only when the finished file has the feed's size", () => {
+      const done = {
+        state: "successful",
+        contentUri: "content://downloads/my_downloads/7",
+      } as const;
+      expect(read({ ...done, downloaded: 200, total: 200 })).toEqual({ kind: "ready" });
+      expect(read({ ...done, downloaded: 150, total: 150 })).toEqual({
+        kind: "failed",
+        path: "/x/app.apk",
+        failure: { kind: "error" },
+      });
+    });
+
+    it("keeps showing progress through a lost network, and uses the feed's size before the server's", () => {
+      expect(read({ state: "pending" })).toEqual({ kind: "downloading", percent: 0 });
+      expect(read({ downloaded: 50 })).toEqual({ kind: "downloading", percent: 25 });
+      // PAUSED_WAITING_FOR_NETWORK: the system resumes it when the network comes back.
+      expect(read({ state: "paused", reason: 2, downloaded: 100, total: 200 })).toEqual({
+        kind: "downloading",
+        percent: 50,
+      });
+      expect(read({ downloaded: 200, total: 200 })).toEqual({ kind: "downloading", percent: 99 });
+    });
+
+    it("offers the tap again when a download it started by itself waits for Wi-Fi", () => {
+      // PAUSED_QUEUED_FOR_WIFI
+      expect(read({ state: "paused", reason: 3, downloaded: 10 })).toEqual({ kind: "waitingWifi" });
+    });
+
+    it("says Download failed for any other system error", () => {
+      // ERROR_HTTP_DATA_ERROR
+      expect(read({ state: "failed", reason: 1004 })).toEqual({
+        kind: "failed",
+        path: "/x/app.apk",
+        failure: { kind: "error" },
+      });
     });
   });
 

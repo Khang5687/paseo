@@ -2858,6 +2858,8 @@ export const vi: TranslationResources = {
     changes_other: "{{count}} thay đổi",
     summary: "Bản build {{build}} · {{changes}}",
     downloadTooLarge: "Lớn hơn {{size}} MB",
+    downloadNoSpace: "Không đủ dung lượng trên điện thoại này",
+    systemDownloadTitle: "Bản cập nhật Paseo",
     card: {
       readyTitle: "Cập nhật đã sẵn sàng",
       phoneReady: "{{summary}} · đã tải xuống",

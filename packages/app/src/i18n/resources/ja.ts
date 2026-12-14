@@ -2850,6 +2850,8 @@ export const ja: TranslationResources = {
     changes_other: "{{count}} 件の変更",
     summary: "ビルド {{build}} · {{changes}}",
     downloadTooLarge: "{{size}} MB を超えています",
+    downloadNoSpace: "このスマートフォンの空き容量が足りません",
+    systemDownloadTitle: "Paseo のアップデート",
     card: {
       readyTitle: "アップデートの準備完了",
       phoneReady: "{{summary}} · ダウンロード済み",

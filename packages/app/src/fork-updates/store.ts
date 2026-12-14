@@ -2,9 +2,14 @@ import { create } from "zustand";
 import { getAppSettings } from "@/hooks/use-settings";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
-import { installSavedPackage } from "@/downloads/install-package";
+import { installPackageUri, installSavedPackage } from "@/downloads/install-package";
+import { i18n } from "@/i18n/i18next";
 import { isOnUnmeteredNetwork } from "@/offline-files/network";
-import { addSavedFile, type OfflineSaveResult } from "@/offline-files/saver";
+import {
+  addSavedFile,
+  type OfflineSaveProgress,
+  type OfflineSaveResult,
+} from "@/offline-files/saver";
 import { getOfflineFile, peekOfflineFiles, removeOfflineFiles } from "@/offline-files/store";
 import { getPushToken } from "@/push-notifications";
 import { useSessionStore } from "@/stores/session-store";
@@ -14,7 +19,9 @@ import {
   nextMacStep,
   nextPhoneStep,
   phoneDownloadAfterSave,
+  phoneDownloadFromSystem,
   pickForkUpdateSource,
+  type PhoneStep,
   type DesktopForkGithubFailure,
   type DesktopForkPrefetch,
   type ForkBuildIdentity,
@@ -25,6 +32,7 @@ import {
   type ForkUpdateSource,
 } from "./model";
 import { readOwnForkBuild } from "./own-build";
+import { apkDownloader } from "../../modules/paseo-apk-download";
 
 // Fork-only (Khang5687/paseo): the app side of the fork update feed. ForkUpdateHost drives it;
 // the sidebar card and Settings › About read it. See docs/fork-updates.md.
@@ -52,6 +60,11 @@ const get = useForkUpdatesStore.getState;
 
 // The build host keeps fork APKs here; any saved copy from it is an update download.
 const FORK_APK_PATTERN = /\/\.paseo-fork-build\/[^/]+\/Paseo-android-arm64\.apk$/;
+// The GitHub release the build host uploads APKs to (scripts/fork-android-publish.mjs); any
+// system download from it is an update download.
+const GITHUB_APK_URL_PART = "/releases/download/android-updates/";
+// How often the card reads a system download's progress while the app is on screen.
+const SYSTEM_POLL_MS = 1_000;
 
 export async function loadOwnForkBuild(): Promise<void> {
   const own = await readOwnForkBuild().catch(() => null);
@@ -116,36 +129,86 @@ async function readGithubSource(): Promise<ForkUpdateSource | null> {
  * Keeps the phone's copy of the newest APK and removes copies of builds it no longer needs. When
  * `asked` (a tap) it downloads on any network. By itself it downloads only with automatic
  * downloads on, only on Wi-Fi, and never again after this build's download failed.
+ *
+ * A build the host uploaded to GitHub (`newest.url`) downloads through Android's DownloadManager,
+ * which keeps going while the app is in the background or closed and never touches the JS
+ * thread. Without a URL (the upload failed, or an older host) the APK comes over the daemon
+ * connection into Saved.
  */
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
   const target = phoneDownloadTarget(get().source);
   await removeStaleApks(target?.apkPath ?? null);
+  await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
   if (!target) {
     set({ download: { kind: "none" } });
     return;
   }
-  const { serverId, apkPath } = target;
-  const previous = get().download;
-  if (previous.kind === "downloading") return;
-  const saved = await getOfflineFile(serverId, apkPath);
-  const step = nextPhoneStep({
-    savedBytes: saved?.size ?? null,
-    expectedBytes: target.bytes,
-    onUnmeteredNetwork: await isOnUnmeteredNetwork().catch(() => false),
-    asked: input.asked,
-    autoDownload: await readAutoDownload(),
-    failedBefore: previous.kind === "failed" && previous.path === apkPath,
-  });
-  if (step === "keepFailed") return;
-  if (step === "ready") {
-    set({ download: { kind: "ready" } });
+  if (get().download.kind === "downloading") return;
+  // A system download outlives the app: one started before a restart is still running or done.
+  const system = await readSystemDownload(target);
+  if (system && system.kind !== "failed" && !(input.asked && system.kind === "waitingWifi")) {
+    await followSystemDownload(target, input.asked);
     return;
   }
-  if (step === "waitWifi" || step === "waitTap") {
-    set({ download: { kind: step === "waitWifi" ? "waitingWifi" : "waitingTap" } });
+  const step = await choosePhoneStep(target, input.asked, system?.kind === "failed");
+  if (step !== "download") {
+    set({ download: phoneDownloadForStep(step, system) });
     return;
   }
   set({ download: { kind: "downloading", percent: 0 } });
+  await (target.url && apkDownloader
+    ? downloadWithSystem(target, target.url, input.asked)
+    : downloadFromHost(target, input.asked));
+}
+
+async function choosePhoneStep(target: PhoneDownloadTarget, asked: boolean, systemFailed: boolean) {
+  const previous = get().download;
+  const saved = await getOfflineFile(target.serverId, target.apkPath);
+  return nextPhoneStep({
+    savedBytes: saved?.size ?? null,
+    expectedBytes: target.bytes,
+    onUnmeteredNetwork: await isOnUnmeteredNetwork().catch(() => false),
+    asked,
+    autoDownload: await readAutoDownload(),
+    failedBefore: (previous.kind === "failed" && previous.path === target.apkPath) || systemFailed,
+  });
+}
+
+/** What the card shows for a step that does not download; a kept failure keeps its reason. */
+function phoneDownloadForStep(
+  step: Exclude<PhoneStep, "download">,
+  system: ForkUpdateDownload | null,
+): ForkUpdateDownload {
+  switch (step) {
+    case "keepFailed":
+      return system ?? get().download;
+    case "ready":
+      return { kind: "ready" };
+    case "waitWifi":
+      return { kind: "waitingWifi" };
+    case "waitTap":
+      return { kind: "waitingTap" };
+  }
+}
+
+async function downloadWithSystem(target: PhoneDownloadTarget, url: string, asked: boolean) {
+  try {
+    const title = i18n.t("forkUpdates.systemDownloadTitle");
+    await apkDownloader?.start(url, apkFileName(target), title, asked);
+  } catch (error) {
+    console.warn("[fork-updates] APK download did not start", error);
+    set({ download: { kind: "failed", path: target.apkPath, failure: { kind: "error" } } });
+    return;
+  }
+  await followSystemDownload(target, asked);
+}
+
+/** The APK over the daemon connection into Saved, for a build with no GitHub copy. */
+async function downloadFromHost(target: PhoneDownloadTarget, asked: boolean) {
+  const { serverId, apkPath } = target;
+  // Try again right after the connection dropped fails at once ("Transport not connected");
+  // give the app its reconnect first.
+  if (asked) await waitForHost(serverId);
   const save = (onProgress?: (received: number, total: number) => void) =>
     addSavedFile({
       serverId,
@@ -160,19 +223,105 @@ export async function syncPhoneDownload(input: { asked: boolean }): Promise<void
     });
   // Asked for: the download bar shows it too. By itself: only the card does.
   const fileName = apkPath.slice(apkPath.lastIndexOf("/") + 1);
-  const result = input.asked
+  const result = asked
     ? await withTransferProgress({ serverId, scopeId: serverId, fileName }, save)
     : await save();
   finishPhoneDownload(result, apkPath);
 }
 
+interface PhoneDownloadTarget {
+  serverId: string;
+  /** The APK on the host. */
+  apkPath: string;
+  /** The same APK on GitHub, when the host uploaded it. */
+  url: string | null;
+  bytes: number | null;
+}
+
 /** The APK to download, when the source offers one. A phone's source is always a host. */
-function phoneDownloadTarget(
-  source: ForkUpdateSource | null,
-): { serverId: string; apkPath: string; bytes: number | null } | null {
+function phoneDownloadTarget(source: ForkUpdateSource | null): PhoneDownloadTarget | null {
   const newest = source?.status.newest;
   if (!source?.serverId || !newest?.path || !source.status.updateAvailable) return null;
-  return { serverId: source.serverId, apkPath: newest.path, bytes: newest.bytes };
+  return {
+    serverId: source.serverId,
+    apkPath: newest.path,
+    url: newest.url ?? null,
+    bytes: newest.bytes,
+  };
+}
+
+/** The GitHub asset's name, so each build's download has a file of its own. */
+function apkFileName(target: PhoneDownloadTarget): string {
+  const url = target.url ?? target.apkPath;
+  return url.slice(url.lastIndexOf("/") + 1);
+}
+
+/** What Android's DownloadManager has for the target's GitHub copy; null when it has nothing. */
+async function readSystemDownload(target: PhoneDownloadTarget): Promise<ForkUpdateDownload | null> {
+  if (!target.url || !apkDownloader) return null;
+  const status = await apkDownloader.status(target.url).catch(() => null);
+  if (!status) return null;
+  return phoneDownloadFromSystem(status, { path: target.apkPath, expectedBytes: target.bytes });
+}
+
+let following: { url: string; done: Promise<void> } | null = null;
+
+/**
+ * Shows a system download's progress until it ends. The download itself runs in Android's
+ * download process; this only reads it once a second while the app is on screen, and picks up
+ * again on resume or relaunch. One reader per download, however many taps and refreshes ask.
+ */
+function followSystemDownload(target: PhoneDownloadTarget, asked: boolean): Promise<void> {
+  const url = target.url;
+  if (!url) return Promise.resolve();
+  if (following?.url === url) return following.done;
+  const entry = { url, done: Promise.resolve() };
+  entry.done = readUntilDone(target, url, asked).finally(() => {
+    if (following === entry) following = null;
+  });
+  following = entry;
+  return entry.done;
+}
+
+async function readUntilDone(target: PhoneDownloadTarget, url: string, asked: boolean) {
+  const read = async (onProgress?: OfflineSaveProgress): Promise<ForkUpdateDownload | null> => {
+    for (;;) {
+      // A newer build replaced this one (its stale download was just removed).
+      if (phoneDownloadTarget(get().source)?.url !== url) return null;
+      const status = await apkDownloader?.status(url).catch(() => null);
+      if (!status) return { kind: "failed", path: target.apkPath, failure: { kind: "error" } };
+      const next = phoneDownloadFromSystem(status, {
+        path: target.apkPath,
+        expectedBytes: target.bytes,
+      });
+      onProgress?.(status.downloaded, status.total > 0 ? status.total : (target.bytes ?? 0));
+      if (next.kind !== "downloading") {
+        if (next.kind === "failed") {
+          console.warn("[fork-updates] APK download failed", `DownloadManager ${status.reason}`);
+        }
+        return next;
+      }
+      const current = get().download;
+      if (current.kind !== "downloading" || current.percent !== next.percent) {
+        set({ download: next });
+      }
+      await sleep(SYSTEM_POLL_MS);
+    }
+  };
+  // Asked for: the download bar shows it too. By itself: only the card does.
+  const result = asked
+    ? await withTransferProgress(
+        { serverId: target.serverId, scopeId: target.serverId, fileName: apkFileName(target) },
+        read,
+      )
+    : await read();
+  if (result) {
+    set({ download: result });
+    return;
+  }
+  // The newer build's own sync returned early while this one showed; it decides now.
+  set({ download: { kind: "none" } });
+  await syncPhoneDownload({ asked: false });
 }
 
 /** Only the console gets the raw error; the card and the Update row say "Download failed". */
@@ -207,18 +356,26 @@ export async function startForkUpdate(): Promise<void> {
     return;
   }
   if (get().download.kind !== "ready") await syncPhoneDownload({ asked: true });
-  const source = get().source;
-  const path = source?.status.newest?.path;
-  if (!source?.serverId || !path || get().download.kind !== "ready") return;
-  const file = await getOfflineFile(source.serverId, path);
-  if (!file) {
+  const target = phoneDownloadTarget(get().source);
+  if (!target || get().download.kind !== "ready") return;
+  const install = await readyInstall(target);
+  if (!install) {
     set({ download: { kind: "none" } });
     return;
   }
-  await installSavedPackage(file).catch((error: unknown) => {
+  await install().catch((error: unknown) => {
     console.warn("[fork-updates] APK install did not start", error);
-    set({ download: { kind: "failed", path, failure: { kind: "error" } } });
+    set({ download: { kind: "failed", path: target.apkPath, failure: { kind: "error" } } });
   });
+}
+
+/** Opens the installer on the finished system download, or on the Saved copy from the host. */
+async function readyInstall(target: PhoneDownloadTarget): Promise<(() => Promise<void>) | null> {
+  const system = target.url ? await apkDownloader?.status(target.url).catch(() => null) : null;
+  const contentUri = system?.state === "successful" ? system.contentUri : null;
+  if (contentUri) return () => installPackageUri(contentUri);
+  const file = await getOfflineFile(target.serverId, target.apkPath);
+  return file ? () => installSavedPackage(file) : null;
 }
 
 interface DesktopForkUpdateRun {
@@ -244,7 +401,7 @@ async function restartForForkUpdate(): Promise<void> {
     let run = await invokeDesktopCommand<DesktopForkUpdateRun>("install_fork_update");
     // A run that works quits this window; one that stops early says why.
     while (run.status === "running") {
-      await new Promise((resolve) => setTimeout(resolve, INSTALL_POLL_MS));
+      await sleep(INSTALL_POLL_MS);
       run = await invokeDesktopCommand<DesktopForkUpdateRun>("get_fork_update_state");
     }
     set({
@@ -314,7 +471,7 @@ async function followMacPrefetch(): Promise<void> {
   try {
     while (followsPrefetch(get().prefetch)) {
       const wait = get().prefetch.kind === "waitingCharger" ? CHARGER_POLL_MS : PREFETCH_POLL_MS;
-      await new Promise((resolve) => setTimeout(resolve, wait));
+      await sleep(wait);
       const status = get().source?.status;
       if (!status) return;
       // A download of an older build that ends starts the newest one.
@@ -360,17 +517,29 @@ export function closeForkWhatsNew(): void {
 const HOST_WAIT_MS = 15_000;
 const HOST_POLL_MS = 250;
 
+function sleep(ms: number): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setTimeout(resolve, ms);
+  return promise;
+}
+
+/** Waits up to 15 s for the host's connection; false when it did not come. */
+async function waitForHost(serverId: string): Promise<boolean> {
+  const deadline = Date.now() + HOST_WAIT_MS;
+  while (!useSessionStore.getState().sessions[serverId]?.client?.isConnected) {
+    if (Date.now() >= deadline) return false;
+    await sleep(HOST_POLL_MS);
+  }
+  return true;
+}
+
 /**
  * A tap on "Paseo update ready". It can wake the app from closed, so wait for this app's build
  * and the host's connection, ask the host again, then update.
  */
 export async function openForkUpdateFromPush(serverId: string): Promise<void> {
   if (!get().own) await loadOwnForkBuild();
-  const deadline = Date.now() + HOST_WAIT_MS;
-  while (!useSessionStore.getState().sessions[serverId]?.client?.isConnected) {
-    if (Date.now() >= deadline) return;
-    await new Promise((resolve) => setTimeout(resolve, HOST_POLL_MS));
-  }
+  if (!(await waitForHost(serverId))) return;
   await refreshForkUpdates();
   if (get().source?.status.updateAvailable) await startForkUpdate();
 }
