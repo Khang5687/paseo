@@ -44,6 +44,7 @@ import {
   openComposerAttachment,
   pickAndPersistImages,
   removeComposerAttachmentAtIndex,
+  replaceComposerImage,
   toggleForgeAttachment,
   toggleForgeAttachmentFromPicker,
   type MessageSubmissionWriter,
@@ -1533,8 +1534,8 @@ describe("attachments restored from a queued message", () => {
     const urls: string[] = [];
     openComposerAttachment({
       attachment: restoredIssue,
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => urls.push(url),
@@ -1571,14 +1572,47 @@ describe("removeComposerAttachmentAtIndex", () => {
   });
 });
 
+describe("replaceComposerImage", () => {
+  it("swaps the edited photo into the original's place and leaves the others alone", () => {
+    const first = imageWithId("img-first");
+    const original = imageWithId("img-original");
+    const last = imageWithId("img-last");
+    const edited = imageWithId("img-edited");
+    const attachments = [
+      { kind: "image", metadata: first },
+      { kind: "github_issue", item: issueItem },
+      { kind: "image", metadata: original },
+      { kind: "image", metadata: last },
+    ] satisfies UserComposerAttachment[];
+
+    const next = replaceComposerImage(attachments, original.id, edited);
+
+    expect(next).toEqual([
+      { kind: "image", metadata: first },
+      { kind: "github_issue", item: issueItem },
+      { kind: "image", metadata: edited },
+      { kind: "image", metadata: last },
+    ]);
+  });
+
+  it("changes nothing when the original photo has left the draft", () => {
+    const kept = imageWithId("img-kept");
+    const attachments = [{ kind: "image", metadata: kept }] satisfies UserComposerAttachment[];
+
+    expect(replaceComposerImage(attachments, "img-gone", imageWithId("img-edited"))).toEqual(
+      attachments,
+    );
+  });
+});
+
 describe("openComposerAttachment", () => {
-  it("opens the lightbox for image attachments", () => {
+  it("hands image attachments to the image opener", () => {
     const image = imageWithId("img-body");
     const lightboxCalls: AttachmentMetadata[] = [];
     const externalUrlCalls: string[] = [];
     openComposerAttachment({
       attachment: { kind: "image", metadata: image },
-      setLightboxMetadata: (metadata) => {
+      openImage: (metadata) => {
         lightboxCalls.push(metadata);
       },
       openWorkspaceAttachment: () => false,
@@ -1595,8 +1629,8 @@ describe("openComposerAttachment", () => {
     const workspaceCalls: ComposerAttachment[] = [];
     openComposerAttachment({
       attachment: review,
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: ({ attachment }) => {
         workspaceCalls.push(attachment);
@@ -1613,8 +1647,8 @@ describe("openComposerAttachment", () => {
     const externalUrlCalls: string[] = [];
     openComposerAttachment({
       attachment: { kind: "github_issue", item: issueItem },
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => {
@@ -1642,8 +1676,8 @@ describe("openComposerAttachment", () => {
           resourceType: "issue",
         },
       },
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => {
