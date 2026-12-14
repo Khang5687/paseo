@@ -10,13 +10,18 @@ export const ForkUpdateChangeSchema = z.object({
   title: z.string(),
 });
 
-/** A published build for one app. `path` is the APK on the host, for phones; null for the Mac. */
+/**
+ * A published build for one app. `path` is the APK on the host, for phones; null for the Mac.
+ * `url` is the same APK on the GitHub release `android-updates`, when the build host uploaded it;
+ * a phone downloads from there with Android's download manager and falls back to `path`.
+ */
 export const ForkUpdateBuildSchema = z.object({
   id: z.string(),
   sha: z.string(),
   builtAt: z.string(),
   path: z.string().nullable(),
   bytes: z.number().nullable(),
+  url: z.string().optional(),
 });
 
 /** One build of fork main in the feed, for the "What's new" list. */

@@ -290,7 +290,16 @@ export const ru: TranslationResources = {
         blue: "Синий",
       },
     },
+    sendingPhotos_one: "Отправка {{count}} фото…",
+    sendingPhotos_other: "Отправка фото {{current}} из {{count}}…",
+    sendInBackground: {
+      notice_one: "Отправка {{count}} фото в {{chat}}",
+      notice_other: "Отправка {{count}} фото в {{chat}}",
+      channel: "Отправка фото",
+      untitledChat: "чат",
+    },
     errors: {
+      notSentHostOffline: "Не отправлено: хост не в сети уже 5 минут.",
       removePluginCommandAttachments: "Чтобы выполнить /{{command}}, удалите вложения.",
       failedToSend: "Не удалось отправить сообщение",
       notSentHostReconnecting:
@@ -2901,6 +2910,8 @@ export const ru: TranslationResources = {
     changes_other: "изменений: {{count}}",
     summary: "Сборка {{build}} · {{changes}}",
     downloadTooLarge: "Больше {{size}} МБ",
+    downloadNoSpace: "Недостаточно места на этом телефоне",
+    systemDownloadTitle: "Обновление Paseo",
     card: {
       readyTitle: "Обновление готово",
       phoneReady: "{{summary}} · загружено",
@@ -3954,6 +3965,11 @@ export const ru: TranslationResources = {
       fileUploadLimit: {
         label: "Лимит загрузки файлов",
         description: "Самый большой файл, который это устройство отправляет на хост",
+      },
+      sendPhotosInBackground: {
+        label: "Отправлять фото в фоне",
+        description:
+          "Сохраняет сообщения с фото на этом устройстве и досылает их после потери связи или выхода из приложения",
       },
       pluginExecutionBypass: {
         label: "Запускать плагины без запроса",

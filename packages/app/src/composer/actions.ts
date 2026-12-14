@@ -39,9 +39,14 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
-import { isUnknownDeliveryOutcome, type MessageDelivery } from "@/composer/submission/delivery";
+import {
+  isQueuedDeliveryResult,
+  isUnknownDeliveryOutcome,
+  type MessageDelivery,
+} from "@/composer/submission/delivery";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
+import { toOutboxAttachments, type OutboxEntry } from "@/composer/outbox/model";
 
 export interface AttachmentPersister {
   persistFromBlob: (input: {
@@ -244,6 +249,61 @@ export interface DispatchComposerAgentMessageInput {
    * it such a send fails like any other.
    */
   checkDelivery?: (clientMessageId: string) => Promise<MessageDelivery>;
+  /** Sends a message with photos through the phone's to-send list. Without it: inline, once. */
+  outbox?: ComposerOutbox;
+}
+
+/** The phone's to-send list as a send sees it (composer/outbox, docs/send-in-background.md). */
+export interface ComposerOutbox {
+  serverId: string;
+  /** The end of the agent's history the app has now; the message can only come after it. */
+  since: OutboxEntry["since"];
+  send: (entry: OutboxEntry) => Promise<Exclude<MessageDelivery, "missing">>;
+}
+
+/**
+ * The to-send list entry for a send, or null when the send stays on the old path: no list, no
+ * photo to upload, a host that takes pictures only inline, an upload override (voice), a staged
+ * provider switch, or an attachment the list cannot store.
+ */
+function buildOutboxEntry(
+  input: Pick<
+    DispatchComposerAgentMessageInput,
+    | "outbox"
+    | "client"
+    | "uploadImages"
+    | "stagedProviderSwitch"
+    | "agentId"
+    | "spoken"
+    | "attachments"
+    | "attachmentSubmitFormat"
+  >,
+  message: { id: string; text: string; activeTurnBehavior: OutboxEntry["activeTurnBehavior"] },
+): OutboxEntry | null {
+  const { outbox } = input;
+  if (!outbox || input.uploadImages || input.stagedProviderSwitch) return null;
+  if (!input.attachments.some((attachment) => attachment.kind === "image")) return null;
+  // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
+  if (input.client.getLastServerInfoMessage()?.features?.uploadedImageAttachments !== true) {
+    return null;
+  }
+  const attachments = toOutboxAttachments(input.attachments);
+  if (!attachments) return null;
+  return {
+    id: message.id,
+    serverId: outbox.serverId,
+    agentId: input.agentId,
+    text: message.text,
+    spoken: input.spoken === true,
+    attachments,
+    attachmentSubmitFormat: input.attachmentSubmitFormat ?? "forge",
+    activeTurnBehavior: message.activeTurnBehavior,
+    uploads: [],
+    sendStarted: false,
+    since: outbox.since,
+    createdAt: Date.now(),
+    failure: null,
+  };
 }
 
 function buildPendingProviderSwitch(
@@ -267,15 +327,6 @@ function buildPendingProviderSwitch(
     toModel: input.stagedProviderSwitch.model,
     timestamp,
   });
-}
-
-function isQueuedDeliveryResult(result: unknown): boolean {
-  return (
-    typeof result === "object" &&
-    result !== null &&
-    "deliveryStatus" in result &&
-    result.deliveryStatus === "queued"
-  );
 }
 
 export function resolveOptimisticSteerTurnId(input: {
@@ -347,6 +398,20 @@ export async function dispatchComposerAgentMessage(
     pendingProviderSwitch ? { providerSwitch: pendingProviderSwitch } : undefined,
   );
   try {
+    const outboxEntry = buildOutboxEntry(input, {
+      id: clientMessageId,
+      text: input.text,
+      activeTurnBehavior: input.activeTurnBehavior ?? null,
+    });
+    if (outboxEntry && input.outbox) {
+      const delivery = await input.outbox.send(outboxEntry);
+      if (delivery === "queued") {
+        input.submission.reject(input.agentId, clientMessageId);
+        return;
+      }
+      input.submission.accept(input.agentId, clientMessageId);
+      return;
+    }
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       const result = await input.client.switchAgentProvider(input.agentId, {
@@ -511,6 +576,16 @@ export async function enqueueComposerAgentMessage(
       )
     : null;
   try {
+    const outboxEntry = buildOutboxEntry(input, {
+      id: messageId,
+      text: trimmed,
+      activeTurnBehavior: "queue",
+    });
+    if (outboxEntry && input.outbox) {
+      await input.outbox.send(outboxEntry);
+      optimistic?.commit();
+      return;
+    }
     const imagePayload = await prepareImagePayload(input, wirePayload.images);
     const queued = {
       messageId,

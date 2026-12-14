@@ -289,7 +289,16 @@ export const ko: TranslationResources = {
         blue: "파란색",
       },
     },
+    sendingPhotos_one: "사진 {{count}}장 보내는 중…",
+    sendingPhotos_other: "사진 {{count}}장 중 {{current}}번째 보내는 중…",
+    sendInBackground: {
+      notice_one: "{{chat}}에 사진 {{count}}장 보내는 중",
+      notice_other: "{{chat}}에 사진 {{count}}장 보내는 중",
+      channel: "사진 보내기",
+      untitledChat: "채팅",
+    },
     errors: {
+      notSentHostOffline: "보내지 않음: 호스트가 5분 동안 오프라인입니다.",
       removePluginCommandAttachments: "/{{command}} 명령을 실행하려면 첨부 파일을 제거하세요.",
       failedToSend: "메시지를 보내지 못했습니다",
       notSentHostReconnecting: "보내지 않음: 호스트가 다시 연결 중입니다. 잠시 후 다시 시도하세요.",
@@ -2881,6 +2890,8 @@ export const ko: TranslationResources = {
     changes_other: "변경 {{count}}개",
     summary: "빌드 {{build}} · {{changes}}",
     downloadTooLarge: "{{size}}MB보다 큽니다",
+    downloadNoSpace: "이 휴대폰에 공간이 부족합니다",
+    systemDownloadTitle: "Paseo 업데이트",
     card: {
       readyTitle: "업데이트 준비됨",
       phoneReady: "{{summary}} · 다운로드됨",
@@ -3966,6 +3977,11 @@ export const ko: TranslationResources = {
       fileUploadLimit: {
         label: "파일 업로드 한도",
         description: "이 기기가 호스트로 보낼 수 있는 가장 큰 파일",
+      },
+      sendPhotosInBackground: {
+        label: "백그라운드에서 사진 계속 보내기",
+        description:
+          "사진이 있는 메시지를 이 기기에 저장하고 연결이 끊기거나 앱을 나가도 끝까지 보냅니다",
       },
       pluginExecutionBypass: {
         label: "확인 없이 플러그인 실행",

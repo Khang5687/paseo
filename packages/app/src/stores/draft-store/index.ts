@@ -2,6 +2,7 @@ import {
   collectSentMessageImageIds,
   waitForSentMessageImagesHydration,
 } from "@/stores/sent-message-images-store";
+import { collectOutboxAttachmentIds, waitForOutboxHydration } from "@/composer/outbox/store";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -205,8 +206,12 @@ async function runAttachmentGc(): Promise<void> {
   });
 
   await waitForSentMessageImagesHydration();
+  await waitForOutboxHydration();
 
   const referencedIds = new Set<string>(collectSentMessageImageIds());
+  for (const id of collectOutboxAttachmentIds()) {
+    referencedIds.add(id);
+  }
   for (const id of useDraftStore.getState().collectActiveAttachmentIds()) {
     referencedIds.add(id);
   }

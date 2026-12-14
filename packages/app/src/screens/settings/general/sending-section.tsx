@@ -1,6 +1,11 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { SettingsCard, SettingsSection, SettingsSelect } from "@/components/settings";
+import {
+  SettingsCard,
+  SettingsSection,
+  SettingsSelect,
+  SettingsSwitch,
+} from "@/components/settings";
 import { useAppSettings, type SendShortcut, type SendBehavior } from "@/hooks/use-settings";
 import { useHardwareKeyboardPresent, supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { getShortcutOs } from "@/utils/shortcut-platform";
@@ -65,6 +70,10 @@ export function SendingSection() {
     (sendShortcut: SendShortcut) => void updateSettings({ sendShortcut }),
     [updateSettings],
   );
+  const changeSendPhotosInBackground = useCallback(
+    (sendPhotosInBackground: boolean) => void updateSettings({ sendPhotosInBackground }),
+    [updateSettings],
+  );
   const { sendShortcut, sendBehavior, alternateSendBehavior } = settings;
   return (
     <SettingsSection title={t("settings.general.sending")}>
@@ -94,6 +103,13 @@ export function SendingSection() {
           value={settings.alternateSendBehavior}
           options={options}
           onValueChange={changeAlternate}
+        />
+        <SettingsSwitch
+          label={t("settings.general.sendPhotosInBackground.label")}
+          hint={t("settings.general.sendPhotosInBackground.description")}
+          value={settings.sendPhotosInBackground}
+          onValueChange={changeSendPhotosInBackground}
+          testID="settings-send-photos-in-background"
         />
       </SettingsCard>
     </SettingsSection>

@@ -290,7 +290,16 @@ export const ja: TranslationResources = {
         blue: "青",
       },
     },
+    sendingPhotos_one: "写真 {{count}} 枚を送信中…",
+    sendingPhotos_other: "写真を送信中（{{current}}/{{count}}）…",
+    sendInBackground: {
+      notice_one: "写真 {{count}} 枚を {{chat}} に送信中",
+      notice_other: "写真 {{count}} 枚を {{chat}} に送信中",
+      channel: "写真の送信",
+      untitledChat: "チャット",
+    },
     errors: {
+      notSentHostOffline: "未送信: ホストが 5 分間オフラインです。",
       removePluginCommandAttachments: "/{{command}} を実行するには添付ファイルを削除してください。",
       failedToSend: "メッセージの送信に失敗しました",
       notSentHostReconnecting:
@@ -2878,6 +2887,8 @@ export const ja: TranslationResources = {
     changes_other: "{{count}} 件の変更",
     summary: "ビルド {{build}} · {{changes}}",
     downloadTooLarge: "{{size}} MB を超えています",
+    downloadNoSpace: "このスマートフォンの空き容量が足りません",
+    systemDownloadTitle: "Paseo のアップデート",
     card: {
       readyTitle: "アップデートの準備完了",
       phoneReady: "{{summary}} · ダウンロード済み",
@@ -3923,6 +3934,11 @@ export const ja: TranslationResources = {
       fileUploadLimit: {
         label: "ファイルアップロードの上限",
         description: "このデバイスがホストに送れる最大のファイルサイズ",
+      },
+      sendPhotosInBackground: {
+        label: "写真をバックグラウンドで送信し続ける",
+        description:
+          "写真付きメッセージをこのデバイスに保存し、接続が切れたりアプリを離れたりしても送信を完了します",
       },
       pluginExecutionBypass: {
         label: "確認せずにプラグインを実行",

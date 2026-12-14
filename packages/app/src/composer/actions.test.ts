@@ -10,6 +10,7 @@ import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachm
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
+import type { OutboxEntry } from "@/composer/outbox/model";
 import type {
   AgentAttachment,
   ForgeSearchItem,
@@ -923,6 +924,97 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.id).toBe(call.options.messageId);
     expect(userMessage.clientMessageId).toBe(call.options.messageId);
     expect(userMessage.messageId).toBeUndefined();
+  });
+
+  describe("with the phone's to-send list", () => {
+    function outbox(delivery: "delivered" | "queued" = "delivered") {
+      const entries: OutboxEntry[] = [];
+      return {
+        entries,
+        serverId: "host",
+        since: { epoch: "e1", seq: 7 },
+        send: async (entry: OutboxEntry) => {
+          entries.push(entry);
+          return delivery;
+        },
+      };
+    }
+
+    it("hands a message with photos to the list under the id its timeline row uses", async () => {
+      const client = createFakeSendClient();
+      const stream = createFakeStream();
+      const list = outbox();
+      const image = { ...imageWithId("img-3"), sendOriginal: true };
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "two photos",
+        spoken: true,
+        attachments: [
+          { kind: "image", metadata: image },
+          { kind: "github_pr", item: prItem },
+        ],
+        submission: stream,
+        outbox: list,
+      });
+
+      expect(client.calls).toHaveLength(0);
+      expect(client.uploadCalls).toHaveLength(0);
+      expect(list.entries).toHaveLength(1);
+      const [entry] = list.entries;
+      const row = stream.tail.get("agent")?.[0] as Extract<StreamItem, { kind: "user_message" }>;
+      expect(entry).toMatchObject({
+        id: row.clientMessageId,
+        serverId: "host",
+        agentId: "agent",
+        text: "two photos",
+        spoken: true,
+        since: { epoch: "e1", seq: 7 },
+        uploads: [],
+        sendStarted: false,
+        failure: null,
+      });
+      // "Send original size" only changes inline pictures; the stored entry drops it.
+      expect(entry!.attachments).toEqual([
+        { kind: "image", metadata: imageWithId("img-3") },
+        { kind: "github_pr", item: prItem },
+      ]);
+      // Delivered: the optimistic row stays.
+      expect(stream.tail.get("agent")).toHaveLength(1);
+    });
+
+    it("sends a message without photos directly", async () => {
+      const list = outbox();
+      const client = createFakeSendClient();
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "no photos",
+        attachments: [],
+        submission: createFakeStream(),
+        outbox: list,
+      });
+
+      expect(list.entries).toHaveLength(0);
+      expect(client.calls).toHaveLength(1);
+    });
+
+    it("queues a message with photos through the list with the queue behavior", async () => {
+      const client = createFakeSendClient();
+      const list = outbox("queued");
+
+      await enqueueComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "  later  ",
+        attachments: [{ kind: "image", metadata: imageWithId("img-5") }],
+        outbox: list,
+      });
+
+      expect(client.calls).toHaveLength(0);
+      expect(list.entries[0]).toMatchObject({ text: "later", activeTurnBehavior: "queue" });
+    });
   });
 
   it("can send legacy GitHub attachment payloads for old daemons", async () => {

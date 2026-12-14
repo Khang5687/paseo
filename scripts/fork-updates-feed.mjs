@@ -173,6 +173,21 @@ export async function publishBuild({ root, feedPath, id, builtAt, apk, apkCopy, 
   return record;
 }
 
+/**
+ * Records where build `id`'s APK is on GitHub (`phone.url`), once
+ * scripts/fork-android-publish.mjs uploaded it. The daemon passes it to the phone, which then
+ * downloads from GitHub instead of over the chat connection. Returns false when the build is gone
+ * from the feed or offers no APK.
+ */
+export function setPhoneUrl(feedPath, id, url) {
+  const feed = readFeed(feedPath);
+  const record = feed.builds.find((build) => build.id === id);
+  if (!record?.phone) return false;
+  record.phone = { ...record.phone, url };
+  writeFeed(feedPath, feed);
+  return true;
+}
+
 // Builds the public Mac feed keeps; older ones are dropped.
 export const PUBLIC_FEED_KEEP = 20;
 

@@ -290,7 +290,16 @@ export const vi: TranslationResources = {
         blue: "Xanh dương",
       },
     },
+    sendingPhotos_one: "Đang gửi {{count}} ảnh…",
+    sendingPhotos_other: "Đang gửi ảnh {{current}}/{{count}}…",
+    sendInBackground: {
+      notice_one: "Đang gửi {{count}} ảnh tới {{chat}}",
+      notice_other: "Đang gửi {{count}} ảnh tới {{chat}}",
+      channel: "Gửi ảnh",
+      untitledChat: "cuộc trò chuyện",
+    },
     errors: {
+      notSentHostOffline: "Chưa gửi: máy chủ đã ngoại tuyến 5 phút.",
       removePluginCommandAttachments: "Gỡ tệp đính kèm để chạy /{{command}}.",
       failedToSend: "Không gửi được tin nhắn",
       notSentHostReconnecting: "Chưa gửi: máy chủ đang kết nối lại. Thử lại sau giây lát.",
@@ -2886,6 +2895,8 @@ export const vi: TranslationResources = {
     changes_other: "{{count}} thay đổi",
     summary: "Bản build {{build}} · {{changes}}",
     downloadTooLarge: "Lớn hơn {{size}} MB",
+    downloadNoSpace: "Không đủ dung lượng trên điện thoại này",
+    systemDownloadTitle: "Bản cập nhật Paseo",
     card: {
       readyTitle: "Cập nhật đã sẵn sàng",
       phoneReady: "{{summary}} · đã tải xuống",
@@ -3962,6 +3973,11 @@ export const vi: TranslationResources = {
       fileUploadLimit: {
         label: "Giới hạn tải tệp lên",
         description: "Tệp lớn nhất mà thiết bị này gửi tới máy chủ",
+      },
+      sendPhotosInBackground: {
+        label: "Tiếp tục gửi ảnh khi chạy nền",
+        description:
+          "Lưu tin nhắn có ảnh trên thiết bị này và gửi nốt sau khi mất kết nối hoặc khi bạn rời ứng dụng",
       },
       pluginExecutionBypass: {
         label: "Chạy plugin không cần hỏi",

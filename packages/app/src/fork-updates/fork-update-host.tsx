@@ -236,8 +236,11 @@ function cardDescription(
     case "rolledBack":
       return t("forkUpdates.card.rolledBack");
     case "downloadFailed":
-      return card.failure.kind === "tooLarge"
-        ? t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb })
+      if (card.failure.kind === "tooLarge") {
+        return t("forkUpdates.downloadTooLarge", { size: card.failure.maxFileMb });
+      }
+      return card.failure.kind === "noSpace"
+        ? t("forkUpdates.downloadNoSpace")
         : t("forkUpdates.card.downloadFailed");
     case "macDownloadFailed":
       return describeForkUpdateFailure(card.message).offline

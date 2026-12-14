@@ -12,7 +12,11 @@ const FeedBuildSchema = z.object({
   sha: z.string(),
   builtAt: z.string(),
   changes: z.array(ChangeSchema),
-  phone: z.object({ path: z.string(), bytes: z.number(), sha256: z.string() }).nullable(),
+  // `url`: the APK on the GitHub release `android-updates`, written by
+  // scripts/fork-android-publish.mjs once the upload worked.
+  phone: z
+    .object({ path: z.string(), bytes: z.number(), sha256: z.string(), url: z.string().optional() })
+    .nullable(),
   // The build host's own feed has only `path` (the tarball on the host). The GitHub feed for other
   // Macs (`mac-updates.json`) names a release asset and adds its size and sha256.
   mac: z

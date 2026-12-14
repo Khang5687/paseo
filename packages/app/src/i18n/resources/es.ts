@@ -290,7 +290,16 @@ export const es: TranslationResources = {
         blue: "Azul",
       },
     },
+    sendingPhotos_one: "Enviando {{count}} foto…",
+    sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    sendInBackground: {
+      notice_one: "Enviando {{count}} foto a {{chat}}",
+      notice_other: "Enviando {{count}} fotos a {{chat}}",
+      channel: "Envío de fotos",
+      untitledChat: "un chat",
+    },
     errors: {
+      notSentHostOffline: "No enviado: el host lleva 5 minutos sin conexión.",
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       notSentHostReconnecting:
@@ -2915,6 +2924,8 @@ export const es: TranslationResources = {
     changes_other: "{{count}} cambios",
     summary: "Compilación {{build}} · {{changes}}",
     downloadTooLarge: "Más de {{size}} MB",
+    downloadNoSpace: "No hay espacio suficiente en este teléfono",
+    systemDownloadTitle: "Actualización de Paseo",
     card: {
       readyTitle: "Actualización lista",
       phoneReady: "{{summary}} · descargada",
@@ -3956,6 +3967,11 @@ export const es: TranslationResources = {
       fileUploadLimit: {
         label: "Límite de subida de archivos",
         description: "El archivo más grande que este dispositivo envía a un host",
+      },
+      sendPhotosInBackground: {
+        label: "Seguir enviando fotos en segundo plano",
+        description:
+          "Guarda en este dispositivo los mensajes con fotos y termina de enviarlos tras perder la conexión o al salir de la app",
       },
       pluginExecutionBypass: {
         label: "Ejecutar plugins sin preguntar",

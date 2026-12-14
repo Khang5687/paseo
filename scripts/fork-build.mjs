@@ -9,6 +9,7 @@
 //   --no-github    check here instead of on GitHub Actions
 //   --no-android   skip the APK
 //   --no-mac-publish   do not put the Mac app on the GitHub `mac-updates` release
+//   --no-android-publish   do not put the APK on the GitHub `android-updates` release
 //   --no-ios       do not start the iPhone build (fork-ios-ipa.yml) on GitHub Actions
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
 //
@@ -33,7 +34,9 @@
 //    main, so phones and Mac windows offer the build. Test-only builds publish no app.
 // 7. A record that offers the Mac app also goes to the GitHub release `mac-updates`
 //    (scripts/fork-mac-publish.mjs) for Macs that cannot reach this host. A failure is one
-//    summary line, never a failed build.
+//    summary line, never a failed build. A record that offers the APK goes to the GitHub release
+//    `android-updates` (scripts/fork-android-publish.mjs), where the phone downloads it with
+//    Android's download manager; when that fails the phone downloads through the daemon.
 // 8. A new feed record also starts the iPhone build on GitHub Actions (.github/workflows/
 //    fork-ios-ipa.yml), which publishes to the `ios-updates` release when app files changed. The
 //    build only starts it; a dispatch GitHub refuses is one summary line, never a failed build.
@@ -72,6 +75,7 @@ const { values: args } = parseArgs({
     "no-android": { type: "boolean", default: false },
     "no-github": { type: "boolean", default: false },
     "no-mac-publish": { type: "boolean", default: false },
+    "no-android-publish": { type: "boolean", default: false },
     "no-ios": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
   },
@@ -464,6 +468,23 @@ if (feedRecord?.mac && !args["no-mac-publish"]) {
     published.status === 0
       ? `- Mac app on GitHub: published to the mac-updates release.`
       : `- Mac app on GitHub: NOT published (${(published.stderr ?? "").trim().split("\n").pop() || published.error}); see ${publishLog}.`,
+  );
+}
+
+// The APK on GitHub, for the phone's download manager (docs/fork-updates.md "Phone"). A failure is
+// one summary line: the record has no `phone.url`, so the phone downloads through the daemon.
+if (feedRecord?.phone && !args["no-android-publish"]) {
+  const publishLog = path.join(logDir, "android-publish.log");
+  const published = spawnSync("node", ["scripts/fork-android-publish.mjs", "--build", stamp], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  writeFileSync(publishLog, `${published.stdout ?? ""}${published.stderr ?? ""}`);
+  summary.push(
+    published.status === 0
+      ? `- APK on GitHub: published to the android-updates release.`
+      : `- APK on GitHub: NOT published (${(published.stderr ?? "").trim().split("\n").pop() || published.error}); phones download through the daemon; see ${publishLog}.`,
   );
 }
 

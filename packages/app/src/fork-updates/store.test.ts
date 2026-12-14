@@ -1,12 +1,35 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
-import { refreshForkUpdates, startForkUpdate, useForkUpdatesStore } from "./store";
+import {
+  refreshForkUpdates,
+  startForkUpdate,
+  syncPhoneDownload,
+  useForkUpdatesStore,
+} from "./store";
 
 const invoke = vi.hoisted(() => vi.fn());
 vi.mock("@/desktop/electron/invoke", () => ({ invokeDesktopCommand: invoke }));
 vi.mock("@/hooks/use-settings", () => ({
   getAppSettings: async () => ({ forkUpdatesAutoDownload: false }),
+}));
+
+const phone = vi.hoisted(() => ({
+  apk: { start: vi.fn(), status: vi.fn(), removeExcept: vi.fn() },
+  addSavedFile: vi.fn(),
+  installPackageUri: vi.fn(),
+}));
+vi.mock("../../modules/paseo-apk-download", () => ({ apkDownloader: phone.apk }));
+vi.mock("@/offline-files/saver", () => ({ addSavedFile: phone.addSavedFile }));
+vi.mock("@/offline-files/store", () => ({
+  getOfflineFile: async () => null,
+  peekOfflineFiles: () => [],
+  removeOfflineFiles: async () => undefined,
+}));
+vi.mock("@/offline-files/network", () => ({ isOnUnmeteredNetwork: async () => true }));
+vi.mock("@/downloads/install-package", () => ({
+  installPackageUri: phone.installPackageUri,
+  installSavedPackage: vi.fn(),
 }));
 
 const newest = { id: "b2", sha: "new", builtAt: "2026-12-05T01:00:00Z", path: null, bytes: null };
@@ -38,7 +61,123 @@ function ownMac() {
 
 afterEach(() => {
   invoke.mockReset();
+  for (const mock of [...Object.values(phone.apk), phone.addSavedFile, phone.installPackageUri]) {
+    mock.mockReset();
+  }
   useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+});
+
+const apkUrl =
+  "https://github.com/Khang5687/paseo/releases/download/android-updates/Paseo-android-arm64-b2.apk";
+
+function ownPhone(url: string | null) {
+  const hostNewest = {
+    ...newest,
+    path: "/home/k/.paseo-fork-build/b2/Paseo-android-arm64.apk",
+    bytes: 200,
+    ...(url ? { url } : {}),
+  };
+  useForkUpdatesStore.setState({
+    own: { platform: "android", build: { id: "b1", sha: "old", builtAt: "2026-12-04T01:00:00Z" } },
+    source: { serverId: "omen", status: { ...github, newest: hostNewest } },
+    download: { kind: "none" },
+  });
+}
+
+function hostConnected(isConnected: boolean) {
+  useSessionStore.setState((state) => ({
+    ...state,
+    sessions: {
+      omen: { client: { isConnected } } as unknown as (typeof state.sessions)[string],
+    },
+  }));
+}
+
+describe("the phone's update download", () => {
+  beforeEach(() => {
+    phone.apk.status.mockResolvedValue(null);
+    phone.apk.removeExcept.mockResolvedValue(0);
+    phone.installPackageUri.mockResolvedValue(undefined);
+  });
+
+  it("downloads a build on GitHub with Android's download manager and installs that file", async () => {
+    ownPhone(apkUrl);
+    const done = {
+      state: "successful",
+      downloaded: 200,
+      total: 200,
+      reason: 0,
+      contentUri: "content://downloads/my_downloads/7",
+    };
+    phone.apk.status.mockResolvedValueOnce(null).mockResolvedValue(done);
+    phone.apk.start.mockResolvedValue(7);
+
+    await syncPhoneDownload({ asked: true });
+    // A tap allows mobile data; the daemon connection carries nothing.
+    expect(phone.apk.start).toHaveBeenCalledWith(
+      apkUrl,
+      "Paseo-android-arm64-b2.apk",
+      expect.any(String),
+      true,
+    );
+    expect(phone.addSavedFile).not.toHaveBeenCalled();
+    expect(useForkUpdatesStore.getState().download).toEqual({ kind: "ready" });
+    // Downloads of older builds go; this one stays.
+    expect(phone.apk.removeExcept).toHaveBeenCalledWith(
+      apkUrl,
+      "/releases/download/android-updates/",
+    );
+
+    await startForkUpdate();
+    expect(phone.installPackageUri).toHaveBeenCalledWith("content://downloads/my_downloads/7");
+  });
+
+  it("picks up a download Android kept running after the app closed, without a tap", async () => {
+    ownPhone(apkUrl);
+    phone.apk.status
+      .mockResolvedValueOnce({
+        state: "running",
+        downloaded: 100,
+        total: 200,
+        reason: 0,
+        contentUri: null,
+      })
+      .mockResolvedValue({
+        state: "failed",
+        downloaded: 100,
+        total: 200,
+        reason: 1006,
+        contentUri: null,
+      });
+
+    await syncPhoneDownload({ asked: false });
+    expect(phone.apk.start).not.toHaveBeenCalled();
+    expect(useForkUpdatesStore.getState().download).toEqual({
+      kind: "failed",
+      path: "/home/k/.paseo-fork-build/b2/Paseo-android-arm64.apk",
+      failure: { kind: "noSpace" },
+    });
+  });
+
+  it("waits for the host's reconnect before Try again downloads through the daemon", async () => {
+    ownPhone(null);
+    hostConnected(false);
+    phone.addSavedFile.mockResolvedValue({ status: "saved" });
+    vi.useFakeTimers();
+    try {
+      const sync = syncPhoneDownload({ asked: true });
+      await vi.advanceTimersByTimeAsync(1_000);
+      // Before the fix this read failed at once with "Transport not connected".
+      expect(phone.addSavedFile).not.toHaveBeenCalled();
+      hostConnected(true);
+      await vi.advanceTimersByTimeAsync(250);
+      await sync;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(phone.addSavedFile).toHaveBeenCalledTimes(1);
+    expect(phone.apk.start).not.toHaveBeenCalled();
+  });
 });
 
 describe("fork updates on a Mac that reaches no build host", () => {

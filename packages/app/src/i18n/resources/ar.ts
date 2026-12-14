@@ -289,7 +289,16 @@ export const ar: TranslationResources = {
         blue: "أزرق",
       },
     },
+    sendingPhotos_one: "جارٍ إرسال {{count}} صورة…",
+    sendingPhotos_other: "جارٍ إرسال الصورة {{current}} من {{count}}…",
+    sendInBackground: {
+      notice_one: "جارٍ إرسال {{count}} صورة إلى {{chat}}",
+      notice_other: "جارٍ إرسال {{count}} صور إلى {{chat}}",
+      channel: "إرسال الصور",
+      untitledChat: "محادثة",
+    },
     errors: {
+      notSentHostOffline: "لم تُرسل: المضيف غير متصل منذ 5 دقائق.",
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
       notSentHostReconnecting: "لم تُرسل: المضيف يعيد الاتصال. حاول مرة أخرى بعد قليل.",
@@ -2864,6 +2873,8 @@ export const ar: TranslationResources = {
     changes_other: "{{count}} تغييرات",
     summary: "بناء {{build}} · {{changes}}",
     downloadTooLarge: "أكبر من {{size}} ميغابايت",
+    downloadNoSpace: "لا توجد مساحة كافية على هذا الهاتف",
+    systemDownloadTitle: "تحديث Paseo",
     card: {
       readyTitle: "التحديث جاهز",
       phoneReady: "{{summary}} · تم التنزيل",
@@ -3936,6 +3947,11 @@ export const ar: TranslationResources = {
       fileUploadLimit: {
         label: "حد رفع الملفات",
         description: "أكبر ملف يرسله هذا الجهاز إلى المضيف",
+      },
+      sendPhotosInBackground: {
+        label: "متابعة إرسال الصور في الخلفية",
+        description:
+          "احفظ الرسائل التي تحتوي على صور على هذا الجهاز وأكمل إرسالها بعد انقطاع الاتصال أو عند مغادرة التطبيق",
       },
       pluginExecutionBypass: {
         label: "تشغيل الإضافات دون سؤال",

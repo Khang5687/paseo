@@ -217,7 +217,6 @@ function resolveUploadedImageFileName(attachment: AttachmentMetadata): string {
 
 export interface ImageUploadClient {
   uploadFile: (input: FileUploadInput) => Promise<{
-    requestId: string;
     file: UploadedFileAttachment | null;
     error: string | null;
   }>;
@@ -265,37 +264,53 @@ export async function uploadImageAttachments(input: {
     const uploaded: UploadedFileAttachment[] = [];
     const limitBytes = await getFileUploadLimitBytes();
     for (const attachment of input.images ?? []) {
-      const fileName = resolveUploadedImageFileName(attachment);
-      let bytes: Uint8Array;
-      try {
-        bytes = await readAttachmentBytes(attachment);
-      } catch (error) {
-        // Same as encodeAttachmentsForSend: an unreadable file is dropped, the rest of the message goes.
-        console.error("[attachments] Failed to read attachment for upload", {
-          id: attachment.id,
-          error,
-        });
-        continue;
-      }
-      if (bytes.byteLength > limitBytes) {
-        throw new Error(fileTooLargeMessage(fileName, limitBytes));
-      }
-      const response = await input.client.uploadFile({
-        fileName,
-        mimeType: attachment.mimeType,
-        bytes,
+      const file = await uploadImageAttachment({
+        client: input.client,
+        attachment,
+        limitBytes,
+        readBytes: readAttachmentBytes,
       });
-      if (response.error || !response.file) {
-        throw new Error(response.error ?? "Upload failed.");
-      }
-      uploaded.push({
-        ...response.file,
-        role: "image",
-      });
+      if (file) uploaded.push(file);
     }
 
     return uploaded.length > 0 ? uploaded : undefined;
   });
+}
+
+/**
+ * Uploads one persisted picture tagged `role: "image"`. Resolves null for a file that cannot be
+ * read: like encodeAttachmentsForSend, the rest of the message still goes.
+ */
+export async function uploadImageAttachment(input: {
+  client: Pick<ImageUploadClient, "uploadFile">;
+  attachment: AttachmentMetadata;
+  limitBytes: number;
+  readBytes: (attachment: AttachmentMetadata) => Promise<Uint8Array>;
+}): Promise<UploadedFileAttachment | null> {
+  const { attachment } = input;
+  const fileName = resolveUploadedImageFileName(attachment);
+  let bytes: Uint8Array;
+  try {
+    bytes = await input.readBytes(attachment);
+  } catch (error) {
+    console.error("[attachments] Failed to read attachment for upload", {
+      id: attachment.id,
+      error,
+    });
+    return null;
+  }
+  if (bytes.byteLength > input.limitBytes) {
+    throw new Error(fileTooLargeMessage(fileName, input.limitBytes));
+  }
+  const response = await input.client.uploadFile({
+    fileName,
+    mimeType: attachment.mimeType,
+    bytes,
+  });
+  if (response.error || !response.file) {
+    throw new Error(response.error ?? "Upload failed.");
+  }
+  return { ...response.file, role: "image" };
 }
 
 /**

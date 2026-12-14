@@ -11,3 +11,7 @@ export function canInstallPackage(_fileName: string): boolean {
 export async function installSavedPackage(_file: OfflineFile): Promise<void> {
   throw new Error("Installing packages is not supported on this platform.");
 }
+
+export async function installPackageUri(_contentUri: string): Promise<void> {
+  throw new Error("Installing packages is not supported on this platform.");
+}
