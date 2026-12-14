@@ -30,6 +30,7 @@ ai.onnxruntime.OrtException -> ai.onnxruntime.OrtException:
 ai.onnxruntime.TensorInfo -> ai.onnxruntime.TensorInfo:
     long[] shape -> shape
     1:5:void <init>(long[],ai.onnxruntime.OnnxJavaType,ai.onnxruntime.TensorInfo$OnnxTensorType):10:14 -> <init>
+    1:6:java.lang.String lambda$toString$0(java.lang.String):254:254 -> a
 expo.modules.twowayaudio.WakeWordDetector -> expo.modules.twowayaudio.WakeWordDetector:
     float threshold -> a
 `;

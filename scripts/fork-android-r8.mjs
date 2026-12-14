@@ -50,8 +50,10 @@ export function parseMapping(text) {
     if (!current || !member) continue;
     const [, , name, , renamed] = member;
     // A member line naming another class's member ("a.b.C.m") is inlined code, not this class's.
-    if (!name.includes(".") && renamed !== name)
-      current.renamedMembers.push(`${name} -> ${renamed}`);
+    // Lambda bodies (`lambda$x$0`) are moved by desugaring even under -keep; native code never
+    // names them.
+    if (name.includes(".") || name.startsWith("lambda$") || renamed === name) continue;
+    current.renamedMembers.push(`${name} -> ${renamed}`);
   }
   return classes;
 }
