@@ -2889,6 +2889,8 @@ export const fr: TranslationResources = {
     changes_other: "{{count}} changements",
     summary: "Build {{build}} · {{changes}}",
     downloadTooLarge: "Plus de {{size}} Mo",
+    downloadNoSpace: "Pas assez d'espace sur ce téléphone",
+    systemDownloadTitle: "Mise à jour de Paseo",
     card: {
       readyTitle: "Mise à jour prête",
       phoneReady: "{{summary}} · téléchargée",

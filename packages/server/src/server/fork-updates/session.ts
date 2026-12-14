@@ -58,6 +58,7 @@ export class ForkUpdatesSession {
             builtAt: newest.builtAt,
             path: apk?.path ?? null,
             bytes: apk?.bytes ?? null,
+            ...(apk?.url ? { url: apk.url } : {}),
           }
         : null,
       updateAvailable: status.updateAvailable,

@@ -2790,6 +2790,8 @@ export const zhCN: TranslationResources = {
     changes_other: "{{count}} 项更改",
     summary: "构建 {{build}} · {{changes}}",
     downloadTooLarge: "超过 {{size}} MB",
+    downloadNoSpace: "这部手机的存储空间不足",
+    systemDownloadTitle: "Paseo 更新",
     card: {
       readyTitle: "更新已就绪",
       phoneReady: "{{summary}} · 已下载",

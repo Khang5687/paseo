@@ -2856,6 +2856,8 @@ export const en = {
     changes_other: "{{count}} changes",
     summary: "Build {{build}} · {{changes}}",
     downloadTooLarge: "Larger than {{size}} MB",
+    downloadNoSpace: "Not enough space on this phone",
+    systemDownloadTitle: "Paseo update",
     card: {
       readyTitle: "Update ready",
       phoneReady: "{{summary}} · downloaded",

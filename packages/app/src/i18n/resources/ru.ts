@@ -2873,6 +2873,8 @@ export const ru: TranslationResources = {
     changes_other: "изменений: {{count}}",
     summary: "Сборка {{build}} · {{changes}}",
     downloadTooLarge: "Больше {{size}} МБ",
+    downloadNoSpace: "Недостаточно места на этом телефоне",
+    systemDownloadTitle: "Обновление Paseo",
     card: {
       readyTitle: "Обновление готово",
       phoneReady: "{{summary}} · загружено",

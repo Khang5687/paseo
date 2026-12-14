@@ -2866,6 +2866,8 @@ export const ptBR: TranslationResources = {
     changes_other: "{{count}} mudanças",
     summary: "Build {{build}} · {{changes}}",
     downloadTooLarge: "Maior que {{size}} MB",
+    downloadNoSpace: "Não há espaço suficiente neste celular",
+    systemDownloadTitle: "Atualização do Paseo",
     card: {
       readyTitle: "Atualização pronta",
       phoneReady: "{{summary}} · baixada",

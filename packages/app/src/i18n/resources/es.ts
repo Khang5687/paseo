@@ -2887,6 +2887,8 @@ export const es: TranslationResources = {
     changes_other: "{{count}} cambios",
     summary: "Compilación {{build}} · {{changes}}",
     downloadTooLarge: "Más de {{size}} MB",
+    downloadNoSpace: "No hay espacio suficiente en este teléfono",
+    systemDownloadTitle: "Actualización de Paseo",
     card: {
       readyTitle: "Actualización lista",
       phoneReady: "{{summary}} · descargada",

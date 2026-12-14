@@ -2853,6 +2853,8 @@ export const ko: TranslationResources = {
     changes_other: "변경 {{count}}개",
     summary: "빌드 {{build}} · {{changes}}",
     downloadTooLarge: "{{size}}MB보다 큽니다",
+    downloadNoSpace: "이 휴대폰에 공간이 부족합니다",
+    systemDownloadTitle: "Paseo 업데이트",
     card: {
       readyTitle: "업데이트 준비됨",
       phoneReady: "{{summary}} · 다운로드됨",
