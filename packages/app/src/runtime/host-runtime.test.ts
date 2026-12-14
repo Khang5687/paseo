@@ -3242,6 +3242,25 @@ describe("HostRuntimeStore", () => {
     }
   });
 
+  it("on phones, keeps host sockets open while photos send and closes them 10s after", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      const release = world.store.holdSocketsOpen();
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
+
+      release();
+      release();
+      vi.advanceTimersByTime(9_999);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
+      vi.advanceTimersByTime(1);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([1, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
   it("on desktop, keeps host sockets and reconnect running while hidden", async () => {
     const world = await startTwoRelayHosts({
       suspendSocketsAfterMs: null,

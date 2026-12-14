@@ -174,6 +174,11 @@ export interface AppSettings {
   notifications: NotificationPreferences;
   /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
   fileUploadLimitBytes: number;
+  /**
+   * A message with photos is saved on the device first, retried after a lost connection, and
+   * kept sending after the app leaves the screen (docs/send-in-background.md). Off: sent once.
+   */
+  sendPhotosInBackground: boolean;
 }
 
 export type AppSettingsUpdate =
@@ -244,6 +249,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
+  sendPhotosInBackground: true,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -400,6 +406,7 @@ const StoredAppSettingsSchema = z
       .number()
       .refine(isFileUploadLimitChoice)
       .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
+    sendPhotosInBackground: z.boolean().catch(true),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

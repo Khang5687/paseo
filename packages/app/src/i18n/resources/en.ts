@@ -259,7 +259,16 @@ export const en = {
       openReview: "Open review attachment",
       removeReview: "Remove review attachment",
     },
+    sendingPhotos_one: "Sending {{count}} photo…",
+    sendingPhotos_other: "Sending {{current}} of {{count}} photos…",
+    sendInBackground: {
+      notice_one: "Sending {{count}} photo to {{chat}}",
+      notice_other: "Sending {{count}} photos to {{chat}}",
+      channel: "Sending photos",
+      untitledChat: "a chat",
+    },
     errors: {
+      notSentHostOffline: "Not sent: the host has been offline for 5 minutes.",
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
       notSentHostReconnecting: "Not sent: the host is reconnecting. Try again in a moment.",
@@ -4028,6 +4037,11 @@ export const en = {
       fileUploadLimit: {
         label: "File upload limit",
         description: "The largest file this device sends to a host",
+      },
+      sendPhotosInBackground: {
+        label: "Keep sending photos in the background",
+        description:
+          "Save messages with photos on this device and finish sending them after a lost connection or when you leave the app",
       },
       pluginExecutionBypass: {
         label: "Run plugins without asking",

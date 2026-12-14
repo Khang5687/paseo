@@ -2139,6 +2139,8 @@ export class HostRuntimeStore {
   private readonly revokePushNotifications: typeof revokePushNotifications;
   private readonly backgroundPolicy: HostRuntimeBackgroundPolicy;
   private suspendSocketsTimer: ReturnType<typeof setTimeout> | null = null;
+  private appVisible = true;
+  private socketHolds = 0;
   private readonly onHostTrustReset: (serverId: string) => void;
 
   constructor(input?: {
@@ -3253,6 +3255,7 @@ export class HostRuntimeStore {
   }
 
   setAppVisible(visible: boolean): void {
+    this.appVisible = visible;
     if (!visible) {
       void this.replicaCache.flush();
       this.scheduleSocketSuspend();
@@ -3277,10 +3280,28 @@ export class HostRuntimeStore {
     if (delayMs === null || this.suspendSocketsTimer) return;
     this.suspendSocketsTimer = setTimeout(() => {
       this.suspendSocketsTimer = null;
+      // The last release schedules the suspend again.
+      if (this.socketHolds > 0) return;
       for (const controller of this.controllers.values()) {
         controller.suspend();
       }
     }, delayMs);
+  }
+
+  /**
+   * Keeps host sockets open after the app leaves the screen until the returned release runs; the
+   * usual suspend delay starts again from the last release. The to-send list holds them while
+   * photos upload (docs/send-in-background.md). Sockets already closed stay closed.
+   */
+  holdSocketsOpen(): () => void {
+    this.socketHolds += 1;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.socketHolds -= 1;
+      if (this.socketHolds === 0 && !this.appVisible) this.scheduleSocketSuspend();
+    };
   }
 
   runProbeCycleNow(serverId?: string, options?: { clearRefusals?: boolean }): Promise<void> {

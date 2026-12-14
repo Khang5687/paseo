@@ -160,6 +160,8 @@ import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
 import { createMessageDeliveryCheck } from "@/composer/submission/host-delivery-check";
+import { createComposerOutbox, type OutboxEntry } from "@/composer/outbox";
+import { useChatOutbox } from "@/composer/outbox/use-chat-outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import {
   ComposerKeyboardScopeProvider,
@@ -1279,6 +1281,9 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
+  const sendPhotosInBackground = appSettings.sendPhotosInBackground;
+  // The error of a send whose message came back to the composer; it offers Retry.
+  const retryableSendErrorRef = useRef<string | null>(null);
 
   const agentState = useSessionStore(useShallow(buildAgentStateSelector(serverId, agentId)));
   // A draft composer's key is not an agent id; the daemon only gets one for a real chat.
@@ -1830,6 +1835,9 @@ function ComposerContentImpl({
           }),
           submission: createMessageSubmissionWriter(serverId),
           checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
+          ...(sendPhotosInBackground
+            ? { outbox: createComposerOutbox(serverId, targetAgentId) }
+            : {}),
           currentProvider: liveProvider ?? null,
           currentModel: sessionState?.agents.get(targetAgentId)?.model ?? null,
           stagedProviderSwitch,
@@ -1872,7 +1880,7 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [client, onAttentionPromptSend, serverId, supportsForgeSearch, t]);
+  }, [client, onAttentionPromptSend, sendPhotosInBackground, serverId, supportsForgeSearch, t]);
 
   useEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1931,13 +1939,16 @@ function ComposerContentImpl({
         }),
         stagedProviderSwitch: stagedSwitch,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
+        ...(sendPhotosInBackground
+          ? { outbox: createComposerOutbox(serverId, targetAgentId) }
+          : {}),
         // The host owns the switch now. A choice made since then stays staged.
         onProviderSwitchQueued: () => {
           if (stagedSwitch) settleStagedProviderSwitch(serverId, targetAgentId, stagedSwitch);
         },
       });
     },
-    [client, serverId, stagedSwitch, supportsForgeSearch, t],
+    [client, sendPhotosInBackground, serverId, stagedSwitch, supportsForgeSearch, t],
   );
 
   const sendMessageWithContent = useCallback(
@@ -1981,7 +1992,10 @@ function ComposerContentImpl({
         setAttachments: (nextAttachments) => {
           setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
         },
-        setSendError,
+        setSendError: (message) => {
+          retryableSendErrorRef.current = message;
+          setSendError(message);
+        },
         setIsProcessing,
         onSubmitError: (error) => {
           console.error("[AgentInput] Failed to send message:", error);
@@ -2699,41 +2713,94 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
-  const displayError = externalError || sendError || failedStartupSettings?.errorMessage;
-  const sendErrorNode = useMemo(
-    () =>
-      displayError ? (
-        <Alert variant="error" size="sm" description={displayError} testID="composer-error">
-          {failedStartupSettings ? (
-            <>
-              <Button
-                variant="secondary"
-                size="sm"
-                onPress={handleRetryFailedStartupSettings}
-                testID="retry-failed-startup-settings"
-              >
-                {t("common.actions.retry")}
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onPress={handleDismissFailedStartupSettings}
-                testID="dismiss-failed-startup-settings"
-              >
-                {t("common.actions.dismiss")}
-              </Button>
-            </>
-          ) : null}
-        </Alert>
-      ) : null,
-    [
-      displayError,
-      failedStartupSettings,
-      handleDismissFailedStartupSettings,
-      handleRetryFailedStartupSettings,
-      t,
-    ],
+  const restoreFailedOutboxEntry = useCallback(
+    (entry: OutboxEntry) => {
+      replaceUserInput(entry.text);
+      if (entry.spoken) messageInputRef.current?.markSpoken();
+      setSelectedAttachments(entry.attachments);
+      retryableSendErrorRef.current = entry.failure;
+      setSendError(entry.failure);
+    },
+    [replaceUserInput, setSelectedAttachments],
   );
+  const sendingPhotos = useChatOutbox({
+    serverId,
+    agentId,
+    canRestore:
+      isAgentChat && !isProcessing && attachments.length === 0 && !textSource.getSnapshot().trim(),
+    restore: restoreFailedOutboxEntry,
+  });
+  const sendingPhotosText = sendingPhotos
+    ? t("composer.sendingPhotos", { count: sendingPhotos.total, current: sendingPhotos.current })
+    : null;
+  const handleRetrySend = useCallback(() => {
+    setSendError(null);
+    messageInputRef.current?.runKeyboardAction("send");
+  }, []);
+  const displayError = externalError || sendError || failedStartupSettings?.errorMessage;
+  const canRetrySend =
+    !externalError && sendError !== null && sendError === retryableSendErrorRef.current;
+  const sendErrorNode = useMemo(() => {
+    if (!displayError) {
+      return sendingPhotosText ? (
+        <Alert
+          variant="info"
+          size="sm"
+          description={sendingPhotosText}
+          testID="composer-send-progress"
+        />
+      ) : null;
+    }
+    const alert = (
+      <Alert variant="error" size="sm" description={displayError} testID="composer-error">
+        {failedStartupSettings ? (
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onPress={handleRetryFailedStartupSettings}
+              testID="retry-failed-startup-settings"
+            >
+              {t("common.actions.retry")}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={handleDismissFailedStartupSettings}
+              testID="dismiss-failed-startup-settings"
+            >
+              {t("common.actions.dismiss")}
+            </Button>
+          </>
+        ) : null}
+      </Alert>
+    );
+    if (!canRetrySend || failedStartupSettings) return alert;
+    // Retry sits outside the alert, so the alert reads as just the error.
+    return (
+      <View style={styles.sendError}>
+        {alert}
+        <Button
+          variant="secondary"
+          size="sm"
+          onPress={handleRetrySend}
+          style={styles.sendErrorRetry}
+          testID="composer-retry-send"
+        >
+          {t("common.actions.retry")}
+        </Button>
+      </View>
+    );
+  }, [
+    canRetrySend,
+    displayError,
+    failedStartupSettings,
+    handleDismissFailedStartupSettings,
+    handleRetryFailedStartupSettings,
+    handleRetrySend,
+    sendingPhotosText,
+    t,
+  ]);
   const githubEmptyText = githubSearchResultsQuery.isFetching
     ? t("composer.github.searching")
     : t("composer.github.noResults");
@@ -3035,6 +3102,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   buttonDisabled: {
     opacity: 0.5,
+  },
+  sendError: {
+    gap: theme.spacing[2],
+  },
+  sendErrorRetry: {
+    alignSelf: "flex-start",
   },
   stagedSwitchBanner: {
     flexDirection: "row",

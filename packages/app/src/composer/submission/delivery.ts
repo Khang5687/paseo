@@ -9,6 +9,16 @@ import type {
  */
 export type MessageDelivery = "delivered" | "queued" | "missing";
 
+/** The host answered a send with "queued": it holds the message in the agent's queue. */
+export function isQueuedDeliveryResult(result: unknown): boolean {
+  return (
+    typeof result === "object" &&
+    result !== null &&
+    "deliveryStatus" in result &&
+    result.deliveryStatus === "queued"
+  );
+}
+
 /** The send reached the socket and then lost its answer, so the host may have run it. */
 export function isUnknownDeliveryOutcome(error: unknown): boolean {
   return error instanceof Error && "outcome" in error && error.outcome === "unknown";
