@@ -72,7 +72,7 @@ export const SidebarRowLongPressContext = createContext<(() => void) | null>(nul
 
 /**
  * Fork: set by the phone's icon row. A row inside it, built-in or plugin, draws as a round icon
- * button with its badge on the corner. Its label becomes the button's accessible name; trailing
+ * button with its badge on its glyph's corner. Its label becomes the button's accessible name; trailing
  * content and shortcut hints have no room and are dropped.
  */
 export const SidebarIconRowContext = createContext(false);
@@ -114,7 +114,7 @@ function SidebarIconButton({
           size="md"
           color={isActive ? "foreground" : "foregroundMuted"}
         />
-        <SidebarBadge badge={badge} placement="corner" ownerTestID={testID} />
+        <SidebarBadge badge={badge} placement="glyph" ownerTestID={testID} />
       </ToolbarButton>
     </View>
   );

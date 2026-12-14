@@ -7,7 +7,11 @@ import { gotoAppShell } from "../support/helpers/app";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
-import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import {
+  seedWorkspace,
+  type SeedDaemonClient,
+  type SeededWorkspace,
+} from "../support/helpers/seed-client";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 
 const PLUGIN_ID = "phone-icon-row-e2e";
@@ -44,6 +48,32 @@ function iconButton(page: Page, itemId: string): Locator {
     .getByTestId(`plugin-sidebar-${PLUGIN_ID}-${itemId}`);
 }
 
+/** Fails when `inner` is cut off by `outer`'s box (a scroll view clips there). */
+async function expectInside(inner: Locator, outer: Locator): Promise<void> {
+  const [a, b] = await Promise.all([inner.boundingBox(), outer.boundingBox()]);
+  if (!a || !b) throw new Error("expected laid-out elements");
+  expect(a.y).toBeGreaterThanOrEqual(b.y);
+  expect(a.x).toBeGreaterThanOrEqual(b.x);
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y + b.height);
+}
+
+/** A mock agent that keeps going; the plan-approval prompt makes it wait on the owner. */
+async function startAgent(
+  client: SeedDaemonClient,
+  project: SeededWorkspace,
+  initialPrompt: string,
+): Promise<void> {
+  await client.createAgent({
+    provider: "mock",
+    cwd: project.repoPath,
+    workspaceId: project.workspaceId,
+    title: `${project.workspaceName} agent`,
+    modeId: "load-test",
+    model: "thirty-minute-stream",
+    initialPrompt,
+  });
+}
+
 async function tops(locators: readonly Locator[]): Promise<number[]> {
   const boxes = await Promise.all(locators.map((locator) => locator.boundingBox()));
   return boxes.map((box) => {
@@ -64,7 +94,12 @@ async function longPress(page: Page, target: Locator): Promise<void> {
   await cdp.detach();
 }
 
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, colorScheme: "dark" });
+test.use({
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 3,
+  hasTouch: true,
+  colorScheme: "dark",
+});
 
 test("the phone sidebar shows plugin items as one icon row and the project chips in two rows", async ({
   page,
@@ -85,6 +120,11 @@ test("the phone sidebar shows plugin items as one icon row and the project chips
     await writeFile(path.join(directory, "index.client.tsx"), PLUGIN_SOURCE);
     await client.patchDaemonConfig({ pluginsEnabled: true });
     await client.installDirectoryPlugin(directory);
+    // Status dots on a top-row chip (waiting) and a bottom-row chip (working); the projects sort
+    // by name, so "agent" deals to the top row and "bible" to the bottom.
+    const byName = (name: string) => projects[PROJECT_NAMES.indexOf(name)];
+    await startAgent(byName("agent").client, byName("agent"), "emit a synthetic plan approval");
+    await startAgent(byName("bible").client, byName("bible"), "keep streaming for the test");
 
     await gotoAppShell(page);
     await approveClientPluginsInUi(page, [PLUGIN_ID]);
@@ -97,6 +137,11 @@ test("the phone sidebar shows plugin items as one icon row and the project chips
       await expect(iconButton(page, "tasks")).toHaveAttribute("aria-label", "Tasks, 3");
       await expect(page.getByTestId(`plugin-sidebar-${PLUGIN_ID}-tasks-badge`)).toHaveText("3");
       await expect(page.getByTestId(`plugin-sidebar-${PLUGIN_ID}-approvals-badge`)).toBeVisible();
+      // Badges hang over their buttons' corners; the row's scroll view must not cut them off.
+      const iconScroll = page.locator('[data-testid="sidebar-phone-icon-scroll"]:visible');
+      for (const id of ["approvals", "tasks"]) {
+        await expectInside(page.getByTestId(`plugin-sidebar-${PLUGIN_ID}-${id}-badge`), iconScroll);
+      }
       // The Plugins list is gone.
       await expect(page.locator('[data-testid="sidebar-plugins-header"]:visible')).toHaveCount(0);
     });
@@ -116,7 +161,25 @@ test("the phone sidebar shows plugin items as one icon row and the project chips
         .locator('[data-testid="sidebar-phone-icon-row"]:visible')
         .boundingBox();
       expect(rowBox && rowBox.y + rowBox.height).toBeLessThanOrEqual(topY);
+      // A waiting chip in the top row and a working chip in the bottom row show their status
+      // marks whole.
+      for (const name of ["agent", "bible"]) {
+        const chip = chips.filter({ hasText: name });
+        await expect(chip).toHaveAttribute("aria-label", /Asking you|Working/, { timeout: 30_000 });
+        await expectInside(chip, scroll);
+      }
       await page.screenshot({ path: info.outputPath("phone-sidebar-icon-row-chips.png") });
+      const scrollBox = await scroll.boundingBox();
+      if (!rowBox || !scrollBox) throw new Error("expected laid-out rows");
+      await page.screenshot({
+        path: info.outputPath("phone-sidebar-icon-row-chips-zoom.png"),
+        clip: {
+          x: 0,
+          y: rowBox.y - 8,
+          width: 390,
+          height: scrollBox.y + scrollBox.height - rowBox.y + 16,
+        },
+      });
     });
 
     await test.step("a long press opens Buttons to show, and a hidden button leaves the row", async () => {

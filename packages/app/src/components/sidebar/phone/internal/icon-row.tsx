@@ -77,7 +77,8 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   // A 20pt glyph centred in a 44pt touch frame leaves 12pt on each side, so a 4pt inset puts the
-  // first glyph on the 16pt rail with the Paseo mark.
+  // first glyph on the 16pt rail with the Paseo mark. Badges sit inside their buttons' frames
+  // (SidebarBadge `glyph`), so nothing reaches the scroll view's clipping edge.
   content: {
     flexDirection: "row",
     alignItems: "center",
