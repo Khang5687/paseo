@@ -112,10 +112,12 @@ import {
   openComposerAttachment,
   pickAndPersistImages,
   removeComposerAttachmentAtIndex,
+  replaceComposerImage,
   toggleForgeAttachmentFromPicker,
   uploadFileAttachments,
   type AttachmentPersister,
 } from "@/composer/actions";
+import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import {
   inlineRefLabels,
   insertInlineRefTokens,
@@ -1417,6 +1419,7 @@ function ComposerContentImpl({
   const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
+  const [editingPhoto, setEditingPhoto] = useState<AttachmentMetadata | null>(null);
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const pluginAttachments = usePluginAttachmentPicker({
@@ -2228,7 +2231,15 @@ function ComposerContentImpl({
     (attachment: ComposerAttachment) => {
       openComposerAttachment({
         attachment,
-        setLightboxMetadata,
+        // A draft photo opens in the editor where it can draw (iOS and Android); elsewhere, and
+        // for a photo not stored as a local file, it opens in the lightbox.
+        openImage: (metadata) => {
+          if (photoEditorAvailable && metadata.storageType === "native-file") {
+            setEditingPhoto(metadata);
+          } else {
+            setLightboxMetadata(metadata);
+          }
+        },
         openWorkspaceAttachment: openAttachment,
         openExternalUrl: (url) => {
           void openExternalUrl(url);
@@ -2586,6 +2597,36 @@ function ComposerContentImpl({
   const handleLightboxClose = useCallback(() => {
     setLightboxMetadata(null);
   }, []);
+
+  const handlePhotoEditCancel = useCallback(() => {
+    setEditingPhoto(null);
+  }, []);
+  const handlePhotoEditSaved = useCallback(
+    (edited: AttachmentMetadata) => {
+      const original = editingPhoto;
+      setEditingPhoto(null);
+      if (!original) return;
+      latestAttachmentsRef.current = replaceComposerImage(
+        latestAttachmentsRef.current,
+        original.id,
+        edited,
+      );
+      setSelectedAttachments((prev) => replaceComposerImage(prev, original.id, edited));
+      void deleteAttachments([original]);
+    },
+    [editingPhoto, setSelectedAttachments],
+  );
+  const handlePhotoEditFailed = useCallback((message: string) => {
+    toastErrorRef.current(message);
+  }, []);
+  const editingPhotoTitle = useMemo(() => {
+    if (!editingPhoto) return "";
+    const index = attachments.findIndex(
+      (attachment) => attachment.kind === "image" && attachment.metadata.id === editingPhoto.id,
+    );
+    const label = inlineRefLabels(attachments).get(index);
+    return t("composer.photoEditor.title", { number: label?.replace(/^\S+ #/, "") ?? "" });
+  }, [attachments, editingPhoto, t]);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
     () => (lightboxMetadata ? { type: "attachment", metadata: lightboxMetadata } : null),
     [lightboxMetadata],
@@ -2854,6 +2895,13 @@ function ComposerContentImpl({
         }
       >
         <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+        <PhotoEditor
+          metadata={editingPhoto}
+          title={editingPhotoTitle}
+          onCancel={handlePhotoEditCancel}
+          onSaved={handlePhotoEditSaved}
+          onSaveFailed={handlePhotoEditFailed}
+        />
         {/* Input area */}
         <View
           style={inputAreaContainerStyle}

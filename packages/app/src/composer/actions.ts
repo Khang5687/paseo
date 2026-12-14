@@ -187,6 +187,23 @@ export function removeComposerAttachmentAtIndex<T extends ComposerAttachment>(in
   return input.attachments.filter((_, i) => i !== input.index);
 }
 
+/**
+ * Puts an edited photo in the place of the draft photo it was made from. Nothing else moves, so
+ * the inline `Image #n` tokens, which count attachments by position, keep pointing at the same
+ * pictures.
+ */
+export function replaceComposerImage(
+  attachments: UserComposerAttachment[],
+  originalId: string,
+  edited: AttachmentMetadata,
+): UserComposerAttachment[] {
+  return attachments.map((attachment) =>
+    attachment.kind === "image" && attachment.metadata.id === originalId
+      ? { kind: "image", metadata: edited }
+      : attachment,
+  );
+}
+
 export interface CancelComposerAgentInput {
   client: ComposerCancelClient | null;
   agentId: string;
@@ -533,14 +550,14 @@ export async function enqueueComposerAgentMessage(
 
 export interface OpenComposerAttachmentInput {
   attachment: ComposerAttachment;
-  setLightboxMetadata: (metadata: AttachmentMetadata) => void;
+  openImage: (metadata: AttachmentMetadata) => void;
   openWorkspaceAttachment: (input: { attachment: ComposerAttachment }) => boolean;
   openExternalUrl: (url: string) => void;
 }
 
 export function openComposerAttachment(input: OpenComposerAttachmentInput): void {
   if (input.attachment.kind === "image") {
-    input.setLightboxMetadata(input.attachment.metadata);
+    input.openImage(input.attachment.metadata);
     return;
   }
   if (input.attachment.kind === "file" || input.attachment.kind === "workspace_file") {
