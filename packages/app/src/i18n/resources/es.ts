@@ -262,7 +262,16 @@ export const es: TranslationResources = {
       openReview: "Abrir archivo adjunto de reseña",
       removeReview: "Eliminar archivo adjunto de reseña",
     },
+    sendingPhotos_one: "Enviando {{count}} foto…",
+    sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    sendInBackground: {
+      notice_one: "Enviando {{count}} foto a {{chat}}",
+      notice_other: "Enviando {{count}} fotos a {{chat}}",
+      channel: "Envío de fotos",
+      untitledChat: "un chat",
+    },
     errors: {
+      notSentHostOffline: "No enviado: el host lleva 5 minutos sin conexión.",
       removePluginCommandAttachments: "Quita los archivos adjuntos para ejecutar /{{command}}.",
       failedToSend: "No se pudo enviar el mensaje",
       notSentHostReconnecting:
@@ -3930,6 +3939,11 @@ export const es: TranslationResources = {
       fileUploadLimit: {
         label: "Límite de subida de archivos",
         description: "El archivo más grande que este dispositivo envía a un host",
+      },
+      sendPhotosInBackground: {
+        label: "Seguir enviando fotos en segundo plano",
+        description:
+          "Guarda en este dispositivo los mensajes con fotos y termina de enviarlos tras perder la conexión o al salir de la app",
       },
       pluginExecutionBypass: {
         label: "Ejecutar plugins sin preguntar",

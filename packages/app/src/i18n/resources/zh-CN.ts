@@ -261,7 +261,16 @@ export const zhCN: TranslationResources = {
       openReview: "打开 review 附件",
       removeReview: "移除 review 附件",
     },
+    sendingPhotos_one: "正在发送 {{count}} 张照片…",
+    sendingPhotos_other: "正在发送第 {{current}} 张，共 {{count}} 张照片…",
+    sendInBackground: {
+      notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",
+      notice_other: "正在向 {{chat}} 发送 {{count}} 张照片",
+      channel: "发送照片",
+      untitledChat: "对话",
+    },
     errors: {
+      notSentHostOffline: "未发送：主机已离线 5 分钟。",
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
       notSentHostReconnecting: "未发送：主机正在重新连接。请稍后再试。",
@@ -3818,6 +3827,10 @@ export const zhCN: TranslationResources = {
       fileUploadLimit: {
         label: "文件上传上限",
         description: "此设备可发送到主机的最大文件",
+      },
+      sendPhotosInBackground: {
+        label: "在后台继续发送照片",
+        description: "将带照片的消息保存在此设备上，断开连接或离开应用后也会继续发送",
       },
       pluginExecutionBypass: {
         label: "无需询问直接运行插件",

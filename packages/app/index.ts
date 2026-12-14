@@ -24,8 +24,11 @@ import { startPluginCatalogSync } from "./src/plugins/catalog-sync";
 import { pluginExecutionApprovals } from "./src/plugins/execution-approval";
 import { pluginListQueryKey } from "./src/plugins/plugin-list";
 import { pluginRegistry } from "./src/plugins/registry";
+import { startSendOutbox } from "./src/composer/outbox";
 
 startWatchdog();
+// Sends photos left unsent when the app last closed; registers the Android sending service's task.
+startSendOutbox();
 startPluginCatalogSync({
   hosts: getHostRuntimeStore(),
   features: {

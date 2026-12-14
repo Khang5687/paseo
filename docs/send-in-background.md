@@ -1,0 +1,46 @@
+# Send in background
+
+A message with photos survives a lost connection and the app leaving the screen. The send is saved on the device before the first upload, retried by itself, and kept running after Home. The user never presses Send twice.
+
+Code: `packages/app/src/composer/outbox/` and the native module `packages/app/modules/paseo-send-keep-alive/`. Settings > Sending > "Keep sending photos in the background" turns all of it off; off means one inline try, as before.
+
+## Why it was needed
+
+On Android, Home pauses the React Native host. React Native then stops JS timers, so the connection's 10 s ping stops; the daemon closes the socket when its 45 s lease runs out, and an upload in flight dies with "Transport closed" or "Connection aborted". The composer showed that error and handed the message back.
+
+## The to-send list
+
+`composer/outbox/store.ts` is a persisted zustand store (AsyncStorage). One entry per message, written before the first upload and after each photo:
+
+- `id` is the message id on the wire, the same on every try. The optimistic timeline row uses it too.
+- `uploads` holds the photos already on the host, in order. A retry starts at the next photo. The daemon never prunes uploads (`packages/server/src/server/upload-location.ts`), so saved upload ids stay valid after hours.
+- `sendStarted` is set before `sendAgentMessage`. Once set, a retry first asks the host whether it took the message (`findMessageDelivery`: the agent's queue, then its history after `since`). The daemon dedupes a message id only while the message waits in its queue; a direct send that already ran would run twice. That check is why no idempotency key was added to the protocol.
+
+Only sends with at least one photo, to a host with `uploadedImageAttachments`, without a staged provider switch or a voice upload override, use the list. Workspace attachments (browser elements, reviews) cannot be stored and keep the old path.
+
+## Retries and real failures
+
+`deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host to come back for up to 5 minutes with the app on screen; background time does not count (`waitForConnectedClient` in `composer/submission/host-delivery-check.ts`). A host refusing an upload, a file over the upload limit, or 5 minutes offline is a real failure: the composer gets its message back with one Retry.
+
+While the list sends, the composer shows "Sending 2 of 4 photos…" (`composer-send-progress`) instead of an error.
+
+A send cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). It does not re-add the optimistic row; the progress line and the host's echo show it. If it then fails for real, the entry keeps its `failure`; that chat's composer, once idle and empty, puts the text and photos back with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
+
+## Keeping the process alive
+
+- **Android**: `PaseoSendService`, a foreground service of type `shortService`, runs while the list sends. It shows "Sending 4 photos to <chat>" and runs the headless JS task `PaseoSendInBackground`, which resolves when the list is empty. The headless task is what keeps JS timers running: `JavaTimerManager` pauses timers on host pause unless a headless task is active. `shortService` needs no extra permission and no Play Console declaration; Android allows about 3 minutes, then the service stops and an unfinished send resumes when the app is back. Android 12+ delays a foreground notice by about 10 s, so a short send shows nothing. The service starts at Send while the app is on screen; Android refuses to start one from the background, which is fine.
+- **iOS**: `beginBackgroundTask`, about 30 s of grace. A longer send resumes when the app is back.
+- **Web and desktop**: nothing; a hidden window keeps running.
+
+## Check route
+
+Android emulator or phone, fork APK, paired with a dev daemon:
+
+1. Open a chat, attach 4 large photos (several MB each). To slow the upload, throttle the link: `adb -s emulator-5554 emu network speed gsm` (restore with `full`).
+2. Press Send. The composer shows "Sending 1 of 4 photos…", counting up.
+3. Within a second press Home. About 10 s later the notice "Sending 4 photos to <chat>" appears in the shade.
+4. Wait 30 s, open the app. The message is in the chat once, with 4 photos, and no error. The notice is gone.
+5. Repeat with the daemon stopped after Send: the line keeps showing; start the daemon within 5 minutes and the message goes once. Leave it stopped for 5 minutes with the app open: the message comes back with "Not sent: the host has been offline for 5 minutes." and Retry.
+6. Settings > Sending > turn off "Keep sending photos in the background": step 3 ends in the old transport error.
+
+Unit tests: `packages/app/src/composer/outbox/deliver.test.ts` (resume after a drop, no double send, offline limit, real failures) and the to-send list cases in `packages/app/src/composer/actions.test.ts`.
