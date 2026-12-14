@@ -4928,6 +4928,12 @@ export class DaemonClientCore {
     }
   }
 
+  private requireProjectlessWorkspaces(): void {
+    if (this.lastServerInfoMessage?.features?.projectlessWorkspaces !== true) {
+      throw new Error("Update the host to use projectless workspaces.");
+    }
+  }
+
   supportsBackgroundWorkspaces(): boolean {
     return this.lastServerInfoMessage?.features?.backgroundWorkspaces === true;
   }
@@ -7587,6 +7593,7 @@ export class DaemonClientCore {
     requestId?: string,
   ): Promise<WorkspaceCreatePayload> {
     const resolvedRequestId = this.createRequestId(requestId ?? input.requestId);
+    if (input.source.kind === "managed_directory") this.requireProjectlessWorkspaces();
     if (input.background !== undefined || input.callerAgentId) this.requireBackgroundWorkspaces();
     if (input.agent?.background !== undefined)
       throw new Error("Configure background on the workspace, not its initial agent.");

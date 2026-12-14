@@ -81,7 +81,9 @@ export class SpendSession {
     const stored = await this.deps.agentStorage.get(chat.agentId);
     const workspaceId = live?.workspaceId ?? stored?.workspaceId ?? chat.workspaceId ?? null;
     const workspace = workspaceId ? await this.deps.workspaceRegistry.get(workspaceId) : null;
-    const project = workspace ? await this.deps.projectRegistry.get(workspace.projectId) : null;
+    const project = workspace?.projectId
+      ? await this.deps.projectRegistry.get(workspace.projectId)
+      : null;
     return {
       agentId: chat.agentId,
       title: stored?.title ?? live?.config.title ?? null,

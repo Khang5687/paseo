@@ -4123,9 +4123,17 @@ export const vi: TranslationResources = {
       versionDiffers: "Phiên bản khác với thiết bị này",
       releaseChannel: {
         label: "Kênh phát hành",
-        description: "Chuyển sang Beta để nhận cập nhật sớm hơn và góp ý cho chúng",
+        description: "Bản Nightly có vào những ngày main thay đổi",
+        nightlyDescription: "Dựng từ main vào những ngày main thay đổi. Có thể bị lỗi.",
+        leavingNightly: "Bản Nightly này giữ nguyên cho tới khi bản Ổn định bắt kịp",
         stable: "Ổn định",
-        beta: "Beta",
+        nightly: "Nightly",
+        reportIssue: "Báo lỗi",
+        viewChanges: "Xem thay đổi",
+        confirmTitle: "Chuyển sang Nightly?",
+        confirmMessage:
+          "Bản Nightly mới được dựng từ main vào những ngày main thay đổi. Có thể bị lỗi. Chọn Ổn định nếu bạn dùng Paseo cho công việc hằng ngày.",
+        confirmLabel: "Dùng Nightly",
       },
       autoUpdate: {
         label: "Cập nhật tự động",

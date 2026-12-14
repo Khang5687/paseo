@@ -7,7 +7,9 @@ export type FinishNotificationReason =
   | "needs permission"
   | "is unavailable"
   | "was closed"
-  | "was canceled";
+  | "was canceled"
+  | "was archived"
+  | "was deleted";
 
 export const finishNotificationEvents = {
   "host removed": "errored",
@@ -17,6 +19,8 @@ export const finishNotificationEvents = {
   "was closed": "closed",
   "is unavailable": "closed",
   "was canceled": "errored",
+  "was archived": "closed",
+  "was deleted": "closed",
 } as const;
 
 const PENDING_WORK_DESCRIPTIONS: Record<PendingWork, string> = {
@@ -39,9 +43,19 @@ interface FinishNotificationBodyInput {
   pendingWork?: readonly PendingWork[];
   /** The follow limit ended the subscription while the child still had pending work. */
   followLimit?: true;
+  /** Set when the queued prompt was cleared before delivery. */
+  undeliveredMessageId?: string;
 }
 
 export function formatFinishNotificationBody(params: FinishNotificationBodyInput): string {
+  if (params.reason === "was archived" || params.reason === "was deleted") {
+    const messageRef = params.undeliveredMessageId ? ` (${params.undeliveredMessageId})` : "";
+    const sections = [
+      `Agent ${params.childAgentId} ${params.reason} before your queued message${messageRef} was delivered.`,
+    ];
+    if (params.serverId) sections.push(`Server: ${params.serverId}`);
+    return sections.join("\n\n");
+  }
   if (params.reason === "host removed") {
     return `Host ${params.serverId} was removed or is unavailable.\n\nStatus of child agent ${params.childAgentId} (${params.title}) is unknown.\n\nServer: ${params.serverId}\n\nThis finish subscription has ended. Reassess the delegated work; reconnecting will not resume notifications.`;
   }

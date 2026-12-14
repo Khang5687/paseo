@@ -23,6 +23,7 @@ import type {
   WorkspaceRegistry,
 } from "./workspace-registry.js";
 import { createRealpathAwarePathMatcher, isRealpathInsideRoot } from "../utils/path.js";
+import { resolveManagedWorkspaceScope } from "../utils/managed-workspace.js";
 import { runWithGitCommandPriority } from "../utils/run-git-command.js";
 import {
   readPaseoWorktreeMetadata,
@@ -39,6 +40,7 @@ export type ActiveWorkspaceRef = Pick<
   PersistedWorkspaceRecord,
   "workspaceId" | "cwd" | "kind" | "worktreeRoot" | "isPaseoOwnedWorktree" | "mainRepoRoot"
 > & {
+  isPaseoOwnedDirectory?: boolean;
   worktreeManagerPluginId?: string | null;
   untrustedSource?: PersistedWorkspaceRecord["untrustedSource"];
 };
@@ -430,6 +432,21 @@ async function resolveWorkspaceBackingDirectory(
 ): Promise<BackingDirectory> {
   const worktreeManagerPluginId = workspace.worktreeManagerPluginId ?? null;
   const untrustedSource = workspace.untrustedSource ?? null;
+  if (
+    workspace.isPaseoOwnedDirectory ||
+    resolveManagedWorkspaceScope(workspace.cwd, dependencies.paseoHome)
+  ) {
+    return {
+      path: resolve(workspace.cwd),
+      isPaseoOwnedWorktree: false,
+      expectsPaseoOwnership: false,
+      registryProven: false,
+      mainRepoRoot: null,
+      paseoWorktreesRoot: null,
+      worktreeManagerPluginId: null,
+      untrustedSource: null,
+    };
+  }
   if (workspace.isPaseoOwnedWorktree === false) {
     return {
       path: resolve(workspace.worktreeRoot ?? workspace.cwd),
@@ -485,6 +502,18 @@ async function resolveBackingDirectory(
   cwd: string,
   dependencies: Pick<ArchiveDependencies, "paseoHome" | "paseoWorktreesBaseRoot">,
 ): Promise<BackingDirectory> {
+  if (resolveManagedWorkspaceScope(cwd, dependencies.paseoHome)) {
+    return {
+      path: resolve(cwd),
+      isPaseoOwnedWorktree: false,
+      expectsPaseoOwnership: false,
+      registryProven: false,
+      mainRepoRoot: null,
+      paseoWorktreesRoot: null,
+      worktreeManagerPluginId: null,
+      untrustedSource: null,
+    };
+  }
   const options = {
     paseoHome: dependencies.paseoHome,
     worktreesRoot: dependencies.paseoWorktreesBaseRoot,
