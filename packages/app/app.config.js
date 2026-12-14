@@ -13,7 +13,7 @@ const withPasteInput = require("./plugins/with-paste-input");
 const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
-const { getNativeReleaseVersion } = require("./native-release-version");
+const { getAppConfigVersion } = require("./native-release-version");
 const appVariant = process.env.APP_VARIANT ?? "production";
 const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
 const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
@@ -104,7 +104,6 @@ const variant = variants[appVariant] ?? variants.production;
 // Installing an APK sent to the phone needs REQUEST_INSTALL_PACKAGES. Google Play restricts that
 // permission, so only the debug variant declares it, never the store or F-Droid build.
 const installPackages = variant !== variants.production && !isFdroidBuild;
-const nativeReleaseVersion = getNativeReleaseVersion(pkg.version);
 
 // Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
 // Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
@@ -123,11 +122,12 @@ const forkEasProject = (() => {
   return { projectId: parsed.projectId, owner: parsed.owner };
 })();
 
-export default {
-  expo: {
+module.exports = ({ config } = {}) => {
+  const appConfigVersion = getAppConfigVersion(config?.version ?? pkg.version);
+  return {
     name: variant.name,
     slug: "voice-mobile",
-    version: nativeReleaseVersion.appVersion,
+    version: appConfigVersion.version,
     orientation: "default",
     icon: "./assets/images/icon.png",
     scheme: "paseo",
@@ -148,7 +148,7 @@ export default {
       ...(variant.googleServiceInfoPlist
         ? { googleServicesFile: variant.googleServiceInfoPlist }
         : {}),
-      buildNumber: nativeReleaseVersion.iosBuildNumber,
+      ...(appConfigVersion.native ? { buildNumber: appConfigVersion.native.iosBuildNumber } : {}),
     },
     android: {
       adaptiveIcon: {
@@ -165,7 +165,9 @@ export default {
         ? [...buildProfile.androidPermissions, "android.permission.REQUEST_INSTALL_PACKAGES"]
         : buildProfile.androidPermissions,
       package: variant.packageId,
-      versionCode: nativeReleaseVersion.androidVersionCode,
+      ...(appConfigVersion.native
+        ? { versionCode: appConfigVersion.native.androidVersionCode }
+        : {}),
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
     },
     web: {
@@ -254,5 +256,5 @@ export default {
       },
     },
     owner: forkEasProject?.owner ?? "getpaseo",
-  },
+  };
 };

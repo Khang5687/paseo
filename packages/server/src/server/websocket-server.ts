@@ -3190,6 +3190,8 @@ export class VoiceAssistantWebSocketServer {
         uploadedImageAttachments: true,
         // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
         daemonPasswordManagement: true,
+        // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
+        projectlessWorkspaces: true,
       },
     };
   }
@@ -4193,9 +4195,10 @@ export class VoiceAssistantWebSocketServer {
 
     for (const [ws, connection] of this.sessions) {
       if (
-        connection.session.delivery.isModern(ws)
+        !(await connection.session.supportsAgentWorkspaceForSource(agent.workspaceId, ws)) ||
+        (connection.session.delivery.isModern(ws)
           ? !connection.session.wantsSourceEvent(ws, "agent_attention_required")
-          : !(await connection.session.subscribesToAgent(agent, ws))
+          : !(await connection.session.subscribesToAgent(agent, ws)))
       )
         continue;
       clientEntries.push({
@@ -4359,7 +4362,9 @@ export class VoiceAssistantWebSocketServer {
     const workspace = event.workspaceId
       ? await this.workspaceRegistry.get(event.workspaceId)
       : null;
-    const project = workspace ? await this.projectRegistry.get(workspace.projectId) : null;
+    const project = workspace?.projectId
+      ? await this.projectRegistry.get(workspace.projectId)
+      : null;
     const chat = event.title?.trim() || "A chat";
     const window = formatSpendWindow(event.windowMinutes);
     const notification = {
@@ -4418,7 +4423,7 @@ export class VoiceAssistantWebSocketServer {
 
   private async isWorkspaceProjectSnoozed(workspaceId: string, nowMs: number): Promise<boolean> {
     const workspace = await this.workspaceRegistry.get(workspaceId);
-    if (!workspace) return false;
+    if (!workspace?.projectId) return false;
     const project = await this.projectRegistry.get(workspace.projectId);
     return isSnoozed(project?.snoozedUntil, nowMs);
   }
