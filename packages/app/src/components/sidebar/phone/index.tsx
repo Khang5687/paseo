@@ -15,7 +15,7 @@ import {
   SidebarListBottomInsetsProvider,
   type SidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
-import { leadingLineGap, SIDEBAR_ITEM_GAP } from "@/components/sidebar/sidebar-metrics";
+import { leadingLineGap } from "@/components/sidebar/sidebar-metrics";
 import { SidebarSectionRule } from "@/components/sidebar/sidebar-section-header";
 import { iconSizeFor } from "@/components/ui/control-geometry";
 import { FloatingCapsule } from "@/components/ui/floating-action-button";
@@ -26,14 +26,14 @@ import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import { useIsDefaultSidebarViewShown } from "@/plugins/sidebar-view";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { shownSidebarItems, useSidebarArrangement, type PluginSidebarNavItem } from "@/sidebar-nav";
-import { UsageSidebarItem, UsageSidebarRoot, useUsageInSidebar } from "@/usage";
+import { UsageSidebarRoot, useUsageInSidebar } from "@/usage";
 import {
   PhoneFloatingControls,
   phoneFloatingControlsInsets,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
 import { PhoneButtonsSheet } from "./internal/buttons-sheet";
-import { PhonePluginsGroup } from "./internal/plugins-group";
+import { PhoneIconRow } from "./internal/icon-row";
 
 export type { PhoneMoreActions };
 
@@ -42,8 +42,8 @@ const ThemedServer = withUnistyles(Server);
 const ThemedX = withUnistyles(X);
 
 /**
- * The phone sidebar's chrome around its list: what leads the list (the Paseo mark, the plugin
- * items, and an optional pointer close button), and the controls floating over the list's bottom
+ * The phone sidebar's chrome around its list: what leads the list (the Paseo mark, the icon row,
+ * and an optional pointer close button), and the controls floating over the list's bottom
  * (Search, Settings, More, and New workspace). `children` renders the list with what leads it;
  * the list leaves room at its end for the controls. When `enabled` is false, the wrapper providers
  * stay mounted so the sidebar list keeps its tree identity across compact <-> wide transitions.
@@ -57,7 +57,7 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
 }: {
   enabled?: boolean;
   showCloseButton?: boolean;
-  /** Fork: the project chip row, Needs you and the update card, after the Plugins group. */
+  /** Fork: the project chip rows, Needs you and the update card, after the icon row. */
   extras?: ReactNode;
   actions: PhoneMoreActions;
   /** Renders the list, led by `top`, or what a plugin puts in the list's place, under `top`. */
@@ -163,8 +163,8 @@ function PhoneHostsButton({
 /**
  * The top line (Paseo lockup on the 16pt left rail and the non-floating display/hosts capsule —
  * plus pointer close button inside the capsule when `showCloseButton` is set — on the right rail),
- * then the Usage summary strip when enabled in the sidebar, then the Plugins group, then the rule
- * above the list. The first section bar follows the line as it follows a section.
+ * then the fork's icon row (Usage when enabled in the sidebar, then the plugin items), the extras,
+ * then the rule above the list. The first section bar follows the line as it follows a section.
  */
 export const PhoneListTopView = memo(function PhoneListTopView({
   plugins,
@@ -183,7 +183,7 @@ export const PhoneListTopView = memo(function PhoneListTopView({
   const glyphSize = useIconButtonChromeGlyphSize("floating", true);
   const showDisplayMenu = useIsDefaultSidebarViewShown();
   const { inSidebar: showUsage } = useUsageInSidebar();
-  const hasPlugins = plugins.length > 0;
+  const hasIconRow = showUsage || plugins.length > 0;
   return (
     <View>
       <View style={styles.leadingLine}>
@@ -217,16 +217,15 @@ export const PhoneListTopView = memo(function PhoneListTopView({
           </FloatingCapsule>
         </View>
       </View>
-      {showUsage ? (
-        <View style={styles.usageStrip}>
-          <UsageSidebarItem />
-        </View>
-      ) : null}
-      {hasPlugins ? (
-        <PhonePluginsGroup items={plugins} ruled={false} onBeforeNavigate={actions.closeSidebar} />
+      {hasIconRow ? (
+        <PhoneIconRow
+          items={plugins}
+          showUsage={showUsage}
+          onBeforeNavigate={actions.closeSidebar}
+        />
       ) : null}
       {extras}
-      {hasPlugins ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
+      {hasIconRow ? <SidebarSectionRule testID="sidebar-nav-separator" /> : null}
     </View>
   );
 });
@@ -254,10 +253,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   topCapsule: {
     flexShrink: 0,
-  },
-  usageStrip: {
-    paddingHorizontal: theme.spacing[2],
-    paddingTop: theme.spacing[1],
-    paddingBottom: SIDEBAR_ITEM_GAP,
   },
 }));

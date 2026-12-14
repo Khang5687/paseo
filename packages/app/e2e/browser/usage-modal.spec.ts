@@ -144,10 +144,12 @@ function installReversedUsageRefresh(page: Page) {
 async function openUsageSummaryAtWidth(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await gotoAppShell(page);
+  // A phone's Usage item is an icon with no pinned numbers.
   if (width === 390) {
     await openCompactSidebar(page);
+  } else {
+    await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
   }
-  await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
   await openUsageFromItem(page);
 }
 
@@ -236,10 +238,6 @@ test.describe("usage modal", () => {
       await refreshUsageAndWaitForReports(page, usage);
       await expectUsageProviderOrder(page, ["22% Weekly", "41% Weekly"], width === 390);
       await qaScreenshot(page, `usage-order-${width}-after-refresh`);
-      if (width === 390) {
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
-      }
     });
   }
 
@@ -342,11 +340,13 @@ test.describe("usage modal", () => {
       });
       await page.setViewportSize(viewport);
       await gotoAppShell(page);
+      // Only active sources appear in the sidebar summary and modal cards. A phone's Usage item
+      // is an icon with no summary.
       if (size === "compact") {
         await openCompactSidebar(page);
+      } else {
+        await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       }
-      // Only active sources appear in the sidebar summary and modal cards.
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       await openUsageFromItem(page);
       await expectUsageCardOrder(page, ["claude:default", "codex:default"]);
       await expect(page.getByTestId("usage-report-copilot:default")).toHaveCount(0);
@@ -881,14 +881,9 @@ for (const compact of [false, true]) {
       await refreshLoginUsage(page);
       await expectRetainedLoginUsage(page, "Claude: Rate limited");
       await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
+      // A phone's Usage item is an icon with no summary, so the error shows only in the sheet.
       if (compact) {
         await qaScreenshot(page, "usage-error-detail-compact");
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["42% Weekly"]);
-        await expect(usageItem(page).getByTestId("sidebar-usage-error")).toBeVisible();
-        await expect(usageItem(page)).toHaveAccessibleName(/Unable to refresh usage/);
-        await qaScreenshot(page, "usage-error-summary-compact", "summary");
-        await openUsageFromItem(page);
       } else {
         await expectPinnedUsage(page, ["42% Weekly"]);
         await expect(usageItem(page).getByTestId("sidebar-usage-error")).toBeVisible();
@@ -931,12 +926,6 @@ for (const compact of [false, true]) {
       await advanceUsageClock(page, 60_000);
       await expect(page.getByText("42% used", { exact: true })).toHaveCount(0);
       await expectLoginUsageFreshness(page, "Updated 2m ago", compact);
-      if (compact) {
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["43% Weekly"]);
-        await expect(usageItem(page).getByTestId("sidebar-usage-error")).toHaveCount(0);
-        await expect(usageItem(page)).not.toHaveAccessibleName(/Unable to refresh usage/);
-      }
     } finally {
       await fixture.cleanup();
     }

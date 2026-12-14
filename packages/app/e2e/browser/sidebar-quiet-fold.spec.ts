@@ -124,9 +124,11 @@ test.describe("Quiet projects fold into More", () => {
 
         await more.tap();
         await expect(more).toHaveAttribute("aria-expanded", "true");
-        // Whole chips, not a sliver at the edge: the row has finished scrolling to them.
+        // The whole opened chip, not a sliver at the edge: the rows have finished scrolling to it.
+        // More sits on the other chip line; when both do not fit, the opened chip wins and More
+        // stays at least partly in view.
         await expect(stripItem(page, "chip", quiet)).toBeInViewport({ ratio: 1 });
-        await expect(more).toBeInViewport({ ratio: 1 });
+        await expect(more).toBeInViewport();
         await expect(stripItem(page, "chip", background)).toHaveCount(0);
         await page.screenshot({ path: test.info().outputPath("compact-quiet-open.png") });
       } finally {

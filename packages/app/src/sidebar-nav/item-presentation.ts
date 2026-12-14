@@ -8,7 +8,7 @@ import { builtinSidebarNavIcon, builtinSidebarNavLabelKey, type SidebarNavItem }
 export type SidebarNavIconComponent = ComponentType<{ size: number; color: string }>;
 
 /** Plugin items register no icon, so they share this one; a legacy `addSidebarItem` keeps its own. */
-const PLUGIN_SIDEBAR_NAV_ICON: LucideIcon = Blocks;
+export const PLUGIN_SIDEBAR_NAV_ICON: LucideIcon = Blocks;
 
 /** The icon the phone's "Buttons to show" sheet shows for an item. */
 export function sidebarNavItemIcon(item: SidebarNavItem): SidebarNavIconComponent {

@@ -305,7 +305,9 @@ describe("phone sidebar chip row", () => {
   it("keeps the sidebar still for a sideways drag on the chips while the list takes the touch", async () => {
     await mountOpenSidebar();
     const row = rectOf("sidebar-project-chip-row");
-    const y = row.top + row.height / 2;
+    // On a chip of the bottom row: the gap between the two rows is not a chip.
+    const bottom = rectOf("sidebar-project-chip-line-bottom");
+    const y = bottom.top + bottom.height / 2;
 
     const positions = await swipe([
       { x: row.right - 20, y },
@@ -314,6 +316,23 @@ describe("phone sidebar chip row", () => {
 
     expect(positions.filter((position) => position !== SIDEBAR_OPEN)).toEqual([]);
     expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+  });
+
+  it("lays the chips out in two rows inside one sideways scroll view", async () => {
+    await mountOpenSidebar();
+    const scroll = document.querySelector('[data-testid="sidebar-project-chip-scroll"]')!;
+    const top = scroll.querySelector<HTMLElement>('[data-testid="sidebar-project-chip-line-top"]');
+    const bottom = scroll.querySelector<HTMLElement>(
+      '[data-testid="sidebar-project-chip-line-bottom"]',
+    );
+    expect(top).not.toBeNull();
+    expect(bottom).not.toBeNull();
+    expect(bottom!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      top!.getBoundingClientRect().bottom,
+    );
+    // Dealt a column at a time: Needs you leads the top row, All the bottom row.
+    expect(top!.querySelector('[data-testid="sidebar-project-chip-needs-you"]')).not.toBeNull();
+    expect(bottom!.querySelector('[data-testid="sidebar-project-chip-all"]')).not.toBeNull();
   });
 
   it("still closes the sidebar for a sideways swipe that starts on the list", async () => {

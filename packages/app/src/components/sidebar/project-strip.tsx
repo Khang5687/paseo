@@ -10,7 +10,6 @@ import {
   memo,
   type ReactElement,
   type ReactNode,
-  type RefObject,
   useCallback,
   useMemo,
   useRef,
@@ -877,51 +876,115 @@ function RailProjectFace({
 }
 
 // ---------------------------------------------------------------------------
-// Compact: a horizontal chip row at the top of the sidebar
+// Compact: two horizontal chip rows at the top of the sidebar
 // ---------------------------------------------------------------------------
+
+/**
+ * Deals the chips out over two rows in order, a column at a time: 1 top, 2 bottom, 3 top. The first
+ * screen then shows the first projects of both rows, so the ones the user put first stay in view.
+ */
+function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
+  const top: T[] = [];
+  const bottom: T[] = [];
+  items.forEach((item, index) => (index % 2 === 0 ? top : bottom).push(item));
+  return [top, bottom];
+}
 
 export function SidebarProjectChipRow() {
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
-  // The row sits inside the sidebar's vertical list. Its scroll view comes from ui/scroll-view,
-  // which keeps a sideways drag on it from opening or closing any panel for the whole drag, also
-  // when the list starts scrolling under the finger (see docs/mobile-panels.md).
+  const quietOpen = useSidebarQuietFoldStore((state) => state.open);
+  const toggleQuiet = useSidebarQuietFoldStore((state) => state.toggle);
+  // The rows sit inside the sidebar's vertical list, in one scroll view, so they scroll sideways
+  // together. It comes from ui/scroll-view, which keeps a sideways drag on it from opening or
+  // closing any panel for the whole drag, also when the list starts scrolling under the finger
+  // (see docs/mobile-panels.md).
   const chipScrollRef = useRef<NativeScrollView>(null);
+  // "More" sits near the rows' end, so the quiet chips it opens land past the right edge. Opening
+  // scrolls the rows so "More" and the first quiet chip, which sit in different rows, both show,
+  // or the tap looks like it did nothing. When both do not fit, the quiet chip wins. The first
+  // quiet chip mounts only on opening, so its layout is the moment to scroll.
+  const moreXRef = useRef(0);
+  const rowWidthRef = useRef(0);
+  const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
+    rowWidthRef.current = event.nativeEvent.layout.width;
+  }, []);
+  const revealRef = useRef(false);
+  const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
+    moreXRef.current = event.nativeEvent.layout.x;
+  }, []);
+  const handleQuietPress = useCallback(() => {
+    revealRef.current = !quietOpen;
+    toggleQuiet();
+  }, [quietOpen, toggleQuiet]);
+  const handleFirstQuietLayout = useCallback((event: LayoutChangeEvent) => {
+    if (!revealRef.current) return;
+    revealRef.current = false;
+    // x values are measured inside their rows, which start at the content's left inset, so a row
+    // x is the scroll offset that puts that chip at the inset.
+    const { x, width } = event.nativeEvent.layout;
+    const quietRightFits = x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
+    const offset = Math.max(Math.min(moreXRef.current, x), quietRightFits);
+    chipScrollRef.current?.scrollTo({ x: offset, animated: true });
+  }, []);
 
   if (!model) return null;
 
-  const chips = (
-    <>
-      <NeedsYouChip />
-      <PressHighlight
-        accessibilityRole="tab"
-        aria-selected={model.allSelected}
-        highlightStyle={styles.chipPressed}
-        onPress={clearProjectFilters}
-        style={[styles.chip, model.allSelected ? styles.chipSelected : null]}
-        testID="sidebar-project-chip-all"
-      >
-        <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>
-      </PressHighlight>
-      {model.projects.map((project, index) => (
-        <ProjectChip
-          key={project.viewKey}
-          project={project}
-          nameHint={model.nameHints.get(project.viewKey) ?? null}
-          index={index}
-          projectKeys={model.projectKeys}
-          iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
-          selected={model.selectedKeys.has(project.viewKey)}
-          showNumber={showNumbers}
-        />
-      ))}
-      {model.quietProjects.length > 0 ? (
-        <QuietChips model={model} showNumber={showNumbers} scrollRef={chipScrollRef} />
-      ) : null}
-    </>
+  const chips: ReactElement[] = [
+    <NeedsYouChip key="needs-you" />,
+    <PressHighlight
+      key="all"
+      accessibilityRole="tab"
+      aria-selected={model.allSelected}
+      highlightStyle={styles.chipPressed}
+      onPress={clearProjectFilters}
+      style={[styles.chip, model.allSelected ? styles.chipSelected : null]}
+      testID="sidebar-project-chip-all"
+    >
+      <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>
+    </PressHighlight>,
+  ];
+  const projectChip = (project: SidebarProjectEntry, index: number) => (
+    <ProjectChip
+      key={project.viewKey}
+      project={project}
+      nameHint={model.nameHints.get(project.viewKey) ?? null}
+      index={index}
+      projectKeys={model.projectKeys}
+      iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
+      selected={model.selectedKeys.has(project.viewKey)}
+      showNumber={showNumbers}
+    />
   );
+  model.projects.forEach((project, index) => chips.push(projectChip(project, index)));
+  if (model.quietProjects.length > 0) {
+    chips.push(
+      <QuietMoreChip
+        key="quiet-more"
+        count={model.quietProjects.length}
+        open={quietOpen}
+        onPress={handleQuietPress}
+        onLayout={handleMoreLayout}
+      />,
+    );
+    if (quietOpen) {
+      model.quietProjects.forEach((project, index) => {
+        const quietChip = projectChip(project, model.projects.length + index);
+        chips.push(
+          index === 0 ? (
+            <View key={project.viewKey} onLayout={handleFirstQuietLayout}>
+              {quietChip}
+            </View>
+          ) : (
+            quietChip
+          ),
+        );
+      });
+    }
+  }
+  const [topRow, bottomRow] = dealIntoTwoRows(chips);
 
   return (
     <>
@@ -936,9 +999,17 @@ export function SidebarProjectChipRow() {
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRowContent}
+          onLayout={handleRowLayout}
           testID="sidebar-project-chip-scroll"
         >
-          {chips}
+          <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
+            {topRow}
+          </View>
+          {bottomRow.length > 0 ? (
+            <View style={styles.chipLine} testID="sidebar-project-chip-line-bottom">
+              {bottomRow}
+            </View>
+          ) : null}
         </ScrollView>
       </View>
       <ReorderProjectsSheet
@@ -950,80 +1021,39 @@ export function SidebarProjectChipRow() {
   );
 }
 
-/**
- * The chip row's "More": a chip that opens the quiet projects as chips after it. "More" sits at
- * the row's end, so the opened chips land past the right edge; opening scrolls the row to show
- * them, or the tap looks like it did nothing.
- */
-function QuietChips({
-  model,
-  showNumber,
-  scrollRef,
+/** The chip rows' "More": a chip that opens the quiet projects as chips after it. */
+function QuietMoreChip({
+  count,
+  open,
+  onPress,
+  onLayout,
 }: {
-  model: ProjectStripModel;
-  showNumber: boolean;
-  scrollRef: RefObject<NativeScrollView | null>;
+  count: number;
+  open: boolean;
+  onPress: () => void;
+  onLayout: (event: LayoutChangeEvent) => void;
 }) {
   const { t } = useTranslation();
-  const open = useSidebarQuietFoldStore((state) => state.open);
-  const toggle = useSidebarQuietFoldStore((state) => state.toggle);
-  const moreXRef = useRef(0);
-  const revealRef = useRef(false);
-  const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
-    moreXRef.current = event.nativeEvent.layout.x;
-  }, []);
-  const handlePress = useCallback(() => {
-    revealRef.current = !open;
-    toggle();
-  }, [open, toggle]);
-  // Runs once the opened chips have laid out, so the row's content is already wide enough to
-  // scroll to. "More" lands at the row's left inset with the quiet chips after it.
-  const handleQuietLayout = useCallback(() => {
-    if (!revealRef.current) return;
-    revealRef.current = false;
-    scrollRef.current?.scrollTo({
-      x: Math.max(0, moreXRef.current - CHIP_ROW_INSET),
-      animated: true,
-    });
-  }, [scrollRef]);
   return (
-    <>
-      <PressHighlight
-        accessibilityRole="button"
-        aria-expanded={open}
-        highlightStyle={styles.chipPressed}
-        onLayout={handleMoreLayout}
-        onPress={handlePress}
-        style={[styles.chip, open ? styles.chipOpen : null]}
-        testID="sidebar-project-chip-more"
-      >
-        <ThemedEllipsis size={14} uniProps={allIconMapping} />
-        <Text style={styles.chipMutedText} numberOfLines={1}>
-          {t("sidebar.projectStrip.quietMore", { count: model.quietProjects.length })}
-        </Text>
-        {open ? (
-          <ThemedChevronLeft size={14} uniProps={allIconMapping} />
-        ) : (
-          <ThemedChevronRight size={14} uniProps={allIconMapping} />
-        )}
-      </PressHighlight>
+    <PressHighlight
+      accessibilityRole="button"
+      aria-expanded={open}
+      highlightStyle={styles.chipPressed}
+      onLayout={onLayout}
+      onPress={onPress}
+      style={[styles.chip, open ? styles.chipOpen : null]}
+      testID="sidebar-project-chip-more"
+    >
+      <ThemedEllipsis size={14} uniProps={allIconMapping} />
+      <Text style={styles.chipMutedText} numberOfLines={1}>
+        {t("sidebar.projectStrip.quietMore", { count })}
+      </Text>
       {open ? (
-        <View style={styles.quietChips} onLayout={handleQuietLayout}>
-          {model.quietProjects.map((project, index) => (
-            <ProjectChip
-              key={project.viewKey}
-              project={project}
-              nameHint={model.nameHints.get(project.viewKey) ?? null}
-              index={model.projects.length + index}
-              projectKeys={model.projectKeys}
-              iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
-              selected={model.selectedKeys.has(project.viewKey)}
-              showNumber={showNumber}
-            />
-          ))}
-        </View>
-      ) : null}
-    </>
+        <ThemedChevronLeft size={14} uniProps={allIconMapping} />
+      ) : (
+        <ThemedChevronRight size={14} uniProps={allIconMapping} />
+      )}
+    </PressHighlight>
   );
 }
 
@@ -1344,11 +1374,6 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: theme.fontWeight.semibold,
     lineHeight: 12,
   },
-  quietChips: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
   // The waiting question under the chat list in the rail's hover card.
   railPeekDivider: {
     borderTopWidth: theme.borderWidth[1],
@@ -1371,11 +1396,15 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipRowContent: {
+    flexDirection: "column",
+    gap: theme.spacing[2],
+    paddingHorizontal: CHIP_ROW_INSET,
+    paddingVertical: theme.spacing[2],
+  },
+  chipLine: {
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
-    paddingHorizontal: theme.spacing[3],
-    paddingVertical: theme.spacing[2],
   },
   chip: {
     height: 32,

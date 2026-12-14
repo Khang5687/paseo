@@ -17,7 +17,10 @@ export function sidebarBadgeAccessibilityLabel(
 /**
  * A plugin's count or dot, or nothing when `badge` is null. `inline` sits at the end of a
  * full-width row; `corner` sits on the top right corner of an icon button, ringed in the sidebar
- * color so it reads against the button. Its test ID is the owner's with `-badge` added.
+ * color so it reads against the button. `glyph` is `corner` pulled inside a round button's touch
+ * frame onto its glyph's corner, for buttons whose frame is much wider than the glyph (the phone's
+ * icon row): it stays next to the icon and never hangs out where a scroll view would clip it. Its
+ * test ID is the owner's with `-badge` added.
  */
 export function SidebarBadge({
   badge,
@@ -25,14 +28,16 @@ export function SidebarBadge({
   ownerTestID,
 }: {
   badge: PluginBadge | null | undefined;
-  placement: "inline" | "corner";
+  placement: "inline" | "corner" | "glyph";
   ownerTestID?: string;
 }) {
   if (!badge) return null;
   const count = badge.count !== undefined && badge.count > 0 ? badge.count : null;
-  const corner = placement === "corner";
+  const corner = placement !== "inline";
   let shapeStyle = count === null ? styles.dot : styles.pill;
   if (corner) shapeStyle = count === null ? styles.cornerDot : styles.cornerPill;
+  let glyphStyle = null;
+  if (placement === "glyph") glyphStyle = count === null ? styles.glyphDot : styles.glyphPill;
   return (
     <View
       pointerEvents="none"
@@ -40,6 +45,7 @@ export function SidebarBadge({
         shapeStyle,
         badge.tone === "attention" ? styles.attention : styles.warning,
         corner ? styles.corner : styles.inline,
+        glyphStyle,
       ]}
       testID={ownerTestID ? `${ownerTestID}-badge` : undefined}
     >
@@ -93,6 +99,16 @@ const styles = StyleSheet.create((theme) => ({
     right: -5,
     borderWidth: 2,
     borderColor: theme.colors.surfaceSidebar,
+  },
+  // A 20pt glyph centred in a 44pt frame spans 12 to 32. The dot's centre lands just off the
+  // glyph's top right corner; the wider count pill sits a little further out, over less of it.
+  glyphDot: {
+    top: 6,
+    right: 6,
+  },
+  glyphPill: {
+    top: 1,
+    right: 0,
   },
   count: {
     color: theme.colors.palette.white,
