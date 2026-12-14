@@ -31,7 +31,11 @@ describe("Alert", () => {
   });
 
   it("reads a status line politely instead of as an alert", () => {
-    const box = mountAlert({ variant: "info", description: "Sending 2 of 4 photos…", role: "status" });
+    const box = mountAlert({
+      variant: "info",
+      description: "Sending 2 of 4 photos…",
+      role: "status",
+    });
 
     expect(box.getAttribute("role")).toBe("status");
     expect(box.getAttribute("aria-live")).toBe("polite");
