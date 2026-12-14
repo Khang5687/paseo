@@ -5,5 +5,9 @@
     "packages/app/src/composer/outbox/deliver.test.ts",
     "packages/app/src/composer/actions.test.ts",
     "packages/app/src/runtime/host-runtime.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-message-submission.spec.ts",
+    "packages/app/e2e/browser/composer-whitespace.spec.ts"
   ]
 }
