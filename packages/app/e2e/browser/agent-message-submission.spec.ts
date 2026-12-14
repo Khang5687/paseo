@@ -1431,6 +1431,11 @@ test.describe("Agent message submission", () => {
     const prompt = "Resend this prompt after the drop.";
     await submitMessageThatWillBeRejected(page, prompt);
     await gate.waitForRequest();
+    // The sending line is a polite status, so screen readers do not cry "alert" on each count.
+    const progress = page.getByTestId("composer-send-progress");
+    await expect(progress).toHaveText("Sending 1 photo…");
+    await expect(progress).toHaveAttribute("role", "status");
+    await expect(page.getByTestId("message-input-root").getByRole("alert")).toHaveCount(0);
     await agent.client.sendAgentMessage(agent.agentId, "Start an unrelated turn.");
     await expect(
       page.getByTestId("user-message").filter({ hasText: "Start an unrelated turn." }),
