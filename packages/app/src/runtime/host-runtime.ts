@@ -1305,7 +1305,7 @@ export class HostRuntimeController {
             connectionId: nextConnectionId,
             expectedProbeVersion: requestVersion,
           });
-        } else if (probeHelloRejection) {
+        } else if (this.refusesEveryConnection(probeHelloRejection)) {
           const message = createHelloRejectedError(probeHelloRejection).message;
           this.applyConnectionEvent({ type: "connect_failed", message });
           this.updateSnapshot({
@@ -1492,6 +1492,18 @@ export class HostRuntimeController {
         })();
       }
     });
+  }
+
+  // One refused connection does not speak for the host while another one may still answer: a
+  // route through a restarting local daemon is down for seconds, and showing the password sheet
+  // for the connection that never had the password flashes it.
+  private refusesEveryConnection(
+    rejection: DaemonHelloRejection | null,
+  ): rejection is DaemonHelloRejection {
+    return (
+      rejection !== null &&
+      this.host.connections.every((connection) => this.refusedConnectionIds.has(connection.id))
+    );
   }
 
   // The client clears its heartbeat RTT when a socket connects, so a connected client's RTT

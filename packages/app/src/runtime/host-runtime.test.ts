@@ -35,6 +35,7 @@ import {
   readInitialDaemonConnectionHint,
   type HostRuntimeBackgroundPolicy,
   type HostRuntimeControllerDeps,
+  type HostRuntimeSnapshot,
   type HostRuntimeStorage,
 } from "./host-runtime";
 import { replicaPayloadBytes } from "./replica-cache/payload-bytes";
@@ -5828,6 +5829,53 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     expect(probeAttempts).toBe(attemptsBeforeRetry);
     store.syncHosts([]);
   });
+  it("does not flash the password sheet while another connection of the host is only down", async () => {
+    // The relay connection was saved without the password; the direct one normally works but its
+    // daemon is restarting. The refusal must not become the host's state until no other
+    // connection can answer.
+    let directUp = false;
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+        connectToDaemon: async ({ host, connection }) => {
+          if (connection.type === "relay") throw new DaemonAuthenticationError("password_required");
+          if (!directUp) throw new Error("connect ECONNREFUSED");
+          return {
+            client: makeConnectedProbeClient(5) as unknown as DaemonClient,
+            serverId: host.serverId,
+            hostname: host.label ?? null,
+          };
+        },
+        getClientId: async () => "cid_partial_refusal",
+      },
+    });
+    const rejections: string[] = [];
+    const unsubscribe = store.subscribe("srv_test", () => {
+      const reason = store.getSnapshot("srv_test")?.helloRejection?.reason;
+      if (reason) rejections.push(reason);
+    });
+    store.syncHosts([makeHost()]);
+    const isDown = (snapshot: HostRuntimeSnapshot | null, connectionId: string): boolean =>
+      snapshot?.probeByConnectionId.get(connectionId)?.status === "unavailable";
+    await onceHostSnapshotMatches(
+      store,
+      "srv_test",
+      (snapshot) =>
+        isDown(snapshot, "direct:lan:6767") && isDown(snapshot, "relay:relay.paseo.sh:443"),
+    );
+    await store.runProbeCycleNow("srv_test");
+    expect(store.getSnapshot("srv_test")?.helloRejection).toBeNull();
+
+    directUp = true;
+    await store.runProbeCycleNow("srv_test");
+    await waitForHostOnline(store, "srv_test");
+    expect(store.getSnapshot("srv_test")?.activeConnectionId).toBe("direct:lan:6767");
+    expect(rejections).toEqual([]);
+    unsubscribe();
+    store.syncHosts([]);
+  });
+
   it("imports a deep link without waiting for admission, then leaves a rejected saved host red", async () => {
     const store = new HostRuntimeStore({
       storage: createMemoryHostRuntimeStorage(),
