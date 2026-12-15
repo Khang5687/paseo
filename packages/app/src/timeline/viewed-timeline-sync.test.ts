@@ -66,6 +66,19 @@ test("split panes catch up together before hidden open chats start fetching", as
   world.sync.dispose();
 });
 
+test("leaving a chat that stays open tells listeners it is no longer shown", () => {
+  const world = new TimelineWorld();
+  world.openedEarlier(["chat"]);
+  world.sync.replaceVisibleAgentIds("pane", ["chat"]);
+  const heard: boolean[] = [];
+  const unsubscribe = world.sync.subscribe(() => heard.push(world.sync.isVisible("chat")));
+  world.sync.replaceVisibleAgentIds("pane", []);
+  expect(heard).toContain(false);
+  expect(world.sync.isVisible("chat")).toBe(false);
+  unsubscribe();
+  world.sync.dispose();
+});
+
 test("backgrounding releases hidden catch-ups waiting on a visible chat", async () => {
   const world = new TimelineWorld();
   world.openedEarlier(["a-hidden"]);

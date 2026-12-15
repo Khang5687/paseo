@@ -472,6 +472,8 @@ export type ViewedTimelineStatus =
 
 export interface ViewedTimelineUiBridge {
   replaceVisibleAgentIds(sourceId: string, agentIds: string[]): void;
+  /** Whether any viewer shows the chat now. Listeners hear when that changes. */
+  isVisible(agentId: string): boolean;
   subscribe(listener: () => void): () => void;
   getAgentTimelineStatus(agentId: string): ViewedTimelineStatus;
   getAgentTimelineError(agentId: string): string | null;
@@ -493,7 +495,6 @@ export interface ViewedTimelineSync extends ViewedTimelineUiBridge {
 
 /** What the timeline owner needs from membership beyond the UI-facing surface. */
 export interface ViewedTimelineMembership extends ViewedTimelineSync {
-  isVisible(agentId: string): boolean;
   /** Re-reads `isArchived` for the opened chats, after the active list changed. */
   archiveChanged(): void;
 }
@@ -1391,6 +1392,13 @@ export function createViewedTimelineSync(
         }
       }
       startAcknowledgedCatchUps();
+      const visible = visibleAgentIds();
+      if (
+        visible.length !== previouslyVisible.size ||
+        visible.some((agentId) => !previouslyVisible.has(agentId))
+      ) {
+        notifyListeners();
+      }
     },
     setActive(nextActive) {
       if (active === nextActive) return;
