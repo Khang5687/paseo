@@ -179,6 +179,12 @@ import { ForkUpdatesSession } from "./fork-updates/session.js";
 import type { ScriptJobs } from "./agent/script-jobs/index.js";
 import { ScriptJobsSession } from "./agent/script-jobs/session.js";
 import { SpendSession } from "./spend/session.js";
+import { HiddenChatsSession } from "./hidden-chats/session.js";
+import {
+  createSocketAgentView,
+  hiddenAgentInRequest,
+  type SocketAgentView,
+} from "./hidden-chats/session-view.js";
 import type { SpendTracker } from "./spend/tracker.js";
 import type { UsageStoreReader } from "./usage-store/reader.js";
 import { UsageStoreSession } from "./usage-store/session.js";
@@ -652,6 +658,11 @@ export interface SessionOptions {
   scriptJobs?: ScriptJobs;
   /** Fork-only: each chat's spend, the spend warning, and Pause (docs/spend.md). */
   spendTracker?: SpendTracker;
+  /**
+   * Fork-only (docs/hidden-chats.md): true while an agent, not the owner's app, holds this
+   * socket. Hidden chats are then out of sight. Absent: the owner's view.
+   */
+  isAgentFacing?: () => boolean;
   /** Fork-only: reads the usage store for the Agent usage page (docs/usage-page.md). */
   usageStore?: UsageStoreReader;
   /** Shared by every session so one device's reorder reaches the others. */
@@ -1151,6 +1162,9 @@ export class Session {
   private readonly forkUpdatesSession: ForkUpdatesSession | null;
   private readonly scriptJobsSession: ScriptJobsSession | null;
   private readonly spendSession: SpendSession | null;
+  private readonly hiddenChatsSession: HiddenChatsSession;
+  /** Fork-only (docs/hidden-chats.md): what this socket may see. The owner's app sees all. */
+  private readonly agentFacingView: SocketAgentView;
   private readonly usageStoreSession: UsageStoreSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
@@ -1282,9 +1296,17 @@ export class Session {
     this.connectedHostSession = createHostSession(options, this);
     this.tunnelSession = createTunnelSession(options, this);
     this.mcpServerSession = createMcpServerSession(options, this);
-    this.onMessage = onMessage;
+    this.agentFacingView = createSocketAgentView(options.agentStorage, options.isAgentFacing);
+    // Fork (docs/hidden-chats.md): agent-facing sockets never hear news about hidden chats.
+    // Lists and links are scrubbed earlier, in messageForClient: delivery proofs are per object.
+    this.onMessage = (message) => {
+      if (!this.agentFacingView.isHiddenNews(message)) onMessage(message);
+    };
     this.onMessageToSource = onMessageToSource
-      ? (source, message) => this.observeSourceSend(() => onMessageToSource(source, message))
+      ? (source, message) => {
+          if (this.agentFacingView.isHiddenNews(message)) return undefined;
+          return this.observeSourceSend(() => onMessageToSource(source, message));
+        }
       : null;
     this.onBinaryMessage = onBinaryMessage ?? null;
     this.onBinaryMessageToSource = onBinaryMessageToSource
@@ -1339,6 +1361,12 @@ export class Session {
     this.forkUpdatesSession = this.createForkUpdatesSession(forkUpdates);
     this.scriptJobsSession = this.createScriptJobsSession(scriptJobs);
     this.spendSession = this.createSpendSession(options, spendTracker);
+    this.hiddenChatsSession = new HiddenChatsSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      agentManager: options.agentManager,
+      isAgentFacing: this.agentFacingView.isAgentFacing,
+      logger: this.sessionLogger,
+    });
     this.usageStoreSession = this.createUsageStoreSession(usageStore);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
@@ -1655,6 +1683,7 @@ export class Session {
           record,
           new Set(this.providerSnapshotManager.listRegisteredProviderIds()),
         ),
+      view: this.agentFacingView,
     });
     this.agentUpdates = createAgentUpdatesService({
       includesWorkspace: (agent, backgroundVisibility) =>
@@ -3217,6 +3246,23 @@ export class Session {
         }
         return;
       }
+      // Fork (docs/hidden-chats.md): to an agent, a hidden chat's id names nothing.
+      const hiddenAgentId = hiddenAgentInRequest(msg, this.agentFacingView);
+      if (hiddenAgentId) {
+        const requestId = sessionRequestId(msg);
+        if (requestId) {
+          this.emit({
+            type: "rpc_error",
+            payload: {
+              requestId,
+              requestType: msg.type,
+              error: `Agent not found: ${hiddenAgentId}`,
+              code: "agent_not_found",
+            },
+          });
+        }
+        return;
+      }
       try {
         await this.dispatchInboundMessage(msg, source);
       } catch (error) {
@@ -4470,6 +4516,7 @@ export class Session {
       this.forkUpdatesSession?.dispatch(msg, source) ??
       this.scriptJobsSession?.dispatch(msg, source) ??
       this.spendSession?.dispatch(msg, source) ??
+      this.hiddenChatsSession.dispatch(msg, source) ??
       this.usageStoreSession?.dispatch(msg, source)
     );
   }
@@ -6471,6 +6518,11 @@ export class Session {
           config: resolvedIntent.config,
           workspaceId: resolvedIntent.intent.workspaceId,
           background: resolvedIntent.background,
+          // Fork (docs/hidden-chats.md): the owner's switch, or a hidden caller's own subagent.
+          ...(msg.hiddenFromAgents ||
+          (msg.callerAgentId && this.agentStorage.isHiddenFromAgents(msg.callerAgentId))
+            ? { hiddenFromAgents: true }
+            : {}),
           initialPrompt,
           source: msg.callerAgentId
             ? { kind: "agent-message", agentId: msg.callerAgentId }
@@ -7465,6 +7517,11 @@ export class Session {
       return { ok: false, notFound: false, error: "Agent identifier cannot be empty" };
     }
 
+    // Fork (docs/hidden-chats.md): to an agent-facing socket a hidden chat is not there.
+    if (this.agentFacingView.hides(trimmed)) {
+      return { ok: false, notFound: true, error: `Agent not found: ${trimmed}` };
+    }
+
     // An internal agent, live or recently archived, is addressable by its exact
     // id and nothing else: the caller that created it holds the id, and no
     // listing ever includes it.
@@ -7482,13 +7539,15 @@ export class Session {
 
     // Explicit identifier resolution admits archived agents by ID prefix.
     const stored = await this.agentStorage.listAll();
-    const storedRecords = stored.filter((record) => !record.internal);
+    const storedRecords = stored.filter(
+      (record) => !record.internal && !this.agentFacingView.hides(record.id),
+    );
     const knownIds = new Set<string>();
     for (const record of storedRecords) {
       knownIds.add(record.id);
     }
     for (const agent of this.agentManager.listAgents()) {
-      knownIds.add(agent.id);
+      if (!this.agentFacingView.hides(agent.id)) knownIds.add(agent.id);
     }
 
     if (knownIds.has(trimmed)) {
@@ -12928,6 +12987,8 @@ export class Session {
     message: SessionOutboundMessage,
     source?: object,
   ): SessionOutboundMessage {
+    // Fork (docs/hidden-chats.md): agent-facing sockets get lists without hidden chats.
+    const visible = this.agentFacingView.visible(message);
     const supportsWaiting = source
       ? this.supportsForSource(CLIENT_CAPS.workspaceWaitingStatus, source)
       : this.supports(CLIENT_CAPS.workspaceWaitingStatus);
@@ -12936,7 +12997,7 @@ export class Session {
       : this.supports(CLIENT_CAPS.projectlessWorkspaces);
     return workspaceProjectlessForClient(
       workspaceStatusForClient(
-        this.workspaceSetupMessageForClient(message, source),
+        this.workspaceSetupMessageForClient(visible, source),
         supportsWaiting,
       ),
       supportsProjectless,

@@ -822,6 +822,8 @@ export interface CreateAgentRequestOptions extends AgentConfigOverrides {
   autoArchive?: CreateAgentRequestMessage["autoArchive"];
   /** Creates a background agent. A workspace this request creates inherits it. */
   background?: CreateAgentRequestMessage["background"];
+  /** Starts the chat hidden from every agent. Needs `features.hiddenChats` (docs/hidden-chats.md). */
+  hiddenFromAgents?: CreateAgentRequestMessage["hiddenFromAgents"];
   /** @deprecated Use createWorkspace({ source, agent, idempotencyKey }); rejected by createAgent. */
   worktreeName?: string;
   requestId?: string;
@@ -3444,6 +3446,38 @@ export class DaemonClientCore {
     if (response.error) throw new Error(response.error);
   }
 
+  /** Hides a chat from every agent, or shows it again (docs/hidden-chats.md). Needs `features.hiddenChats`. */
+  async setAgentHiddenFromAgents(
+    agentId: string,
+    hidden: boolean,
+    requestId?: string,
+  ): Promise<void> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.hidden.set.response">(
+      {
+        requestId,
+        message: { type: "agent.hidden.set.request", agentId, hidden },
+      },
+    );
+    if (response.error) throw new Error(response.error);
+  }
+
+  /**
+   * Tells the daemon these owner drafts are in the chat's message box now, so it forgets them
+   * (docs/hidden-chats.md). Needs `features.hiddenChats`.
+   */
+  async takeAgentOwnerDrafts(
+    agentId: string,
+    draftIds: string[],
+    requestId?: string,
+  ): Promise<void> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.owner_drafts.take.response">({
+        requestId,
+        message: { type: "agent.owner_drafts.take.request", agentId, draftIds },
+      });
+    if (response.error) throw new Error(response.error);
+  }
+
   /** Saves the picks of a half-filled question box. Needs `features.questionBoxDrafts`. */
   async setAgentPermissionDraft(
     input: { agentId: string; permissionId: string; draft: AgentPermissionDraft },
@@ -5029,6 +5063,7 @@ export class DaemonClientCore {
       ...(options.worktree ? { worktree: options.worktree } : {}),
       ...(options.autoArchive !== undefined ? { autoArchive: options.autoArchive } : {}),
       ...(options.background !== undefined ? { background: options.background } : {}),
+      ...(options.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       ...(options.worktreeName ? { worktreeName: options.worktreeName } : {}),
       ...(options.labels && Object.keys(options.labels).length > 0
         ? { labels: options.labels }
@@ -11068,6 +11103,7 @@ function resolveAgentConfig(
     worktree: _worktree,
     autoArchive: _autoArchive,
     background: _background,
+    hiddenFromAgents: _hiddenFromAgents,
     env: _env,
     workspaceId: _workspaceId,
     initialPrompt: _initialPrompt,

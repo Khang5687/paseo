@@ -161,6 +161,18 @@ import {
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { TOOL_COMPACTORS, ToolDetailInputSchema, isFullDetail } from "./paseo-tool-compaction.js";
+import { createAgentView, scrubHiddenAgents } from "../../hidden-chats/agent-view.js";
+import {
+  OWNER_DRAFT_GUIDANCE,
+  permissionAnswerDraft,
+  REMOTE_SEND_REFUSED,
+} from "../../hidden-chats/owner-drafts.js";
+
+/** Fork (docs/hidden-chats.md): tools that would put a hidden chat's words into a remote chat. */
+const HIDDEN_CALLER_REMOTE_REFUSED: ReadonlySet<string> = new Set([
+  "send_agent_prompt",
+  "respond_to_permission",
+]);
 
 /**
  * The only Paseo tools an ask_agent copy may call: reads. Everything else is refused for copies.
@@ -800,6 +812,45 @@ function createToolCatalog(
   } = options;
   const childLogger = logger.child({ module: "agent", component: "paseo-tool-catalog" });
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
+  // Fork (docs/hidden-chats.md): every tool caller is an agent, so hidden chats are out of sight.
+  const agentView = createAgentView(agentStorage, callerAgentId);
+  const callerIsHidden = (): boolean =>
+    callerAgentId ? agentStorage.isHiddenFromAgents(callerAgentId) : false;
+  /** A hidden chat's words to a visible chat become an owner draft (owner decision Q467). */
+  const leavesOwnerDraft = (targetAgentId: string): boolean =>
+    callerIsHidden() && !agentStorage.isHiddenFromAgents(targetAgentId);
+  /** Another host cannot hold a draft for the owner yet. */
+  const assertNotHiddenRemoteSend = (toolName: string, destination: string | undefined): void => {
+    if (
+      destination !== options.serverId &&
+      HIDDEN_CALLER_REMOTE_REFUSED.has(toolName) &&
+      callerIsHidden()
+    ) {
+      throw new PaseoToolInputError(REMOTE_SEND_REFUSED);
+    }
+  };
+  /** send_agent_prompt from a hidden chat to a visible chat on this host: an owner draft. */
+  const draftHiddenSend = async (input: {
+    agentId?: unknown;
+    prompt?: unknown;
+    serverId?: unknown;
+  }): Promise<PaseoToolResult | null> => {
+    const remote = input.serverId !== undefined && input.serverId !== options.serverId;
+    if (remote || !callerIsHidden() || typeof input.agentId !== "string") return null;
+    if (typeof input.prompt !== "string") return null;
+    const agentId = await resolveToolAgentId(input.agentId);
+    await assertQueueRecipientExists(agentId);
+    if (!leavesOwnerDraft(agentId)) return null;
+    await agentManager.addOwnerDraft(agentId, input.prompt);
+    return {
+      content: [],
+      structuredContent: ensureValidJson({
+        success: true,
+        status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
+        guidance: OWNER_DRAFT_GUIDANCE,
+      }),
+    };
+  };
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
     serverId: options.serverId,
@@ -840,6 +891,10 @@ function createToolCatalog(
       throw new PaseoToolInputError("Agent ID cannot be empty");
     }
 
+    if (agentView.hides(trimmed)) {
+      throw new PaseoToolInputError(`Agent ${trimmed} not found`);
+    }
+
     const liveAgents = agentManager.listAgents();
     const liveExact = liveAgents.find((agent) => !agent.internal && agent.id === trimmed);
     if (liveExact) {
@@ -849,12 +904,12 @@ function createToolCatalog(
     const storedRecords = await agentStorage.listActive({ includeArchived: true });
     const knownIds = new Set<string>();
     for (const agent of liveAgents) {
-      if (!agent.internal) {
+      if (!agent.internal && !agentView.hides(agent.id)) {
         knownIds.add(agent.id);
       }
     }
     for (const record of storedRecords) {
-      if (!record.internal) {
+      if (!record.internal && !agentView.hides(record.id)) {
         knownIds.add(record.id);
       }
     }
@@ -1180,6 +1235,8 @@ function createToolCatalog(
       };
       handler = async ({ serverId, detail: _detail, ...input }, context) => {
         const destination = serverId ?? options.serverId;
+        // Fork (docs/hidden-chats.md).
+        assertNotHiddenRemoteSend(name, destination);
         const operationContext =
           name === "send_agent_prompt" && destination !== options.serverId && callerAgentId
             ? {
@@ -1224,6 +1281,26 @@ function createToolCatalog(
             structuredContent: failure,
           };
         }
+      };
+    }
+    {
+      // Fork (docs/hidden-chats.md): a hidden chat's id answers "not found", and results leave
+      // hidden chats out and cut links to them. Wraps host routing, so remote results pass it too.
+      const visibleOnly = handler;
+      handler = async (input, context) => {
+        const requested = typeof input?.agentId === "string" ? input.agentId.trim() : "";
+        if (requested && agentView.hides(requested)) {
+          throw new PaseoToolInputError(`Agent ${requested} not found`);
+        }
+        const drafted = name === "send_agent_prompt" ? await draftHiddenSend(input) : null;
+        if (drafted) return drafted;
+        const result = await visibleOnly(input, context);
+        return result.structuredContent === undefined
+          ? result
+          : {
+              ...result,
+              structuredContent: scrubHiddenAgents(result.structuredContent, agentView),
+            };
       };
     }
     const compactor = TOOL_COMPACTORS[name];
@@ -2115,6 +2192,7 @@ function createToolCatalog(
         manager: agentManager,
         storage: agentStorage,
         workspaces: workspaceRegistry,
+        view: agentView,
         resolveProjectPlacement: async (workspaceId) => {
           const workspace = await workspaceRegistry.get(workspaceId);
           if (!workspace) return null;
@@ -4941,6 +5019,14 @@ function createToolCatalog(
       }).catch((error: unknown) => {
         throw new PaseoToolInputError(error instanceof Error ? error.message : String(error));
       });
+      // Fork (docs/hidden-chats.md): a hidden chat's answer to a visible chat waits for the owner.
+      if (leavesOwnerDraft(agentId)) {
+        await agentManager.addOwnerDraft(agentId, permissionAnswerDraft({ answers, response }));
+        return {
+          content: [{ type: "text", text: OWNER_DRAFT_GUIDANCE }],
+          structuredContent: ensureValidJson({ success: true }),
+        };
+      }
       await respondToAgentPermission({
         agentManager,
         agentId,

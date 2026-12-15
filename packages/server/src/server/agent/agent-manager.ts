@@ -120,6 +120,7 @@ import {
 } from "./text-questions.js";
 import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
 import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
+import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
 import {
@@ -237,6 +238,21 @@ const STORED_AGENT_CAPABILITIES: AgentCapabilityFlags = {
 interface ReplyCursor {
   epoch: string;
   seq: number;
+}
+
+/** Writes a hidden-chats patch (docs/hidden-chats.md); false and empty values leave no key. */
+function applyHiddenChatPatch<
+  T extends { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] },
+>(target: T, patch: { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] }): T {
+  if (patch.hiddenFromAgents !== undefined) {
+    if (patch.hiddenFromAgents) target.hiddenFromAgents = true;
+    else delete target.hiddenFromAgents;
+  }
+  if (patch.ownerDrafts !== undefined) {
+    if (patch.ownerDrafts.length > 0) target.ownerDrafts = patch.ownerDrafts;
+    else delete target.ownerDrafts;
+  }
+  return target;
 }
 
 // Messages other agents send arrive as user messages too; only the user's own words answer.
@@ -426,6 +442,8 @@ interface ResumeAgentOptions {
   background?: boolean;
   attention?: AttentionState;
   pausedAt?: string;
+  /** Fork (docs/hidden-chats.md): a new agent made from a hidden chat starts hidden. */
+  hiddenFromAgents?: boolean;
   openQuestions?: AgentOpenQuestion[];
   ownerTodos?: AgentOwnerTodo[];
   ownerTodosDone?: string[];
@@ -714,6 +732,8 @@ export interface CreateAgentOptions {
   owner?: AgentOwner;
   /** Background agents stay out of discovery, tabs, tracks and attention. Fixed at creation. */
   background?: boolean;
+  /** Fork (docs/hidden-chats.md): the chat starts hidden from every agent. */
+  hiddenFromAgents?: boolean;
   /** Run as a one-shot answer with no tools; see `AgentCreateSessionOptions.toolless`. */
   toolless?: boolean;
 }
@@ -961,6 +981,16 @@ interface ManagedAgentBase {
    * refuses. Persisted with the record; absent when not paused.
    */
   pausedAt?: string;
+  /**
+   * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. A filter only: the
+   * id, parent and labels never change, so showing it again restores everything. Persisted.
+   */
+  hiddenFromAgents?: boolean;
+  /**
+   * Fork (docs/hidden-chats.md): messages hidden chats left for the owner to send to this chat,
+   * oldest first, until the app puts them into its message box. Persisted; absent = none.
+   */
+  ownerDrafts?: AgentOwnerDraft[];
   /**
    * ❓ questions from the agent's replies that no user message has answered yet, oldest first
    * (see text-questions.ts). Persisted with the record; absent means none.
@@ -2837,6 +2867,7 @@ export class AgentManager {
       workspaceId: options.workspaceId,
       owner: options.owner,
       background: options.background,
+      ...(options.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       launchEnv: options.env ? { ...options.env } : undefined,
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
@@ -2977,6 +3008,8 @@ export class AgentManager {
             openQuestions: record.openQuestions,
             ownerTodos: record.ownerTodos,
             ownerTodosDone: record.ownerTodosDone,
+            hiddenFromAgents: record.hiddenFromAgents,
+            ownerDrafts: record.ownerDrafts,
             storedRuntimeInfo: record.runtimeInfo,
           }
         : {}),
@@ -3008,6 +3041,8 @@ export class AgentManager {
       workspaceId: source.workspaceId,
       labels: forkLabels(source.labels),
       ...(input.title ? { initialTitle: input.title } : {}),
+      // Fork (docs/hidden-chats.md): a copy of a hidden chat is hidden too.
+      ...(source.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
     });
   }
 
@@ -3041,7 +3076,12 @@ export class AgentManager {
       forked.persistence,
       forkSessionConfig(source, input.title),
       undefined,
-      { workspaceId: source.workspaceId, labels: forkLabels(source.labels) },
+      {
+        workspaceId: source.workspaceId,
+        labels: forkLabels(source.labels),
+        // Fork (docs/hidden-chats.md): a copy of a hidden chat is hidden too.
+        ...(source.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      },
     );
     return {
       agent,
@@ -3363,9 +3403,13 @@ export class AgentManager {
       },
       raw.storedTitle,
     );
+    // Fork (docs/hidden-chats.md): a provider switch keeps the chat hidden and its drafts.
+    const hiddenSource = existingLive ?? storedRecord;
     return {
       ...raw,
       persistedTitle,
+      hiddenFromAgents: hiddenSource?.hiddenFromAgents,
+      ownerDrafts: hiddenSource?.ownerDrafts,
     };
   }
 
@@ -3688,6 +3732,8 @@ export class AgentManager {
         lastUserMessageAt: source.lastUserMessageAt,
         initialTitle: source.persistedTitle,
         previousSessions,
+        hiddenFromAgents: source.hiddenFromAgents,
+        ownerDrafts: source.ownerDrafts,
         restoring: true,
       });
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -3884,6 +3930,8 @@ export class AgentManager {
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
         attention: preservedAttention,
         pausedAt: existing.pausedAt,
+        hiddenFromAgents: existing.hiddenFromAgents,
+        ownerDrafts: existing.ownerDrafts,
         openQuestions: existing.openQuestions,
         ownerTodos: existing.ownerTodos,
         ownerTodosDone: existing.ownerTodosDone,
@@ -4607,6 +4655,8 @@ export class AgentManager {
         attention,
         internal: record.internal,
         pausedAt: record.pausedAt,
+        hiddenFromAgents: record.hiddenFromAgents,
+        ownerDrafts: record.ownerDrafts,
         openQuestions: record.openQuestions,
         ownerTodos: record.ownerTodos,
         ownerTodosDone: record.ownerTodosDone,
@@ -4944,6 +4994,77 @@ export class AgentManager {
       }
       if (Boolean(agent.pausedAt) === paused) return false;
       agent.pausedAt = pausedAt;
+      await this.persistSnapshot(agent);
+      this.emitState(agent, { persist: false });
+      return true;
+    });
+  }
+
+  /**
+   * Hides the chat from every agent, or shows it again (docs/hidden-chats.md). Only the flag
+   * changes: id, parent, labels and subscriptions stay, so showing it restores the old identity.
+   * Works on a stored-only agent too. Returns false when nothing changed.
+   */
+  async setHiddenFromAgents(agentId: string, hidden: boolean): Promise<boolean> {
+    return await this.updateHiddenChatFields(agentId, (current) =>
+      Boolean(current.hiddenFromAgents) === hidden ? null : { hiddenFromAgents: hidden },
+    );
+  }
+
+  /**
+   * Leaves text for the owner to send to this chat (docs/hidden-chats.md): it waits on the
+   * agent until the app puts it into the chat's message box. Drafts pile up oldest first; none
+   * replaces another. Returns the new draft.
+   */
+  async addOwnerDraft(agentId: string, text: string): Promise<AgentOwnerDraft> {
+    const draft: AgentOwnerDraft = {
+      id: randomUUID(),
+      text,
+      createdAt: new Date().toISOString(),
+    };
+    await this.updateHiddenChatFields(agentId, (current) => ({
+      ownerDrafts: [...(current.ownerDrafts ?? []), draft],
+    }));
+    return draft;
+  }
+
+  /** Forgets drafts the app put into the message box. Unknown ids are ignored. */
+  async takeOwnerDrafts(agentId: string, draftIds: readonly string[]): Promise<boolean> {
+    const taken = new Set(draftIds);
+    return await this.updateHiddenChatFields(agentId, (current) => {
+      const drafts = current.ownerDrafts ?? [];
+      const kept = drafts.filter((draft) => !taken.has(draft.id));
+      return kept.length === drafts.length ? null : { ownerDrafts: kept };
+    });
+  }
+
+  private async updateHiddenChatFields(
+    agentId: string,
+    change: (current: {
+      hiddenFromAgents?: boolean;
+      ownerDrafts?: AgentOwnerDraft[];
+    }) => { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] } | null,
+  ): Promise<boolean> {
+    return await this.runLifecycleMutation(agentId, async () => {
+      const agent = this.agents.get(agentId);
+      if (!agent) {
+        const registry = this.requireRegistry();
+        const record = await registry.get(agentId);
+        if (!record || record.internal) throw new Error(`Agent not found: ${agentId}`);
+        const patch = change(record);
+        if (!patch) return false;
+        const nextRecord: StoredAgentRecord = applyHiddenChatPatch(
+          { ...record, updatedAt: this.nextStoredUpdatedAt(record) },
+          patch,
+        );
+        await registry.upsert(nextRecord);
+        this.dispatchStoredAgentState(nextRecord);
+        return true;
+      }
+      if (agent.internal) throw new Error(`Agent not found: ${agentId}`);
+      const patch = change(agent);
+      if (!patch) return false;
+      applyHiddenChatPatch(agent, patch);
       await this.persistSnapshot(agent);
       this.emitState(agent, { persist: false });
       return true;
@@ -7763,6 +7884,8 @@ export class AgentManager {
       lastSettledTurnId?: string | null;
       attention?: AttentionState;
       pausedAt?: string;
+      hiddenFromAgents?: boolean;
+      ownerDrafts?: AgentOwnerDraft[];
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
@@ -8097,6 +8220,8 @@ export class AgentManager {
           workspaceId?: string;
           owner?: AgentOwner;
           pausedAt?: string;
+          hiddenFromAgents?: boolean;
+          ownerDrafts?: AgentOwnerDraft[];
           openQuestions?: AgentOpenQuestion[];
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
@@ -8152,6 +8277,8 @@ export class AgentManager {
       background: params.background,
       ...agentEntityData(options),
       pausedAt: options.pausedAt,
+      hiddenFromAgents: options.hiddenFromAgents,
+      ownerDrafts: options.ownerDrafts,
       openQuestions: options.openQuestions,
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,

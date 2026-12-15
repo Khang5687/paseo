@@ -225,6 +225,13 @@ import {
   SpendWarningConfigSchema,
 } from "./spend/schemas.js";
 import {
+  AgentHiddenSetRequestSchema,
+  AgentHiddenSetResponseSchema,
+  AgentOwnerDraftSchema,
+  AgentOwnerDraftsTakeRequestSchema,
+  AgentOwnerDraftsTakeResponseSchema,
+} from "./hidden-chats/schemas.js";
+import {
   UsageStoreGetReportRequestSchema,
   UsageStoreGetReportResponseSchema,
 } from "./usage-store/schemas.js";
@@ -1350,6 +1357,12 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
   // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
   pausedAt: z.string().optional(),
+  // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
+  // agent (docs/hidden-chats.md). Absent = visible.
+  hiddenFromAgents: z.boolean().optional(),
+  // COMPAT(hiddenChats): fork. Messages hidden chats left for the owner to send here, oldest
+  // first. The app puts them into the chat's message box. Absent = none.
+  ownerDrafts: z.array(AgentOwnerDraftSchema).optional(),
   // Private helper marker, retained for exact-ID snapshots and older wire messages.
   internal: z.boolean().optional(),
   // Background agent: hidden from default discovery, tabs, tracks and notifications.
@@ -2615,6 +2628,9 @@ export const CreateAgentRequestMessageSchema = z.object({
   // The created agent is a background agent. A workspace this request creates inherits it.
   // Omitted on agent-scoped creation, the caller agent's own value applies.
   background: z.boolean().optional(),
+  // COMPAT(hiddenChats): fork, sent only to hosts with `features.hiddenChats`. The new chat
+  // starts hidden from every agent (docs/hidden-chats.md).
+  hiddenFromAgents: z.boolean().optional(),
   labels: z.record(z.string(), z.string()).default({}),
   metadata: EntityMetadataSchema.optional(),
   requestId: z.string(),
@@ -5274,6 +5290,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportRequestSchema,
   AgentPauseSetRequestSchema,
   UsageStoreGetReportRequestSchema,
+  AgentHiddenSetRequestSchema,
+  AgentOwnerDraftsTakeRequestSchema,
 ]);
 
 export type SessionInboundMessage = z.infer<typeof SessionInboundMessageSchema>;
@@ -5941,6 +5959,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
+        // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
+        // hiddenFromAgents) and owner drafts from hidden chats (agent.owner_drafts.take).
+        hiddenChats: z.boolean().optional(),
         // COMPAT(usageStore): fork. Daemon reads the usage store (usage_store.get_report) for the
         // Agent usage page. Sent only while the store file exists on the host.
         usageStore: z.boolean().optional(),
@@ -10442,6 +10463,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportResponseSchema,
   AgentPauseSetResponseSchema,
   UsageStoreGetReportResponseSchema,
+  AgentHiddenSetResponseSchema,
+  AgentOwnerDraftsTakeResponseSchema,
 ]);
 
 export type SessionOutboundMessage = z.infer<typeof SessionOutboundMessageSchema>;
