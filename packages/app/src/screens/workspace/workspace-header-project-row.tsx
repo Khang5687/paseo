@@ -3,6 +3,8 @@ import { StyleSheet } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HostBadge } from "@/hosts/host-badge";
 import { useHostBadges } from "@/hosts/use-host-badges";
+import { HiddenFromAgentsMark } from "@/hidden-chats/hidden-chat-ui";
+import { useIsChatHiddenFromAgents } from "@/hidden-chats/use-hidden-chat";
 
 /**
  * Which project the workspace belongs to, and which machine it runs on. A workspace with no project
@@ -13,20 +15,27 @@ import { useHostBadges } from "@/hosts/use-host-badges";
  * badge is closed. It still follows the host's own badge setting, so a purely local setup stays
  * quiet. A project name that only repeats the workspace name is dropped on wide, where the two sit
  * side by side, and kept on compact, where the line exists for the host anyway.
+ *
+ * The open chat, when hidden from agents, ends the line with the crossed-out eye: worded on wide,
+ * the eye alone on compact, where the line is short.
  */
 export function WorkspaceHeaderProjectRow({
   subtitle,
   isSubtitleDistinct,
   serverId,
+  activeAgentId = null,
 }: {
   subtitle: string | null;
   isSubtitleDistinct: boolean;
   serverId: string;
+  /** The chat in the active tab, if any. */
+  activeAgentId?: string | null;
 }) {
   const isCompact = useIsCompactFormFactor();
   const hostBadge = useHostBadges({ enabled: isCompact }).get(serverId) ?? null;
+  const hidden = useIsChatHiddenFromAgents(serverId, activeAgentId);
   const showProject = subtitle !== null && (isSubtitleDistinct || isCompact);
-  if (!showProject && !hostBadge) {
+  if (!showProject && !hostBadge && !hidden) {
     return null;
   }
   return (
@@ -42,6 +51,14 @@ export function WorkspaceHeaderProjectRow({
       ) : null}
       {showProject && hostBadge ? <Text style={styles.separator}>·</Text> : null}
       {hostBadge ? <HostBadge badge={hostBadge} /> : null}
+      {hidden ? (
+        <HiddenFromAgentsMark
+          serverId={serverId}
+          agentId={activeAgentId}
+          variant={isCompact ? "icon" : "badge"}
+          testID="workspace-header-hidden-from-agents"
+        />
+      ) : null}
     </View>
   );
 }

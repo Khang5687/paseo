@@ -107,6 +107,7 @@ export function normalizeWorkspaceDraftTabSetup(
     ),
     providerOptions: isPlainRecord(record.providerOptions) ? { ...record.providerOptions } : {},
     ...(systemPrompt ? { systemPrompt } : {}),
+    ...(record.hiddenFromAgents === true ? { hiddenFromAgents: true } : {}),
   };
 }
 
@@ -226,6 +227,7 @@ function workspaceDraftTabSetupsEqual(
     left.model === right.model &&
     left.thinkingOptionId === right.thinkingOptionId &&
     (left.systemPrompt ?? null) === (right.systemPrompt ?? null) &&
+    (left.hiddenFromAgents === true) === (right.hiddenFromAgents === true) &&
     recordsShallowEqual(left.providerOptions, right.providerOptions)
   );
 }
