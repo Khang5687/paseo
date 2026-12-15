@@ -63,6 +63,8 @@ export interface CreateAgentFromSessionInput {
   config: AgentSessionConfig & LegacyFeatureValues;
   workspaceId: string;
   background: boolean;
+  /** Fork (docs/hidden-chats.md): start hidden from every agent. */
+  hiddenFromAgents?: boolean;
   initialPrompt?: string;
   source?: AgentPromptSource;
   clientMessageId?: string;
@@ -292,6 +294,7 @@ async function resolveSessionCreateAgent(
       ...(sessionConfig.internal ? { persistSession: false } : {}),
       workspaceId: requireResolvedWorkspaceId(workspaceId),
       background: input.background,
+      ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
     },
     prompt: hasPromptContent ? prompt : undefined,
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
@@ -372,6 +375,8 @@ async function resolveMcpCreateAgent(
       workspaceId: intent.workspaceId,
       owner: input.owner,
       background: inheritAgentBackground(input.background, parentAgent),
+      // Fork (docs/hidden-chats.md): what a hidden chat starts is hidden too, so no link leaks it.
+      ...(parentAgent?.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       env: input.env,
     },
     prompt: trimmedPrompt ? trimmedPrompt : undefined,

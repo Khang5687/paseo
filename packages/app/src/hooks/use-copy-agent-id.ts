@@ -41,12 +41,7 @@ export function useCopyThreadAgentId(
 ): (() => void) | undefined {
   const { t } = useTranslation();
   const copyAgentId = useCopyAgentId();
-  // Two primitive selectors: the picker's result object is new on every call.
-  const agentId = useSessionStore((state) =>
-    serverId && workspaceId
-      ? pickForThread(state.sessions, serverId, workspaceId)?.agentId
-      : undefined,
-  );
+  const agentId = useThreadRootAgentId(serverId, workspaceId);
   const rootCount = useSessionStore((state) =>
     serverId && workspaceId
       ? (pickForThread(state.sessions, serverId, workspaceId)?.rootCount ?? 0)
@@ -63,6 +58,22 @@ export function useCopyThreadAgentId(
     );
   }, [agentId, copyAgentId, rootCount, t]);
   return agentId ? copy : undefined;
+}
+
+/**
+ * The chat a sidebar thread row stands for: its most recently active root agent, or undefined
+ * while its workspace has none.
+ */
+export function useThreadRootAgentId(
+  serverId: string | undefined,
+  workspaceId: string | undefined,
+): string | undefined {
+  // A primitive selector: the picker's result object is new on every call.
+  return useSessionStore((state) =>
+    serverId && workspaceId
+      ? pickForThread(state.sessions, serverId, workspaceId)?.agentId
+      : undefined,
+  );
 }
 
 function pickForThread(

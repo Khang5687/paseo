@@ -324,6 +324,10 @@ normal behavior. Both flags are fixed at creation.
   that creates its workspace applies `background` to both the agent and the workspace. Explicit
   true or false always wins.
 
+Background is the opposite of a chat hidden from agents: background hides work from the owner's
+app, `hiddenFromAgents` hides a chat from agents while the owner keeps it. See
+[hidden-chats.md](hidden-chats.md).
+
 `AgentDirectory` (`packages/server/src/server/agent/directory.ts`) owns visibility for lists.
 Default workspace and agent lists, including History requests, exclude background work;
 `includeBackground` includes it. Exact-ID operations bypass discovery filtering. The app

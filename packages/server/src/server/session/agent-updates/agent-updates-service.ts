@@ -83,6 +83,11 @@ export interface AgentUpdatesServiceDeps {
     backgroundVisibility: BackgroundVisibility,
   ): Promise<boolean>;
   emit(message: SessionOutboundMessage): void;
+  /**
+   * Fork (docs/hidden-chats.md): chats this socket must not hear about. Their updates go to no
+   * subscription, not even as a remove, which would name them.
+   */
+  hides?(agentId: string): boolean;
   enrichAgentPayload(payload: AgentSnapshotPayload): Promise<AgentSnapshotPayload>;
   buildStoredAgentPayload(record: StoredAgentRecord): AgentSnapshotPayload;
   isProviderVisibleToClient(provider: string): boolean;
@@ -387,7 +392,7 @@ export function createAgentUpdatesService(deps: AgentUpdatesServiceDeps): AgentU
 
   async function publishPayload(payload: AgentSnapshotPayload): Promise<void> {
     const observers = [...subscriptions.values()];
-    if (observers.length === 0) return;
+    if (observers.length === 0 || deps.hides?.(payload.id)) return;
     const resolved = await resolvePlacement(payload.workspaceId);
     for (const sub of observers) {
       const matches =

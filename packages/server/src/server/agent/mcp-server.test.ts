@@ -315,6 +315,8 @@ function buildAgentManagerSpies() {
 
 function buildAgentStorageSpies() {
   return {
+    isHiddenFromAgents: vi.fn().mockReturnValue(false),
+    hasHiddenChats: vi.fn().mockReturnValue(false),
     get: vi.fn().mockResolvedValue(null),
     setTitle: vi.fn().mockResolvedValue(undefined),
     upsert: vi.fn().mockResolvedValue(undefined),
@@ -684,6 +686,12 @@ class BoundaryAgentManagerFake {
 }
 
 class BoundaryAgentStorageFake {
+  public isHiddenFromAgents(): boolean {
+    return false;
+  }
+  public hasHiddenChats(): boolean {
+    return false;
+  }
   public async listActive(): Promise<StoredAgentRecord[]> {
     return [];
   }

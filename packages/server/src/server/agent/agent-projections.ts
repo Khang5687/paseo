@@ -115,6 +115,7 @@ export function toStoredAgentRecord(
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
 }
 
@@ -189,6 +190,7 @@ export function toAgentPayload(
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
     ...projectChatPause(agent),
+    ...projectHiddenChat(agent),
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
@@ -382,6 +384,7 @@ export function buildStoredAgentPayload(
     ...visibilityFlags(record),
     labels: normalizeLabels(record.labels),
     ...projectChatPause(record),
+    ...projectHiddenChat(record),
     ...projectOpenQuestions(record.openQuestions),
     ...projectOwnerTodos(record.ownerTodos),
     metadata: record.metadata,
@@ -396,6 +399,18 @@ function projectChatPause(
   record: Pick<StoredAgentRecord, "pausedAt">,
 ): Pick<AgentSnapshotPayload, "pausedAt"> {
   return record.pausedAt ? { pausedAt: record.pausedAt } : {};
+}
+
+// Fork (docs/hidden-chats.md): hidden from agents, and drafts waiting for the owner.
+function projectHiddenChat(
+  record: Pick<StoredAgentRecord, "hiddenFromAgents" | "ownerDrafts">,
+): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
+  return {
+    ...(record.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(record.ownerDrafts?.length
+      ? { ownerDrafts: record.ownerDrafts.map((draft) => ({ ...draft })) }
+      : {}),
+  };
 }
 
 // An agent with nothing open carries no field, so old records and snapshots stay unchanged.

@@ -690,6 +690,49 @@ describe("AgentSubscriptions durable lifecycle", () => {
     );
   });
 
+  test("hiding a target ends the subscriptions of agents that lose sight of it, with the archive notice", async () => {
+    const h = createHarness();
+    const subs = h.makeSubscriptions();
+    activeInstances.push(subs);
+    await subs.start();
+
+    h.setRootWork("child", true);
+    for (const subscriberAgentId of ["parent", "peer", "hidden-sibling"]) {
+      await subs.subscribe({ subscriberAgentId, targetAgentId: "child", initiallyActive: true });
+    }
+    await subs.onAgentHidden({
+      agentId: "child",
+      title: "Child Worker",
+      wasActive: true,
+      sees: (subscriberAgentId) => subscriberAgentId === "hidden-sibling",
+    });
+
+    expect(subs.isSubscribed({ subscriberAgentId: "parent", targetAgentId: "child" })).toBe(false);
+    expect(subs.isSubscribed({ subscriberAgentId: "peer", targetAgentId: "child" })).toBe(false);
+    expect(subs.isSubscribed({ subscriberAgentId: "hidden-sibling", targetAgentId: "child" })).toBe(
+      true,
+    );
+    expect(h.delivered.map((notice) => notice.recipientId).toSorted()).toEqual(["parent", "peer"]);
+    for (const notice of h.delivered) {
+      expect(notice.source).toMatchObject({ kind: "agent-notification", event: "closed" });
+      expect(notice.text).toBe(
+        "Agent child (Child Worker) was archived.\n\nServer: srv_local\n\nYour subscription to this agent has been removed.",
+      );
+    }
+
+    // An idle target's subscribers lose the subscription silently, as on archive.
+    h.delivered.length = 0;
+    await subs.subscribe({ subscriberAgentId: "a", targetAgentId: "b", initiallyActive: false });
+    await subs.onAgentHidden({
+      agentId: "b",
+      title: "Idle B",
+      wasActive: false,
+      sees: () => false,
+    });
+    expect(subs.isSubscribed({ subscriberAgentId: "a", targetAgentId: "b" })).toBe(false);
+    expect(h.delivered).toHaveLength(0);
+  });
+
   test("daemon restart preserves subscription without replaying already-notified turn, and catches up missed turn", async () => {
     const h = createHarness();
     const first = h.makeSubscriptions();

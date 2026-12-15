@@ -48,6 +48,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/save-before-archive.md](docs/save-before-archive.md)           | Save before archive: the "save it first?" box, the host-side save and its 10-minute wait, "Not saved", check route             |
 | [docs/script-jobs.md](docs/script-jobs.md)                           | Script jobs: a long script as a chat pill with time left and its log, the death rule, the end push, agent steps                |
 | [docs/spend.md](docs/spend.md)                                       | Spend: what counts, counter resets, unknown cost, the spend warning and its one-per-window rule, Pause, check route            |
+| [docs/hidden-chats.md](docs/hidden-chats.md)                         | Hidden chats: out of sight of every agent, who counts as an agent, cut links, owner drafts, check route                        |
 | [docs/file-icons.md](docs/file-icons.md)                             | Material icon theme integration for the file explorer                                                                          |
 | [docs/offline-files.md](docs/offline-files.md)                       | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](docs/downloads.md)                               | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |

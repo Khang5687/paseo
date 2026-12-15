@@ -46,6 +46,7 @@ import {
 import { usePluginWorkspaceMenu } from "@/plugins";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { ChatSpendMenuItems, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
+import { ChatHiddenMenuItems } from "@/hidden-chats/hidden-chat-ui";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedArchive = withUnistyles(Archive);
@@ -223,6 +224,7 @@ export function WorkspaceHeaderMenuDesktop({
         pages={archivedAgents.pages}
       >
         <ChatSpendMenuItems chat={activeChat} />
+        <ChatHiddenMenuItems chat={activeChat} />
         <WorkspaceHeaderWorkspaceActionItems
           {...workspaceActions}
           archivedAgentsTrigger={archivedAgents.trigger}
@@ -390,6 +392,7 @@ export function WorkspaceHeaderMenuMobile({
         sheetTitle={t("workspace.header.actions.workspaceActions")}
       >
         <ChatSpendMenuItems chat={activeChat} />
+        <ChatHiddenMenuItems chat={activeChat} />
         {taskUrl ? (
           <DropdownMenuItem
             testID="workspace-header-open-task"

@@ -514,6 +514,7 @@ function WorkspaceHeaderTitleBar({
             subtitle={subtitle}
             isSubtitleDistinct={isSubtitleDistinct}
             serverId={normalizedServerId}
+            activeAgentId={activeChat?.agentId ?? null}
           />
         </View>
       )}
@@ -3205,6 +3206,7 @@ function WorkspaceScreenContent({
           subtitle={workspaceHeaderSubtitle}
           isSubtitleDistinct={isWorkspaceHeaderSubtitleDistinct}
           serverId={normalizedServerId}
+          activeAgentId={activeSpendChat?.agentId ?? null}
         >
           <WorkspaceHeaderMenuMobile
             pane={paneTabs?.actions.pane}

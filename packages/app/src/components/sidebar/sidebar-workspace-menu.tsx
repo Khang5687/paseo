@@ -21,7 +21,13 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useWorkspaceHasUnsentDraft } from "@/hooks/use-workspace-has-unsent-draft";
 import { useWorkspaceNoteBadge } from "@/notes/chat-badges-store";
 import { chatNoteBadgeLabels } from "@/components/sidebar/sidebar-note-badge";
-import { useCopyThreadAgentId } from "@/hooks/use-copy-agent-id";
+import { useCopyThreadAgentId, useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
+import {
+  HIDE_FROM_AGENTS_MENU_ICON,
+  SHOW_TO_AGENTS_MENU_ICON,
+} from "@/hidden-chats/hidden-chat-ui";
+import { useHiddenChatToggle } from "@/hidden-chats/use-hidden-chat";
+import { useSessionStore } from "@/stores/session-store";
 import { densityIconProps } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -196,6 +202,20 @@ function SidebarWorkspaceMenuItems({
 }: SidebarWorkspaceMenuItemsProps & { surface: MenuSurface }): ReactNode {
   const { t } = useTranslation();
   const copyAgentId = useCopyThreadAgentId(serverId, workspaceId);
+  const threadAgentId = useThreadRootAgentId(serverId, workspaceId);
+  // The confirm names the chat as its row does.
+  const rowName = useSessionStore((state) =>
+    serverId && workspaceId
+      ? (state.sessions[serverId]?.workspaces.get(workspaceId)?.name ?? null)
+      : null,
+  );
+  const hiddenChat = useHiddenChatToggle(
+    useMemo(
+      () => (serverId && threadAgentId ? { serverId, agentId: threadAgentId } : null),
+      [serverId, threadAgentId],
+    ),
+    rowName,
+  );
   const archiveTrailing = useMemo(
     () => (archiveShortcutKeys ? <Shortcut chord={archiveShortcutKeys} /> : null),
     [archiveShortcutKeys],
@@ -245,6 +265,16 @@ function SidebarWorkspaceMenuItems({
           onSelect={onRename}
         >
           {t("sidebar.workspace.actions.rename")}
+        </WorkspaceMenuItem>
+      ) : null}
+      {hiddenChat ? (
+        <WorkspaceMenuItem
+          surface={surface}
+          testID={`sidebar-workspace-menu-${hiddenChat.hidden ? "show-to-agents" : "hide-from-agents"}-${workspaceKey}`}
+          leading={hiddenChat.hidden ? SHOW_TO_AGENTS_MENU_ICON : HIDE_FROM_AGENTS_MENU_ICON}
+          onSelect={hiddenChat.toggle}
+        >
+          {hiddenChat.hidden ? t("hiddenChats.show") : t("hiddenChats.hide")}
         </WorkspaceMenuItem>
       ) : null}
       {onMarkAsRead ? (

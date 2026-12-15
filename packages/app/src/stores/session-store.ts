@@ -26,6 +26,7 @@ import {
 import type { PendingPermission } from "@/types/shared";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import type {
   AgentPermissionRequest,
   AgentOptionControl,
@@ -131,6 +132,10 @@ export interface Agent {
   todoProgress?: { completed: number; total: number };
   /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
   pausedAt?: string;
+  /** The owner hid this chat from every agent (docs/hidden-chats.md); absent when visible. */
+  hiddenFromAgents?: boolean;
+  /** Messages hidden chats left for the owner to send here, oldest first; absent when none. */
+  ownerDrafts?: AgentOwnerDraft[];
 }
 
 export type AgentOverlay = (agent: Agent) => Agent;

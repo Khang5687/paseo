@@ -20,6 +20,7 @@ import type { AgentSessionConfig } from "./agent-sdk-types.js";
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
 import { controlsFromFeatures } from "@getpaseo/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
+import { AgentOwnerDraftSchema } from "@getpaseo/protocol/hidden-chats/schemas";
 
 const SERIALIZABLE_CONFIG_SCHEMA = z
   .object({
@@ -126,6 +127,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused.
   pausedAt: z.string().optional(),
+  // Fork (docs/hidden-chats.md): hidden from every agent; absent = visible. Drafts hidden chats
+  // left for the owner to send here, oldest first; absent = none.
+  hiddenFromAgents: z.boolean().optional(),
+  ownerDrafts: z.array(AgentOwnerDraftSchema).optional(),
   background: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   /** Queued message IDs cleared by an archive whose durable store removal is not yet confirmed. */
@@ -338,6 +343,8 @@ export type AgentRecordChangeListener = (change: AgentRecordChange) => void;
 
 export class AgentStorage {
   private cache: Map<string, StoredAgentRecord> = new Map();
+  /** Fork (docs/hidden-chats.md): ids of cached records hidden from agents. */
+  private hiddenIds = new Set<string>();
   private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
   private pathById: Map<string, string> = new Map();
   private pathsById: Map<string, Set<string>> = new Map();
@@ -502,6 +509,29 @@ export class AgentStorage {
     if (latest) this.promptTimes.set(workspaceId, latest);
   }
 
+  /**
+   * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. Synchronous, from the
+   * record cache, so filters on hot paths stay cheap. False before the store has loaded.
+   */
+  isHiddenFromAgents(agentId: string): boolean {
+    return this.hiddenIds.has(agentId);
+  }
+
+  /** True when any chat is hidden; agent-facing filters skip all work otherwise. */
+  hasHiddenChats(): boolean {
+    return this.hiddenIds.size > 0;
+  }
+
+  private indexHidden(record: StoredAgentRecord): void {
+    if (record.hiddenFromAgents) this.hiddenIds.add(record.id);
+    else this.hiddenIds.delete(record.id);
+  }
+
+  /** The cached record's labels, read synchronously; undefined when unknown or not loaded. */
+  peekLabels(agentId: string): Record<string, string> | undefined {
+    return this.cache.get(agentId)?.labels;
+  }
+
   async get(agentId: string): Promise<StoredAgentRecord | null> {
     await this.load();
     return this.cache.get(agentId) ?? null;
@@ -627,6 +657,7 @@ export class AgentStorage {
 
     const previousRecord = this.cache.get(agentId) ?? null;
     this.cache.set(agentId, record);
+    this.indexHidden(record);
     this.indexOwner(record);
     this.pathById.set(agentId, nextPath);
     this.emitRecordChange({ previous: previousRecord, next: record });
@@ -672,6 +703,7 @@ export class AgentStorage {
     }
     const removed = this.cache.get(agentId) ?? null;
     this.cache.delete(agentId);
+    this.hiddenIds.delete(agentId);
     this.removeOwnerIndex(agentId);
     this.pathById.delete(agentId);
     this.pathsById.delete(agentId);
@@ -777,6 +809,7 @@ export class AgentStorage {
 
   private async doLoad(): Promise<void> {
     this.cache.clear();
+    this.hiddenIds.clear();
     this.pathById.clear();
     this.pathsById.clear();
     this.daemonAgentIdsByExecution.clear();
@@ -840,6 +873,7 @@ export class AgentStorage {
       if (!item) continue;
       const { record, filePath } = item;
       this.cache.set(record.id, record);
+      this.indexHidden(record);
       this.indexOwner(record);
       this.pathById.set(record.id, filePath);
       this.addIndexedPath(record.id, filePath);

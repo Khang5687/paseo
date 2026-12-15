@@ -105,6 +105,36 @@ describe("workspace utility panel identity", () => {
   );
 });
 
+describe("draft tab setup", () => {
+  const setup = {
+    provider: "claude",
+    cwd: "/repo",
+    modeId: null,
+    model: null,
+    thinkingOptionId: null,
+    providerOptions: {},
+  };
+
+  it("keeps hidden from agents through normalizing, so a retry starts the chat hidden", () => {
+    expect(
+      normalizeWorkspaceTabTarget({
+        kind: "draft",
+        draftId: "draft_1",
+        setup: { ...setup, hiddenFromAgents: true },
+      }),
+    ).toEqual({ kind: "draft", draftId: "draft_1", setup: { ...setup, hiddenFromAgents: true } });
+  });
+
+  it("treats a hidden and a visible draft setup as different targets", () => {
+    expect(
+      workspaceTabTargetsEqual(
+        { kind: "draft", draftId: "draft_1", setup: { ...setup, hiddenFromAgents: true } },
+        { kind: "draft", draftId: "draft_1", setup },
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("commit diff tab identity", () => {
   it("keys a commit diff tab by its sha", () => {
     expect(buildDeterministicWorkspaceTabId({ kind: "commit_diff", sha: "abc123" })).toBe(

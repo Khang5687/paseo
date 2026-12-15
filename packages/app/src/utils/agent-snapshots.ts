@@ -97,8 +97,19 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectHiddenChat(agent),
     ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
+  };
+}
+
+/** Hidden from agents, and the drafts hidden chats left for the owner (docs/hidden-chats.md). */
+function projectHiddenChat(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
+  return {
+    ...(agent.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(agent.ownerDrafts?.length ? { ownerDrafts: agent.ownerDrafts } : {}),
   };
 }
 
@@ -185,5 +196,8 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     todoProgress: snapshot.todoProgress,
     // COMPAT(spend): fork; absent on daemons without `features.spend`.
     pausedAt: snapshot.pausedAt,
+    // COMPAT(hiddenChats): fork; absent on daemons without `features.hiddenChats`.
+    hiddenFromAgents: snapshot.hiddenFromAgents === true,
+    ownerDrafts: snapshot.ownerDrafts,
   };
 }
