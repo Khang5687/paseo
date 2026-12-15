@@ -4,6 +4,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
+import { useSessionStore } from "@/stores/session-store";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
@@ -271,5 +273,33 @@ describe("useDraftAgentCreateFlow", () => {
       cwd: "/repo",
     });
     expect(onCreateSuccess).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves no empty user message in a chat made without a first message", async () => {
+    const serverId = "server-empty-first-message";
+    useSessionStore.getState().initializeSession(serverId, {} as DaemonClient, 1);
+    const attempt: DraftCreateAttempt = {
+      clientMessageId: "msg-empty",
+      text: "",
+      timestamp: new Date("2026-12-15T00:00:00.000Z"),
+    };
+    const { result } = renderHook(() =>
+      useDraftAgentCreateFlow({
+        draftId: "draft-empty",
+        getPendingServerId: () => serverId,
+        initialAttempt: attempt,
+        buildDraftAgent: (currentAttempt) => ({ currentAttempt }),
+        createRequest: async () => ({ agentId: "agent-empty", result: { id: "agent-empty" } }),
+        onCreateSuccess: () => undefined,
+      }),
+    );
+
+    await act(async () => {
+      await result.current.continueCreateFromAttempt({ attempt, cwd: "/repo" });
+    });
+
+    const session = useSessionStore.getState().sessions[serverId];
+    expect(session?.agentStreamTail.get("agent-empty") ?? []).toEqual([]);
+    expect(session?.agentStreamHead.get("agent-empty") ?? []).toEqual([]);
   });
 });

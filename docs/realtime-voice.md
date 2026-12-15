@@ -18,7 +18,9 @@ The new-chat screen shows the Voice mode disc beside Send while the message box 
 
 A chat made this way that you leave while it is still empty is archived on its own, together with the workspace the tap made for it (a worktree goes the way an archived worktree always goes). "Leave" means it is no longer on screen and voice is no longer on for it. One user message or one row of agent output and it is kept for good. The mark lives in the app (`packages/app/src/voice/voice-started-chats.ts`), because only the app knows which chat is on screen. Killing the app drops the mark, which at worst leaves one empty chat behind. When the tap reused an existing worktree, only the chat is archived, never the workspace.
 
-Check route: run an isolated dev daemon with voice on, open the web app at 390×844, tap New chat, then the Voice mode disc. The chat opens with the voice panel. End voice and go back to New chat without talking: the chat and its workspace leave the sidebar (`paseo ls -a --json` shows it archived). Repeat, say one sentence, then leave: the chat stays.
+The new chat starts with no first message, so it shows no user bubble. `create-flow.ts` skips the optimistic first-message row for an empty attempt: the host never confirms a message it was not sent, so that row would stay as an empty bubble, and would count as content and keep the chat.
+
+Check route: start an isolated daemon (own `PASEO_HOME`, `PASEO_VOICE_MODE_ENABLED=1`, `PASEO_LOCAL_MODELS_DIR=$HOME/.paseo/models/local-speech`, `PASEO_CORS_ORIGINS` for the Metro port), register a project (`paseo project create <dir> --host <daemon>`), and open Metro web in Chromium at 390×844 with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<silent wav>`. Tap the Voice mode disc beside Send: the chat opens empty with the voice panel. Tap End voice, then the sidebar's New workspace: the workspace leaves the sidebar and `paseo ls -a --json` shows the agent with `archivedAt` set. Repeat, but after End voice type and send one message, then leave: the workspace stays. Pick Terminal under What to launch: no disc.
 
 ## When the mic listens
 
