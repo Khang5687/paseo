@@ -70,6 +70,9 @@ import { useActionHandler, useActionScope } from "@/actions";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
+import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
+import { useVoiceOptional } from "@/contexts/voice-context";
+import { startVoiceInNewChat } from "@/voice/voice-started-chats";
 import {
   getHostProjectId,
   getWorktreeSupportForHostProject,
@@ -358,6 +361,8 @@ interface CreateChatAgentInput {
     composerStateRequired: string;
     selectModel: string;
   };
+  /** Runs once the agent exists, with whether the screen moved to it. */
+  onAgentCreated?: (agent: AgentSnapshotPayload, outcome: SubmitOutcome) => void;
 }
 
 function buildWorkspaceDraftSetupFromComposer(input: {
@@ -417,6 +422,20 @@ function runCreateChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome>
   return runSlotSubmission(buildSubmissionSlot(input), () => createWorkspaceChatAgent(input));
 }
 
+// Only the agent's message carries the spoken-input tag; the workspace name uses `prompt`.
+// An empty draft (the Voice mode disc) starts the agent with no first message at all.
+function initialAgentStart(input: {
+  text: string;
+  spoken: Parameters<typeof agentMessageText>[1];
+  hiddenFromAgents: boolean | undefined;
+}): { initialPrompt?: string; hiddenFromAgents?: true } {
+  const initialPrompt = agentMessageText(input.text, input.spoken);
+  return {
+    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(initialPrompt ? { initialPrompt } : {}),
+  };
+}
+
 async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome> {
   const { payload, composerState, ensureWorkspace, serverId, clearDraft } = input;
   const clearConsumedDraft = captureWorkspaceDraftCleanup(input);
@@ -464,9 +483,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
         : {}),
     },
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
-    // Only the agent's message carries the spoken-input tag; the workspace name uses `prompt`.
-    initialPrompt: agentMessageText(text, spoken),
+    ...initialAgentStart({ text, spoken, hiddenFromAgents: input.hiddenFromAgents }),
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
@@ -524,14 +541,16 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   };
   // A retry after a failed agent start belongs to the ready workspace's draft, not to this creation.
   const agentCreation = { result: Promise.resolve().then(() => execute()) };
+  let agent: AgentSnapshotPayload;
   try {
-    await agentCreation.result;
+    agent = await agentCreation.result;
   } catch (error) {
     // Once handed off to the workspace draft tab, that tab owns surfacing agent startup errors.
     if (delivery.outcome === "navigated") return delivery.outcome;
     throw error;
   }
   if (delivery.outcome === "background") clearConsumedDraft();
+  input.onAgentCreated?.(agent, delivery.outcome);
   return delivery.outcome;
 }
 
@@ -1393,13 +1412,14 @@ export function NewWorkspaceScreen({
     ],
   );
 
-  const handleSubmitNewWorkspace = useCallback(
-    async (payload: MessagePayload) => {
+  const submitNewWorkspace = useCallback(
+    async (payload: MessagePayload, onAgentCreated?: CreateChatAgentInput["onAgentCreated"]) => {
       try {
         setErrorMessage(null);
         await composerState?.persistFormPreferences();
         await updateFormPreferences({ launchTarget });
-        if (isEmptyWorkspaceSubmission(payload)) {
+        // The Voice mode disc sends an empty draft too, but always wants a chat in the workspace.
+        if (!onAgentCreated && isEmptyWorkspaceSubmission(payload)) {
           setPendingAction("empty");
           let outcome: SubmitOutcome = "background";
           await runCreateEmptyWorkspace({
@@ -1442,6 +1462,7 @@ export function NewWorkspaceScreen({
             composerStateRequired: t("newWorkspace.errors.composerStateRequired"),
             selectModel: t("newWorkspace.errors.selectModel"),
           },
+          onAgentCreated,
         });
         if (outcome === "background") {
           setPendingAction(null);
@@ -1476,6 +1497,45 @@ export function NewWorkspaceScreen({
       withConnectedClient,
     ],
   );
+
+  const handleSubmitNewWorkspace = useCallback(
+    (payload: MessagePayload) => submitNewWorkspace(payload),
+    [submitNewWorkspace],
+  );
+
+  const startVoice = useVoiceOptional()?.startVoice;
+  const isVoiceUnavailable = useSessionStore(
+    (state) =>
+      resolveVoiceUnavailableMessage({
+        serverInfo: state.sessions[selectedServerId]?.serverInfo,
+        mode: "voice",
+      }) !== null,
+  );
+  // The Voice mode disc: makes the chat with no first message, then starts voice in it. A chat
+  // left empty is archived by VoiceStartedChatsCleanup.
+  const handleStartVoiceChat = useCallback(() => {
+    if (!startVoice) return;
+    void submitNewWorkspace(
+      { text: "", attachments: [], cwd: workingDirectory ?? "" },
+      (agent, outcome) =>
+        startVoiceInNewChat({
+          serverId: selectedServerId,
+          agentId: agent.id,
+          // A chosen existing worktree holds earlier work; leave its workspace alone.
+          workspaceId: existingWorktreePath ? null : (agent.workspaceId ?? null),
+          opened: outcome === "navigated",
+          startVoice,
+          onError: (error) => toast.error(toErrorMessage(error)),
+        }),
+    );
+  }, [
+    existingWorktreePath,
+    selectedServerId,
+    startVoice,
+    submitNewWorkspace,
+    toast,
+    workingDirectory,
+  ]);
 
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
@@ -1727,6 +1787,8 @@ export function NewWorkspaceScreen({
       commandDraft={composerState?.commandDraft}
       agentControls={agentControlsWithDisabled}
       error={errorMessage}
+      onStartVoiceChat={startVoice ? handleStartVoiceChat : undefined}
+      isStartVoiceChatDisabled={isVoiceUnavailable || isSubmissionInFlight}
     />
   );
   return (

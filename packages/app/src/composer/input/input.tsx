@@ -110,6 +110,7 @@ import { InlineRefBackdrop } from "./inline-ref-backdrop";
 import { createStore, type StoreApi } from "zustand/vanilla";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { pasteLinkedClipboardText } from "@/composer/pasted-text";
+import { type PrimaryActionKind, showsVoiceModeBesidePrimary } from "@/composer/voice-mode-offer";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
 import {
   EditingTextInput,
@@ -1009,8 +1010,6 @@ function SendButtonTooltip({
     </Tooltip>
   );
 }
-
-type PrimaryActionKind = "send" | "active" | "voiceMode" | "none";
 
 function hasSendableComposerContent(input: {
   hasText: boolean;
@@ -2135,16 +2134,22 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       ],
     );
 
+    const hasSendableContent = hasSendableComposerContent({
+      hasText: hasLiveText,
+      attachments,
+      hasExternalContent,
+    });
     const primaryActionKind = resolvePrimaryActionKind({
-      hasSendableContent: hasSendableComposerContent({
-        hasText: hasLiveText,
-        attachments,
-        hasExternalContent,
-      }),
+      hasSendableContent,
       allowEmptySubmit,
       isAgentRunning,
       isSubmitLoading,
       offersVoiceMode: voiceModeContent != null,
+    });
+    const voiceModeBesidePrimary = showsVoiceModeBesidePrimary({
+      primaryActionKind,
+      allowEmptySubmit,
+      hasSendableContent,
     });
     const { canPressLoadingButton, isSendButtonDisabled, defaultActionQueues } =
       computeSendButtonState({
@@ -2537,8 +2542,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
                 voiceMuteToggleKeys={voiceMuteToggleKeys}
                 dictationToggleKeys={dictationToggleKeys}
               />
-              {/* A run takes the trailing disc for Stop; voice mode stays reachable beside it. */}
-              {primaryActionKind === "active" ? voiceModeContent : null}
+              {/* Stop, or the new-chat screen's Send, takes the trailing disc; voice mode stays beside it. */}
+              {voiceModeBesidePrimary ? voiceModeContent : null}
               <View style={styles.trailingDisc}>{sendButton}</View>
             </View>
           </View>
@@ -2568,7 +2573,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voiceMuteToggleKeys,
         dictationToggleKeys,
         sendButton,
-        primaryActionKind,
+        voiceModeBesidePrimary,
         voiceModeContent,
       ],
     );

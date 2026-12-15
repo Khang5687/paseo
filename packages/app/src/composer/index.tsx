@@ -118,6 +118,7 @@ import {
   type AttachmentPersister,
 } from "@/composer/actions";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
+import { offersVoiceMode } from "@/composer/voice-mode-offer";
 import {
   inlineRefLabels,
   insertInlineRefTokens,
@@ -964,6 +965,13 @@ interface ComposerProps {
   topAccessory?: React.ReactNode;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
   error?: string | null;
+  /**
+   * Offers the Voice mode disc before the agent exists (the new-chat screen). The tap calls this,
+   * and the caller makes the chat and starts voice in it.
+   */
+  onStartVoiceChat?: () => void;
+  /** Dims that disc, for a host with voice turned off. */
+  isStartVoiceChatDisabled?: boolean;
 }
 
 const StableMessageInput = memo(MessageInput);
@@ -1103,7 +1111,7 @@ function ComposerCancelButton({
 interface ComposerVoiceModeButtonProps {
   glyph: ToolbarGlyph;
   handleToggleRealtimeVoice: () => void;
-  isConnected: boolean;
+  disabled: boolean;
   isVoiceSwitching: boolean;
   realtimeVoiceButtonStyle: (
     state: PressableStateCallbackType & { hovered?: boolean },
@@ -1112,19 +1120,10 @@ interface ComposerVoiceModeButtonProps {
   t: TFunction;
 }
 
-/** Whether voice mode is offered. It takes the trailing disc when idle, and sits beside Stop during a run. */
-function offersVoiceMode(input: {
-  isVoiceModeForAgent: boolean;
-  hasAgent: boolean;
-  showVoice: boolean;
-}): boolean {
-  return input.showVoice && !input.isVoiceModeForAgent && input.hasAgent;
-}
-
 function ComposerVoiceModeButton({
   glyph,
   handleToggleRealtimeVoice,
-  isConnected,
+  disabled,
   isVoiceSwitching,
   realtimeVoiceButtonStyle,
   voiceToggleKeys,
@@ -1157,7 +1156,7 @@ function ComposerVoiceModeButton({
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger
         onPress={handleToggleRealtimeVoice}
-        disabled={!isConnected || isVoiceSwitching}
+        disabled={disabled}
         accessibilityLabel={t("composer.voice.enableVoiceMode")}
         accessibilityRole="button"
         style={realtimeVoiceButtonStyle}
@@ -1275,6 +1274,8 @@ function ComposerContentImpl({
   submitLabel,
   placeholder,
   topAccessory,
+  onStartVoiceChat,
+  isStartVoiceChatDisabled = false,
 }: ComposerContentProps) {
   const mode = resolveComposerInputMode(inputMode);
   const { t } = useTranslation();
@@ -2305,6 +2306,10 @@ function ComposerContentImpl({
   const isVoiceModeForAgent = resolveIsVoiceModeForAgent(voice, serverId, agentId);
 
   const handleToggleRealtimeVoice = useCallback(() => {
+    if (!hasAgent && onStartVoiceChat) {
+      onStartVoiceChat();
+      return;
+    }
     attemptStartRealtimeVoice({
       voice,
       isConnected,
@@ -2313,7 +2318,7 @@ function ComposerContentImpl({
       agentId,
       toastErrorRef,
     });
-  }, [agentId, hasAgent, isConnected, serverId, voice]);
+  }, [agentId, hasAgent, isConnected, onStartVoiceChat, serverId, voice]);
 
   const handleRestoreQueuedMessage = useCallback(
     (message: RestoredQueuedMessage) => {
@@ -2375,7 +2380,8 @@ function ComposerContentImpl({
   );
 
   const isVoiceSwitching = voice?.isVoiceSwitching ?? false;
-  const voiceButtonDisabled = !isConnected || isVoiceSwitching;
+  const voiceButtonDisabled =
+    !isConnected || isVoiceSwitching || (!hasAgent && isStartVoiceChatDisabled);
   const realtimeVoiceButtonStyle = useCallback(
     (state: PressableStateCallbackType & { hovered?: boolean }) =>
       buildRealtimeVoiceButtonStyle(state.pressed, voiceButtonDisabled),
@@ -2410,13 +2416,14 @@ function ComposerContentImpl({
       offersVoiceMode({
         isVoiceModeForAgent,
         hasAgent,
+        startsNewChat: onStartVoiceChat !== undefined,
         showVoice: mode.showVoice,
       }) ? (
         <View style={styles.rightControls}>
           <ComposerVoiceModeButton
             glyph={toolbarGlyph}
             handleToggleRealtimeVoice={handleToggleRealtimeVoice}
-            isConnected={isConnected}
+            disabled={voiceButtonDisabled}
             isVoiceSwitching={isVoiceSwitching}
             realtimeVoiceButtonStyle={realtimeVoiceButtonStyle}
             voiceToggleKeys={voiceToggleKeys}
@@ -2428,11 +2435,12 @@ function ComposerContentImpl({
       toolbarGlyph,
       handleToggleRealtimeVoice,
       hasAgent,
-      isConnected,
       isVoiceModeForAgent,
       isVoiceSwitching,
       mode.showVoice,
+      onStartVoiceChat,
       realtimeVoiceButtonStyle,
+      voiceButtonDisabled,
       t,
       voiceToggleKeys,
     ],

@@ -12,6 +12,16 @@ Ending voice never cancels the run; only the agent's Stop does. Every voice-off 
 
 Check route: start a long mock run (`paseo run --provider mock --mode load-test`), open it on web at 390×844 and tap Enable Voice mode. The panel shows Black, mute, End voice, and the red Stop. Tap End voice: the panel closes and the agent stays `running` (`paseo ls -a --json`). Start voice again and tap Stop: the agent goes `idle`, voice stays on, and Stop leaves the panel. At desktop width, Ctrl+Shift+D twice turns voice on and off and the agent stays `running`.
 
+## Voice from the new-chat screen
+
+The new-chat screen shows the Voice mode disc beside Send while the message box is empty and What to launch is a chat. One tap makes the chat the way Send does (project, host, isolation, provider, model, mode), with no first message, opens it, and starts voice there (`handleStartVoiceChat` in `packages/app/src/screens/new-workspace-screen.tsx`). The disc is dimmed when the host has voice turned off, so the tap never makes a chat that cannot start voice.
+
+A chat made this way that you leave while it is still empty is archived on its own, together with the workspace the tap made for it (a worktree goes the way an archived worktree always goes). "Leave" means it is no longer on screen and voice is no longer on for it. One user message or one row of agent output and it is kept for good. The mark lives in the app (`packages/app/src/voice/voice-started-chats.ts`), because only the app knows which chat is on screen. Killing the app drops the mark, which at worst leaves one empty chat behind. When the tap reused an existing worktree, only the chat is archived, never the workspace.
+
+The new chat starts with no first message, so it shows no user bubble. `create-flow.ts` skips the optimistic first-message row for an empty attempt: the host never confirms a message it was not sent, so that row would stay as an empty bubble, and would count as content and keep the chat.
+
+Check route: start an isolated daemon (own `PASEO_HOME`, `PASEO_VOICE_MODE_ENABLED=1`, `PASEO_LOCAL_MODELS_DIR=$HOME/.paseo/models/local-speech`, `PASEO_CORS_ORIGINS` for the Metro port), register a project (`paseo project create <dir> --host <daemon>`), and open Metro web in Chromium at 390×844 with `--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<silent wav>`. Tap the Voice mode disc beside Send: the chat opens empty with the voice panel. Tap End voice, then the sidebar's New workspace: the workspace leaves the sidebar and `paseo ls -a --json` shows the agent with `archivedAt` set. Repeat, but after End voice type and send one message, then leave: the workspace stays. Pick Terminal under What to launch: no disc.
+
 ## When the mic listens
 
 The mic listen mode (Settings, Voice, "Mic") is "Always on" or "Wake word". Always on hears every word, as voice always did. Wake word sleeps the mic while the agent works, so road noise and side talk never become messages. The daemon owns the state (`mic-flow.ts`), because it already owns the VAD and turns:

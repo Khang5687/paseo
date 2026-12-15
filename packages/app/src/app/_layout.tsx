@@ -98,6 +98,7 @@ import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
 import { WorkspaceTabCloseErrorToasts } from "@/workspace-tabs/close";
 import { VoiceProvider } from "@/contexts/voice-context";
+import { VoiceStartedChatsCleanup } from "@/voice/voice-started-chats-cleanup";
 import {
   resolveStartupBlocker,
   resolveStartupNavigationReady,
@@ -689,6 +690,7 @@ function ProvidersWrapper({ children }: { children: ReactNode }) {
         <DesktopWindowControlsSync />
         <OfferLinkListener />
         <HostSessionManager />
+        <VoiceStartedChatsCleanup />
         <FaviconStatusSync />
         {children}
       </VoiceProvider>
