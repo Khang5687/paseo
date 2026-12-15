@@ -49,9 +49,11 @@ function createOmpChild(options?: {
       })}\n`,
     );
   }
-  // Like OMP 18.3.1+, answer the event filter Paseo sets at startup. Test handlers never see it.
+  // Like OMP 18.3.1+, answer the event filter Paseo sets at startup. Test handlers never see it;
+  // they see any later set_event_filter.
   onOmpCommand(child, (command) => {
-    if (command.type === "set_event_filter") {
+    if (command.type === "set_event_filter" && !startupEventFilterIds.has(child)) {
+      startupEventFilterIds.set(child, command.id);
       child.stdout.write(
         `${JSON.stringify({ id: command.id, type: "response", command: command.type, success: true })}\n`,
       );
@@ -59,6 +61,8 @@ function createOmpChild(options?: {
   });
   return child;
 }
+
+const startupEventFilterIds = new WeakMap<OmpChild, unknown>();
 
 const spawnedLaunches: OmpRuntimeLaunch[] = [];
 
@@ -108,7 +112,9 @@ function onOmpCommand(child: OmpChild, handler: (command: Record<string, unknown
 
 function onTestCommand(child: OmpChild, handler: (command: Record<string, unknown>) => void): void {
   onOmpCommand(child, (command) => {
-    if (command.type !== "set_event_filter") handler(command);
+    if (command.type !== "set_event_filter" || command.id !== startupEventFilterIds.get(child)) {
+      handler(command);
+    }
   });
 }
 
@@ -683,6 +689,28 @@ describe("OMP CLI runtime", () => {
 
     expect(commands.map(withoutRequestId)).toEqual([
       { type: "set_subagent_subscription", level: "events" },
+    ]);
+  });
+
+  test("wraps OMP event filter RPC commands", async () => {
+    const child = createOmpChild();
+    const commands: Record<string, unknown>[] = [];
+    replyToCommands(child, (command) => {
+      commands.push(command);
+      if (command.type === "set_event_filter") return { events: null, messageUpdates: "delta" };
+      return undefined;
+    });
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+
+    await expect(
+      session.setEventFilter({ events: null, messageUpdates: "delta" }),
+    ).resolves.toEqual({
+      events: null,
+      messageUpdates: "delta",
+    });
+
+    expect(commands.map(withoutRequestId)).toEqual([
+      { type: "set_event_filter", events: null, messageUpdates: "delta" },
     ]);
   });
 

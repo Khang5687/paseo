@@ -14,55 +14,20 @@ const withAndroidScroll = require("./modules/paseo-scroll/app.plugin");
 const withAndroidDisplayMetrics = require("./modules/paseo-display-metrics/app.plugin");
 const withAndroidSavedState = require("./modules/paseo-saved-state/app.plugin");
 const { getAppConfigVersion } = require("./native-release-version");
-const appVariant = process.env.APP_VARIANT ?? "production";
-const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
-const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
-const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
 
-const buildProfile = isFdroidBuild
-  ? {
-      androidPermissions: [
-        "RECORD_AUDIO",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
-      ],
-      cameraPlugins: [],
-      fdroidPlugins: [withFdroidAutolinking],
-      notificationPlugins: [],
-    }
-  : {
-      androidPermissions: [
-        "RECORD_AUDIO",
-        "android.permission.RECORD_AUDIO",
-        "android.permission.MODIFY_AUDIO_SETTINGS",
-        "CAMERA",
-        "android.permission.CAMERA",
-      ],
-      cameraPlugins: [
-        [
-          "expo-camera",
-          {
-            cameraPermission:
-              "Allow $(PRODUCT_NAME) to access your camera to scan pairing QR codes.",
-          },
-        ],
-      ],
-      fdroidPlugins: [],
-      notificationPlugins: [
-        [
-          "expo-notifications",
-          {
-            icon: "./assets/images/notification-icon.png",
-            color: "#20744A",
-          },
-        ],
-      ],
-    };
+function readTrimmedEnv(key) {
+  const value = process.env[key];
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 
 function resolveSecretFile(params) {
-  const fromEnv = process.env[params.envKey];
-  if (typeof fromEnv === "string" && fromEnv.trim().length > 0) {
-    return fromEnv.trim();
+  const fromEnv = readTrimmedEnv(params.envKey);
+  if (fromEnv) {
+    return fromEnv;
   }
 
   const fallbackAbsolutePath = path.resolve(__dirname, params.fallbackRelativePath);
@@ -73,37 +38,91 @@ function resolveSecretFile(params) {
   return undefined;
 }
 
-const variants = {
-  production: {
-    name: "Paseo",
-    packageId: "sh.paseo",
-    googleServicesFile: resolveSecretFile({
-      envKey: "GOOGLE_SERVICES_FILE_PROD",
-      fallbackRelativePath: "./.secrets/google-services.prod.json",
-    }),
-    googleServiceInfoPlist: resolveSecretFile({
-      envKey: "GOOGLE_SERVICE_INFO_PLIST_PROD",
-      fallbackRelativePath: "./.secrets/GoogleService-Info.prod.plist",
-    }),
-  },
-  development: {
-    name: "Paseo Debug",
-    packageId: "sh.paseo.debug",
-    googleServicesFile: resolveSecretFile({
-      envKey: "GOOGLE_SERVICES_FILE_DEBUG",
-      fallbackRelativePath: "./.secrets/google-services.debug.json",
-    }),
-    googleServiceInfoPlist: resolveSecretFile({
-      envKey: "GOOGLE_SERVICE_INFO_PLIST_DEBUG",
-      fallbackRelativePath: "./.secrets/GoogleService-Info.debug.plist",
-    }),
-  },
-};
+function resolveBuildProfile(isFdroidBuild) {
+  if (isFdroidBuild) {
+    return {
+      androidPermissions: [
+        "RECORD_AUDIO",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+      ],
+      cameraPlugins: [],
+      fdroidPlugins: [withFdroidAutolinking],
+      notificationPlugins: [],
+    };
+  }
 
-const variant = variants[appVariant] ?? variants.production;
-// Installing an APK sent to the phone needs REQUEST_INSTALL_PACKAGES. Google Play restricts that
-// permission, so only the debug variant declares it, never the store or F-Droid build.
-const installPackages = variant !== variants.production && !isFdroidBuild;
+  return {
+    androidPermissions: [
+      "RECORD_AUDIO",
+      "android.permission.RECORD_AUDIO",
+      "android.permission.MODIFY_AUDIO_SETTINGS",
+      "CAMERA",
+      "android.permission.CAMERA",
+    ],
+    cameraPlugins: [
+      [
+        "expo-camera",
+        {
+          cameraPermission: "Allow $(PRODUCT_NAME) to access your camera to scan pairing QR codes.",
+        },
+      ],
+    ],
+    fdroidPlugins: [],
+    notificationPlugins: [
+      [
+        "expo-notifications",
+        {
+          icon: "./assets/images/notification-icon.png",
+          color: "#20744A",
+        },
+      ],
+    ],
+  };
+}
+
+function resolveVariant(appVariant, isAndroidNightly) {
+  if (isAndroidNightly) {
+    return {
+      name: "Paseo Nightly",
+      packageId: "sh.paseo.nightly",
+      googleServicesFile: resolveSecretFile({
+        envKey: "GOOGLE_SERVICES_FILE_NIGHTLY",
+        fallbackRelativePath: "./.secrets/google-services.nightly.json",
+      }),
+      googleServiceInfoPlist: undefined,
+    };
+  }
+
+  const variants = {
+    production: {
+      name: "Paseo",
+      packageId: "sh.paseo",
+      googleServicesFile: resolveSecretFile({
+        envKey: "GOOGLE_SERVICES_FILE_PROD",
+        fallbackRelativePath: "./.secrets/google-services.prod.json",
+      }),
+      googleServiceInfoPlist: resolveSecretFile({
+        envKey: "GOOGLE_SERVICE_INFO_PLIST_PROD",
+        fallbackRelativePath: "./.secrets/GoogleService-Info.prod.plist",
+      }),
+    },
+    development: {
+      name: "Paseo Debug",
+      packageId: "sh.paseo.debug",
+      googleServicesFile: resolveSecretFile({
+        envKey: "GOOGLE_SERVICES_FILE_DEBUG",
+        fallbackRelativePath: "./.secrets/google-services.debug.json",
+      }),
+      googleServiceInfoPlist: resolveSecretFile({
+        envKey: "GOOGLE_SERVICE_INFO_PLIST_DEBUG",
+        fallbackRelativePath: "./.secrets/GoogleService-Info.debug.plist",
+      }),
+    },
+  };
+
+  return variants[appVariant] ?? variants.production;
+}
 
 // Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
 // Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
@@ -121,9 +140,56 @@ const forkEasProject = (() => {
   }
   return { projectId: parsed.projectId, owner: parsed.owner };
 })();
+const easProject = forkEasProject ?? {
+  projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+  owner: "getpaseo",
+};
+
+// Installing an APK sent to the phone needs REQUEST_INSTALL_PACKAGES. Google Play restricts that
+// permission, so only the debug variant declares it, never the store, Nightly or F-Droid build.
+function allowsApkInstall(variant, isFdroidBuild) {
+  return variant.packageId === "sh.paseo.debug" && !isFdroidBuild;
+}
+
+function withInstallPackages(permissions, installPackages) {
+  return installPackages
+    ? [...permissions, "android.permission.REQUEST_INSTALL_PACKAGES"]
+    : permissions;
+}
+
+// Fork-only: the fork build this APK is, so the app can tell when the update feed has a newer one
+// (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
+function resolveForkBuild() {
+  if (!process.env.PASEO_FORK_BUILD_SHA) return null;
+  return {
+    id: process.env.PASEO_FORK_BUILD_ID || null,
+    sha: process.env.PASEO_FORK_BUILD_SHA,
+    builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
+  };
+}
 
 module.exports = ({ config } = {}) => {
-  const appConfigVersion = getAppConfigVersion(config?.version ?? pkg.version);
+  const appVariant = process.env.APP_VARIANT ?? "production";
+  const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
+  const isWatchdogBuild = process.env.PASEO_WATCHDOG_BUILD === "1";
+  const isProfileBuild = process.env.PASEO_PROFILE_BUILD === "1";
+  const isIosNightly = process.env.PASEO_IOS_NIGHTLY === "1";
+  const isAndroidNightly = process.env.PASEO_ANDROID_NIGHTLY === "1";
+  const isMobileNightly = isIosNightly || isAndroidNightly;
+
+  const nightlyVersionInput = isMobileNightly
+    ? (readTrimmedEnv("PASEO_NIGHTLY_VERSION") ?? config?.version ?? pkg.version)
+    : (config?.version ?? pkg.version);
+  const nightlyCommit = readTrimmedEnv("PASEO_NIGHTLY_COMMIT");
+
+  const buildProfile = resolveBuildProfile(isFdroidBuild);
+  const variant = resolveVariant(appVariant, isAndroidNightly);
+  const installPackages = allowsApkInstall(variant, isFdroidBuild);
+  const appConfigVersion = getAppConfigVersion(nightlyVersionInput, {
+    iosNightly: isIosNightly,
+    androidNightly: isAndroidNightly,
+  });
+
   return {
     name: variant.name,
     slug: "voice-mobile",
@@ -148,7 +214,9 @@ module.exports = ({ config } = {}) => {
       ...(variant.googleServiceInfoPlist
         ? { googleServicesFile: variant.googleServiceInfoPlist }
         : {}),
-      ...(appConfigVersion.native ? { buildNumber: appConfigVersion.native.iosBuildNumber } : {}),
+      ...(appConfigVersion.native?.iosBuildNumber
+        ? { buildNumber: appConfigVersion.native.iosBuildNumber }
+        : {}),
     },
     android: {
       adaptiveIcon: {
@@ -161,11 +229,9 @@ module.exports = ({ config } = {}) => {
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
-      permissions: installPackages
-        ? [...buildProfile.androidPermissions, "android.permission.REQUEST_INSTALL_PACKAGES"]
-        : buildProfile.androidPermissions,
+      permissions: withInstallPackages(buildProfile.androidPermissions, installPackages),
       package: variant.packageId,
-      ...(appConfigVersion.native
+      ...(appConfigVersion.native?.androidVersionCode != null
         ? { versionCode: appConfigVersion.native.androidVersionCode }
         : {}),
       ...(variant.googleServicesFile ? { googleServicesFile: variant.googleServicesFile } : {}),
@@ -239,22 +305,18 @@ module.exports = ({ config } = {}) => {
       profileBuild: isProfileBuild,
       watchdogBuild: isWatchdogBuild,
       installPackages,
+      ...(appConfigVersion.nightlyVersion
+        ? { nightlyVersion: appConfigVersion.nightlyVersion }
+        : {}),
+      ...(nightlyCommit ? { nightlyCommit } : {}),
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
-      // Fork-only: the fork build this APK is, so the app can tell when the update feed has a
-      // newer one (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
-      forkBuild: process.env.PASEO_FORK_BUILD_SHA
-        ? {
-            id: process.env.PASEO_FORK_BUILD_ID || null,
-            sha: process.env.PASEO_FORK_BUILD_SHA,
-            builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
-          }
-        : null,
+      forkBuild: resolveForkBuild(),
       router: {},
       eas: {
-        projectId: forkEasProject?.projectId ?? "0e7f65ce-0367-46c8-a238-2b65963d235a",
+        projectId: easProject.projectId,
       },
     },
-    owner: forkEasProject?.owner ?? "getpaseo",
+    owner: easProject.owner,
   };
 };

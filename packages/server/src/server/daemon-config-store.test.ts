@@ -155,7 +155,7 @@ describe("DaemonConfigStore", () => {
       enabled: false,
       tunnelProviderId: null,
       publicUrl: null,
-      auth: { bearerTokens: true, defaultPermissions: [] },
+      auth: { bearerTokens: true, oauth: false, defaultPermissions: [] },
     };
     writeFileSync(
       path.join(paseoHome, "config.json"),

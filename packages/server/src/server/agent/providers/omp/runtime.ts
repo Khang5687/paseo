@@ -1,5 +1,7 @@
 import type {
   OmpAgentMessage,
+  OmpEventFilter,
+  OmpEventFilterResult,
   OmpExtensionUiResponse,
   OmpGoalAction,
   OmpGoalModeState,
@@ -79,6 +81,7 @@ export interface OmpRuntimeSession {
   /** Rediscovers OMP skills and file slash commands for the session cwd, then lists commands. */
   refreshCommands(): Promise<OmpRpcSlashCommand[]>;
   setSubagentSubscription(level: OmpSubagentSubscriptionLevel): Promise<void>;
+  setEventFilter(filter: OmpEventFilter): Promise<OmpEventFilterResult>;
   setHostTools(tools: OmpRpcHostToolDefinition[]): Promise<string[]>;
   sendHostToolResult(result: OmpRpcHostToolResult): void;
   sendHostToolUpdate(update: OmpRpcHostToolUpdate): void;
