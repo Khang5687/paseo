@@ -356,8 +356,12 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
     error: current.error,
     desktopManaged: current.desktopManaged,
   });
+  const home = getPaseoHome();
+  const externalLauncher = resolveExternalDaemonLauncher(home);
   if (current.status === "running" || current.status === "starting") {
-    if (shouldRestartForVersion(current)) {
+    // The launcher's owner replaces its daemon (the fork's swap waits until nothing is working).
+    // Stopping it here on a version mismatch races that swap and kills work it waits for.
+    if (!externalLauncher && shouldRestartForVersion(current)) {
       logDesktopDaemonLifecycle("daemon version mismatch, restarting", {
         appVersion: normalizeVersion(resolveDesktopAppVersion()),
         daemonVersion: normalizeVersion(current.version),
@@ -368,8 +372,6 @@ async function startDaemon(): Promise<DesktopDaemonStatus> {
     }
   }
 
-  const home = getPaseoHome();
-  const externalLauncher = resolveExternalDaemonLauncher(home);
   if (externalLauncher) {
     logDesktopDaemonLifecycle("starting daemon through external launcher", {
       launcher: externalLauncher,
