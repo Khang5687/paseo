@@ -1,0 +1,6 @@
+{
+  "pr": 347,
+  "title": "test(app): tap the Usage cog only once its sheet stops moving",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/usage-sidebar-item.spec.ts"]
+}
