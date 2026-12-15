@@ -499,7 +499,11 @@ export async function expectSummaryInSidebar(page: Page, on: boolean): Promise<v
 /** Open the cog's settings popover or compact sheet. */
 export async function openUsageOptions(page: Page): Promise<void> {
   if (!(await visible(page, "usage-display-used").isVisible())) {
-    await visible(page, "usage-options-menu").click();
+    const cog = visible(page, "usage-options-menu");
+    // On a phone the cog rides the Usage sheet. A tap while the sheet still slides in snaps it
+    // to its tall detent, so tap only once the cog has stopped moving.
+    await waitForSettledPosition(cog);
+    await cog.click();
   }
   await expect(visible(page, "usage-display-used")).toBeVisible();
 }

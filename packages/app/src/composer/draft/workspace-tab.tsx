@@ -139,6 +139,7 @@ function resolveDraftCreateConfig(input: {
 
 async function submitDraftCreateRequest(input: {
   draftId: string;
+  hiddenFromAgents: boolean;
   attempt: { clientMessageId: string; attachmentRefs?: InlineAttachmentRef[] };
   text: string;
   images?: AttachmentMetadata[];
@@ -202,6 +203,7 @@ async function submitDraftCreateRequest(input: {
     clientMessageId: attempt.clientMessageId,
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
     ...(labels ? { labels } : {}),
+    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
     attachmentRefs: remapImageRefsToUploadedAttachments(attempt.attachmentRefs, {
@@ -483,6 +485,7 @@ export function WorkspaceDraftComposer({
         }
         return submitDraftCreateRequest({
           draftId,
+          hiddenFromAgents: draftSetup?.hiddenFromAgents === true,
           attempt,
           text,
           images,

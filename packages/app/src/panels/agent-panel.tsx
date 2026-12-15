@@ -141,6 +141,7 @@ import type { WorkspaceFileOpenRequest } from "@/workspace/file-open";
 import { buildDraftAgentSetup, type ClientSlashCommand } from "@/client-slash-commands";
 import { openSideTopics } from "@/side-topics/open";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
+import { OwnerDraftsIntake } from "@/hidden-chats/owner-drafts-intake";
 
 interface ChatAgentStateShape {
   serverId: string | null;
@@ -1928,6 +1929,7 @@ function AgentComposer({
   );
   return (
     <View style={animatedStaticStyles.inputAreaWrapper} onLayout={onInputAreaLayout}>
+      <OwnerDraftsIntake serverId={serverId} agentId={agentId} ready={agentInputDraft.isHydrated} />
       <Composer
         agentId={agentId}
         serverId={serverId}

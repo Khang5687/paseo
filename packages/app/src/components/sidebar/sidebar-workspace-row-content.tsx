@@ -63,6 +63,9 @@ import {
 import { SidebarWorkspaceCopyAgentIdButton } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
+import { HiddenFromAgentsMark } from "@/hidden-chats/hidden-chat-ui";
+import { useIsChatHiddenFromAgents } from "@/hidden-chats/use-hidden-chat";
 
 const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
@@ -303,12 +306,16 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   // The working chat is blocked on a background job: an hourglass, not the moving ring.
   const isWaiting =
     workspace.statusBucket === "running" && (workspace.waitingOnJob ?? null) !== null;
+  // The row stands for its thread's chat; a chat hidden from agents rests dimmer, with the eye.
+  const threadAgentId = useThreadRootAgentId(workspace.serverId, workspace.workspaceId);
+  const isHiddenFromAgents = useIsChatHiddenFromAgents(workspace.serverId, threadAgentId);
   const { titleStyle, leadingStyle, metaStyle } = useRowTextStyles({
     isHovered,
     isBulkSelected,
     isCreating,
     isNew,
     isArchived,
+    isHiddenFromAgents,
     backdrop,
     isArchiving: showArchiveIndicator,
   });
@@ -349,6 +356,8 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               workspaceKey={workspace.workspaceKey}
               waitingOn={workspace.waitingOn}
               heartbeatCount={workspace.heartbeatCount}
+              serverId={workspace.serverId}
+              hiddenAgentId={isHiddenFromAgents ? (threadAgentId ?? null) : null}
             >
               <WorkspaceArchiveSaveBadge
                 status={workspace.archiveSaveStatus ?? null}
@@ -413,6 +422,7 @@ function useRowTextStyles({
   isCreating,
   isNew,
   isArchived,
+  isHiddenFromAgents,
   backdrop,
   isArchiving,
 }: {
@@ -421,11 +431,16 @@ function useRowTextStyles({
   isCreating: boolean;
   isNew: boolean;
   isArchived: boolean;
+  isHiddenFromAgents: boolean;
   backdrop: SidebarSurfaceBackdrop;
   isArchiving: boolean;
 }) {
   const highlighted = isHovered || isBulkSelected;
-  const receded = isArchived && archivedRowRecedes(backdrop);
+  // A hidden chat recedes at rest the way an archived row does; hover and selection bring it
+  // forward, so the open one still reads as selected.
+  const atRest = archivedRowRecedes(backdrop);
+  const receded = (isArchived || isHiddenFromAgents) && atRest;
+  const hiddenAtRest = isHiddenFromAgents && atRest;
   return useMemo(
     () => ({
       titleStyle: [
@@ -436,10 +451,14 @@ function useRowTextStyles({
         receded && archivedMarkStyles.receded,
         isArchiving && styles.workspaceBranchTextArchiving,
       ],
-      leadingStyle: [styles.leadingVisualWrapper, isArchiving && styles.archivingDimmed],
+      leadingStyle: [
+        styles.leadingVisualWrapper,
+        hiddenAtRest && archivedMarkStyles.receded,
+        isArchiving && styles.archivingDimmed,
+      ],
       metaStyle: [receded && archivedMarkStyles.receded, isArchiving && styles.archivingDimmed],
     }),
-    [highlighted, isCreating, isNew, receded, isArchiving],
+    [highlighted, isCreating, isNew, receded, hiddenAtRest, isArchiving],
   );
 }
 
@@ -451,16 +470,31 @@ function WorkspaceTitleTrailing({
   workspaceKey,
   waitingOn,
   heartbeatCount,
+  serverId,
+  hiddenAgentId,
   children,
 }: {
   workspaceKey: string;
   waitingOn: number;
   heartbeatCount: number;
+  serverId: string;
+  /** The row's chat when it is hidden from agents: it gets the crossed-out eye. */
+  hiddenAgentId: string | null;
   children?: ReactNode;
 }) {
   const { waitingCount: showWaitingCount, heartbeats: showHeartbeats } = useSidebarRowItems();
   return (
     <View style={styles.workspaceTitleTrailing}>
+      {hiddenAgentId ? (
+        <View style={styles.titleLineBadge}>
+          <HiddenFromAgentsMark
+            serverId={serverId}
+            agentId={hiddenAgentId}
+            variant="icon"
+            testID={`sidebar-workspace-hidden-${workspaceKey}`}
+          />
+        </View>
+      ) : null}
       {showWaitingCount && waitingOn > 0 ? (
         <View style={styles.titleLineBadge}>
           <WorkspaceWaitingCount

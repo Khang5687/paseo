@@ -316,6 +316,8 @@ interface SubmitDraftInput {
   supportsForgeSearch: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
+  /** The chat starts hidden from agents; the draft tab keeps it for a retry after a failed start. */
+  hiddenFromAgents: boolean;
 }
 
 type NewWorkspaceComposerState = NonNullable<
@@ -351,6 +353,8 @@ interface CreateChatAgentInput {
   draftId?: string;
   draftContextScopeKey: string | null;
   supportsForgeSearch: boolean;
+  /** Start the chat hidden from agents (docs/hidden-chats.md). */
+  hiddenFromAgents: boolean;
   resolveClient: () => DaemonClient;
   isStillOnCreateScreen: () => boolean;
   labels: {
@@ -418,6 +422,20 @@ function runCreateChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome>
   return runSlotSubmission(buildSubmissionSlot(input), () => createWorkspaceChatAgent(input));
 }
 
+// Only the agent's message carries the spoken-input tag; the workspace name uses `prompt`.
+// An empty draft (the Voice mode disc) starts the agent with no first message at all.
+function initialAgentStart(input: {
+  text: string;
+  spoken: Parameters<typeof agentMessageText>[1];
+  hiddenFromAgents: boolean | undefined;
+}): { initialPrompt?: string; hiddenFromAgents?: true } {
+  const initialPrompt = agentMessageText(input.text, input.spoken);
+  return {
+    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(initialPrompt ? { initialPrompt } : {}),
+  };
+}
+
 async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<SubmitOutcome> {
   const { payload, composerState, ensureWorkspace, serverId, clearDraft } = input;
   const clearConsumedDraft = captureWorkspaceDraftCleanup(input);
@@ -452,9 +470,6 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
   ];
   let navigated = false;
   const delivery: { outcome: SubmitOutcome } = { outcome: "background" };
-  // Only the agent's message carries the spoken-input tag; the workspace name uses `prompt`.
-  // An empty draft (the Voice mode disc) starts the agent with no first message at all.
-  const initialPrompt = agentMessageText(text, spoken);
   const initialAgent: NonNullable<CreateWorkspaceRequestOptions["agent"]> = {
     config: {
       provider,
@@ -468,7 +483,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
         : {}),
     },
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
-    ...(initialPrompt ? { initialPrompt } : {}),
+    ...initialAgentStart({ text, spoken, hiddenFromAgents: input.hiddenFromAgents }),
     clientMessageId: `${input.draftId}:initial-message`,
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     attachments: mergedAttachments.length > 0 ? mergedAttachments : undefined,
@@ -517,6 +532,7 @@ async function createWorkspaceChatAgent(input: CreateChatAgentInput): Promise<Su
           composerState,
           supportsForgeSearch: input.supportsForgeSearch,
           agentCreation,
+          hiddenFromAgents: input.hiddenFromAgents,
         });
       },
     });
@@ -600,6 +616,26 @@ function resolveWorkspaceDraftSubmissionConfig(input: {
   };
 }
 
+// The draft tab reads "hidden from agents" from its setup, so a hidden chat gets one even when the
+// tab would otherwise take its settings from the composer.
+function withHiddenFromAgents(input: {
+  setup: WorkspaceDraftTabSetup | undefined;
+  hiddenFromAgents: boolean;
+  workspaceDirectory: string;
+  provider: AgentProvider;
+  composerState: NewWorkspaceComposerState;
+}): WorkspaceDraftTabSetup | undefined {
+  if (!input.hiddenFromAgents) return input.setup;
+  const setup =
+    input.setup ??
+    buildWorkspaceDraftSetupFromComposer({
+      cwd: input.workspaceDirectory,
+      provider: input.provider,
+      composerState: input.composerState,
+    });
+  return { ...setup, hiddenFromAgents: true };
+}
+
 function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
   const {
     serverId,
@@ -611,8 +647,14 @@ function submitWorkspaceDraft(input: SubmitDraftInput): SubmitOutcome {
     attachments,
     provider,
     composerState,
-    initialSetup,
   } = input;
+  const initialSetup = withHiddenFromAgents({
+    setup: input.initialSetup,
+    hiddenFromAgents: input.hiddenFromAgents,
+    workspaceDirectory,
+    provider,
+    composerState,
+  });
   const draftId = draftIdInput?.trim() || generateDraftId();
   const clientMessageId = `${draftId}:initial-message`;
   const timestamp = Date.now();
@@ -906,6 +948,9 @@ export function NewWorkspaceScreen({
   // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
   const supportsWorkspaceMultiplicity = useHostFeature(selectedServerId, "workspaceMultiplicity");
   const supportsForgeSearch = useHostFeature(selectedServerId, "forgeSearch");
+  // COMPAT(hiddenChats): fork; hosts without it get no "Hidden from agents" switch.
+  const supportsHiddenChats = useHostFeature(selectedServerId, "hiddenChats");
+  const [hiddenFromAgents, setHiddenFromAgents] = useState(false);
   // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.
   const supportsNoProject = useHostFeature(selectedServerId, "projectlessWorkspaces");
   const hostProjectsLoaded = useSessionStore(
@@ -1410,6 +1455,7 @@ export function NewWorkspaceScreen({
           draftId: creationIdentity.draftId,
           draftContextScopeKey,
           supportsForgeSearch,
+          hiddenFromAgents: supportsHiddenChats && hiddenFromAgents,
           resolveClient: withConnectedClient,
           isStillOnCreateScreen,
           labels: {
@@ -1438,11 +1484,13 @@ export function NewWorkspaceScreen({
       draftKey,
       ensureWorkspace,
       forkDraftSetup,
+      hiddenFromAgents,
       isStillOnCreateScreen,
       launchTarget,
       leaveFullscreen,
       selectedServerId,
       supportsForgeSearch,
+      supportsHiddenChats,
       t,
       toast,
       updateFormPreferences,
@@ -1598,6 +1646,10 @@ export function NewWorkspaceScreen({
     pluginItems: (
       <PluginNewWorkspaceItems serverId={selectedServerId} screen={pluginScreen} setup={setup} />
     ),
+    hiddenFromAgents:
+      supportsHiddenChats && launchTarget.kind === "chat"
+        ? { value: hiddenFromAgents, onValueChange: setHiddenFromAgents }
+        : null,
     project: {
       anchorRef: projectPickerAnchorRef,
       open: openProjectPicker,

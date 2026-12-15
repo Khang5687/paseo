@@ -10,6 +10,8 @@ export interface WorkspaceDraftTabSetup {
   thinkingOptionId: string | null;
   providerOptions: Record<string, unknown>;
   systemPrompt?: string | null;
+  /** Start the chat hidden from agents (docs/hidden-chats.md), also on a retry after a failed start. */
+  hiddenFromAgents?: boolean;
 }
 
 export interface WorkspaceWorkingDiffTabTarget {

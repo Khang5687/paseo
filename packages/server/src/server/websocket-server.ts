@@ -27,6 +27,8 @@ import {
 import { runQueuedProviderSwitch } from "./agent/provider-switch-turn.js";
 import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
+import { guardHiddenChatDelivery } from "./hidden-chats/delivery-guard.js";
+import { isAgentFacingClient } from "./hidden-chats/session-view.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
@@ -659,6 +661,8 @@ type SessionConnection = ReconnectableSessionConnection | PluginSessionConnectio
 interface SocketSessionOptions {
   principalId: string;
   sourceId?: string;
+  /** Fork (docs/hidden-chats.md): an agent holds this socket, so hidden chats are out of sight. */
+  isAgentFacing: () => boolean;
   clientId: string;
   appVersion: string | null;
   clientCapabilities: Record<string, unknown> | null;
@@ -1055,7 +1059,7 @@ export class VoiceAssistantWebSocketServer {
     this.orchestrationSkills = orchestrationSkills;
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
-    this.agentMessages = createAgentMessageDelivery({
+    const deliveryCore = createAgentMessageDelivery({
       store: resolveAgentMessageQueueStore(agentMessageQueueStore),
       paseoHome,
       recipientStatus: async (agentId) => {
@@ -1166,6 +1170,12 @@ export class VoiceAssistantWebSocketServer {
           { err, agentId: batch.recipientId, messageIds: batch.messageIds },
           "Agent message delivery failed",
         ),
+    });
+    // Fork (docs/hidden-chats.md): hidden chats reach visible ones only as owner drafts.
+    this.agentMessages = guardHiddenChatDelivery(deliveryCore, {
+      serverId,
+      isHidden: (agentId) => agentStorage.isHiddenFromAgents(agentId),
+      addOwnerDraft: (recipientId, text) => agentManager.addOwnerDraft(recipientId, text),
     });
     agentManager.setQueuedFollowUpHook({
       hasReadyFollowUp: (agentId) => this.agentMessages.hasReadyFollowUp(agentId),
@@ -1607,6 +1617,13 @@ export class VoiceAssistantWebSocketServer {
       void session
         .emitProjectUpdate(update)
         .catch((error) => this.logger.warn({ err: error }, "Failed to publish project update"));
+    }
+  }
+
+  /** Fork (docs/hidden-chats.md): agent sockets drop a chat the owner just hid. */
+  public announceHiddenToAgents(agentId: string): void {
+    for (const session of this.listSessions()) {
+      session.announceHiddenToAgents(agentId);
     }
   }
 
@@ -2161,6 +2178,8 @@ export class VoiceAssistantWebSocketServer {
 
     const session = this.createSocketSession({
       principalId: admission.principalId,
+      // Read per message: a resumed socket can change its client type.
+      isAgentFacing: () => connection !== null && isAgentFacingClient(connection),
       clientId,
       appVersion,
       clientCapabilities,
@@ -2327,6 +2346,7 @@ export class VoiceAssistantWebSocketServer {
       forkUpdates: this.forkUpdates,
       scriptJobs: this.scriptJobs,
       spendTracker: this.spendTracker,
+      isAgentFacing: options.isAgentFacing,
       usageStore: this.usageStore,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
@@ -2882,6 +2902,8 @@ export class VoiceAssistantWebSocketServer {
         scriptJobs: true,
         // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
         spend: true,
+        // COMPAT(hiddenChats): fork-only, chats hidden from agents (docs/hidden-chats.md).
+        hiddenChats: true,
         // COMPAT(usageStore): fork-only, the Agent usage page (docs/usage-page.md). True only
         // while the store file exists, so hosts without it never show the page.
         usageStore: this.usageStore.available,

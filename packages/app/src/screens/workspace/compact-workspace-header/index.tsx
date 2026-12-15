@@ -15,6 +15,8 @@ export { MobileWorkspaceTabSwitcher } from "./tab-switcher";
 
 interface CompactWorkspaceHeaderProps {
   serverId: string;
+  /** The chat in the active tab, if any: its hidden-from-agents mark sits on the project row. */
+  activeAgentId?: string | null;
   isLoading: boolean;
   title: string;
   subtitle: string | null;
@@ -40,6 +42,7 @@ export function CompactWorkspaceHeader({
   tabSwitcher,
   inDesktopTitlebar,
   serverId,
+  activeAgentId = null,
   headerVariant,
   isRouteFocused,
   isCompact,
@@ -51,9 +54,10 @@ export function CompactWorkspaceHeader({
         subtitle={subtitle}
         isSubtitleDistinct={isSubtitleDistinct}
         serverId={serverId}
+        activeAgentId={activeAgentId}
       />
     ),
-    [subtitle, isSubtitleDistinct, serverId],
+    [subtitle, isSubtitleDistinct, serverId, activeAgentId],
   );
   const symbols = {
     "tab-count": tabSwitcher,
