@@ -41,6 +41,35 @@ export function createSocketAgentView(
   return view;
 }
 
+/** Why an agent socket's wait ended: the owner hid the chat it waited on. */
+export const HIDDEN_FROM_AGENTS = "hidden-from-agents";
+
+/** One socket's waits, by chat, so hiding a chat can end them (Session.announceHiddenToAgents). */
+export class HiddenChatWaits {
+  private readonly waits = new Map<string, Set<AbortController>>();
+
+  /** Aborts `controller` with HIDDEN_FROM_AGENTS if `agentId` is hidden; call the result when the wait ends. */
+  track(agentId: string, controller: AbortController): () => void {
+    let controllers = this.waits.get(agentId);
+    if (!controllers) {
+      controllers = new Set();
+      this.waits.set(agentId, controllers);
+    }
+    controllers.add(controller);
+    const tracked = controllers;
+    return () => {
+      tracked.delete(controller);
+      if (tracked.size === 0 && this.waits.get(agentId) === tracked) this.waits.delete(agentId);
+    };
+  }
+
+  hide(agentId: string): void {
+    const controllers = this.waits.get(agentId);
+    this.waits.delete(agentId);
+    for (const controller of controllers ?? []) controller.abort(HIDDEN_FROM_AGENTS);
+  }
+}
+
 const INBOUND_AGENT_KEYS = ["agentId", "parentAgentId", "subagentId", "targetAgentId"] as const;
 
 /** The hidden chat an agent-facing request names, if any; the request then answers "not found". */
@@ -62,8 +91,12 @@ export function hiddenAgentInRequest(msg: SessionInboundMessage, view: AgentView
  * `idempotencyKey`) pass: a request naming a hidden chat is refused before it runs, so these
  * hold one only when the request made it, such as a hidden chat's CLI creating its own hidden
  * subagent.
+ *
+ * An `agent_update` remove passes: the agent updates service sends one about a hidden chat only
+ * when the owner hides it (Session.announceHiddenToAgents), so the socket drops a chat it knew.
  */
 export function isNewsAboutHiddenChat(msg: SessionOutboundMessage, view: AgentView): boolean {
+  if (msg.type === "agent_update" && msg.payload.kind === "remove") return false;
   const payload = "payload" in msg ? msg.payload : undefined;
   if (!payload || typeof payload !== "object") return false;
   if ("requestId" in payload || "idempotencyKey" in payload) return false;

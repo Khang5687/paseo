@@ -190,11 +190,16 @@ describe("delivery guard", () => {
       isHidden: (id) => storage.isHiddenFromAgents(id),
       addOwnerDraft: async (recipientId, text) => drafts.push({ recipientId, text }),
     });
-    const send = (from: string, to: string, kind: "agent-message" | "agent-notification") =>
+    const send = (
+      from: string,
+      to: string,
+      kind: "agent-message" | "agent-notification",
+      event?: "finished" | "closed",
+    ) =>
       delivery.enqueue({
         recipientId: to,
         text: `${from} says hi`,
-        source: { kind, agentId: from },
+        source: { kind, agentId: from, ...(event ? { event } : {}) },
       } as Parameters<AgentMessageDelivery["enqueue"]>[0]);
     return { delivered, drafts, send };
   }
@@ -210,8 +215,15 @@ describe("delivery guard", () => {
   test("news about a hidden chat never reaches a visible subscriber", async () => {
     const { delivered, drafts, send } = guarded();
     await send("hidden-child", "visible-parent", "agent-notification");
+    await send("hidden-child", "visible-parent", "agent-notification", "finished");
     expect(delivered).toEqual([]);
     expect(drafts).toEqual([]);
+  });
+
+  test("the closed notice that ends a subscription on hiding passes", async () => {
+    const { delivered, send } = guarded();
+    await send("hidden-child", "visible-parent", "agent-notification", "closed");
+    expect(delivered).toEqual(["visible-parent"]);
   });
 
   test("hidden to hidden and visible to anyone pass", async () => {

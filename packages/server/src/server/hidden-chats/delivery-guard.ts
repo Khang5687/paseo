@@ -19,9 +19,13 @@ export interface HiddenChatDeliveryDeps {
 /**
  * The last gate between a hidden chat and the agents that cannot see it (docs/hidden-chats.md).
  * A hidden chat's message to a visible chat becomes a draft for the owner, and news about a
- * hidden chat (finished, errored, closed...) never reaches a visible one. A hidden chat's own
- * subagents start hidden, so its messages reach them. Tools check earlier and answer better;
+ * hidden chat (finished, errored, needs permission) never reaches a visible one. A hidden chat's
+ * own subagents start hidden, so its messages reach them. Tools check earlier and answer better;
  * this keeps every other route closed too.
+ *
+ * A "closed" notice passes: hiding a chat ends the subscriptions of the chats that lose sight of
+ * it with that notice (AgentSubscriptions.onAgentHidden), and no visible chat can subscribe to a
+ * hidden one afterwards.
  */
 export function guardHiddenChatDelivery(
   delivery: AgentMessageDelivery,
@@ -41,7 +45,10 @@ export function guardHiddenChatDelivery(
       ) {
         return await delivery.enqueue(message);
       }
-      if (source.kind === "agent-notification") return unsentReceipt(message, "");
+      if (source.kind === "agent-notification") {
+        if (source.event === "closed") return await delivery.enqueue(message);
+        return unsentReceipt(message, "");
+      }
       await deps.addOwnerDraft(message.recipientId, message.text);
       return unsentReceipt(message, OWNER_DRAFT_GUIDANCE);
     },

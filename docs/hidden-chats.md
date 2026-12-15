@@ -77,10 +77,26 @@ and finish or permission notifications from a hidden chat to a visible subscribe
 A hidden caller cannot message a chat on another host: the tool refuses, since the other host
 cannot hold a draft yet.
 
+## Hiding a chat agents already follow
+
+When the owner hides a chat, every agent that loses sight of it gets what an archive would give
+it, with no word about hiding (`AgentManager.setHiddenFromAgents` fires the hidden callback in
+`bootstrap.ts`):
+
+- Its subscriptions to the chat end (`AgentSubscriptions.onAgentHidden`). A subscriber hears the
+  archive notice ("was archived", "Your subscription to this agent has been removed") by the
+  archive rules: only when the chat was busy and the subscriber is active. A hidden chat of the
+  same family keeps its subscription. The delivery guard lets this `closed` notice through.
+- An agent socket's `wait_for_finish` on it answers `Agent not found: <id>`, and its agent
+  updates get one `remove` for it. Another host's subscription watches through such a socket,
+  so it ends too, with that host's "was deleted" notice.
+- Showing the chat again replays nothing: ended subscriptions stay ended.
+
+The agent updates service sends hidden chats to no agent subscription, not even as a remove (a
+remove would name them), so the remove from hiding is the only one an agent socket gets.
+
 ## Limits
 
-- A visible chat that subscribed to a chat before it was hidden keeps the subscription; its
-  notifications are dropped, so a wait on it may not end.
 - An agent can still act on a hidden chat through a workspace operation that does not name it (for
   example archiving its workspace). It is out of sight, not locked.
 
@@ -91,8 +107,10 @@ cannot hold a draft yet.
    and is dimmer; the open chat's top bar says "Hidden from agents".
 3. From a terminal: `npm run cli -- ls -a -g` does not list it; `npm run cli -- inspect <id>`
    answers not found.
-4. Long-press another chat's row, tap "Hide from agents", confirm. It drops out of `paseo ls`.
-5. Long-press it again, tap "Show to agents", confirm. `paseo ls` lists it with its old id and
-   parent.
+4. Tap another chat row's ⋮ button (or the top bar's ⋯ menu), tap "Hide from agents", confirm.
+   It drops out of `paseo ls`. A `paseo wait <id>` running in another terminal ends with "not
+   found".
+5. Open the same menu again, tap "Show to agents", confirm. `paseo ls` lists it with its old id
+   and parent.
 6. Tests: `npx vitest run src/server/hidden-chats/ src/server/daemon-e2e/hidden-chats.e2e.test.ts`
    in `packages/server`.

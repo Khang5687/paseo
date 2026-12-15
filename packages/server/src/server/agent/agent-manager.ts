@@ -674,6 +674,17 @@ export type AgentRemovedCallback = (
 
 export type AgentDetachedCallback = (agentId: string) => Promise<void> | void;
 
+/** What a chat was when the owner hid it from agents (docs/hidden-chats.md). */
+export interface AgentHiddenContext {
+  title: string | null;
+  wasActive: boolean;
+}
+
+export type AgentHiddenCallback = (
+  agentId: string,
+  context: AgentHiddenContext,
+) => Promise<void> | void;
+
 export interface ArchivedQueueBoundary {
   /** Message IDs currently queued or awaiting startup purge for `agentId`. */
   pendingIds(agentId: string): readonly string[];
@@ -1629,6 +1640,7 @@ export class AgentManager {
   private onAgentArchived?: AgentArchivedCallback;
   private onAgentRemoved?: AgentRemovedCallback;
   private onAgentDetached?: AgentDetachedCallback;
+  private onAgentHidden?: AgentHiddenCallback;
   private archivedQueueBoundary?: ArchivedQueueBoundary;
   private onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
   private logger: Logger;
@@ -1788,6 +1800,10 @@ export class AgentManager {
 
   setAgentDetachedCallback(callback: AgentDetachedCallback): void {
     this.onAgentDetached = callback;
+  }
+
+  setAgentHiddenCallback(callback: AgentHiddenCallback): void {
+    this.onAgentHidden = callback;
   }
 
   setArchivedQueueBoundary(boundary: ArchivedQueueBoundary): void {
@@ -5006,9 +5022,23 @@ export class AgentManager {
    * Works on a stored-only agent too. Returns false when nothing changed.
    */
   async setHiddenFromAgents(agentId: string, hidden: boolean): Promise<boolean> {
-    return await this.updateHiddenChatFields(agentId, (current) =>
+    const changed = await this.updateHiddenChatFields(agentId, (current) =>
       Boolean(current.hiddenFromAgents) === hidden ? null : { hiddenFromAgents: hidden },
     );
+    if (changed && hidden) await this.fireAgentHidden(agentId);
+    return changed;
+  }
+
+  /** Agents that lose sight of a chat the owner just hid hear what an archive would tell them. */
+  private async fireAgentHidden(agentId: string): Promise<void> {
+    if (!this.onAgentHidden) return;
+    try {
+      const title = (await this.registry?.get(agentId))?.title ?? null;
+      const { wasActive } = this.capturePreClosureActiveState(agentId);
+      await this.onAgentHidden(agentId, { title, wasActive });
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "onAgentHidden callback failed");
+    }
   }
 
   /**

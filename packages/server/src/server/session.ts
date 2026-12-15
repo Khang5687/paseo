@@ -182,6 +182,8 @@ import { SpendSession } from "./spend/session.js";
 import { HiddenChatsSession } from "./hidden-chats/session.js";
 import {
   createSocketAgentView,
+  HIDDEN_FROM_AGENTS,
+  HiddenChatWaits,
   hiddenAgentInRequest,
   type SocketAgentView,
 } from "./hidden-chats/session-view.js";
@@ -1165,6 +1167,7 @@ export class Session {
   private readonly hiddenChatsSession: HiddenChatsSession;
   /** Fork-only (docs/hidden-chats.md): what this socket may see. The owner's app sees all. */
   private readonly agentFacingView: SocketAgentView;
+  private readonly hiddenChatWaits = new HiddenChatWaits();
   private readonly usageStoreSession: UsageStoreSession | null;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
@@ -1689,6 +1692,7 @@ export class Session {
       includesWorkspace: (agent, backgroundVisibility) =>
         this.agentDirectory.includes(agent, backgroundVisibility),
       emit: (message) => this.emit(message),
+      hides: (agentId) => this.agentFacingView.hides(agentId),
       enrichAgentPayload: (payload) => this.enrichAgentPayload(payload),
       buildStoredAgentPayload: (record) => this.buildStoredAgentPayload(record),
       isProviderVisibleToClient: (provider) => this.isProviderVisibleToClient(provider),
@@ -12653,6 +12657,8 @@ export class Session {
           abortController.abort("timeout");
         }, timeoutMs)
       : null;
+    // Fork (docs/hidden-chats.md): hiding the chat ends an agent socket's wait as "not found".
+    const releaseHiddenWait = this.hiddenChatWaits.track(agentId, abortController);
 
     try {
       const waitSignal = AbortSignal.any([abortController.signal, sourceSignal]);
@@ -12663,16 +12669,7 @@ export class Session {
       if (!live) {
         const settled = await this.readSettledAgent(agentId);
         if (!settled) {
-          this.emit({
-            type: "wait_for_finish_response",
-            payload: {
-              requestId,
-              status: "error",
-              final: null,
-              error: `Agent not found: ${agentId}`,
-              lastMessage: null,
-            },
-          });
+          this.emitWaitForFinishNotFound(requestId, agentId);
           return;
         }
         const { record, lastMessage } = settled;
@@ -12718,6 +12715,10 @@ export class Session {
       });
     } catch (error) {
       if (sourceSignal.aborted) return;
+      if (abortController.signal.reason === HIDDEN_FROM_AGENTS) {
+        this.emitWaitForFinishNotFound(requestId, agentId);
+        return;
+      }
       const isAbort =
         error instanceof Error &&
         (error.name === "AbortError" || error.message.toLowerCase().includes("aborted"));
@@ -12747,10 +12748,34 @@ export class Session {
         payload: { requestId, status: "timeout", final, error: null, lastMessage: null },
       });
     } finally {
+      releaseHiddenWait();
       if (timeoutHandle) {
         clearTimeout(timeoutHandle);
       }
     }
+  }
+
+  private emitWaitForFinishNotFound(requestId: string, agentId: string): void {
+    this.emit({
+      type: "wait_for_finish_response",
+      payload: {
+        requestId,
+        status: "error",
+        final: null,
+        error: `Agent not found: ${agentId}`,
+        lastMessage: null,
+      },
+    });
+  }
+
+  /**
+   * Fork (docs/hidden-chats.md): an agent socket loses a chat the owner just hid. Its waits on it
+   * answer "not found" and its agent updates drop it, as they drop an archived chat.
+   */
+  announceHiddenToAgents(agentId: string): void {
+    if (!this.agentFacingView.isAgentFacing()) return;
+    this.hiddenChatWaits.hide(agentId);
+    void this.agentUpdates.removeAgent(agentId);
   }
 
   /**

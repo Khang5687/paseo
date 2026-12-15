@@ -1620,6 +1620,13 @@ export class VoiceAssistantWebSocketServer {
     }
   }
 
+  /** Fork (docs/hidden-chats.md): agent sockets drop a chat the owner just hid. */
+  public announceHiddenToAgents(agentId: string): void {
+    for (const session of this.listSessions()) {
+      session.announceHiddenToAgents(agentId);
+    }
+  }
+
   public publishScriptStatusUpdate(message: ScriptStatusUpdateMessage): void {
     for (const session of this.listSessions()) {
       session.emitServerMessage(message);

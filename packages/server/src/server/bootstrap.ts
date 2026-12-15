@@ -3,6 +3,7 @@ import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
+import { createAgentView } from "./hidden-chats/agent-view.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
 import {
   agentSubscriptionsSchema,
@@ -1780,6 +1781,23 @@ async function assemblePaseoDaemon({
       .catch((err) =>
         logger.warn({ err, agentId }, "Could not remove parent-bound subscriptions on detach"),
       );
+  });
+
+  // Fork (docs/hidden-chats.md): agents that lose sight of a chat the owner hides hear what an
+  // archive would tell them; their subscriptions and waits on it end, and agent sockets drop it.
+  agentManager.setAgentHiddenCallback(async (agentId, context) => {
+    await agentSubscriptions
+      .onAgentHidden({
+        agentId,
+        title: context.title,
+        wasActive: context.wasActive,
+        sees: (subscriberAgentId) =>
+          !createAgentView(agentStorage, subscriberAgentId).hides(agentId),
+      })
+      .catch((err) =>
+        logger.warn({ err, agentId }, "Could not end agent subscriptions of a hidden chat"),
+      );
+    wsServer?.announceHiddenToAgents(agentId);
   });
 
   agentManager.setAgentArchivedCallback(async (agentId, context) => {
