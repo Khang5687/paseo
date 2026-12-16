@@ -43,7 +43,13 @@ export function AttachmentChip({
         <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
           {entry.title}
         </Text>
-        {entry.type ? <Text style={styles.type}>{entry.type}</Text> : null}
+        {/* One line, so a type with spaces ("#1 · TXT") cannot wrap and make the chips measure
+            narrower out of sight than they are when shown. */}
+        {entry.type ? (
+          <Text style={styles.type} numberOfLines={1}>
+            {entry.type}
+          </Text>
+        ) : null}
       </PressHighlight>
       {onRemove ? (
         <PressHighlight

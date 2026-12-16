@@ -29,6 +29,10 @@ export interface StreamingTranscriptionEvent {
   logprobs?: LogprobToken[];
   avgLogprob?: number;
   isLowConfidence?: boolean;
+  /** Which provider heard it, set by a session that can switch providers (a cloud with a fallback). */
+  provider?: string;
+  /** On a final the fallback produced: why the cloud provider was not used for this segment. */
+  fallbackReason?: string;
 }
 
 export interface StreamingTranscriptionSession {
@@ -63,6 +67,16 @@ export interface SpeechStreamResult {
   format: string;
 }
 
+export interface SpeechSynthesisOptions {
+  /** Playback speed, 1 = normal. Chosen per call so a setting change needs no new provider. */
+  speed?: number;
+}
+
 export interface TextToSpeechProvider {
-  synthesizeSpeech(text: string): Promise<SpeechStreamResult>;
+  synthesizeSpeech(text: string, options?: SpeechSynthesisOptions): Promise<SpeechStreamResult>;
+  /**
+   * Which voice the next sentence would use, for a provider that switches voices by itself.
+   * Clips cached by `TTSManager` are made again when it changes.
+   */
+  activeVoice?(): string;
 }

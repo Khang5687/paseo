@@ -32,8 +32,11 @@ describe("SegmentedControl", () => {
     expect(trackStyle.paddingTop).toBe("2px");
     expect(selectedStyle.backgroundColor).toBe("rgb(255, 255, 255)");
     expect(unselectedStyle.backgroundColor).toBe("rgba(0, 0, 0, 0)");
-    expect(selected.getAttribute("aria-selected")).toBe("true");
-    expect(unselected.getAttribute("aria-selected")).toBe("false");
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(unselected.getAttribute("aria-pressed")).toBe("false");
+    // aria-selected is not allowed on a button (axe aria-allowed-attr).
+    expect(selected.hasAttribute("aria-selected")).toBe(false);
+    expect(unselected.hasAttribute("aria-selected")).toBe(false);
   });
 
   it("calls onValueChange only when clicking an enabled unselected segment", () => {
@@ -107,8 +110,8 @@ describe("SegmentedControl", () => {
     expect(selected.getBoundingClientRect().height).toBeLessThan(
       buttonSm.getBoundingClientRect().height,
     );
-    expect(selected.getAttribute("aria-selected")).toBe("true");
-    expect(unselected.getAttribute("aria-selected")).toBe("false");
+    expect(selected.getAttribute("aria-pressed")).toBe("true");
+    expect(unselected.getAttribute("aria-pressed")).toBe("false");
 
     fireEvent.click(unselected);
     expect(onValueChange).toHaveBeenCalledTimes(1);

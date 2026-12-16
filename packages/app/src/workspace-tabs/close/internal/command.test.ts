@@ -400,15 +400,16 @@ describe("closing a terminal tab", () => {
 });
 
 describe("closing an agent tab", () => {
-  it("archives an idle agent without asking", async () => {
+  it("asks before archiving an idle agent", async () => {
     const { closeTab, dialog, daemon } = setup();
     seedAgent("a1");
     const tabId = open({ kind: "agent", agentId: "a1" });
+    dialog.answer(true);
 
     await expect(closeTab(WORKSPACE_KEY, tabId)).resolves.toBe(true);
 
     expect(openTabIds()).not.toContain(tabId);
-    expect(dialog.prompts).toEqual([]);
+    expect(dialog.prompts).toHaveLength(1);
     await vi.waitFor(() => expect(daemon.requests).toEqual([["archiveAgent", "a1"]]));
   });
 
@@ -538,7 +539,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   it("records closed agent and utility tabs, skips terminals/drafts/new_tab/browser, and isolates stacks per workspace", async () => {
     const OTHER_WORKSPACE_KEY = `${SERVER_ID}:workspace-2`;
     const { closeTab, closedTabs, reopenClosedTab, dialog } = setup();
-    dialog.answer(true);
+    // The agent's archive confirm, then the terminal's close confirm.
+    dialog.answer(true, true);
     seedAgent("a-rec");
 
     const fileTab = open({ kind: "file", path: "src/index.ts" });
@@ -610,7 +612,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("reopening a closed agent tab unarchives it live and focuses it at its original position", async () => {
-    const { closeTab, reopenClosedTab, daemon } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog } = setup();
+    dialog.answer(true);
     seedAgent("a-first");
     seedAgent("a-mid");
     seedAgent("a-last");
@@ -637,7 +640,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("removes the dead tab and opens the next closed entry if a closed agent was deleted on the host", async () => {
-    const { closeTab, reopenClosedTab, daemon } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog } = setup();
+    dialog.answer(true);
     const keepTab = open({ kind: "file", path: "src/keep.ts" });
     const fallbackTab = open({ kind: "file", path: "src/fallback.ts" });
     seedAgent("a-gone");
@@ -656,7 +660,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("shows a single Agent archived toast with Undo that awaits in-flight archive and unarchives live", async () => {
-    const { closeTab, daemon, toasts } = setup();
+    const { closeTab, daemon, dialog, toasts } = setup();
+    dialog.answer(true);
     seedAgent("a-undo");
     const stayedTab = open({ kind: "file", path: "src/stay.ts" });
     const agentTab = open({ kind: "agent", agentId: "a-undo" });
@@ -764,7 +769,9 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("does not let an older in-flight Undo unarchive an agent after a newer close supersedes it", async () => {
-    const { closeTab, daemon, toasts } = setup();
+    const { closeTab, daemon, dialog, toasts } = setup();
+    // Both closes archive, and each asks first.
+    dialog.answer(true, true);
     seedAgent("a-race");
     const stayTab = open({ kind: "file", path: "src/stay.ts" });
     const agentTab = open({ kind: "agent", agentId: "a-race" });
@@ -914,7 +921,8 @@ describe("closed-tab recovery and archive undo toast", () => {
   });
 
   it("keeps the reopened agent tab and reports the error when resume fails with a generic 'not found' provider error", async () => {
-    const { closeTab, reopenClosedTab, daemon, errors } = setup();
+    const { closeTab, reopenClosedTab, daemon, dialog, errors } = setup();
+    dialog.answer(true);
     const keepTab = open({ kind: "file", path: "src/keep.ts" });
     const olderTab = open({ kind: "file", path: "src/older.ts" });
     seedAgent("a-cli-missing");

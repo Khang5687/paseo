@@ -135,6 +135,29 @@ export interface CommandCenterContributionResult {
   run?: () => void | Promise<void>;
 }
 
+/** A chat whose messages matched the query on its host. Drawn on three lines. */
+export interface CommandCenterMessageResult {
+  kind: "message";
+  id: string;
+  title: string;
+  /** Project and host. */
+  subtitle: string;
+  /** When the shown message was sent. */
+  at: Date;
+  /** Text around the match, with the matched parts in `ranges`. */
+  snippet: string;
+  ranges: readonly { start: number; length: number }[];
+  /** Other messages of the chat that matched. */
+  moreCount: number;
+  archived: boolean;
+  /** The mark of a chat found in the copy another host keeps while its own host sleeps. */
+  asleep: string | null;
+  /** Opens the chat on the shown message and marks the match. */
+  run(): void;
+  /** Opens the chat with find on the query, to step through every match. */
+  openAll(): void;
+}
+
 /** A row that shows more of the archive. Selecting it changes the list and keeps it open. */
 export interface CommandCenterShowAllResult {
   kind: "show-all";
@@ -149,9 +172,16 @@ export interface CommandCenterShowAllResult {
 export type CommandCenterResult =
   | CommandCenterWorkspaceResult
   | CommandCenterFileResult
+  | CommandCenterMessageResult
   | CommandCenterArchivedAgentResult
   | CommandCenterContributionResult
   | CommandCenterShowAllResult;
+
+/** A line under a section's last result. A fading line is on its way out. */
+export interface CommandCenterFootnote {
+  text: string;
+  fading?: boolean;
+}
 
 export interface CommandCenterResultSection {
   id: string;
@@ -162,6 +192,8 @@ export interface CommandCenterResultSection {
   /** Best score among this section's results. Absent when the query is empty. */
   score?: CommandCenterScore;
   results: readonly CommandCenterResult[];
+  /** Lines under the last result, such as saying the list was cut. */
+  footnotes?: readonly CommandCenterFootnote[];
 }
 
 interface MutableCommandCenterResultSection {
@@ -174,7 +206,15 @@ interface MutableCommandCenterResultSection {
 }
 
 export type CommandCenterListRow =
-  | { kind: "section"; key: string; title?: string; divider: boolean; height: number }
+  | {
+      kind: "section";
+      key: string;
+      title?: string;
+      divider: boolean;
+      height: number;
+      /** A footnote on its way out. */
+      fading?: boolean;
+    }
   | { kind: "result"; key: string; result: CommandCenterResult; height: number };
 
 export interface CommandCenterListProjection {
@@ -301,6 +341,7 @@ function contributionSearchFields(
 /** How many lines of text the row draws, which decides its height. */
 function resultLineCount(result: CommandCenterResult): 1 | 2 | 3 {
   if (result.kind === "workspace") return result.matchedAgent ? 3 : 2;
+  if (result.kind === "message") return 3;
   if (result.kind === "archived-agent") return 2;
   if (result.kind === "file" || result.kind === "show-all") return 1;
   const presentation = result.contribution.presentation;
@@ -453,7 +494,8 @@ export function projectCommandCenterRows(
   direction: CommandCenterListDirection = "top-down",
 ): CommandCenterListProjection {
   const populated = sections
-    .filter((section) => section.results.length > 0)
+    // A section with no results still shows its footnotes, such as a host that was not reached.
+    .filter((section) => section.results.length > 0 || (section.footnotes?.length ?? 0) > 0)
     .sort(compareResultSections);
   const rows: CommandCenterListRow[] = [];
   const selectableResults: CommandCenterResult[] = [];
@@ -487,6 +529,19 @@ export function projectCommandCenterRows(
     for (const result of section.results) {
       push({ kind: "result", key: result.id, result, height: resultHeight(result, metrics) });
       selectableResults.push(result);
+    }
+    const footnotes = section.footnotes ?? [];
+    // Read in order whichever way the list is drawn.
+    const ordered = direction === "top-down" ? footnotes : footnotes.toReversed();
+    for (const footnote of ordered) {
+      push({
+        kind: "section",
+        key: `footnote:${section.id}:${footnotes.indexOf(footnote)}`,
+        title: footnote.text,
+        divider: false,
+        height: metrics.sectionTitle,
+        fading: footnote.fading,
+      });
     }
     if (label && direction === "bottom-up") push(label);
   }

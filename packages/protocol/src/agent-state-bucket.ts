@@ -9,7 +9,18 @@ export interface AgentStateBucketInput {
   pendingPermissionCount?: number;
   requiresAttention?: boolean;
   attentionReason?: AgentAttentionReason;
+  /**
+   * The unread finished reply asks the user a question. Ranks the agent with pending permissions,
+   * because either way the agent stopped until the user answers.
+   */
+  awaitingAnswer?: boolean;
   backgroundWork?: AgentBackgroundWorkSummary | null;
+  /**
+   * Questions from the agent's replies that the user has not answered, leaving out the ones the
+   * agent put on hold (`countUnheldQuestions`). Unlike `awaitingAnswer` they outlive reading the
+   * chat, so a settled agent stays waiting on the user until answered.
+   */
+  openQuestionCount?: number;
   waitingOn?: number | null;
 }
 
@@ -81,8 +92,16 @@ export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceS
   if (hasUnreadError(input)) {
     return "failed";
   }
+  // A turn in progress is working, even with questions open: the agent may be reading the answers.
   if (isAgentTurnRunning(input)) {
     return "running";
+  }
+  // A finished turn that asks the user waits on the user, even while it waits on other work.
+  if (input.requiresAttention && input.awaitingAnswer) {
+    return "needs_input";
+  }
+  if ((input.openQuestionCount ?? 0) > 0) {
+    return "needs_input";
   }
   if (isWaitingOnAnything(input)) {
     return "waiting";

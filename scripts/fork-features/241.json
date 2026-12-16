@@ -1,0 +1,11 @@
+{
+  "pr": 241,
+  "title": "fix(app): every Background list row opens its details; PR watches show their link and delivered updates",
+  "tests": [
+    "packages/server/src/server/agent/change-request-watches/watches.test.ts",
+    "packages/server/src/server/agent/background-work/index.test.ts",
+    "packages/app/src/background-work/track.browser.test.tsx",
+    "packages/app/src/composer/tracks-panel.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/background-work-details.spec.ts"]
+}

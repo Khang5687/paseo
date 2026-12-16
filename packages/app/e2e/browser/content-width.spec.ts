@@ -97,7 +97,7 @@ test("updates an open Markdown preview when the content width changes", async ({
     await openAgentRoute(page, agent);
     await openFileExplorer(page);
     await openFileFromExplorer(page, "README.md");
-    const preview = page.getByTestId("markdown-preview-frame").first();
+    const preview = page.getByTestId("markdown-live-editor").first().locator(".cm-content").first();
     await expectContentColumnWidth(preview, DEFAULT_COLUMN);
 
     await chooseContentWidth(page, "Wide");

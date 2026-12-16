@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+import type { UsageStoreLimit } from "@getpaseo/protocol/usage-store/schemas";
+import {
+  barPercent,
+  buildAccountCards,
+  formatDollars,
+  formatDuration,
+  formatTokenCount,
+  summarizeRunDays,
+  usageStoreRangeStarts,
+} from "./model";
+
+function limit(overrides: Partial<UsageStoreLimit>): UsageStoreLimit {
+  return {
+    provider: "claude",
+    account: "work",
+    window: "5h",
+    usedPct: 10,
+    resetsAt: "",
+    at: "2026-12-10T10:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("usageStoreRangeStarts", () => {
+  it("starts today at midnight, the week on Monday and the month on the 1st", () => {
+    // Thursday 2026-12-10, mid-afternoon.
+    const starts = usageStoreRangeStarts(new Date(2026, 11, 10, 15, 30));
+    expect(starts.todayStartMs).toBe(new Date(2026, 11, 10).getTime());
+    expect(starts.weekStartMs).toBe(new Date(2026, 11, 7).getTime());
+    expect(starts.monthStartMs).toBe(new Date(2026, 11, 1).getTime());
+  });
+
+  it("starts the week six days back on a Sunday", () => {
+    const starts = usageStoreRangeStarts(new Date(2026, 11, 13, 9));
+    expect(starts.weekStartMs).toBe(new Date(2026, 11, 7).getTime());
+  });
+
+  it("lists the last seven midnights oldest first, across a month end", () => {
+    const starts = usageStoreRangeStarts(new Date(2026, 11, 2, 1));
+    expect(starts.dayStartsMs).toEqual([
+      new Date(2026, 10, 26).getTime(),
+      new Date(2026, 10, 27).getTime(),
+      new Date(2026, 10, 28).getTime(),
+      new Date(2026, 10, 29).getTime(),
+      new Date(2026, 10, 30).getTime(),
+      new Date(2026, 11, 1).getTime(),
+      new Date(2026, 11, 2).getTime(),
+    ]);
+  });
+});
+
+describe("formatting", () => {
+  it("shows cents below $100 and groups thousands above", () => {
+    expect(formatDollars(0.04)).toBe("$0.04");
+    expect(formatDollars(99.5)).toBe("$99.50");
+    expect(formatDollars(2517.4)).toBe("$2,517");
+  });
+
+  it("shortens token counts", () => {
+    expect(formatTokenCount(950)).toBe("950");
+    expect(formatTokenCount(1_250)).toBe("1.3k");
+    expect(formatTokenCount(3_400_000)).toBe("3.4M");
+    expect(formatTokenCount(12_000_000_000)).toBe("12B");
+  });
+
+  it("writes durations the way the page reads them", () => {
+    expect(formatDuration(45)).toBe("45 s");
+    expect(formatDuration(240)).toBe("4 min");
+    expect(formatDuration(6 * 3600 + 10 * 60)).toBe("6 h 10 m");
+    expect(formatDuration(51 * 3600)).toBe("2 d 3 h");
+  });
+});
+
+describe("buildAccountCards", () => {
+  it("joins cost and limits per account, biggest cost first, unknown last", () => {
+    const cards = buildAccountCards(
+      [
+        { key: "", costUsd: 900, requests: 1, tokens: 1 },
+        { key: "home", costUsd: 20, requests: 1, tokens: 1 },
+        { key: "work", costUsd: 300, requests: 1, tokens: 1 },
+      ],
+      [
+        limit({ account: "work", window: "5h", usedPct: 42 }),
+        limit({ account: "work", window: "week", usedPct: 61 }),
+        limit({ account: "spare", provider: "codex", window: "week", usedPct: 5 }),
+      ],
+    );
+    expect(cards.map((card) => card.account)).toEqual(["work", "home", "spare", ""]);
+    expect(cards[0]?.fiveHour?.usedPct).toBe(42);
+    expect(cards[0]?.week?.usedPct).toBe(61);
+    expect(cards[1]?.fiveHour).toBeNull();
+    // An account with limits but nothing spent still shows its bars.
+    expect(cards[2]).toMatchObject({ providers: ["codex"], amount: { costUsd: 0 } });
+  });
+
+  it("keeps the newest snapshot when two providers share an account label", () => {
+    const [card] = buildAccountCards(
+      [],
+      [
+        limit({ provider: "claude", usedPct: 80, at: "2026-12-10T09:00:00Z" }),
+        limit({ provider: "codex", usedPct: 30, at: "2026-12-10T11:00:00Z" }),
+      ],
+    );
+    expect(card?.fiveHour?.provider).toBe("codex");
+    expect(card?.providers).toEqual(["claude", "codex"]);
+  });
+});
+
+describe("runs", () => {
+  it("sums days and finds the tallest", () => {
+    const day = (runs: number, failed: number) => ({ startMs: 0, runs, failed, failedRuns: [] });
+    expect(summarizeRunDays([day(3, 1), day(10, 0), day(0, 0)])).toEqual({
+      runs: 13,
+      failed: 1,
+      maxRuns: 10,
+    });
+  });
+
+  it("scales bars to the biggest and keeps a sliver for small ones", () => {
+    expect(barPercent(50, 100)).toBe(50);
+    expect(barPercent(1, 1000)).toBe(2);
+    expect(barPercent(0, 100)).toBe(0);
+    expect(barPercent(5, 0)).toBe(0);
+  });
+});

@@ -1,6 +1,10 @@
 import type { AgentStreamEvent } from "../agent-sdk-types.js";
+import {
+  PARENT_AGENT_ID_LABEL,
+  PARENT_SERVER_ID_LABEL,
+  parentAddressLabels,
+} from "@getpaseo/protocol/agent-labels";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
-import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type {
   AgentActiveTurnBehavior,
@@ -30,6 +34,7 @@ import {
   toWorkspaceMcpListItem,
 } from "../discovery-projections.js";
 import { summarizeAgentActivity } from "../activity-curator.js";
+import { formatAskOutput, resolveAskAction } from "../ask-agent.js";
 import {
   inheritAgentBackground,
   inheritWorkspaceBackground,
@@ -41,6 +46,10 @@ import {
   type PaseoToolExecutionContext,
   type PaseoToolResult,
 } from "../tools/types.js";
+import { buildForkTaskPrompt } from "../fork-agent.js";
+import type { AgentPermissionResponse } from "../agent-sdk-types.js";
+import { toAgentSearchResult } from "../agent-search.js";
+import { resolvePermissionResponse } from "../permission-answers.js";
 import type { AgentCallerPolicy } from "../agent-caller-policy.js";
 import { TOP_LEVEL_QUEUED_PROMPT_GUIDANCE } from "../agent-messages/guidance.js";
 
@@ -73,6 +82,16 @@ export interface HostOperations {
   getStatus: HostOperation;
   getActivity: HostOperation;
   listAgents: HostOperation;
+  forkAgent: HostOperation;
+  askAgent: HostOperation;
+  listPermissions: HostOperation;
+  respondToPermission: HostOperation;
+  archiveAgent: HostOperation;
+  cancelAgent: HostOperation;
+  killAgent: HostOperation;
+  setMode: HostOperation;
+  updateAgent: HostOperation;
+  searchAgents: HostOperation;
 }
 /** Connection authority at the host boundary, independent of child lifecycle. */
 export class HostObservationError extends Error {
@@ -216,6 +235,8 @@ const remoteCreate = z
     labels: z.record(z.string(), z.string()).optional(),
     detached: z.boolean().optional(),
     subscribe: z.boolean().optional(),
+    // COMPAT(notifyOnFinish): fork alias, remove after agent-home moves to subscribe
+    notifyOnFinish: z.boolean().optional(),
     background: z.boolean().optional(),
     idempotencyKey: z.string().optional(),
     settings: z
@@ -393,6 +414,8 @@ export function createHostResolver(input: {
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<AgentCallerPolicy, "assertMutableLabels">;
   lockedCwd?: string;
+  /** Title of the calling agent, shown to an agent it asks. */
+  callerTitle?: () => string | undefined;
 }) {
   return {
     directory: () => input.hosts().directory(),
@@ -418,12 +441,24 @@ export function createHostResolver(input: {
             const workspace = await client.findWorkspace(parsed.workspaceId);
             if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
             const detached = parsed.detached === true;
-            const labels = {
-              ...parsed.labels,
-              ...(input.callerAgentId && !detached
-                ? parentAddressLabels({ agentId: input.callerAgentId, serverId: input.serverId })
-                : {}),
-            };
+            // A detached create is a root agent on the host: no parent link, so it is neither
+            // listed as the caller's subagent nor archived with it.
+            const {
+              [PARENT_AGENT_ID_LABEL]: _parent,
+              [PARENT_SERVER_ID_LABEL]: _parentServer,
+              ...callerLabels
+            } = parsed.labels ?? {};
+            const labels = detached
+              ? callerLabels
+              : {
+                  ...parsed.labels,
+                  ...(input.callerAgentId
+                    ? parentAddressLabels({
+                        agentId: input.callerAgentId,
+                        serverId: input.serverId,
+                      })
+                    : {}),
+                };
             const snapshot = await client.createAgent({
               config: {
                 provider,
@@ -450,6 +485,39 @@ export function createHostResolver(input: {
               currentModeId: snapshot.currentModeId,
               availableModes: snapshot.availableModes,
               detached,
+            });
+          },
+          async forkAgent(args) {
+            const agentId = args.agentId as string | undefined;
+            if (!agentId) {
+              throw new PaseoToolInputError(
+                `A fork needs the source session on the same host. The calling agent runs on ${input.serverId}, not ${destination}; pass agentId of an agent on ${destination}.`,
+              );
+            }
+            const source = (await client.fetchAgent(agentId))?.agent;
+            if (!source) throw new PaseoToolInputError(`Agent ${agentId} not found`);
+            if (args.workspaceId && args.workspaceId !== source.workspaceId) {
+              throw new PaseoToolInputError(
+                `A fork stays in the source agent's workspace ${source.workspaceId}.`,
+              );
+            }
+            const forked = await client.forkAgent(agentId);
+            if (args.title)
+              await client.updateAgent(forked.forkedAgentId, { name: args.title as string });
+            if (args.prompt) {
+              await client.sendMessage(
+                forked.forkedAgentId,
+                buildForkTaskPrompt(args.prompt as string),
+                {
+                  activeTurnBehavior: "steer",
+                },
+              );
+            }
+            return result({
+              forkedAgentId: forked.forkedAgentId,
+              method: forked.method,
+              sourceAgentId: agentId,
+              workspaceId: source.workspaceId,
             });
           },
           async sendPrompt(args, context) {
@@ -524,6 +592,120 @@ export function createHostResolver(input: {
                 limit,
               ),
               currentModeId: agent.currentModeId,
+            });
+          },
+          async askAgent(args) {
+            const agentId = args.agentId as string;
+            const askAction = resolveAskAction({
+              question: args.question as string | undefined,
+              cursor: args.cursor as string | undefined,
+              status: args.status,
+              close: args.close,
+            });
+            const reply = await client.askAgent(
+              agentId,
+              (args.question as string | undefined) ?? "",
+              {
+                askedBy: input.callerTitle?.(),
+                askerAgentId: input.callerAgentId,
+                threadId: args.threadId as string | undefined,
+                ...(askAction === "ask" ? {} : { threadAction: askAction }),
+                ...(askAction === "read" ? { readCursor: args.cursor as string } : {}),
+              },
+            );
+            return result(formatAskOutput(agentId, reply));
+          },
+          async listPermissions(args) {
+            const agentId = args.agentId as string | undefined;
+            const agents = agentId
+              ? [(await client.fetchAgent(agentId))?.agent].filter((agent) => agent !== undefined)
+              : (await client.fetchAgents({ includeBackground: true })).entries.map(
+                  (entry) => entry.agent,
+                );
+            return result({
+              permissions: agents.flatMap((agent) =>
+                agent.pendingPermissions.map((request) => ({
+                  agentId: agent.id,
+                  status: agent.status,
+                  request,
+                })),
+              ),
+            });
+          },
+          async respondToPermission(args) {
+            const agentId = args.agentId as string;
+            const requestId = args.requestId as string;
+            const response = await resolvePermissionResponse({
+              agentId,
+              requestId,
+              response: args.response as AgentPermissionResponse | undefined,
+              answers: args.answers as Record<string, string[]> | undefined,
+              loadRequest: async () =>
+                (await client.fetchAgent(agentId))?.agent.pendingPermissions.find(
+                  (pending) => pending.id === requestId,
+                ),
+            });
+            await client.respondToPermissionAndWait(agentId, requestId, response);
+            return result({ success: true });
+          },
+          async archiveAgent(args) {
+            await client.archiveAgent(args.agentId as string);
+            return result({ success: true });
+          },
+          async cancelAgent(args) {
+            await client.cancelAgent(args.agentId as string);
+            return result({ success: true });
+          },
+          async killAgent(args) {
+            requireCloseSearch(client, destination);
+            await client.closeAgent(args.agentId as string);
+            return result({ success: true });
+          },
+          async setMode(args) {
+            await client.setAgentMode(args.agentId as string, args.modeId as string);
+            return result({ success: true, newMode: args.modeId });
+          },
+          async updateAgent(args) {
+            const agentId = args.agentId as string;
+            const settings = args.settings as
+              | {
+                  modeId?: string;
+                  model?: string | null;
+                  thinkingOptionId?: string | null;
+                  features?: Record<string, unknown>;
+                }
+              | undefined;
+            if (settings?.modeId !== undefined) await client.setAgentMode(agentId, settings.modeId);
+            if (settings?.model !== undefined) await client.setAgentModel(agentId, settings.model);
+            if (settings?.thinkingOptionId !== undefined) {
+              await client.setAgentThinkingOption(agentId, settings.thinkingOptionId);
+            }
+            for (const [featureId, value] of Object.entries(settings?.features ?? {})) {
+              await client.setAgentFeature(agentId, featureId, value);
+            }
+            const name = (args.name as string | undefined)?.trim();
+            const labels = args.labels as Record<string, string> | undefined;
+            // The destination rejects an update with nothing to rename or label.
+            if (name || (labels && Object.keys(labels).length > 0)) {
+              await client.updateAgent(agentId, { name, labels });
+            }
+            return result({ success: true });
+          },
+          async searchAgents(args) {
+            requireCloseSearch(client, destination);
+            const response = await client.searchAgents({
+              query: args.query as string,
+              includeArchived: args.includeArchived as boolean | undefined,
+              cwd: args.cwd as string | undefined,
+              workspaceId: args.workspaceId as string | undefined,
+              provider: args.provider as string | undefined,
+              sinceHours: args.sinceHours as number | undefined,
+              limit: args.limit as number | undefined,
+            });
+            return result({
+              results: response.matches.map(toAgentSearchResult),
+              scanned: response.scanned,
+              truncated: response.truncated,
             });
           },
           async listAgents(args) {
@@ -612,6 +794,13 @@ export function createHostResolver(input: {
     },
   };
 }
+function requireCloseSearch(client: DaemonClient, destination: string): void {
+  // COMPAT(agentCloseSearch): added in v0.15.0, remove gate after 2027-05-08.
+  if (client.getLastServerInfoMessage()?.features?.agentCloseSearch !== true) {
+    throw new PaseoToolInputError(`Update the host ${destination} to use this tool on it.`);
+  }
+}
+
 function buildRemoteWorkspaceSource(args: Record<string, unknown>) {
   const isolation = z.enum(["local", "worktree", "managed"]).parse(args.isolation);
   if (isolation === "managed") {

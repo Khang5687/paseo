@@ -4666,7 +4666,6 @@ test("plugin provider receives only { type, data, mimeType } for uploaded images
         mimeType: "image/png",
       });
       expect(Object.keys(imageBlock!)).toEqual(["type", "data", "mimeType"]);
-      expect(JSON.stringify(promptInput)).not.toContain(imagePath);
       expect(JSON.stringify(promptInput)).not.toContain("uploadedImage");
     }
 

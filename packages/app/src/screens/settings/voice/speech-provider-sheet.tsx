@@ -25,6 +25,7 @@ import {
 } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { controlHeightForLayout } from "@/components/ui/control-geometry";
+import { Alert } from "@/components/ui/alert";
 import { useContainedControlSize } from "@/components/ui/control-size";
 import { foregroundIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -44,21 +45,25 @@ import {
   type SpeechProviderFormState,
 } from "./speech-provider-form";
 import {
-  SPEECH_PROVIDERS,
+  speechProvidersFor,
   buildOpenAiModelOptions,
   buildOpenAiVoiceOptions,
+  OPENROUTER_VOICE_OPTIONS,
   formatLanguages,
   formatModelSize,
   getLocalModelState,
   resolveLocalModel,
   type LocalModelState,
   type SpeechProvider,
+  type SpeechProviderSupport,
 } from "./voice-settings";
 
 const ThemedCheck = withUnistyles(Check);
 
 export interface SpeechProviderSheetProps extends SpeechProviderFormSnapshot {
   title: string;
+  /** Which optional providers the host accepts. */
+  providerSupport: SpeechProviderSupport;
   localModels: LocalSpeechModels;
   visible: boolean;
   onClose: () => void;
@@ -83,6 +88,7 @@ export function SpeechProviderSheet({
   siteId,
   site,
   envOverrides,
+  providerSupport,
   localModels,
   visible,
   onClose,
@@ -141,20 +147,13 @@ export function SpeechProviderSheet({
       testID="voice-provider-sheet"
     >
       <SettingsCard>
-        <ProviderRow state={state} model={model} />
+        <ProviderRow
+          state={state}
+          model={model}
+          providers={speechProvidersFor(siteId, providerSupport)}
+        />
       </SettingsCard>
-      {state.provider === "local" ? (
-        <>
-          {state.kind === "stt" ? (
-            <SettingsCard>
-              <LanguageField state={state} model={model} />
-            </SettingsCard>
-          ) : null}
-          <LocalModelList state={state} model={model} localModels={localModels} />
-        </>
-      ) : (
-        <OpenAiFields state={state} model={model} />
-      )}
+      <ProviderFields state={state} model={model} localModels={localModels} />
     </AdaptiveModalSheet>
   );
 }
@@ -164,22 +163,84 @@ interface FormProps {
   model: SpeechProviderFormModel;
 }
 
+function ProviderFields({
+  state,
+  model,
+  localModels,
+}: FormProps & { localModels: LocalSpeechModels }) {
+  switch (state.provider) {
+    case "voice":
+      return <FollowVoiceModeNote />;
+    case "local":
+      return (
+        <>
+          {state.kind === "stt" ? (
+            <SettingsCard>
+              <LanguageField state={state} model={model} />
+            </SettingsCard>
+          ) : null}
+          <LocalModelList state={state} model={model} localModels={localModels} />
+        </>
+      );
+    case "elevenlabs":
+      return state.kind === "stt" ? (
+        <ElevenLabsSttFields state={state} />
+      ) : (
+        <ElevenLabsFields state={state} model={model} />
+      );
+    case "openai":
+      return <OpenAiFields state={state} model={model} />;
+  }
+}
+
+function FollowVoiceModeNote() {
+  const { t } = useTranslation();
+  return (
+    <SettingsCard>
+      <SettingsRow
+        label={t("settings.voice.providers.voice")}
+        hint={t("settings.voice.followVoiceHint")}
+        testID="voice-follow-voice-note"
+      />
+    </SettingsCard>
+  );
+}
+
 function setByHint(t: TFunction, source: SpeechProviderFieldSource): string | undefined {
   return source.envVar ? t("settings.voice.setBy", { name: source.envVar }) : undefined;
 }
 
-function ProviderRow({ state, model }: FormProps) {
+const MAX_PROVIDER_SEGMENTS = 3;
+
+function ProviderRow({
+  state,
+  model,
+  providers,
+}: FormProps & { providers: readonly SpeechProvider[] }) {
   const { t } = useTranslation();
   const source = state.fields.provider;
   const options = useMemo(
     () =>
-      SPEECH_PROVIDERS.map((provider) => ({
+      providers.map((provider) => ({
         value: provider,
         label: t(`settings.voice.providers.${provider}`),
         disabled: source.readOnly,
       })),
-    [source.readOnly, t],
+    [providers, source.readOnly, t],
   );
+  // Four segments overflow a phone-width sheet, so dictation's longer list is a dropdown.
+  if (options.length > MAX_PROVIDER_SEGMENTS) {
+    return (
+      <SettingsSelect<SpeechProvider>
+        label={t("settings.voice.provider")}
+        hint={setByHint(t, source)}
+        value={state.provider}
+        options={options}
+        onValueChange={model.setProvider}
+        disabled={source.readOnly}
+      />
+    );
+  }
   return (
     <SettingsRow label={t("settings.voice.provider")} hint={setByHint(t, source)}>
       <SegmentedControl<SpeechProvider>
@@ -189,6 +250,86 @@ function ProviderRow({ state, model }: FormProps) {
         testID="voice-provider-picker"
       />
     </SettingsRow>
+  );
+}
+
+function ElevenLabsFields({ state, model }: FormProps) {
+  const { t } = useTranslation();
+  const info = useMemo(
+    () => (
+      <SettingsInfoTip
+        title={t("settings.voice.providers.elevenlabs")}
+        info={t("settings.voice.elevenlabs.hint")}
+      />
+    ),
+    [t],
+  );
+  return (
+    <>
+      {state.elevenLabsKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.elevenlabs.missingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        {state.elevenLabsRoute ? (
+          <SettingsRow
+            label={t(`settings.voice.elevenlabs.route.${state.elevenLabsRoute}`)}
+            hint={t(`settings.voice.elevenlabs.routeHint.${state.elevenLabsRoute}`)}
+            testID="voice-elevenlabs-route"
+          />
+        ) : null}
+        {state.elevenLabsRoute === "openrouter" ? (
+          <SettingsSelect
+            label={t("settings.voice.voice")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            value={state.elevenLabsVoice}
+            options={OPENROUTER_VOICE_OPTIONS}
+            onValueChange={model.setElevenLabsVoice}
+            disabled={state.fields.voice.readOnly}
+          />
+        ) : (
+          <SettingsInput
+            label={t("settings.voice.elevenlabs.voiceId")}
+            labelAccessory={info}
+            hint={setByHint(t, state.fields.voice)}
+            initialValue={state.elevenLabsVoice}
+            onChangeText={model.setElevenLabsVoice}
+            placeholder={t("settings.voice.elevenlabs.voiceIdPlaceholder")}
+            disabled={state.fields.voice.readOnly}
+          />
+        )}
+      </SettingsCard>
+    </>
+  );
+}
+
+// Scribe takes no settings in the app: it finds the language itself and its word list lives in
+// config.json (`keyterms`).
+function ElevenLabsSttFields({ state }: Pick<FormProps, "state">) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {state.elevenLabsKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.elevenlabs.sttMissingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.voice.elevenlabs.sttTitle")}
+          hint={t("settings.voice.elevenlabs.sttHint")}
+          testID="voice-elevenlabs-stt"
+        />
+      </SettingsCard>
+    </>
   );
 }
 

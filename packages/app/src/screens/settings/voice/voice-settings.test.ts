@@ -7,6 +7,8 @@ import {
   formatModelSize,
   getLocalModelState,
   summarizeSpeechSite,
+  resolveOpenRouterVoice,
+  speechProvidersFor,
 } from "./voice-settings";
 
 function model(overrides: Partial<LocalSpeechModel>): LocalSpeechModel {
@@ -118,5 +120,108 @@ describe("voice settings", () => {
     expect(formatLanguages({ languages: whisper, locale: "en", formatMore })).toBe(
       "English, Chinese, German, Spanish, Russian, Korean, French, Japanese, Portuguese, Turkish and 2 more",
     );
+  });
+});
+
+describe("voice settings with ElevenLabs", () => {
+  it("offers ElevenLabs for each kind only on hosts that know it for that kind", () => {
+    const ttsOnly = { tts: true, stt: false, followVoice: false };
+    const both = { tts: true, stt: true, followVoice: false };
+    expect(speechProvidersFor("voiceMode.tts", ttsOnly)).toEqual(["local", "openai", "elevenlabs"]);
+    expect(
+      speechProvidersFor("voiceMode.tts", { tts: false, stt: true, followVoice: false }),
+    ).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("voiceMode.stt", ttsOnly)).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("voiceMode.stt", both)).toEqual(["local", "openai", "elevenlabs"]);
+  });
+
+  it("reads an ElevenLabs site and says when the host has no key", () => {
+    const features = {
+      dictation: { stt: { provider: "local" } },
+      voiceMode: {
+        stt: { provider: "local" },
+        tts: { provider: "elevenlabs", hasApiKey: false, voice: "abc" },
+      },
+    } as unknown as Parameters<typeof getSpeechSite>[0];
+    const site = getSpeechSite(features, "voiceMode.tts");
+    expect(site).toEqual({ provider: "elevenlabs", hasApiKey: false, voice: "abc" });
+    expect(
+      summarizeSpeechSite({ siteId: "voiceMode.tts", site, envOverrides: {}, localModels: [] }),
+    ).toEqual({ kind: "elevenlabs", missingKey: true });
+  });
+
+  it("reads which key the host found, and ignores a route it does not know", () => {
+    const read = (route: string | undefined) =>
+      getSpeechSite(
+        {
+          dictation: { stt: { provider: "local" } },
+          voiceMode: {
+            stt: { provider: "local" },
+            tts: { provider: "elevenlabs", hasApiKey: true, route },
+          },
+        } as unknown as Parameters<typeof getSpeechSite>[0],
+        "voiceMode.tts",
+      );
+    expect(read("openrouter")).toMatchObject({ route: "openrouter" });
+    expect(read("direct")).toMatchObject({ route: "direct" });
+    expect(read("something-new")).toMatchObject({ route: undefined });
+    expect(
+      summarizeSpeechSite({
+        siteId: "voiceMode.tts",
+        site: read("openrouter"),
+        envOverrides: {},
+        localModels: [],
+      }),
+    ).toEqual({ kind: "elevenlabs", missingKey: false, route: "openrouter" });
+  });
+
+  it("offers Same as voice mode first, for dictation only, on hosts that know it", () => {
+    const support = { tts: true, stt: true, followVoice: true };
+    expect(speechProvidersFor("dictation.stt", support)).toEqual([
+      "voice",
+      "local",
+      "openai",
+      "elevenlabs",
+    ]);
+    expect(speechProvidersFor("voiceMode.stt", support)).not.toContain("voice");
+    expect(speechProvidersFor("dictation.stt", { ...support, followVoice: false })).not.toContain(
+      "voice",
+    );
+  });
+
+  it("reads a dictation that follows voice mode, and names the engine in use", () => {
+    const features = {
+      dictation: {
+        enabled: true,
+        sttFollowsVoiceMode: true,
+        stt: { provider: "elevenlabs", hasApiKey: true },
+      },
+      voiceMode: {
+        enabled: true,
+        stt: { provider: "elevenlabs", hasApiKey: true },
+        tts: { provider: "local" },
+      },
+    };
+    const site = getSpeechSite(features, "dictation.stt");
+    expect(site).toEqual({
+      provider: "voice",
+      uses: { provider: "elevenlabs", hasApiKey: true },
+    });
+    expect(
+      summarizeSpeechSite({ siteId: "dictation.stt", site, envOverrides: {}, localModels: [] }),
+    ).toEqual({ kind: "voice", uses: { kind: "elevenlabs", missingKey: false } });
+    // A host that predates the choice omits the flag: the provider reads as dictation's own.
+    expect(
+      getSpeechSite(
+        { ...features, dictation: { enabled: true, stt: { provider: "local" } } },
+        "dictation.stt",
+      ),
+    ).toMatchObject({ provider: "local" });
+  });
+
+  it("matches a saved voice to an OpenRouter voice name, else Sarah", () => {
+    expect(resolveOpenRouterVoice("George")).toBe("george");
+    expect(resolveOpenRouterVoice("EXAVITQu4vr4xnSDxMaL")).toBe("sarah");
+    expect(resolveOpenRouterVoice(undefined)).toBe("sarah");
   });
 });

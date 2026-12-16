@@ -1,14 +1,78 @@
 import type { SpeechSettings, SpeechSettingsPatch } from "@getpaseo/protocol/speech/rpc-schemas";
 
 import {
+  firstString,
+  selectElevenLabsRoute,
+  type ElevenLabsRoute,
+} from "./providers/elevenlabs/config.js";
+
+import {
+  DICTATION_STT_FOLLOWS_VOICE,
+  DictationSttConfigSchema,
+  MAX_SPEECH_SPEED,
+  MIN_SPEECH_SPEED,
   PersistedConfigSchema,
   SpeechSttConfigSchema,
   SpeechTtsConfigSchema,
   type PersistedConfig,
 } from "../persisted-config.js";
-import { resolveRequestedSpeechProviders, resolveSpeechConfig } from "./speech-config-resolver.js";
+import {
+  dictationSttFollowsVoiceMode,
+  resolveRequestedSpeechProviders,
+  resolveSpeechConfig,
+} from "./speech-config-resolver.js";
 import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
+import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
+import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
+import {
+  DEFAULT_VOICE_CLEANUP_MODEL,
+  DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+  VOICE_CLEANUP_KEY_ENV,
+} from "../session/voice/voice-cleanup.js";
+
+// Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
+const DEFAULT_SMART_END = false;
+// Picked from the measurement in docs/realtime-voice.md ("Hey Jarvis"): 0.25 wakes no more often
+// for real and fires more on sound-alikes; 0.5 misses more in noise.
+const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
+
+type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
+
+/** "Clean up my words", stored or its default; on unless turned off. */
+function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS.ProcessEnv) {
+  const cleanup = voiceMode?.cleanup;
+  return {
+    enabled: cleanup?.enabled ?? true,
+    provider: cleanup?.provider ?? "mistral",
+    model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
+    timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+    hasApiKey: Boolean(firstString(env[VOICE_CLEANUP_KEY_ENV])),
+  };
+}
+
+/** The voice mode sound and record switches, stored or their default. */
+function readVoiceModeSounds(voiceMode: PersistedVoiceMode | undefined) {
+  return {
+    sendBeep: voiceMode?.sendBeep ?? true,
+    noTextWarning: voiceMode?.noTextWarning ?? true,
+    thinkingSound: voiceMode?.thinkingSound ?? false,
+    traceAudio: voiceMode?.traceAudio ?? true,
+  } as const;
+}
+
+/** The voice mode switches that are a stored value or their default. */
+function readVoiceModeChoices(voiceMode: PersistedVoiceMode | undefined) {
+  return {
+    sendMode: voiceMode?.sendMode ?? "auto",
+    listenMode: voiceMode?.listenMode ?? "always",
+    replyWindowSeconds: voiceMode?.replyWindowSeconds ?? DEFAULT_REPLY_WINDOW_SECONDS,
+    smartEnd: voiceMode?.smartEnd ?? DEFAULT_SMART_END,
+    wakeWord: voiceMode?.wakeWord ?? true,
+    wakeWordThreshold: voiceMode?.wakeWordThreshold ?? DEFAULT_WAKE_WORD_THRESHOLD,
+    ...readVoiceModeSounds(voiceMode),
+  } as const;
+}
 
 interface SpeechRead {
   features: SpeechSettings;
@@ -37,10 +101,42 @@ export function createSpeechSettingsOwner(params: {
   };
 }
 
+export const DEFAULT_SPEECH_SPEED = 1.2;
+
+// ElevenLabs keeps its keys in the daemon environment, so only which one it found is reported.
+// Scribe takes only ELEVENLABS_API_KEY (OpenRouter has no realtime speech-to-text), so a
+// speech-to-text site reports no route.
+function elevenLabsSiteStatus(
+  kind: "stt" | "tts",
+  env: NodeJS.ProcessEnv,
+): { hasApiKey: boolean; route?: ElevenLabsRoute } {
+  if (kind === "stt") return { hasApiKey: Boolean(firstString(env.ELEVENLABS_API_KEY)) };
+  const route = selectElevenLabsRoute(env);
+  return route ? { hasApiKey: true, route } : { hasApiKey: false };
+}
+
+/**
+ * How fast read-back is spoken. The chosen setting wins; before one is chosen, a local voice
+ * speed set in config or `PASEO_VOICE_LOCAL_TTS_SPEED` still applies (it predates the setting);
+ * otherwise the default.
+ */
+export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.ProcessEnv): number {
+  const tts = persisted.features?.voiceMode?.tts;
+  const legacy = Number(
+    env.PASEO_VOICE_LOCAL_TTS_SPEED?.trim() || (tts?.provider === "local" ? tts.speed : NaN),
+  );
+  const speed = persisted.features?.voiceMode?.speechSpeed ?? legacy;
+  if (!Number.isFinite(speed)) return DEFAULT_SPEECH_SPEED;
+  return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
+}
+
 export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.ProcessEnv): SpeechRead {
   const dictation = persisted.features?.dictation;
   const voiceMode = persisted.features?.voiceMode;
   const providers = resolveRequestedSpeechProviders({ persisted, env });
+  // Following voice mode, dictation reports voice mode's speech-to-text as its own, so an app
+  // that predates "Same as voice mode" still shows the engine in use.
+  const dictationFollows = dictationSttFollowsVoiceMode({ persisted, env });
   const envOverrides: Record<string, string> = {};
   const recordOverride = (path: string, names: string[], fallback?: unknown) => {
     if (fallback !== undefined) return;
@@ -65,10 +161,12 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     const configured = site?.provider === provider ? site : undefined;
     const { apiKey, ...fields } = configured ?? {};
     const openaiModelEnv = kind === "stt" ? "STT_MODEL" : "TTS_MODEL";
-    recordOverride(`${path}.model`, [provider === "openai" ? openaiModelEnv : localModelEnv]);
+    if (provider !== "elevenlabs") {
+      recordOverride(`${path}.model`, [provider === "openai" ? openaiModelEnv : localModelEnv]);
+    }
     if (kind === "stt") {
       const languageVars =
-        path === "features.dictation.stt"
+        path === "features.dictation.stt" && !dictationFollows
           ? ["PASEO_DICTATION_LANGUAGE"]
           : ["PASEO_VOICE_LANGUAGE", "PASEO_DICTATION_LANGUAGE"];
       recordOverride(`${path}.language`, languageVars);
@@ -87,9 +185,12 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       if (kind === "stt") {
         recordOverride(`${path}.confidenceThreshold`, ["STT_CONFIDENCE_THRESHOLD"]);
       } else recordOverride(`${path}.voice`, ["TTS_VOICE"]);
+    } else if (provider === "elevenlabs") {
+      if (kind === "tts") recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
     } else if (kind === "tts") {
       recordOverride(`${path}.speakerId`, ["PASEO_VOICE_LOCAL_TTS_SPEAKER_ID"]);
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
+      recordOverride(`${path}.numThreads`, ["PASEO_VOICE_LOCAL_TTS_THREADS"]);
     }
     return {
       ...fields,
@@ -97,6 +198,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       ...(provider === "openai"
         ? { hasApiKey: typeof apiKey === "string" && apiKey.trim().length > 0 }
         : {}),
+      ...(provider === "elevenlabs" ? elevenLabsSiteStatus(kind, env) : {}),
     };
   }
 
@@ -105,16 +207,21 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       dictation: {
         enabled: providers.dictationStt.enabled !== false,
         stt: readSite(
-          dictation?.stt,
+          dictationFollows ? voiceMode?.stt : dictation?.stt,
           providers.dictationStt.provider,
           "features.dictation.stt",
           "stt",
           "PASEO_DICTATION_STT_PROVIDER",
-          "PASEO_DICTATION_LOCAL_STT_MODEL",
+          dictationFollows ? "PASEO_VOICE_LOCAL_STT_MODEL" : "PASEO_DICTATION_LOCAL_STT_MODEL",
         ),
+        sttFollowsVoiceMode: dictationFollows,
       },
       voiceMode: {
         enabled: providers.voiceStt.enabled !== false,
+        ...readVoiceModeChoices(voiceMode),
+        speechSpeed: resolveSpeechSpeed(persisted, env),
+        sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
+        cleanup: readVoiceCleanup(voiceMode, env),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {
@@ -156,25 +263,34 @@ function mergeFields(current: Record<string, unknown> | undefined, patch: Record
   return next;
 }
 
+const SITE_SCHEMAS = {
+  dictationStt: DictationSttConfigSchema,
+  stt: SpeechSttConfigSchema,
+  tts: SpeechTtsConfigSchema,
+} as const;
+
 function mergeSite(
   current: Record<string, unknown> | undefined,
   patch: Record<string, unknown>,
-  kind: "stt" | "tts",
+  site: keyof typeof SITE_SCHEMAS,
 ) {
+  const kind = site === "tts" ? "tts" : "stt";
+  // Unset dictation follows voice mode; every other unset site is local.
+  const defaultProvider = site === "dictationStt" ? DICTATION_STT_FOLLOWS_VOICE : "local";
   const providerChanged =
-    patch.provider !== undefined && patch.provider !== (current?.provider ?? "local");
+    patch.provider !== undefined && patch.provider !== (current?.provider ?? defaultProvider);
   const next = mergeFields(providerChanged ? undefined : current, patch);
-  next.provider ??= "local";
-  const site = (kind === "stt" ? SpeechSttConfigSchema : SpeechTtsConfigSchema).parse(next);
-  if (site.provider === "local" && site.model !== undefined) {
+  next.provider ??= defaultProvider;
+  const parsed = SITE_SCHEMAS[site].parse(next);
+  if (parsed.provider === "local" && parsed.model !== undefined) {
     const schema = kind === "stt" ? LocalSttModelIdSchema : LocalTtsModelIdSchema;
-    if (!schema.safeParse(site.model).success) {
+    if (!schema.safeParse(parsed.model).success) {
       throw new Error(
-        `Unknown local ${kind === "stt" ? "speech-to-text" : "voice"} model: ${site.model}`,
+        `Unknown local ${kind === "stt" ? "speech-to-text" : "voice"} model: ${parsed.model}`,
       );
     }
   }
-  return site;
+  return parsed;
 }
 
 export function mergeSpeechSettingsPatch(
@@ -185,12 +301,13 @@ export function mergeSpeechSettingsPatch(
   if (patch.dictation) {
     const { stt, ...rest } = patch.dictation;
     const next = mergeFields(features.dictation, rest);
-    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "stt");
+    if (stt) next.stt = mergeSite(features.dictation?.stt, stt, "dictationStt");
     features.dictation = PersistedConfigSchema.shape.features.unwrap().shape.dictation.parse(next);
   }
   if (patch.voiceMode) {
-    const { stt, tts, llm, turnDetection, ...rest } = patch.voiceMode;
+    const { stt, tts, llm, turnDetection, cleanup, ...rest } = patch.voiceMode;
     const next = mergeFields(features.voiceMode, rest);
+    if (cleanup) next.cleanup = mergeFields(features.voiceMode?.cleanup, cleanup);
     if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
     if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
     if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);

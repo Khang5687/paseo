@@ -12,11 +12,12 @@ export function getStatusDotColor(input: {
   // badges on the same row — see the band's note in theme.ts — so going through the status
   // family here instead would quietly put the row's state below its metadata.
   //
-  // needs_input is amber because it wants something from you. Working is blue: an agent doing
-  // its job is the one busy state that asks for nothing, so it should not sit in the same
-  // color as the states that do.
+  // needs_input is theme.colors.signature (Highlight color setting, purple by default); every
+  // asks-you mark reads it, so they stay one color. Working is blue: an agent doing its job is
+  // the one busy state that asks for nothing, so it should not sit in the same color as the
+  // states that do.
   if (bucket === "needs_input") {
-    return theme.colors.statusDotWarning;
+    return theme.colors.signature;
   }
   if (bucket === "failed") {
     return theme.colors.statusDotDanger;

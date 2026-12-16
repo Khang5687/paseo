@@ -10,6 +10,7 @@ import {
   expectFileTabOpen,
 } from "../support/helpers/file-explorer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { markdownEditor } from "../support/helpers/markdown-editor";
 import { gotoAppShell } from "../support/helpers/app";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -110,7 +111,10 @@ function fileReadCount(
 }
 
 async function expectMarkdownImageLoaded(page: Page, name: string): Promise<void> {
-  const image = page.getByRole("button", { name, exact: true });
+  const image = page
+    .getByTestId("markdown-live-editor")
+    .filter({ visible: true })
+    .getByRole("img", { name, exact: true });
   await expect(image).toBeVisible();
   await expect
     .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
@@ -815,7 +819,7 @@ test.describe("CodeMirror workspace file editing", () => {
     await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).toBeVisible();
     await selectFileView(page, "Preview");
     await expect(
-      visibleFilePane.getByRole("heading", { name: "Saved from source", exact: true }),
+      markdownEditor(page).getByText("Saved from source", { exact: true }),
     ).toBeVisible();
     await expect(toolbar.getByLabel("Line 1, column 1")).toHaveCount(0);
     await expect.poll(() => readFile(markdownPath, "utf8")).toBe("# Saved from source\n");

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, type MutableRefObject, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
@@ -7,6 +8,7 @@ import {
   useSidebarListBottomInsets,
 } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarToastStage } from "@/components/sidebar/sidebar-toast-region";
+import { useToast } from "@/contexts/toast-context";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
@@ -45,6 +47,8 @@ export function SidebarWorkspaceList({
   const { toasts: toastsEnd } = useSidebarListBottomInsets();
   const toastAreaStyle = useMemo(() => [styles.toastArea, { bottom: toastsEnd }], [toastsEnd]);
   const onToggleWorkspacePin = useSidebarWorkspacePinController();
+  const { t } = useTranslation();
+  const toast = useToast();
 
   // Supply committed visible keys directly from the external snapshot stores (zero render-time refs).
   useEffect(() => {
@@ -67,9 +71,15 @@ export function SidebarWorkspaceList({
     [stores],
   );
 
-  const onReorderRows = useCallback((order: RowOrder, reorderedVisibleKeys: string[]) => {
-    persistRowReorder(order, reorderedVisibleKeys);
-  }, []);
+  const onReorderRows = useCallback(
+    (order: RowOrder, reorderedVisibleKeys: string[]) => {
+      persistRowReorder(order, reorderedVisibleKeys, {
+        shownProjects: stores.shownProjectsStore.getSnapshot(),
+        onSwitchedToManual: () => toast.show(t("sidebar.display.sort.switchedToManual")),
+      });
+    },
+    [stores, t, toast],
+  );
 
   const onReorderSections = useCallback((order: SectionOrder, reorderedVisibleKeys: string[]) => {
     persistSectionReorder(order, reorderedVisibleKeys);

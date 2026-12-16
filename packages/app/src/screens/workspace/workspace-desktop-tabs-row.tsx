@@ -460,6 +460,18 @@ function tabKeyExtractor(tab: WorkspaceDesktopTabRowItem) {
   return `${tab.tab.key}:${tab.tab.kind}`;
 }
 
+// The pane does not take focus on a pointer down or focus on a tab chip, as when the chip was a
+// button: split-container-pane-focus skips buttons, links and exempt elements, not tabs.
+const TAB_CHIP_DATASET = { paseoPaneFocusExempt: "true" } as const;
+
+interface TabKeyDownEvent {
+  key?: string;
+  repeat?: boolean;
+  target?: unknown;
+  currentTarget?: unknown;
+  preventDefault?: () => void;
+}
+
 export interface WorkspaceDesktopTabRowItem {
   tab: WorkspaceTabDescriptor;
   isActive: boolean;
@@ -879,6 +891,34 @@ function TabChip({
   );
 
   const tabAccessibilityState = useMemo(() => ({ selected: isActive }), [isActive]);
+  // The chip is a tab, so dnd-kit's button role, its "sortable" description and its pressed state
+  // stay off it. Its focus stop and the instructions it points at for keyboard reordering stay.
+  const dragAttributes = useMemo(() => {
+    const {
+      role: _role,
+      "aria-roledescription": _roleDescription,
+      "aria-pressed": _pressed,
+      ...attributes
+    } = dragHandleProps?.attributes ?? {};
+    return attributes;
+  }, [dragHandleProps?.attributes]);
+  // react-native-web presses a Pressable on Space only for role="button", so the tab handles Space
+  // itself to keep the press it had as a button. dnd-kit's own key handler still runs first.
+  const dragListeners = dragHandleProps?.listeners;
+  const tabListeners = useMemo(() => {
+    if (!isWeb) return dragListeners;
+    const dragKeyDown = dragListeners?.onKeyDown;
+    return {
+      ...dragListeners,
+      onKeyDown: (event: TabKeyDownEvent) => {
+        if (typeof dragKeyDown === "function") dragKeyDown(event);
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== " " && event.key !== "Spacebar") return;
+        event.preventDefault?.();
+        if (!event.repeat) handleNavigateTab();
+      },
+    };
+  }, [dragListeners, handleNavigateTab]);
   const testIdentity =
     tab.target.kind === "new_tab" ? tab.tabId : buildDeterministicWorkspaceTabId(tab.target);
   const tabLabelSkeletonStyle = styles.tabLabelSkeleton;
@@ -898,13 +938,14 @@ function TabChip({
         <Tooltip delayDuration={400} enabledOnDesktop enabledOnMobile={false}>
           <TooltipTrigger asChild triggerRefProp="triggerRef">
             <ContextMenuTrigger
-              {...(dragHandleProps?.attributes as object | undefined)}
-              {...(dragHandleProps?.listeners as object | undefined)}
+              {...dragAttributes}
+              {...(tabListeners as object | undefined)}
+              dataSet={TAB_CHIP_DATASET}
               testID={`workspace-tab-${testIdentity}`}
               triggerRef={dragHandleProps?.setActivatorNodeRef as unknown as undefined}
               style={tabChipStyle}
               onPress={handleNavigateTab}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityLabel={accessibilityLabel}
               accessibilityState={tabAccessibilityState}
               aria-selected={isActive}
@@ -1489,17 +1530,19 @@ function ResolvedWorkspaceDesktopTabsRow({
           onScroll={tabScrollBoundary.onScroll}
           scrollEventThrottle={16}
         >
-          <SortableInlineList
-            data={displayedTabs}
-            keyExtractor={tabKeyExtractor}
-            useDragHandle
-            disabled={!externalDndContext && displayedTabs.length < 2}
-            onDragEnd={handleDragEnd}
-            externalDndContext={externalDndContext}
-            activeId={activeDragTabId}
-            getItemData={getTabDragData}
-            renderItem={renderTab}
-          />
+          <View accessibilityRole="tablist" style={styles.tabsList}>
+            <SortableInlineList
+              data={displayedTabs}
+              keyExtractor={tabKeyExtractor}
+              useDragHandle
+              disabled={!externalDndContext && displayedTabs.length < 2}
+              onDragEnd={handleDragEnd}
+              externalDndContext={externalDndContext}
+              activeId={activeDragTabId}
+              getItemData={getTabDragData}
+              renderItem={renderTab}
+            />
+          </View>
           {!layout.requiresHorizontalScrollFallback ? (
             <WorkspaceNewTabButton
               panePanelKinds={panePanelKinds}
@@ -1679,7 +1722,7 @@ const styles = StyleSheet.create((theme) => ({
     height: WORKSPACE_SECONDARY_HEADER_HEIGHT,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     flexDirection: "row",
     alignItems: "center",
     overflow: "visible",
@@ -1708,6 +1751,10 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     paddingHorizontal: TAB_ROW_PADDING_HORIZONTAL,
+  },
+  tabsList: {
+    flexDirection: "row",
+    alignItems: "center",
   },
   exitFocusModeSlot: {
     alignSelf: "stretch",

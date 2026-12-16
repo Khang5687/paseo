@@ -10,7 +10,7 @@ import type { RuntimeCleanupCandidate } from "./idle-runtime-cleanup/index.js";
 import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
 import { TimelineProjection } from "./timeline-projection.js";
-import { lastAssistantMessageText } from "./assistant-message.js";
+import { lastAssistantMessageText, type ChatMessage } from "./assistant-message.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
@@ -29,12 +29,20 @@ import {
   getParentAgentIdFromLabels,
   hasOpenAgentTab,
   isDelegatedAgent,
+  isMainAgentLabels,
   isOpenAgentTabLabel,
+  isUnseenAgentLabels,
   PARENT_AGENT_ID_LABEL,
   PARENT_SERVER_ID_LABEL,
+  removeUnseenAgentLabel,
+  UNSEEN_AGENT_LABEL,
 } from "@getpaseo/protocol/agent-labels";
 import type { Logger } from "pino";
-import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
+import { todoProgressOf, type TodoProgress } from "./todo-progress.js";
+import type {
+  ProviderFeatureDefaults,
+  ProviderPaseoToolsPolicy,
+} from "@getpaseo/protocol/provider-config";
 import { z } from "zod";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
 
@@ -51,10 +59,12 @@ import {
   type AgentLaunchContext,
   type AgentSlashCommand,
   type AgentMode,
+  type AgentModelDefinition,
   type AgentPermissionRequest,
   type AgentPermissionResponse,
   type AgentPermissionResult,
   type AgentPersistenceHandle,
+  type ForkedNativeSession,
   type AgentProviderNotice,
   type AgentPromptInput,
   type AgentProvider,
@@ -63,6 +73,7 @@ import {
   type AgentRunResult,
   type AgentSession,
   type AgentSessionConfig,
+  type McpServerConfig,
   type SteerResult,
   type AgentStreamEvent,
   type AgentTimelineItem,
@@ -79,7 +90,14 @@ import {
   RewindNotAppliedError,
 } from "./agent-sdk-types.js";
 import { buildArchivedAgentRecord, type ArchivedStoredAgentRecord } from "./agent-archive.js";
-import type { JsonValue, ProviderOptions, UploadedImage } from "@getpaseo/protocol/agent-types";
+import { assertModelEnabled, pickDefaultEnabledModel } from "./provider-disabled-models.js";
+import type {
+  AgentPermissionDraft,
+  JsonValue,
+  ProviderOptions,
+  UploadedImage,
+  UserMessageAttachmentFile,
+} from "@getpaseo/protocol/agent-types";
 import { sessionCanSteer, toStoredAgentRecord } from "./agent-projections.js";
 import { sanitizeAgentMetrics, withModelMetric } from "./agent-metrics.js";
 import {
@@ -92,10 +110,22 @@ import {
   foldHookFeatureValues,
   type ProviderOptionsPatch,
 } from "./option-controls.js";
+import { replyAwaitsAnswer } from "./awaiting-answer.js";
+import {
+  answerTextQuestions,
+  applyChatQuestions,
+  closeLabelledQuestions,
+  setQuestionAnswer,
+  type QuestionChatStep,
+} from "./text-questions.js";
+import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
+import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
+import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
 import {
   appendUniquePreviousSession,
+  toSearchableMessage,
   type SerializableAgentConfig,
   type StoredAgentRecord,
   type AgentStorage,
@@ -148,6 +178,7 @@ import {
   projectAgentMessages,
   type AgentPromptSource,
 } from "./agent-messages/index.js";
+import { splitInlineRefNotes } from "./prompt-attachments.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 import { DefaultProviderExecutableNotFoundError } from "./provider-launch-config.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
@@ -174,7 +205,11 @@ import {
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { withTimeout } from "../../utils/promise-timeout.js";
-import { buildSessionConfig, extractAttention } from "../persistence-hooks.js";
+import {
+  buildSessionConfig,
+  extractAttention,
+  toAgentPersistenceHandle,
+} from "../persistence-hooks.js";
 
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
@@ -182,6 +217,10 @@ const FORCE_INTERRUPT_MIN_ELAPSED_MS = 2_000;
 const FORCE_INTERRUPT_RESCUE_TIMEOUT_MS = 10_000;
 const INTERRUPT_SETTLEMENT_TIMEOUT_MS = 2_000;
 const IMPORTABLE_SESSION_LIST_TIMEOUT_MS = 90_000;
+// Listing draft commands can start a provider process. Identical requests share one listing,
+// and its result is reused this long so bursts of menu opens (several clients, panels) start
+// one process. Kept short: a longer window would hide newly installed skills.
+const DRAFT_COMMANDS_REUSE_MS = 2_000;
 const STORED_AGENT_CAPABILITIES: AgentCapabilityFlags = {
   supportsStreaming: false,
   supportsSessionPersistence: true,
@@ -195,11 +234,49 @@ const STORED_AGENT_CAPABILITIES: AgentCapabilityFlags = {
   supportsActiveTurnSteering: false,
 };
 
+/** How far an agent's replies were read for questions and to-dos: a timeline position. */
+interface ReplyCursor {
+  epoch: string;
+  seq: number;
+}
+
+/** Writes a hidden-chats patch (docs/hidden-chats.md); false and empty values leave no key. */
+function applyHiddenChatPatch<
+  T extends { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] },
+>(target: T, patch: { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] }): T {
+  if (patch.hiddenFromAgents !== undefined) {
+    if (patch.hiddenFromAgents) target.hiddenFromAgents = true;
+    else delete target.hiddenFromAgents;
+  }
+  if (patch.ownerDrafts !== undefined) {
+    if (patch.ownerDrafts.length > 0) target.ownerDrafts = patch.ownerDrafts;
+    else delete target.ownerDrafts;
+  }
+  return target;
+}
+
+// Messages other agents send arrive as user messages too; only the user's own words answer.
+function ownerWords(text: string): string | null {
+  const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
+  if (message?.source) return null;
+  return message?.text ?? text;
+}
+
+function questionSteps(message: ChatMessage, now: string): QuestionChatStep[] {
+  if (message.role === "assistant") {
+    return [{ kind: "reply", text: message.text, at: message.timestamp || now }];
+  }
+  const words = ownerWords(message.text);
+  return words === null ? [] : [{ kind: "owner", text: words }];
+}
+
 type TimeoutResult = "completed" | "timed_out";
 
 /** How settling an open rewind ended: nothing open, retired, abandoned unchanged, or still open. */
 type RewindSettlement = "none" | "retired" | "abandoned" | "open";
 
+/** What a rewind target resolves to: a prompt the provider knows, or one it never acknowledged. */
+type RewindTarget = { kind: "provider"; providerMessageId: string } | { kind: "unacknowledged" };
 interface ActiveStopCancellation {
   canForce: boolean;
   startedAt: number;
@@ -224,6 +301,17 @@ function submittedPromptText(prompt: AgentPromptInput): string {
     .trim();
 }
 
+// The files buildAgentPrompt names in its `[Image #N]: <path>` notes. A note block holds nothing
+// else, which keeps a text attachment that quotes such a line from adding files.
+function submittedPromptFiles(prompt: AgentPromptInput): UserMessageAttachmentFile[] {
+  if (typeof prompt === "string") return [];
+  return prompt.flatMap((block) => {
+    if (block.type !== "text" || !("mimeType" in block)) return [];
+    const notes = splitInlineRefNotes(block.text);
+    return notes.text === "" ? notes.files : [];
+  });
+}
+
 function toSerializableAgentConfig(config: AgentSessionConfig): SerializableAgentConfig {
   return {
     ...(config.modeId ? { modeId: config.modeId } : {}),
@@ -240,6 +328,13 @@ export class AgentManagerShuttingDownError extends Error {
   constructor() {
     super("Agent manager is shutting down");
     this.name = "AgentManagerShuttingDownError";
+  }
+}
+
+export class AgentSessionForkUnsupportedError extends Error {
+  constructor(provider: string) {
+    super(`Provider '${provider}' cannot fork an agent's session`);
+    this.name = "AgentSessionForkUnsupportedError";
   }
 }
 
@@ -346,6 +441,12 @@ interface ResumeAgentOptions {
   owner?: AgentOwner;
   background?: boolean;
   attention?: AttentionState;
+  pausedAt?: string;
+  /** Fork (docs/hidden-chats.md): a new agent made from a hidden chat starts hidden. */
+  hiddenFromAgents?: boolean;
+  openQuestions?: AgentOpenQuestion[];
+  ownerTodos?: AgentOwnerTodo[];
+  ownerTodosDone?: string[];
   internal?: boolean;
   approveProjectResources?: boolean;
 }
@@ -573,6 +674,17 @@ export type AgentRemovedCallback = (
 
 export type AgentDetachedCallback = (agentId: string) => Promise<void> | void;
 
+/** What a chat was when the owner hid it from agents (docs/hidden-chats.md). */
+export interface AgentHiddenContext {
+  title: string | null;
+  wasActive: boolean;
+}
+
+export type AgentHiddenCallback = (
+  agentId: string,
+  context: AgentHiddenContext,
+) => Promise<void> | void;
+
 export interface ArchivedQueueBoundary {
   /** Message IDs currently queued or awaiting startup purge for `agentId`. */
   pendingIds(agentId: string): readonly string[];
@@ -605,6 +717,15 @@ interface ProviderEnabledFlag {
   nativeSessionStoreKey?: AgentClient["nativeSessionStoreKey"];
   enabled: boolean;
   derivedFromProviderId?: string | null;
+  disabledModels?: readonly string[];
+  mcpServers?: Record<string, McpServerConfig>;
+}
+
+interface RequireEnabledModelInput {
+  provider: AgentProvider;
+  cwd: string;
+  model: string | undefined;
+  client: AgentClient | undefined;
 }
 type ProviderEnabledMap = Partial<Record<AgentProvider, ProviderEnabledFlag>>;
 type ProviderClientMap = Partial<Record<AgentProvider, AgentClient>>;
@@ -623,6 +744,10 @@ export interface CreateAgentOptions {
   owner?: AgentOwner;
   /** Background agents stay out of discovery, tabs, tracks and attention. Fixed at creation. */
   background?: boolean;
+  /** Fork (docs/hidden-chats.md): the chat starts hidden from every agent. */
+  hiddenFromAgents?: boolean;
+  /** Run as a one-shot answer with no tools; see `AgentCreateSessionOptions.toolless`. */
+  toolless?: boolean;
 }
 
 export interface AgentManagerOptions {
@@ -643,6 +768,7 @@ export interface AgentManagerOptions {
   paseoToolCatalogFactory?: PaseoToolCatalogFactory;
   hasActiveVoiceTools?: (agentId: string) => boolean;
   resolvePaseoToolPolicy?: (provider: AgentProvider) => ProviderPaseoToolsPolicy | undefined;
+  resolveFeatureDefaults?: (provider: AgentProvider) => ProviderFeatureDefaults | undefined;
   /** Resolve project-resource trust by opaque workspace ID. Missing/error is untrusted. */
   resolveWorkspaceProjectResourceApproval?: (workspaceId: string, cwd: string) => Promise<boolean>;
   appendSystemPrompt?: string;
@@ -748,6 +874,8 @@ export type AttentionState =
       requiresAttention: true;
       attentionReason: "finished" | "error" | "permission";
       attentionTimestamp: Date;
+      /** Only with `finished`: the reply that finished the turn asks the user a question. */
+      awaitingAnswer?: true;
     };
 
 /** Private helpers and background agents report to their creator, never to the user. */
@@ -770,6 +898,7 @@ function resolveInitialAttention(input: AttentionState | undefined): AttentionSt
     requiresAttention: true,
     attentionReason: input.attentionReason,
     attentionTimestamp: new Date(input.attentionTimestamp),
+    ...(input.awaitingAnswer ? { awaitingAnswer: true } : {}),
   };
 }
 
@@ -858,6 +987,36 @@ interface ManagedAgentBase {
    * User-defined labels for categorizing agents (e.g., { surface: "workspace" }).
    */
   labels: Record<string, string>;
+  /**
+   * Fork (docs/spend.md): when the owner paused the chat. While set, nothing but the owner's own
+   * message starts a turn: the queue does not drain, agent messages wait, and `startAgentRun`
+   * refuses. Persisted with the record; absent when not paused.
+   */
+  pausedAt?: string;
+  /**
+   * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. A filter only: the
+   * id, parent and labels never change, so showing it again restores everything. Persisted.
+   */
+  hiddenFromAgents?: boolean;
+  /**
+   * Fork (docs/hidden-chats.md): messages hidden chats left for the owner to send to this chat,
+   * oldest first, until the app puts them into its message box. Persisted; absent = none.
+   */
+  ownerDrafts?: AgentOwnerDraft[];
+  /**
+   * ❓ questions from the agent's replies that no user message has answered yet, oldest first
+   * (see text-questions.ts). Persisted with the record; absent means none.
+   */
+  openQuestions?: AgentOpenQuestion[];
+  /**
+   * The owner's own to-dos from the `Left to do` section of the agent's newest reply that has one
+   * (see owner-todos.ts). Persisted with the record; absent means none.
+   */
+  ownerTodos?: AgentOwnerTodo[];
+  /** Normalized words of to-dos the owner ticked off, so a later reply cannot bring them back. */
+  ownerTodosDone?: string[];
+  /** "3 of 7 steps" from the newest `todo` timeline item. Memory only; absent when none. */
+  todoProgress?: TodoProgress;
   /** Plugin-owned data. Paseo persists and forwards it and never reads a key. */
   metadata: AgentMetadata;
 }
@@ -1207,6 +1366,13 @@ function detachedAgentLabelPatch(labels: Record<string, string>): AgentLabelPatc
   return patch;
 }
 
+/** A new main agent starts unseen; the user reading it or its workspace removes the label. */
+function stampUnseenMainAgentLabel(
+  labels: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  return isMainAgentLabels(labels) ? { ...labels, [UNSEEN_AGENT_LABEL]: "true" } : labels;
+}
+
 /**
  * How long an archived internal agent stays readable by id. Storage plays this
  * role for public agents; internal agents never reach it, and a one-shot helper
@@ -1218,6 +1384,36 @@ const RETIRED_INTERNAL_AGENT_LIMIT = 500;
 export interface RetiredInternalAgent {
   record: ArchivedStoredAgentRecord;
   lastMessage: string | null;
+}
+
+function forkSessionConfig(
+  source: ManagedAgent,
+  title: string | null | undefined,
+): AgentSessionConfig {
+  return stripInternalPaseoMcpServer({
+    provider: source.provider,
+    cwd: source.cwd,
+    modeId: source.currentModeId ?? source.config.modeId,
+    model: source.config.model,
+    thinkingOptionId: source.config.thinkingOptionId,
+    providerOptions: source.config.providerOptions,
+    toolPolicy: source.config.toolPolicy,
+    systemPrompt: source.config.systemPrompt,
+    mcpServers: source.config.mcpServers,
+    ...(title ? { title } : {}),
+  });
+}
+
+// The fork is a top-level agent: parent links and per-client open-tab state belong to the source.
+function forkLabels(labels: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(labels).filter(
+      ([key]) =>
+        key !== PARENT_AGENT_ID_LABEL &&
+        key !== PARENT_SERVER_ID_LABEL &&
+        !isOpenAgentTabLabel(key),
+    ),
+  );
 }
 
 function toPersistenceHandle(
@@ -1395,6 +1591,9 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
+  // Per agent, where the next finished turn starts reading replies: each settle chains on the one
+  // before and hands on the timeline head it read through.
+  private readonly replyReadThrough = new Map<string, Promise<ReplyCursor | null>>();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -1414,6 +1613,7 @@ export class AgentManager {
     { token: string; promise: Promise<void>; resolve: () => void; onRelease?: () => void }
   >();
   private readonly lifecycleMutationTails = new Map<string, LifecycleMutationTail>();
+  private readonly draftCommandListings = new Map<string, Promise<AgentSlashCommand[]>>();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly activeStopCancellations = new Map<string, ActiveStopCancellation>();
   private readonly timedOutStopRuns = new WeakSet<object>();
@@ -1433,11 +1633,15 @@ export class AgentManager {
   private readonly resolvePaseoToolPolicy: (
     provider: AgentProvider,
   ) => ProviderPaseoToolsPolicy | undefined;
+  private readonly resolveFeatureDefaults?: (
+    provider: AgentProvider,
+  ) => ProviderFeatureDefaults | undefined;
   private appendSystemPrompt: string;
   private onAgentAttention?: AgentAttentionCallback;
   private onAgentArchived?: AgentArchivedCallback;
   private onAgentRemoved?: AgentRemovedCallback;
   private onAgentDetached?: AgentDetachedCallback;
+  private onAgentHidden?: AgentHiddenCallback;
   private archivedQueueBoundary?: ArchivedQueueBoundary;
   private onWorkspaceStateMayHaveChanged?: (params: { cwd: string }) => void;
   private logger: Logger;
@@ -1461,6 +1665,7 @@ export class AgentManager {
     this.mcpTokenRegistry = options?.mcpTokenRegistry ?? new AgentMcpTokenRegistry();
     this.configurePaseoTools(options);
     this.resolvePaseoToolPolicy = options.resolvePaseoToolPolicy ?? (() => undefined);
+    this.resolveFeatureDefaults = options.resolveFeatureDefaults;
     this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
@@ -1599,6 +1804,10 @@ export class AgentManager {
 
   setAgentDetachedCallback(callback: AgentDetachedCallback): void {
     this.onAgentDetached = callback;
+  }
+
+  setAgentHiddenCallback(callback: AgentHiddenCallback): void {
+    this.onAgentHidden = callback;
   }
 
   setArchivedQueueBoundary(boundary: ArchivedQueueBoundary): void {
@@ -2230,6 +2439,27 @@ export class AgentManager {
   }
 
   async listDraftCommands(config: AgentSessionConfig): Promise<AgentSlashCommand[]> {
+    const key = JSON.stringify(config);
+    const shared = this.draftCommandListings.get(key);
+    if (shared) {
+      return await shared;
+    }
+    const listing = this.loadDraftCommands(config);
+    this.draftCommandListings.set(key, listing);
+    const release = () => {
+      if (this.draftCommandListings.get(key) === listing) {
+        this.draftCommandListings.delete(key);
+      }
+    };
+    listing.then(
+      () => setTimeout(release, DRAFT_COMMANDS_REUSE_MS).unref(),
+      // A failed listing is not reused; the next request retries.
+      release,
+    );
+    return await listing;
+  }
+
+  private async loadDraftCommands(config: AgentSessionConfig): Promise<AgentSlashCommand[]> {
     const normalizedConfig = await this.normalizeConfig(config, { resolveDefaultModel: false });
     const client = this.requireClient(normalizedConfig.provider);
     if (!normalizedConfig.model) {
@@ -2341,6 +2571,25 @@ export class AgentManager {
     // Loading during reload must wait for the replacement, not resume another writer.
     await this.lifecycleMutationTails.get(agentId)?.settled;
     await this.inFlightAgentCloses?.get(agentId)?.catch(() => undefined);
+  }
+
+  /**
+   * Truncated first user message and latest assistant message of a live agent's timeline, or
+   * null when the agent is not live. Never loads a runtime.
+   */
+  async getSearchableMessages(
+    agentId: string,
+  ): Promise<{ firstUserMessage: string | null; lastAssistantMessage: string | null } | null> {
+    const scope: TimelineScope = { agentId };
+    if (!this.agents.has(agentId) || !(await this.timeline.describe(scope))) return null;
+    const [firstUserMessage, lastAssistantMessage] = await Promise.all([
+      this.timeline.firstUserMessage(scope),
+      this.timeline.lastAssistantMessage(scope),
+    ]);
+    return {
+      firstUserMessage: toSearchableMessage(firstUserMessage),
+      lastAssistantMessage: toSearchableMessage(lastAssistantMessage),
+    };
   }
 
   async getTimeline(id: string): Promise<AgentTimelineItem[]> {
@@ -2598,6 +2847,12 @@ export class AgentManager {
     const client = await this.requireAvailableClient({
       provider: storedConfig.provider,
     });
+    await this.requireEnabledModel({
+      provider: storedConfig.provider,
+      cwd: storedConfig.cwd,
+      model: storedConfig.model,
+      client,
+    });
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
@@ -2628,12 +2883,13 @@ export class AgentManager {
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
-      labels: options.labels,
+      labels: config.internal ? options.labels : stampUnseenMainAgentLabel(options.labels),
       metadata: options.metadata,
       initialTitle: options.initialTitle,
       workspaceId: options.workspaceId,
       owner: options.owner,
       background: options.background,
+      ...(options.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       launchEnv: options.env ? { ...options.env } : undefined,
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
@@ -2647,10 +2903,13 @@ export class AgentManager {
 
   private buildCreateSessionOptions(options?: {
     persistSession?: boolean;
+    toolless?: boolean;
   }): AgentCreateSessionOptions | undefined {
-    return options?.persistSession === undefined
-      ? undefined
-      : { persistSession: options.persistSession };
+    if (!options || (options.persistSession === undefined && !options.toolless)) return undefined;
+    return {
+      ...(options.persistSession !== undefined ? { persistSession: options.persistSession } : {}),
+      ...(options.toolless ? { toolless: true } : {}),
+    };
   }
 
   // Reconstruct an agent from provider persistence. Callers should explicitly
@@ -2770,6 +3029,11 @@ export class AgentManager {
             attention: extractAttention(record),
             // Shown until the reopened session reports its own.
             sessionMetrics: record.sessionMetrics,
+            openQuestions: record.openQuestions,
+            ownerTodos: record.ownerTodos,
+            ownerTodosDone: record.ownerTodosDone,
+            hiddenFromAgents: record.hiddenFromAgents,
+            ownerDrafts: record.ownerDrafts,
             storedRuntimeInfo: record.runtimeInfo,
           }
         : {}),
@@ -2784,6 +3048,74 @@ export class AgentManager {
     });
     this.syncAgentMcpTokenAfterLaunch(resolvedAgentId, providerLaunchConfig);
     return await this.settleStoredRewind(registered);
+  }
+
+  supportsNativeFork(provider: AgentProvider): boolean {
+    const client = this.clients.get(provider);
+    return client?.capabilities.supportsNativeFork === true && client.forkSession !== undefined;
+  }
+
+  /**
+   * Fork without native provider support: a fresh agent with the source's configuration. The
+   * caller seeds it with the chat-history summary.
+   */
+  createForkSummaryAgent(agentId: string, input: { title?: string | null }): Promise<ManagedAgent> {
+    const source = this.requireSessionAgent(agentId);
+    return this.createAgent(forkSessionConfig(source, input.title), undefined, {
+      workspaceId: source.workspaceId,
+      labels: forkLabels(source.labels),
+      ...(input.title ? { initialTitle: input.title } : {}),
+      // Fork (docs/hidden-chats.md): a copy of a hidden chat is hidden too.
+      ...(source.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    });
+  }
+
+  /**
+   * Fork an agent's provider session into a new agent. The source keeps running untouched. Call
+   * supportsNativeFork first. Registering the resumed session imports its history as the new
+   * agent's timeline.
+   */
+  async forkAgentIntoNew(
+    agentId: string,
+    input: { cutBeforeMessageId: string | null; title?: string | null },
+  ): Promise<{
+    agent: ManagedAgent;
+    contextWindowUsedTokens?: number;
+    contextWindowMaxTokens?: number;
+  }> {
+    const source = this.requireSessionAgent(agentId);
+    const client = this.requireClient(source.provider);
+    if (!this.supportsNativeFork(source.provider) || !client.forkSession) {
+      throw new Error(`Provider '${source.provider}' does not support native fork`);
+    }
+    if (!source.persistence) {
+      throw new Error("Agent has no durable session to fork yet");
+    }
+    const forked = await client.forkSession(source.persistence, {
+      cutBeforeMessageId: input.cutBeforeMessageId,
+      cwd: source.cwd,
+      providerOptions: source.config.providerOptions,
+    });
+    const agent = await this.resumeAgentFromPersistence(
+      forked.persistence,
+      forkSessionConfig(source, input.title),
+      undefined,
+      {
+        workspaceId: source.workspaceId,
+        labels: forkLabels(source.labels),
+        // Fork (docs/hidden-chats.md): a copy of a hidden chat is hidden too.
+        ...(source.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      },
+    );
+    return {
+      agent,
+      ...(forked.contextWindowUsedTokens !== undefined
+        ? { contextWindowUsedTokens: forked.contextWindowUsedTokens }
+        : {}),
+      ...(forked.contextWindowMaxTokens !== undefined
+        ? { contextWindowMaxTokens: forked.contextWindowMaxTokens }
+        : {}),
+    };
   }
 
   importProviderSession(input: {
@@ -3097,9 +3429,13 @@ export class AgentManager {
       },
       raw.storedTitle,
     );
+    // Fork (docs/hidden-chats.md): a provider switch keeps the chat hidden and its drafts.
+    const hiddenSource = existingLive ?? storedRecord;
     return {
       ...raw,
       persistedTitle,
+      hiddenFromAgents: hiddenSource?.hiddenFromAgents,
+      ownerDrafts: hiddenSource?.ownerDrafts,
     };
   }
 
@@ -3424,6 +3760,8 @@ export class AgentManager {
         lastUserMessageAt: source.lastUserMessageAt,
         initialTitle: source.persistedTitle,
         previousSessions,
+        hiddenFromAgents: source.hiddenFromAgents,
+        ownerDrafts: source.ownerDrafts,
         restoring: true,
       });
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -3618,6 +3956,12 @@ export class AgentManager {
         lastError: preservedLastError,
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
         attention: preservedAttention,
+        pausedAt: existing.pausedAt,
+        hiddenFromAgents: existing.hiddenFromAgents,
+        ownerDrafts: existing.ownerDrafts,
+        openQuestions: existing.openQuestions,
+        ownerTodos: existing.ownerTodos,
+        ownerTodosDone: existing.ownerTodosDone,
         restoring: true,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4118,6 +4462,7 @@ export class AgentManager {
 
     await this.registry.applySnapshot(agent, {
       internal: agent.internal,
+      messages: (await this.getSearchableMessages(agentId)) ?? undefined,
     });
     const stored = await this.registry.get(agentId);
     if (!stored) {
@@ -4341,6 +4686,12 @@ export class AgentManager {
         lastError: record.lastError ?? undefined,
         attention,
         internal: record.internal,
+        pausedAt: record.pausedAt,
+        hiddenFromAgents: record.hiddenFromAgents,
+        ownerDrafts: record.ownerDrafts,
+        openQuestions: record.openQuestions,
+        ownerTodos: record.ownerTodos,
+        ownerTodosDone: record.ownerTodosDone,
         background: record.background,
         labels: record.labels,
         metadata: record.metadata,
@@ -4408,6 +4759,14 @@ export class AgentManager {
         async (agent) => {
           const normalizedModelId =
             typeof modelId === "string" && modelId.trim().length > 0 ? modelId : null;
+          if (normalizedModelId && normalizedModelId !== agent.config.model) {
+            await this.requireEnabledModel({
+              provider: agent.provider,
+              cwd: agent.cwd,
+              model: normalizedModelId,
+              client: this.clients.get(agent.provider),
+            });
+          }
 
           const selection = await agent.session.setModel?.(normalizedModelId);
           await this.drainSessionEvents(agentId);
@@ -4641,6 +5000,123 @@ export class AgentManager {
     });
   }
 
+  /**
+   * Pauses the chat after its current turn, or resumes it (docs/spend.md). The current turn is
+   * left alone. Works on a stored-only agent too, so a chat can be resumed before it loads.
+   * Returns false when nothing changed.
+   */
+  async setPaused(agentId: string, paused: boolean): Promise<boolean> {
+    return await this.runLifecycleMutation(agentId, async () => {
+      const pausedAt = paused ? new Date().toISOString() : undefined;
+      const agent = this.agents.get(agentId);
+      if (!agent) {
+        const registry = this.requireRegistry();
+        const record = await registry.get(agentId);
+        if (!record) throw new Error(`Agent not found: ${agentId}`);
+        if (Boolean(record.pausedAt) === paused) return false;
+        const { pausedAt: _previous, ...rest } = record;
+        const nextRecord: StoredAgentRecord = {
+          ...rest,
+          updatedAt: this.nextStoredUpdatedAt(record),
+          ...(pausedAt ? { pausedAt } : {}),
+        };
+        await registry.upsert(nextRecord);
+        this.dispatchStoredAgentState(nextRecord);
+        return true;
+      }
+      if (Boolean(agent.pausedAt) === paused) return false;
+      agent.pausedAt = pausedAt;
+      await this.persistSnapshot(agent);
+      this.emitState(agent, { persist: false });
+      return true;
+    });
+  }
+
+  /**
+   * Hides the chat from every agent, or shows it again (docs/hidden-chats.md). Only the flag
+   * changes: id, parent, labels and subscriptions stay, so showing it restores the old identity.
+   * Works on a stored-only agent too. Returns false when nothing changed.
+   */
+  async setHiddenFromAgents(agentId: string, hidden: boolean): Promise<boolean> {
+    const changed = await this.updateHiddenChatFields(agentId, (current) =>
+      Boolean(current.hiddenFromAgents) === hidden ? null : { hiddenFromAgents: hidden },
+    );
+    if (changed && hidden) await this.fireAgentHidden(agentId);
+    return changed;
+  }
+
+  /** Agents that lose sight of a chat the owner just hid hear what an archive would tell them. */
+  private async fireAgentHidden(agentId: string): Promise<void> {
+    if (!this.onAgentHidden) return;
+    try {
+      const title = (await this.registry?.get(agentId))?.title ?? null;
+      const { wasActive } = this.capturePreClosureActiveState(agentId);
+      await this.onAgentHidden(agentId, { title, wasActive });
+    } catch (error) {
+      this.logger.warn({ err: error, agentId }, "onAgentHidden callback failed");
+    }
+  }
+
+  /**
+   * Leaves text for the owner to send to this chat (docs/hidden-chats.md): it waits on the
+   * agent until the app puts it into the chat's message box. Drafts pile up oldest first; none
+   * replaces another. Returns the new draft.
+   */
+  async addOwnerDraft(agentId: string, text: string): Promise<AgentOwnerDraft> {
+    const draft: AgentOwnerDraft = {
+      id: randomUUID(),
+      text,
+      createdAt: new Date().toISOString(),
+    };
+    await this.updateHiddenChatFields(agentId, (current) => ({
+      ownerDrafts: [...(current.ownerDrafts ?? []), draft],
+    }));
+    return draft;
+  }
+
+  /** Forgets drafts the app put into the message box. Unknown ids are ignored. */
+  async takeOwnerDrafts(agentId: string, draftIds: readonly string[]): Promise<boolean> {
+    const taken = new Set(draftIds);
+    return await this.updateHiddenChatFields(agentId, (current) => {
+      const drafts = current.ownerDrafts ?? [];
+      const kept = drafts.filter((draft) => !taken.has(draft.id));
+      return kept.length === drafts.length ? null : { ownerDrafts: kept };
+    });
+  }
+
+  private async updateHiddenChatFields(
+    agentId: string,
+    change: (current: {
+      hiddenFromAgents?: boolean;
+      ownerDrafts?: AgentOwnerDraft[];
+    }) => { hiddenFromAgents?: boolean; ownerDrafts?: AgentOwnerDraft[] } | null,
+  ): Promise<boolean> {
+    return await this.runLifecycleMutation(agentId, async () => {
+      const agent = this.agents.get(agentId);
+      if (!agent) {
+        const registry = this.requireRegistry();
+        const record = await registry.get(agentId);
+        if (!record || record.internal) throw new Error(`Agent not found: ${agentId}`);
+        const patch = change(record);
+        if (!patch) return false;
+        const nextRecord: StoredAgentRecord = applyHiddenChatPatch(
+          { ...record, updatedAt: this.nextStoredUpdatedAt(record) },
+          patch,
+        );
+        await registry.upsert(nextRecord);
+        this.dispatchStoredAgentState(nextRecord);
+        return true;
+      }
+      if (agent.internal) throw new Error(`Agent not found: ${agentId}`);
+      const patch = change(agent);
+      if (!patch) return false;
+      applyHiddenChatPatch(agent, patch);
+      await this.persistSnapshot(agent);
+      this.emitState(agent, { persist: false });
+      return true;
+    });
+  }
+
   /** Applies a plugin-metadata patch (null removes a key) and returns the stored result. */
   async setMetadata(
     agentId: string,
@@ -4775,11 +5251,12 @@ export class AgentManager {
   private async clearAgentAttentionUnlocked(agentId: string): Promise<void> {
     const agent = this.agents.get(agentId);
     if (agent) {
-      if (agent.attention.requiresAttention) {
+      if (agent.attention.requiresAttention || isUnseenAgentLabels(agent.labels)) {
         if ((await this.registry?.get(agentId))?.archivedAt) {
           return;
         }
         agent.attention = { requiresAttention: false };
+        agent.labels = removeUnseenAgentLabel(agent.labels);
         await this.persistSnapshot(agent);
         this.emitState(agent, { persist: false });
       }
@@ -4788,7 +5265,12 @@ export class AgentManager {
 
     const registry = this.requireRegistry();
     const record = await registry.get(agentId);
-    if (!record || record.internal || record.archivedAt || record.requiresAttention !== true) {
+    if (
+      !record ||
+      record.internal ||
+      record.archivedAt ||
+      (record.requiresAttention !== true && !isUnseenAgentLabels(record.labels))
+    ) {
       return;
     }
     const nextRecord: StoredAgentRecord = {
@@ -4797,14 +5279,156 @@ export class AgentManager {
       requiresAttention: false,
       attentionReason: null,
       attentionTimestamp: null,
+      labels: removeUnseenAgentLabel(record.labels),
     };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentState(nextRecord);
   }
 
+  /** Drops the unseen label alone, for an agent whose attention must stay (a pending permission). */
+  async markAgentSeen(agentId: string): Promise<void> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      if (!isUnseenAgentLabels(liveAgent.labels)) {
+        return;
+      }
+      liveAgent.labels = removeUnseenAgentLabel(liveAgent.labels);
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || !isUnseenAgentLabels(record.labels)) {
+      return;
+    }
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      labels: removeUnseenAgentLabel(record.labels),
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+  }
+
+  /**
+   * Keeps a half-written answer to one open question so every device shows it. Returns false
+   * when the question is no longer open or a newer answer already won.
+   */
+  async setOpenQuestionAnswer(
+    agentId: string,
+    questionId: string,
+    answer: AgentQuestionAnswer,
+  ): Promise<boolean> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const next = setQuestionAnswer(liveAgent.openQuestions ?? [], questionId, answer);
+      if (!next) return false;
+      liveAgent.openQuestions = next;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return true;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return false;
+    const next = setQuestionAnswer(record.openQuestions ?? [], questionId, answer);
+    if (!next) return false;
+    const nextRecord: StoredAgentRecord = { ...record, openQuestions: next };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return true;
+  }
+
+  /**
+   * Closes an agent's open questions by label from outside the chat (`paseo agent question
+   * close`), on every device, like a ✅ or ✖️ line would. Returns the labels it closed.
+   */
+  async closeOpenQuestions(agentId: string, labels: readonly string[]): Promise<string[]> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const result = closeLabelledQuestions(liveAgent.openQuestions ?? [], labels);
+      if (result.closed.length === 0) return [];
+      liveAgent.openQuestions = result.open.length > 0 ? result.open : undefined;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return result.closed;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record) return [];
+    const result = closeLabelledQuestions(record.openQuestions ?? [], labels);
+    if (result.closed.length === 0) return [];
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      openQuestions: result.open.length > 0 ? result.open : undefined,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return result.closed;
+  }
+
+  /**
+   * Ticks off one of the owner's to-dos on every device. Returns the to-do, or null when it is no
+   * longer listed. Its words are remembered so a later reply that still lists it does not bring it
+   * back.
+   */
+  async markOwnerTodoDone(agentId: string, todoId: string): Promise<AgentOwnerTodo | null> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const marked = markTodoDone(
+        liveAgent.ownerTodos ?? [],
+        liveAgent.ownerTodosDone ?? [],
+        todoId,
+      );
+      if (!marked) return null;
+      liveAgent.ownerTodos = marked.todos.length > 0 ? marked.todos : undefined;
+      liveAgent.ownerTodosDone = marked.done;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return marked.todo;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return null;
+    const marked = markTodoDone(record.ownerTodos ?? [], record.ownerTodosDone ?? [], todoId);
+    if (!marked) return null;
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      ownerTodos: marked.todos.length > 0 ? marked.todos : undefined,
+      ownerTodosDone: marked.done,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return marked.todo;
+  }
+
+  /**
+   * Keeps the picks of a half-filled question box on its pending permission, so every device
+   * shows them. The newer draft wins; a box that is no longer pending refuses it.
+   */
+  setPendingPermissionDraft(
+    agentId: string,
+    permissionId: string,
+    draft: AgentPermissionDraft,
+  ): boolean {
+    const agent = this.agents.get(agentId);
+    const request = agent?.pendingPermissions.get(permissionId);
+    if (!agent || !request) return false;
+    if ((request.draftAnswers?.updatedAt ?? -1) >= draft.updatedAt) return false;
+    agent.pendingPermissions.set(permissionId, { ...request, draftAnswers: draft });
+    this.emitState(agent, { persist: false });
+    return true;
+  }
+
   async markAgentUnread(agentId: string): Promise<void> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
+      // Read before the checks, which must hold until the attention is set without yielding.
+      const lastReply = await this.getLastAssistantMessage(agentId);
       const attentionReason = unreadAttentionReason(liveAgent.lifecycle);
       const hasPendingPermissions = liveAgent.pendingPermissions.size > 0;
       const canMarkUnread =
@@ -4812,11 +5436,10 @@ export class AgentManager {
       if (!canMarkUnread) {
         throw new Error(`Agent is no longer settled and read: ${agentId}`);
       }
-      liveAgent.attention = {
-        requiresAttention: true,
-        attentionReason,
-        attentionTimestamp: new Date(),
-      };
+      liveAgent.attention =
+        attentionReason === "finished"
+          ? this.finishedAttention(lastReply)
+          : { requiresAttention: true, attentionReason, attentionTimestamp: new Date() };
       await this.persistSnapshot(liveAgent);
       this.emitState(liveAgent, { persist: false });
       return;
@@ -4837,6 +5460,8 @@ export class AgentManager {
       requiresAttention: true,
       attentionReason,
       attentionTimestamp: updatedAt,
+      // The stored reply is truncated for search, so it cannot say whether the reply asked.
+      awaitingAnswer: undefined,
     };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentState(nextRecord);
@@ -6674,7 +7299,15 @@ export class AgentManager {
       agent = this.requireSessionAgent(agentId);
       if (mode !== "files") await this.settleOpenRewind(agent, { judge: false });
       else await this.timeline.assertRewindTargetInActiveSegment(scope, messageId);
-      providerMessageId = await this.resolveRewindTarget(agentId, messageId);
+      const target = await this.resolveRewindTarget(agentId, messageId, {
+        runInFlight: !heldFromCall,
+      });
+      if (target.kind === "unacknowledged") {
+        if (mode !== "files") await this.discardUnacknowledgedPrompt(agent, messageId);
+        if (heldFromCall) this.runs.settleForegroundRun(agentId, heldFromCall.token);
+        return;
+      }
+      providerMessageId = target.providerMessageId;
       if (mode !== "files") intent = await this.timeline.beginRewind(scope, messageId);
       if (!heldFromCall) await this.cancelAgentRunBefore(agentId, "rewind");
     } catch (error) {
@@ -6717,6 +7350,71 @@ export class AgentManager {
       );
       throw error;
     }
+  }
+
+  /**
+   * Copy an agent's native session, leaving the agent and its running turn untouched.
+   * The caller owns the copy: resume fork.handle, then discard it.
+   */
+  async forkAgentSession(agentId: string): Promise<ForkedNativeSession> {
+    const live = this.agents.get(agentId);
+    const record = live ? null : await this.registry?.get(agentId);
+    if (!live && !record) {
+      throw new Error(`Agent not found: ${agentId}`);
+    }
+    const persistence =
+      live?.persistence ?? toAgentPersistenceHandle(this.clients.keys(), record?.persistence);
+    if (!persistence) {
+      // People see this message as is, so it names no ids.
+      throw new Error("This chat has not started yet, so there is nothing to ask about.");
+    }
+    const client = this.requireClient(persistence.provider);
+    if (!client.forkNativeSession) {
+      throw new AgentSessionForkUnsupportedError(persistence.provider);
+    }
+    return await client.forkNativeSession(persistence);
+  }
+
+  /** Delete a fork left behind by a previous daemon process, from its persisted handle. */
+  async discardForkedHandle(handle: AgentPersistenceHandle): Promise<void> {
+    const client = this.clients.get(handle.provider);
+    if (!client?.discardNativeFork) {
+      throw new Error(`Provider '${handle.provider}' cannot discard a forked session`);
+    }
+    await client.discardNativeFork(handle);
+  }
+
+  /**
+   * Removes a prompt the provider never acknowledged, and everything after it, from Paseo's
+   * timeline. The provider has no record of it, so its rewind is not called.
+   */
+  private async discardUnacknowledgedPrompt(
+    agent: ActiveManagedAgent,
+    messageId: string,
+  ): Promise<void> {
+    const scope: TimelineScope = { agentId: agent.id };
+    this.logger.info(
+      { agentId: agent.id, provider: agent.provider, messageId },
+      "agent.rewind.discard_unacknowledged",
+    );
+    const intent = await this.timeline.beginRewind(scope, messageId);
+    try {
+      await this.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+    } catch (error) {
+      await this.timeline.abandonRewind(scope, intent.id);
+      throw error;
+    }
+    const completion = await this.timeline.completeRewind(scope, intent.id, {
+      publish: (commit) => this.publishRetirement(agent.id, commit),
+    });
+    if (completion.kind === "unpublished") {
+      this.logger.error(
+        { err: completion.error, agentId: agent.id },
+        "Failed to publish committed rewind",
+      );
+    }
+    this.touchUpdatedAt(agent);
+    this.emitState(agent);
   }
 
   /**
@@ -6867,15 +7565,31 @@ export class AgentManager {
   }
 
   /** The provider's id for the rewound prompt. Paseo-submitted prompts need its acknowledgement. */
-  private async resolveRewindTarget(agentId: string, messageId: string): Promise<string> {
-    const submittedRow = await this.timeline.findSubmittedPrompt({ agentId }, messageId);
+  private async resolveRewindTarget(
+    agentId: string,
+    messageId: string,
+    options: { runInFlight: boolean },
+  ): Promise<RewindTarget> {
+    const scope: TimelineScope = { agentId };
+    const submittedRow = await this.timeline.findSubmittedPrompt(scope, messageId);
     if (submittedRow?.item.type !== "user_message" || submittedRow.item.messageId !== messageId) {
-      return messageId;
+      return { kind: "provider", providerMessageId: messageId };
     }
-    if (!submittedRow.providerMessageId) {
+    if (submittedRow.providerMessageId) {
+      return { kind: "provider", providerMessageId: submittedRow.providerMessageId };
+    }
+    // A running turn may still be acknowledged, so it is never dropped. A turn that ended
+    // without an acknowledgement (it failed before the provider took the prompt) never will
+    // be: the provider has nothing to rewind, so only Paseo's copy goes. Later prompts the
+    // provider did acknowledge would be left behind in its history, so those still refuse.
+    const { rows } = await this.timeline.readPrompts(scope);
+    const providerKnowsLaterPrompt = rows.some(
+      (row) => row.seqStart > submittedRow.seq && row.providerMessageId,
+    );
+    if (options.runInFlight || providerKnowsLaterPrompt) {
       throw new Error("Cannot rewind before the provider acknowledges the submitted prompt");
     }
-    return submittedRow.providerMessageId;
+    return { kind: "unacknowledged" };
   }
 
   async deleteAgentState(agentId: string): Promise<void> {
@@ -6922,6 +7636,15 @@ export class AgentManager {
       return null;
     }
     return await this.timeline.lastAssistantMessage(scope, turnId);
+  }
+
+  /** The chat's newest reply, or null when a user message came after it (or it has none). */
+  async getLastReplySinceUserMessage(agentId: string): Promise<string | null> {
+    const scope: TimelineScope = { agentId };
+    if (!(await this.timeline.describe(scope))) {
+      return null;
+    }
+    return await this.timeline.lastAssistantMessageSinceUserMessage(scope);
   }
 
   private getLastAssistantMessageFromTimeline(
@@ -7206,6 +7929,12 @@ export class AgentManager {
       lastError?: string;
       lastSettledTurnId?: string | null;
       attention?: AttentionState;
+      pausedAt?: string;
+      hiddenFromAgents?: boolean;
+      ownerDrafts?: AgentOwnerDraft[];
+      openQuestions?: AgentOpenQuestion[];
+      ownerTodos?: AgentOwnerTodo[];
+      ownerTodosDone?: string[];
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
        * attention come from what was already recorded, and installing the session is not
@@ -7536,11 +8265,18 @@ export class AgentManager {
           persistence?: AgentPersistenceHandle;
           workspaceId?: string;
           owner?: AgentOwner;
+          pausedAt?: string;
+          hiddenFromAgents?: boolean;
+          ownerDrafts?: AgentOwnerDraft[];
+          openQuestions?: AgentOpenQuestion[];
+          ownerTodos?: AgentOwnerTodo[];
+          ownerTodosDone?: string[];
           launchEnv?: Record<string, string>;
         }
       | undefined;
   }): ActiveManagedAgent {
-    const { resolvedAgentId, session, config, effectiveOptions, now, options = {} } = params;
+    const { resolvedAgentId, session, config, effectiveOptions, now } = params;
+    const options = params.options ?? {};
     return {
       id: resolvedAgentId,
       provider: config.provider,
@@ -7586,6 +8322,12 @@ export class AgentManager {
       internal: config.internal ?? false,
       background: params.background,
       ...agentEntityData(options),
+      pausedAt: options.pausedAt,
+      hiddenFromAgents: options.hiddenFromAgents,
+      ownerDrafts: options.ownerDrafts,
+      openQuestions: options.openQuestions,
+      ownerTodos: options.ownerTodos,
+      ownerTodosDone: options.ownerTodosDone,
     } as ActiveManagedAgent;
   }
 
@@ -7598,6 +8340,7 @@ export class AgentManager {
     await this.timeline.settled({ agentId: agent.id });
     this.agents.delete(agent.id);
     this.previousStatuses.delete(agent.id);
+    this.replyReadThrough.delete(agent.id);
     if (agent.unsubscribeSession) {
       agent.unsubscribeSession();
       agent.unsubscribeSession = null;
@@ -7918,7 +8661,10 @@ export class AgentManager {
     if (agent.internal) {
       return;
     }
-    await this.registry.applySnapshot(agent, options);
+    await this.registry.applySnapshot(agent, {
+      ...options,
+      messages: (await this.getSearchableMessages(agent.id)) ?? undefined,
+    });
   }
 
   private requireRegistry(): AgentStorage {
@@ -8718,6 +9464,7 @@ export class AgentManager {
             const agent = this.agents.get(agentId);
             if (agent) {
               agent.lastUserMessageAt = new Date();
+              this.answerOpenQuestions(agent, item.text);
               this.emitState(agent);
             }
           }
@@ -8745,6 +9492,9 @@ export class AgentManager {
       retirementCount: commit.retirementCount,
       timestamp: commit.row.timestamp,
     });
+    if (event.type === "timeline" && event.item.type === "todo") {
+      this.recordTodoProgress(agentId, todoProgressOf(event.item.items));
+    }
   }
 
   /** Only the live session marks a child running; any report that ends or removes it unmarks it. */
@@ -8842,11 +9592,19 @@ export class AgentManager {
   ): Promise<void> {
     const images = options?.uploadedImages ? [...options.uploadedImages] : [];
     const perMessageImages = options?.uploadedImagesByMessageId;
+    // An uploaded image is already shown from `images`; its path note would show it twice.
+    const imagePaths = new Set(
+      [...images, ...[...(perMessageImages?.values() ?? [])].flat()].map((image) => image.path),
+    );
+    const attachmentFiles = submittedPromptFiles(prompt).filter(
+      (file) => !imagePaths.has(file.path),
+    );
     const items = projectAgentMessages({
       type: "user_message",
       text: submittedPromptText(prompt),
       clientMessageId,
       ...(images.length > 0 && !perMessageImages ? { images } : {}),
+      ...(attachmentFiles.length > 0 ? { attachmentFiles } : {}),
     });
     const providerPromptText = options?.providerPromptText ?? renderProviderPromptText(prompt);
     const writes: Promise<void>[] = [];
@@ -8971,6 +9729,15 @@ export class AgentManager {
     return parts.join("\n\n");
   }
 
+  private recordTodoProgress(agentId: string, progress: TodoProgress | undefined): void {
+    const agent = this.agents.get(agentId);
+    if (!agent) return;
+    const previous = agent.todoProgress;
+    if (previous?.completed === progress?.completed && previous?.total === progress?.total) return;
+    agent.todoProgress = progress;
+    this.emitState(agent, { persist: false });
+  }
+
   private emitState(
     agent: ManagedAgent,
     options?: { persist?: boolean; finishedTurnId?: string },
@@ -9020,28 +9787,156 @@ export class AgentManager {
       return;
     }
 
+    // Read before the turn writes anything, so a daemon that never settled this agent still reads
+    // every reply of the turn. Later turns start where the last settle read through.
+    if (
+      currentStatus === "running" &&
+      previousStatus !== "running" &&
+      !this.replyReadThrough.has(agent.id)
+    ) {
+      this.replyReadThrough.set(agent.id, this.readReplyCursor(agent.id));
+    }
+
     if (previousStatus !== "error" && currentStatus === "error") {
       this.raiseErrorAttention(agent);
       return;
     }
 
     const finished = previousStatus === "running" && currentStatus === "idle";
+    if (finished) {
+      this.settleFinishedTurn(agent);
+    }
+
+    // Skip if already requires attention. An unread finish stays one unread signal, but its
+    // question flag follows the newest reply: a turn started without the user reading (a queued
+    // message, another agent's prompt) may end with or without a question. The notifier knows
+    // whether the user was told about the unread finish. The flag itself is set once the reply is
+    // read (settleFinishedReplies).
     if (agent.attention.requiresAttention) {
-      // The unread finish stays the same; the notifier knows whether the user was told about it.
       if (finished && agent.attention.attentionReason === "finished") {
+        agent.attention = this.finishedAttention(null, agent.attention.attentionTimestamp);
         this.broadcastAgentAttention(agent, "finished", finishedTurnId);
       }
       return;
     }
 
     if (finished) {
-      agent.attention = {
-        requiresAttention: true,
-        attentionReason: "finished",
-        attentionTimestamp: new Date(),
-      };
+      agent.attention = this.finishedAttention(null);
       this.broadcastAgentAttention(agent, "finished", finishedTurnId);
     }
+  }
+
+  // The head is read now, queued behind every write of the turn that ended and before any of the
+  // next turn's, so the settle reads exactly the replies written since the last one read. Settles
+  // run one after another; a turn that failed leaves its replies to the next settle.
+  private settleFinishedTurn(agent: ManagedAgent): void {
+    const head = this.readReplyCursor(agent.id);
+    const since = this.replyReadThrough.get(agent.id) ?? Promise.resolve(null);
+    const settled = since.then((cursor) => this.settleFinishedReplies(agent, cursor, head));
+    this.replyReadThrough.set(agent.id, settled);
+    this.trackBackgroundTask(settled.then(() => undefined));
+  }
+
+  private readReplyCursor(agentId: string): Promise<ReplyCursor | null> {
+    return this.timeline.describe({ agentId }).then(
+      (head) => (head ? { epoch: head.epoch, seq: head.seq } : null),
+      (err: unknown) => {
+        this.logger.warn({ err, agentId }, "agent.finished_reply.head_read_failed");
+        return null;
+      },
+    );
+  }
+
+  // Records what every reply since the last settle asks, in order with the owner's messages
+  // between them (docs/questions.md): the owner can write while the agent works, and the replies
+  // before that message still count. Their ✖️, ✅ and ⏸️ lines close, withdraw and hold, their ❓
+  // lines ask. A reply's `Left to do` section replaces the owner's to-dos; a reply without one
+  // leaves them. The unread-finish flag follows the newest reply. Returns the position the next
+  // settle starts from.
+  private async settleFinishedReplies(
+    agent: ManagedAgent,
+    since: ReplyCursor | null,
+    headRead: Promise<ReplyCursor | null>,
+  ): Promise<ReplyCursor | null> {
+    const scope: TimelineScope = { agentId: agent.id };
+    const head = await headRead;
+    if (!head) return since;
+    let messages: ChatMessage[];
+    let lastReply: string | null;
+    try {
+      if (since?.epoch === head.epoch) {
+        [messages, lastReply] = await Promise.all([
+          this.timeline.chatMessages(scope, { afterSeq: since.seq, throughSeq: head.seq }),
+          this.timeline.lastAssistantMessage(scope),
+        ]);
+      } else {
+        // Nowhere to start from: only a reply after the last user message counts, so a turn that
+        // ends without text cannot reopen questions the user answered since.
+        let reply: string | null;
+        [reply, lastReply] = await Promise.all([
+          this.timeline.lastAssistantMessageSinceUserMessage(scope),
+          this.timeline.lastAssistantMessage(scope),
+        ]);
+        messages = reply ? [{ role: "assistant", text: reply, timestamp: "" }] : [];
+      }
+    } catch (err) {
+      this.logger.warn({ err, agentId: agent.id }, "agent.finished_reply.read_failed");
+      return since;
+    }
+    const target = this.agents.get(agent.id) ?? agent;
+    const replies = messages.filter((message) => message.role === "assistant");
+    let changed = false;
+    if (replies.length > 0) {
+      const now = new Date().toISOString();
+      const steps = messages.flatMap((message) => questionSteps(message, now));
+      const open = applyChatQuestions(target.openQuestions ?? [], steps);
+      target.openQuestions = open.length > 0 ? open : undefined;
+      for (const reply of replies) {
+        const todos = await this.readOwnerTodos(target, scope, reply.text, now);
+        if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
+      }
+      changed = true;
+    }
+    const attention = target.attention;
+    if (attention.requiresAttention && attention.attentionReason === "finished") {
+      const awaitingAnswer = replyAwaitsAnswer(lastReply);
+      if (awaitingAnswer !== Boolean(attention.awaitingAnswer)) {
+        target.attention = this.finishedAttention(lastReply, attention.attentionTimestamp);
+        changed = true;
+      }
+    }
+    if (changed) this.emitState(target);
+    return head;
+  }
+
+  // Null when the reply has no `Left to do` section or an older reply could not be read.
+  private async readOwnerTodos(
+    agent: ManagedAgent,
+    scope: TimelineScope,
+    reply: string,
+    now: string,
+  ): Promise<AgentOwnerTodo[] | null> {
+    try {
+      return await applyReplyTodos({
+        previous: agent.ownerTodos,
+        done: agent.ownerTodosDone,
+        reply,
+        scanEarlierReplies: (visit) => this.timeline.scanAssistantMessagesNewestFirst(scope, visit),
+        now,
+      });
+    } catch (err) {
+      this.logger.warn({ err, agentId: agent.id }, "agent.owner_todos.read_failed");
+      return null;
+    }
+  }
+
+  // A user message answers the open questions it names (see text-questions.ts).
+  private answerOpenQuestions(agent: ManagedAgent, text: string): void {
+    if (!agent.openQuestions?.length) return;
+    const words = ownerWords(text);
+    if (words === null) return;
+    const open = answerTextQuestions(agent.openQuestions, words);
+    agent.openQuestions = open.length > 0 ? open : undefined;
   }
 
   // The failed state is only shown while error attention is unread, so every new failure raises
@@ -9060,6 +9955,21 @@ export class AgentManager {
       attentionTimestamp: new Date(),
     };
     this.broadcastAgentAttention(agent, "error");
+  }
+
+  // Read when the turn ends, so the flag describes the reply the user has not seen yet. It clears
+  // with the attention that carries it (viewing the chat, mark-read); a newer turn outranks it
+  // while running and replaces it when it ends.
+  private finishedAttention(
+    lastReply: string | null,
+    attentionTimestamp = new Date(),
+  ): AttentionState {
+    return {
+      requiresAttention: true,
+      attentionReason: "finished",
+      attentionTimestamp,
+      ...(replyAwaitsAnswer(lastReply) ? { awaitingAnswer: true } : {}),
+    };
   }
 
   private enqueueBackgroundPersist(agent: ManagedAgent): void {
@@ -9273,6 +10183,14 @@ export class AgentManager {
       }
     }
 
+    // Daemon work such as naming a branch keeps the provider's own behavior.
+    const featureDefaults = normalized.internal
+      ? undefined
+      : this.resolveFeatureDefaults?.(normalized.provider);
+    if (featureDefaults) {
+      normalized.providerOptions = { ...featureDefaults, ...normalized.providerOptions };
+    }
+
     this.validateToolPolicyServers(normalized);
     return normalized;
   }
@@ -9294,17 +10212,34 @@ export class AgentManager {
     if (!client) {
       return undefined;
     }
+    const models = await this.fetchCatalogModels(client, config.cwd);
+    const disabledModelIds = this.providerDefinitions.get(config.provider)?.disabledModels ?? [];
+    return models ? pickDefaultEnabledModel(models, disabledModelIds)?.id : undefined;
+  }
+
+  private async fetchCatalogModels(
+    client: AgentClient,
+    cwd: string,
+  ): Promise<AgentModelDefinition[] | null> {
     try {
-      const catalog = await client.fetchCatalog({
-        scope: "workspace",
-        cwd: config.cwd,
-        force: false,
-      });
-      return (catalog.models.find((model) => model.isDefault) ?? catalog.models[0])?.id;
+      const catalog = await client.fetchCatalog({ scope: "workspace", cwd, force: false });
+      return catalog.models;
     } catch {
-      // Provider may not support model listing — leave model undefined.
-      return undefined;
+      // Provider may not support model listing.
+      return null;
     }
+  }
+
+  /** Refuses new selections of models disabled in Provider settings; running agents are untouched. */
+  private async requireEnabledModel(input: RequireEnabledModelInput): Promise<void> {
+    const disabledModelIds = this.providerDefinitions.get(input.provider)?.disabledModels ?? [];
+    if (disabledModelIds.length === 0) return;
+    assertModelEnabled({
+      provider: input.provider,
+      requestedModel: input.model,
+      disabledModelIds,
+      catalog: input.client ? await this.fetchCatalogModels(input.client, input.cwd) : null,
+    });
   }
 
   /** The adapter a provider id runs on: a custom provider is named by the one it extends. */
@@ -9567,6 +10502,9 @@ export class AgentManager {
     launchContext: AgentLaunchContext,
     paseoToolsDelivery: PaseoToolsDelivery,
   ): AgentSessionConfig {
+    // Provider config servers are launch-only: never written to the stored agent config, so a
+    // config edit reaches the next launch. Saved agent servers override them by name.
+    const providerServers = this.providerDefinitions.get(launchConfig.provider)?.mcpServers ?? {};
     const savedServerNames = new Set(
       Object.keys(stripInternalPaseoMcpServer(launchConfig).mcpServers ?? {}),
     );
@@ -9578,15 +10516,20 @@ export class AgentManager {
           : "Paseo internal MCP server";
         throw new Error(`MCP server '${name}' from plugin ${owner} collides with ${existingOwner}`);
       }
+      if (Object.hasOwn(providerServers, name)) {
+        throw new Error(
+          `MCP server '${name}' from plugin ${owner} collides with provider configuration`,
+        );
+      }
     }
     launchConfig = { ...launchConfig, pluginAppendSystemPrompt: launchContext.appendSystemPrompt };
+    const mcpServers = {
+      ...providerServers,
+      ...launchConfig.mcpServers,
+      ...launchContext.mcpServers,
+    };
     const merged =
-      Object.keys(launchContext.mcpServers ?? {}).length > 0
-        ? {
-            ...launchConfig,
-            mcpServers: { ...launchConfig.mcpServers, ...launchContext.mcpServers },
-          }
-        : launchConfig;
+      Object.keys(mcpServers).length > 0 ? { ...launchConfig, mcpServers } : launchConfig;
     if (paseoToolsDelivery === "http" && this.mcpBaseUrl && launchContext.agentId) {
       const mcpAuthToken = this.mcpTokenRegistry.issue(launchContext.agentId);
       return withRuntimePaseoMcpServer({

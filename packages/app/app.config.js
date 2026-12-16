@@ -124,6 +124,50 @@ function resolveVariant(appVariant, isAndroidNightly) {
   return variants[appVariant] ?? variants.production;
 }
 
+// Fork-only (Khang5687/paseo). Push tokens belong to the Expo project in extra.eas.projectId, and
+// Expo delivers through that project's FCM credentials, so the fork's own APK needs the owner's
+// project, not getpaseo's. ./.secrets/eas.json ({ "projectId", "owner" }, gitignored) holds it;
+// without the file the config is upstream's. Only native builds read it: the web export (the
+// desktop app's bundle, built with PASEO_WEB_PLATFORM set) never uses push tokens, and would
+// inline the ids into its JS.
+const forkEasProject = (() => {
+  if (process.env.PASEO_WEB_PLATFORM) return null;
+  const file = path.resolve(__dirname, "./.secrets/eas.json");
+  if (!fs.existsSync(file)) return null;
+  const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  if (typeof parsed.projectId !== "string" || typeof parsed.owner !== "string") {
+    throw new Error(`${file} needs string "projectId" and "owner" fields.`);
+  }
+  return { projectId: parsed.projectId, owner: parsed.owner };
+})();
+const easProject = forkEasProject ?? {
+  projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+  owner: "getpaseo",
+};
+
+// Installing an APK sent to the phone needs REQUEST_INSTALL_PACKAGES. Google Play restricts that
+// permission, so only the debug variant declares it, never the store, Nightly or F-Droid build.
+function allowsApkInstall(variant, isFdroidBuild) {
+  return variant.packageId === "sh.paseo.debug" && !isFdroidBuild;
+}
+
+function withInstallPackages(permissions, installPackages) {
+  return installPackages
+    ? [...permissions, "android.permission.REQUEST_INSTALL_PACKAGES"]
+    : permissions;
+}
+
+// Fork-only: the fork build this APK is, so the app can tell when the update feed has a newer one
+// (docs/fork-updates.md). scripts/fork-android-apk.mjs sets it.
+function resolveForkBuild() {
+  if (!process.env.PASEO_FORK_BUILD_SHA) return null;
+  return {
+    id: process.env.PASEO_FORK_BUILD_ID || null,
+    sha: process.env.PASEO_FORK_BUILD_SHA,
+    builtAt: process.env.PASEO_FORK_BUILD_TIME || null,
+  };
+}
+
 module.exports = ({ config } = {}) => {
   const appVariant = process.env.APP_VARIANT ?? "production";
   const isFdroidBuild = process.env.PASEO_FDROID_BUILD === "1";
@@ -140,6 +184,7 @@ module.exports = ({ config } = {}) => {
 
   const buildProfile = resolveBuildProfile(isFdroidBuild);
   const variant = resolveVariant(appVariant, isAndroidNightly);
+  const installPackages = allowsApkInstall(variant, isFdroidBuild);
   const appConfigVersion = getAppConfigVersion(nightlyVersionInput, {
     iosNightly: isIosNightly,
     androidNightly: isAndroidNightly,
@@ -160,6 +205,10 @@ module.exports = ({ config } = {}) => {
       infoPlist: {
         NSMicrophoneUsageDescription: "This app needs access to the microphone for voice commands.",
         ITSAppUsesNonExemptEncryption: false,
+        // Documents shows in the Files app as "On My iPhone › Paseo": that is where Download
+        // saves when "Ask where to save" is off.
+        UIFileSharingEnabled: true,
+        LSSupportsOpeningDocumentsInPlace: true,
       },
       bundleIdentifier: variant.packageId,
       ...(variant.googleServiceInfoPlist
@@ -180,7 +229,7 @@ module.exports = ({ config } = {}) => {
       softwareKeyboardLayoutMode: "resize",
       // Allow HTTP connections for local network hosts (required for release builds)
       usesCleartextTraffic: true,
-      permissions: buildProfile.androidPermissions,
+      permissions: withInstallPackages(buildProfile.androidPermissions, installPackages),
       package: variant.packageId,
       ...(appConfigVersion.native?.androidVersionCode != null
         ? { versionCode: appConfigVersion.native.androidVersionCode }
@@ -255,17 +304,19 @@ module.exports = ({ config } = {}) => {
       fdroidBuild: isFdroidBuild,
       profileBuild: isProfileBuild,
       watchdogBuild: isWatchdogBuild,
+      installPackages,
       ...(appConfigVersion.nightlyVersion
         ? { nightlyVersion: appConfigVersion.nightlyVersion }
         : {}),
       ...(nightlyCommit ? { nightlyCommit } : {}),
       diagnosticRevision: process.env.PASEO_DIAGNOSTIC_REVISION,
       diagnosticBuildTime: process.env.PASEO_DIAGNOSTIC_BUILD_TIME,
+      forkBuild: resolveForkBuild(),
       router: {},
       eas: {
-        projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+        projectId: easProject.projectId,
       },
     },
-    owner: "getpaseo",
+    owner: easProject.owner,
   };
 };

@@ -10,6 +10,7 @@ import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Home from "lucide-react-native/icons/house";
 import Import from "lucide-react-native/icons/import";
 import Keyboard from "lucide-react-native/icons/keyboard";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
 import Palette from "lucide-react-native/icons/palette";
 import PanelLeft from "lucide-react-native/icons/panel-left";
 import Plus from "lucide-react-native/icons/plus";
@@ -31,6 +32,7 @@ import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
+  buildNotesRoute,
   buildNewWorkspaceRoute,
   buildSchedulesRoute,
   buildSettingsRoute,
@@ -46,6 +48,9 @@ const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedCalendarClock = withUnistyles(CalendarClock, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedNotebookPen = withUnistyles(NotebookPen, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedKeyboard = withUnistyles(Keyboard, (theme) => ({
@@ -83,6 +88,10 @@ function SettingsIcon({ size }: CommandCenterIconProps) {
 
 function SchedulesIcon({ size }: CommandCenterIconProps) {
   return <ThemedCalendarClock size={size} strokeWidth={2.2} />;
+}
+
+function NotesIcon({ size }: CommandCenterIconProps) {
+  return <ThemedNotebookPen size={size} strokeWidth={2.2} />;
 }
 
 function KeyboardIcon({ size }: CommandCenterIconProps) {
@@ -125,6 +134,7 @@ export function CommandCenterRootActions() {
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
   const homeRoute = useMemo<Href>(() => buildNewWorkspaceRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
+  const notesRoute = useMemo<Href>(() => buildNotesRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   // Narrow selector on purpose: a whole-store subscription would re-register every root action
   // each time host filters are reconciled.
@@ -253,10 +263,28 @@ export function CommandCenterRootActions() {
         },
       },
       {
-        id: "settings",
+        id: "notes",
         group: "actions",
         groupRank: 0,
         rank: 6,
+        keywords: ["notes", "note", "reminder", "waiting", "blockers"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          router.push(notesRoute);
+        },
+        presentation: {
+          kind: "action",
+          title: t("sidebar.sections.notes"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: NotesIcon,
+        },
+      },
+      {
+        id: "settings",
+        group: "actions",
+        groupRank: 0,
+        rank: 7,
         keywords: ["settings", "preferences", "config", "configuration"],
         visibility: "always",
         run: () => {
@@ -281,7 +309,7 @@ export function CommandCenterRootActions() {
         id: "toggle-left-sidebar",
         group: "actions",
         groupRank: 0,
-        rank: 8,
+        rank: 9,
         keywords: ["toggle", "sidebar", "left", "panel", "workspaces"],
         visibility: "query",
         run: () => {
@@ -329,7 +357,7 @@ export function CommandCenterRootActions() {
         id: "keyboard-shortcuts",
         group: "actions",
         groupRank: 0,
-        rank: 7,
+        rank: 8,
         keywords: ["keyboard", "shortcuts", "keys", "hotkeys"],
         visibility: "always",
         run: () => setShortcutsDialogOpen(true),
@@ -390,6 +418,7 @@ export function CommandCenterRootActions() {
     bindings,
     openAddProject,
     openImportSession,
+    notesRoute,
     schedulesRoute,
     setGroupMode,
     setShortcutsDialogOpen,

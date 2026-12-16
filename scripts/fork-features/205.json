@@ -1,0 +1,6 @@
+{
+  "pr": 205,
+  "title": "fix(app): keep the phone sidebar's top buttons on one row",
+  "retired": "upstream #12668 phone sidebar (owner Q353): the icon row and its one-row overflow are gone; the overflow code and its tests were deleted in the 2026-12-10 upstream sync.",
+  "tests": []
+}

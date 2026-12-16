@@ -84,3 +84,25 @@ export function useCurrentOverlayLayer(): number {
 export function OverlayLayerProvider({ layer, children }: { layer: number; children?: ReactNode }) {
   return createElement(OverlayLayerContext.Provider, { value: layer }, children);
 }
+
+const OverlayRootContext = createContext<HTMLElement | null>(null);
+
+/**
+ * Hands web portals a root inside a React Native Web `Modal`. That modal traps focus inside its
+ * own DOM, so a menu portaled to the shared root would have its focus pulled back to the modal,
+ * and the menu's own trap would pull it out again, forever.
+ */
+export function OverlayRootProvider({
+  root,
+  children,
+}: {
+  root: HTMLElement | null;
+  children?: ReactNode;
+}) {
+  return createElement(OverlayRootContext.Provider, { value: root }, children);
+}
+
+/** The nearest modal's portal root, or null outside one. Portal to `getOverlayRoot()` then. */
+export function useModalOverlayRoot(): HTMLElement | null {
+  return useContext(OverlayRootContext);
+}

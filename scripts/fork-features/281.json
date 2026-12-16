@@ -1,0 +1,5 @@
+{
+  "pr": 281,
+  "title": "fix(app): show why the fork update card stopped",
+  "tests": ["packages/app/src/fork-updates/model.test.ts"]
+}

@@ -1,14 +1,14 @@
 import { useCallback, useRef } from "react";
 import * as DocumentPicker from "expo-document-picker";
-import { File } from "expo-file-system";
 import { getDesktopHost, isElectronRuntime } from "@/desktop/host";
 import { isWeb } from "@/constants/platform";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
 import {
-  readDesktopFileBytes,
+  selectedFileFromDesktopPath,
   selectedFileFromWebFile,
   type SelectedFile,
 } from "@/attachments/selected-file";
+import { uploadSourceFromNativeUri } from "@/attachments/native-upload-source";
 
 async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
   const dialog = getDesktopHost()?.dialog;
@@ -35,8 +35,7 @@ async function pickFilesWithDesktopDialog(): Promise<SelectedFile[] | null> {
 
   for (const filePath of paths) {
     const fileName = filePath.split("/").pop() ?? filePath.split("\\").pop() ?? filePath;
-    const mimeType = getMimeTypeFromPath(filePath);
-    result.push({ fileName, mimeType, readBytes: () => readDesktopFileBytes(filePath) });
+    result.push(selectedFileFromDesktopPath(filePath, fileName));
   }
 
   return result;
@@ -86,7 +85,7 @@ async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
   return result.assets.map((asset) => ({
     fileName: asset.name,
     mimeType: asset.mimeType ?? getMimeTypeFromPath(asset.name),
-    readBytes: () => new File(asset.uri).bytes(),
+    openSource: async () => uploadSourceFromNativeUri(asset.uri),
   }));
 }
 

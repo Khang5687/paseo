@@ -1,7 +1,7 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View, type TextStyle } from "react-native";
+import { ScrollView, View, type TextStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import type { HighlightToken } from "@getpaseo/highlight";
 import { isWeb } from "@/constants/platform";
@@ -166,23 +166,32 @@ export function AppearancePreview({ overrides }: AppearancePreviewProps) {
       style={styles.card}
     >
       <Text style={contentStyle}>{t("settings.appearance.syntax.previewContent")}</Text>
-      {rows.map((row) => (
-        <View key={row.key} style={rowStyle(row.type)}>
-          <Text style={codeStyle}>
-            <Text style={markerStyle(row.type)}>{row.marker}</Text>
-            {row.tokens
-              ? row.tokens.map((token) => (
-                  <Text
-                    key={token.key}
-                    style={token.style ? syntaxTokenStyleFor(token.style) : undefined}
-                  >
-                    {token.text}
-                  </Text>
-                ))
-              : row.fallbackText}
-          </Text>
+      {/* A line wider than the card scrolls sideways instead of being cut off at its edge. */}
+      <ScrollView
+        horizontal
+        contentContainerStyle={styles.codeScrollContent}
+        testID="appearance-preview-code"
+      >
+        <View style={styles.codeRows}>
+          {rows.map((row) => (
+            <View key={row.key} style={rowStyle(row.type)}>
+              <Text style={codeStyle}>
+                <Text style={markerStyle(row.type)}>{row.marker}</Text>
+                {row.tokens
+                  ? row.tokens.map((token) => (
+                      <Text
+                        key={token.key}
+                        style={token.style ? syntaxTokenStyleFor(token.style) : undefined}
+                      >
+                        {token.text}
+                      </Text>
+                    ))
+                  : row.fallbackText}
+              </Text>
+            </View>
+          ))}
         </View>
-      ))}
+      </ScrollView>
     </View>
   );
 }
@@ -195,6 +204,13 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
     overflow: "hidden",
     paddingVertical: theme.spacing[2],
+  },
+  // Rows tint the full width: the card's when every line fits, the widest line's when one does not.
+  codeScrollContent: {
+    minWidth: "100%",
+  },
+  codeRows: {
+    flexGrow: 1,
   },
   row: {
     paddingHorizontal: theme.spacing[3],

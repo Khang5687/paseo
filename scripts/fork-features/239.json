@@ -1,0 +1,5 @@
+{
+  "pr": 239,
+  "title": "feat(app): title the composer track popovers and sit them closer to their pill",
+  "tests": ["packages/app/src/composer/tracks-panel.browser.test.tsx"]
+}

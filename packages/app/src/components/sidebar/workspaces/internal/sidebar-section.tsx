@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useSyncExternalStore, type MutableRefObject } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
+import { Text, View } from "react-native";
 import type { GestureType } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import Plus from "lucide-react-native/icons/plus";
@@ -11,12 +11,14 @@ import {
   SidebarFilterEmptyState,
   SidebarProjectEmptyState,
 } from "@/components/sidebar/empty-states";
+import { SidebarQuietFoldRow } from "@/components/sidebar/quiet-fold-row";
 import { SidebarAgentListSkeleton } from "@/components/sidebar-agent-list-skeleton";
 import { resolveSidebarGroupVisibility } from "@/components/sidebar/sidebar-group-visibility";
 import { sidebarGroupStyles } from "@/components/sidebar/sidebar-group-header";
 import { SidebarGroupLink, SidebarShowMoreLink } from "@/components/sidebar/sidebar-group-link";
 import { useSidebarGroupReveal } from "@/components/sidebar/sidebar-list-scroll";
 import { SidebarSectionBody } from "@/components/sidebar/sidebar-section-header";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
@@ -280,7 +282,9 @@ function GroupSectionView({
         />
       </>
     );
-  } else if (resolved.order === null) {
+  } else {
+    // Fork: rows drag under every sort, so a group's rows often take the draggable path. The open
+    // workspace's promoted row and the rows, draggable or not, still sit inside the group's list.
     content = (
       <View testID={resolved.listTestID}>
         {resolved.leading ? (
@@ -290,42 +294,23 @@ function GroupSectionView({
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
-        {resolved.items.map((row) => (
-          <SidebarWorkspaceRow
-            key={row.key}
-            row={row}
-            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-          />
-        ))}
+        {resolved.order === null ? (
+          resolved.items.map((row) => (
+            <SidebarWorkspaceRow
+              key={row.key}
+              row={row}
+              onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
+            />
+          ))
+        ) : (
+          <DraggableRowsBlock items={resolved.items} order={resolved.order} callbacks={callbacks} />
+        )}
         <SectionMoreLink
           expandKey={section.expandKey}
           more={resolved.more}
           onToggleMore={callbacks.onToggleMore}
         />
       </View>
-    );
-  } else {
-    content = (
-      <>
-        {resolved.leading ? (
-          <SidebarWorkspaceRow
-            key={resolved.leading.key}
-            row={resolved.leading}
-            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
-          />
-        ) : null}
-        <DraggableRowsBlock
-          items={resolved.items}
-          order={resolved.order}
-          testID={resolved.listTestID}
-          callbacks={callbacks}
-        />
-        <SectionMoreLink
-          expandKey={section.expandKey}
-          more={resolved.more}
-          onToggleMore={callbacks.onToggleMore}
-        />
-      </>
     );
   }
 
@@ -363,6 +348,10 @@ function blockKey(block: Block, index: number): string {
       return `empty:${block.view}`;
     case "create":
       return `create:${block.target.ghostTestID}`;
+    case "quietFold":
+      return "quietFold";
+    case "hint":
+      return `hint:${block.testID}`;
   }
 }
 
@@ -414,6 +403,16 @@ function SectionBlockView({
           onBeforeCreateNavigate={callbacks.onBeforeCreateNavigate}
         />
       );
+
+    case "quietFold":
+      return <SidebarQuietFoldRow count={block.count} open={block.open} />;
+
+    case "hint":
+      return (
+        <Text style={styles.hint} numberOfLines={1} testID={block.testID}>
+          {block.text}
+        </Text>
+      );
   }
 }
 
@@ -425,7 +424,7 @@ function DraggableRowsBlock({
 }: {
   items: readonly SidebarRowPlacement[];
   order: RowOrder;
-  testID: string;
+  testID?: string;
   callbacks: SidebarSectionCallbacks;
 }) {
   const { onToggleWorkspacePin, onReorderRows, parentGestureRef, dragGestureHostActive } =
@@ -521,6 +520,7 @@ function NewWorkspaceGhostRow({
   onBeforeCreateNavigate?: () => void;
 }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const stores = useSidebarModelStores();
   const handlePress = useCallback(() => {
     onBeforeCreateNavigate?.();
@@ -535,6 +535,10 @@ function NewWorkspaceGhostRow({
     );
   }, [onBeforeCreateNavigate, stores, target]);
 
+  // Fork: on the compact layout the + on the project header is the one way in, which keeps the
+  // list light; the ghost row stays on desktop.
+  if (isCompact) return null;
+
   return (
     <SidebarGroupLink
       label={t("sidebar.workspace.actions.newWorkspace")}
@@ -548,8 +552,16 @@ function NewWorkspaceGhostRow({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   sectionsListContainer: {
     width: "100%",
   },
-});
+  // Fork: one quiet line under the section header: smaller than a row, the section titles' colour.
+  hint: {
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    paddingLeft: theme.spacing[2],
+    paddingRight: theme.spacing[2],
+    paddingBottom: theme.spacing[1],
+  },
+}));

@@ -1,0 +1,12 @@
+{
+  "pr": 265,
+  "title": "feat(app): add Vietnamese UI language",
+  "tests": [
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/i18n/locales.test.ts",
+    "packages/app/src/i18n/i18next.startup.test.ts",
+    "packages/app/src/skins/image-limits.test.ts",
+    "packages/app/src/send-to/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/settings-i18n.spec.ts"]
+}

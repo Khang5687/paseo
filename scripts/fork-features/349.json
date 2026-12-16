@@ -1,0 +1,16 @@
+{
+  "pr": 349,
+  "title": "feat(app): one chat menu for the sidebar row and the top bar",
+  "tests": [
+    "packages/app/src/chat-menu/layout.test.ts",
+    "packages/app/src/sidebar-selection/internal/sidebar-selection-host.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/workspace-focus-mode.spec.ts",
+    "packages/app/e2e/browser/plugin-buttons.spec.ts",
+    "packages/app/e2e/browser/workspace-tab-recovery.spec.ts",
+    "packages/app/e2e/browser/sidebar-thread-child-archive.spec.ts",
+    "packages/app/e2e/browser/sidebar-workspace-copy-agent-id.spec.ts",
+    "packages/app/e2e/browser/spend.spec.ts"
+  ]
+}

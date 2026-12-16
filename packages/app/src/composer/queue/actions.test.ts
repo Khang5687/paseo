@@ -2,6 +2,7 @@ import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentQueueModel } from "@/agent-queue/model";
 import { startAgentQueueDaemon, type AgentQueueDaemon } from "@/test/agent-queue-daemon";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { cancelQueuedMessage, editQueuedMessage, sendQueuedMessageNow } from "./actions";
 
 const upload = {
@@ -44,7 +45,7 @@ async function queueHolding(
   model.subscribe(() => {});
   await daemon.settle();
 
-  const restored: Array<{ text: string; attachments: unknown[] }> = [];
+  const restored: Array<{ text: string; spoken: boolean; attachments: unknown[] }> = [];
   let alreadySending = 0;
   return {
     model,
@@ -53,7 +54,8 @@ async function queueHolding(
     restored,
     alreadySendingCount: () => alreadySending,
     composer: {
-      restore: (value: { text: string; attachments: unknown[] }) => restored.push(value),
+      restore: (value: { text: string; spoken: boolean; attachments: unknown[] }) =>
+        restored.push(value),
       alreadySending: () => {
         alreadySending += 1;
       },
@@ -70,12 +72,24 @@ describe("editQueuedMessage", () => {
     expect(queue.restored).toEqual([
       {
         text: "look at this",
+        spoken: false,
         attachments: [{ kind: "agent_attachment", attachment: upload }],
         providerSwitch: null,
       },
     ]);
     expect(queue.alreadySendingCount()).toBe(0);
     expect(queue.model.getSnapshot().items).toEqual([]);
+  });
+
+  it("gives back a dictated message as its words, still marked as spoken", async () => {
+    const queue = await queueHolding({
+      ...queued,
+      text: wrapSpokenInput("look at this", "dictation"),
+    });
+
+    await editQueuedMessage({ model: queue.model, messageId: "a", ...queue.composer });
+
+    expect(queue.restored).toMatchObject([{ text: "look at this", spoken: true }]);
   });
 
   it("gives back the provider switch the message was queued with", async () => {

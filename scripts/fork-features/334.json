@@ -1,0 +1,15 @@
+{
+  "pr": 334,
+  "title": "feat(app): phone sidebar plugin items as one icon row, project chips in two rows",
+  "tests": [
+    "packages/app/src/components/sidebar/phone/index.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts",
+    "packages/app/e2e/browser/plugin-sidebar-items.spec.ts",
+    "packages/app/e2e/browser/sidebar-project-strip.spec.ts",
+    "packages/app/e2e/browser/sidebar-quiet-fold.spec.ts",
+    "packages/app/e2e/browser/usage-sidebar-item.spec.ts"
+  ]
+}

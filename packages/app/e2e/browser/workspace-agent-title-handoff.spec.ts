@@ -111,7 +111,7 @@ test.describe("Workspace agent title handoff", () => {
       await agentCreatedDelay.waitForCreateRequest();
       await agentCreatedDelay.waitForDelayedCreatedStatus();
 
-      await expect(page.getByRole("button", { name: promptTitle }).first()).toBeVisible({
+      await expect(page.getByRole("tab", { name: promptTitle }).first()).toBeVisible({
         timeout: 15_000,
       });
       await expect(
@@ -145,7 +145,7 @@ test.describe("Workspace agent title handoff", () => {
       await expect
         .poll(() => fetchActiveAgentTitle(workspace.client, agentId), { timeout: 10_000 })
         .toBe(generatedTitle);
-      await expect(page.getByRole("button", { name: generatedTitle }).first()).toBeVisible({
+      await expect(page.getByRole("tab", { name: generatedTitle }).first()).toBeVisible({
         timeout: 15_000,
       });
     } finally {

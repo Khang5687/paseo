@@ -1,0 +1,14 @@
+{
+  "pr": 313,
+  "title": "fix(app): QA fixes for the sidebar, schedule form and New workspace",
+  "tests": [
+    "packages/app/src/utils/project-display-name.test.ts",
+    "packages/app/src/schedules/schedule-form-model.test.ts",
+    "packages/app/src/components/worktree-setup-callout-policy.test.ts",
+    "packages/app/src/components/draggable-list.web.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/sidebar-reorder.spec.ts",
+    "packages/app/e2e/browser/schedules-project-target.spec.ts"
+  ]
+}

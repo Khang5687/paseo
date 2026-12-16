@@ -8,6 +8,7 @@ import {
   createTestCreationService,
   createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
+import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
 import { execSync } from "child_process";
 import {
   existsSync,
@@ -97,7 +98,7 @@ interface SessionHandlerInternals {
     images?: Array<{ data: string; mimeType: string }>,
     attachments?: unknown[],
     runOptions?: unknown,
-    options?: { spokenInput?: boolean },
+    options?: { spokenInput?: SpokenInputSource },
   ): Promise<{ ok: true } | { ok: false; error: string }>;
   handleCheckoutMergeRequest(params: unknown): Promise<unknown>;
   handleCheckoutMergeFromBaseRequest(params: unknown): Promise<unknown>;
@@ -149,6 +150,84 @@ test("interruptAgentIfRunning rejects when graceful cancellation is refused", as
   await expect(asSessionInternals(session).interruptAgentIfRunning(agentId)).rejects.toThrow(
     "active run cancellation was not acknowledged",
   );
+});
+
+test("a spoken message steers a running turn and never replaces it", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const steerOrReplaceActiveTurn = vi.fn(async () => ({ status: "steered" as const }));
+  const replaceAgentRun = vi.fn();
+  const cancelAgentRun = vi.fn();
+  const session = createSessionForTest({
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      steerOrReplaceActiveTurn,
+      replaceAgentRun,
+      cancelAgentRun,
+    },
+  });
+
+  const result = await asSessionInternals(session).handleSendAgentMessage(
+    agentId,
+    "also check the logs",
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { spokenInput: "voice" },
+  );
+
+  expect(result).toEqual({ ok: true });
+  expect(steerOrReplaceActiveTurn).toHaveBeenCalledTimes(1);
+  expect(steerOrReplaceActiveTurn.mock.calls[0]).toContain(
+    wrapSpokenInput("also check the logs", "voice"),
+  );
+  expect(replaceAgentRun).not.toHaveBeenCalled();
+  expect(cancelAgentRun).not.toHaveBeenCalled();
+});
+
+// Dictation is cleaned in the message box before the owner sees it; what he then sends, typed or
+// edited, goes as he left it.
+test("a sent message is never cleaned, typed or dictated", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const clean = vi.fn(async ({ text }: { text: string }) => text.toUpperCase());
+  const steerOrReplaceActiveTurn = vi.fn(async () => ({ status: "steered" as const }));
+  const replaceAgentRun = vi.fn();
+  const session = createSessionForTest({
+    voice: { cleanup: { clean, budgetMs: () => 1000 } },
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      steerOrReplaceActiveTurn,
+      replaceAgentRun,
+      cancelAgentRun: vi.fn(),
+    },
+  });
+
+  for (const options of [undefined, { spokenInput: "dictation" as const }]) {
+    await asSessionInternals(session).handleSendAgentMessage(
+      agentId,
+      "um check the logs",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    );
+  }
+
+  expect(clean).not.toHaveBeenCalled();
+  const sent = JSON.stringify([replaceAgentRun.mock.calls, steerOrReplaceActiveTurn.mock.calls]);
+  expect(sent).toContain(JSON.stringify("um check the logs").slice(1, -1));
+  expect(sent).toContain(JSON.stringify(wrapSpokenInput("um check the logs", "dictation")));
 });
 
 test("cancel_agent_request reports refusal only through its response", async () => {
@@ -363,6 +442,7 @@ interface SessionForTestOptions {
   pluginRuntime?: SessionOptions["pluginRuntime"];
   orchestrationSkills?: SessionOptions["orchestrationSkills"];
   workspaceLabelService?: WorkspaceLabelService;
+  askThreads?: SessionOptions["askThreads"];
   agentMessages?: SessionOptions["agentMessages"];
   agentQueue?: AgentQueueBackend;
   messageReceipts?: SessionOptions["messageReceipts"];
@@ -481,6 +561,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
       options.providerSnapshotManager ?? createProviderSnapshotManagerStub().manager,
     hubExecutionAgents: options.hubExecutionAgents,
     scriptRuntimeStore: options.scriptRuntimeStore,
+    askThreads: options.askThreads,
     getDaemonTcpPort: options.getDaemonTcpPort,
     getDaemonTcpHost: options.getDaemonTcpHost,
     voice: options.voice,
@@ -492,6 +573,69 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
   if (options.sendToSource) sessionOptions.onMessageToSource = options.sendToSource;
   return new Session(sessionOptions);
 }
+
+test("agent.ask.request keys an anonymous caller by its client id, marks paging clients, and returns the reply page", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const calls: Array<Record<string, unknown>> = [];
+  const reply = {
+    replyId: "r1",
+    round: 1,
+    page: 1,
+    pages: 2,
+    totalChars: 80,
+    expiresAt: "2030-01-01T00:30:00.000Z",
+    nextCursor: "cursor-2",
+  };
+  // Stands in for AskAgentThreads: it answers like the real one, with a page only for a client
+  // that said it understands pages.
+  const askThreads = {
+    act: vi.fn(async (input: Record<string, unknown>) => {
+      calls.push(input);
+      return { answer: "page 1", ...(input.paged ? { reply } : {}) };
+    }),
+  } as unknown as SessionOptions["askThreads"];
+  const session = createSessionForTest({ messages, askThreads, clientId: "client-7" });
+
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "Q",
+    requestId: "ask-paged",
+    replyPaging: {},
+  });
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "",
+    requestId: "ask-read",
+    threadAction: "read",
+    readCursor: "cursor-2",
+    askerAgentId: "agent-9",
+    replyPaging: {},
+  });
+  await session.handleMessage({
+    type: "agent.ask.request",
+    agentId: "target",
+    question: "Q",
+    requestId: "ask-old",
+  });
+
+  expect(calls[0]).toMatchObject({ callerKey: "client:client-7", paged: true });
+  expect(calls[1]).toMatchObject({
+    action: "read",
+    cursor: "cursor-2",
+    askerId: "agent-9",
+    callerKey: "client:client-7",
+    paged: true,
+  });
+  expect(calls[2]).toMatchObject({ paged: false });
+  expect(messages).toMatchObject([
+    { type: "agent.ask.response", payload: { requestId: "ask-paged", reply } },
+    { type: "agent.ask.response", payload: { requestId: "ask-read", reply } },
+    { type: "agent.ask.response", payload: { requestId: "ask-old", answer: "page 1" } },
+  ]);
+  expect(messages[2]).toMatchObject({ payload: { reply: undefined } });
+});
 
 test("routes host-scoped agent skills requests through the daemon owner", async () => {
   const messages: SessionOutboundMessage[] = [];
@@ -6992,6 +7136,10 @@ describe("non-agent activeTurnBehavior queue in Session", () => {
       expect(dispatched[0]).toEqual({
         prompt: [
           { type: "text", text: "Approve decision D4" },
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining("[Image #1]:"),
+          }),
           { type: "image", data: "aW1n", mimeType: "image/png" },
         ],
         sessionMode: "plan",

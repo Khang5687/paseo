@@ -1,8 +1,11 @@
-import { memo, useCallback, useMemo, useState, type Ref } from "react";
+import { memo, useCallback, useMemo, useState, type ReactElement, type Ref } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { Text, View, type PointerEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import ArrowDownToLine from "lucide-react-native/icons/arrow-down-to-line";
+import ArrowUpDown from "lucide-react-native/icons/arrow-up-down";
+import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
@@ -18,6 +21,14 @@ import {
 } from "@/components/sidebar/display-preferences/menu";
 import { ProjectLeadingVisual } from "@/components/sidebar/project-leading-visual";
 import {
+  type ProjectOrderMenuAction,
+  useProjectOrderMenuActions,
+} from "@/components/sidebar/project-order-menu";
+import {
+  ProjectSnoozeSubTrigger,
+  useProjectSnoozeMenuPages,
+} from "@/components/sidebar/project-snooze-menu";
+import {
   SidebarGroupChevron,
   SidebarGroupNewWorkspaceButton,
   SidebarInlineChevron,
@@ -25,6 +36,7 @@ import {
 } from "@/components/sidebar/sidebar-group-header";
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
@@ -47,10 +59,12 @@ import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useRemoveProject } from "@/projects/use-remove-project";
+import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
 import { densityIconBox, densityIconProps } from "@/styles/density";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import type { Theme } from "@/styles/theme";
 import { buildNewWorkspaceRoute, buildProjectSettingsRoute } from "@/utils/host-routes";
+import { formatProjectNameWithHint } from "@/utils/project-display-name";
 import { resolveProjectCreateHost } from "@/utils/sidebar-project-row-model";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
@@ -68,6 +82,9 @@ const ThemedHalfCircle = withUnistyles(function HalfCircle(props: { size: number
   return <PieCircleIcon {...props} fraction={0.5} />;
 });
 const ThemedCircleX = withUnistyles(CircleX);
+const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
+const ThemedArrowDownToLine = withUnistyles(ArrowDownToLine);
+const ThemedArrowUpDown = withUnistyles(ArrowUpDown);
 
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
@@ -96,6 +113,11 @@ const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedC
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
+const projectOrderLeadingIcons: Record<ProjectOrderMenuAction["kind"], ReactElement> = {
+  top: <ThemedArrowUpToLine size={14} uniProps={foregroundMutedColorMapping} />,
+  bottom: <ThemedArrowDownToLine size={14} uniProps={foregroundMutedColorMapping} />,
+  reorder: <ThemedArrowUpDown size={14} uniProps={foregroundMutedColorMapping} />,
+};
 
 function DisplayMenuAction() {
   return (
@@ -286,6 +308,21 @@ function GroupHeaderWithMenu({
     displayName: menu.projectName,
     hosts: menu.hosts,
   });
+  const menuPages = useProjectSnoozeMenuPages(menu);
+  const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
+  // Fork: desktop rows carry a grip on hover or focus (docs/drag-reorder.md); the grip is then the
+  // drag activator, which is what lets the keyboard pick the row up. Phone rows stay as they were.
+  const { grip, rowActivatorRef } = sidebarRowGripParts({
+    dragHandleProps,
+    enabled: !isCompact,
+    rowHovered: isHovered,
+    dragging: isDragging,
+    accessibilityLabel: t("sidebar.workspace.reorderRow", {
+      name: formatProjectNameWithHint(header.title, header.titleHint),
+    }),
+    testID: `sidebar-project-grip-${menu.viewKey}`,
+  });
 
   const interaction = useLongPressDragInteraction({
     drag,
@@ -344,7 +381,7 @@ function GroupHeaderWithMenu({
       <View
         {...dragAttributes}
         {...dragHandleProps?.listeners}
-        ref={dragHandleProps?.setActivatorNodeRef as unknown as Ref<View>}
+        ref={rowActivatorRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
@@ -369,14 +406,16 @@ function GroupHeaderWithMenu({
             onBeforeCreateNavigate={onBeforeCreateNavigate}
           />
         </ContextMenuTrigger>
+        {grip}
       </View>
       <ContextMenuContent
         align="start"
         width={220}
+        pages={menuPages}
         testID={`sidebar-project-context-menu-${menu.viewKey}`}
       >
         <ProjectMenuItems
-          projectViewKey={menu.viewKey}
+          project={menu}
           settingsTarget={settingsTarget}
           projectPath={projectPath}
           onRemoveProject={removeProject}
@@ -540,6 +579,9 @@ function GroupHeaderBody({
         <View style={styles.titleGroup}>
           <Text style={sidebarGroupStyles.name} numberOfLines={1}>
             {header.title}
+            {header.titleHint ? (
+              <Text style={styles.titleHint}>{` · ${header.titleHint}`}</Text>
+            ) : null}
           </Text>
           {showInlineChevron ? (
             <SidebarInlineChevron
@@ -584,6 +626,7 @@ function GroupHeaderMark({
           displayName={title}
           iconDataUri={mark.uri}
           statusBucket={mark.status}
+          waiting={mark.waiting}
           projectViewKey={mark.viewKey}
           backdrop={backdrop}
           isArchiving={isArchiving}
@@ -622,18 +665,19 @@ function StatusBucketIcon({ bucket }: { bucket: StatusBucket }) {
 }
 
 function ProjectMenuItems({
-  projectViewKey,
+  project,
   settingsTarget,
   projectPath,
   onRemoveProject,
   removeProjectStatus,
 }: {
-  projectViewKey: string;
+  project: ProjectHeaderMenu;
   settingsTarget: { serverId: string; projectId: string } | null;
   projectPath: string;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
 }) {
+  const projectViewKey = project.viewKey;
   const { t } = useTranslation();
   const toast = useToast();
   const localDaemonServerId = useLocalDaemonServerId();
@@ -679,6 +723,9 @@ function ProjectMenuItems({
         path={projectPath}
         testID={`sidebar-project-menu-open-folder-${projectViewKey}`}
       />
+      <ProjectOrderMenuItems projectViewKey={projectViewKey} />
+      <ProjectSnoozeSubTrigger project={project} />
+      <ProjectSpendMuteItem project={project} />
       <ContextMenuItem
         testID={`sidebar-project-menu-remove-${projectViewKey}`}
         leading={trash2LeadingIcon}
@@ -688,6 +735,25 @@ function ProjectMenuItems({
       >
         {t("sidebar.project.actions.remove")}
       </ContextMenuItem>
+    </>
+  );
+}
+
+/** Fork: Move to top, Move to bottom and Reorder projects, from #181. */
+function ProjectOrderMenuItems({ projectViewKey }: { projectViewKey: string }) {
+  const actions = useProjectOrderMenuActions(projectViewKey);
+  return (
+    <>
+      {actions.map((action) => (
+        <ContextMenuItem
+          key={action.kind}
+          testID={action.testID}
+          leading={projectOrderLeadingIcons[action.kind]}
+          onSelect={action.onSelect}
+        >
+          {action.label}
+        </ContextMenuItem>
+      ))}
     </>
   );
 }
@@ -716,6 +782,10 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     flex: 1,
     minWidth: 0,
+  },
+  titleHint: {
+    fontWeight: theme.fontWeight.normal,
+    color: theme.colors.foregroundMuted,
   },
   titleGroup: {
     flexDirection: "row",

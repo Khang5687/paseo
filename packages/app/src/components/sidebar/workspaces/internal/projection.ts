@@ -6,9 +6,19 @@ import {
   type SidebarGroupVisibilityPolicy,
 } from "@/components/sidebar/sidebar-group-visibility";
 import { resolveUngroupedSortForHosts } from "@/components/sidebar/sidebar-sort";
+import {
+  createWorkspaceRowNester,
+  inheritParentPins,
+  splitThreadHeads,
+  type WorkspaceRowNester,
+} from "@/components/sidebar/workspace-nesting";
 import { buildStatusGroups, type StatusGroup } from "@/hooks/sidebar-status-view-model";
 import { sortUngroupedWorkspaces } from "@/hooks/sidebar-ungrouped-view-model";
-import { splitPinnedSidebarGroups, type PinnedSidebarGroups } from "@/hooks/use-sidebar-pins";
+import {
+  splitPinnedSidebarGroups,
+  type PinnedSidebarGroups,
+  type PinnedSidebarKeys,
+} from "@/hooks/use-sidebar-pins";
 import type {
   SidebarProjectEntry,
   SidebarStateBucket,
@@ -19,6 +29,7 @@ import type { HostBadgeModel } from "@/hosts/appearance";
 import { projectIconForViewKey } from "@/projects/icons";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { SidebarGroupMode } from "@/stores/sidebar-view-store";
+import { formatProjectNameWithHint } from "@/utils/project-display-name";
 import { aggregateSidebarStateBuckets } from "@/utils/sidebar-agent-state";
 import {
   resolveCapableProjectHosts,
@@ -63,6 +74,8 @@ const STATUS_GROUP_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<SidebarWorksp
 const EMPTY_BLOCKS: readonly Block[] = [];
 const EMPTY_SECTIONS: readonly SidebarSection[] = [];
 const EMPTY_ROWS: readonly SidebarRowPlacement[] = [];
+const EMPTY_PARENT_KEYS: ReadonlyMap<string, string> = new Map();
+const EMPTY_EXPANDED_THREADS: ReadonlySet<string> = new Set();
 
 interface ProjectionReuseIndex {
   sections: Map<string, SidebarSection>;
@@ -121,7 +134,9 @@ function areMarksEqual(a: Mark | null, b: Mark | null): boolean {
   if (a === b) return true;
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === "icon" && b.kind === "icon") {
-    return a.viewKey === b.viewKey && a.uri === b.uri && a.status === b.status;
+    return (
+      a.viewKey === b.viewKey && a.uri === b.uri && a.status === b.status && a.waiting === b.waiting
+    );
   }
   if (a.kind === "bucket" && b.kind === "bucket") {
     return a.bucket === b.bucket;
@@ -203,6 +218,7 @@ function reuseHeader(prev: Header | null | undefined, next: Header | null): Head
   if (
     prev.level === next.level &&
     prev.title === next.title &&
+    prev.titleHint === next.titleHint &&
     prev.label === next.label &&
     prev.collapsed === next.collapsed &&
     prev.chevron === next.chevron &&
@@ -255,11 +271,22 @@ function reuseBlock(prev: Block | undefined, next: Block): Block {
     }
     return next;
   }
+  return reuseLeafBlock(prev, next);
+}
+
+/** Blocks without child items: empty states, create rows, and the fork's quiet fold and hint. */
+function reuseLeafBlock(prev: Block, next: Block): Block {
   if (prev.kind === "empty" && next.kind === "empty") {
     return prev.view === next.view ? prev : next;
   }
   if (prev.kind === "create" && next.kind === "create") {
     return areCreateTargetsEqual(prev.target, next.target) ? prev : next;
+  }
+  if (prev.kind === "quietFold" && next.kind === "quietFold") {
+    return prev.count === next.count && prev.open === next.open ? prev : next;
+  }
+  if (prev.kind === "hint" && next.kind === "hint") {
+    return prev.text === next.text && prev.testID === next.testID ? prev : next;
   }
   return next;
 }
@@ -371,7 +398,9 @@ function reuseRow(reuse: ProjectionReuseIndex, sectionKey: string, next: Sidebar
     prev.key === next.key &&
     projectSame &&
     areHostBadgesEqual(prev.hostBadge, next.hostBadge) &&
-    prev.canPin === next.canPin
+    prev.canPin === next.canPin &&
+    prev.nestingDepth === next.nestingDepth &&
+    prev.childWorkspaceCount === next.childWorkspaceCount
   ) {
     return prev;
   }
@@ -425,30 +454,113 @@ interface DynamicGroupingResult {
   ungroupedRows: SidebarWorkspaceEntry[];
 }
 
-function buildDynamicGrouping(input: SidebarProjectionInput): DynamicGroupingResult {
+/**
+ * Fork: groups and sorts only the rows that head a thread; a child row follows its parent into the
+ * parent's group, the same place it has in project mode, whatever its own status.
+ */
+function buildDynamicGrouping(
+  input: SidebarProjectionInput,
+  pinnedKeys: PinnedSidebarKeys,
+  parentKeyByWorkspaceKey: ReadonlyMap<string, string>,
+  nester: WorkspaceRowNester,
+): DynamicGroupingResult {
   if (input.groupMode === "project") {
     return { statusGroups: [], ungroupedRows: [] };
   }
-  const pinnedWorkspaceKeys = new Set(input.pinnedKeys.pinnedWorkspaceKeys);
+  const pinnedWorkspaceKeys = new Set(pinnedKeys.pinnedWorkspaceKeys);
   const unpinnedWorkspaces = Array.from(input.workspaceEntriesByKey.values()).filter(
     (workspace) => !pinnedWorkspaceKeys.has(workspace.workspaceKey),
   );
+  const threads = splitThreadHeads(unpinnedWorkspaces, parentKeyByWorkspaceKey);
+  const nestThreads = (rows: SidebarWorkspaceEntry[]): SidebarWorkspaceEntry[] =>
+    parentKeyByWorkspaceKey.size === 0 ? rows : nester.nest([...rows, ...threads.childrenOf(rows)]);
   switch (input.groupMode) {
-    case "status":
-      return {
-        statusGroups: buildStatusGroups(unpinnedWorkspaces, input.projectNamesByViewKey, input.t),
-        ungroupedRows: [],
-      };
+    case "status": {
+      const statusGroups: StatusGroup[] = [];
+      for (const group of buildStatusGroups(threads.heads, input.projectNamesByViewKey, input.t)) {
+        const rows = nestThreads(group.rows);
+        statusGroups.push(rows === group.rows ? group : { ...group, rows });
+      }
+      return { statusGroups, ungroupedRows: [] };
+    }
     case "none":
       return {
         statusGroups: [],
-        ungroupedRows: sortUngroupedWorkspaces(
-          unpinnedWorkspaces,
-          resolveUngroupedSortForHosts(input.workspaceSort, input.workspaceSortSupported),
-          input.projectNamesByViewKey,
+        ungroupedRows: nestThreads(
+          sortUngroupedWorkspaces(
+            threads.heads,
+            resolveUngroupedSortForHosts(input.workspaceSort, input.workspaceSortSupported),
+            input.projectNamesByViewKey,
+          ),
         ),
       };
   }
+}
+
+interface SidebarStructure {
+  pinnedGroups: PinnedSidebarGroups;
+  dynamic: DynamicGroupingResult;
+  /** Depth and child counts of every nested row the lists above placed. */
+  nester: WorkspaceRowNester;
+}
+
+/**
+ * Fork: splits pins and groups the lists, then nests each subagent workspace under its parent row.
+ * A pinned parent pulls its children into Pinned. Project rows nest in project mode only; pinned
+ * rows nest in every mode. Runs before the shortcut model so shortcuts follow the nested order.
+ */
+function buildSidebarStructure(input: SidebarProjectionInput): SidebarStructure {
+  const parentKeyByWorkspaceKey = input.parentKeyByWorkspaceKey ?? EMPTY_PARENT_KEYS;
+  const nester = createWorkspaceRowNester(
+    parentKeyByWorkspaceKey,
+    input.expandedThreadKeys ?? EMPTY_EXPANDED_THREADS,
+  );
+  let pinnedKeys = input.pinnedKeys;
+  if (parentKeyByWorkspaceKey.size > 0 && pinnedKeys.pinnedWorkspaceKeys.length > 0) {
+    const visibleWorkspaceKeys = new Set<string>();
+    for (const project of input.projects) {
+      for (const workspace of project.workspaces) visibleWorkspaceKeys.add(workspace.workspaceKey);
+    }
+    for (const workspace of input.unownedWorkspaces) {
+      visibleWorkspaceKeys.add(workspace.workspaceKey);
+    }
+    const pinnedWorkspaceKeys = inheritParentPins({
+      pinnedWorkspaceKeys: pinnedKeys.pinnedWorkspaceKeys,
+      visibleWorkspaceKeys,
+      parentKeyByWorkspaceKey,
+    });
+    if (pinnedWorkspaceKeys !== pinnedKeys.pinnedWorkspaceKeys) {
+      pinnedKeys = { ...pinnedKeys, pinnedWorkspaceKeys };
+    }
+  }
+  const pinned = splitPinnedSidebarGroups({
+    projects: input.projects,
+    unownedWorkspaces: input.unownedWorkspaces,
+    keys: pinnedKeys,
+    pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
+  });
+  let pinnedGroups = pinned;
+  if (parentKeyByWorkspaceKey.size > 0) {
+    let unpinnedProjects = pinned.unpinnedProjects;
+    let unpinnedUnownedWorkspaces = pinned.unpinnedUnownedWorkspaces;
+    if (input.groupMode === "project") {
+      unpinnedProjects = unpinnedProjects.map((project) => {
+        const workspaces = nester.nest(project.workspaces);
+        return workspaces === project.workspaces ? project : { ...project, workspaces };
+      });
+      unpinnedUnownedWorkspaces = nester.nest(unpinnedUnownedWorkspaces);
+    }
+    pinnedGroups = {
+      pinnedChats: nester.nest(pinned.pinnedChats),
+      unpinnedProjects,
+      unpinnedUnownedWorkspaces,
+    };
+  }
+  return {
+    pinnedGroups,
+    dynamic: buildDynamicGrouping(input, pinnedKeys, parentKeyByWorkspaceKey, nester),
+    nester,
+  };
 }
 
 function computeShortcutModel(
@@ -509,13 +621,7 @@ export function buildSidebarShortcutsProjection(
 ): {
   shortcuts: SidebarShortcutModel;
 } {
-  const pinnedGroups = splitPinnedSidebarGroups({
-    projects: input.projects,
-    unownedWorkspaces: input.unownedWorkspaces,
-    keys: input.pinnedKeys,
-    pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
-  });
-  const dynamic = buildDynamicGrouping(input);
+  const { pinnedGroups, dynamic } = buildSidebarStructure(input);
   const shortcuts = reuseShortcuts(
     previousShortcuts,
     computeShortcutModel(input, pinnedGroups, dynamic),
@@ -548,15 +654,26 @@ function resolveWorkspacesSectionLayout({
 function aggregateCollapsedProjectStatus(
   workspaces: readonly SidebarWorkspacePlacement[],
   entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
-): SidebarStateBucket {
+): { status: SidebarStateBucket; waiting: boolean } {
   const buckets: SidebarStateBucket[] = [];
+  let runningCount = 0;
+  let waitingCount = 0;
   for (const placement of workspaces) {
     const entry = entriesByKey.get(placement.workspaceKey);
     if (entry) {
       buckets.push(entry.statusBucket);
+      if (entry.statusBucket === "running") {
+        runningCount += 1;
+        if (entry.waitingOnJob !== null) waitingCount += 1;
+      }
     }
   }
-  return aggregateSidebarStateBuckets(buckets);
+  const status = aggregateSidebarStateBuckets(buckets);
+  // Fork: a project whose every running chat only waits on a job shows the hourglass.
+  return {
+    status,
+    waiting: status === "running" && runningCount > 0 && waitingCount === runningCount,
+  };
 }
 
 export function collectVisibleKeys(
@@ -598,8 +715,9 @@ interface RowBuilders {
 function createRowBuilders(args: {
   input: ProjectionInput;
   reuse: ProjectionReuseIndex;
+  nester: WorkspaceRowNester;
 }): RowBuilders {
-  const { input, reuse } = args;
+  const { input, reuse, nester } = args;
   const resolveProject = (
     name: string | null,
     viewKey: string | null,
@@ -618,6 +736,8 @@ function createRowBuilders(args: {
       project,
       hostBadge: input.badges.get(entry.serverId) ?? null,
       canPin: input.pinning.has(entry.serverId),
+      nestingDepth: nester.depthByWorkspaceKey.get(entry.workspaceKey) ?? 0,
+      childWorkspaceCount: nester.childCountByWorkspaceKey.get(entry.workspaceKey) ?? 0,
     });
 
   return {
@@ -701,18 +821,12 @@ export function buildSidebarProjection(
   previous?: SidebarProjection,
 ): SidebarProjection {
   const reuse = buildReuseIndex(previous);
-  const pinnedGroups = splitPinnedSidebarGroups({
-    projects: input.projects,
-    unownedWorkspaces: input.unownedWorkspaces,
-    keys: input.pinnedKeys,
-    pinnedWorkspaceOrder: input.pinnedWorkspaceOrder,
-  });
-  const dynamic = buildDynamicGrouping(input);
+  const { pinnedGroups, dynamic, nester } = buildSidebarStructure(input);
   const shortcuts = reuseShortcuts(
     previous?.shortcuts,
     computeShortcutModel(input, pinnedGroups, dynamic),
   );
-  const rows = createRowBuilders({ input, reuse });
+  const rows = createRowBuilders({ input, reuse, nester });
 
   const sections: SidebarSection[] = [];
   const pinnedSection = buildPinnedSection({
@@ -823,9 +937,12 @@ function buildProjectWorkspacesSection(args: {
 }): SidebarSection {
   const { input, reuse, pinnedGroups, hasPinnedSection, rows } = args;
   const { unpinnedProjects, unpinnedUnownedWorkspaces } = pinnedGroups;
+  // Fork: the quiet "More" row counts as a group, so folding every project away keeps the list.
+  const quietGroupCount = input.quietFold && input.quietFold.count > 0 ? 1 : 0;
   const layout = resolveWorkspacesSectionLayout({
-    projectCount: input.projects.length,
-    unpinnedGroupCount: unpinnedProjects.length + (unpinnedUnownedWorkspaces.length > 0 ? 1 : 0),
+    projectCount: input.projects.length + quietGroupCount,
+    unpinnedGroupCount:
+      unpinnedProjects.length + (unpinnedUnownedWorkspaces.length > 0 ? 1 : 0) + quietGroupCount,
     hasActiveFilter: input.hasActiveFilter,
     sidebarFilterEmpty: input.sidebarFilterEmpty,
   });
@@ -901,7 +1018,7 @@ function buildStatusWorkspacesSection(args: {
   );
   let body: readonly Block[];
   if (statusSections.length > 0) {
-    body = [{ kind: "sections", items: statusSections, order: null }];
+    body = [statusReorderHint(input), { kind: "sections", items: statusSections, order: null }];
   } else if (input.isInitialLoad) {
     body = [{ kind: "empty", view: "loading" }];
   } else {
@@ -948,7 +1065,7 @@ function buildFlatWorkspacesSection(args: {
 
   let body: readonly Block[];
   if (flatSection) {
-    body = [{ kind: "sections", items: [flatSection], order: null }];
+    body = [statusReorderHint(input), { kind: "sections", items: [flatSection], order: null }];
   } else if (input.isInitialLoad) {
     body = [{ kind: "empty", view: "loading" }];
   } else {
@@ -965,6 +1082,15 @@ function buildFlatWorkspacesSection(args: {
     body,
     bodySpacing: { first: "row" },
   });
+}
+
+/** Fork: rows reorder only grouped by project; the status and flat lists say so above the rows. */
+function statusReorderHint(input: ProjectionInput): Block {
+  return {
+    kind: "hint",
+    text: input.t("sidebar.workspace.statusReorderHint"),
+    testID: "sidebar-status-reorder-hint",
+  };
 }
 
 function buildWorkspacesSection(args: {
@@ -1001,7 +1127,6 @@ function buildProjectModeBody(args: {
   const workspacePolicy = createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(
     input.workspaceEntriesByKey,
   );
-  const manualSort = input.workspaceSort === "manual";
 
   const supportsMultiplicityByServerId = new Map<string, boolean>();
   const supportsNoProjectByServerId = new Map<string, boolean>();
@@ -1120,7 +1245,8 @@ function buildProjectModeBody(args: {
         expanded: projectExpanded,
         policy: workspacePolicy,
         toRow: (item) => makeRowFromPlacement(projectKey, item, "none"),
-        order: manualSort ? { kind: "workspaces", viewKey: project.viewKey } : null,
+        // Fork: rows drag under every sort; a drag under another sort switches it to Manual.
+        order: { kind: "workspaces", viewKey: project.viewKey },
         listTestID: `sidebar-workspace-list-${project.viewKey}`,
         moreTestID: `sidebar-project-show-more-${project.viewKey}`,
       });
@@ -1131,22 +1257,26 @@ function buildProjectModeBody(args: {
     const aggregateStatus = collapsed
       ? aggregateCollapsedProjectStatus(project.workspaces, input.workspaceEntriesByKey)
       : null;
+    const titleHint = input.projectNameHints?.get(project.viewKey) ?? null;
+    const label = formatProjectNameWithHint(project.projectName, titleHint);
 
     return reuseSection(reuse, {
       key: projectKey,
       orderKey: project.viewKey,
       expandKey: project.viewKey,
       layout: "group",
-      accessibilityLabel: project.projectName,
+      accessibilityLabel: label,
       header: {
         level: "group",
         title: project.projectName,
-        label: project.projectName,
+        titleHint,
+        label,
         mark: {
           kind: "icon",
           viewKey: project.viewKey,
           uri: projectIconForViewKey(input.icons, project.viewKey),
-          status: aggregateStatus,
+          status: aggregateStatus?.status ?? null,
+          waiting: aggregateStatus?.waiting ?? false,
         },
         fold: { kind: "project", viewKey: project.viewKey },
         collapsed,
@@ -1172,6 +1302,9 @@ function buildProjectModeBody(args: {
     order: { kind: "projects" },
     testID: "sidebar-project-list",
   });
+  if (input.quietFold && input.quietFold.count > 0) {
+    blocks.push({ kind: "quietFold", count: input.quietFold.count, open: input.quietFold.open });
+  }
 
   return blocks;
 }

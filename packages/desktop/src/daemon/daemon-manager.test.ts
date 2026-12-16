@@ -54,7 +54,11 @@ vi.mock("electron", () => ({
   autoUpdater: undefined,
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
   ipcMain: { handle: vi.fn() },
-  powerMonitor: { getSystemIdleTime: vi.fn(() => 0) },
+  powerMonitor: {
+    getSystemIdleTime: vi.fn(() => 0),
+    isOnBatteryPower: vi.fn(() => false),
+    on: vi.fn(),
+  },
 }));
 
 vi.mock("electron-log/main", () => ({
@@ -209,6 +213,46 @@ describe("daemon-manager commands", () => {
 
     expect(status).toMatchObject({ serverId: "", status: "errored", pid: null });
     expect(status.error).toBeTruthy();
+  });
+
+  it("leaves an externally launched daemon of another version running for its launcher to replace", async () => {
+    // The fork's swap stops the old daemon itself once nothing is working. A new window that
+    // also stopped it on the version mismatch raced that stop and failed with ECONNREFUSED.
+    mkdirSync(path.join(mocks.paseoHome, "fork-daemon"), { recursive: true });
+    writeFileSync(path.join(mocks.paseoHome, "fork-daemon", "launch"), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+    const lock = {
+      pid: process.ppid,
+      startedAt: new Date().toISOString(),
+      hostname: hostname(),
+      uid: process.getuid?.() ?? 0,
+      listen: "127.0.0.1:6799",
+      desktopManaged: true,
+    };
+    writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), JSON.stringify(lock));
+    mocks.runExternalCliJsonCommand.mockImplementation(async (args: string[]) => {
+      if (args[1] === "status") {
+        return {
+          serverId: "srv_mac",
+          localDaemon: "running",
+          listen: lock.listen,
+          hostname: "mac",
+          pid: lock.pid,
+          startedAt: lock.startedAt,
+          daemonVersion: "1.2.2",
+          desktopManaged: true,
+        };
+      }
+      throw new ExternalCliCommandError("connect ECONNREFUSED", { code: "DAEMON_UNREACHABLE" });
+    });
+
+    const status = await createDaemonCommandHandlers().start_desktop_daemon();
+
+    expect(status).toMatchObject({ status: "running", serverId: "srv_mac", version: "1.2.2" });
+    expect(mocks.runExternalCliJsonCommand.mock.calls.map(([args]) => args[1])).not.toContain(
+      "stop",
+    );
   });
 
   it("delegates update checks to checkForAppUpdate even when desktop-settings.json cannot be read", async () => {

@@ -2,6 +2,7 @@ import {
   MAX_AGENT_QUEUE_DEPTH,
   type EnqueueStoreInput,
   type EnqueueStoreResult,
+  type MoveStoreResult,
   type PersistedQueuedMessage,
   type PromoteStoreResult,
   type QueuedMessageUrgency,
@@ -412,6 +413,43 @@ export function withdrawFromQueue(
     nextState: { nextSeq: current.nextSeq, items: nextItems },
     changed: true,
     result: { status: "withdrawn", item: cloneQueuedMessage(candidate) },
+  };
+}
+
+/**
+ * Fork: the queue after moving `id` to `toIndex` (clamped). The seqs in use stay the same set,
+ * handed out again in the new order, so `promote`'s prefix and the clients' sort follow the move.
+ */
+export function planMove(
+  items: readonly PersistedQueuedMessage[],
+  id: string,
+  toIndex: number,
+): MoveStoreResult {
+  const ordered = sortQueuedMessages(items.map(cloneQueuedMessage));
+  const from = ordered.findIndex((item) => item.id === id);
+  if (from === -1) return { status: "not_found" };
+  if (ordered[from]!.state === "dispatching") return { status: "already_dispatching" };
+  const seqs = ordered.map((item) => item.seq);
+  const to = Math.min(Math.max(Math.trunc(toIndex), 0), ordered.length - 1);
+  const [moved] = ordered.splice(from, 1);
+  ordered.splice(to, 0, moved!);
+  ordered.forEach((item, index) => {
+    item.seq = seqs[index]!;
+  });
+  return { status: "moved", items: ordered };
+}
+
+export function moveInQueue(
+  current: RecipientQueueState,
+  id: string,
+  toIndex: number,
+): TransitionOutcome<MoveStoreResult> {
+  const result = planMove(current.items, id, toIndex);
+  if (result.status !== "moved") return { nextState: current, changed: false, result };
+  return {
+    nextState: { nextSeq: current.nextSeq, items: result.items.map(cloneQueuedMessage) },
+    changed: true,
+    result,
   };
 }
 

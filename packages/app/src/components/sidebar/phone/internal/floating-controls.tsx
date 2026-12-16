@@ -24,8 +24,7 @@ import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
 import {
   builtinSidebarNavIcon,
   builtinSidebarNavLabelKey,
-  type PluginSidebarNavItem,
-  type SidebarPlace,
+  type SidebarArrangement,
 } from "@/sidebar-nav";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { FloatingPlusLauncher } from "./floating-plus-launcher";
@@ -55,7 +54,7 @@ export const PhoneFloatingControls = memo(function PhoneFloatingControls({
   scrimOverhang,
 }: {
   /** The More sheet's place. */
-  more: SidebarPlace<PluginSidebarNavItem>;
+  more: SidebarArrangement<"compact">["more"];
   actions: PhoneMoreActions;
   bottomSafeArea: number;
   /** How far the bottom scrim overhangs above the controls; defaults to `FloatingBar`'s overhang. */

@@ -1,0 +1,5 @@
+{
+  "pr": 292,
+  "title": "fix(app): sideways drag on the phone chip row moves the sidebar",
+  "tests": ["packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx"]
+}

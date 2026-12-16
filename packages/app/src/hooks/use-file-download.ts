@@ -1,5 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
+import { useAppSettings } from "@/hooks/use-settings";
+import { addSavedFile } from "@/offline-files/saver";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useDownloadStore } from "@/stores/download-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -50,21 +52,9 @@ export function useFileDownload({
     },
     [client, normalizedWorkspaceRoot, t],
   );
-  const requestFileBytes = useCallback(
-    async (path: string, maxBytes: number, root: string | null = normalizedWorkspaceRoot) => {
-      if (!root) {
-        throw new Error(t("workspace.fileExplorer.states.unavailable"));
-      }
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      // No request timeout: a large file over a slow relay legitimately takes longer than the
-      // 60 s default, and a dead connection still rejects on disconnect.
-      return client.readFile(root, path, undefined, maxBytes, 0);
-    },
-    [client, normalizedWorkspaceRoot, t],
-  );
   const startDownload = useDownloadStore((state) => state.startDownload);
+  const { settings, updateSettings } = useAppSettings();
+  const { downloadAskWhere, downloadFolderUri } = settings;
 
   return useCallback(
     ({ fileName, path, cwd }) => {
@@ -79,15 +69,29 @@ export function useFileDownload({
         daemonProfile,
         activeConnectionId: getHostRuntimeStore().getSnapshot(serverId)?.activeConnectionId ?? null,
         requestFileDownloadToken: (targetPath) => requestFileDownloadToken(targetPath, cwd),
-        readFile: (targetPath, maxBytes) => requestFileBytes(targetPath, maxBytes, cwd),
+        saveCopy: (onProgress) =>
+          addSavedFile({
+            serverId,
+            workspaceRoot: cwd ?? normalizedWorkspaceRoot,
+            path,
+            onProgress,
+          }),
+        destination: {
+          askWhere: downloadAskWhere,
+          folderUri: downloadFolderUri,
+          onFolderPicked: (folderUri) => void updateSettings({ downloadFolderUri: folderUri }),
+        },
       });
     },
     [
       daemonProfile,
-      requestFileBytes,
+      downloadAskWhere,
+      downloadFolderUri,
+      normalizedWorkspaceRoot,
       requestFileDownloadToken,
       serverId,
       startDownload,
+      updateSettings,
       workspaceScopeId,
     ],
   );

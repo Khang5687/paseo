@@ -24,6 +24,9 @@ function createMemoryAttachmentStore(): AttachmentStore {
   const objectUrls = new Set<string>();
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("openWriter is not used here");
+    },
     async save(input) {
       const id = input.id ?? `att_${bytesById.size + 1}`;
       const bytes =

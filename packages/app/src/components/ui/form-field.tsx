@@ -10,13 +10,11 @@ import {
 } from "react";
 import {
   Pressable,
-  StyleSheet as RNStyleSheet,
   Text,
   View,
   type GestureResponderEvent,
   type PressableStateCallbackType,
   type StyleProp,
-  type TextStyle,
   type ViewStyle,
 } from "react-native";
 import Eye from "lucide-react-native/icons/eye";
@@ -107,7 +105,12 @@ export function Field({
   );
 }
 
-export interface FormTextInputProps extends EditingTextInputProps {
+/**
+ * No `style` prop: the box's layout goes in `frameStyle` and the text's look in `inputStyle` (or
+ * `monospace`). A single `style` would have to be flattened to split it, and a flattened
+ * Unistyles style keeps only its text keys on web.
+ */
+export interface FormTextInputProps extends Omit<EditingTextInputProps, "style"> {
   size?: ControlSize;
   /**
    * `default` draws the surface2 field frame; `flush` embeds seamlessly inside a card
@@ -136,91 +139,15 @@ export interface FormTextInputProps extends EditingTextInputProps {
   hideAccessibilityLabel?: string;
   revealTestID?: string;
   /**
-   * Optional Unistyles-tracked frame style applied directly to the outer field container without
-   * flattening. Prefer this (with `inputStyle`) over `style` when overriding theme-dependent colors.
+   * Optional Unistyles-tracked style for the outer field container (width, flex, margins, colors).
    */
   frameStyle?: StyleProp<ViewStyle>;
   /**
-   * Optional Unistyles-tracked text style applied directly to the inner editor without flattening.
+   * Optional Unistyles-tracked text style applied directly to the inner editor.
    */
   inputStyle?: EditingTextInputProps["style"];
   /** The value is rejected; the border and focus ring turn to the danger color. */
   invalid?: boolean;
-}
-
-type FlatFormTextInputStyle = ViewStyle & TextStyle;
-
-interface SplitFormTextInputStyle {
-  chromeStyle?: ViewStyle;
-  inputStyle?: TextStyle;
-}
-
-function splitFormTextInputStyle(style: EditingTextInputProps["style"]): SplitFormTextInputStyle {
-  const flattened = RNStyleSheet.flatten(style) as FlatFormTextInputStyle | undefined;
-  if (!flattened) {
-    return {};
-  }
-
-  const {
-    color,
-    fontFamily,
-    fontSize,
-    fontStyle,
-    fontVariant,
-    fontWeight,
-    includeFontPadding,
-    letterSpacing,
-    lineHeight,
-    textAlign,
-    textAlignVertical,
-    textDecorationColor,
-    textDecorationLine,
-    textDecorationStyle,
-    textShadowColor,
-    textShadowOffset,
-    textShadowRadius,
-    textTransform,
-    writingDirection,
-    ...chromeStyle
-  } = flattened;
-
-  const inputStyle: TextStyle = {
-    color,
-    fontFamily,
-    fontSize,
-    fontStyle,
-    fontVariant,
-    fontWeight,
-    includeFontPadding,
-    letterSpacing,
-    lineHeight,
-    textAlign,
-    textAlignVertical,
-    textDecorationColor,
-    textDecorationLine,
-    textDecorationStyle,
-    textShadowColor,
-    textShadowOffset,
-    textShadowRadius,
-    textTransform,
-    writingDirection,
-  };
-
-  return {
-    chromeStyle: stripUnistylesMetadata(chromeStyle),
-    inputStyle: stripUnistylesMetadata(inputStyle),
-  };
-}
-
-function stripUnistylesMetadata<TStyle extends object>(style: TStyle): TStyle {
-  const cleanStyle: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(style as Record<string, unknown>)) {
-    if (key.startsWith("unistyles_") || value === undefined) {
-      continue;
-    }
-    cleanStyle[key] = value;
-  }
-  return cleanStyle as TStyle;
 }
 
 interface InlineActionButtonProps {
@@ -390,10 +317,9 @@ function buildChromeStyle(options: {
   focused: boolean;
   disabled: boolean;
   invalid: boolean;
-  override?: ViewStyle;
   frameStyle?: StyleProp<ViewStyle>;
 }) {
-  const { appearance, size, multiline, multilineLines, override, frameStyle } = options;
+  const { appearance, size, multiline, multilineLines, frameStyle } = options;
   const chromeSizeStyle =
     appearance === "flush" ? formInputStyles.chromeFlush : formInputStyles[FIELD_CHROME[size]];
   const chromeMultilineStyle = multiline
@@ -406,7 +332,6 @@ function buildChromeStyle(options: {
     chromeMultilineStyle,
     multiline ? formInputStyles.chromeMultilineLayout : null,
     ...resolveInteractionChromeStyle(options),
-    override,
     frameStyle,
   ];
 }
@@ -432,7 +357,6 @@ export const FormTextInput = forwardRef<EditingTextInputHandle, FormTextInputPro
       frameStyle,
       inputStyle: inputStyleProp,
       invalid = false,
-      style,
       initialValue,
       resetKey,
       onChangeText,
@@ -542,7 +466,6 @@ export const FormTextInput = forwardRef<EditingTextInputHandle, FormTextInputPro
       [isRevealed, onRevealedChange, revealedProp],
     );
 
-    const splitStyle = useMemo(() => splitFormTextInputStyle(style), [style]);
     const inputSizeStyle = formInputStyles[FIELD_TEXT[size]];
     const inputStyle = useMemo(
       () => [
@@ -550,10 +473,9 @@ export const FormTextInput = forwardRef<EditingTextInputHandle, FormTextInputPro
         inputSizeStyle,
         isMultiline ? formInputStyles.inputMultiline : null,
         monospace ? formInputStyles.inputMonospace : null,
-        splitStyle.inputStyle,
         inputStyleProp,
       ],
-      [inputSizeStyle, inputStyleProp, isMultiline, monospace, splitStyle.inputStyle],
+      [inputSizeStyle, inputStyleProp, isMultiline, monospace],
     ) as EditingTextInputProps["style"];
 
     const chromeStyle = useMemo(
@@ -567,7 +489,6 @@ export const FormTextInput = forwardRef<EditingTextInputHandle, FormTextInputPro
           focused,
           disabled: isDisabled,
           invalid,
-          override: splitStyle.chromeStyle,
           frameStyle,
         }),
       [
@@ -580,7 +501,6 @@ export const FormTextInput = forwardRef<EditingTextInputHandle, FormTextInputPro
         isMultiline,
         multilineLines,
         size,
-        splitStyle.chromeStyle,
       ],
     );
 

@@ -6,10 +6,11 @@ import { selectCheckSummary, type CheckSummary } from "./check-summary";
 import type { WorkspaceServiceSummary } from "./service-summary";
 
 /**
- * What ends up on the line under a workspace title, in the order it is read: where the
- * workspace lives, what change it belongs to, whether that change is passing, what it is
- * running, and what someone filed it under. Identity first, then the work, then the work's
- * state, then the labels a person put on it.
+ * What ends up on the line under a workspace title, in the order it is read: what the working
+ * chat waits on, where the workspace lives, what change it belongs to, whether that change is
+ * passing, what it is running, when a heartbeat next wakes it, and what someone filed it under.
+ * A wait leads because it explains the mark in the status slot beside it; then identity,
+ * then the work, then the work's state, then the labels a person put on it.
  *
  * Labels are one item rather than one per label: they are drawn as a run of chips that shrinks
  * as a whole when the line runs out of room.
@@ -22,6 +23,10 @@ export type MetaRowItem =
   | { kind: "checks"; summary: CheckSummary; label: boolean }
   | { kind: "diff"; additions: number; deletions: number }
   | { kind: "services"; summary: WorkspaceServiceSummary }
+  | { kind: "nextRun"; at: string }
+  | { kind: "waiting"; title: string }
+  | { kind: "steps"; completed: number; total: number }
+  | { kind: "paused" }
   | { kind: "labels"; labels: readonly WorkspaceLabelDefinition[] };
 
 /**
@@ -34,28 +39,53 @@ export type MetaRowItem =
  * The host is filtered upstream, where the badge map is built: a host that should show nothing
  * has no badge to hand down, so by the time a row sees one it is meant to be drawn.
  */
-export function selectMetaRowItems(input: {
+export function selectMetaRowItems(input: MetaRowInput): MetaRowItem[] {
+  const items = selectRowItems(input);
+  // Paused leads the line: it is why the chat sits still (docs/spend.md).
+  return input.paused ? [{ kind: "paused" }, ...items] : items;
+}
+
+interface MetaRowInput {
   currentBranch: string | null;
   projectName: string | null;
   hasHostBadge: boolean;
   prHint: PrHint | null;
   serviceSummary: WorkspaceServiceSummary | null;
+  /** A scheduled heartbeat. Not a preference: it is why an idle row will start working again. */
+  nextRunAt: string | null;
+  /** The job the working chat waits on; "" when unnamed. Not a preference either. */
+  waitingOn: string | null;
+  /** How far the working chat is through its own to-do list. Status, not a preference. */
+  steps?: { completed: number; total: number } | null;
+  /** A chat here is paused after its turn (docs/spend.md). Status, not a preference. */
+  paused?: boolean;
   labels: readonly WorkspaceLabelDefinition[];
   visible: SidebarRowItems;
   checksDisplay: SidebarChecksDisplay;
-}): MetaRowItem[] {
+}
+
+function selectRowItems(input: MetaRowInput): MetaRowItem[] {
   const {
+    steps = null,
     currentBranch,
     projectName,
     hasHostBadge,
     prHint,
     serviceSummary,
+    nextRunAt,
+    waitingOn,
     labels,
     visible,
     checksDisplay,
   } = input;
   const items: MetaRowItem[] = [];
 
+  if (waitingOn !== null) {
+    items.push({ kind: "waiting", title: waitingOn });
+  }
+  if (steps !== null) {
+    items.push({ kind: "steps", completed: steps.completed, total: steps.total });
+  }
   if (currentBranch && visible.branch) {
     items.push({ kind: "branch", name: currentBranch });
   }
@@ -82,6 +112,10 @@ export function selectMetaRowItems(input: {
 
   if (serviceSummary && visible.services) {
     items.push({ kind: "services", summary: serviceSummary });
+  }
+
+  if (nextRunAt) {
+    items.push({ kind: "nextRun", at: nextRunAt });
   }
 
   if (labels.length > 0 && visible.labels) {

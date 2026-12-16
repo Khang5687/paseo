@@ -99,7 +99,7 @@ describe("sidebar model provider (Phase 2 demand and isolation)", () => {
     vi.mocked(usePathname).mockReturnValue("/");
     vi.mocked(useLocalSearchParams).mockReturnValue({});
     act(() => {
-      useKeyboardShortcutsStore.setState({ showShortcutBadges: false });
+      useKeyboardShortcutsStore.setState({ shortcutBadgeTarget: null });
       useSidebarViewStore.getState().setGroupMode("project");
       useSidebarViewStore.getState().clearHostFilters();
       useSidebarOrderStore.setState({ projectOrder: [], workspaceOrderByProject: {} });
@@ -1469,7 +1469,7 @@ describe("sidebar model provider (Phase 2 demand and isolation)", () => {
     renders.ninth = 0;
     renders.tenth = 0;
     act(() => {
-      useKeyboardShortcutsStore.setState({ showShortcutBadges: true });
+      useKeyboardShortcutsStore.setState({ shortcutBadgeTarget: "workspace" });
     });
 
     expect(badges).toEqual({ first: 1, ninth: 9, tenth: null });
@@ -1487,7 +1487,7 @@ describe("sidebar model provider (Phase 2 demand and isolation)", () => {
 
     // Release Cmd/Alt: strictly badged rows render; unbadged 10th row still renders 0 times!
     act(() => {
-      useKeyboardShortcutsStore.setState({ showShortcutBadges: false, commandCenterOpen: false });
+      useKeyboardShortcutsStore.setState({ shortcutBadgeTarget: null, commandCenterOpen: false });
     });
     expect(badges).toEqual({ first: null, ninth: null, tenth: null });
     expect(visualRenders).toBe(0);

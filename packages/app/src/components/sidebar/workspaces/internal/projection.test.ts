@@ -20,7 +20,13 @@ import {
   resolveEffectiveSidebarSelection,
   resolveNoProjectCreateServerId,
 } from "./projection";
-import type { ProjectionInput, SidebarRowPlacement, SidebarSection } from "./types";
+import type {
+  Block,
+  ProjectionInput,
+  SidebarProjection,
+  SidebarRowPlacement,
+  SidebarSection,
+} from "./types";
 
 function makeWorkspace(
   id: string,
@@ -68,6 +74,8 @@ function makeWorkspace(
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    nextRunAt: null,
+    waitingOnJob: null,
     labels,
   };
   return { placement, entry };
@@ -207,8 +215,19 @@ function childSectionsOf(section: SidebarSection | undefined): SidebarSection[] 
   );
 }
 
+function blockKinds(section: SidebarSection | undefined): Block["kind"][] {
+  return (section?.body ?? []).map((block) => block.kind);
+}
+
 function rowWorkspaceIds(rows: readonly SidebarRowPlacement[]): string[] {
   return rows.map((row) => workspaceIdFromKey(row.key));
+}
+
+function findRowById(
+  sections: readonly SidebarSection[],
+  workspaceId: string,
+): SidebarRowPlacement | undefined {
+  return collectAllRows(sections).find((row) => workspaceIdFromKey(row.key) === workspaceId);
 }
 
 function sectionKeys(sections: readonly SidebarSection[]): string[] {
@@ -579,6 +598,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         viewKey: "project",
         uri: null,
         status: null,
+        waiting: false,
       });
 
       const collapsed = buildSidebarProjection(
@@ -598,7 +618,184 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         viewKey: "project",
         uri: null,
         status: "running",
+        waiting: false,
       });
+    });
+  });
+
+  describe("fork: subagent workspaces nest under their parent thread row", () => {
+    /** An orchestrator workspace with one subagent workspace and an unrelated sibling. */
+    function nestedInput(options: {
+      groupMode: "project" | "status";
+      pinnedIds?: string[];
+      childStatus?: SidebarWorkspaceEntry["statusBucket"];
+      /** Whether the user unfolded the parent thread. Defaults to unfolded. */
+      expanded?: boolean;
+    }): ProjectionInput {
+      const parent = makeWorkspace("parent", "running");
+      const sibling = makeWorkspace("sibling", "running");
+      const child = makeWorkspace("child", options.childStatus ?? "running");
+      const pinnedIds = options.pinnedIds ?? [];
+      return baseInput({
+        groupMode: options.groupMode,
+        // Stored order puts the child first, the way a newly created workspace lands in a project.
+        projects: [makeProject([child.placement, parent.placement, sibling.placement])],
+        pinnedKeys: {
+          pinnedWorkspaceKeys: pinnedIds.map((id) => `srv:${id}`),
+          pinnedAtByKey: Object.fromEntries(
+            pinnedIds.map((id) => [`srv:${id}`, "2026-07-12T12:00:00.000Z"]),
+          ),
+        },
+        workspaceSort: "manual",
+        workspaceEntriesByKey: new Map([
+          [child.entry.workspaceKey, child.entry],
+          [parent.entry.workspaceKey, parent.entry],
+          [sibling.entry.workspaceKey, sibling.entry],
+        ]),
+        parentKeyByWorkspaceKey: new Map([["srv:child", "srv:parent"]]),
+        expandedThreadKeys: new Set(options.expanded === false ? [] : ["srv:parent"]),
+      });
+    }
+
+    function depths(sections: readonly SidebarSection[]): [string, number][] {
+      return collectAllRows(sections)
+        .filter((row) => row.nestingDepth > 0)
+        .map((row) => [row.key, row.nestingDepth]);
+    }
+
+    function shortcutIds(projection: Pick<SidebarProjection, "shortcuts">): string[] {
+      return projection.shortcuts.shortcutTargets.map((target) => target.workspaceId);
+    }
+
+    it("lists a subagent workspace under its parent row in project mode", () => {
+      const projection = buildSidebarProjection(nestedInput({ groupMode: "project" }));
+
+      expect(sectionRowIds(findSection(projection.sections, "project:project"))).toEqual([
+        "parent",
+        "child",
+        "sibling",
+      ]);
+      expect(depths(projection.sections)).toEqual([["srv:child", 1]]);
+      expect(shortcutIds(projection)).toEqual(["parent", "child", "sibling"]);
+      expect(
+        shortcutIds(buildSidebarShortcutsProjection(nestedInput({ groupMode: "project" }))),
+      ).toEqual(["parent", "child", "sibling"]);
+    });
+
+    it("moves a subagent workspace into Pinned with its pinned parent", () => {
+      const projection = buildSidebarProjection(
+        nestedInput({ groupMode: "project", pinnedIds: ["parent"] }),
+      );
+
+      expect(sectionRowIds(findSection(projection.sections, "section:pinned"))).toEqual([
+        "parent",
+        "child",
+      ]);
+      expect(sectionRowIds(findSection(projection.sections, "project:project"))).toEqual([
+        "sibling",
+      ]);
+      expect(findRowById(projection.sections, "child")?.nestingDepth).toBe(1);
+    });
+
+    it("keeps a pinned subagent workspace as a top-level pinned row when its parent is not pinned", () => {
+      const projection = buildSidebarProjection(
+        nestedInput({ groupMode: "project", pinnedIds: ["child"] }),
+      );
+
+      expect(sectionRowIds(findSection(projection.sections, "section:pinned"))).toEqual(["child"]);
+      expect(sectionRowIds(findSection(projection.sections, "project:project"))).toEqual([
+        "parent",
+        "sibling",
+      ]);
+      expect(depths(projection.sections)).toEqual([]);
+    });
+
+    it("keeps a subagent workspace under its parent in status mode, whatever its own status", () => {
+      const sameGroup = buildSidebarProjection(nestedInput({ groupMode: "status" }));
+      expect(sectionRowIds(findSection(sameGroup.sections, "status:running"))).toEqual([
+        "parent",
+        "child",
+        "sibling",
+      ]);
+      expect(depths(sameGroup.sections)).toEqual([["srv:child", 1]]);
+
+      const otherStatus = buildSidebarProjection(
+        nestedInput({ groupMode: "status", childStatus: "needs_input" }),
+      );
+      expect(findSection(otherStatus.sections, "status:needs_input")).toBeUndefined();
+      expect(sectionRowIds(findSection(otherStatus.sections, "status:running"))).toEqual([
+        "parent",
+        "child",
+        "sibling",
+      ]);
+      expect(depths(otherStatus.sections)).toEqual([["srv:child", 1]]);
+    });
+
+    for (const groupMode of ["project", "status"] as const) {
+      it(`folds a thread's subagent workspaces until it is unfolded in ${groupMode} mode`, () => {
+        const projection = buildSidebarProjection(nestedInput({ groupMode, expanded: false }));
+
+        expect(rowWorkspaceIds(collectAllRows(projection.sections))).toEqual(["parent", "sibling"]);
+        expect(findRowById(projection.sections, "parent")?.childWorkspaceCount).toBe(1);
+        expect(depths(projection.sections)).toEqual([]);
+        expect(shortcutIds(projection)).toEqual(["parent", "sibling"]);
+      });
+    }
+  });
+
+  describe("fork: project header marks and quiet fold", () => {
+    it("shows the hourglass mark on a collapsed project working only on chats waiting on a job", () => {
+      const waiting = makeWorkspace("w", "running");
+      const projection = buildSidebarProjection(
+        baseInput({
+          projects: [makeProject([waiting.placement])],
+          pinnedKeys: { pinnedWorkspaceKeys: [], pinnedAtByKey: {} },
+          workspaceEntriesByKey: new Map([
+            [waiting.entry.workspaceKey, { ...waiting.entry, waitingOnJob: "job-1" }],
+          ]),
+          collapsedProjectKeys: new Set(["project"]),
+        }),
+      );
+      expect(findSection(projection.sections, "project:project")?.header?.mark).toMatchObject({
+        kind: "icon",
+        status: "running",
+        waiting: true,
+      });
+    });
+
+    it("adds a name hint to a project header when another project shares its name", () => {
+      const projection = buildSidebarProjection(
+        baseInput({ projectNameHints: new Map([["project", "a"]]) }),
+      );
+      const header = findSection(projection.sections, "project:project")?.header;
+      expect(header?.title).toBe("Project");
+      expect(header?.titleHint).toBe("a");
+    });
+
+    it("puts the More row for quiet projects after the project list", () => {
+      const projection = buildSidebarProjection(
+        baseInput({ quietFold: { count: 2, open: false } }),
+      );
+      const workspaces = findSection(projection.sections, "section:workspaces")!;
+      expect(workspaces.body.at(-1)).toEqual({ kind: "quietFold", count: 2, open: false });
+
+      const none = buildSidebarProjection(baseInput({ quietFold: null }));
+      expect(blockKinds(findSection(none.sections, "section:workspaces"))).not.toContain(
+        "quietFold",
+      );
+    });
+
+    it("tells the status and flat lists that rows reorder only grouped by project", () => {
+      for (const groupMode of ["status", "none"] as const) {
+        const projection = buildSidebarProjection(baseInput({ groupMode }));
+        const workspaces = findSection(projection.sections, "section:workspaces")!;
+        expect(workspaces.body[0]).toMatchObject({
+          kind: "hint",
+          testID: "sidebar-status-reorder-hint",
+        });
+      }
+      const project = buildSidebarProjection(baseInput({ groupMode: "project" }));
+      expect(blockKinds(findSection(project.sections, "section:workspaces"))).not.toContain("hint");
     });
   });
 

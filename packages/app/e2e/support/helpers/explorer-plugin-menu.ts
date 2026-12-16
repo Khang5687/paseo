@@ -122,17 +122,17 @@ export async function expectIndependentExplorerPanelTabs(
   ).toBeVisible();
   await launchExplorerView(page, "Review summary");
   const tabs = page.getByTestId("workspace-explorer-sidebar").getByTestId("workspace-tabs-row");
-  await expect(tabs.getByRole("button", { name: "Review", exact: true })).toBeVisible();
-  await expect(tabs.getByRole("button", { name: "Other review", exact: true })).toBeVisible();
-  await expect(tabs.getByRole("button", { name: "Review summary", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Review", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Other review", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Review summary", exact: true })).toBeVisible();
   await tabs
-    .getByRole("button", { name: "Review", exact: true })
+    .getByRole("tab", { name: "Review", exact: true })
     .click({ button: "right", position: { x: 12, y: 13 } });
   await page.getByRole("menuitem", { name: "Close", exact: true }).click();
-  await expect(tabs.getByRole("button", { name: "Review", exact: true })).toHaveCount(0);
-  await expect(tabs.getByRole("button", { name: "Other review", exact: true })).toBeVisible();
-  await expect(tabs.getByRole("button", { name: "Review summary", exact: true })).toBeVisible();
-  const files = tabs.getByRole("button", { name: "Browse workspace files", exact: true });
+  await expect(tabs.getByRole("tab", { name: "Review", exact: true })).toHaveCount(0);
+  await expect(tabs.getByRole("tab", { name: "Other review", exact: true })).toBeVisible();
+  await expect(tabs.getByRole("tab", { name: "Review summary", exact: true })).toBeVisible();
+  const files = tabs.getByRole("tab", { name: "Browse workspace files", exact: true });
   await expect(files).toHaveCount(1);
   const menu = await openExplorerMenu(page);
   await expect(menu.getByRole("menuitem", { name: /^Files/ })).toHaveCount(0);

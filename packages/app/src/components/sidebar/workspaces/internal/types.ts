@@ -52,7 +52,14 @@ export type CreateTarget =
     };
 
 export type Mark =
-  | { kind: "icon"; viewKey: string; uri: string | null; status: SidebarStateBucket | null }
+  | {
+      kind: "icon";
+      viewKey: string;
+      uri: string | null;
+      status: SidebarStateBucket | null;
+      /** Fork: every running chat only waits on a job, so the dot turns into the hourglass. */
+      waiting: boolean;
+    }
   | { kind: "bucket"; bucket: StatusBucket }
   | { kind: "folder" };
 
@@ -61,6 +68,8 @@ export type ProjectHeaderMenu = Pick<SidebarProjectEntry, "viewKey" | "hosts" | 
 export interface Header {
   level: "section" | "group";
   title: string;
+  /** Fork: the muted path hint that tells apart projects sharing a name. */
+  titleHint?: string | null;
   label: string;
   mark: Mark | null;
   fold: Fold;
@@ -80,6 +89,10 @@ export interface SidebarRowPlacement {
   project: { name: string; icon: string | null } | null;
   hostBadge: HostBadgeModel | null;
   canPin: boolean;
+  /** Fork: how deep the row sits under its parent thread; 0 for a top-level row. */
+  nestingDepth: number;
+  /** Fork: child workspaces of this row's thread, folded or not, for the thread fold row. */
+  childWorkspaceCount: number;
 }
 
 export type SectionRowVisibility = SidebarRowVisibility<SidebarRowPlacement, RowOrder>;
@@ -94,7 +107,11 @@ export type Block =
       testID?: string;
     }
   | { kind: "empty"; view: "clearFilters" | "addOrImport" | "loading" }
-  | { kind: "create"; target: Extract<CreateTarget, { kind: "inProject" }> };
+  | { kind: "create"; target: Extract<CreateTarget, { kind: "inProject" }> }
+  /** Fork: the "More" row that opens the projects folded away as quiet. */
+  | { kind: "quietFold"; count: number; open: boolean }
+  /** Fork: a muted one-line hint above a list. */
+  | { kind: "hint"; text: string; testID: string };
 
 export interface SectionBodySpacing {
   first: SidebarItemKind;
@@ -145,6 +162,10 @@ export interface SidebarProjectionInput {
   workspacesCollapsed: boolean;
   collapsedProjectKeys: ReadonlySet<string>;
   collapsedWorkspaceGroupKeys: ReadonlySet<string>;
+  /** Fork: a subagent workspace's parent workspace key, for nesting rows under their parent. */
+  parentKeyByWorkspaceKey?: ReadonlyMap<string, string>;
+  /** Fork: parent rows whose thread fold is open, so their child rows show. */
+  expandedThreadKeys?: ReadonlySet<string>;
   t: TFunction;
 }
 
@@ -159,4 +180,8 @@ export type ProjectionInput = SidebarProjectionInput & {
   hasActiveFilter: boolean;
   sidebarFilterEmpty: boolean;
   isInitialLoad: boolean;
+  /** Fork: path hints for projects that share a name, keyed by project viewKey. */
+  projectNameHints?: ReadonlyMap<string, string>;
+  /** Fork: quiet projects folded into the "More" row; null when nothing folds. */
+  quietFold?: { count: number; open: boolean } | null;
 };

@@ -1,0 +1,9 @@
+{
+  "pr": 301,
+  "title": "fix(server): show live voice text at each short pause",
+  "tests": [
+    "packages/server/src/server/speech/providers/local/sherpa/sherpa-parakeet-stt.test.ts",
+    "packages/server/src/server/speech/providers/local/sherpa/silero-pause-detector.test.ts",
+    "packages/server/src/server/speech/providers/local/worker-runtime.test.ts"
+  ]
+}

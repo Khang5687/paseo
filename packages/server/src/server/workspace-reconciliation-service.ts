@@ -24,6 +24,8 @@ import { workspaceIdsForProjects } from "./workspace-directory.js";
 import { CheckoutReadSession } from "../utils/checkout-read-session.js";
 import { getGitCommonDirForWorktreeRoot } from "../utils/worktree-metadata.js";
 import { watchDirectory } from "../utils/watch-directory.js";
+import { isProjectIconFileName } from "../utils/project-icon.js";
+import type { ProjectIconStore } from "../utils/project-custom-icon.js";
 import { deriveProjectKey } from "./project-key.js";
 
 const resolveRealpath = promisify(realpath);
@@ -107,6 +109,8 @@ export interface WorkspaceReconciliationServiceOptions {
   onChanges?: (changes: ReconciliationChange[]) => void;
   workspaceGitService?: Pick<WorkspaceGitService, "getCheckout">;
   onProjectUpdate?: (update: ProjectUpdate) => void;
+  /** Daemon-wide icon cache; an icon file change drops the project's cached icon. */
+  projectIconStore?: Pick<ProjectIconStore, "invalidate">;
   onWorkspaceArchived?: (workspaceId: string) => void | Promise<void>;
   onWorkspacesChanged?: (workspaceIds: string[]) => Promise<void>;
   watchProjectRoot?: ProjectRootWatch;
@@ -161,6 +165,7 @@ export class WorkspaceReconciliationService {
   private readonly onChanges: ((changes: ReconciliationChange[]) => void) | null;
   private readonly workspaceGitService: Pick<WorkspaceGitService, "getCheckout"> | null;
   private readonly onProjectUpdate: ((update: ProjectUpdate) => void) | null;
+  private readonly projectIconStore: Pick<ProjectIconStore, "invalidate"> | null;
   private readonly onWorkspaceArchived: ((workspaceId: string) => void | Promise<void>) | null;
   private readonly onWorkspacesChanged: ((workspaceIds: string[]) => Promise<void>) | null;
   private readonly watchProjectRoot: ProjectRootWatch;
@@ -174,12 +179,15 @@ export class WorkspaceReconciliationService {
   private rootWatchSyncRequested = false;
   private rescanTimer: ReconciliationTimer | null = null;
   private debounceTimer: ReconciliationTimer | null = null;
+  private iconRefreshTimer: ReconciliationTimer | null = null;
   private disposed = false;
   private started = false;
   private reconciling = false;
   // Watched roots whose `.git` changed since the last observed pass. A metadata
   // pass reads only these; the periodic full pass covers everything else.
   private readonly changedRoots = new Set<string>();
+  // Project roots where a file that can be the automatic icon changed.
+  private readonly iconChangedRoots = new Set<string>();
   private reconcileQueuedMode: "metadata" | "full" | null = null;
 
   constructor(options: WorkspaceReconciliationServiceOptions) {
@@ -195,6 +203,7 @@ export class WorkspaceReconciliationService {
     this.onChanges = options.onChanges ?? null;
     this.workspaceGitService = options.workspaceGitService ?? null;
     this.onProjectUpdate = options.onProjectUpdate ?? null;
+    this.projectIconStore = options.projectIconStore ?? null;
     this.onWorkspaceArchived = options.onWorkspaceArchived ?? null;
     this.onWorkspacesChanged = options.onWorkspacesChanged ?? null;
     this.watchProjectRoot = options.watchProjectRoot ?? watchProjectRoot;
@@ -251,6 +260,7 @@ export class WorkspaceReconciliationService {
     this.unsubscribeWorkspaceRegistry = null;
     if (this.rescanTimer) this.clock.clearInterval(this.rescanTimer);
     if (this.debounceTimer) this.clock.clearTimeout(this.debounceTimer);
+    if (this.iconRefreshTimer) this.clock.clearTimeout(this.iconRefreshTimer);
     for (const { watcher } of this.watchers) watcher.close();
     this.watchers.length = 0;
   }
@@ -705,9 +715,12 @@ export class WorkspaceReconciliationService {
         rootPath,
         { recursive: false },
         (_event, filename) => {
-          if (filename === null || filename.toString() === ".git") {
+          const name = filename?.toString() ?? null;
+          if (name === null || name === ".git") {
             this.changedRoots.add(rootPath);
             this.scheduleObservedReconciliation();
+          } else if (isProjectIconFileName(name)) {
+            this.scheduleIconRefresh(rootPath);
           }
         },
         (error) => {
@@ -731,6 +744,36 @@ export class WorkspaceReconciliationService {
       this.debounceTimer = null;
       return this.reconcileObservedGitMetadata();
     }, this.debounceMs);
+  }
+
+  private scheduleIconRefresh(rootPath: string): void {
+    if (this.disposed) return;
+    this.iconChangedRoots.add(rootPath);
+    if (this.iconRefreshTimer) return;
+    this.iconRefreshTimer = this.clock.setTimeout(() => {
+      this.iconRefreshTimer = null;
+      return this.publishIconChangedProjects();
+    }, this.debounceMs);
+  }
+
+  // The automatic icon comes from the project's files, so an icon file changing changes no
+  // registry record. Republishing the project makes every session read its icon again.
+  private async publishIconChangedProjects(): Promise<void> {
+    const rootPaths = [...this.iconChangedRoots];
+    this.iconChangedRoots.clear();
+    try {
+      const projects = await this.projectRegistry.list();
+      if (this.disposed) return;
+      for (const project of projects) {
+        if (project.archivedAt) continue;
+        if (!rootPaths.some((rootPath) => areEquivalentPaths(rootPath, project.rootPath))) continue;
+        // The store keeps automatic icons for minutes; drop it so sessions read the new file.
+        this.projectIconStore?.invalidate(project.projectId);
+        this.onProjectUpdate?.({ kind: "upsert", project });
+      }
+    } catch (error) {
+      this.logger.warn({ err: error, rootPaths }, "Project icon refresh failed");
+    }
   }
 
   private async reconcileObservedGitMetadata(

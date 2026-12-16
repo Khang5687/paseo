@@ -296,6 +296,11 @@ function matchesPattern(filename: string, pattern: string): boolean {
   return filename === pattern;
 }
 
+/** Whether a file of this name directly in a search directory can become the project icon. */
+export function isProjectIconFileName(filename: string): boolean {
+  return ICON_PATTERNS.some((pattern) => matchesPattern(filename, pattern));
+}
+
 async function isExistingFile(fullPath: string, daemonState?: DaemonStateGuard): Promise<boolean> {
   try {
     const stats = await stat(fullPath);

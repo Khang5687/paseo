@@ -1,0 +1,5 @@
+{
+  "pr": 264,
+  "title": "fix(fork): nightly sync finds the Paseo manager while it is idle",
+  "tests": ["scripts/fork-build-lib.test.mjs"]
+}

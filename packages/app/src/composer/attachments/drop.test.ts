@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
+import {
+  readUploadSourceBytes,
+  uploadSourceFromBytes,
+  type FileUploadSource,
+} from "@/attachments/upload-source";
+import type { SelectedFile } from "@/attachments/selected-file";
 import { droppedItemsToSelectedFiles } from "./drop";
+
+async function readSelected(file: SelectedFile | undefined): Promise<Uint8Array | undefined> {
+  return file ? await readUploadSourceBytes(await file.openSource()) : undefined;
+}
 
 describe("composer dropped attachments", () => {
   it("turns non-image browser files into selected files and leaves raster images for image handling", async () => {
@@ -16,7 +26,7 @@ describe("composer dropped attachments", () => {
     expect(files.map(({ fileName, mimeType }) => ({ fileName, mimeType }))).toEqual([
       { fileName: "config.json", mimeType: "application/json" },
     ]);
-    expect(await files[0]?.readBytes()).toEqual(new Uint8Array(await jsonFile.arrayBuffer()));
+    expect(await readSelected(files[0])).toEqual(new Uint8Array(await jsonFile.arrayBuffer()));
   });
 
   it("reads desktop paths lazily and leaves raster images for image handling", async () => {
@@ -36,13 +46,13 @@ describe("composer dropped attachments", () => {
         { kind: "desktop-path", path: posixPath },
       ],
       {
-        readDesktopFileBytes: async (path) => {
+        openDesktopFile: async (path): Promise<FileUploadSource> => {
           readPaths.push(path);
           const bytes = bytesByPath.get(path);
           if (!bytes) {
             throw new Error(`Unexpected desktop read: ${path}`);
           }
-          return bytes;
+          return uploadSourceFromBytes(bytes);
         },
       },
     );
@@ -53,8 +63,8 @@ describe("composer dropped attachments", () => {
     ]);
     expect(readPaths).toEqual([]);
 
-    expect(await files[0]?.readBytes()).toEqual(new Uint8Array([1, 2, 3]));
-    expect(await files[1]?.readBytes()).toEqual(new Uint8Array([4, 5]));
+    expect(await readSelected(files[0])).toEqual(new Uint8Array([1, 2, 3]));
+    expect(await readSelected(files[1])).toEqual(new Uint8Array([4, 5]));
     expect(readPaths).toEqual([windowsPath, posixPath]);
   });
 });

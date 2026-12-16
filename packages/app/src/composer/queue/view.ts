@@ -1,4 +1,5 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 
@@ -69,7 +70,7 @@ function presentSender(
 ): Pick<QueueRowView, "icon" | "label" | "preview"> {
   const { sender } = item;
   if (sender.kind === "user") {
-    return { icon: null, label: null, preview: item.text };
+    return { icon: null, label: null, preview: unwrapSpokenInput(item.text) ?? item.text };
   }
   if (sender.kind === "change_request_update") {
     const isMergeRequest = sender.url.includes("/merge_requests/");

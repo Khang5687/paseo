@@ -64,6 +64,7 @@ describe("plugin resource attachments", () => {
     expect(splitComposerAttachmentsForSubmit([attachment])).toEqual({
       images: [],
       attachments: [agentAttachment],
+      attachmentRefs: [],
     });
   });
 });

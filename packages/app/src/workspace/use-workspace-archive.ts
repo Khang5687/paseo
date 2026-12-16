@@ -5,12 +5,14 @@ import type { ToastApi } from "@/components/toast-host";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
+  buildWorktreeArchiveConfirmationMessage,
   confirmRiskyWorktreeArchive,
   createWorktreeArchiveWarningLabels,
   readWorktreeArchiveRisk,
   type WorktreeArchiveWarningLabels,
 } from "@/git/worktree-archive-warning";
 import { i18n } from "@/i18n/i18next";
+import { confirmArchive } from "@/utils/archive-confirm";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -37,6 +39,7 @@ import {
   type WorkspaceArchiveConfirmContext,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
+import { checkSaveBeforeArchive } from "@/workspace/save-before-archive";
 
 function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
   const workspaceKey = buildWorkspaceTabPersistenceKey(input);
@@ -77,6 +80,14 @@ type ConfirmArchive = (
   context: WorkspaceArchiveConfirmContext,
 ) => Promise<{ force: boolean } | null>;
 
+/** The warning step found nothing to warn about; the plain confirmation decides. */
+const NOTHING_TO_WARN = "nothing-to-warn";
+type WarningCheck = { force: boolean } | null | typeof NOTHING_TO_WARN;
+type CheckArchiveWarnings = (
+  request: WorkspaceArchiveRequest,
+  context: WorkspaceArchiveConfirmContext,
+) => Promise<WarningCheck>;
+
 function reportArchiveError(request: WorkspaceArchiveRequest, error: unknown): void {
   request.toast.error(
     error instanceof Error ? error.message : i18n.t("sidebar.workspace.toasts.archiveFailed"),
@@ -88,9 +99,9 @@ async function confirmHostWarnings(
   request: WorkspaceArchiveRequest,
   warnings: readonly WorkspaceArchiveWarning[],
   context: WorkspaceArchiveConfirmContext,
-): Promise<{ force: boolean } | null> {
+): Promise<WarningCheck> {
   if (warnings.length === 0) {
-    return { force: false };
+    return NOTHING_TO_WARN;
   }
   const confirmed = await confirmWorkspaceArchiveWarnings(
     {
@@ -108,7 +119,7 @@ async function confirmHostWarnings(
 async function inspectAndConfirm(
   request: WorkspaceArchiveRequest,
   context: WorkspaceArchiveConfirmContext,
-): Promise<{ force: boolean } | null> {
+): Promise<WarningCheck> {
   const client = getHostRuntimeStore().getClient(request.serverId);
   if (!client) {
     request.toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
@@ -135,11 +146,11 @@ async function inspectAndConfirm(
 async function confirmWithClientChecks(
   request: WorkspaceArchiveRequest,
   context: WorkspaceArchiveConfirmContext,
-): Promise<{ force: boolean } | null> {
+): Promise<WarningCheck> {
   const { runningAgentCount } = getCurrentWorkspaceArchiveImpact(request);
   if (request.workspaceKind !== "worktree") {
     if (runningAgentCount === 0) {
-      return { force: false };
+      return NOTHING_TO_WARN;
     }
     const confirmed = await confirmRiskyWorktreeArchive(
       { workspaceName: request.name, runningAgentCount },
@@ -162,17 +173,52 @@ async function confirmWithClientChecks(
   if (!risk) {
     return null;
   }
-  const confirmed = await confirmRiskyWorktreeArchive(
-    {
-      workspaceName: request.name,
-      diffStat: request.diffStat,
-      ...risk,
-      ...(runningAgentCount > 0 ? { runningAgentCount } : {}),
-    },
-    request.warningLabels,
-    { onPromptOpen: context.onAwaitingConfirmation },
-  );
+  const confirmation = {
+    workspaceName: request.name,
+    diffStat: request.diffStat,
+    ...risk,
+    ...(runningAgentCount > 0 ? { runningAgentCount } : {}),
+  };
+  if (buildWorktreeArchiveConfirmationMessage(confirmation, request.warningLabels) === null) {
+    return NOTHING_TO_WARN;
+  }
+  const confirmed = await confirmRiskyWorktreeArchive(confirmation, request.warningLabels, {
+    onPromptOpen: context.onAwaitingConfirmation,
+  });
   return confirmed ? { force: risk.isDirty === true } : null;
+}
+
+/**
+ * Every archive asks first: "save it first?" when a chat still lists open work
+ * (docs/save-before-archive.md), then what the archive would lose. With nothing to warn about,
+ * the plain archive confirmation, skipped once you chose "Archive now" in the save box.
+ */
+async function confirmEveryArchive(
+  request: WorkspaceArchiveRequest,
+  context: WorkspaceArchiveConfirmContext,
+  checkWarnings: CheckArchiveWarnings,
+): Promise<{ force: boolean } | null> {
+  const client = getHostRuntimeStore().getClient(request.serverId);
+  if (!client) {
+    request.toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+    return null;
+  }
+  const step = await checkSaveBeforeArchive({
+    serverId: request.serverId,
+    workspaceId: request.workspaceId,
+    name: request.name,
+    client,
+    toast: request.toast,
+    onAwaitingConfirmation: context.onAwaitingConfirmation,
+  });
+  if (step === "stop") return null;
+  const checked = await checkWarnings(request, context);
+  if (checked !== NOTHING_TO_WARN) return checked;
+  if (step === "archive-now") return { force: false };
+  context.onAwaitingConfirmation();
+  return (await confirmArchive({ subject: "workspace", name: request.name }))
+    ? { force: false }
+    : null;
 }
 
 function startWorkspaceArchive(request: WorkspaceArchiveRequest, confirm: ConfirmArchive): void {
@@ -221,9 +267,10 @@ async function archiveWorkspaceRecord(
     if (error instanceof WorkspaceArchiveBlockedError) {
       // Something changed on the host after the inspect. The row is back; ask again with the
       // host's new warnings.
-      startWorkspaceArchive(request, (context) =>
-        confirmHostWarnings(request, error.warnings, context),
-      );
+      startWorkspaceArchive(request, async (context) => {
+        const checked = await confirmHostWarnings(request, error.warnings, context);
+        return checked === NOTHING_TO_WARN ? { force: false } : checked;
+      });
       return;
     }
     reportArchiveError(request, error);
@@ -298,10 +345,12 @@ export function useWorkspaceArchive(
       onArchiveStarted: (workspace) => onArchiveStartedRef.current?.(workspace),
       onSetHiding,
     };
-    const confirm: ConfirmArchive = supportsWorkspaceArchiveWarnings(serverId)
-      ? (context) => inspectAndConfirm(request, context)
-      : (context) => confirmWithClientChecks(request, context);
-    startWorkspaceArchive(request, confirm);
+    const checkWarnings: CheckArchiveWarnings = supportsWorkspaceArchiveWarnings(serverId)
+      ? inspectAndConfirm
+      : confirmWithClientChecks;
+    startWorkspaceArchive(request, (context) =>
+      confirmEveryArchive(request, context, checkWarnings),
+    );
   }, [
     diffStat,
     name,

@@ -7,8 +7,12 @@ export interface WorkerTerminalState {
   cols: number;
   hasOutput: boolean;
   title?: string;
+  /** v7; a v6 draining worker omits it, and the daemon keeps its owner in memory only. */
+  ownerAgentId?: string;
   /** COMPAT(terminal-worker-v6-drain): v7; v6 draining workers omit this, remove when bumping to v8. */
   defaultColors?: TerminalDefaultColors;
+  /** See `TerminalWorkerEvent` `terminalSecretInputChange`. */
+  secretInput?: boolean;
 }
 import type { TerminalActivity, TerminalActivityState } from "@getpaseo/protocol/terminal-activity";
 import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
@@ -41,6 +45,7 @@ export interface WorkerCreateTerminalOptions {
   // letting the worker reuse whatever it inherited at launch.
   baseEnv?: Record<string, string>;
   paseoCliPath?: string | null;
+  ownerAgentId?: string;
 }
 
 // Bumped when a request, response or event changes shape. The frozen envelope never changes
@@ -121,6 +126,13 @@ export type TerminalWorkerRequest =
       requestId: string;
       cwd: string;
       env: Record<string, string>;
+    }
+  | {
+      // v7. A v6 worker never answers it, so the daemon sends it best-effort.
+      type: "setTerminalOwner";
+      requestId: string;
+      terminalId: string;
+      ownerAgentId: string | null;
     }
   | {
       type: "setActivity";
@@ -223,6 +235,13 @@ export type TerminalWorkerEvent =
       terminalId: string;
       activity: TerminalActivity | null;
       previous: TerminalActivity | null;
+    }
+  | {
+      // Added without a protocol bump: every daemon's event switch drops a type it does not
+      // know, and a worker that never sends it leaves `secretInput` unset, which reads as false.
+      type: "terminalSecretInputChange";
+      terminalId: string;
+      secretInput: boolean;
     };
 
 export type TerminalWorkerToParentMessage = TerminalWorkerResponse | TerminalWorkerEvent;

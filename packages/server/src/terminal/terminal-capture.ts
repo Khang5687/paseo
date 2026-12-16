@@ -10,6 +10,8 @@ export interface CaptureTerminalLinesOptions {
 export interface CaptureTerminalLinesResult {
   lines: string[];
   totalLines: number;
+  /** The program reads a hidden line now (see `SecretInput`); absent when the pty cannot tell. */
+  secretInput?: boolean;
 }
 
 function resolveCaptureLineIndex(

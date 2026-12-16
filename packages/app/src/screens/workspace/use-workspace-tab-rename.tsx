@@ -3,6 +3,7 @@ import { type QueryClient } from "@tanstack/react-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ListTerminalsResponse } from "@getpaseo/protocol/messages";
 import { useTranslation } from "react-i18next";
+import { renameAgent } from "@/chat-menu/rename-chat";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { useSessionStore } from "@/stores/session-store";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
@@ -73,12 +74,12 @@ export function useWorkspaceTabRename(
         void queryClient.invalidateQueries({ queryKey: terminalsQueryKey });
         return;
       }
-      await client.updateAgent(renamingTab.id, { name: trimmed });
-      void queryClient.invalidateQueries({
-        queryKey: ["sidebarAgentsList", normalizedServerId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["allAgents", normalizedServerId],
+      await renameAgent({
+        client,
+        queryClient,
+        serverId: normalizedServerId,
+        agentId: renamingTab.id,
+        name: trimmed,
       });
     },
     [client, normalizedServerId, queryClient, renamingTab, terminalsQueryKey, t],

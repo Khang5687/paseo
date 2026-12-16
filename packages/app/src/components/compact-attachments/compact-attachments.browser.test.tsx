@@ -130,10 +130,10 @@ function CappedComposer() {
     <View testID="cap" style={capStyle}>
       <ComposerInputPresentation
         fullscreen={false}
+        title="Message"
         controlSizing="touch"
         surface={text}
         toolbar={toolbar}
-        send={null}
         error={null}
         onExit={noop}
         inputWrapperRef={null}
@@ -143,6 +143,7 @@ function CappedComposer() {
         showFullscreenButton={false}
         onEnter={noop}
         overlay={null}
+        resizeGrip={null}
       />
     </View>
   );
@@ -246,6 +247,32 @@ it("keeps individual chips while their widths and gap fit the row, down to exact
 
   render(inRow(natural, <CompactAttachments entries={pair} />));
   await expect.poll(isCollapsed).toBe(false);
+});
+
+function nextFrame(): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  requestAnimationFrame(() => resolve());
+  return promise;
+}
+
+it("stays collapsed when a type label with spaces leaves the chips a little too wide", async () => {
+  // A type with spaces, such as the draft's "#1 · CSV", could wrap while the chips are measured
+  // out of sight, so they would measure as fitting, show, overflow and collapse again, forever.
+  const spaced = pair.map((entry, index) => ({ ...entry, type: `#${index + 1} · CSV` }));
+  mount(inRow(800, <CompactAttachments entries={spaced} />));
+  await expect.poll(() => document.querySelectorAll('[data-testid^="entry-"]').length).toBe(2);
+  const first = find("entry-a-report.csv").getBoundingClientRect();
+  const second = find("entry-b-notes.csv").getBoundingClientRect();
+  const natural = second.right - first.left;
+
+  render(inRow(natural - 4, <CompactAttachments entries={spaced} />));
+  await collapsed();
+  const seen = new Set<boolean>();
+  for (let frame = 0; frame < 20; frame += 1) {
+    await nextFrame();
+    seen.add(isCollapsed());
+  }
+  expect([...seen]).toEqual([true]);
 });
 
 const SUMMARY_ROOM = 800;

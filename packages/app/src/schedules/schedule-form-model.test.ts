@@ -7,7 +7,7 @@ import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
 import { describe, expect, it } from "vitest";
 import { buildProjectOptionId, type ScheduleProjectTarget } from "./schedule-project-targets";
-import { openScheduleForm, type ScheduleFormSnapshot } from "./schedule-form-model";
+import { MAX_RUNS_ERROR, openScheduleForm, type ScheduleFormSnapshot } from "./schedule-form-model";
 
 type TestSchedule = ScheduleSummary & { serverId: string; serverName: string };
 
@@ -720,6 +720,67 @@ describe("schedule form model", () => {
         },
       ],
     });
+  });
+
+  it("tells same-name projects apart by their folders", () => {
+    const form = open({
+      mode: "create",
+      defaults: {
+        serverId: "host-a",
+        projectTargets: [
+          target({ serverId: "host-a", projectKey: "a", projectName: "repo1", cwd: "/x/a/repo1" }),
+          target({ serverId: "host-a", projectKey: "b", projectName: "repo1", cwd: "/x/b/repo1" }),
+          target({ serverId: "host-a", projectKey: "c", projectName: "repo2", cwd: "/x/c/repo2" }),
+        ],
+        preferences: {},
+      },
+    });
+
+    expect(form.getState().projectOptions.map((option) => option.label)).toEqual([
+      "repo1 · a",
+      "repo1 · b",
+      "repo2",
+    ]);
+  });
+
+  it("blocks submit while Max runs is not a whole number above 0", () => {
+    const form = open({
+      mode: "create",
+      defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+    });
+    form.setPrompt("Run on a selected project.");
+    form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    form.setModel("mock", "model-a");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+
+    for (const raw of ["-5", "0", "abc", "2.5"]) {
+      form.setMaxRuns(raw);
+      expect(form.getState()).toMatchObject({ maxRunsError: MAX_RUNS_ERROR, canSubmit: false });
+    }
+
+    form.setMaxRuns("3");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+    form.setMaxRuns("");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+  });
+
+  it("names the first thing a new schedule still needs", () => {
+    const form = open({
+      mode: "create",
+      defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+    });
+    expect(form.getState()).toMatchObject({ submitBlocker: "prompt", canSubmit: false });
+
+    form.setPrompt("Run on a selected project.");
+    expect(form.getState()).toMatchObject({ submitBlocker: "project", canSubmit: false });
+
+    form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    expect(form.getState()).toMatchObject({ submitBlocker: "model", canSubmit: false });
+
+    form.setModel("mock", "model-a");
+    expect(form.getState()).toMatchObject({ submitBlocker: null, canSubmit: true });
   });
 
   it("hydrates an edited schedule's project label when its host targets arrive", () => {

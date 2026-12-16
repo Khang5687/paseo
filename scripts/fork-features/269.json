@@ -1,0 +1,5 @@
+{
+  "pr": 269,
+  "title": "feat(fork): publish the Mac app of every green build to the mac-updates GitHub release",
+  "tests": ["scripts/fork-mac-publish.test.mjs", "scripts/fork-updates-feed.test.mjs"]
+}

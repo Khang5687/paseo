@@ -127,6 +127,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return resolveWithCustomWebOverlay(context, fdroidModuleOverrides[moduleName], platform);
   }
 
+  // CodeMirror and Lezer ship an ESM and a CJS build, and Metro picks one per importer (`import`
+  // or `require`). Both copies in one bundle break their `instanceof` checks: the live Markdown
+  // editor crashed parsing a table. Every importer gets the ESM build.
+  if (moduleName.startsWith("@codemirror/") || moduleName.startsWith("@lezer/")) {
+    return resolveWithCustomWebOverlay({ ...context, isESMImport: true }, moduleName, platform);
+  }
+
   return resolveWithCustomWebOverlay(context, moduleName, platform);
 };
 
@@ -156,5 +163,9 @@ if (process.env.PASEO_SERVE_SIM_PREVIEW === "1") {
     };
   };
 }
+
+// "Hey Jarvis" on web loads its ONNX models and the ONNX Runtime WebAssembly binary as assets
+// (src/voice/wake-word/wake-word-detector.web.ts).
+config.resolver.assetExts = [...new Set([...config.resolver.assetExts, "onnx", "wasm"])];
 
 module.exports = config;

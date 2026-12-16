@@ -10,6 +10,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { useHasWindowChromeObstruction, useOwnsWindowChromeCorner } from "@/utils/desktop-window";
 import { useEffectiveOverlay, useLeadingPresentation } from "@/shell-layout/provider";
+import { ForkUpdateMenuMark } from "@/fork-updates/menu-mark";
 import {
   extraMutedIconColorMapping,
   iconButtonChromeGlyphSize,
@@ -89,7 +90,10 @@ function SidebarMenuToggleButton({
       accessibilityState={accessibilityState}
     >
       {isMobile ? (
-        <MobileMenuIcon extraMuted={extraMutedIdleIcon} />
+        <>
+          <MobileMenuIcon extraMuted={extraMutedIdleIcon} />
+          <ForkUpdateMenuMark />
+        </>
       ) : (
         <ThemedPanelLeft
           size={iconButtonChromeGlyphSize("large")}

@@ -91,7 +91,7 @@ test.describe("Assistant fork menu", () => {
     expect(await forkAttachment.waitForText()).toContain(visibleBeforeFork);
     await expect(page.getByRole("button", { name: "Menu backdrop", exact: true })).toHaveCount(0);
 
-    await page.getByRole("button", { name: sourceAgentTitle }).click();
+    await page.getByRole("tab", { name: sourceAgentTitle }).click();
     await expectLiveAssistantText(page, visibleAfterFork);
   });
 
@@ -120,10 +120,7 @@ test.describe("Assistant fork menu", () => {
 
     await forkMostRecentAssistantTurnToNewTab(page);
 
-    const selectedTab = page
-      .getByTestId("workspace-tabs-row")
-      .getByRole("button")
-      .and(page.locator('[aria-selected="true"]'));
+    const selectedTab = page.getByTestId("workspace-tabs-row").getByRole("tab", { selected: true });
     await expect(selectedTab).toHaveAttribute("data-testid", /^workspace-tab-draft_/, {
       timeout: 30_000,
     });

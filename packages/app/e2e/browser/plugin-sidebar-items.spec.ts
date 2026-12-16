@@ -33,14 +33,8 @@ import {
   setFooterItemVisible,
 } from "../support/helpers/sidebar-nav-settings";
 import { seedWorkspace } from "../support/helpers/seed-client";
+import { expectPhoneListOrder, openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import {
-  expectPhoneListOrder,
-  expectPhonePluginsFolded,
-  openPhoneMoreSheet,
-  togglePhonePlugins,
-} from "../support/helpers/phone-sidebar";
-import {
-  closeMobileAgentSidebar,
   openMobileAgentSidebar,
   pinWorkspaceFromSidebar,
   selectSidebarGrouping,
@@ -208,7 +202,7 @@ test.describe("Plugin sidebar items", () => {
     await cleanup();
   });
 
-  test("a phone's list reads Plugins, Pinned, then Workspaces, and Plugins folds", async ({
+  test("a phone's list reads the icon row, Pinned, then Workspaces, with no Plugins group", async ({
     page,
   }) => {
     await gotoAppShell(page);
@@ -218,44 +212,30 @@ test.describe("Plugin sidebar items", () => {
     await openMobileAgentSidebar(page);
 
     await expectPhoneListOrder(page, [
-      "sidebar-plugins-header",
-      "sidebar-plugins",
+      "sidebar-phone-icon-row",
       "sidebar-pinned-section-header",
       "sidebar-workspaces-section-header",
     ]);
-
-    await test.step("folding Plugins hides its rows and keeps the sections below in order", async () => {
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, true);
-      await expectPhoneListOrder(page, [
-        "sidebar-plugins-header",
-        "sidebar-pinned-section-header",
-        "sidebar-workspaces-section-header",
-      ]);
-    });
-
-    await test.step("the fold holds when the sidebar opens again", async () => {
-      await closeMobileAgentSidebar(page);
-      await openMobileAgentSidebar(page);
-      await expectPhonePluginsFolded(page, true);
-    });
-
-    await test.step("unfolding shows the rows again", async () => {
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, false);
-      await expect(botRow(page, "status")).toBeVisible();
-    });
+    await expect(page.locator('[data-testid="sidebar-plugins-header"]:visible')).toHaveCount(0);
+    // The plugin's header rows are buttons of the icon row.
+    await expect(
+      visibleTestId(page, "sidebar-phone-icon-row").getByTestId(
+        `plugin-sidebar-${BOTS_PLUGIN_ID}-bots-status`,
+      ),
+    ).toBeVisible();
   });
 
   test("on a phone the nav rows scroll with the workspace list", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 420 });
     await gotoAppShell(page);
     await approveSidebarPluginsInUi(page);
+    // The icon row is one short line, so only a very short phone pushes the workspace row below.
+    await page.setViewportSize({ width: 390, height: 180 });
     await openMobileAgentSidebar(page);
     await expect(botRow(page, "status")).toBeAttached();
     const workspace = visibleTestId(page, `sidebar-workspace-row-${getServerId()}:${workspaceId}`);
-    // Plugins leads the phone list; New workspace floats over it.
-    const firstNavRow = visibleTestId(page, "sidebar-plugins-header");
+    // The icon row leads the phone list; New workspace floats over it.
+    const firstNavRow = visibleTestId(page, "sidebar-phone-icon-row");
 
     async function scrollFromNavRowsToWorkspaces() {
       await expect(firstNavRow).toBeInViewport({ ratio: 1 });

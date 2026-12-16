@@ -32,12 +32,16 @@ Trusted server plugins retain the authority of their runtime; they are not sandb
 ## Delegating agents
 
 Agent MCP discovers destination IDs with `list_hosts`. `create_workspace`, `list_workspaces`,
-`create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `get_agent_status`,
-`get_agent_activity`, and `list_agents` accept `serverId`; omission selects the calling daemon.
-Remote creation requires a destination workspace and explicit provider/model. Caller filesystem
-defaults apply only on the calling daemon. Prompting a remote agent leaves existing subscriptions
-untouched and reports `subscribed: true | false`. Remote agent lists have no caller-directory
-default; pass `cwd` to filter them.
+`create_agent`, `send_agent_prompt`, `subscribe_agent`, `unsubscribe_agent`, `fork_agent`,
+`get_agent_status`, `get_agent_activity`, `ask_agent`, `list_pending_permissions`,
+`respond_to_permission`, `list_agents`, `archive_agent`, `cancel_agent`, `kill_agent`,
+`set_agent_mode`, `update_agent`, and `search_agents` accept `serverId`; omission selects the
+calling daemon. Remote creation requires a destination workspace and explicit provider/model.
+Caller filesystem defaults apply only on the calling daemon. Prompting a remote agent leaves
+existing subscriptions untouched and reports `subscribed: true | false`. Remote agent lists have no
+caller-directory default; pass `cwd` to filter them. `fork_agent` forks on the destination from a
+source agent that lives there, so a remote call needs an explicit `agentId`; the fork is a main
+agent with no parent link and no subscription.
 
 The parent’s Subagents track shows qualified children across connected hosts. Opening a child uses
 the ordinary conversation on the destination's session. The runtime selects among that host's
@@ -47,16 +51,44 @@ the destination workspace keeps its existing disconnected or reconnecting behavi
 
 Subscription notifications name the destination server and target agent. The caller's daemon owns
 durable `agent_subscriptions` rows in SQLite and restores observation across reconnects and daemon
-restarts. Restarting the caller's daemon does not imply that a remote target stopped. Transient
-remote observation failures or offline blips retry with capped backoff instead of dropping the
-subscription. A confirmed removed host registration ends subscriptions to that host and notifies
-subscribers of host unavailability. Archiving or deleting the remote target ends the subscription
-according to the [agent subscription archive rules](agent-lifecycle.md#relationships).
+restarts. Restarting the caller's daemon does not imply that a remote target stopped. An unreachable
+host never ends a subscription, and neither does a failing remote RPC (the origin cannot tell those
+apart from an offline host): the observation reopens with capped backoff until the host answers,
+then reports the target's real outcome, including a finish that happened while the host was away.
+A confirmed removed host registration ends subscriptions to that host and notifies subscribers of
+host unavailability; that notice never claims the target finished. Archiving or deleting the remote
+target ends the subscription according to the
+[agent subscription archive rules](agent-lifecycle.md#relationships).
 
 Remote creation and local subscription persistence are separate commits. A failed local write reports
 failure even if the destination already created the agent; inspect it before retrying creation.
 See [agent subscription lifetime](agent-lifecycle.md#relationships) for durability, settlement,
 and loop-suppression semantics.
+
+## File copies
+
+A host that sleeps can name an always-on host in `files.copies.targetServerId` (`files.copies.update_settings`
+sets it; nothing infers it from the connected hosts). When one of its agents finishes a turn with assistant text,
+`FileCopySender` (`packages/server/src/server/file-copies/sender.ts`) collects the files that text names, with the
+same grammar the app uses to linkify them (a mirror under `file-copies/mentions/`; keep it in step with
+`packages/app/src/assistant-file-links/`). Only existing regular files within `maxFileBytes` count. Fenced code and
+shell commands inside code spans are not mentions. Secrets never leave the host: names matching `.env*`, `*.pem`,
+`*.key` or `id_*`, and anything under `~/.ssh` or `~/.paseo`, are skipped, and so is a link that resolves to one.
+
+The sender goes through the ordinary routed API to the target, one turn at a time:
+`files.copies.record_mentions` sends paths and revisions and gets back the ones the target lacks at that revision,
+then each of those goes up with `file.upload` under the name `.paseo-file-copy` and is committed with
+`files.copies.put`, which takes only uploads with that name. The target takes the source `serverId` from the routed
+session's producer, never from the request, and refuses both calls from a direct client. A failure is logged and
+never reaches the agent; the next mention of the file tries again. A copy upload whose put never came is deleted
+when the target starts and the upload is a day old. A target without `server_info.features.fileCopies` is skipped
+with a log line.
+
+Any client of the target reads a copy with `files.copies.read` (bytes as file-transfer frames, then the entry) and
+lists them with `files.copies.list`. Storage and limits are in [data-model.md](data-model.md#6b-file-copies).
+
+The same target also keeps a copy of the source's search index, so search finds its chats while it
+sleeps; see [chat search](chat-search.md#copies-of-a-sleeping-host).
 
 ## Connections and recovery
 

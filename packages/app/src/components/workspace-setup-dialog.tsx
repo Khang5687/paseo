@@ -14,6 +14,7 @@ import { ICON_SIZE } from "@/styles/theme";
 import { useToast } from "@/contexts/toast-context";
 import { draftCreationKey } from "@/composer/draft/creation-key";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
+import { agentMessageText } from "@/composer/spoken-text";
 import { useProjectIcon } from "@/projects/icons";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -30,6 +31,7 @@ import {
   resolveComposerAttachmentSubmitFormat,
   splitComposerAttachmentsForSubmit,
 } from "@/composer/attachments/submit";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import type {
   CreateAgentRequestOptions,
   DaemonClient,
@@ -122,6 +124,7 @@ function failureMessageForCreationMethod(
 function buildCreateAgentOptions({
   composerState,
   text,
+  spoken,
   images,
   attachments,
   workspaceDirectory,
@@ -135,6 +138,7 @@ function buildCreateAgentOptions({
     selectedSystemPrompt: string;
   };
   text: string;
+  spoken?: boolean;
   images?: CreateAgentRequestOptions["images"];
   attachments: NonNullable<CreateAgentRequestOptions["attachments"]>;
   workspaceDirectory: string;
@@ -153,7 +157,7 @@ function buildCreateAgentOptions({
     ...(composerState.selectedSystemPrompt
       ? { systemPrompt: composerState.selectedSystemPrompt }
       : {}),
-    ...(text.trim() ? { initialPrompt: text.trim() } : {}),
+    ...(text.trim() ? { initialPrompt: agentMessageText(text.trim(), spoken) } : {}),
     ...(images && images.length > 0 ? { images } : {}),
     ...(attachments.length > 0 ? { attachments } : {}),
   };
@@ -313,7 +317,7 @@ export function WorkspaceSetupDialog() {
   ]);
 
   const handleCreateChatAgent = useCallback(
-    async ({ text, attachments, cwd }: MessagePayload) => {
+    async ({ text, attachments, cwd, spoken }: MessagePayload) => {
       try {
         setPendingAction("chat");
         setErrorMessage(null);
@@ -342,6 +346,7 @@ export function WorkspaceSetupDialog() {
         const { workspaceId: _workspaceId, ...agentInput } = buildCreateAgentOptions({
           composerState,
           text,
+          spoken,
           images: imagePayload.images,
           attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
           workspaceDirectory: cwd,
@@ -354,6 +359,11 @@ export function WorkspaceSetupDialog() {
           agent: {
             ...agentInput,
             clientMessageId: `${pendingWorkspaceSetup.creationId}:initial-message`,
+            attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
+              uploadedCount: imagePayload.attachments?.length ?? 0,
+              imageCount: wirePayload.images.length,
+              attachmentOffset: wirePayload.attachments.length,
+            }),
           },
           onAgentCreated: (value) => {
             createdAgent = value;

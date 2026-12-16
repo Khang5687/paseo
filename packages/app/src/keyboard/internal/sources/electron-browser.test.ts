@@ -342,7 +342,7 @@ describe("Electron guest source through shared resolution", () => {
   it("replays guest input through user rebinds and preserves focus restoration", async () => {
     const { createKeyboardPipeline } = await import("../pipeline");
     const { createOverlayRegistry } = await import("../overlays");
-    const core = createRecordingCoreRegistries({ "command-center-toggle-cmd-k-mac": "Cmd+J" });
+    const core = createRecordingCoreRegistries({ "command-center-toggle-cmd-k-mac": "Cmd+Y" });
     const restored: string[] = [];
     let receive: (payload: unknown) => void = () => {};
     const pipeline = createKeyboardPipeline({
@@ -374,8 +374,8 @@ describe("Electron guest source through shared resolution", () => {
     );
     receive({
       browserId: "tab-1",
-      key: "j",
-      code: "KeyJ",
+      key: "y",
+      code: "KeyY",
       alt: false,
       control: false,
       meta: true,

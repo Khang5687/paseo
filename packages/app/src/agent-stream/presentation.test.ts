@@ -11,6 +11,7 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import { buildAgentStreamRenderModel } from "./model";
@@ -549,6 +550,24 @@ describe("timeline presentation", () => {
     },
   );
 
+  it.each([
+    [
+      "old voice, speak tool ready",
+      "<spoken-input>\nRun the tests.\n</spoken-input>\n<instruction>This message was spoken by the user. Respond using the speak tool only, not normal messages, because the user may not be looking at the chat.</instruction>",
+    ],
+    [
+      "old voice, spoken while the agent worked",
+      "<spoken-input>\nRun the tests.\n</spoken-input>\n<instruction>This message was spoken by the user while you were working. You have no speak tool yet, so answer in normal messages.</instruction>",
+    ],
+    ["voice", wrapSpokenInput("Run the tests.", "voice")],
+    ["voice without speak tool", wrapSpokenInput("Run the tests.", "voice-without-speak-tool")],
+    ["dictation", wrapSpokenInput("Run the tests.", "dictation")],
+    ["new tag without instruction", "<spoken_input>\nRun the tests.\n</spoken_input>"],
+  ])("shows only the words of a spoken message (%s)", (_name, text) => {
+    const item = { ...userMessage("spoken", 1), text };
+    expect(projectTimelineItems([item])).toEqual([{ ...item, text: "Run the tests." }]);
+  });
+
   it("supports older envelopes and preserves multiline spoken content", () => {
     const item = {
       ...userMessage("legacy", 1),
@@ -568,6 +587,10 @@ describe("timeline presentation", () => {
       {
         ...userMessage("xml", 5),
         text: "<spoken-input>Example</spoken-input><instruction>Explain this XML.</instruction>",
+      },
+      {
+        ...userMessage("mismatched", 6),
+        text: "<spoken_input>Example</spoken-input>",
       },
     ];
     expect(projectTimelineItems(items)).toEqual(items);

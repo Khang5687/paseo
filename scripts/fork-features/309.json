@@ -1,0 +1,11 @@
+{
+  "pr": 309,
+  "title": "fix(app): chat and send QA fixes",
+  "tests": [
+    "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
+    "packages/app/src/composer/submit.test.ts",
+    "packages/app/src/terminal/local-links/terminal-local-link-parsing.test.ts",
+    "packages/cli/src/commands/job/index.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/composer-queue.spec.ts"]
+}

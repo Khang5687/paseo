@@ -10,6 +10,9 @@ const SHELL_ROW_TEST_IDS = {
   "new-workspace": "sidebar-global-new-workspace",
   search: "sidebar-search",
   schedules: "sidebar-schedules",
+  // Fork: rows above the list on wide.
+  notes: "sidebar-notes",
+  spend: "sidebar-spend",
 } as const;
 
 export type SidebarNavKey = keyof typeof SHELL_ROW_TEST_IDS;
@@ -40,6 +43,8 @@ function itemLabel(key: SidebarNavKey): string {
     "new-workspace": "New workspace",
     search: "Search",
     schedules: "Schedules",
+    notes: "Notes",
+    spend: "Spend",
   }[key];
 }
 
