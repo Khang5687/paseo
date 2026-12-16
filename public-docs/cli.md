@@ -151,6 +151,17 @@ paseo project rename <project-id> --reset
 paseo project delete <project-id> [--force]
 ```
 
+Set a project's icon from a picture file, or go back to the automatic icon. This is the same as Change icon in the app, and it adds no file to the repository:
+
+```bash
+paseo project icon ./logo.png
+paseo project icon --automatic
+paseo project icon ./logo.png --cwd ~/dev/my-app
+paseo project icon ./logo.png --project <project-id>
+```
+
+The picture is PNG, JPEG, GIF, WebP or ICO, square, up to 1024×1024 pixels and 512 KB. The project is the one that holds the current directory (or `--cwd`), including its worktrees; `--project` names it by ID instead. With `--host` or `PASEO_HOST`, pass `--cwd` with a path on the daemon's machine, or `--project`; the picture is always read on the CLI machine.
+
 `--reset` restores the name derived from the project directory. Deleting a project archives its active workspaces, disposes Paseo-managed worktrees, and removes the project from Paseo without deleting the project directory. If any active workspace warns (such as uncommitted changes, a running agent, or a plugin guard), `project delete` exits `1` with `PROJECT_REMOVE_BLOCKED` without changing anything; pass `--force` to remove anyway.
 
 For a local daemon, `paseo project create [path]` defaults to the current directory and resolves relative paths on the CLI machine. When you use the global `--host` option or `PASEO_HOST`, provide a path that the target daemon can access:

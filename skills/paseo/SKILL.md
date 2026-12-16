@@ -35,8 +35,12 @@ paseo project create [path]
 paseo project ls
 paseo project rename <project-id> <name>
 paseo project rename <project-id> --reset
+paseo project icon <picture> [--cwd <dir> | --project <project-id>]
+paseo project icon --automatic [--cwd <dir> | --project <project-id>]
 paseo project delete <project-id> [--force]
 ```
+
+`project icon` sets the project's icon on the daemon (no file goes into the repo); the project is the one holding the current directory unless `--cwd` or `--project` says otherwise.
 
 For a local daemon, `project create` defaults to the current directory and resolves relative paths on the CLI machine. With `--host` or `PASEO_HOST`, always provide a path; the target daemon interprets it on its own machine. Deleting a project archives its active workspaces, disposes Paseo-managed worktrees, and removes the project from Paseo without deleting the project directory. If any workspace warns (such as uncommitted changes, a running agent, or a plugin guard), `project delete` exits `1` with `PROJECT_REMOVE_BLOCKED` without changing anything — report the warnings to the user and pass `--force` only when the user agreed or the work is known to be disposable.
 

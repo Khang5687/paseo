@@ -555,6 +555,15 @@ receives or fetches the URL; it validates the uploaded bytes, stores them, and r
 `customIconRevision`. Going back to automatic deletes the stored image, as does removing the
 project.
 
+Three ways in, all through `project.icon.set.request`: the editor in Project settings, the
+Change icon row in the sidebar's project menus (right-click the project header or chip; hold the
+chip on a phone), and `paseo project icon <picture>` (`--automatic` to go back; the project comes
+from the current directory, or `--cwd <dir>` / `--project <id>`). None of them write a file into
+the repository. The icon is per host, but the sidebar shows a project's icon from the first host in
+its host order that has one, so Change icon writes to every connected host of the project; a host
+that only had the automatic icon would otherwise keep hiding the new one behind an earlier host.
+Project settings edits the one host it is open on.
+
 Active exact roots are idempotent using lexical platform-equivalence semantics. Existing legacy
 remote-shaped and path-shaped IDs remain readable, including duplicate roots; reconciliation never
 merges them, transfers names, archives them, or moves workspace foreign keys. An explicit
