@@ -292,7 +292,9 @@ export function DraggableList<T>({
   );
 
   return (
-    <View style={wrapperStyle}>
+    // A list that scrolls carries the testID on its ScrollView; one that does not, here, as native
+    // does in both cases.
+    <View style={wrapperStyle} testID={scrollEnabled ? undefined : testID}>
       {scrollEnabled ? (
         <ScrollView
           testID={testID}

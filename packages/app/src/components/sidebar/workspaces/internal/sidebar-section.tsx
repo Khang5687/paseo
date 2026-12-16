@@ -176,10 +176,10 @@ function GroupSectionView({
 }) {
   const groupReveal = useSidebarGroupReveal();
 
-  const singlePlainRowsBlock =
-    section.body.length === 1 && section.body[0]?.kind === "rows" && section.body[0].order === null
-      ? section.body[0]
-      : null;
+  // Fork: rows drag under every sort, so a group's one rows block is often draggable. The open
+  // workspace's promoted row still belongs inside that group's list, as it does for plain rows.
+  const singleRowsBlock =
+    section.body.length === 1 && section.body[0]?.kind === "rows" ? section.body[0] : null;
 
   let content = null;
   if (section.body.length === 0) {
@@ -196,22 +196,30 @@ function GroupSectionView({
         <SectionMoreLink section={section} onToggleMore={callbacks.onToggleMore} />
       </>
     );
-  } else if (singlePlainRowsBlock) {
+  } else if (singleRowsBlock) {
     content = (
-      <View testID={singlePlainRowsBlock.testID}>
+      <View testID={singleRowsBlock.testID}>
         {section.leading ? (
           <SidebarWorkspaceRow
             row={section.leading}
             onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
           />
         ) : null}
-        {singlePlainRowsBlock.items.map((row) => (
-          <SidebarWorkspaceRow
-            key={row.key}
-            row={row}
-            onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
+        {singleRowsBlock.order === null ? (
+          singleRowsBlock.items.map((row) => (
+            <SidebarWorkspaceRow
+              key={row.key}
+              row={row}
+              onToggleWorkspacePin={callbacks.onToggleWorkspacePin}
+            />
+          ))
+        ) : (
+          <DraggableRowsBlock
+            items={singleRowsBlock.items}
+            order={singleRowsBlock.order}
+            callbacks={callbacks}
           />
-        ))}
+        )}
         <SectionMoreLink section={section} onToggleMore={callbacks.onToggleMore} />
       </View>
     );
@@ -364,7 +372,7 @@ function DraggableRowsBlock({
 }: {
   items: readonly SidebarRowModel[];
   order: RowOrder;
-  testID: string;
+  testID?: string;
   callbacks: SidebarSectionCallbacks;
 }) {
   const { onToggleWorkspacePin, onReorderRows, parentGestureRef, dragGestureHostActive } =
