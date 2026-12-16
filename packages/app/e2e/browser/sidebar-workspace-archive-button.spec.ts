@@ -18,17 +18,25 @@ async function saveScreenshot(page: Page, name: string): Promise<void> {
   await writeFile(path.join(SCRATCH_DIR, `${name}.png`), await page.screenshot());
 }
 
-// The confirmation is a synchronous web `window.confirm()`: the click that opens it does not
-// resolve until the dialog is answered, so the answer is registered before the click.
-async function answerNextDialog(page: Page, answer: "accept" | "dismiss"): Promise<() => Dialog> {
+// The confirmation is a web `window.confirm()`, so the answer is registered before the click. It
+// opens only after the host has said what archiving would lose, a round trip after the click, so
+// the getter waits for it.
+async function answerNextDialog(
+  page: Page,
+  answer: "accept" | "dismiss",
+): Promise<() => Promise<Dialog>> {
   let seen: Dialog | undefined;
   page.once("dialog", (dialog) => {
     seen = dialog;
     void (answer === "accept" ? dialog.accept() : dialog.dismiss());
   });
-  return () => {
-    if (!seen) throw new Error("Expected an archive confirmation dialog, but none was shown.");
-    return seen;
+  return async () => {
+    await expect
+      .poll(() => seen !== undefined, {
+        message: "Expected an archive confirmation dialog, but none was shown.",
+      })
+      .toBe(true);
+    return seen!;
   };
 }
 
@@ -70,9 +78,10 @@ test.describe("Sidebar workspace archive button", () => {
 
       const cancelled = await answerNextDialog(page, "dismiss");
       await archiveButton(page, workspace).click();
-      expect(cancelled().type()).toBe("confirm");
-      expect(cancelled().message()).toContain("Archive workspace");
-      expect(cancelled().message()).toContain("You can restore it from Archived.");
+      const dialog = await cancelled();
+      expect(dialog.type()).toBe("confirm");
+      expect(dialog.message()).toContain("Archive workspace");
+      expect(dialog.message()).toContain("You can restore it from Archived.");
       await expect(row).toBeVisible();
 
       await row.hover();
@@ -121,7 +130,7 @@ test.describe("Sidebar workspace archive button", () => {
         await saveScreenshot(page, "archive-confirm-compact-menu");
         const cancelled = await answerNextDialog(page, "dismiss");
         await item.tap();
-        expect(cancelled().message()).toContain("You can restore it from Archived.");
+        expect((await cancelled()).message()).toContain("You can restore it from Archived.");
         await expect(workspaceRow(page, workspace)).toBeVisible();
 
         await kebab.tap();
