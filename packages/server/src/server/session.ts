@@ -253,6 +253,7 @@ import {
   listImportableProviderSessions,
   normalizeImportAgentRequest,
 } from "./agent/import-sessions.js";
+import { resolvePaseoWorktreesBaseRoot } from "../utils/worktree.js";
 import { listProjectSuggestions, ProjectSuggestionsRequestError } from "./project-suggestions.js";
 import { DaemonStateGuard } from "./daemon-state-guard.js";
 import { checkoutFromPersistedWorkspacePlacement } from "./workspace-registry-model.js";
@@ -9382,6 +9383,10 @@ export class Session {
         agentManager: this.agentManager,
         projectRegistry: this.projectRegistry,
         workspaceGitService: this.workspaceGitService,
+        paseoWorktreesRoot: resolvePaseoWorktreesBaseRoot({
+          paseoHome: this.paseoHome,
+          worktreesRoot: this.worktreesRoot,
+        }),
       });
       this.emit({
         type: "project.suggestions.response",
