@@ -10,6 +10,7 @@ import CircleAlert from "lucide-react-native/icons/circle-alert";
 import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import ImageIcon from "lucide-react-native/icons/image";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -57,6 +58,10 @@ import { useToast } from "@/contexts/toast-context";
 import { getDesktopHost } from "@/desktop/host";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
+import {
+  useCanChangeProjectIcon,
+  useOpenChangeProjectIcon,
+} from "@/components/project-change-icon-sheet";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useRemoveProject } from "@/projects/use-remove-project";
 import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
@@ -73,6 +78,7 @@ import { resolveNoProjectCreateServerId } from "./projection";
 import type { CreateTarget, Fold, Header, Mark, ProjectHeaderMenu } from "./types";
 
 const ThemedExternalLink = withUnistyles(ExternalLink);
+const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedTrash2 = withUnistyles(Trash2);
 const ThemedSettings = withUnistyles(Settings);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
@@ -110,6 +116,7 @@ const waitingGroupIconProps = densityIconProps("sm", (theme) => ({
 
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
+const changeIconLeadingIcon = <ThemedImageIcon size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
 );
@@ -696,6 +703,8 @@ function ProjectMenuItems({
         toast.error(t("sidebar.project.actions.openNewWindowFailed"));
       });
   }, [projectPath, t, toast]);
+  const canChangeIcon = useCanChangeProjectIcon(project);
+  const handleChangeIcon = useOpenChangeProjectIcon(project);
 
   return (
     <>
@@ -706,6 +715,15 @@ function ProjectMenuItems({
           onSelect={handleOpenProjectSettings}
         >
           {t("sidebar.project.actions.openSettings")}
+        </ContextMenuItem>
+      ) : null}
+      {canChangeIcon ? (
+        <ContextMenuItem
+          testID={`sidebar-project-menu-change-icon-${projectViewKey}`}
+          leading={changeIconLeadingIcon}
+          onSelect={handleChangeIcon}
+        >
+          {t("sidebar.project.actions.changeIcon")}
         </ContextMenuItem>
       ) : null}
       {canOpenInNewWindow ? (

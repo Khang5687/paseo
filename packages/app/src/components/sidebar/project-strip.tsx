@@ -26,6 +26,10 @@ import {
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
+import {
+  useCanChangeProjectIcon,
+  useOpenChangeProjectIcon,
+} from "@/components/project-change-icon-sheet";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { resolveProjectLastChat } from "@/components/sidebar/project-last-chat";
 import { useSidebarDisplayModel } from "@/components/sidebar/workspaces/model";
@@ -1094,6 +1098,8 @@ const ProjectChip = memo(function ProjectChip({
   const shortcutNumber = projectStripShortcutNumber(index);
   const moves = listProjectStripMoves({ projectKeys, viewKey: project.viewKey });
   const menuPages = useProjectSnoozeMenuPages(project);
+  const canChangeIcon = useCanChangeProjectIcon(project);
+  const handleChangeIcon = useOpenChangeProjectIcon(project);
   const handlePress = useCallback(
     () => showOnlyProject(project.viewKey),
     [project.viewKey, showOnlyProject],
@@ -1107,7 +1113,11 @@ const ProjectChip = memo(function ProjectChip({
         aria-selected={selected}
         highlightStyle={styles.chipPressed}
         enabled={
-          moves.length > 0 || menuPages.length > 0 || waiting || hasProjectStatusChats(statusCounts)
+          canChangeIcon ||
+          moves.length > 0 ||
+          menuPages.length > 0 ||
+          waiting ||
+          hasProjectStatusChats(statusCounts)
         }
         onPress={handlePress}
         style={[styles.chip, selected ? styles.chipSelected : null]}
@@ -1160,6 +1170,14 @@ const ProjectChip = memo(function ProjectChip({
         <ContextMenuItem onSelect={openReorder} testID="sidebar-project-chip-reorder">
           {t("sidebar.projectStrip.reorderProjects")}
         </ContextMenuItem>
+        {canChangeIcon ? (
+          <ContextMenuItem
+            onSelect={handleChangeIcon}
+            testID={`sidebar-project-chip-change-icon-${project.viewKey}`}
+          >
+            {t("sidebar.project.actions.changeIcon")}
+          </ContextMenuItem>
+        ) : null}
         <ProjectSnoozeSubTrigger project={project} />
         <ProjectSpendMuteItem project={project} />
       </ContextMenuContent>

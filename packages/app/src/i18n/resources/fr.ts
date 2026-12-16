@@ -1780,6 +1780,8 @@ export const fr: TranslationResources = {
         openSettings: "Ouvrir les paramètres du projet",
         openNewWindow: "Ouvrir dans une nouvelle fenêtre",
         openNewWindowFailed: "Impossible d’ouvrir une nouvelle fenêtre",
+        changeIcon: "Changer l’icône",
+        changeIconNoHost: "Aucun hôte de ce projet n’est connecté",
         openFolder: "Ouvrir dans le gestionnaire de fichiers",
         openFolderFailed: "Impossible d’ouvrir le dossier",
         remove: "Retirer le projet",

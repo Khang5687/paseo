@@ -106,6 +106,7 @@ import { SidebarCalloutSlot } from "./sidebar-callout-slot";
 import { ForkUpdateSidebarSlot } from "@/fork-updates/sidebar-slot";
 import { PhoneSidebarChrome, type PhoneMoreActions } from "./sidebar/phone";
 import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./sidebar/project-strip";
+import { ProjectChangeIconSheetHost } from "./project-change-icon-sheet";
 import { NextWaitingButton } from "./sidebar/next-waiting-button";
 
 /** The footer icon line's inset; the overflow layout counts it as space the buttons can't use. */
@@ -513,6 +514,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
         </MobilePanelOverlay>
       </RetainedPanelActivity>
       {importSessionSheet}
+      <ProjectChangeIconSheetHost />
     </>
   );
 });
