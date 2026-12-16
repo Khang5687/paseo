@@ -11,13 +11,14 @@ export interface ShownWorkspaceOrder {
 /**
  * Saves a drag in one project's workspace list. A drag works under every sort: when the sort is
  * not Manual, it becomes Manual for every device, and each project keeps the order it shows now
- * as its manual order, so only the dragged row moves. Returns whether the sort switched.
+ * as its manual order, so only the dragged row moves. Returns whether anything was saved and
+ * whether the sort switched.
  */
 export function saveWorkspaceReorder(input: {
   projectViewKey: string;
   reorderedKeys: string[];
   shownOrders: readonly ShownWorkspaceOrder[];
-}): { switchedToManual: boolean } {
+}): { saved: boolean; switchedToManual: boolean } {
   const view = useSidebarViewStore.getState();
   const orderStore = useSidebarOrderStore.getState();
   const manual = view.workspaceSort === "manual";
@@ -26,7 +27,7 @@ export function saveWorkspaceReorder(input: {
     : (input.shownOrders.find((shown) => shown.projectViewKey === input.projectViewKey)
         ?.workspaceKeys ?? []);
   if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys: input.reorderedKeys })) {
-    return { switchedToManual: false };
+    return { saved: false, switchedToManual: false };
   }
 
   const orders: Record<string, string[]> = {};
@@ -38,7 +39,7 @@ export function saveWorkspaceReorder(input: {
     reorderedVisibleKeys: input.reorderedKeys,
   });
   orderStore.setWorkspaceOrders(orders);
-  if (manual) return { switchedToManual: false };
+  if (manual) return { saved: true, switchedToManual: false };
   view.setWorkspaceSort("manual");
-  return { switchedToManual: true };
+  return { saved: true, switchedToManual: true };
 }

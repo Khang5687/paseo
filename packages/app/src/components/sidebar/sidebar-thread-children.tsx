@@ -5,7 +5,6 @@ import { Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { SidebarGroupToggleRow } from "@/components/sidebar/sidebar-group-toggle-row";
-import { useSidebarChildWorkspaceCount } from "@/components/sidebar/sidebar-model";
 import { sidebarWorkspaceRowStyles } from "@/components/sidebar/sidebar-workspace-row-content";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isNative, isWeb } from "@/constants/platform";
@@ -55,15 +54,17 @@ export const SidebarThreadChildren = memo(function SidebarThreadChildren({
   workspaceId,
   workspaceKey,
   indentLevel,
+  childWorkspaceCount,
 }: {
   serverId: string;
   workspaceId: string;
   workspaceKey: string;
   /** The indent step of the child rows: one past the thread row's own. */
   indentLevel: number;
+  /** Subagent workspace rows under this thread row, folded or not. */
+  childWorkspaceCount: number;
 }) {
   const { t } = useTranslation();
-  const childWorkspaceCount = useSidebarChildWorkspaceCount(workspaceKey);
   const thread = useSessionStore((state) =>
     state.sessions[serverId]?.threadAgents.get(workspaceId),
   );

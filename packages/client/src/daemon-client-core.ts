@@ -315,6 +315,7 @@ function compatibleBearerPassword(password: string | null): string | null {
 
 type HelloAuth =
   | { kind: "password"; password: string }
+  // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
   | { kind: "localCredential"; token: string }
   | undefined;
 
@@ -509,49 +510,28 @@ function helloRejectionFromLegacyClose(event: unknown): DaemonHelloRejection | n
   return null;
 }
 
-function hasPasswordFallbackAuth(config: DaemonClientConfig): boolean {
-  return normalizePassword(config.password) !== null || Boolean(config.authHeader);
-}
-
-function chooseConnectionAuth(
-  config: DaemonClientConfig,
-  localCredential: string | undefined,
-): { helloAuth: HelloAuth; headers: Record<string, string>; protocols?: string[] } {
+function chooseConnectionAuth(config: DaemonClientConfig): {
+  helloAuth: HelloAuth;
+  headers: Record<string, string>;
+  protocols?: string[];
+} {
   const password = normalizePassword(config.password);
+  // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
+  const legacyLocalCredential = normalizePassword(config.legacyLocalCredential);
   let helloAuth: HelloAuth;
-  if (localCredential) helloAuth = { kind: "localCredential", token: localCredential };
-  else if (password) helloAuth = { kind: "password", password };
+  if (password) helloAuth = { kind: "password", password };
+  else if (legacyLocalCredential)
+    helloAuth = { kind: "localCredential", token: legacyLocalCredential };
   const headers: Record<string, string> = {};
-  const compatibleBearer = localCredential ? null : compatibleBearerPassword(password);
+  const compatibleBearer = compatibleBearerPassword(password);
   // COMPAT(headerAuth): added in v0.9.1, remove after 2027-03-24.
   if (compatibleBearer) headers.Authorization = `Bearer ${compatibleBearer}`;
-  else if (!localCredential && config.authHeader) headers.Authorization = config.authHeader;
+  else if (config.authHeader) headers.Authorization = config.authHeader;
   return {
     helloAuth,
     headers,
     ...(compatibleBearer ? { protocols: [`paseo.bearer.${compatibleBearer}`] } : {}),
   };
-}
-
-function resolveConnectionAuth(
-  config: DaemonClientConfig,
-  options?: {
-    skipLocalCredential?: boolean;
-    rejectedLocalCredentials?: ReadonlySet<string>;
-  },
-): ReturnType<typeof chooseConnectionAuth> | Promise<ReturnType<typeof chooseConnectionAuth>> {
-  if (options?.skipLocalCredential) {
-    return chooseConnectionAuth(config, undefined);
-  }
-  const filterRejected = (credential: string | undefined): string | undefined =>
-    credential && !options?.rejectedLocalCredentials?.has(credential) ? credential : undefined;
-  const resolution = config.localCredential?.();
-  if (resolution instanceof Promise) {
-    return resolution.then((credential) =>
-      chooseConnectionAuth(config, filterRejected(credential)),
-    );
-  }
-  return chooseConnectionAuth(config, filterRejected(resolution));
 }
 
 function extractCorrelatedResponseIdentity(input: unknown): CorrelatedResponseIdentity | null {
@@ -687,7 +667,9 @@ export interface DaemonClientConfig {
   hostLink?: boolean;
   runtimeGeneration?: number | null;
   password?: string;
-  localCredential?: () => string | undefined | Promise<string | undefined>;
+  // COMPAT(ownerIpc): added in v0.21.4, remove after 2027-06-15.
+  // Client-only upgrade auth for already-running pre-IPC password-protected daemons.
+  legacyLocalCredential?: string;
   authHeader?: string;
   suppressSendErrors?: boolean;
   transportFactory?: DaemonTransportFactory;
@@ -2052,8 +2034,6 @@ export class DaemonClientCore {
   private destinationServerId: string | undefined;
   private connectionFailure: Error | undefined;
   private helloRejectionValue: DaemonHelloRejection | null = null;
-  private rejectedLocalCredentials = new Set<string>();
-  private localCredentialFallbackUsed = false;
   private connectionState: ConnectionState = { status: "idle" };
   private readonly diffStreams = new DiffStreamRouter({
     modern: (compare) =>
@@ -2184,7 +2164,6 @@ export class DaemonClientCore {
     }
 
     this.shouldReconnect = true;
-    this.localCredentialFallbackUsed = false;
     const connection = new Promise<void>((resolve, reject) => {
       this.connectResolve = resolve;
       this.connectReject = reject;
@@ -2220,7 +2199,6 @@ export class DaemonClientCore {
       this.reconnectTimeout = null;
     }
 
-    // Retire the old transport before credential lookup can yield.
     this.disposeTransport(
       1001,
       trigger === "STALE_CONNECT_ON_FOREGROUND" ? "Stale connection attempt" : "Reconnecting",
@@ -2235,12 +2213,7 @@ export class DaemonClientCore {
     );
 
     try {
-      const resolution = resolveConnectionAuth(this.config, {
-        skipLocalCredential: this.localCredentialFallbackUsed,
-        rejectedLocalCredentials: this.rejectedLocalCredentials,
-      });
-      const selected = resolution instanceof Promise ? await resolution : resolution;
-      if (this.connectionAttempt !== attempt) return;
+      const selected = chooseConnectionAuth(this.config);
       this.helloAuth = selected.helloAuth;
       const baseTransportFactory =
         this.config.transportFactory ??
@@ -2317,9 +2290,6 @@ export class DaemonClientCore {
           }
           const rejection = this.helloRejectionValue ?? helloRejectionFromLegacyClose(event);
           this.helloRejectionValue ??= rejection;
-          if (this.tryFallbackFromRejectedLocalCredential(rejection)) {
-            return;
-          }
           // An endpoint security policy close cannot be fixed by retrying.
           const securityFailure = describeEndpointSecurityClose(event);
           if (securityFailure) this.setReconnectEnabled(false);
@@ -2412,29 +2382,6 @@ export class DaemonClientCore {
     if (!isRelayTransport || !helloAuth || this.config.e2ee?.enabled === true) return;
     this.setReconnectEnabled(false);
     throw new Error("Relay credentials require E2EE");
-  }
-
-  private tryFallbackFromRejectedLocalCredential(rejection: DaemonHelloRejection | null): boolean {
-    if (
-      !this.shouldReconnect ||
-      this.connectionState.status === "disposed" ||
-      this.helloAuth?.kind !== "localCredential" ||
-      (rejection?.reason !== "incorrect_password" && rejection?.reason !== "password_required") ||
-      !hasPasswordFallbackAuth(this.config) ||
-      this.localCredentialFallbackUsed
-    ) {
-      return false;
-    }
-    if (this.rejectedLocalCredentials.size >= 8) {
-      this.rejectedLocalCredentials.clear();
-    }
-    this.rejectedLocalCredentials.add(this.helloAuth.token);
-    this.localCredentialFallbackUsed = true;
-    this.helloRejectionValue = null;
-    this.lastErrorValue = null;
-    this.disposeTransport(1000, "Retrying with password");
-    void this.openConnectionAttempt("CONNECT_REQUEST");
-    return true;
   }
 
   private resolveConnect(): void {
@@ -10809,7 +10756,6 @@ export class DaemonClientCore {
         if (this.connectionState.status === "connecting") {
           this.clearConnectionAttempt();
           this.reconnectAttempt = 0;
-          this.localCredentialFallbackUsed = false;
           this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
           this.startLivenessHeartbeat();
           this.diffStreams.connected(serverInfo.features?.diffSubscription === true);

@@ -987,7 +987,12 @@ export class PluginService {
               .getProviderRegistrations?.(pluginId)
               .some((provider) => provider.id === source.provider),
           );
-        if (source.provider && !isBuiltinProviderSource && !pluginRegistersProvider) {
+        if (
+          source.provider &&
+          !isBuiltinProviderSource &&
+          !pluginRegistersProvider &&
+          !this.builtinPluginIds.has(pluginId)
+        ) {
           throw new Error(
             `Usage source ${source.id} references a provider outside plugin ${pluginId}`,
           );
@@ -1007,6 +1012,7 @@ export class PluginService {
           replaces: source.replaces,
           provider: ownsProviderLaunch ? source.provider : undefined,
           providers: source.providers ?? (source.provider ? [source.provider] : undefined),
+          locatorEnvKeys: source.locatorEnvKeys,
           discover: async (scope) => {
             const launch =
               scope.kind === "global" && ownsProviderLaunch && source.provider

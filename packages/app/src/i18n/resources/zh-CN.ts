@@ -261,6 +261,9 @@ export const zhCN: TranslationResources = {
       removeBrowserElement: "移除浏览器元素附件",
       openReview: "打开 review 附件",
       removeReview: "移除 review 附件",
+      kindImage_one: "{{count}} 张图片",
+      kindImage_other: "{{count}} 张图片",
+      untitledImage: "图片",
     },
     photoEditor: {
       title: "照片 {{number}}",

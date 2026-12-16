@@ -1,11 +1,24 @@
 # Changelog
 
-尚未发布。以下变更已合入 `main`，但不包含在 0.21.4 中；下一个版本的条目会包含它们。
+尚未发布。以下变更已合入 `main`，但不包含在 0.21.5 中；下一个版本的条目会包含它们。
 
 新增：
 
 - Agent 可用 `ask_agent` 向另一个 Agent 提问而不打断它：由它对话的一个隐藏只读副本回答，并通过返回的 `threadId` 保持开启以便追问，直到轮数上限；最后一轮后、空闲超时、任一方被归档或提问方主动关闭时副本即被删除。副本不能调用会修改状态的 Paseo 工具。支持同一主机或已连接的主机上的 Claude、Codex、OpenCode 和 OMP Agent；限制项在 `config.json` 的 `agents.askAgent` 中设置；`list_agents` 现在会返回每个 Agent 的 `workspaceId`
 - Agent 可用 `respond_to_permission` 的 `answers`（按问题 header）回答另一个 Agent 的提问框；`list_pending_permissions` 可按 `agentId` 过滤，两者都可通过 `serverId` 用于已连接主机上的 Agent。`paseo` 技能新增查找、询问、发消息和解除其他 Agent 阻塞的说明
+
+## 0.21.5 - 2026-12-15
+
+### 修复
+
+- 修复过高的 Agent 提问卡片将问题文本顶出可视区域的问题，现改为卡片内部滚动并将 **关闭** 与 **提交** 固定在底部 ([#13461](https://github.com/getpaseo/paseo/pull/13461))
+- 修复流式回复期间到达的通知或插件条目将单条助手回复拆分为多条消息的问题 ([#13453](https://github.com/getpaseo/paseo/pull/13453)，贡献者：[@Tong-bit-art](https://github.com/Tong-bit-art))
+- 修复旧版或由组织托管的 Claude Code（低于 2.1.326）会话无法启动的问题，现改为在进程内运行 Paseo 内置工具，并跳过已配置的外部 MCP 服务器同时显示警告 ([#13361](https://github.com/getpaseo/paseo/pull/13361), [#13427](https://github.com/getpaseo/paseo/pull/13427))
+- 修复 OMP Agent 在长流式回复期间中途退出的问题，现改为仅请求增量消息更新 ([#13400](https://github.com/getpaseo/paseo/pull/13400)，贡献者：[@LiebeLee](https://github.com/LiebeLee))
+- 修复关闭空闲 OMP 会话时终止共享 OMP daemon 并导致其他 OMP 会话无法持久化对话记录的问题 ([#13404](https://github.com/getpaseo/paseo/pull/13404)，贡献者：[@LiebeLee](https://github.com/LiebeLee))
+- 修复通过明文 HTTP 提供服务的 Web 界面在缺少 Clipboard API 时插件复制按钮失败的问题 ([#13440](https://github.com/getpaseo/paseo/pull/13440)，贡献者：[@superlikex](https://github.com/superlikex))
+- 修复插件市场 **已安装** 标签页仍显示英文清单描述而非本地化描述，且搜索忽略本地化文本的问题 ([#13344](https://github.com/getpaseo/paseo/pull/13344)，贡献者：[@sobamemil](https://github.com/sobamemil))
+- 从 **添加 Provider** 列表中移除已下线的 Agoragentic 预设 ([#13429](https://github.com/getpaseo/paseo/pull/13429))
 
 ## 0.21.4 - 2026-12-14
 

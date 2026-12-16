@@ -2,7 +2,7 @@
   "pr": 20,
   "title": "feat(app): nest subagent workspaces under their parent in the sidebar",
   "tests": [
-    "packages/app/src/components/sidebar/sidebar-projection.test.ts",
+    "packages/app/src/components/sidebar/workspaces/internal/projection.test.ts",
     "packages/app/src/components/sidebar/workspace-nesting.test.ts",
     "packages/app/src/subagents/workspace-parents.test.ts"
   ],

@@ -104,6 +104,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { useComposerHeight } from "./height";
+import type { ComposerHeightResult } from "./height.types";
 import { ComposerInputPresentation } from "./presentation";
 import { ComposerResizeGrip } from "./resize-grip";
 import { InlineRefBackdrop } from "./inline-ref-backdrop";
@@ -770,6 +771,7 @@ interface ComposerTextSurfaceProps {
   textReplacementKey: string;
   textInputRef: React.Ref<ComposerTextInputHandle>;
   textInputStyle: EditingTextInputProps["style"];
+  intrinsicHeight?: EditingTextInputProps["androidIntrinsicHeight"];
   readOnlyTextStyle: React.ComponentProps<typeof Text>["style"];
   placeholder: string;
   accessibilityLabel: string;
@@ -879,6 +881,12 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
         onFocus={props.onFocus}
         onBlur={props.onBlur}
         style={textInputStyle}
+        {...(Platform.OS === "android" &&
+          !props.fullscreen &&
+          props.intrinsicHeight && {
+            androidIntrinsicHeight: props.intrinsicHeight,
+            textAlignVertical: "top",
+          })}
         multiline
         submitBehavior={props.submitBehavior}
         scrollEnabled={props.scrollEnabled}
@@ -1396,6 +1404,18 @@ function shouldShowFullscreenControl(
   return compact && !readOnly && !overlayVisible && renderedLines > 2;
 }
 
+/**
+ * Android's intrinsic input height. Fork: while the grab bar is held the dragged height rules,
+ * so intrinsic sizing stands aside until release.
+ */
+function resolveIntrinsicHeight(
+  composerHeight: ComposerHeightResult,
+  draggedInputHeight: number | null,
+): EditingTextInputProps["androidIntrinsicHeight"] {
+  if (draggedInputHeight !== null || composerHeight.mode !== "intrinsic") return undefined;
+  return composerHeight.style;
+}
+
 export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
   function MessageInput(props, ref) {
     const {
@@ -1599,6 +1619,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             },
       [draggedInputHeight, measuredHeightStyle],
     );
+    const intrinsicHeight = resolveIntrinsicHeight(composerHeight, draggedInputHeight);
     const measuredComposerHeight = composerHeight.mode === "measured" ? composerHeight : undefined;
     const updateComposerHeightForText = measuredComposerHeight?.onTextChange;
     const resetComposerHeight = measuredComposerHeight?.reset;
@@ -2418,6 +2439,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             textReplacementKey={textReplacement.key}
             textInputRef={assignTextInput}
             textInputStyle={textInputStyle}
+            intrinsicHeight={intrinsicHeight}
             readOnlyTextStyle={readOnlyTextStyle}
             placeholder={placeholder ?? t("composer.placeholders.fallback")}
             accessibilityLabel={t(mode.accessibilityLabelKey)}
@@ -2457,6 +2479,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         textReplacement,
         assignTextInput,
         textInputStyle,
+        intrinsicHeight,
         readOnlyTextStyle,
         placeholder,
         t,

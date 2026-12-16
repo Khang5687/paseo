@@ -1,0 +1,645 @@
+import { useWorkspaceRowPress } from "../../../../../modules/paseo-press-feedback";
+import { memo, useCallback, useMemo, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+import { View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import {
+  SIDEBAR_CONTENT_END_INSET,
+  SIDEBAR_ROW_PADDING,
+} from "@/components/sidebar/sidebar-metrics";
+import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
+import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
+import {
+  SidebarWorkspaceContextMenu,
+  SidebarWorkspaceMenu,
+} from "@/components/sidebar/sidebar-workspace-menu";
+import {
+  resolveTrailingActionVisibility,
+  SidebarWorkspaceRowContent,
+  SidebarWorkspaceRowFrame,
+  SidebarWorkspaceTrailingActionBase,
+  SidebarWorkspaceTrailingActionOverlay,
+  SidebarWorkspaceTrailingActionSlot,
+  sidebarWorkspaceRowStyles,
+  type SidebarWorkspaceTrailingPresentation,
+  type SidebarWorkspaceTrailingSlotReservation,
+} from "@/components/sidebar/sidebar-workspace-row-content";
+import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
+import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
+import { selectWorkspaceServiceSummary } from "@/components/sidebar/workspace-meta-row";
+import {
+  SidebarWorkspaceTrailingContent,
+  useSidebarWorkspaceTrailing,
+  type SidebarWorkspaceTrailing,
+} from "@/components/sidebar/workspace-trailing";
+import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb as platformIsWeb } from "@/constants/platform";
+import { showsSidebarServiceStatus } from "@/constants/presentation";
+import { useToast } from "@/contexts/toast-context";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { useIsProjectLastOpenRow } from "@/hooks/use-is-project-last-open-row";
+import type { ToggleSidebarWorkspacePin } from "@/hooks/use-sidebar-workspace-pin";
+import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import { useWorkspaceClipboardActions } from "@/hooks/use-workspace-clipboard-actions";
+import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
+import type { HostBadgeModel } from "@/hosts/appearance";
+import { useShortcutKeys } from "@/keyboard";
+import {
+  useIsSidebarSelectionMode,
+  useIsWorkspaceBulkSelected,
+  useSidebarSelectionStore,
+  useWorkspaceSelectionPress,
+} from "@/sidebar-selection";
+import { density } from "@/styles/density";
+import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
+import type { ShortcutKey } from "@/utils/format-shortcut";
+import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
+import { useWorkspaceArchive } from "@/workspace/use-workspace-archive";
+import { useSidebarWorkspaceRename } from "@/workspace-rename";
+import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
+import type { SidebarRowModel } from "./types";
+
+export interface SidebarWorkspaceRowProps {
+  row: SidebarRowModel;
+  onToggleWorkspacePin: ToggleSidebarWorkspacePin;
+  reserveIdleStatusIndicatorSpace?: boolean;
+  drag?: () => void;
+  isDragging?: boolean;
+  dragHandleProps?: DraggableListDragHandleProps;
+}
+
+/**
+ * The one live sidebar workspace row used across every placement (pinned, project, no-project,
+ * status, flat, promoted overflow leaders, and collapsed peeks). Receives a structurally shared
+ * immutable `SidebarRowModel` and delegates accepted activation to `openWorkspace`.
+ */
+export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
+  row,
+  onToggleWorkspacePin,
+  reserveIdleStatusIndicatorSpace = true,
+  drag,
+  isDragging = false,
+  dragHandleProps,
+}: SidebarWorkspaceRowProps) {
+  const {
+    entry: workspace,
+    hostBadge,
+    project,
+    selected,
+    shortcut,
+    canPin,
+    nestingDepth,
+    childWorkspaceCount,
+  } = row;
+  const showShortcutBadge = shortcut !== null;
+  const leadingProjectName = project?.name ?? null;
+  const leadingProjectIconDataUri = project?.icon ?? null;
+
+  const { t } = useTranslation();
+  const toast = useToast();
+  const { openWorkspace } = useSidebarWorkspaceSwitch();
+  const [isHidingWorkspace, setIsHidingWorkspace] = useState(false);
+  const rename = useSidebarWorkspaceRename(workspace);
+
+  const handleOpen = useCallback(() => {
+    openWorkspace({ serverId: workspace.serverId, workspaceId: workspace.workspaceId });
+  }, [openWorkspace, workspace.serverId, workspace.workspaceId]);
+
+  const redirectAfterArchive = useCallback(() => {
+    redirectIfArchivingActiveWorkspace({
+      serverId: workspace.serverId,
+      workspaceId: workspace.workspaceId,
+      activeWorkspaceSelection: selected
+        ? { serverId: workspace.serverId, workspaceId: workspace.workspaceId }
+        : null,
+    });
+  }, [selected, workspace]);
+
+  const archiveController = useWorkspaceArchive({
+    serverId: workspace.serverId,
+    workspaceId: workspace.workspaceId,
+    workspaceKind: workspace.workspaceKind,
+    workspaceDirectory: workspace.workspaceDirectory,
+    name: workspace.name,
+    diffStat: workspace.diffStat,
+    onArchiveStarted: redirectAfterArchive,
+    onSetHiding: setIsHidingWorkspace,
+  });
+  const isArchiving =
+    workspace.archivingAt !== null || isHidingWorkspace || archiveController.isConfirming;
+  const showArchiveIndicator =
+    workspace.archivingAt !== null || archiveController.isShowingArchiveIndicator;
+
+  const handleArchive = useCallback(() => {
+    if (isArchiving) return;
+    archiveController.archive();
+  }, [archiveController, isArchiving]);
+
+  const handleSelectWorkspace = useCallback(() => {
+    useSidebarSelectionStore.getState().enter(workspace.workspaceKey);
+  }, [workspace.workspaceKey]);
+
+  const clipboard = useWorkspaceClipboardActions();
+  const handleCopyPath = useCallback(() => {
+    clipboard.copyPath(workspace);
+  }, [clipboard, workspace]);
+
+  const handleCopyBranchName = useCallback(() => {
+    clipboard.copyBranchName(workspace);
+  }, [clipboard, workspace]);
+
+  const isPinned = workspace.pinnedAt != null;
+  const handleTogglePin = useCallback(() => {
+    onToggleWorkspacePin(workspace);
+  }, [onToggleWorkspacePin, workspace]);
+  const onTogglePin = canPin ? handleTogglePin : undefined;
+
+  const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
+  const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
+    useWorkspaceReadState({
+      serverId: workspace.serverId,
+      workspaceId: workspace.workspaceId,
+      statusBucket: workspace.statusBucket,
+    });
+  const handleMarkAsRead = useCallback(() => {
+    void clearAttention().catch((error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
+    });
+  }, [clearAttention, toast]);
+  const handleMarkAsUnread = useCallback(() => {
+    void markUnread().catch((error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as unread");
+    });
+  }, [markUnread, toast]);
+
+  return (
+    <>
+      <SidebarWorkspaceRowInner
+        workspace={workspace}
+        hostBadge={hostBadge}
+        leadingProjectName={leadingProjectName}
+        leadingProjectIconDataUri={leadingProjectIconDataUri}
+        selected={selected}
+        shortcutNumber={shortcut}
+        showShortcutBadge={showShortcutBadge}
+        onPress={handleOpen}
+        isArchiving={isArchiving}
+        showArchiveIndicator={showArchiveIndicator}
+        archiveLabel={
+          workspace.archiveSaveStatus === "failed"
+            ? t("saveBeforeArchive.archiveNow")
+            : t("sidebar.workspace.actions.archive")
+        }
+        archiveStatus={showArchiveIndicator ? "pending" : "idle"}
+        archivePendingLabel={t("sidebar.workspace.actions.archiving")}
+        onSelectWorkspace={handleSelectWorkspace}
+        onArchive={handleArchive}
+        onCopyBranchName={workspace.currentBranch ? handleCopyBranchName : undefined}
+        onCopyPath={handleCopyPath}
+        onRename={rename.begin}
+        titleEditor={rename.titleEditor}
+        onMarkAsRead={hasClearableAttention ? handleMarkAsRead : undefined}
+        onMarkAsUnread={canMarkUnread ? handleMarkAsUnread : undefined}
+        archiveShortcutKeys={selected ? archiveShortcutKeys : null}
+        isPinned={isPinned}
+        onTogglePin={onTogglePin}
+        reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+        drag={drag}
+        isDragging={isDragging}
+        dragHandleProps={dragHandleProps}
+        nestingDepth={nestingDepth}
+      />
+      {rename.modal}
+      <SidebarThreadChildren
+        serverId={workspace.serverId}
+        workspaceId={workspace.workspaceId}
+        workspaceKey={workspace.workspaceKey}
+        indentLevel={nestingDepth + 1}
+        childWorkspaceCount={childWorkspaceCount}
+      />
+    </>
+  );
+});
+
+interface SidebarWorkspaceRowInnerProps {
+  workspace: SidebarWorkspaceEntry;
+  hostBadge: HostBadgeModel | null;
+  leadingProjectName: string | null;
+  leadingProjectIconDataUri: string | null;
+  selected: boolean;
+  shortcutNumber: number | null;
+  showShortcutBadge: boolean;
+  onPress: () => void;
+  isArchiving: boolean;
+  showArchiveIndicator: boolean;
+  archiveLabel?: string;
+  archiveStatus?: "idle" | "pending" | "success";
+  archivePendingLabel?: string;
+  onSelectWorkspace?: () => void;
+  onArchive?: () => void;
+  onCopyBranchName?: () => void;
+  onCopyPath?: () => void;
+  onRename?: () => void;
+  titleEditor?: ReactNode;
+  onMarkAsRead?: () => void;
+  onMarkAsUnread?: () => void;
+  archiveShortcutKeys?: ShortcutKey[][] | null;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
+  reserveIdleStatusIndicatorSpace?: boolean;
+  drag?: () => void;
+  isDragging: boolean;
+  dragHandleProps?: DraggableListDragHandleProps;
+  /** Fork: indent level under the parent thread row; 0 for a top-level row. */
+  nestingDepth: number;
+}
+
+function SidebarWorkspaceRowInner({
+  workspace,
+  hostBadge,
+  leadingProjectName,
+  leadingProjectIconDataUri,
+  selected,
+  shortcutNumber,
+  showShortcutBadge,
+  onPress,
+  isArchiving,
+  showArchiveIndicator,
+  archiveLabel,
+  archiveStatus = "idle",
+  archivePendingLabel,
+  onSelectWorkspace,
+  onArchive,
+  onCopyBranchName,
+  onCopyPath,
+  onRename,
+  titleEditor = null,
+  onMarkAsRead,
+  onMarkAsUnread,
+  archiveShortcutKeys,
+  isPinned,
+  onTogglePin,
+  reserveIdleStatusIndicatorSpace = true,
+  drag,
+  isDragging,
+  dragHandleProps,
+  nestingDepth,
+}: SidebarWorkspaceRowInnerProps) {
+  const { t } = useTranslation();
+  const isTouchPlatform = useRevealsWithoutHover();
+  const isCompact = useIsCompactFormFactor();
+  const showsServiceStatus = showsSidebarServiceStatus && !isCompact;
+  const [isHighlighted, setIsHighlighted] = useState(false);
+  const isSelectionMode = useIsSidebarSelectionMode();
+  const isBulkSelected = useIsWorkspaceBulkSelected(workspace.workspaceKey);
+  const trailing = useSidebarWorkspaceTrailing();
+  const isEditingTitle = titleEditor !== null;
+  const disableDrag = isEditingTitle || isSelectionMode;
+
+  const interaction = useLongPressDragInteraction({
+    drag: disableDrag ? undefined : drag,
+    menuController: null,
+  });
+  const {
+    role: _dragRole,
+    tabIndex: _dragTabIndex,
+    "aria-roledescription": _dragRoleDescription,
+    ...dragAttributes
+  } = dragHandleProps?.attributes ?? {};
+
+  const {
+    onPress: handleNavigatePress,
+    onPressIn: handleNavigatePressIn,
+    delayPressIn,
+    feedback,
+  } = useWorkspaceRowPress({
+    didLongPressRef: interaction.didLongPressRef,
+    onPress,
+    selected,
+  });
+
+  const { onPress: handleRowPress, onPressIn: handleRowPressIn } = useWorkspaceSelectionPress({
+    workspaceKey: workspace.workspaceKey,
+    onNavigate: handleNavigatePress,
+    onNavigatePressIn: handleNavigatePressIn,
+    onPressIn: interaction.handlePressIn,
+  });
+
+  const serviceSummary = showsServiceStatus
+    ? selectWorkspaceServiceSummary(workspace.scripts)
+    : null;
+  const rowSelected = isSelectionMode ? isBulkSelected : selected;
+  const lastOpen = useIsProjectLastOpenRow(workspace, selected);
+  // Fork: the web marks the open chat as the current page: `aria-selected` is not allowed on a
+  // button. Native keeps the selected state, which screen readers announce.
+  const accessibilityState = useMemo(() => {
+    if (isSelectionMode) return { checked: isBulkSelected };
+    return platformIsWeb ? undefined : { selected };
+  }, [isSelectionMode, isBulkSelected, selected]);
+  // Fork: desktop rows carry a grip on hover or focus; see the project header.
+  const gripLabel = t("sidebar.workspace.reorderRow", { name: workspace.name });
+  const dropdownOpenInFileManagerPath = workspace.workspaceDirectory ?? workspace.projectRootPath;
+
+  return (
+    <SidebarWorkspaceRowFrame
+      workspace={workspace}
+      isDragging={isDragging}
+      isEditingTitle={isEditingTitle}
+      isSelectionMode={isSelectionMode}
+      showArchiveIndicator={showArchiveIndicator}
+    >
+      {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
+        const showShortcut = showShortcutBadge && shortcutNumber !== null;
+        const {
+          trailingPresentation,
+          showKebab: showKebabInSlot,
+          showArchiveButton,
+          showArchivingSpinner,
+          showScrim,
+          renderSlot,
+          reserveSlotWidth,
+        } = resolveTrailingActionVisibility({
+          workspace,
+          trailing,
+          hasArchiveAction: Boolean(onArchive),
+          isHovered,
+          isTouchPlatform,
+          showShortcut,
+          isSelectionMode,
+          showArchiveIndicator,
+        });
+        const workspaceRowStyle = getSidebarWorkspaceRowStyle({
+          selected: rowSelected,
+          isHovered,
+          isDragging,
+          nestingDepth,
+        });
+        const backdrop = getSidebarRowBackdrop({
+          isDragging,
+          isHighlighted,
+          selected: rowSelected,
+          isHovered,
+        });
+        const { grip, rowActivatorRef } = sidebarRowGripParts({
+          dragHandleProps,
+          enabled: !isCompact && !disableDrag,
+          rowHovered: isHovered,
+          dragging: isDragging,
+          accessibilityLabel: gripLabel,
+          testID: `sidebar-workspace-grip-${workspace.workspaceKey}`,
+        });
+        return (
+          <View
+            {...dragAttributes}
+            {...(disableDrag ? null : dragHandleProps?.listeners)}
+            ref={rowActivatorRef}
+            style={styles.workspaceRowContainer}
+            {...hoverHandlers}
+          >
+            <SidebarWorkspaceContextMenu
+              contextMenuOpen={contextMenuOpen}
+              onContextMenuOpenChange={onContextMenuOpenChange}
+              workspace={workspace}
+              leadingProjectName={leadingProjectName}
+              hostBadgeLabel={hostBadge?.label}
+              serviceSummary={serviceSummary}
+              workspaceKey={workspace.workspaceKey}
+              onCopyPath={onCopyPath}
+              onCopyBranchName={onCopyBranchName}
+              onRename={onRename}
+              onMarkAsRead={onMarkAsRead}
+              onMarkAsUnread={onMarkAsUnread}
+              onSelectWorkspace={onSelectWorkspace}
+              onArchive={onArchive}
+              archiveLabel={archiveLabel}
+              archiveStatus={archiveStatus}
+              archivePendingLabel={archivePendingLabel}
+              archiveShortcutKeys={archiveShortcutKeys}
+              isPinned={isPinned}
+              onTogglePin={onTogglePin}
+              openInFileManagerPath={workspace.workspaceDirectory}
+              disabled={isArchiving}
+              enabled={!isEditingTitle && !isSelectionMode}
+              aria-current={!isSelectionMode && selected && platformIsWeb ? "page" : undefined}
+              aria-checked={isSelectionMode ? isBulkSelected : undefined}
+              accessibilityRole={isSelectionMode ? "checkbox" : "button"}
+              accessibilityState={accessibilityState}
+              style={workspaceRowStyle}
+              highlightStyle={isEditingTitle ? undefined : styles.workspaceRowPressed}
+              onHighlightChange={setIsHighlighted}
+              delayPressIn={delayPressIn}
+              onPressIn={isEditingTitle ? undefined : handleRowPressIn}
+              onTouchMove={isEditingTitle ? undefined : interaction.handleTouchMove}
+              onPressOut={isEditingTitle ? undefined : interaction.handlePressOut}
+              onPress={isEditingTitle ? undefined : handleRowPress}
+              testID={`sidebar-workspace-row-${workspace.workspaceKey}`}
+            >
+              <SidebarWorkspaceRowContent
+                workspace={workspace}
+                hostBadge={hostBadge}
+                leadingProjectName={leadingProjectName}
+                leadingProjectIconDataUri={leadingProjectIconDataUri}
+                serviceSummary={serviceSummary}
+                backdrop={backdrop}
+                isHovered={isHovered}
+                isLoading={false}
+                showArchiveIndicator={showArchiveIndicator}
+                isSelectionMode={isSelectionMode}
+                isBulkSelected={isBulkSelected}
+                shortcutNumber={shortcutNumber}
+                showShortcutBadge={showShortcutBadge}
+                reserveIdleStatusIndicatorSpace={reserveIdleStatusIndicatorSpace}
+                lastOpen={lastOpen && !isSelectionMode}
+                titleEditor={titleEditor}
+              >
+                {renderSlot ? (
+                  <SidebarWorkspaceActionSlot
+                    workspace={workspace}
+                    backdrop={backdrop}
+                    trailing={trailing}
+                    trailingPresentation={trailingPresentation}
+                    showKebab={showKebabInSlot}
+                    showArchiveButton={showArchiveButton}
+                    showArchivingSpinner={showArchivingSpinner}
+                    showScrim={showScrim}
+                    reserveSlotWidth={reserveSlotWidth}
+                    isPinned={isPinned}
+                    onTogglePin={onTogglePin}
+                    onCopyPath={onCopyPath}
+                    onCopyBranchName={onCopyBranchName}
+                    onRename={onRename}
+                    onMarkAsRead={onMarkAsRead}
+                    onMarkAsUnread={onMarkAsUnread}
+                    onSelectWorkspace={onSelectWorkspace}
+                    onArchive={onArchive}
+                    archiveLabel={archiveLabel}
+                    archiveStatus={archiveStatus}
+                    archivePendingLabel={archivePendingLabel}
+                    archiveShortcutKeys={archiveShortcutKeys}
+                    openInFileManagerPath={dropdownOpenInFileManagerPath}
+                  />
+                ) : null}
+              </SidebarWorkspaceRowContent>
+              {feedback}
+            </SidebarWorkspaceContextMenu>
+            {grip}
+          </View>
+        );
+      }}
+    </SidebarWorkspaceRowFrame>
+  );
+}
+
+function SidebarWorkspaceActionSlot({
+  workspace,
+  backdrop,
+  trailing,
+  trailingPresentation,
+  showKebab,
+  showArchiveButton,
+  showArchivingSpinner,
+  showScrim,
+  reserveSlotWidth,
+  isPinned,
+  onTogglePin,
+  onCopyPath,
+  onCopyBranchName,
+  onRename,
+  onMarkAsRead,
+  onMarkAsUnread,
+  onSelectWorkspace,
+  onArchive,
+  archiveLabel,
+  archiveStatus,
+  archivePendingLabel,
+  archiveShortcutKeys,
+  openInFileManagerPath,
+}: {
+  workspace: SidebarWorkspaceEntry;
+  backdrop: SidebarSurfaceBackdrop;
+  trailing: SidebarWorkspaceTrailing;
+  trailingPresentation: SidebarWorkspaceTrailingPresentation;
+  showKebab: boolean;
+  showArchiveButton: boolean;
+  showArchivingSpinner: boolean;
+  showScrim: boolean;
+  reserveSlotWidth: SidebarWorkspaceTrailingSlotReservation;
+  isPinned?: boolean;
+  onTogglePin?: () => void;
+  onCopyPath?: () => void;
+  onCopyBranchName?: () => void;
+  onRename?: () => void;
+  onMarkAsRead?: () => void;
+  onMarkAsUnread?: () => void;
+  onSelectWorkspace?: () => void;
+  onArchive?: () => void;
+  archiveLabel?: string;
+  archiveStatus?: "idle" | "pending" | "success";
+  archivePendingLabel?: string;
+  archiveShortcutKeys?: ShortcutKey[][] | null;
+  openInFileManagerPath?: string | null;
+}) {
+  const kebab = useOpenKebabMenuVisibility(showKebab);
+  return (
+    <SidebarWorkspaceTrailingActionSlot reserveWidth={reserveSlotWidth}>
+      <SidebarWorkspaceTrailingActionBase presentation={trailingPresentation}>
+        <SidebarWorkspaceTrailingContent
+          workspace={workspace}
+          trailing={trailing}
+          backdrop={backdrop}
+        />
+      </SidebarWorkspaceTrailingActionBase>
+      <SidebarWorkspaceTrailingActionOverlay
+        visible={kebab.showKebab}
+        scrimBackdrop={showScrim ? backdrop : undefined}
+        workspaceKey={workspace.workspaceKey}
+        serverId={onArchive ? workspace.serverId : undefined}
+        workspaceId={onArchive ? workspace.workspaceId : undefined}
+        onArchiveButtonPress={showArchiveButton ? onArchive : undefined}
+        showArchiveIndicator={showArchivingSpinner}
+      >
+        {kebab.showKebab && onArchive ? (
+          <SidebarWorkspaceMenu
+            {...kebab.menuProps}
+            workspaceKey={workspace.workspaceKey}
+            serverId={workspace.serverId}
+            workspaceId={workspace.workspaceId}
+            workspaceLabels={workspace.labels}
+            onCopyPath={onCopyPath}
+            onCopyBranchName={onCopyBranchName}
+            onRename={onRename}
+            onMarkAsRead={onMarkAsRead}
+            onMarkAsUnread={onMarkAsUnread}
+            onSelectWorkspace={onSelectWorkspace}
+            onArchive={onArchive}
+            archiveLabel={archiveLabel}
+            archiveStatus={archiveStatus}
+            archivePendingLabel={archivePendingLabel}
+            archiveShortcutKeys={archiveShortcutKeys}
+            isPinned={isPinned}
+            onTogglePin={onTogglePin}
+            openInFileManagerPath={openInFileManagerPath}
+          />
+        ) : null}
+      </SidebarWorkspaceTrailingActionOverlay>
+    </SidebarWorkspaceTrailingActionSlot>
+  );
+}
+
+function getSidebarWorkspaceRowStyle({
+  selected,
+  isHovered,
+  isDragging,
+  nestingDepth,
+}: {
+  selected: boolean;
+  isHovered: boolean;
+  isDragging: boolean;
+  nestingDepth: number;
+}) {
+  return [
+    styles.workspaceRow,
+    nestingDepth > 0 && sidebarWorkspaceRowStyles.rowNested(nestingDepth),
+    isHovered && styles.workspaceRowHovered,
+    selected && styles.sidebarRowSelected,
+    isDragging && styles.workspaceRowDragging,
+  ];
+}
+
+const styles = StyleSheet.create((theme) => ({
+  workspaceRowContainer: {
+    position: "relative",
+  },
+  workspaceRow: {
+    minHeight: density.rowHeight,
+    marginBottom: theme.spacing[0.5],
+    paddingVertical: SIDEBAR_ROW_PADDING,
+    paddingLeft: theme.spacing[2],
+    paddingRight: SIDEBAR_CONTENT_END_INSET,
+    borderRadius: theme.borderRadius.lg,
+    flexDirection: "column",
+    alignItems: "stretch",
+    justifyContent: "center",
+    gap: theme.spacing[1],
+    userSelect: "none",
+  },
+  workspaceRowHovered: {
+    backgroundColor: theme.colors.surfaceSidebarHover,
+  },
+  workspaceRowPressed: {
+    backgroundColor: theme.colors.surfaceSidebarSelected,
+  },
+  workspaceRowDragging: {
+    backgroundColor: theme.colors.surfaceSidebarSelected,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    transform: [{ scale: 1.02 }],
+    zIndex: 3,
+    ...theme.shadow.md,
+  },
+  sidebarRowSelected: {
+    backgroundColor: theme.colors.surfaceSidebarSelected,
+  },
+}));

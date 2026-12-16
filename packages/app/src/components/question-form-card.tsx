@@ -7,6 +7,8 @@ import {
   View,
   Text,
   Pressable,
+  ScrollView,
+  useWindowDimensions,
   type GestureResponderEvent,
   type PressableStateCallbackType,
 } from "react-native";
@@ -68,6 +70,9 @@ const IS_WEB = isWeb;
 // Native previews are uncapped: inside the option's Pressable, Android never hands a
 // drag to the preview's nested scroll, so lines past a cap would be unreachable.
 const OPTION_PREVIEW_MAX_HEIGHT = IS_WEB ? 240 : undefined;
+// The card never grows past this share of the window, so the question stays reachable and
+// Dismiss/Submit stay on screen above the composer. Its body scrolls when it is taller.
+const CARD_MAX_HEIGHT_FRACTION = 0.45;
 
 // Links are independent actions. Ignore repeat clicks so double-click text selection
 // toggles an option only once.
@@ -399,6 +404,15 @@ function QuestionText({ text }: { text: string }) {
   );
 }
 
+/** The card's frame, capped to a share of the window so its buttons never leave the screen. */
+function useCardContainerStyle() {
+  const { height: windowHeight } = useWindowDimensions();
+  return useMemo(
+    () => [styles.container, { maxHeight: windowHeight * CARD_MAX_HEIGHT_FRACTION }],
+    [windowHeight],
+  );
+}
+
 interface QuestionCardBodyProps extends QuestionFormCardProps {
   questions: QuestionFormQuestion[];
 }
@@ -413,6 +427,7 @@ function OneTapQuestionCard({
 }: QuestionCardBodyProps) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const containerStyle = useCardContainerStyle();
   const [respondingOption, setRespondingOption] = useState<number | null>(null);
   const [isDismissing, setIsDismissing] = useState(false);
   const [question] = questions;
@@ -447,8 +462,16 @@ function OneTapQuestionCard({
   }, [isResponding, onRespond]);
 
   return (
-    <View style={styles.container} testID="question-form-card">
-      <QuestionText text={question.question} />
+    <View style={containerStyle} testID="question-form-card">
+      <ScrollView
+        style={styles.body}
+        contentContainerStyle={styles.bodyContent}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        testID="question-form-body"
+      >
+        <QuestionText text={question.question} />
+      </ScrollView>
       <View style={actionsStyle} accessibilityLabel={question.question}>
         {question.options.map((option, optIndex) => (
           <OneTapOptionButton
@@ -527,6 +550,7 @@ function QuestionForm({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
+  const containerStyle = useCardContainerStyle();
 
   // Picks start from the host's draft, so a box half filled on another device opens the same.
   const [initial] = useState(() => questionFormFromDraft(permission.request.draftAnswers));
@@ -781,7 +805,7 @@ function QuestionForm({
     );
 
   return (
-    <View style={styles.container} testID="question-form-card">
+    <View style={containerStyle} testID="question-form-card">
       <QuestionNav
         questions={questions}
         activeIndex={resolvedActiveQuestionIndex}
@@ -789,55 +813,64 @@ function QuestionForm({
         isResponding={isResponding}
         onSelect={handleSelectQuestion}
       />
-      <QuestionText text={activeQuestion.question} />
+      <ScrollView
+        key={resolvedActiveQuestionIndex}
+        style={styles.body}
+        contentContainerStyle={styles.bodyContent}
+        nestedScrollEnabled
+        keyboardShouldPersistTaps="handled"
+        testID="question-form-body"
+      >
+        <QuestionText text={activeQuestion.question} />
 
-      <View key={activeQuestion.question} style={styles.questionBlock}>
-        {activeQuestion.options.length > 0 ? (
-          <View style={styles.optionsWrap} {...optionsGroupAccessibility}>
-            {activeQuestion.options.map((opt, optIndex) => (
-              <QuestionOptionRow
-                key={opt.label}
-                qIndex={resolvedActiveQuestionIndex}
-                optIndex={optIndex}
-                option={opt}
-                isSelected={selected.has(optIndex)}
-                multiSelect={activeQuestion.multiSelect}
-                isResponding={isResponding}
-                onToggle={toggleOption}
-              />
-            ))}
-          </View>
-        ) : null}
-        {showTextInput ? (
-          <QuestionOtherInput
-            qIndex={resolvedActiveQuestionIndex}
-            inputRef={otherInputRef}
-            accessibilityLabel={activeQuestion.question}
-            value={otherText}
-            placeholder={getQuestionInputPlaceholder({
-              question: activeQuestion,
-              answerPlaceholder: t("message.question.answerPlaceholder"),
-              otherPlaceholder: t("message.question.otherPlaceholder"),
-            })}
-            isResponding={isResponding}
-            onChange={setOtherText}
-            onSubmit={handlePrimaryAction}
-          />
-        ) : null}
-        {client ? (
-          <View style={styles.filesRow}>
-            <AttachFilesButton
-              client={client}
-              files={activeFiles}
-              onChange={setActiveFiles}
-              testID={`question-form-attach-${resolvedActiveQuestionIndex}`}
+        <View key={activeQuestion.question} style={styles.questionBlock}>
+          {activeQuestion.options.length > 0 ? (
+            <View style={styles.optionsWrap} {...optionsGroupAccessibility}>
+              {activeQuestion.options.map((opt, optIndex) => (
+                <QuestionOptionRow
+                  key={opt.label}
+                  qIndex={resolvedActiveQuestionIndex}
+                  optIndex={optIndex}
+                  option={opt}
+                  isSelected={selected.has(optIndex)}
+                  multiSelect={activeQuestion.multiSelect}
+                  isResponding={isResponding}
+                  onToggle={toggleOption}
+                />
+              ))}
+            </View>
+          ) : null}
+          {showTextInput ? (
+            <QuestionOtherInput
+              qIndex={resolvedActiveQuestionIndex}
+              inputRef={otherInputRef}
+              accessibilityLabel={activeQuestion.question}
+              value={otherText}
+              placeholder={getQuestionInputPlaceholder({
+                question: activeQuestion,
+                answerPlaceholder: t("message.question.answerPlaceholder"),
+                otherPlaceholder: t("message.question.otherPlaceholder"),
+              })}
+              isResponding={isResponding}
+              onChange={setOtherText}
+              onSubmit={handlePrimaryAction}
             />
-            <AnswerFileList files={activeFiles} onRemove={removeActiveFile} />
-          </View>
-        ) : null}
-      </View>
+          ) : null}
+          {client ? (
+            <View style={styles.filesRow}>
+              <AttachFilesButton
+                client={client}
+                files={activeFiles}
+                onChange={setActiveFiles}
+                testID={`question-form-attach-${resolvedActiveQuestionIndex}`}
+              />
+              <AnswerFileList files={activeFiles} onRemove={removeActiveFile} />
+            </View>
+          ) : null}
+        </View>
 
-      {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+        {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+      </ScrollView>
 
       <View style={actionsContainerStyle}>
         {canSendWhatIHave ? (
@@ -898,6 +931,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[3],
     backgroundColor: theme.colors.surface1,
     borderColor: theme.colors.border,
+  },
+  body: {
+    flexShrink: 1,
+    minHeight: 0,
+  },
+  bodyContent: {
+    gap: theme.spacing[3],
   },
   questionBlock: {
     gap: theme.spacing[2],

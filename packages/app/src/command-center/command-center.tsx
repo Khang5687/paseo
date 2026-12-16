@@ -121,7 +121,8 @@ import {
   type CommandCenterListMetrics,
 } from "./list-metrics";
 import { COMMAND_CENTER_SCOPE, useCommandCenterContributions } from "./provider";
-import { createWorkspaceRanker } from "./workspace-search";
+import { createWorkspaceRanker, type WorkspaceVisitOrder } from "./workspace-search";
+import { workspaceMruStore } from "@/workspace-switcher/mru";
 import {
   joinSubtitleParts,
   moveForArrowKey,
@@ -769,6 +770,15 @@ function workspaceResultId(workspace: WorkspaceRef | null): string | null {
   return workspace ? `workspace:${workspace.serverId}:${workspace.workspaceId}` : null;
 }
 
+/** The workspaces this device visited, most recent first. */
+function useWorkspaceVisitOrder(): WorkspaceVisitOrder {
+  return useSyncExternalStore(
+    workspaceMruStore.subscribe,
+    workspaceMruStore.getOrder,
+    workspaceMruStore.getOrder,
+  );
+}
+
 /**
  * Archived with nothing typed lists the archive rather than searching it, and lands whole: its
  * skeleton holds until every list has answered once, then the whole list paints at once. A list
@@ -946,6 +956,7 @@ function useCommandCenterState(
   useHoldArchivedAgentHead(activeWorkspace);
   const workspaceRows = useWorkspaceRows(open);
   const [rankWorkspaces] = useState(createWorkspaceRanker);
+  const visitOrder = useWorkspaceVisitOrder();
   const currentWorkspaceId = workspaceResultId(activeWorkspace);
   const {
     entries: fileSearchEntries,
@@ -984,6 +995,7 @@ function useCommandCenterState(
             sublist: activeSublist,
             query: deferredQuery,
             rankWorkspaces,
+            visitOrder,
             workspaces: workspaceRows.active,
             archived: archivedRows,
             archivedPreview,
@@ -1018,6 +1030,7 @@ function useCommandCenterState(
       files,
       open,
       rankWorkspaces,
+      visitOrder,
       showAll,
       showBackground,
       snapshot.contributions,

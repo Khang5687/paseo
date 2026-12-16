@@ -261,6 +261,9 @@ export const ko: TranslationResources = {
       removeBrowserElement: "브라우저 요소 첨부 제거",
       openReview: "리뷰 첨부 열기",
       removeReview: "리뷰 첨부 제거",
+      kindImage_one: "이미지 {{count}}개",
+      kindImage_other: "이미지 {{count}}개",
+      untitledImage: "이미지",
     },
     photoEditor: {
       title: "사진 {{number}}",

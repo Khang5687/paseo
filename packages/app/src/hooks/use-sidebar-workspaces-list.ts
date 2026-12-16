@@ -4,13 +4,13 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
-import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import { useWorkspaceStructure } from "@/stores/session-store-hooks";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
+import { workspaceEqualityFns } from "@/stores/session-store-hooks/selectors";
 import {
   createSidebarWorkspacePlacementSelector,
   computeSidebarOrderUpdates,
@@ -18,14 +18,11 @@ import {
   deriveProjectActivity,
   listProjectStatusChats,
   type ProjectStatusChat,
-  deriveProjectStatus,
   deriveSidebarLoadingState,
   type ProjectStatusCounts,
   sameProjectStatusCounts,
   type ProjectStatusSession,
-  type ProjectStatusSummary,
   type SidebarProjectEntry,
-  type SidebarWorkspaceEntry,
   type SidebarWorkspacePlacement,
 } from "./sidebar-workspaces-view-model";
 import { resolveQuietProjectKeys } from "@/components/sidebar/quiet-projects";
@@ -57,51 +54,8 @@ export {
 } from "./sidebar-workspaces-view-model";
 
 /**
- * Aggregate status for a project's workspaces, for the collapsed project row.
- *
- * `SidebarProjectEntry` is structural — it carries workspace identity but no status — and
- * `ProjectBlock` is memoized on that stable reference, so the row can't learn about a
- * child's status without its own subscription. Compared by value, so status churn in a
- * project only re-renders the row when the aggregate actually moves.
- *
- * Pass `enabled: false` while the project is expanded: the child rows show their own dots
- * and the selector is pure cost.
- */
-export function useSidebarProjectStatus(input: {
-  workspaces: readonly SidebarWorkspacePlacement[];
-  enabled: boolean;
-}): ProjectStatusSummary | null {
-  const { workspaces, enabled } = input;
-  const pendingCreateAttempts = useStoreWithEqualityFn(
-    useCreateFlowStore,
-    (state) => state.pendingByDraftId,
-    workspaceEqualityFns.deep,
-  );
-
-  const selector = useCallback(
-    (state: { sessions: Record<string, ProjectStatusSession | undefined> }) => {
-      if (!enabled) return null;
-      return deriveProjectStatus({
-        workspaces,
-        sessions: state.sessions,
-        pendingCreateAttempts,
-      });
-    },
-    [enabled, pendingCreateAttempts, workspaces],
-  );
-
-  return useStoreWithEqualityFn(useSessionStore, selector, sameProjectStatus);
-}
-
-function sameProjectStatus(a: ProjectStatusSummary | null, b: ProjectStatusSummary | null) {
-  if (a === null || b === null) return a === b;
-  return a.bucket === b.bucket && a.waiting === b.waiting;
-}
-
-/**
  * How many of a project's workspaces sit in each dotted status, for the project strip's dots.
- * Same subscription shape as `useSidebarProjectStatus`: compared by value, so the strip entry
- * re-renders only when a count moves.
+ * Compared by value, so the strip entry re-renders only when a count moves.
  */
 export function useSidebarProjectStatusCounts(
   workspaces: readonly SidebarWorkspacePlacement[],

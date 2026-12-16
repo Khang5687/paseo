@@ -84,7 +84,7 @@ A project with no chat activity for 3 days folds into "More": on the rail, on th
 - **Never folds by age:** a project with a workspace waiting on you, the project of the open workspace, a project with a pinned workspace, and a project the filter picked. When every awake project would fold, none does.
 - **Time** is read hourly (`useQuietProjectKeys`), so a project folds within an hour of crossing 3 days. A snooze's end adds one exact tick, so a snoozed project comes back on the minute.
 - **One toggle.** "More" opens on the rail, the chips and the list together (`useSidebarQuietFoldStore`, not persisted, so quiet projects start folded each launch). Opened projects list after the ones that show and don't drag on the rail. Opening it on the chip row scrolls the row so "More" and the first opened chip, which sit on different lines, both show; when both do not fit, the opened chip shows whole and "More" only in part. Without the scroll the opened chips land past the right edge.
-- **One count.** The strip and the list fold from the same projects (`displayProjects` in `sidebar-model.tsx`), so the chip and the list's "More" row show the same number.
+- **One count.** The strip and the list fold from the same projects (`displayProjects` in `sidebar/workspaces/internal/model-provider.tsx`), so the chip and the list's "More" row show the same number.
 - **Digits** count the projects that show first, then the quiet ones, matching the rail.
 - The list folds only in project grouping with no project filter. Status grouping has no project rows to fold.
 

@@ -4,7 +4,7 @@ import {
   resolveProjectLastChat,
 } from "@/components/sidebar/project-last-chat";
 import { resolveProjectStripShortcutKeys } from "@/components/sidebar/project-strip-model";
-import { useSidebarDisplayModel, useSidebarModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarDisplayModel, useSidebarModel } from "@/components/sidebar/workspaces/model";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";

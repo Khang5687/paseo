@@ -28,7 +28,7 @@ import { DraggableList, DraggableListHandle } from "@/components/draggable-list"
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { resolveProjectLastChat } from "@/components/sidebar/project-last-chat";
-import { useSidebarDisplayModel } from "@/components/sidebar/sidebar-model";
+import { useSidebarDisplayModel } from "@/components/sidebar/workspaces/model";
 import { SidebarWorkspaceShortcutBadge } from "@/components/sidebar/sidebar-workspace-row-content";
 import {
   ContextMenu,

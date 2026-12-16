@@ -1134,13 +1134,18 @@ function normalizeUserMessageText(
   return { chunk: normalized.chunk, hasContent: true };
 }
 
-function findSteeredAssistantIndex(
+function findContinuedAssistantIndex(
   items: StreamItem[],
   messageId: string,
   turnId: string | undefined,
 ): number {
   let index = items.length - 1;
-  while (items[index]?.kind === "user_message") {
+  // Skip rows recorded mid-stream: a steer (user row) or a notice (notification/plugin).
+  while (
+    items[index]?.kind === "user_message" ||
+    items[index]?.kind === "notification" ||
+    items[index]?.kind === "plugin"
+  ) {
     index -= 1;
   }
   const candidate = items[index];
@@ -1177,7 +1182,7 @@ function appendAssistantMessage(
     index = lastIndex;
   } else if (source === "live") {
     if (messageId !== undefined) {
-      index = findSteeredAssistantIndex(state, messageId, turnId);
+      index = findContinuedAssistantIndex(state, messageId, turnId);
     } else if (
       last?.kind === "user_message" &&
       state[lastIndex - 1]?.kind === "assistant_message"
@@ -2127,7 +2132,7 @@ function getTailAssistantResumeIndex(params: {
     return tail.length - 1;
   }
   return source === "live" && event.type === "timeline" && messageId !== undefined
-    ? findSteeredAssistantIndex(tail, messageId, event.turnId)
+    ? findContinuedAssistantIndex(tail, messageId, event.turnId)
     : -1;
 }
 

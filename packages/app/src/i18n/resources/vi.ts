@@ -262,6 +262,9 @@ export const vi: TranslationResources = {
       removeBrowserElement: "Gỡ phần tử trình duyệt đính kèm",
       openReview: "Mở review đính kèm",
       removeReview: "Gỡ review đính kèm",
+      kindImage_one: "{{count}} ảnh",
+      kindImage_other: "{{count}} ảnh",
+      untitledImage: "Ảnh",
     },
     photoEditor: {
       title: "Ảnh {{number}}",

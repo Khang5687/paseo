@@ -53,6 +53,14 @@ export function busyReasons({ agents, workspaces, schedules }) {
   return reasons;
 }
 
+function readLegacyCredential(paseoHome) {
+  try {
+    return readFileSync(path.join(paseoHome, "local-credential"), "utf8").trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function fetchPages(fetchPage) {
   const entries = [];
   let cursor;
@@ -70,21 +78,26 @@ async function loadState({ modules, home }) {
   const { createHostClient } = await load("@getpaseo/client/node");
   const control = await load("@getpaseo/server/daemon-control");
   const paseoHome = home ?? control.resolvePaseoHome(process.env);
-  const { listen } = await control.waitForDaemonReady(paseoHome, { timeoutMs: 10_000 });
+  // The modules are the release about to start; the daemon asked is the one running now, which
+  // may be older. A daemon with owner IPC publishes `ownerEndpoint` and needs no password; an
+  // older one takes its per-run local-credential file (`legacyLocalCredential` in clients with
+  // owner IPC, the `localCredential` callback in older ones).
+  const { listen, ownerEndpoint } = await control.waitForDaemonReady(paseoHome, {
+    timeoutMs: 10_000,
+  });
   let clientId = "cid_fork_daemon_swap";
   try {
     clientId = readFileSync(path.join(paseoHome, "cli-client-id"), "utf8").trim() || clientId;
   } catch {}
-  const password = process.env.PASEO_PASSWORD || undefined;
-  const client = createHostClient(listen, {
+  const password = ownerEndpoint ? undefined : process.env.PASEO_PASSWORD || undefined;
+  const legacyCredential = ownerEndpoint || password ? undefined : readLegacyCredential(paseoHome);
+  const client = createHostClient(ownerEndpoint ?? listen, {
     clientId,
     clientType: "cli",
-    ...(password
-      ? { password }
-      : {
-          localCredential: () =>
-            control.readLocalCredentialForTarget(paseoHome, listen) ?? undefined,
-        }),
+    ...(password ? { password } : {}),
+    ...(legacyCredential
+      ? { legacyLocalCredential: legacyCredential, localCredential: () => legacyCredential }
+      : {}),
     connectTimeoutMs: 10_000,
     reconnect: { enabled: false },
   });

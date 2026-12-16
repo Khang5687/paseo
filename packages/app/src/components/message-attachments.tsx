@@ -1,0 +1,112 @@
+import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import {
+  getAgentAttachmentPillContent,
+  getFilePillContent,
+} from "@/attachments/attachment-pill-content";
+import { getFileNameFromPath } from "@/attachments/utils";
+import { getSentWorkspaceFileSubtitle } from "@/attachments/workspace-file";
+import { useDaemonUploadedImages } from "@/attachments/use-daemon-uploaded-image";
+import { CompactAttachments, type AttachmentEntry } from "@/components/compact-attachments";
+import { contentEntry, fileKind, imageEntry } from "@/components/compact-attachments/entries";
+import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
+
+function isDaemonUpload(image: UserMessageImageAttachment): image is DaemonUploadedImageAttachment {
+  return image.storageType === "daemon-upload";
+}
+
+/** A sent message's images and attachments: see `CompactAttachments`. */
+export function CompactMessageAttachments({
+  images,
+  attachments,
+  hostFiles = NO_HOST_FILES,
+  client,
+  serverId,
+  availableWidth,
+}: {
+  images: readonly UserMessageImageAttachment[];
+  attachments: readonly AgentAttachment[];
+  /**
+   * Fork: the non-image files the host saved for the message, known by path alone. Shown when
+   * this client has no local attachments for it, as after a reload or on another device.
+   */
+  hostFiles?: readonly UserMessageAttachmentFile[];
+  client?: DaemonClient | null;
+  serverId?: string;
+  /** The room the line has inside the message's bubble; null until it is measured. */
+  availableWidth: number | null;
+}) {
+  const { t } = useTranslation();
+  const uploads = useMemo(() => images.filter(isDaemonUpload), [images]);
+  const downloaded = useDaemonUploadedImages({ images: uploads, client, serverId });
+  const entries = useMemo(() => {
+    const downloadedById = new Map(uploads.map((upload, i) => [upload.id, downloaded[i]]));
+    const openLabel = t("composer.attachments.openImage");
+    const untitled = t("composer.attachments.untitledImage");
+    const imageEntries = images.map((image): AttachmentEntry => {
+      const metadata = isDaemonUpload(image) ? (downloadedById.get(image.id) ?? null) : image;
+      return imageEntry({
+        key: `image:${image.id}`,
+        metadata,
+        fileName: image.fileName,
+        mimeType: image.mimeType,
+        untitled,
+        open: metadata ? { type: "image", metadata } : null,
+        openLabel,
+        onRemove: null,
+        removeLabel: "",
+      });
+    });
+    const attachmentEntries = attachments.map((attachment, index) =>
+      sentAttachmentEntry(attachment, index, t),
+    );
+    const hostFileEntries = hostFiles.map((file) => hostFileEntry(file, t));
+    return [...imageEntries, ...attachmentEntries, ...hostFileEntries];
+  }, [attachments, downloaded, hostFiles, images, t, uploads]);
+  return <CompactAttachments entries={entries} availableWidth={availableWidth} />;
+}
+
+const NO_HOST_FILES: readonly UserMessageAttachmentFile[] = [];
+
+function hostFileEntry(file: UserMessageAttachmentFile, t: TFunction): AttachmentEntry {
+  const content = getFilePillContent(getFileNameFromPath(file.path) ?? file.path, t);
+  return contentEntry({
+    key: `host-file:${file.path}`,
+    content,
+    kind: fileKind(content.title, content.subtitle),
+    open: null,
+    openLabel: content.title,
+    onRemove: null,
+    removeLabel: "",
+  });
+}
+
+function sentAttachmentEntry(
+  attachment: AgentAttachment,
+  index: number,
+  t: TFunction,
+): AttachmentEntry {
+  const pill = getAgentAttachmentPillContent(attachment, t);
+  const key = `${attachment.type}:${"number" in attachment ? attachment.number : index}`;
+  const closed = { open: null, openLabel: pill.title, onRemove: null, removeLabel: "" };
+  // A workspace file reads as it did in the draft: its type, with its path for the list.
+  const path = attachment.type === "text" ? getSentWorkspaceFileSubtitle(attachment) : null;
+  if (path) {
+    const kind = fileKind(pill.title);
+    const type = kind.type === "file" ? kind.fileType : "";
+    return contentEntry({ key, content: { ...pill, subtitle: path }, type, kind, ...closed });
+  }
+  if (attachment.type === "text") {
+    const type = attachment.externalResource?.identifier.trim();
+    return contentEntry({ key, content: pill, type, ...closed });
+  }
+  const kind =
+    attachment.type === "uploaded_file"
+      ? fileKind(pill.title, pill.subtitle)
+      : { type: "other" as const, name: pill.title };
+  return contentEntry({ key, content: pill, kind, ...closed });
+}

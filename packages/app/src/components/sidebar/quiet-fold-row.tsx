@@ -5,7 +5,6 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { useSidebarDisplayModel } from "@/components/sidebar/sidebar-model";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import type { Theme } from "@/styles/theme";
@@ -18,17 +17,14 @@ const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMute
 /**
  * The project list's "More" row: it sits after the projects that show and opens or closes the
  * quiet ones (no chat activity for 3 days). Opened, they list above it, at the end of the list.
+ * `count` and `open` come from the sidebar projection, which renders the row only when it folds.
  */
-export function SidebarQuietFoldRow() {
+export function SidebarQuietFoldRow({ count, open }: { count: number; open: boolean }) {
   const { t } = useTranslation();
-  const { listQuietCount } = useSidebarDisplayModel();
-  const open = useSidebarQuietFoldStore((state) => state.open);
   const toggle = useSidebarQuietFoldStore((state) => state.toggle);
   const [hovered, setHovered] = useState(false);
   const handlePointerEnter = useCallback(() => setHovered(true), []);
   const handlePointerLeave = useCallback(() => setHovered(false), []);
-
-  if (listQuietCount === 0) return null;
 
   return (
     <View onPointerEnter={handlePointerEnter} onPointerLeave={handlePointerLeave}>
@@ -44,7 +40,7 @@ export function SidebarQuietFoldRow() {
           <ThemedEllipsis size={14} uniProps={mutedIconMapping} />
         </View>
         <Text style={styles.label} numberOfLines={1}>
-          {t("sidebar.projectStrip.quietMore", { count: listQuietCount })}
+          {t("sidebar.projectStrip.quietMore", { count })}
         </Text>
         {open ? (
           <ThemedChevronDown size={14} uniProps={mutedIconMapping} />

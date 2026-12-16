@@ -15,7 +15,7 @@ import { cdp, page } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { CoreActionsProvider } from "@/core-actions";
 import { SidebarProjectChipRow } from "@/components/sidebar/project-strip";
-import { SidebarModelProvider } from "@/components/sidebar/sidebar-model";
+import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
 import { ToastProvider } from "@/contexts/toast-context";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
@@ -38,6 +38,13 @@ vi.mock(
   "@/components/ui/scroll-view",
   async () => await import("@/components/ui/scroll-view.native"),
 );
+
+// The native scroll view imports the mobile panels, whose provider imports the switch cover, whose
+// stores reach the mocked scroll view again: the mock above would wait on itself. The web provider
+// renders no switch cover, so this test never uses it.
+vi.mock("@/mobile-panels/switch-cover", () => ({
+  WorkspaceSwitchProvider: ({ children }: { children: ReactNode }) => children,
+}));
 
 // The sidebar's swipe-to-close pan takes touch pointers only, on a device with a touch screen.
 vi.mock("@/hooks/pointer-capabilities", async (importOriginal) => ({
