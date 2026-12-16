@@ -182,8 +182,8 @@ export function PhoneTerminalDrawer({
 /** The folded sheet: the active terminal's last printed line. Tap or drag up to open it. */
 function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand: () => void }) {
   const { t } = useTranslation();
-  const { serverId } = usePaneContext();
-  const client = useHostRuntimeClient(serverId);
+  const { workspace } = usePaneContext();
+  const client = useHostRuntimeClient(workspace.serverId);
   const terminalId = drawer.activeTerminalId;
   const [line, setLine] = useState("");
 

@@ -133,6 +133,19 @@ export const SpeechSettingsSchema = z
         // COMPAT(voiceTraceAudio): added after v0.18.1; older daemons omit it.
         // `false` stops saving each voice turn's audio next to the voice trace.
         traceAudio: z.boolean().optional(),
+        // COMPAT(voiceCleanup): added after v0.21.5; older daemons omit it.
+        // "Clean up my words" for voice mode and dictation. The key lives in the daemon
+        // environment; `hasApiKey` says whether the daemon found it.
+        cleanup: z
+          .object({
+            enabled: z.boolean(),
+            provider: z.string(),
+            model: z.string(),
+            timeoutMs: z.number(),
+            hasApiKey: z.boolean(),
+          })
+          .passthrough()
+          .optional(),
       })
       .passthrough(),
   })
@@ -233,6 +246,14 @@ export const SpeechSettingsPatchSchema = z
         wakeWord: z.boolean().nullable().optional(),
         wakeWordThreshold: z.number().nullable().optional(),
         traceAudio: z.boolean().nullable().optional(),
+        cleanup: z
+          .object({
+            enabled: z.boolean().nullable().optional(),
+            model: z.string().nullable().optional(),
+            timeoutMs: z.number().nullable().optional(),
+          })
+          .passthrough()
+          .optional(),
       })
       .passthrough()
       .optional(),

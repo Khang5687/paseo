@@ -180,6 +180,10 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
     (sideHelperModel: string) => saveSwitch({ voiceMode: { sideHelperModel } }),
     [saveSwitch],
   );
+  const setCleanupEnabled = useCallback(
+    (enabled: boolean) => saveSwitch({ voiceMode: { cleanup: { enabled } } }),
+    [saveSwitch],
+  );
   const openSheet = useCallback((siteId: SpeechSiteId) => {
     setSheet((current) => ({
       siteId,
@@ -313,6 +317,11 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
               onChange={setSideHelperModel}
             />
           ) : null}
+          <CleanupRow
+            serverId={serverId}
+            cleanup={features.voiceMode.cleanup}
+            onChange={setCleanupEnabled}
+          />
           {siteRow("voiceMode.stt", t("settings.voice.sites.voiceModeStt"))}
           {siteRow("voiceMode.tts", t("settings.voice.sites.voiceModeTts"))}
         </SettingsCard>
@@ -369,6 +378,38 @@ function WakeWordRow({
       value={value}
       onChange={onChange}
       testID="voice-wake-word"
+    />
+  );
+}
+
+/**
+ * "Clean up my words": voice mode and the message box mic. Hidden on hosts that predate it; the
+ * hint says when the host has no Mistral key, since the words then go as heard.
+ */
+function CleanupRow({
+  serverId,
+  cleanup,
+  onChange,
+}: {
+  serverId: string;
+  cleanup: { enabled: boolean; hasApiKey: boolean } | undefined;
+  onChange: (value: boolean) => void;
+}) {
+  const { t } = useTranslation();
+  const supported = useHostFeature(serverId, "voiceCleanup");
+  if (!supported || !cleanup) return null;
+  return (
+    <FeatureSwitchRow
+      label={t("settings.voice.voiceMode.cleanup")}
+      hint={
+        cleanup.hasApiKey
+          ? t("settings.voice.voiceMode.cleanupHint")
+          : t("settings.voice.voiceMode.cleanupNoKeyHint")
+      }
+      envVar={undefined}
+      value={cleanup.enabled}
+      onChange={onChange}
+      testID="voice-cleanup"
     />
   );
 }

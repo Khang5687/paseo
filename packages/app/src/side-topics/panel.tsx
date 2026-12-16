@@ -157,7 +157,8 @@ function BtwPanel() {
   const { t } = useTranslation();
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
-  const { serverId, target, closeCurrentTab } = usePaneContext();
+  const { workspace, target, closeCurrentTab } = usePaneContext();
+  const { serverId } = workspace;
   invariant(target.kind === "btw", "BtwPanel requires a btw target");
   const { agentId } = target;
   const topics = useAgentSideTopics(serverId, agentId);

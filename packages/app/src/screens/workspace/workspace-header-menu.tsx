@@ -33,12 +33,13 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
-import { useActiveWorkspaceArchive } from "@/hooks/use-active-workspace-archive";
 import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import { useShortcutKeys } from "@/keyboard";
+import { useWorkspaceArchiveAction } from "@/workspace/use-workspace-archive-action";
+import type { WorkspaceRef } from "@/workspace/ref";
 import {
   getTerminalProfileIcon,
   resolveTerminalProfiles,
@@ -111,8 +112,7 @@ export interface WorkspaceHeaderWorkspaceActions {
 }
 
 interface WorkspaceHeaderChatMenuInput {
-  normalizedServerId: string;
-  normalizedWorkspaceId: string;
+  workspace: WorkspaceRef;
   activeChat: SpendMenuChat | null;
 }
 
@@ -131,30 +131,24 @@ interface WorkspaceHeaderChatMenu {
 
 /** What the header's chat menu needs outside its content: its pages and its rename dialog. */
 function useWorkspaceHeaderChatMenu({
-  normalizedServerId,
-  normalizedWorkspaceId,
+  workspace: { serverId, workspaceId: routeWorkspaceId },
   activeChat,
 }: WorkspaceHeaderChatMenuInput): WorkspaceHeaderChatMenu {
-  const fields = useWorkspaceFields(normalizedServerId, normalizedWorkspaceId, (workspace) => ({
+  const fields = useWorkspaceFields(serverId, routeWorkspaceId, (workspace) => ({
     id: workspace.id,
     labels: workspace.labels ?? NO_LABELS,
     workspaceDirectory: workspace.workspaceDirectory,
   }));
   const workspaceId = fields?.id ?? null;
   const labelTarget = useMemo(
-    () =>
-      fields
-        ? { serverId: normalizedServerId, workspaceId: fields.id, labels: fields.labels }
-        : null,
-    [fields, normalizedServerId],
+    () => (fields ? { serverId, workspaceId: fields.id, labels: fields.labels } : null),
+    [fields, serverId],
   );
   const { pages, archivedAgentsTrigger } = useChatMenuPages(labelTarget);
-  const threadAgentId = useThreadRootAgentId(normalizedServerId, workspaceId ?? undefined);
+  const threadAgentId = useThreadRootAgentId(serverId, workspaceId ?? undefined);
   const chat = useMemo(
-    () =>
-      activeChat ??
-      (threadAgentId ? { serverId: normalizedServerId, agentId: threadAgentId } : null),
-    [activeChat, normalizedServerId, threadAgentId],
+    () => activeChat ?? (threadAgentId ? { serverId, agentId: threadAgentId } : null),
+    [activeChat, serverId, threadAgentId],
   );
   const resolveChat = useCallback(() => chat, [chat]);
   const rename = useChatRename(resolveChat, "workspace-header-rename-chat-modal");
@@ -249,7 +243,8 @@ function WorkspaceHeaderChatMenuItems({
     actions.dispatch("paseo/workspace.rename");
   }, [actions]);
 
-  const { canArchive, archive } = useActiveWorkspaceArchive();
+  const archiveTarget = useMemo(() => ({ serverId, workspaceId }), [serverId, workspaceId]);
+  const { canArchive, archive } = useWorkspaceArchiveAction(archiveTarget);
   const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
   const archiveLabel = fields?.archiveSaveFailed
     ? t("saveBeforeArchive.archiveNow")
@@ -318,24 +313,18 @@ function workspaceHeaderMenuButtonStyle({
  * same rows as the sidebar row's menu (owner decisions Q468-Q474).
  */
 export interface WorkspaceHeaderMenuDesktopProps extends WorkspaceHeaderWorkspaceActions {
-  normalizedServerId: string;
-  normalizedWorkspaceId: string;
+  workspace: WorkspaceRef;
   /** The chat in the active tab: This chat acts on it. */
   activeChat: SpendMenuChat | null;
 }
 
 export function WorkspaceHeaderMenuDesktop({
-  normalizedServerId,
-  normalizedWorkspaceId,
+  workspace,
   activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuDesktopProps) {
   const { t } = useTranslation();
-  const chatMenu = useWorkspaceHeaderChatMenu({
-    normalizedServerId,
-    normalizedWorkspaceId,
-    activeChat,
-  });
+  const chatMenu = useWorkspaceHeaderChatMenu({ workspace, activeChat });
   return (
     <>
       <DropdownMenu>
@@ -356,7 +345,7 @@ export function WorkspaceHeaderMenuDesktop({
           {chatMenu.workspaceId ? (
             <WorkspaceHeaderChatMenuItems
               {...workspaceActions}
-              serverId={normalizedServerId}
+              serverId={workspace.serverId}
               workspaceId={chatMenu.workspaceId}
               workspaceDirectory={chatMenu.workspaceDirectory}
               chat={chatMenu.chat}
@@ -405,8 +394,7 @@ function HeaderMenuProfileItem({
 export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDesktopProps {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
-  normalizedServerId: string;
-  normalizedWorkspaceId: string;
+  workspace: WorkspaceRef;
   scripts: UseWorkspaceScriptsMenuPagesInput;
   showCreateBrowserTab: boolean;
   createTerminalDisabled: boolean;
@@ -426,8 +414,7 @@ export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDeskt
  * while a running service is unhealthy.
  */
 export function WorkspaceHeaderMenuMobile({
-  normalizedServerId,
-  normalizedWorkspaceId,
+  workspace,
   scripts,
   showCreateBrowserTab,
   createTerminalDisabled,
@@ -440,6 +427,7 @@ export function WorkspaceHeaderMenuMobile({
   activeChat,
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
+  const { serverId, workspaceId } = workspace;
   const paneId = pane?.id;
   const handleCreateBrowser = useCallback(
     () => onCreateBrowser({ paneId }),
@@ -452,22 +440,18 @@ export function WorkspaceHeaderMenuMobile({
   const { t } = useTranslation();
   const router = useRouter();
   const triggerStyle = useIconButtonChromeStyle({ size: "large" });
-  const { config } = useDaemonConfig(normalizedServerId);
+  const { config } = useDaemonConfig(serverId);
   const profiles = useMemo(
     () => resolveTerminalProfiles(config?.terminalProfiles),
     [config?.terminalProfiles],
   );
 
   const handleEditProfiles = useCallback(() => {
-    router.push(buildSettingsHostSectionRoute(normalizedServerId, "terminals") as Href);
-  }, [normalizedServerId, router]);
-  const chatMenu = useWorkspaceHeaderChatMenu({
-    normalizedServerId,
-    normalizedWorkspaceId,
-    activeChat,
-  });
+    router.push(buildSettingsHostSectionRoute(serverId, "terminals") as Href);
+  }, [serverId, router]);
+  const chatMenu = useWorkspaceHeaderChatMenu({ workspace, activeChat });
   const scriptsMenu = useWorkspaceScriptsMenuPages(scripts);
-  const pluginMenu = usePluginWorkspaceMenu(normalizedServerId, normalizedWorkspaceId);
+  const pluginMenu = usePluginWorkspaceMenu(serverId, workspaceId);
   const reopenShortcutKeys = useShortcutKeys("paseo/workspace.tab.reopen-closed");
   const reopenShortcut = useMemo(
     () => (reopenShortcutKeys ? <Shortcut chord={reopenShortcutKeys} /> : undefined),
@@ -610,7 +594,7 @@ export function WorkspaceHeaderMenuMobile({
           {chatMenu.workspaceId ? (
             <WorkspaceHeaderChatMenuItems
               {...workspaceActions}
-              serverId={normalizedServerId}
+              serverId={workspace.serverId}
               workspaceId={chatMenu.workspaceId}
               workspaceDirectory={chatMenu.workspaceDirectory}
               chat={chatMenu.chat}

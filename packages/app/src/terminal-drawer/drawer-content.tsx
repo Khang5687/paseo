@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { TerminalPane } from "@/components/terminal-pane";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { showExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { DrawerHeader } from "./drawer-header";
 import type { ChatTerminalDrawer } from "./use-chat-terminal-drawer";
@@ -20,7 +19,7 @@ export function DrawerContent({
   onShowChat?: () => void;
 }) {
   const compact = useIsCompactFormFactor();
-  const { serverId, workspaceId, openTab, openFileInWorkspace } = usePaneContext();
+  const { workspace, openTab, openFileInWorkspace } = usePaneContext();
   const { isWorkspaceFocused, isInteractive } = usePaneFocus();
   const { activeTerminalId, chat, view, closeTerminal, popOut, setMaximized } = drawer;
 
@@ -41,9 +40,9 @@ export function DrawerContent({
   const handleOpenFileExplorer = useCallback(() => {
     showExplorerSidebar({
       isCompact: compact,
-      workspaceKey: buildWorkspaceTabPersistenceKey({ serverId, workspaceId }),
+      workspaceKey: workspace.key,
     });
-  }, [compact, serverId, workspaceId]);
+  }, [compact, workspace.key]);
 
   return (
     <View style={styles.content}>
@@ -65,8 +64,8 @@ export function DrawerContent({
         {activeTerminalId && chat.workspaceDirectory ? (
           <TerminalPane
             key={activeTerminalId}
-            serverId={serverId}
-            workspaceId={workspaceId}
+            serverId={workspace.serverId}
+            workspaceId={workspace.workspaceId}
             cwd={chat.workspaceDirectory}
             terminalId={activeTerminalId}
             isWorkspaceFocused={isWorkspaceFocused}

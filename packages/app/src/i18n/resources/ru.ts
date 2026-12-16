@@ -1173,14 +1173,10 @@ export const ru: TranslationResources = {
         openUrl: "Открыть URL туннеля",
         copyUrl: "Скопировать URL туннеля",
         stop: "Остановить туннель",
-        loadingProviders: "Проверка провайдеров туннелей...",
-        noProviders: "Нет доступных провайдеров туннелей.",
         providersLoadFailed: "Не удалось загрузить провайдеров туннелей.",
-        retry: "Повторить",
         openFailed: "Не удалось открыть туннель для {{scriptName}}",
         stopFailed: "Не удалось остановить туннель для {{scriptName}}",
         errorFallback: "Ошибка туннеля.",
-        unavailable: "Недоступно",
       },
       states: {
         exitCode: "Код выхода: {{code}}",
@@ -1343,6 +1339,13 @@ export const ru: TranslationResources = {
             "Будет остановлен {{count}} работающий агент (отмена не возобновит остановленный ход)",
           runningAgents:
             "Будет остановлено работающих агентов: {{count}} (отмена не возобновит остановленный ход)",
+          uncommittedFileDeleted: "Будет безвозвратно удалено незакоммиченных файлов: {{count}}",
+          uncommittedFilesDeleted: "Будет безвозвратно удалено незакоммиченных файлов: {{count}}",
+          reasonWithDiffStat: "{{reason}} ({{diffStat}})",
+          folderItemDeleted: "Будет безвозвратно удалено элементов в папке: {{count}}",
+          folderItemsDeleted: "Будет безвозвратно удалено элементов в папке: {{count}}",
+          checkFailed: "Не удалось проверить рабочее пространство: {{message}}",
+          pluginWarning: "{{plugin}}: {{warning}}",
         },
       },
       diff: {
@@ -1794,6 +1797,11 @@ export const ru: TranslationResources = {
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, а терминалы будут закрыты. Файлы на диске не будут изменены.",
         removeMessageWithRunningAgents:
           "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и остановлено: {{runningAgents}} (с архивацией {{agents}} и закрытием терминалов). Файлы на диске не будут изменены.",
+        removeMessageDisposingWorktrees:
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+        removeMessageDisposingWorktreesWithAgents:
+          "Удалить проект «{{projectName}}»?\n\nБудут архивированы {{workspaces}} и {{agents}}, закрыты терминалы и удалены worktree Paseo. Папка проекта не будет изменена.",
+        removeMessageWithWarnings: "Удалить проект «{{projectName}}»?\n\n{{warnings}}",
         workspaceCount_one: "{{count}} рабочее пространство",
         workspaceCount_few: "{{count}} рабочих пространства",
         workspaceCount_many: "{{count}} рабочих пространств",
@@ -1889,6 +1897,8 @@ export const ru: TranslationResources = {
         archivedCount: "Архивировано рабочих пространств: {{count}}",
         undoArchive: "Отменить",
         undoArchiveFailed: "Не удалось отменить архивацию",
+        archivedDirectoryLeftBehind:
+          "Рабочее пространство архивировано. Его папка осталась на диске: {{path}}",
       },
     },
   },
@@ -3926,6 +3936,11 @@ export const ru: TranslationResources = {
         noTextWarning: "Предупреждать, когда слова не приходят",
         noTextWarningHint:
           "Если 10 секунд речи не дали слов, вы слышите «I'm not getting your words», и телефон вибрирует.",
+        cleanup: "Чистить мою речь",
+        cleanupHint:
+          "Убирает слова-паразиты и оставляет только то, что вы имели в виду, когда поправляете себя, до того как ваши слова дойдут до агента. Голосовой режим и микрофон в поле сообщения. Использует Mistral.",
+        cleanupNoKeyHint:
+          "Убирает слова-паразиты и поправки вслух до того, как ваши слова дойдут до агента. Нужен MISTRAL_VIBE_API_KEY на этом хосте; до тех пор слова уходят как услышаны.",
         traceAudio: "Хранить звук каждой реплики",
         traceAudioHint:
           "Сохраняет то, что услышал микрофон в каждой реплике, рядом с журналом голоса на этом хосте, чтобы потом проверить пропавшую реплику. Хранится 14 дней, не больше 5 ГБ. Никуда не загружается.",
@@ -5158,6 +5173,12 @@ export const ru: TranslationResources = {
       switch: "открыть",
       cancel: "отмена",
     },
+  },
+  tunnels: {
+    unavailable: "Недоступно",
+    loadingProviders: "Проверка провайдеров туннелей...",
+    noProviders: "Нет доступных провайдеров туннелей.",
+    retry: "Повторить",
   },
   mcpServer: mcpServer.ru,
 };

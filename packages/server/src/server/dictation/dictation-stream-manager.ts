@@ -106,6 +106,8 @@ interface DictationStreamState {
   finishSealed: boolean;
   finalSeq: number | null;
   finalTimeout: ReturnType<typeof setTimeout> | null;
+  /** The agent the message box belongs to; null for a draft with no agent yet. */
+  agentId: string | null;
   trace: VoiceTrace;
   /** The dictation's id, short, as the trace's turn. */
   turn: string;
@@ -150,6 +152,14 @@ export type DictationStreamOutboundMessage =
       };
     };
 
+/** "Clean up my words" for the final text (`session/voice/voice-cleanup.ts`). */
+export interface DictationCleanup {
+  /** The cleaned text, the raw text when cleanup is off or fails, `""` for filler only. */
+  clean(text: string, agentId: string | null, trace: VoiceTrace): Promise<string>;
+  /** How long a clean can take now; the finish timeout the app waits on includes it. */
+  budgetMs(): number;
+}
+
 export class DictationStreamManager {
   private readonly logger: pino.Logger;
   private readonly emit: (msg: DictationStreamOutboundMessage) => void;
@@ -160,6 +170,7 @@ export class DictationStreamManager {
   private readonly autoCommitSeconds: number;
   private readonly onIdle: (() => void) | undefined;
   private readonly traceStore: VoiceTraceStore | undefined;
+  private readonly cleanup: DictationCleanup | undefined;
   private readonly streams = new Map<string, DictationStreamState>();
 
   constructor(params: {
@@ -173,8 +184,11 @@ export class DictationStreamManager {
     onIdle?: () => void;
     /** The voice trace (`voice-trace.ts`); dictation writes there too. None: nothing is traced. */
     trace?: VoiceTraceStore;
+    /** Cleans the final text before the app gets it. None: the raw text goes. */
+    cleanup?: DictationCleanup;
   }) {
     this.onIdle = params.onIdle;
+    this.cleanup = params.cleanup;
     this.logger = params.logger.child({ component: "dictation-stream-manager" });
     this.emit = params.emit;
     this.sessionId = params.sessionId;
@@ -298,6 +312,7 @@ export class DictationStreamManager {
       finishSealed: false,
       finalSeq: null,
       finalTimeout: null,
+      agentId: options.agentId ?? null,
       trace,
       turn,
       sttProvider: sttProvider.id,
@@ -682,10 +697,12 @@ export class DictationStreamManager {
       pendingAudioSeconds * DICTATION_FINAL_TIMEOUT_PER_PENDING_AUDIO_SECOND_MS +
       missingSeqCount * DICTATION_FINAL_TIMEOUT_PER_MISSING_SEQ_MS;
 
-    const timeoutMs = Math.max(
-      this.finalTimeoutMs,
-      Math.min(DICTATION_FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + extraMs),
-    );
+    // Cleanup runs after the last transcript, so its time comes on top.
+    const timeoutMs =
+      Math.max(
+        this.finalTimeoutMs,
+        Math.min(DICTATION_FINAL_TIMEOUT_MAX_MS, this.finalTimeoutMs + extraMs),
+      ) + (this.cleanup?.budgetMs() ?? 0);
 
     return {
       timeoutMs,
@@ -861,11 +878,19 @@ export class DictationStreamManager {
         segments: orderedSegmentIds.length,
         audio: state.trace.saveTurnAudio(state.turn, state.debugAudioChunks, state.outputRate),
       });
+      let text = orderedText;
+      if (text && this.cleanup) {
+        // Every transcript is in: the wait for them is over, and cleanup has its own time limit.
+        clearTimeout(state.finalTimeout ?? undefined);
+        state.finalTimeout = null;
+        text = await this.cleanup.clean(text, state.agentId, state.trace);
+        if (this.streams.get(dictationId) !== state) return;
+      }
       this.emit({
         type: "dictation_stream_final",
         payload: {
           dictationId,
-          text: orderedText,
+          text,
           ...(debugRecordingPath ? { debugRecordingPath } : {}),
         },
       });

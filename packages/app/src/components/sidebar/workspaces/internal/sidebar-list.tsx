@@ -13,6 +13,7 @@ import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
+import { collectVisibleKeys } from "./projection";
 import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceSwitchProvider } from "./sidebar-workspace-switch-context";
 import type { Fold, RowOrder, SectionOrder } from "./types";
@@ -49,10 +50,13 @@ export function SidebarWorkspaceList({
   const { t } = useTranslation();
   const toast = useToast();
 
-  // Supply committed visible keys directly from the external snapshot store (zero render-time refs).
+  // Supply committed visible keys directly from the external snapshot stores (zero render-time refs).
   useEffect(() => {
-    return registerSidebarVisibleWorkspaceKeysReader(
-      () => stores.visualStore.getSnapshot().projection.visibleKeys,
+    return registerSidebarVisibleWorkspaceKeysReader(() =>
+      collectVisibleKeys(
+        stores.visualStore.getSnapshot().projection.sections,
+        stores.selectionStore.getEffectiveKey(),
+      ),
     );
   }, [stores]);
 

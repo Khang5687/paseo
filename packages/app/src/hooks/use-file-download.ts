@@ -1,9 +1,10 @@
 import { useCallback, useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useAppSettings } from "@/hooks/use-settings";
 import { addSavedFile } from "@/offline-files/saver";
 import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import { useDownloadStore } from "@/stores/download-store";
-import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
+import { useSessionStore } from "@/stores/session-store";
 
 interface UseFileDownloadParams {
   serverId: string;
@@ -23,7 +24,9 @@ export function useFileDownload({
   workspaceId,
   workspaceRoot,
 }: UseFileDownloadParams): (input: { fileName: string; path: string; cwd?: string }) => void {
+  const { t } = useTranslation();
   const daemons = useHosts();
+  const client = useSessionStore((state) => state.sessions[serverId]?.client ?? null);
   const daemonProfile = useMemo(
     () => daemons.find((daemon) => daemon.serverId === serverId),
     [daemons, serverId],
@@ -33,11 +36,22 @@ export function useFileDownload({
     () => workspaceId?.trim() || normalizedWorkspaceRoot,
     [normalizedWorkspaceRoot, workspaceId],
   );
-  const { requestFileDownloadToken } = useFileExplorerActions({
-    serverId,
-    workspaceId,
-    workspaceRoot: normalizedWorkspaceRoot,
-  });
+  const requestFileDownloadToken = useCallback(
+    async (path: string, root: string | null = normalizedWorkspaceRoot) => {
+      if (!root) {
+        throw new Error(t("workspace.fileExplorer.states.unavailable"));
+      }
+      if (!client) {
+        throw new Error(t("workspace.terminal.hostDisconnected"));
+      }
+      const payload = await client.requestDownloadToken(root, path);
+      if (payload.error) {
+        throw new Error(payload.error);
+      }
+      return payload;
+    },
+    [client, normalizedWorkspaceRoot, t],
+  );
   const startDownload = useDownloadStore((state) => state.startDownload);
   const { settings, updateSettings } = useAppSettings();
   const { downloadAskWhere, downloadFolderUri } = settings;

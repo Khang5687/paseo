@@ -1158,14 +1158,10 @@ export const vi: TranslationResources = {
         openUrl: "Mở URL tunnel",
         copyUrl: "Sao chép URL tunnel",
         stop: "Dừng tunnel",
-        loadingProviders: "Đang kiểm tra provider tunnel...",
-        noProviders: "Không có provider tunnel nào.",
         providersLoadFailed: "Không tải được provider tunnel.",
-        retry: "Thử lại",
         openFailed: "Không mở được tunnel cho {{scriptName}}",
         stopFailed: "Không dừng được tunnel cho {{scriptName}}",
         errorFallback: "Tunnel thất bại.",
-        unavailable: "Không khả dụng",
       },
       states: {
         exitCode: "thoát {{code}}",
@@ -1318,6 +1314,13 @@ export const vi: TranslationResources = {
             "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
           runningAgents:
             "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
+          uncommittedFileDeleted: "{{count}} tệp chưa commit sẽ bị xóa vĩnh viễn",
+          uncommittedFilesDeleted: "{{count}} tệp chưa commit sẽ bị xóa vĩnh viễn",
+          reasonWithDiffStat: "{{reason}} ({{diffStat}})",
+          folderItemDeleted: "{{count}} mục trong thư mục sẽ bị xóa vĩnh viễn",
+          folderItemsDeleted: "{{count}} mục trong thư mục sẽ bị xóa vĩnh viễn",
+          checkFailed: "Không kiểm tra được workspace này: {{message}}",
+          pluginWarning: "{{plugin}}: {{warning}}",
         },
       },
       diff: {
@@ -1769,6 +1772,11 @@ export const vi: TranslationResources = {
           'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và {{agents}}, rồi đóng terminal. Tệp trên ổ đĩa sẽ không bị thay đổi.',
         removeMessageWithRunningAgents:
           'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và dừng {{runningAgents}} (lưu trữ {{agents}} và đóng terminal). Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        removeMessageDisposingWorktrees:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}}, đóng terminal và xóa các worktree của Paseo. Thư mục dự án sẽ không bị thay đổi.',
+        removeMessageDisposingWorktreesWithAgents:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và {{agents}}, đóng terminal và xóa các worktree của Paseo. Thư mục dự án sẽ không bị thay đổi.',
+        removeMessageWithWarnings: 'Gỡ "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} workspace",
         workspaceCount_other: "{{count}} workspace",
         agentCount_one: "{{count}} agent",
@@ -1858,6 +1866,8 @@ export const vi: TranslationResources = {
         archivedCount: "Đã lưu trữ {{count}} workspace",
         undoArchive: "Hoàn tác",
         undoArchiveFailed: "Không thể hoàn tác lưu trữ",
+        archivedDirectoryLeftBehind:
+          "Đã lưu trữ workspace. Thư mục của nó vẫn còn trên ổ đĩa: {{path}}",
       },
     },
   },
@@ -3930,6 +3940,11 @@ export const vi: TranslationResources = {
         noTextWarning: "Báo khi không nhận được lời",
         noTextWarningHint:
           'Sau 10 giây nói mà không ra chữ, bạn nghe "I\'m not getting your words" và điện thoại rung.',
+        cleanup: "Làm gọn lời nói",
+        cleanupHint:
+          "Bỏ từ đệm và chỉ giữ ý cuối khi bạn tự sửa lời, trước khi lời nói tới agent. Dùng cho chế độ giọng nói và mic ở ô tin nhắn. Dùng Mistral.",
+        cleanupNoKeyHint:
+          "Bỏ từ đệm và lời tự sửa trước khi lời nói tới agent. Cần MISTRAL_VIBE_API_KEY trên máy chủ này; trước đó lời nói được gửi nguyên văn.",
         traceAudio: "Giữ âm thanh từng lượt nói",
         traceAudioHint:
           "Lưu những gì mic nghe được ở mỗi lượt, cạnh nhật ký giọng nói trên máy chủ này, để kiểm tra lại lượt bị mất. Giữ 14 ngày, tối đa 5 GB. Không bao giờ tải lên.",
@@ -5140,6 +5155,12 @@ export const vi: TranslationResources = {
       switch: "mở",
       cancel: "hủy",
     },
+  },
+  tunnels: {
+    unavailable: "Không khả dụng",
+    loadingProviders: "Đang kiểm tra provider tunnel...",
+    noProviders: "Không có provider tunnel nào.",
+    retry: "Thử lại",
   },
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,

@@ -10,6 +10,7 @@ import {
 import React from "react";
 import type { ToastApi } from "@/components/toast-host";
 import type { OpenFileDisposition } from "@/workspace/file-open";
+import type { WorkspaceRef } from "@/workspace/ref";
 import type { InlinePathTarget } from "./parse";
 import { findOfflineFiles } from "@/offline-files/store";
 import { getHostRuntimeStore, isHostRuntimeConnected } from "@/runtime/host-runtime";
@@ -27,7 +28,7 @@ export interface AssistantFileLinkResolverConfig {
   client?: AssistantFileLinkDaemonClient | null;
   serverId?: string;
   /** The workspace the Markdown belongs to, for actions that change its panes. */
-  workspaceId?: string;
+  workspace?: WorkspaceRef;
   workspaceRoot?: string;
   /**
    * Folders to search for a bare file name after the workspace root misses: the workspace folder
@@ -71,7 +72,7 @@ export function useAssistantFileLinkEnvironmentBridge() {
 export function AssistantFileLinkResolverProvider({
   client,
   serverId,
-  workspaceId,
+  workspace,
   workspaceRoot,
   searchRoots,
   getKnownFilePaths,
@@ -84,7 +85,7 @@ export function AssistantFileLinkResolverProvider({
   const configRef = useRef<AssistantFileLinkResolverConfig>({
     client,
     serverId,
-    workspaceId,
+    workspace,
     workspaceRoot,
     searchRoots,
     getKnownFilePaths,
@@ -96,7 +97,7 @@ export function AssistantFileLinkResolverProvider({
   configRef.current = {
     client,
     serverId,
-    workspaceId,
+    workspace,
     workspaceRoot,
     searchRoots,
     getKnownFilePaths,
