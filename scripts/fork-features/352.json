@@ -1,0 +1,9 @@
+{
+  "pr": 352,
+  "title": "fix(app): show a project's icon from any host it lives on",
+  "tests": [
+    "packages/app/src/projects/icons.test.ts",
+    "packages/app/src/utils/sidebar-project-row-model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-project-icon-any-host.spec.ts"]
+}
