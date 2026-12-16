@@ -10,6 +10,7 @@ import {
   expectFileTabOpen,
 } from "../support/helpers/file-explorer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
+import { markdownEditor } from "../support/helpers/markdown-editor";
 import { gotoAppShell } from "../support/helpers/app";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -786,7 +787,9 @@ test.describe("CodeMirror workspace file editing", () => {
     await replaceEditorText(page, "# Saved from source\n");
     await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).toBeVisible();
     await selectFileView(page, "Preview");
-    await expect(visibleFilePane.getByText("Saved from source", { exact: true })).toBeVisible();
+    await expect(
+      markdownEditor(page).getByText("Saved from source", { exact: true }),
+    ).toBeVisible();
     await expect(toolbar.getByLabel("Line 1, column 1")).toHaveCount(0);
     await expect.poll(() => readFile(markdownPath, "utf8")).toBe("# Saved from source\n");
     await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).not.toBeVisible();

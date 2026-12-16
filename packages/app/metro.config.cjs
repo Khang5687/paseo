@@ -127,6 +127,13 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
     return resolveWithCustomWebOverlay(context, fdroidModuleOverrides[moduleName], platform);
   }
 
+  // CodeMirror and Lezer ship an ESM and a CJS build, and Metro picks one per importer (`import`
+  // or `require`). Both copies in one bundle break their `instanceof` checks: the live Markdown
+  // editor crashed parsing a table. Every importer gets the ESM build.
+  if (moduleName.startsWith("@codemirror/") || moduleName.startsWith("@lezer/")) {
+    return resolveWithCustomWebOverlay({ ...context, isESMImport: true }, moduleName, platform);
+  }
+
   return resolveWithCustomWebOverlay(context, moduleName, platform);
 };
 
