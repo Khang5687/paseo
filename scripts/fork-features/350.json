@@ -1,0 +1,11 @@
+{
+  "pr": 350,
+  "title": "feat(server): clean up spoken words before they reach the agent",
+  "tests": [
+    "packages/server/src/server/session/voice/voice-cleanup.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts",
+    "packages/server/src/server/session.test.ts"
+  ]
+}
