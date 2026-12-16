@@ -9,6 +9,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { DocumentFrame } from "./document-frame";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
+import { LIVE_MARKDOWN_EDITOR_SUPPORTED, MarkdownLiveEditor } from "./markdown-editor";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { MediaPlayer } from "./media-player";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
@@ -19,9 +20,18 @@ function SourcePanel(props: BuiltinFilePanelProps) {
   return <TextFilePanel {...props} />;
 }
 
-/** Markdown: the text file panel with the rendered document as its Preview. */
+/**
+ * Markdown: the text file panel with the rendered document as its Preview, edited in place where
+ * the live editor runs. A file too large to edit keeps the read-only Preview.
+ */
 function MarkdownPanel(props: BuiltinFilePanelProps) {
-  return <TextFilePanel {...props} preview={MarkdownPreview} />;
+  return (
+    <TextFilePanel
+      {...props}
+      preview={MarkdownPreview}
+      editor={LIVE_MARKDOWN_EDITOR_SUPPORTED ? MarkdownLiveEditor : undefined}
+    />
+  );
 }
 
 /** HTML: the text file panel with the sandboxed page as its Preview. */

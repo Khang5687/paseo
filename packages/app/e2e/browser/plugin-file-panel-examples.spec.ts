@@ -239,7 +239,9 @@ test("directory examples mount the PDF frame and write Markdown through the file
     // "Open with…" switches to Paseo's Markdown panel; its Source view is the editor, with the
     // cursor and vim mode in the panel's toolbar.
     await openWithFromTabMenu(page, "notes.md", "Markdown — Paseo");
-    await expect(page.getByRole("heading", { name: "Edited by Rich Markdown" })).toBeVisible();
+    await expect(page.getByTestId("markdown-live-editor").filter({ visible: true })).toContainText(
+      "Edited by Rich Markdown",
+    );
     await selectFileView(page, "Source");
     const source = page.getByTestId("file-source-editor").filter({ visible: true });
     await expect(source.locator(".cm-content")).toContainText("Edited by Rich Markdown");
