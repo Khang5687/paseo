@@ -99,9 +99,14 @@ import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspac
 import { useSettingsSidebarWorkspace } from "@/navigation/settings-presentation";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
 import { UsageSidebarItem, UsageSidebarRoot, useOpenSidebarUsage } from "@/usage";
+import { SavedSidebarItem } from "@/offline-files/sidebar-item";
+import { useOfflineFiles } from "@/offline-files/store";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
 import { SidebarCalloutSlot } from "./sidebar-callout-slot";
+import { ForkUpdateSidebarSlot } from "@/fork-updates/sidebar-slot";
 import { PhoneSidebarChrome, type PhoneMoreActions } from "./sidebar/phone";
+import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./sidebar/project-strip";
+import { NextWaitingButton } from "./sidebar/next-waiting-button";
 
 /** The footer icon line's inset; the overflow layout counts it as space the buttons can't use. */
 const FOOTER_ROW_PADDING = SPACING[2];
@@ -346,7 +351,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
   // PhoneSidebarChrome's floating controls and top capsule clear the bottom and right insets.
   const sidebarSurfaceStyle = useMemo(
     () => [
-      styles.sidebarSurface(!isCompactLayout && !hasDivision),
+      styles.sidebarSurface(!isCompactLayout && !hasDivision, isCompactLayout),
       {
         paddingTop: leading.insets.top,
         paddingBottom: isCompactLayout ? 0 : leading.insets.bottom,
@@ -389,14 +394,28 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     desktopTopScrimHeight = hasDesktopNavRows ? SPACING[2] : SPACING[4];
   }
 
+  // Fork: the project chip row (with Needs you), the next-waiting button and the update card lead
+  // the list after the Plugins group, so they scroll with it.
+  const phoneExtras = useMemo(
+    () => (
+      <>
+        <SidebarProjectChipRow />
+        <NextWaitingButton onNavigate={closeSidebar} />
+        <ForkUpdateSidebarSlot />
+      </>
+    ),
+    [closeSidebar],
+  );
+
   const renderSidebarContent = useCallback(
     (phoneListTop: ReactNode) => {
       let listLeading = phoneListTop;
       if (!isCompactLayout) {
         listLeading = hasDesktopNavRows ? undefined : desktopListTopGapNode;
       }
+      // Fork: on desktop the project rail runs down the left of everything below the top chrome.
       return (
-        <>
+        <SidebarProjectRailLayout enabled={!isCompactLayout}>
           {!isCompactLayout ? <DesktopSidebarNavRows onBeforeNavigate={closeSidebar} /> : null}
 
           <SidebarListTopScrimProvider height={desktopTopScrimHeight}>
@@ -425,7 +444,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
               onBeforeNavigate={closeSidebar}
             />
           ) : null}
-        </>
+        </SidebarProjectRailLayout>
       );
     },
     [
@@ -475,6 +494,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
               <PhoneSidebarChrome
                 enabled={isCompactLayout}
                 showCloseButton={finePointer}
+                extras={phoneExtras}
                 actions={phoneMoreActions}
               >
                 {renderSidebarContent}
@@ -905,19 +925,26 @@ function SidebarUsageIcon({ label }: { label: string }) {
   );
 }
 
-/** A row for each built-in item of the footer. */
-const FOOTER_BUILTIN_ROWS: Record<BuiltinSidebarItemId<"footer">, ComponentType> = {
+/** A row for each built-in item of the footer. Saved on this device takes its count, so it has its own branch. */
+const FOOTER_BUILTIN_ROWS: Record<
+  Exclude<BuiltinSidebarItemId<"footer">, "saved">,
+  ComponentType
+> = {
   usage: UsageSidebarItem,
 };
 
 /**
- * The footer rows in the user's `sidebarFooterItems` order: the Usage item and plugin rows. Each
- * row the user keeps on is there from the first frame, whatever its data.
+ * The footer rows in the user's `sidebarFooterItems` order: Saved on this device, the Usage item
+ * and plugin rows. Each row the user keeps on is there from the first frame, whatever its data,
+ * except Saved, which is left out while nothing is saved.
  */
 function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void }) {
   const { arrangement } = useSidebarArrangement("wide");
+  const savedCount = useOfflineFiles()?.length ?? 0;
   const rowsRef = useRef<View | null>(null);
-  const visibleItems = shownSidebarItems(arrangement.footer);
+  const visibleItems = shownSidebarItems(arrangement.footer).filter(
+    (item) => item.kind === "plugin" || item.id !== "saved" || savedCount > 0,
+  );
   if (visibleItems.length === 0) return null;
   return (
     <>
@@ -930,6 +957,15 @@ function SidebarFooterRows({ onBeforeNavigate }: { onBeforeNavigate?: () => void
                 group={item.group}
                 section="footer"
                 fallbackAnchorRef={rowsRef}
+                onBeforeNavigate={onBeforeNavigate}
+              />
+            );
+          }
+          if (item.id === "saved") {
+            return (
+              <SavedSidebarItem
+                key={item.key}
+                count={savedCount}
                 onBeforeNavigate={onBeforeNavigate}
               />
             );
@@ -993,12 +1029,13 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     maxHeight: "50%",
   },
-  sidebarSurface: (hasRightBorder: boolean) => ({
+  // Fork: the desktop sidebar sits on the skin's canvas; the phone sheet stays an opaque surface.
+  sidebarSurface: (hasRightBorder: boolean, isCompact: boolean) => ({
     flex: 1,
     minHeight: 0,
     borderRightWidth: hasRightBorder ? 1 : 0,
     borderRightColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: isCompact ? theme.colors.surfaceSidebar : theme.colors.canvasSidebar,
   }),
   sidebarDragArea: {
     position: "relative",

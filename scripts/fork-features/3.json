@@ -1,0 +1,14 @@
+{
+  "pr": 3,
+  "title": "feat(queue): daemon-owned agent message queue",
+  "retired": "upstream #11424 (6fffbb8c1) ships its own daemon-owned queue (agent-messages delivery, sqlite store); the fork queue was removed when fork main took upstream's queue",
+  "tests": [
+    "packages/app/src/composer/daemon-queue.test.ts",
+    "packages/server/src/server/agent/agent-message-queue.test.ts",
+    "packages/server/src/server/daemon-e2e/message-queue.e2e.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-message-submission.spec.ts",
+    "packages/app/e2e/browser/queue-controls.spec.ts"
+  ]
+}

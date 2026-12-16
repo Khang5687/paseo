@@ -31,8 +31,11 @@ import {
   buildRoutedProbeClientConfig,
   HostRuntimeController,
   HostRuntimeStore,
+  NATIVE_BACKGROUND_POLICY,
   readInitialDaemonConnectionHint,
+  type HostRuntimeBackgroundPolicy,
   type HostRuntimeControllerDeps,
+  type HostRuntimeSnapshot,
   type HostRuntimeStorage,
 } from "./host-runtime";
 import { replicaPayloadBytes } from "./replica-cache/payload-bytes";
@@ -58,6 +61,7 @@ class FakeDaemonClient {
   public ensureConnectedCalls = 0;
   public connectionVerifications = 0;
   public reconnectEnabledChanges: boolean[] = [];
+  public suspendCalls = 0;
   public fetchAgentsCalls: FetchAgentsOptions[] = [];
   public fetchAgentsResponses: Array<
     Awaited<ReturnType<DaemonClient["fetchAgents"]>> | ReturnType<DaemonClient["fetchAgents"]>
@@ -235,6 +239,11 @@ class FakeDaemonClient {
 
   setReconnectEnabled(enabled: boolean): void {
     this.reconnectEnabledChanges.push(enabled);
+  }
+
+  suspend(): void {
+    this.suspendCalls += 1;
+    this.setConnectionState({ status: "disconnected", reason: "Client suspended" });
   }
 
   getLastLivenessRttMs(): number | null {
@@ -3079,103 +3088,182 @@ describe("HostRuntimeStore", () => {
     },
   );
 
-  it.each(["active", "inactive", "background"] as const)(
-    "keeps reconnect enabled through inactive/background and resumes immediately (mounted %s)",
-    async (currentState) => {
-      const relay = (suffix: string): HostConnection => ({
-        id: `relay:relay-${suffix}.paseo.sh:443`,
-        type: "relay",
-        relayEndpoint: `relay-${suffix}.paseo.sh:443`,
-        daemonPublicKeyB64: `pk_${suffix}`,
-      });
-      const hostAConnection = relay("a");
-      const hostBConnection = relay("b");
-      const hostA = makeHost({
-        serverId: "srv_a",
-        connections: [hostAConnection],
-        preferredConnectionId: hostAConnection.id,
-      });
-      const hostB = makeHost({
-        serverId: "srv_b",
-        connections: [hostBConnection],
-        preferredConnectionId: hostBConnection.id,
-      });
-      const clientA = new FakeDaemonClient();
-      const clientB = new FakeDaemonClient();
-      clientA.setConnectionState({ status: "connected" });
-      clientB.setConnectionState({ status: "connected" });
-      const store = new HostRuntimeStore({
-        storage: createMemoryHostRuntimeStorage(),
-        deps: {
-          createClient: () => {
-            throw new Error("initial clients are supplied");
-          },
-          connectToDaemon: async () => {
-            throw new Error("single-connection hosts reuse their active clients");
-          },
-          getClientId: async () => "cid_test_runtime",
+  async function startTwoRelayHosts(backgroundPolicy: HostRuntimeBackgroundPolicy) {
+    const relay = (suffix: string): HostConnection => ({
+      id: `relay:relay-${suffix}.paseo.sh:443`,
+      type: "relay",
+      relayEndpoint: `relay-${suffix}.paseo.sh:443`,
+      daemonPublicKeyB64: `pk_${suffix}`,
+    });
+    const hostAConnection = relay("a");
+    const hostBConnection = relay("b");
+    const hostA = makeHost({
+      serverId: "srv_a",
+      connections: [hostAConnection],
+      preferredConnectionId: hostAConnection.id,
+    });
+    const hostB = makeHost({
+      serverId: "srv_b",
+      connections: [hostBConnection],
+      preferredConnectionId: hostBConnection.id,
+    });
+    const clientA = new FakeDaemonClient();
+    const clientB = new FakeDaemonClient();
+    clientA.setConnectionState({ status: "connected" });
+    clientB.setConnectionState({ status: "connected" });
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      backgroundPolicy,
+      deps: {
+        createClient: () => {
+          throw new Error("initial clients are supplied");
         },
-      });
-
-      let changeAppState: (state: AppStateStatus) => void = () => {
-        throw new Error("AppState listener not registered");
-      };
-      const unbind = bindHostRuntimeAppState(store, {
-        currentState,
-        addEventListener: (_event, listener) => {
-          changeAppState = listener;
-          return { remove: () => {} };
+        connectToDaemon: async () => {
+          throw new Error("single-connection hosts reuse their active clients");
         },
-      });
-      store.syncHosts([hostA, hostB], {
-        initialConnectionByServerId: new Map([
-          [
-            hostA.serverId,
-            {
-              connectionId: hostAConnection.id,
-              existingClient: clientA as unknown as DaemonClient,
-            },
-          ],
-          [
-            hostB.serverId,
-            {
-              connectionId: hostBConnection.id,
-              existingClient: clientB as unknown as DaemonClient,
-            },
-          ],
-        ]),
-      });
-      await waitForHostOnline(store, hostA.serverId);
-      await waitForHostOnline(store, hostB.serverId);
-      expect(clientA.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientB.reconnectEnabledChanges.at(-1)).toBe(true);
-      changeAppState("inactive");
-      expect(clientA.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientB.reconnectEnabledChanges.at(-1)).toBe(true);
-      changeAppState("background");
-      expect(clientA.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientB.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientA.getConnectionState()).toEqual({ status: "connected" });
-      expect(clientB.getConnectionState()).toEqual({ status: "connected" });
-      expect(clientA.ensureConnectedCalls).toBe(0);
-      expect(clientB.ensureConnectedCalls).toBe(0);
-      clientA.setConnectionState({ status: "disconnected", reason: "backgrounded" });
-      clientB.setConnectionState({ status: "disconnected", reason: "backgrounded" });
+        getClientId: async () => "cid_test_runtime",
+      },
+    });
 
-      changeAppState("active");
-      expect(clientA.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientB.reconnectEnabledChanges.at(-1)).toBe(true);
-      expect(clientA.ensureConnectedCalls).toBe(1);
-      expect(clientA.connectionVerifications).toBe(1);
-      expect(clientB.connectionVerifications).toBe(1);
-      expect(clientB.ensureConnectedCalls).toBe(1);
-      expect(store.getSnapshot(hostA.serverId)?.connectionStatus).toBe("online");
-      expect(store.getSnapshot(hostB.serverId)?.connectionStatus).toBe("online");
+    let changeAppState: (state: AppStateStatus) => void = () => {
+      throw new Error("AppState listener not registered");
+    };
+    const unbind = bindHostRuntimeAppState(store, {
+      currentState: "active",
+      addEventListener: (_event, listener) => {
+        changeAppState = listener;
+        return { remove: () => {} };
+      },
+    });
+    store.syncHosts([hostA, hostB], {
+      initialConnectionByServerId: new Map([
+        [
+          hostA.serverId,
+          {
+            connectionId: hostAConnection.id,
+            existingClient: clientA as unknown as DaemonClient,
+          },
+        ],
+        [
+          hostB.serverId,
+          {
+            connectionId: hostBConnection.id,
+            existingClient: clientB as unknown as DaemonClient,
+          },
+        ],
+      ]),
+    });
+    await waitForHostOnline(store, hostA.serverId);
+    await waitForHostOnline(store, hostB.serverId);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    return {
+      store,
+      clients: [clientA, clientB],
+      changeAppState: (state: AppStateStatus) => changeAppState(state),
+      dispose: () => {
+        vi.useRealTimers();
+        unbind();
+        store.syncHosts([]);
+      },
+    };
+  }
 
-      unbind();
-      store.syncHosts([]);
+  it.each(["inactive", "background"] as const)(
+    "on phones, closes host sockets 10s after the app goes %s and reconnects on return",
+    async (hiddenState) => {
+      const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+      try {
+        world.changeAppState(hiddenState);
+        vi.advanceTimersByTime(9_999);
+        expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
+        vi.advanceTimersByTime(1);
+        expect(world.clients.map((client) => client.suspendCalls)).toEqual([1, 1]);
+        expect(world.store.getSnapshot("srv_a")?.connectionStatus).not.toBe("online");
+
+        world.changeAppState("active");
+        expect(
+          world.clients.map((client) => ({
+            ensureConnectedCalls: client.ensureConnectedCalls,
+            connectionVerifications: client.connectionVerifications,
+            state: client.getConnectionState(),
+          })),
+        ).toEqual([
+          { ensureConnectedCalls: 1, connectionVerifications: 1, state: { status: "connected" } },
+          { ensureConnectedCalls: 1, connectionVerifications: 1, state: { status: "connected" } },
+        ]);
+        expect(world.store.getSnapshot("srv_a")?.connectionStatus).toBe("online");
+        expect(world.store.getSnapshot("srv_b")?.connectionStatus).toBe("online");
+      } finally {
+        world.dispose();
+      }
     },
   );
+
+  it("on phones, returning within the grace period keeps host sockets open", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(5_000);
+      world.changeAppState("active");
+      vi.advanceTimersByTime(30_000);
+      expect(
+        world.clients.map((client) => ({
+          suspendCalls: client.suspendCalls,
+          connectionVerifications: client.connectionVerifications,
+        })),
+      ).toEqual([
+        { suspendCalls: 0, connectionVerifications: 1 },
+        { suspendCalls: 0, connectionVerifications: 1 },
+      ]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("on phones, keeps host sockets open while photos send and closes them 10s after", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    try {
+      const release = world.store.holdSocketsOpen();
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
+
+      release();
+      release();
+      vi.advanceTimersByTime(9_999);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
+      vi.advanceTimersByTime(1);
+      expect(world.clients.map((client) => client.suspendCalls)).toEqual([1, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("on desktop, keeps host sockets and reconnect running while hidden", async () => {
+    const world = await startTwoRelayHosts({
+      suspendSocketsAfterMs: null,
+      timelineLiveScope: "opened",
+    });
+    try {
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      expect(
+        world.clients.map((client) => ({
+          suspendCalls: client.suspendCalls,
+          reconnectEnabled: client.reconnectEnabledChanges.at(-1),
+          state: client.getConnectionState(),
+        })),
+      ).toEqual([
+        { suspendCalls: 0, reconnectEnabled: true, state: { status: "connected" } },
+        { suspendCalls: 0, reconnectEnabled: true, state: { status: "connected" } },
+      ]);
+
+      world.changeAppState("active");
+      expect(world.clients.map((client) => client.connectionVerifications)).toEqual([1, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
 
   it("revokes push notifications before removing a host", async () => {
     const host = makeHost({ connections: [makeHost().connections[0]!] });
@@ -5713,6 +5801,53 @@ describe("HostRuntimeStore initial connection hint bootstrap", () => {
     expect(probeAttempts).toBe(attemptsBeforeRetry);
     store.syncHosts([]);
   });
+  it("does not flash the password sheet while another connection of the host is only down", async () => {
+    // The relay connection was saved without the password; the direct one normally works but its
+    // daemon is restarting. The refusal must not become the host's state until no other
+    // connection can answer.
+    let directUp = false;
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage(),
+      deps: {
+        createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+        connectToDaemon: async ({ host, connection }) => {
+          if (connection.type === "relay") throw new DaemonAuthenticationError("password_required");
+          if (!directUp) throw new Error("connect ECONNREFUSED");
+          return {
+            client: makeConnectedProbeClient(5) as unknown as DaemonClient,
+            serverId: host.serverId,
+            hostname: host.label ?? null,
+          };
+        },
+        getClientId: async () => "cid_partial_refusal",
+      },
+    });
+    const rejections: string[] = [];
+    const unsubscribe = store.subscribe("srv_test", () => {
+      const reason = store.getSnapshot("srv_test")?.helloRejection?.reason;
+      if (reason) rejections.push(reason);
+    });
+    store.syncHosts([makeHost()]);
+    const isDown = (snapshot: HostRuntimeSnapshot | null, connectionId: string): boolean =>
+      snapshot?.probeByConnectionId.get(connectionId)?.status === "unavailable";
+    await onceHostSnapshotMatches(
+      store,
+      "srv_test",
+      (snapshot) =>
+        isDown(snapshot, "direct:lan:6767") && isDown(snapshot, "relay:relay.paseo.sh:443"),
+    );
+    await store.runProbeCycleNow("srv_test");
+    expect(store.getSnapshot("srv_test")?.helloRejection).toBeNull();
+
+    directUp = true;
+    await store.runProbeCycleNow("srv_test");
+    await waitForHostOnline(store, "srv_test");
+    expect(store.getSnapshot("srv_test")?.activeConnectionId).toBe("direct:lan:6767");
+    expect(rejections).toEqual([]);
+    unsubscribe();
+    store.syncHosts([]);
+  });
+
   it("imports a deep link without waiting for admission, then leaves a rejected saved host red", async () => {
     const store = new HostRuntimeStore({
       storage: createMemoryHostRuntimeStorage(),

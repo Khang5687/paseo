@@ -10,19 +10,121 @@ import android.media.AudioRecordingConfiguration
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.RequiresApi
+import expo.modules.twowayaudio.WakeWordDetector
 import java.util.LinkedList
 import java.util.Queue
 import java.util.concurrent.Executors
 import kotlin.math.pow
 
+/**
+ * A microphone the user can pick for voice and dictation. [key] stays the same when the device
+ * reconnects, so it is what the remembered pick stores; [kind] is phone, bluetooth, wired, usb
+ * or hearing_aid.
+ */
+data class MicrophoneRoute(val key: String, val kind: String, val name: String)
+
+data class MicrophoneRoutes(
+    val routes: List<MicrophoneRoute>,
+    /** The remembered pick, or null for automatic. It may name a device that is not connected. */
+    val preferredKey: String?,
+    val preferredName: String?,
+    /** The route in use while capturing or playing, else the one the next session would use. */
+    val activeKey: String?,
+)
+
+/**
+ * How voice capture is set up on this phone, kept in [AudioEngine.PREFERENCES_NAME] and read at
+ * each voice start. [noiseFilter]: the phone's call noise suppressor, which on some phones (the
+ * OnePlus 12) replaces quiet speech with exact digital silence. [callMic]: the
+ * VOICE_COMMUNICATION source, tuned for calls; off uses VOICE_RECOGNITION, which Android requires
+ * to have no noise suppressor, with the echo canceller still asked for.
+ */
+data class CaptureSettings(val noiseFilter: Boolean, val callMic: Boolean)
+
+/**
+ * One capture effect as voice started with it. [state] is on, off or unavailable; [wasOn] is
+ * whether the platform had already attached and enabled it (audio_effects.xml preprocess) before
+ * the app touched it; [control] is whether the app's handle could change it.
+ */
+data class CaptureEffectInfo(
+    val state: String,
+    val implementor: String? = null,
+    val wasOn: Boolean? = null,
+    val control: Boolean? = null,
+)
+
+/** What the running voice capture used, for the daemon's voice trace (`mic.capture`). */
+data class CaptureInfo(
+    val source: String,
+    val route: String?,
+    val echoCanceler: CaptureEffectInfo,
+    val noiseSuppressor: CaptureEffectInfo,
+    val gainControl: CaptureEffectInfo,
+)
 
 class AudioEngine (context: Context) {
+    companion object {
+        /** Kept per phone, so the pick survives app restarts and is shared by voice and dictation. */
+        const val PREFERENCES_NAME = "expo-two-way-audio"
+        private const val PREFERRED_KEY = "preferredMicrophoneKey"
+        private const val PREFERRED_NAME = "preferredMicrophoneName"
+        private const val NOISE_FILTER_KEY = "phoneNoiseFilter"
+        private const val CALL_MIC_KEY = "phoneCallMic"
+        const val PHONE_ROUTE_KEY = "phone"
+
+        /** Settings live in preferences, so they can be read and changed before an engine exists. */
+        fun readCaptureSettings(context: Context): CaptureSettings {
+            val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            return CaptureSettings(
+                noiseFilter = preferences.getBoolean(NOISE_FILTER_KEY, false),
+                callMic = preferences.getBoolean(CALL_MIC_KEY, true),
+            )
+        }
+
+        fun writeCaptureSettings(context: Context, noiseFilter: Boolean?, callMic: Boolean?) {
+            val editor = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE).edit()
+            noiseFilter?.let { editor.putBoolean(NOISE_FILTER_KEY, it) }
+            callMic?.let { editor.putBoolean(CALL_MIC_KEY, it) }
+            editor.apply()
+        }
+
+        /**
+         * Take a handle on [effect] for the capture session and set it to [wanted]. A platform
+         * that attaches the effect by default (audio_effects.xml preprocess for
+         * voice_communication) hands this handle the same instance, so off really turns it off;
+         * leaving the effect uncreated would leave the platform's default on.
+         */
+        private fun <T : AudioEffect> applyEffect(
+            available: Boolean,
+            wanted: Boolean,
+            create: () -> T?,
+        ): Pair<T?, CaptureEffectInfo> {
+            if (!available) return null to CaptureEffectInfo("unavailable")
+            val effect = create() ?: return null to CaptureEffectInfo("unavailable")
+            val wasOn = effect.enabled
+            val implementor = try {
+                effect.descriptor.implementor
+            } catch (_: RuntimeException) {
+                null
+            }
+            effect.enabled = wanted
+            return effect to CaptureEffectInfo(
+                state = if (effect.enabled) "on" else "off",
+                implementor = implementor,
+                wasOn = wasOn,
+                control = effect.hasControl(),
+            )
+        }
+    }
+
     private val SAMPLE_RATE = 16000
     private val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
     private val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
@@ -34,6 +136,10 @@ class AudioEngine (context: Context) {
     private val audioSampleQueue: Queue<ByteArray> = LinkedList()
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    private var gainControl: AutomaticGainControl? = null
+    private var captureSettings = CaptureSettings(noiseFilter = false, callMic = true)
+    private var captureInfo: CaptureInfo? = null
+    private val appContext = context.applicationContext
     private val executorServiceMicrophone = Executors.newFixedThreadPool(1)
     private val executorServicePlayback = Executors.newFixedThreadPool(1)
     private enum class CaptureMode { CONVERSATION, DICTATION }
@@ -50,12 +156,14 @@ class AudioEngine (context: Context) {
     }
     private val deviceCallback = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesAdded(devices: Array<out AudioDeviceInfo>) {
-            if (communicationRouteActive) updateAudioRouting()
+            refreshMicrophoneRoutes()
         }
         override fun onAudioDevicesRemoved(devices: Array<out AudioDeviceInfo>) {
-            if (communicationRouteActive) updateAudioRouting()
+            refreshMicrophoneRoutes()
         }
     }
+    private val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private var activeRouteKey: String? = null
     private var communicationRouteActive = false
     private var bridgeWindowStartedAtMs = System.currentTimeMillis()
     private var micEvents = 0
@@ -74,6 +182,10 @@ class AudioEngine (context: Context) {
     var onInputVolumeCallback: ((Float) -> Unit)? = null
     var onOutputVolumeCallback: ((Float) -> Unit)? = null
     var onAudioInterruptionCallback: ((String) -> Unit)? = null
+    var onMicrophoneRoutesChangeCallback: (() -> Unit)? = null
+
+    /** "Hey Jarvis", fed from this capture so it hears the echo-cancelled voice mic. */
+    val wakeWord = WakeWordDetector(context)
 
     init {
         initializeAudio(context)
@@ -130,40 +242,107 @@ class AudioEngine (context: Context) {
         )
     }
 
+    /**
+     * Map an output device to the microphone route it stands for. Android picks the matching
+     * input for a communication sink, so the speaker means the phone's own mic, and a headset
+     * means its mic (headphones without one fall back to the phone's mic). The earpiece is left
+     * out: voice replies there are too quiet to hear with the phone away from your ear.
+     */
+    private fun routeOf(device: AudioDeviceInfo): MicrophoneRoute? {
+        val kind = when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ->
+                return MicrophoneRoute(PHONE_ROUTE_KEY, "phone", device.productName.toString())
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET -> "bluetooth"
+            // Before Android 12 a connected headset shows up as A2DP until SCO starts.
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return null else "bluetooth"
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "wired"
+            AudioDeviceInfo.TYPE_USB_HEADSET -> "usb"
+            AudioDeviceInfo.TYPE_HEARING_AID -> "hearing_aid"
+            else -> return null
+        }
+        val name = device.productName.toString()
+        return MicrophoneRoute("$kind:$name", kind, name)
+    }
+
+    /** One entry per route; a Bluetooth headset that shows as both SCO and A2DP is one route. */
+    @SuppressLint("NewApi")
+    private fun routeDevices(): List<Pair<AudioDeviceInfo, MicrophoneRoute>> {
+        val devices = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.availableCommunicationDevices
+        } else {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        }
+        return devices.mapNotNull { device -> routeOf(device)?.let { device to it } }
+            .distinctBy { it.second.key }
+    }
+
+    /** The remembered pick when it is connected, else Bluetooth, then wired, then the phone. */
+    private fun chooseRoute(
+        candidates: List<Pair<AudioDeviceInfo, MicrophoneRoute>>
+    ): Pair<AudioDeviceInfo, MicrophoneRoute>? {
+        val preferred = preferences.getString(PREFERRED_KEY, null)
+        return candidates.firstOrNull { it.second.key == preferred }
+            ?: candidates.firstOrNull { it.second.kind == "bluetooth" }
+            ?: candidates.firstOrNull { it.second.kind == "wired" || it.second.kind == "usb" }
+            ?: candidates.firstOrNull { it.second.kind == "phone" }
+    }
+
     @SuppressLint("NewApi")
     private fun updateAudioRouting() {
+        val chosen = chooseRoute(routeDevices())
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val devices = audioManager.availableCommunicationDevices
-            // A2DP is a music output, not a microphone route. Android chooses the matching
-            // input for a valid communication sink (including SCO and BLE headsets).
-            val selected = devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                it.type == AudioDeviceInfo.TYPE_BLE_HEADSET }
-                ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-                ?: devices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
             val routed = try {
-                selected != null && audioManager.setCommunicationDevice(selected)
+                chosen != null && audioManager.setCommunicationDevice(chosen.first)
             } catch (_: IllegalArgumentException) {
                 // The device disconnected between enumeration and selection.
                 false
             }
             if (!routed) audioManager.clearCommunicationDevice()
+            activeRouteKey = if (routed) chosen?.second?.key else null
         } else {
+            val kind = chosen?.second?.kind
             @Suppress("DEPRECATION")
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            // Before Android 12, A2DP signals a connected headset; start SCO to open its mic.
-            val bluetooth = devices.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
-                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+            if (kind == "bluetooth") audioManager.startBluetoothSco() else audioManager.stopBluetoothSco()
             @Suppress("DEPRECATION")
-            if (bluetooth) audioManager.startBluetoothSco() else audioManager.stopBluetoothSco()
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = !bluetooth && !devices.any {
-                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
-                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET
-            }
+            audioManager.isSpeakerphoneOn = kind == "phone"
+            activeRouteKey = chosen?.second?.key
         }
+        onMicrophoneRoutesChangeCallback?.invoke()
+    }
+
+    /** Reroute a live session, or only tell JS the list changed when none is live. */
+    private fun refreshMicrophoneRoutes() {
+        if (communicationRouteActive) updateAudioRouting() else onMicrophoneRoutesChangeCallback?.invoke()
+    }
+
+    fun getMicrophoneRoutes(): MicrophoneRoutes {
+        val candidates = routeDevices()
+        return MicrophoneRoutes(
+            routes = candidates.map { it.second },
+            preferredKey = preferences.getString(PREFERRED_KEY, null),
+            preferredName = preferences.getString(PREFERRED_NAME, null),
+            activeKey = if (communicationRouteActive) activeRouteKey else chooseRoute(candidates)?.second?.key,
+        )
+    }
+
+    /**
+     * Remember [key] as this phone's microphone (null = automatic) and switch to it now when a
+     * session is live. Refuses a key that is not connected, since there would be no name to show
+     * for it later.
+     */
+    fun setPreferredMicrophone(key: String?): Boolean {
+        val route = key?.let { k -> routeDevices().firstOrNull { it.second.key == k }?.second }
+        if (key != null && route == null) return false
+        preferences.edit()
+            .putString(PREFERRED_KEY, route?.key)
+            .putString(PREFERRED_NAME, route?.name)
+            .apply()
+        // Route on the main thread, where the device callback also reroutes.
+        mainHandler.post {
+            refreshMicrophoneRoutes()
+        }
+        return true
     }
 
     @SuppressLint("NewApi")
@@ -190,7 +369,7 @@ class AudioEngine (context: Context) {
 
     /**
      * Give the complete communication session back once we are neither recording nor playing.
-     * Focus pauses the user's music, while MODE_IN_COMMUNICATION and the selected communication
+     * Focus ducks the user's music, while MODE_IN_COMMUNICATION and the selected communication
      * device can leave Bluetooth earbuds on their narrow-band call route after capture stops.
      */
     @SuppressLint("NewApi")
@@ -236,6 +415,14 @@ class AudioEngine (context: Context) {
         }
     }
 
+    /**
+     * Ask for transient focus that lets other audio keep playing quietly under us.
+     *
+     * `GAIN_TRANSIENT_EXCLUSIVE` paused the user's music for the whole voice session. With
+     * `MAY_DUCK`, Android lowers other players itself (API 26+ auto-ducking) and restores them
+     * when we abandon focus. Players that mark their content as speech (most podcast apps) are
+     * not auto-ducked: Android tells their app instead, and that app decides whether to pause.
+     */
     @SuppressLint("NewApi")
     private fun requestAudioFocus(): Boolean {
         audioFocusRequest?.let { request ->
@@ -244,7 +431,7 @@ class AudioEngine (context: Context) {
         }
 
         lateinit var focusRequest: AudioFocusRequest
-        focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+        focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
@@ -320,10 +507,13 @@ class AudioEngine (context: Context) {
             if (captureMode == CaptureMode.CONVERSATION) return false
         }
 
+        val conversation = captureMode == CaptureMode.CONVERSATION
+        if (conversation) captureSettings = readCaptureSettings(appContext)
+        val callMic = conversation && captureSettings.callMic
         val bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
         audioRecord = AudioRecord(
-            if (captureMode == CaptureMode.DICTATION) MediaRecorder.AudioSource.VOICE_RECOGNITION
-            else MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            if (callMic) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            else MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
             CHANNEL_CONFIG,
             AUDIO_FORMAT,
@@ -334,21 +524,7 @@ class AudioEngine (context: Context) {
             throw RuntimeException("Audio Record can't initialize!")
         }
 
-        if (captureMode == CaptureMode.CONVERSATION && AcousticEchoCanceler.isAvailable()){
-            echoCanceler = AcousticEchoCanceler.create(audioRecord.audioSessionId)
-            if (echoCanceler != null) {
-                echoCanceler?.enabled = true
-                Log.i("AudioEngine", "Echo Canceler enabled")
-            }
-        }
-
-        if (captureMode == CaptureMode.CONVERSATION && NoiseSuppressor.isAvailable()){
-            noiseSuppressor = NoiseSuppressor.create(audioRecord.audioSessionId)
-            if (noiseSuppressor != null) {
-                noiseSuppressor?.enabled = true
-                Log.i("AudioEngine", "Noise Suppressor enabled")
-            }
-        }
+        captureInfo = if (conversation) attachConversationEffects(callMic) else null
 
         audioRecord.startRecording()
         isRecording = true
@@ -356,6 +532,42 @@ class AudioEngine (context: Context) {
         startMicSampleTap(audioRecord)
         return true
     }
+
+    /**
+     * Voice capture keeps the echo canceller on, so the agent does not hear its own voice, and
+     * sets the noise suppressor from the "Phone noise filter" setting. The gain control is only
+     * looked at, never changed. Dictation attaches none of these.
+     */
+    private fun attachConversationEffects(callMic: Boolean): CaptureInfo {
+        val session = audioRecord.audioSessionId
+        val (aec, aecInfo) = applyEffect(AcousticEchoCanceler.isAvailable(), true) {
+            AcousticEchoCanceler.create(session)
+        }
+        val (ns, nsInfo) = applyEffect(NoiseSuppressor.isAvailable(), captureSettings.noiseFilter) {
+            NoiseSuppressor.create(session)
+        }
+        val agcInfo = if (!AutomaticGainControl.isAvailable()) {
+            CaptureEffectInfo("unavailable")
+        } else {
+            gainControl = AutomaticGainControl.create(session)
+            gainControl?.let { CaptureEffectInfo(if (it.enabled) "on" else "off") }
+                ?: CaptureEffectInfo("unavailable")
+        }
+        echoCanceler = aec
+        noiseSuppressor = ns
+        val info = CaptureInfo(
+            source = if (callMic) "voice_communication" else "voice_recognition",
+            route = activeRouteKey,
+            echoCanceler = aecInfo,
+            noiseSuppressor = nsInfo,
+            gainControl = agcInfo,
+        )
+        Log.i("AudioEngine", "Voice capture: $info")
+        return info
+    }
+
+    /** What the running voice capture used; null while dictating or not recording. */
+    fun getCaptureInfo(): CaptureInfo? = if (isRecording) captureInfo else null
 
     private fun setCaptureSilenced(silenced: Boolean) {
         if (captureSilenced == silenced) return
@@ -373,6 +585,7 @@ class AudioEngine (context: Context) {
                     if (!isRecording || audioRecord !== recorder) break
                     if (read < 0) throw IllegalStateException("AudioRecord read failed: $read")
                     if (read > 0 && !captureSilenced) {
+                        wakeWord.feed(buffer, read)
                         val data = buffer.copyOf(read)
                         micEvents += 1
                         micBytes += data.size.toLong()
@@ -407,6 +620,9 @@ class AudioEngine (context: Context) {
         echoCanceler = null
         noiseSuppressor?.release()
         noiseSuppressor = null
+        gainControl?.release()
+        gainControl = null
+        captureInfo = null
         setCaptureSilenced(false)
         onInputVolumeCallback?.invoke(0.0F)
     }
@@ -490,13 +706,8 @@ class AudioEngine (context: Context) {
     }
 
     fun bypassVoiceProcessing(bypass: Boolean) {
-        if (bypass) {
-            echoCanceler?.enabled = false
-            noiseSuppressor?.enabled = false
-        } else {
-            echoCanceler?.enabled = true
-            noiseSuppressor?.enabled = true
-        }
+        echoCanceler?.enabled = !bypass
+        noiseSuppressor?.enabled = !bypass && captureSettings.noiseFilter
     }
 
     @RequiresApi(Build.VERSION_CODES.Q)
@@ -510,9 +721,9 @@ class AudioEngine (context: Context) {
     fun resumeRecordingAndPlayer() {
         val wasRecordingBeforePause = isRecordingBeforePause
         // Only take the session back if something was actually live when we backgrounded. The
-        // activity lifecycle listener calls this on every onResume, so requesting
-        // AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE unconditionally re-paused the user's music every
-        // time the app came to the foreground — the exact symptom this change exists to remove.
+        // activity lifecycle listener calls this on every onResume, so requesting focus
+        // unconditionally took focus from the user's music every time the app came to the
+        // foreground.
         if (!wasRecordingBeforePause && !isPlaying) {
             return
         }
@@ -565,6 +776,7 @@ class AudioEngine (context: Context) {
         audioTrack.release()
         executorServiceMicrophone.shutdownNow()
         executorServicePlayback.shutdownNow()
+        wakeWord.release()
     }
 
 

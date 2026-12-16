@@ -166,9 +166,7 @@ export async function sampleTabsDuringTransition(
     const startedAt = performance.now();
     function sample() {
       const tabs = Array.from(
-        document.querySelectorAll<HTMLElement>(
-          '[data-testid^="workspace-tab-"][role="button"][aria-selected]',
-        ),
+        document.querySelectorAll<HTMLElement>('[data-testid^="workspace-tab-"][role="tab"]'),
       ).filter((element) => element.getClientRects().length > 0);
       scope.__paseoTabTrackFrames?.push(
         tabs.map((element) => ({

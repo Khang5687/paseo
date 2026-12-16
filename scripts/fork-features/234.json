@@ -1,0 +1,5 @@
+{
+  "pr": 234,
+  "title": "fix(app): project rail dots refresh when only the waiting count changes",
+  "tests": ["packages/app/src/hooks/sidebar-workspaces-view-model.test.ts"]
+}

@@ -18,6 +18,12 @@ import {
   resolveEffectiveThinkingOptionId,
 } from "./agent-projections.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
+import {
+  OWNER_VIEW,
+  visibleLabels,
+  withVisibleLinks,
+  type AgentView,
+} from "../hidden-chats/agent-view.js";
 
 /**
  * Which background agents a discovery read admits. An agent is effectively background when
@@ -349,6 +355,11 @@ export class AgentDirectory {
       projectStored(record: StoredAgentRecord): AgentSnapshotPayload;
       isProviderVisible(provider: string): boolean;
       isStoredProviderAvailable(record: StoredAgentRecord): boolean;
+      /**
+       * Fork (docs/hidden-chats.md): set for agent-facing callers. Hidden chats are left out,
+       * and a hidden parent's link is cut before label filters run.
+       */
+      view?: AgentView;
     },
   ) {}
 
@@ -442,16 +453,26 @@ export class AgentDirectory {
         if ((await this.deps.workspaces.get(id))?.background) backgroundWorkspaceIds.add(id);
       }
     }
+    const view = this.deps.view ?? OWNER_VIEW;
     const matches = (
-      agent: DiscoverableAgent & { archivedAt?: string | null; labels?: Record<string, string> },
-    ) =>
-      (filter?.includeArchived || !agent.archivedAt) &&
-      admits(
-        agent,
-        agent.workspaceId !== undefined && backgroundWorkspaceIds.has(agent.workspaceId),
-        visibility,
-      ) &&
-      labels.every(([key, value]) => agent.labels?.[key] === value);
+      agent: DiscoverableAgent & {
+        id: string;
+        archivedAt?: string | null;
+        labels?: Record<string, string>;
+      },
+    ) => {
+      if (view.hides(agent.id)) return false;
+      const agentLabels = agent.labels ? visibleLabels(agent.labels, view) : undefined;
+      return (
+        (filter?.includeArchived || !agent.archivedAt) &&
+        admits(
+          agent,
+          agent.workspaceId !== undefined && backgroundWorkspaceIds.has(agent.workspaceId),
+          visibility,
+        ) &&
+        labels.every(([key, value]) => agentLabels?.[key] === value)
+      );
+    };
     const stored = records
       .filter((record) => !liveIds.has(record.id) && matches(record))
       .filter(
@@ -464,7 +485,8 @@ export class AgentDirectory {
     );
     return [...active, ...stored]
       .filter(matches)
-      .filter((agent) => this.deps.isProviderVisible(agent.provider));
+      .filter((agent) => this.deps.isProviderVisible(agent.provider))
+      .map((agent) => withVisibleLinks(agent, view));
   }
 
   async queryAgents(

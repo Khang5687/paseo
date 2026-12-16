@@ -3,6 +3,7 @@ import type { Logger } from "pino";
 import type { PaseoSpeechConfig } from "../../../bootstrap.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech-provider.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
+import { usesLocalStt, usesLocalVoiceTts } from "./config.js";
 import type { TurnDetectionProvider } from "../../turn-detection-provider.js";
 import {
   DEFAULT_LOCAL_STT_MODEL,
@@ -37,6 +38,9 @@ export interface InitializedLocalSpeech {
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
   localVoiceTtsProvider: TextToSpeechProvider | null;
+  // The local models behind ElevenLabs Scribe, or serving directly when local is selected.
+  localVoiceSttProvider: SpeechToTextProvider | null;
+  localDictationSttProvider: SpeechToTextProvider | null;
   localModelConfig: {
     modelsDir: string;
     defaultModelIds: LocalSpeechModelId[];
@@ -74,22 +78,13 @@ function computeRequiredLocalModelIds(params: {
   models: ResolvedLocalModels;
 }): LocalSpeechModelId[] {
   const ids = new Set<LocalSpeechModelId>();
-  if (
-    params.providers.dictationStt.enabled !== false &&
-    params.providers.dictationStt.provider === "local"
-  ) {
+  if (usesLocalStt(params.providers.dictationStt)) {
     ids.add(params.models.dictationLocalSttModel);
   }
-  if (
-    params.providers.voiceStt.enabled !== false &&
-    params.providers.voiceStt.provider === "local"
-  ) {
+  if (usesLocalStt(params.providers.voiceStt)) {
     ids.add(params.models.voiceLocalSttModel);
   }
-  if (
-    params.providers.voiceTts.enabled !== false &&
-    params.providers.voiceTts.provider === "local"
-  ) {
+  if (usesLocalVoiceTts(params.providers)) {
     ids.add(params.models.voiceLocalTtsModel);
   }
   return Array.from(ids);
@@ -134,6 +129,27 @@ function initializeLocalVoiceTts(params: {
   return new WorkerBackedTextToSpeechProvider(client);
 }
 
+/**
+ * The local model of one speech-to-text site. With ElevenLabs selected it only stands behind it
+ * (see the ElevenLabs runtime), so it is not the site's service.
+ */
+function initializeLocalSttSite(params: {
+  requested: RequestedSpeechProviders["voiceStt"];
+  workerClient: LocalSpeechWorkerClient | null;
+  logger: Logger;
+  label: string;
+  initialize: (params: { client: LocalSpeechWorkerClient }) => SpeechToTextProvider;
+}): { local: SpeechToTextProvider | null; service: SpeechToTextProvider | null } {
+  const { requested, workerClient, logger, label, initialize } = params;
+  if (!usesLocalStt(requested)) return { local: null, service: null };
+  if (!workerClient) {
+    warnLocalConfigMissing(logger, label);
+    return { local: null, service: null };
+  }
+  const local = initialize({ client: workerClient });
+  return { local, service: requested.provider === "local" ? local : null };
+}
+
 export async function initializeLocalSpeechServices(params: {
   providers: RequestedSpeechProviders;
   speechConfig: PaseoSpeechConfig | null;
@@ -143,9 +159,7 @@ export async function initializeLocalSpeechServices(params: {
   const localConfig = speechConfig?.local ?? null;
   const localModels = resolveConfiguredLocalModels(speechConfig);
 
-  let sttService: SpeechToTextProvider | null = null;
   let ttsService: TextToSpeechProvider | null = null;
-  let dictationSttService: SpeechToTextProvider | null = null;
   let turnDetectionService: TurnDetectionProvider | null = null;
   let localVoiceTtsProvider: TextToSpeechProvider | null = null;
 
@@ -163,7 +177,7 @@ export async function initializeLocalSpeechServices(params: {
           dictationSttModel: localModels.dictationLocalSttModel,
           voiceTtsModel: localModels.voiceLocalTtsModel,
           voiceTtsSpeakerId: speechConfig?.local?.models.voiceTtsSpeakerId,
-          voiceTtsSpeed: speechConfig?.local?.models.voiceTtsSpeed,
+          voiceTtsThreads: speechConfig?.local?.models.voiceTtsThreads,
         },
       })
     : null;
@@ -176,29 +190,29 @@ export async function initializeLocalSpeechServices(params: {
     }
   }
 
-  if (isLocalProviderEnabled(providers.voiceStt)) {
-    if (workerClient) {
-      sttService = initializeLocalVoiceStt({ client: workerClient });
-    } else {
-      warnLocalConfigMissing(logger, "voice STT");
-    }
-  }
+  const voiceStt = initializeLocalSttSite({
+    requested: providers.voiceStt,
+    workerClient,
+    logger,
+    label: "voice STT",
+    initialize: initializeLocalVoiceStt,
+  });
+  const dictationStt = initializeLocalSttSite({
+    requested: providers.dictationStt,
+    workerClient,
+    logger,
+    label: "dictation STT",
+    initialize: initializeLocalDictationStt,
+  });
 
-  if (isLocalProviderEnabled(providers.dictationStt)) {
-    if (workerClient) {
-      dictationSttService = initializeLocalDictationStt({ client: workerClient });
-    } else {
-      warnLocalConfigMissing(logger, "dictation STT");
-    }
-  }
-
-  if (isLocalProviderEnabled(providers.voiceTts)) {
+  if (usesLocalVoiceTts(providers)) {
     if (workerClient) {
       localVoiceTtsProvider = initializeLocalVoiceTts({ client: workerClient });
     } else {
       warnLocalConfigMissing(logger, "voice TTS");
     }
-    if (localVoiceTtsProvider) {
+    // With ElevenLabs selected the local voice only stands behind it (see the ElevenLabs runtime).
+    if (localVoiceTtsProvider && providers.voiceTts.provider === "local") {
       ttsService = localVoiceTtsProvider;
     }
   }
@@ -209,10 +223,12 @@ export async function initializeLocalSpeechServices(params: {
 
   return {
     turnDetectionService,
-    sttService,
+    sttService: voiceStt.service,
     ttsService,
-    dictationSttService,
+    dictationSttService: dictationStt.service,
     localVoiceTtsProvider,
+    localVoiceSttProvider: voiceStt.local,
+    localDictationSttProvider: dictationStt.local,
     localModelConfig: localConfig
       ? {
           modelsDir: localConfig.modelsDir,

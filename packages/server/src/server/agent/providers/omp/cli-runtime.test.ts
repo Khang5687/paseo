@@ -1,8 +1,8 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
+import path from "node:path";
 import { EventEmitter } from "node:events";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
-import path from "node:path";
 import { PassThrough } from "node:stream";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -49,8 +49,20 @@ function createOmpChild(options?: {
       })}\n`,
     );
   }
+  // Like OMP 18.3.1+, answer the event filter Paseo sets at startup. Test handlers never see it;
+  // they see any later set_event_filter.
+  onOmpCommand(child, (command) => {
+    if (command.type === "set_event_filter" && !startupEventFilterIds.has(child)) {
+      startupEventFilterIds.set(child, command.id);
+      child.stdout.write(
+        `${JSON.stringify({ id: command.id, type: "response", command: command.type, success: true })}\n`,
+      );
+    }
+  });
   return child;
 }
+
+const startupEventFilterIds = new WeakMap<OmpChild, unknown>();
 
 const spawnedLaunches: OmpRuntimeLaunch[] = [];
 
@@ -98,11 +110,19 @@ function onOmpCommand(child: OmpChild, handler: (command: Record<string, unknown
   });
 }
 
+function onTestCommand(child: OmpChild, handler: (command: Record<string, unknown>) => void): void {
+  onOmpCommand(child, (command) => {
+    if (command.type !== "set_event_filter" || command.id !== startupEventFilterIds.get(child)) {
+      handler(command);
+    }
+  });
+}
+
 function replyToCommands(
   child: OmpChild,
   handler: (command: Record<string, unknown>) => unknown,
 ): void {
-  onOmpCommand(child, (command) => {
+  onTestCommand(child, (command) => {
     const result = handler(command);
     child.stdout.write(
       `${JSON.stringify({
@@ -118,7 +138,7 @@ function replyToCommands(
 
 function capturePendingCommand(child: OmpChild, type: string): Promise<Record<string, unknown>> {
   return new Promise((resolve) => {
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type === type) resolve(command);
     });
   });
@@ -126,7 +146,7 @@ function capturePendingCommand(child: OmpChild, type: string): Promise<Record<st
 
 /** Kill the child the moment it receives `type`, so the request is in flight when it dies. */
 function exitOnCommand(child: OmpChild, type: string): void {
-  onOmpCommand(child, (command) => {
+  onTestCommand(child, (command) => {
     if (command.type === type) {
       child.emit("exit", 1, null);
     }
@@ -149,7 +169,10 @@ describe("OMP CLI runtime", () => {
           'import { createInterface } from "node:readline";',
           'const ready = { type: "ready", protocolVersion: 1, supportedProtocolVersions: [1], maxFrameBytes: 1048576, maxReassembledFrameBytes: 67108864 };',
           'process.stdout.write(JSON.stringify(ready) + "\\n");',
-          'createInterface({ input: process.stdin }).on("line", () => undefined);',
+          'createInterface({ input: process.stdin }).on("line", (line) => {',
+          "  const { id, type } = JSON.parse(line);",
+          '  process.stdout.write(JSON.stringify({ id, type: "response", command: type, success: true }) + "\\n");',
+          "});",
           "",
         ].join("\n"),
       );
@@ -198,12 +221,17 @@ describe("OMP CLI runtime", () => {
         [
           'import { spawn } from "node:child_process";',
           'import { writeFileSync } from "node:fs";',
+          'import { createInterface } from "node:readline";',
           'const descendant = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], { stdio: "ignore" });',
           `writeFileSync(${JSON.stringify(descendantPidPath)}, String(descendant.pid));`,
           'process.on("SIGTERM", () => process.exit(0));',
           'const ready = { type: "ready", protocolVersion: 1, supportedProtocolVersions: [1], maxFrameBytes: 1048576, maxReassembledFrameBytes: 67108864 };',
           'process.stdout.write(JSON.stringify(ready) + "\\n");',
-          "process.stdin.resume();",
+          // Answers the event filter Paseo sets at startup, as OMP 18.3.1+ does.
+          'createInterface({ input: process.stdin }).on("line", (line) => {',
+          "  const { id, type } = JSON.parse(line);",
+          '  process.stdout.write(JSON.stringify({ id, type: "response", command: type, success: true }) + "\\n");',
+          "});",
           "setInterval(() => {}, 1000);",
           "",
         ].join("\n"),
@@ -248,7 +276,7 @@ describe("OMP CLI runtime", () => {
   test("steer waits for OMP's response and surfaces rejection", async () => {
     const child = createOmpChild();
     let pending: Record<string, unknown> | null = null;
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type === "steer") pending = command;
     });
     const launches: OmpRuntimeLaunch[] = [];
@@ -276,7 +304,7 @@ describe("OMP CLI runtime", () => {
     });
     const argv = launches[0]?.argv ?? [];
     const extensionPath = argv[argv.indexOf("--extension") + 1];
-    expect(argv.slice(-4)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
+    expect(argv.slice(-6, -2)).toEqual(["--approval-mode", "write", "--extension", extensionPath]);
     await expect(access(extensionPath!)).resolves.toBeUndefined();
 
     await session.close();
@@ -514,6 +542,146 @@ describe("OMP CLI runtime", () => {
     expect(commandTypes).toEqual(["get_available_commands"]);
   });
 
+  test("refreshes commands through refresh_commands", async () => {
+    const child = createOmpChild();
+    const commandTypes: string[] = [];
+    replyToCommands(child, (command) => {
+      commandTypes.push(String(command.type));
+      return { commands: [{ name: "deploy", description: "Deploy the app", source: "skill" }] };
+    });
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+
+    await expect(session.refreshCommands()).resolves.toEqual([
+      { name: "deploy", description: "Deploy the app", source: "skill" },
+    ]);
+    expect(commandTypes).toEqual(["refresh_commands"]);
+  });
+
+  test("lists known commands when OMP does not support refresh_commands", async () => {
+    const child = createOmpChild();
+    const commandTypes: string[] = [];
+    onTestCommand(child, (command) => {
+      commandTypes.push(String(command.type));
+      const response =
+        command.type === "refresh_commands"
+          ? { success: false, error: "Unknown command: refresh_commands" }
+          : { success: true, data: { commands: [{ name: "review", source: "skill" }] } };
+      child.stdout.write(
+        `${JSON.stringify({ id: command.id, type: "response", command: command.type, ...response })}\n`,
+      );
+    });
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+
+    await expect(session.refreshCommands()).resolves.toEqual([{ name: "review", source: "skill" }]);
+    await expect(session.refreshCommands()).resolves.toEqual([{ name: "review", source: "skill" }]);
+    expect(commandTypes).toEqual([
+      "refresh_commands",
+      "get_available_commands",
+      "get_available_commands",
+    ]);
+  });
+
+  test.each([
+    ["OMP before 19.x", "Plugins reloaded."],
+    [
+      "OMP 19.x",
+      "Reloaded plugin skills and slash commands. Extension hooks and tools are unchanged; restart omp to apply their changes.",
+    ],
+  ])(
+    "rediscovers commands through a silent /reload-plugins on %s",
+    async (_version, reloadText) => {
+      const child = createOmpChild();
+      const requests: string[] = [];
+      let reloaded = false;
+      const reply = (id: unknown, command: unknown, response: Record<string, unknown>) =>
+        child.stdout.write(`${JSON.stringify({ id, type: "response", command, ...response })}\n`);
+      onTestCommand(child, (command) => {
+        requests.push(
+          command.type === "prompt" ? `prompt ${command.message}` : String(command.type),
+        );
+        if (command.type === "refresh_commands") {
+          reply(command.id, command.type, {
+            success: false,
+            error: "Unknown command: refresh_commands",
+          });
+          return;
+        }
+        if (command.type === "prompt") {
+          reloaded = true;
+          child.stdout.write(`${JSON.stringify({ type: "command_output", text: reloadText })}\n`);
+          reply(command.id, command.type, { success: true, data: { agentInvoked: false } });
+          return;
+        }
+        const commands = [{ name: "reload-plugins", source: "builtin" }];
+        if (reloaded) commands.push({ name: "skill:deploy", source: "skill" });
+        reply(command.id, command.type, { success: true, data: { commands } });
+      });
+      const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+      const events: unknown[] = [];
+      session.onEvent((event) => events.push(event));
+
+      await expect(session.refreshCommands()).resolves.toEqual([
+        { name: "reload-plugins", source: "builtin" },
+        { name: "skill:deploy", source: "skill" },
+      ]);
+      expect(requests).toEqual([
+        "refresh_commands",
+        "get_available_commands",
+        "prompt /reload-plugins",
+        "get_available_commands",
+      ]);
+      expect(events).toEqual([]);
+
+      // The user's own /reload-plugins runs outside the silent window, so its output shows.
+      await session.prompt({ message: "/reload-plugins" });
+      expect(events).toEqual([{ type: "command_output", text: reloadText }]);
+    },
+  );
+
+  test("drops only the silent reload's own output, not a second command_output in the window", async () => {
+    const child = createOmpChild();
+    onTestCommand(child, (command) => {
+      const reply = (response: Record<string, unknown>) =>
+        child.stdout.write(
+          `${JSON.stringify({ id: command.id, type: "response", command: command.type, ...response })}\n`,
+        );
+      if (command.type === "refresh_commands") {
+        reply({ success: false, error: "Unknown command: refresh_commands" });
+        return;
+      }
+      if (command.type === "prompt") {
+        child.stdout.write(
+          `${JSON.stringify({ type: "command_output", text: "Plugins reloaded." })}\n`,
+        );
+        child.stdout.write(
+          `${JSON.stringify({ type: "command_output", text: "Session saved." })}\n`,
+        );
+        reply({ success: true, data: { agentInvoked: false } });
+        return;
+      }
+      reply({ success: true, data: { commands: [{ name: "reload-plugins", source: "builtin" }] } });
+    });
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+    const events: unknown[] = [];
+    session.onEvent((event) => events.push(event));
+
+    await session.refreshCommands();
+
+    expect(events).toEqual([{ type: "command_output", text: "Session saved." }]);
+  });
+
+  test("surfaces refresh_commands failures other than an unknown command", async () => {
+    const child = createOmpChild();
+    onTestCommand(child, (command) => {
+      child.stdout.write(
+        `${JSON.stringify({ id: command.id, type: "response", command: command.type, success: false, error: "discovery failed" })}\n`,
+      );
+    });
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+
+    await expect(session.refreshCommands()).rejects.toThrow("discovery failed");
+  });
+
   test("accepts model catalogs with null maxTokens from newer OMP binaries", async () => {
     const child = createOmpChild();
     replyToCommands(child, () => ({
@@ -635,12 +803,13 @@ describe("OMP CLI runtime", () => {
     replyToCommands(child, () => undefined);
     const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
 
-    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_1" });
+    // req_1 is the startup event filter.
+    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_2" });
   });
 
   test("reports OMP 18.3's late prompt rejection as a failed prompt result", async () => {
     const child = createOmpChild();
-    onOmpCommand(child, (command) => {
+    onTestCommand(child, (command) => {
       if (command.type !== "prompt") return;
       const response = { id: command.id, type: "response", command: "prompt" };
       const rejection = { ...response, success: false, error: "No API key found for anthropic." };
@@ -652,11 +821,11 @@ describe("OMP CLI runtime", () => {
     const events: unknown[] = [];
     session.onEvent((event) => events.push(event));
 
-    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_1" });
+    await expect(session.prompt({ message: "hello" })).resolves.toEqual({ requestId: "req_2" });
 
     expect(events).toContainEqual({
       type: "prompt_result",
-      id: "req_1",
+      id: "req_2",
       agentInvoked: false,
       status: "error",
       error: { message: "No API key found for anthropic." },

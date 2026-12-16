@@ -1,0 +1,5 @@
+{
+  "pr": 302,
+  "title": "feat(fork): iPhone IPA on GitHub Actions with a BariStore source",
+  "tests": ["scripts/fork-ios-publish.test.mjs", "scripts/fork-build-lib.test.mjs"]
+}

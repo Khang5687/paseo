@@ -10,7 +10,7 @@ import type {
   CreatePaseoWorktreeWorkflowFn,
   CreatePaseoWorktreeWorkflowResult,
 } from "../../worktree-session.js";
-import type { AgentAttachment, FirstAgentContext } from "../../messages.js";
+import type { AgentAttachment, FirstAgentContext, InlineAttachmentRef } from "../../messages.js";
 import type { AgentManager, CreateAgentOptions, ManagedAgent } from "../agent-manager.js";
 import type { AgentPromptInput, AgentRunOptions, AgentSessionConfig } from "../agent-sdk-types.js";
 import type { AgentStorage } from "../agent-storage.js";
@@ -63,12 +63,15 @@ export interface CreateAgentFromSessionInput {
   config: AgentSessionConfig & LegacyFeatureValues;
   workspaceId: string;
   background: boolean;
+  /** Fork (docs/hidden-chats.md): start hidden from every agent. */
+  hiddenFromAgents?: boolean;
   initialPrompt?: string;
   source?: AgentPromptSource;
   clientMessageId?: string;
   outputSchema?: Record<string, unknown>;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
+  attachmentRefs?: InlineAttachmentRef[];
   resolvedPrompt?: ResolvedAgentPrompt;
   labels: Record<string, string>;
   metadata?: CreateAgentOptions["metadata"];
@@ -232,6 +235,11 @@ export async function createAgentCommand(
   };
 }
 
+function requirePaseoHome(dependencies: CreateAgentCommandDependencies): string {
+  if (!dependencies.paseoHome) throw new Error("Saving pasted images needs the Paseo home.");
+  return dependencies.paseoHome;
+}
+
 async function resolveSessionCreateAgent(
   dependencies: CreateAgentCommandDependencies,
   input: CreateAgentFromSessionInput,
@@ -254,10 +262,11 @@ async function resolveSessionCreateAgent(
   const { prompt, uploadedImages } =
     input.resolvedPrompt ??
     (await resolveAgentPrompt({
-      paseoHome: dependencies.paseoHome,
+      paseoHome: input.images?.length ? requirePaseoHome(dependencies) : dependencies.paseoHome,
       text: trimmedPrompt ?? "",
       images: input.images,
       attachments: input.attachments,
+      attachmentRefs: input.attachmentRefs,
       logger: dependencies.logger,
     }));
   const hasPromptContent = Array.isArray(prompt) ? prompt.length > 0 : prompt.length > 0;
@@ -285,6 +294,7 @@ async function resolveSessionCreateAgent(
       ...(sessionConfig.internal ? { persistSession: false } : {}),
       workspaceId: requireResolvedWorkspaceId(workspaceId),
       background: input.background,
+      ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
     },
     prompt: hasPromptContent ? prompt : undefined,
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
@@ -365,6 +375,8 @@ async function resolveMcpCreateAgent(
       workspaceId: intent.workspaceId,
       owner: input.owner,
       background: inheritAgentBackground(input.background, parentAgent),
+      // Fork (docs/hidden-chats.md): what a hidden chat starts is hidden too, so no link leaks it.
+      ...(parentAgent?.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       env: input.env,
     },
     prompt: trimmedPrompt ? trimmedPrompt : undefined,

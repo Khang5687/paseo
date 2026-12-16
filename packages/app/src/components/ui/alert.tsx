@@ -23,6 +23,11 @@ export interface AlertProps {
   size?: AlertSize;
   children?: ReactNode;
   testID?: string;
+  /**
+   * "status" makes the box a polite live region: screen readers read its changes when idle
+   * instead of interrupting. Use it for progress lines whose text changes often.
+   */
+  role?: "alert" | "status";
 }
 
 const VARIANT_ICON: Record<Exclude<AlertVariant, "default">, LucideIcon> = {
@@ -39,6 +44,7 @@ export function Alert({
   size = "md",
   children,
   testID,
+  role = "alert",
 }: AlertProps) {
   const { theme } = useUnistyles();
   const accentColor = resolveAccentColor(variant, theme);
@@ -69,7 +75,13 @@ export function Alert({
   const hasBody = belowLead !== null || Boolean(children);
 
   return (
-    <View style={containerStyle} testID={testID} accessibilityRole="alert">
+    <View
+      style={containerStyle}
+      testID={testID}
+      {...(role === "status"
+        ? { role: "status" as const, accessibilityLiveRegion: "polite" as const }
+        : { accessibilityRole: "alert" as const })}
+    >
       <View style={[styles.lead, sized.lead]}>
         {resolvedIcon ? (
           <View style={[styles.iconSlot, sized.iconSlot]}>{resolvedIcon}</View>

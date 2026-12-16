@@ -54,6 +54,7 @@ function createTestPlugin(): InstalledPlugin {
       addComposerPill: () => ({ update: () => {}, remove: () => {} }),
       addHeaderButton: () => ({ update: () => {}, remove: () => {} }),
       hosts: {} as never,
+      serverId: "srv",
     },
   );
   return {

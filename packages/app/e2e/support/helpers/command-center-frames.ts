@@ -29,7 +29,8 @@ export async function recordCommandCenterFrames(
     const sample = (): CommandCenterFrame => {
       const panel = document.querySelector('[data-testid="command-center-panel"]');
       if (!panel) return { tab: null, skeleton: false, rows: [] };
-      const tab = panel.querySelector('[data-testid="command-center-tabs"] [aria-selected="true"]');
+      // The tabs are a segmented control, whose picked pill is a pressed toggle button on the web.
+      const tab = panel.querySelector('[data-testid="command-center-tabs"] [aria-pressed="true"]');
       const rows: Element[] = [];
       for (const element of Array.from(panel.querySelectorAll("[data-testid]"))) {
         const id = element.getAttribute("data-testid") ?? "";

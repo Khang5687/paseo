@@ -18,6 +18,7 @@ import {
 import { useContainedControlSize } from "@/components/ui/control-size";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 
 type SegmentedControlIconRenderer = (props: { color: string; size: number }) => ReactNode;
@@ -200,15 +201,18 @@ function SegmentItem<T extends string>({
     ],
     [fill, isSelected, option.disabled, segmentSizeStyle, selectedStyle],
   );
+  // The web reads a picked segment as a pressed toggle button: `aria-selected` is not allowed on a
+  // button. Native keeps the selected state, which screen readers announce.
   const accessibilityState = useMemo(
-    () => ({ selected: isSelected, disabled: option.disabled }),
+    () =>
+      isWeb ? { disabled: option.disabled } : { selected: isSelected, disabled: option.disabled },
     [isSelected, option.disabled],
   );
   const segment = (
     <Pressable
       accessibilityRole="button"
       accessibilityState={accessibilityState}
-      aria-selected={isSelected}
+      aria-pressed={isWeb ? isSelected : undefined}
       disabled={option.disabled}
       testID={option.testID}
       hitSlop={hitSlop}

@@ -274,8 +274,11 @@ function PointerHoverCard({
   }, [clearGraceTimer, closeWithFade, enabled, isOpen, keyPressed, openNow, scheduleClose]);
 
   // While open, the safe zone covers trigger + content + the bridge between
-  // them. Close only fires when the pointer leaves the safe zone; re-entering
-  // it (including the bridge) cancels the pending close.
+  // them. Close only fires when the pointer moves out of the safe zone; re-entering
+  // it (including the bridge) cancels the pending close. The trigger has no
+  // pointerleave of its own: the browser also fires one when the layout moves the
+  // trigger out from under a still pointer, as the composer's toolbar does when a
+  // run ends, and that is not the pointer leaving.
   useHoverSafeZone({
     enabled: isOpen,
     triggerRef,
@@ -365,7 +368,10 @@ export function HoverCardTrigger({
       accessibilityLabel={accessibilityLabel}
       collapsable={false}
       onPointerEnter={ctx.openNow}
-      onPointerLeave={ctx.scheduleClose}
+      // The web's safe zone closes the card, so the trigger has no pointerleave there: the browser
+      // also fires one when the layout moves the trigger from under a still pointer. GPUI has no
+      // safe zone, so its trigger still closes the card when the pointer leaves.
+      onPointerLeave={isWeb ? undefined : ctx.scheduleClose}
     >
       {children}
     </View>
@@ -589,6 +595,21 @@ function HoverCardSurface({
   }, [alignment, contentRef, offset, placement, pointerHandlers, triggerRef]);
 
   useLayoutEffect(place, [place]);
+
+  // The trigger moves when a sibling in its row mounts or unmounts, as the composer's toolbar does
+  // when a run ends. An ancestor resizes then, so watching them keeps the card on its trigger.
+  useLayoutEffect(() => {
+    // Web only: GPUI has no DOM to observe.
+    if (!isWeb) return undefined;
+    const trigger = triggerRef.current as unknown as HTMLElement | null;
+    if (!trigger) return undefined;
+    const observer = new ResizeObserver(place);
+    for (let node: HTMLElement | null = trigger; node && node !== document.body; ) {
+      observer.observe(node);
+      node = node.parentElement;
+    }
+    return () => observer.disconnect();
+  }, [place, triggerRef]);
 
   const frameStyle = useMemo(
     () => ({ position: "absolute" as const, ...(position ?? { top: -9999, left: -9999 }) }),

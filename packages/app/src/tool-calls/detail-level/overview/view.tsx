@@ -9,6 +9,7 @@ import { ExpandableBadge } from "@/components/message";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { useToolCallSheet } from "@/components/tool-call-sheet";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { FilePathMenu, type FilePathMenuPoint, useFilePathMenuPaths } from "@/file-path-menu/menu";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { useToolCallExpanded, useToolCallExpansion } from "@/tool-calls/expansion-context";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
@@ -144,6 +145,28 @@ function useToolCallRunPresentation(input: {
     lonePresentation,
     aggregateSummary,
   };
+}
+
+/** A lone call that names a file keeps the file menu its `ToolCall` badge has. */
+function ToolCallFilePathMenu({
+  serverId,
+  cwd,
+  path,
+  children,
+}: {
+  serverId: string | undefined;
+  cwd: string | undefined;
+  path: string | null;
+  children: (onFileContextMenu?: (point: FilePathMenuPoint) => void) => ReactNode;
+}) {
+  const workspaceRoot = cwd ?? "";
+  const paths = useFilePathMenuPaths({ serverId: serverId ?? "", workspaceRoot, path });
+  if (!serverId || !paths) return <>{children()}</>;
+  return (
+    <FilePathMenu serverId={serverId} workspaceRoot={workspaceRoot} paths={paths}>
+      {children}
+    </FilePathMenu>
+  );
 }
 
 /**
@@ -299,22 +322,33 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     lonePresentation,
   });
 
+  const renderBadge = (onFileContextMenu?: (point: FilePathMenuPoint) => void) => (
+    <ExpandableBadge
+      testID={badge.testID}
+      label={badge.label}
+      secondaryLabel={badge.secondaryLabel}
+      icon={badge.icon}
+      isLoading={badge.isLoading}
+      isError={badge.isError}
+      isExpanded={isExpanded}
+      isLastInSequence={isLastInSequence}
+      onToggle={badge.canOpenDetails ? handleToggle : undefined}
+      onOpenFile={handleOpenFile}
+      onFileContextMenu={onFileContextMenu}
+      renderDetails={badge.canOpenDetails && shouldRenderInline ? renderDetails : undefined}
+      borderlessWhenExpanded={isGrouped}
+    />
+  );
+
   return (
     <>
-      <ExpandableBadge
-        testID={badge.testID}
-        label={badge.label}
-        secondaryLabel={badge.secondaryLabel}
-        icon={badge.icon}
-        isLoading={badge.isLoading}
-        isError={badge.isError}
-        isExpanded={isExpanded}
-        isLastInSequence={isLastInSequence}
-        onToggle={badge.canOpenDetails ? handleToggle : undefined}
-        onOpenFile={handleOpenFile}
-        renderDetails={badge.canOpenDetails && shouldRenderInline ? renderDetails : undefined}
-        borderlessWhenExpanded={isGrouped}
-      />
+      <ToolCallFilePathMenu
+        serverId={serverId}
+        cwd={cwd}
+        path={isGrouped ? null : lonePresentation.openFilePath}
+      >
+        {renderBadge}
+      </ToolCallFilePathMenu>
       {isCompact && isGrouped ? (
         <OverviewToolCallGroupSheet
           visible={isGroupExpanded}

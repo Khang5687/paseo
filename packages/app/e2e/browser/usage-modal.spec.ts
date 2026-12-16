@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -36,6 +37,7 @@ import {
   openUsageSources,
   closeUsageOptions,
   pickUsageHost,
+  resizeSidebarTo,
   usageModalHost,
   dragUsageCardAbove,
   recordUsageCardPositionsAfterRelease,
@@ -50,8 +52,16 @@ import {
 } from "../support/helpers/usage-sidebar-item";
 
 const emptyHome = path.join(tmpdir(), `paseo-usage-empty-${randomUUID()}`);
+// A Codex login is shown by default only while the Codex CLI is installed. CI installs it; a host
+// without it would start the Codex windows hidden, so the daemon gets a stand-in `codex`.
+const fakeCodexBin = path.join(tmpdir(), `paseo-usage-codex-bin-${randomUUID()}`);
+mkdirSync(fakeCodexBin, { recursive: true });
+writeFileSync(path.join(fakeCodexBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.105.0'\n", {
+  mode: 0o755,
+});
 test.use({
   e2eDaemonEnvironment: {
+    PATH: `${fakeCodexBin}${path.delimiter}${process.env.PATH ?? ""}`,
     HOME: emptyHome,
     USERPROFILE: emptyHome,
     CODEX_HOME: emptyHome,
@@ -71,6 +81,8 @@ test.use({
     MINIMAX_API_KEY: "",
     ZAI_API_KEY: "",
     GLM_API_KEY: "",
+    OPENROUTER_API_KEY: "",
+    OPENROUTER_MANAGEMENT_KEY: "",
   },
 });
 
@@ -132,10 +144,12 @@ function installReversedUsageRefresh(page: Page) {
 async function openUsageSummaryAtWidth(page: Page, width: number) {
   await page.setViewportSize({ width, height: 900 });
   await gotoAppShell(page);
+  // A phone's Usage item is an icon with no pinned numbers.
   if (width === 390) {
     await openCompactSidebar(page);
+  } else {
+    await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
   }
-  await expectPinnedUsage(page, ["12% Weekly", "31% Weekly"]);
   await openUsageFromItem(page);
 }
 
@@ -224,10 +238,6 @@ test.describe("usage modal", () => {
       await refreshUsageAndWaitForReports(page, usage);
       await expectUsageProviderOrder(page, ["22% Weekly", "41% Weekly"], width === 390);
       await qaScreenshot(page, `usage-order-${width}-after-refresh`);
-      if (width === 390) {
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["22% Weekly", "41% Weekly"]);
-      }
     });
   }
 
@@ -243,7 +253,10 @@ test.describe("usage modal", () => {
       ],
     });
     await gotoAppShell(page);
-    // Three Weekly labels overflow the summary, so it falls back to compact shorthands.
+    // Three Weekly labels overflow the summary, so it falls back to compact shorthands. A narrower
+    // sidebar makes them overflow whatever font the host has; at the default width whether they fit
+    // depends on the host's sans-serif font.
+    await resizeSidebarTo(page, 280);
     await expectPinnedUsage(page, ["31% wk", "20% wk", "12% wk"]);
     await openUsageFromItem(page);
     await expectUsageCardOrder(page, ["alpha:a", "beta:home", "beta:work"]);
@@ -327,11 +340,13 @@ test.describe("usage modal", () => {
       });
       await page.setViewportSize(viewport);
       await gotoAppShell(page);
+      // Only active sources appear in the sidebar summary and modal cards. A phone's Usage item
+      // is an icon with no summary.
       if (size === "compact") {
         await openCompactSidebar(page);
+      } else {
+        await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       }
-      // Only active sources appear in the sidebar summary and modal cards.
-      await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
       await openUsageFromItem(page);
       await expectUsageCardOrder(page, ["claude:default", "codex:default"]);
       await expect(page.getByTestId("usage-report-copilot:default")).toHaveCount(0);
@@ -744,7 +759,7 @@ for (const theme of ["light", "dark"] as const) {
       await openUsageOptions(page);
       await expectUsageOptionsFitContent(page);
       await expect(page.getByText("Pinned windows show in the sidebar footer")).toBeVisible();
-      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("usage-display-used")).toHaveAttribute("aria-pressed", "true");
       await captureSettingsState(page, testInfo, `${size}-${theme}-settings`);
       await showUsageAs(page, "remaining");
       await expect(screen.getByText("69% left")).toBeVisible();
@@ -866,14 +881,9 @@ for (const compact of [false, true]) {
       await refreshLoginUsage(page);
       await expectRetainedLoginUsage(page, "Claude: Rate limited");
       await expectLoginUsageFreshness(page, "Last updated 1h ago", compact);
+      // A phone's Usage item is an icon with no summary, so the error shows only in the sheet.
       if (compact) {
         await qaScreenshot(page, "usage-error-detail-compact");
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["42% Weekly"]);
-        await expect(usageItem(page).getByTestId("sidebar-usage-error")).toBeVisible();
-        await expect(usageItem(page)).toHaveAccessibleName(/Unable to refresh usage/);
-        await qaScreenshot(page, "usage-error-summary-compact", "summary");
-        await openUsageFromItem(page);
       } else {
         await expectPinnedUsage(page, ["42% Weekly"]);
         await expect(usageItem(page).getByTestId("sidebar-usage-error")).toBeVisible();
@@ -916,12 +926,6 @@ for (const compact of [false, true]) {
       await advanceUsageClock(page, 60_000);
       await expect(page.getByText("42% used", { exact: true })).toHaveCount(0);
       await expectLoginUsageFreshness(page, "Updated 2m ago", compact);
-      if (compact) {
-        await closeUsage(page);
-        await expectPinnedUsage(page, ["43% Weekly"]);
-        await expect(usageItem(page).getByTestId("sidebar-usage-error")).toHaveCount(0);
-        await expect(usageItem(page)).not.toHaveAccessibleName(/Unable to refresh usage/);
-      }
     } finally {
       await fixture.cleanup();
     }

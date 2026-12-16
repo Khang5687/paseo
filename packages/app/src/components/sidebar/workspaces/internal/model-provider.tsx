@@ -13,6 +13,9 @@ import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { usePathname } from "expo-router";
 import { useTranslation } from "react-i18next";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
+import { usePublishProjectOrderKeys } from "@/components/sidebar/project-order";
+import { resolveQuietKeep, splitQuietProjects } from "@/components/sidebar/quiet-projects";
+import { sortProjectsByUrgency } from "@/components/sidebar/urgent-sort";
 import { filterWorkspacesByLabels } from "@/components/sidebar/sidebar-labels";
 import {
   filterWorkspacesByProjects,
@@ -25,8 +28,10 @@ import {
 import { useShowShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import { usePinnedSidebarKeys } from "@/hooks/use-sidebar-pins";
 import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
+import { useSidebarWorkspaceParents } from "@/hooks/use-sidebar-workspace-parents";
 import {
   shouldShowSidebarHostLabels,
+  useQuietProjectKeys,
   useSidebarWorkspacesList,
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
@@ -37,13 +42,16 @@ import { useHostBadges } from "@/hosts/use-host-badges";
 import { useProjectIcons } from "@/projects/icons";
 import { useHostFeatureMap } from "@/runtime/host-features";
 import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
+import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
+import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import {
   hasActiveSidebarLabelFilter,
   useSidebarViewStore,
   type SidebarGroupMode,
 } from "@/stores/sidebar-view-store";
+import { buildProjectNameHints } from "@/utils/project-display-name";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import type { SidebarShortcutModel } from "@/utils/sidebar-shortcuts";
 import {
@@ -60,6 +68,8 @@ const EMPTY_STRINGS: readonly string[] = [];
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
 const EMPTY_ICONS: ReadonlyMap<string, string | null> = new Map();
 const EMPTY_BADGES: ReadonlyMap<string, HostBadgeModel> = new Map();
+const EMPTY_NAME_HINTS: ReadonlyMap<string, string> = new Map();
+const EMPTY_STRIP_PROJECTS: SidebarDisplayModel["stripProjects"] = { active: [], quiet: [] };
 const NOOP = () => {};
 const useIsomorphicLayoutEffect = typeof document !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -207,6 +217,15 @@ export interface SidebarDisplayModel {
   /** The project filter as it is actually being applied — see `resolveActiveProjectFilters`. */
   resolvedProjectFilters: readonly string[];
   workspaceSortSupported: boolean;
+  /**
+   * Fork: `allProjects` split for the rail and chip row: `quiet` holds projects folded into "More"
+   * (no chat activity for 3 days, nothing waiting on you). Digit jumps count `active` first.
+   */
+  stripProjects: { active: SidebarProjectEntry[]; quiet: SidebarProjectEntry[] };
+  /** Fork: how many projects the project list folded away. Zero while a project filter applies. */
+  listQuietCount: number;
+  /** Fork: the folder hint of each project whose name another project shares ("repo1 · a"). */
+  projectNameHints: ReadonlyMap<string, string>;
 }
 
 export interface SidebarModel {
@@ -231,6 +250,16 @@ export interface SidebarModelStores {
   visualStore: ExternalValueStore<SidebarVisualSnapshot>;
   listMetaStore: ExternalValueStore<SidebarListMeta>;
   entriesStore: SidebarEntriesStoreController;
+  /**
+   * Fork: every hydrated row, before any filter: what "waiting on you in any project" reads. Its
+   * own store because it changes on every status update, which the other models must not.
+   */
+  allEntriesStore: ExternalValueStore<ReadonlyMap<string, SidebarWorkspaceEntry>>;
+  /**
+   * Fork: the projects the list shows, in list order. Read only when a row drag lands, to save the
+   * order the user saw when the drag switches the sort to Manual; never rendered, so silent.
+   */
+  shownProjectsStore: ExternalValueStore<readonly SidebarProjectEntry[]>;
   expandedStore: ExternalValueStore<ExpandedStoreState>;
   toggleExpanded: (expandKey: string) => void;
   commitArrangementBucket: (bucket: ArrangementBucket) => void;
@@ -275,6 +304,9 @@ function createSidebarModelStores(): SidebarModelStores {
       allProjects: EMPTY_PROJECTS,
       resolvedProjectFilters: EMPTY_STRINGS,
       workspaceSortSupported: true,
+      stripProjects: EMPTY_STRIP_PROJECTS,
+      listQuietCount: 0,
+      projectNameHints: EMPTY_NAME_HINTS,
     }),
     visualStore: new ExternalValueStore<SidebarVisualSnapshot>({
       projection: EMPTY_PROJECTION,
@@ -287,6 +319,10 @@ function createSidebarModelStores(): SidebarModelStores {
       refreshAll: NOOP,
     }),
     entriesStore,
+    allEntriesStore: new ExternalValueStore<ReadonlyMap<string, SidebarWorkspaceEntry>>(
+      EMPTY_WORKSPACE_ENTRIES,
+    ),
+    shownProjectsStore: new ExternalValueStore<readonly SidebarProjectEntry[]>(EMPTY_PROJECTS),
     expandedStore,
     toggleExpanded,
     commitArrangementBucket,
@@ -297,6 +333,9 @@ function areDisplayModelsEqual(a: SidebarDisplayModel, b: SidebarDisplayModel): 
   if (
     a.allProjects !== b.allProjects ||
     a.workspaceSortSupported !== b.workspaceSortSupported ||
+    a.stripProjects !== b.stripProjects ||
+    a.listQuietCount !== b.listQuietCount ||
+    a.projectNameHints !== b.projectNameHints ||
     a.resolvedProjectFilters.length !== b.resolvedProjectFilters.length
   ) {
     return false;
@@ -344,6 +383,7 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
     (state) => state.collapsedWorkspaceGroupKeys,
   );
   const pinnedCollapsed = useSidebarCollapsedSectionsStore((state) => state.collapsedPinned);
+  const expandedThreadKeys = useSidebarCollapsedSectionsStore((state) => state.expandedThreadKeys);
   const workspacesCollapsed = useSidebarCollapsedSectionsStore(
     (state) => state.collapsedWorkspaces,
   );
@@ -371,59 +411,77 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
   );
   const hasActiveProjectFilter = resolvedProjectFilters.length > 0;
 
+  // Fork: Urgent first reorders projects by live status, which only the hydrated entries carry.
+  const sortsByUrgency = workspaceSort === "urgent" && groupMode === "project";
   const needsEntries =
-    options.entriesEnabled || groupMode !== "project" || hasActiveLabelFilter || !showBackground;
+    options.entriesEnabled ||
+    groupMode !== "project" ||
+    hasActiveLabelFilter ||
+    !showBackground ||
+    sortsByUrgency;
   const workspaceEntriesByKey = useSidebarWorkspaceEntries(list.workspacePlacements, needsEntries);
 
+  // Fork: background and label filters decide which workspaces show at all; the project filter
+  // only narrows the list. The strip lists every project the display filters leave, so the project
+  // filter can never hide the chip you would tap to clear it.
+  const displayWorkspaceEntries = useMemo(
+    () =>
+      needsEntries
+        ? filterWorkspacesByLabels({
+            workspaces: [...workspaceEntriesByKey.values()].filter(
+              (workspace) => showBackground || !workspace.background,
+            ),
+            ...labelFilter,
+          })
+        : [],
+    [showBackground, labelFilter, needsEntries, workspaceEntriesByKey],
+  );
   const filteredWorkspaceEntriesByKey = useMemo(() => {
     if (!needsEntries) return EMPTY_WORKSPACE_ENTRIES;
-    const byProject = filterWorkspacesByProjects({
-      workspaces: [...workspaceEntriesByKey.values()],
+    const filtered = filterWorkspacesByProjects({
+      workspaces: displayWorkspaceEntries,
       projectFilters: resolvedProjectFilters,
     });
-    const filtered = filterWorkspacesByLabels({
-      workspaces: byProject.filter((workspace) => showBackground || !workspace.background),
-      ...labelFilter,
-    });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [showBackground, labelFilter, needsEntries, resolvedProjectFilters, workspaceEntriesByKey]);
+  }, [displayWorkspaceEntries, needsEntries, resolvedProjectFilters]);
 
-  const visibleWorkspaceKeysRef = useRef<Set<string>>(new Set());
-  const visibleWorkspaceKeys = useMemo(() => {
-    const next = new Set(filteredWorkspaceEntriesByKey.keys());
-    if (areStringSetsEqual(visibleWorkspaceKeysRef.current, next)) {
-      return visibleWorkspaceKeysRef.current;
+  // Status updates rebuild the entries but rarely the key set; keeping the previous set keeps
+  // `displayProjects` (and every model built on it) the same object.
+  const displayWorkspaceKeysRef = useRef<Set<string>>(new Set());
+  const displayWorkspaceKeys = useMemo(() => {
+    const next = new Set(displayWorkspaceEntries.map((workspace) => workspace.workspaceKey));
+    if (areStringSetsEqual(displayWorkspaceKeysRef.current, next)) {
+      return displayWorkspaceKeysRef.current;
     }
-    visibleWorkspaceKeysRef.current = next;
+    displayWorkspaceKeysRef.current = next;
     return next;
-  }, [filteredWorkspaceEntriesByKey]);
+  }, [displayWorkspaceEntries]);
 
-  // Project filter keeps named empty projects; label filter prunes emptied projects.
-  const filteredProjects = useMemo(() => {
-    let projects = list.projects;
-    if (hasActiveProjectFilter) {
-      const included = new Set(resolvedProjectFilters);
-      projects = projects.filter((project) => included.has(project.viewKey));
-    }
-    if (hasActiveLabelFilter || !showBackground) {
-      projects = projects.flatMap((project) => {
-        const workspaces = project.workspaces.filter((workspace) =>
-          visibleWorkspaceKeys.has(workspace.workspaceKey),
-        );
-        return workspaces.length > 0 || (!hasActiveLabelFilter && project.workspaces.length === 0)
-          ? [workspaces.length === project.workspaces.length ? project : { ...project, workspaces }]
-          : [];
-      });
-    }
-    return projects;
-  }, [
-    showBackground,
-    hasActiveLabelFilter,
-    hasActiveProjectFilter,
-    resolvedProjectFilters,
-    list.projects,
-    visibleWorkspaceKeys,
-  ]);
+  // The two filters prune differently on purpose. The project filter is a membership test on the
+  // project itself, so a project you filtered TO survives even with no workspaces. The label
+  // filter can only ask about workspaces, so a project it empties has nothing left to show.
+  const displayProjects = useMemo(() => {
+    if (!hasActiveLabelFilter && showBackground) return list.projects;
+    return list.projects.flatMap((project) => {
+      const workspaces = project.workspaces.filter((workspace) =>
+        displayWorkspaceKeys.has(workspace.workspaceKey),
+      );
+      return workspaces.length > 0 || (!hasActiveLabelFilter && project.workspaces.length === 0)
+        ? [workspaces.length === project.workspaces.length ? project : { ...project, workspaces }]
+        : [];
+    });
+  }, [showBackground, hasActiveLabelFilter, list.projects, displayWorkspaceKeys]);
+  const narrowedProjects = useMemo(() => {
+    if (!hasActiveProjectFilter) return displayProjects;
+    const included = new Set(resolvedProjectFilters);
+    return displayProjects.filter((project) => included.has(project.viewKey));
+  }, [displayProjects, hasActiveProjectFilter, resolvedProjectFilters]);
+  const urgencyEntries = sortsByUrgency ? filteredWorkspaceEntriesByKey : EMPTY_WORKSPACE_ENTRIES;
+  const orderedProjects = useMemo(
+    () =>
+      sortsByUrgency ? sortProjectsByUrgency(narrowedProjects, urgencyEntries) : narrowedProjects,
+    [narrowedProjects, sortsByUrgency, urgencyEntries],
+  );
 
   const filteredUnownedWorkspaces = useMemo(() => {
     if (hasActiveProjectFilter) {
@@ -433,24 +491,81 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
       return list.unownedWorkspaces;
     }
     const workspaces = list.unownedWorkspaces.filter((workspace) =>
-      visibleWorkspaceKeys.has(workspace.workspaceKey),
+      displayWorkspaceKeys.has(workspace.workspaceKey),
     );
     return workspaces.length === list.unownedWorkspaces.length
       ? list.unownedWorkspaces
       : workspaces;
   }, [
+    displayWorkspaceKeys,
     hasActiveLabelFilter,
     hasActiveProjectFilter,
     list.unownedWorkspaces,
     showBackground,
-    visibleWorkspaceKeys,
   ]);
 
   const pinnable = useMemo(
-    () => ({ projects: filteredProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
-    [filteredProjects, filteredUnownedWorkspaces],
+    () => ({ projects: orderedProjects, unownedWorkspaces: filteredUnownedWorkspaces }),
+    [orderedProjects, filteredUnownedWorkspaces],
   );
   const pinnedKeys = usePinnedSidebarKeys(pinnable, { enabled: true });
+
+  // Fork: quiet projects (no chat activity for 3 days, nothing waiting on you, or snoozed) fold
+  // into "More". Pinned chats, the open chat and filtered-to projects always stay out.
+  const openWorkspace = useLastWorkspaceSelection();
+  const quietKeep = useMemo(
+    () =>
+      resolveQuietKeep({
+        projects: list.projects,
+        workspaceKeys: openWorkspace
+          ? [
+              ...pinnedKeys.pinnedWorkspaceKeys,
+              `${openWorkspace.serverId}:${openWorkspace.workspaceId}`,
+            ]
+          : pinnedKeys.pinnedWorkspaceKeys,
+        projectKeys: resolvedProjectFilters,
+      }),
+    [list.projects, openWorkspace, pinnedKeys.pinnedWorkspaceKeys, resolvedProjectFilters],
+  );
+  // Both the strip and the list fold from the projects the display filters leave, so "More · N
+  // quiet" counts the same projects in both places and never offers a chip whose list is empty.
+  const quietProjectKeys = useQuietProjectKeys({ projects: displayProjects, keep: quietKeep });
+  const stripProjects = useMemo(
+    () => splitQuietProjects(displayProjects, quietProjectKeys),
+    [displayProjects, quietProjectKeys],
+  );
+  const quietOpen = useSidebarQuietFoldStore((state) => state.open);
+  // The list folds only while it shows every project: a filter is an explicit pick.
+  const listFold = useMemo(() => {
+    if (groupMode !== "project" || hasActiveProjectFilter) {
+      return { projects: orderedProjects, quietCount: 0 };
+    }
+    const split = splitQuietProjects(orderedProjects, quietProjectKeys);
+    if (split.quiet.length === 0) return { projects: orderedProjects, quietCount: 0 };
+    return {
+      projects: quietOpen ? [...split.active, ...split.quiet] : split.active,
+      quietCount: split.quiet.length,
+    };
+  }, [groupMode, hasActiveProjectFilter, orderedProjects, quietOpen, quietProjectKeys]);
+
+  // Fork: subagent workspaces nest under their parent row; folded threads hide their children.
+  const serverIds = useMemo(
+    () => Array.from(new Set(list.workspacePlacements.map((workspace) => workspace.serverId))),
+    [list.workspacePlacements],
+  );
+  const parentKeyByWorkspaceKey = useSidebarWorkspaceParents(serverIds);
+  usePublishProjectOrderKeys(list.projects);
+  const projectNameHints = useMemo(
+    () =>
+      buildProjectNameHints(
+        list.projects.map((project) => ({
+          key: project.viewKey,
+          name: project.projectName,
+          path: project.iconWorkingDir,
+        })),
+      ),
+    [list.projects],
+  );
 
   return {
     list,
@@ -466,10 +581,58 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
     workspacesCollapsed,
     pinnedWorkspaceOrder,
     filteredWorkspaceEntriesByKey,
-    filteredProjects,
+    /** Fork: what the list shows, after the quiet fold. */
+    filteredProjects: listFold.projects,
+    /** Fork: the projects every filter leaves, before the quiet fold hides any. */
+    unfoldedProjectCount: orderedProjects.length,
     filteredUnownedWorkspaces,
     pinnedKeys,
+    allWorkspaceEntriesByKey: workspaceEntriesByKey,
+    stripProjects,
+    listQuietCount: listFold.quietCount,
+    quietOpen,
+    projectNameHints,
+    parentKeyByWorkspaceKey,
+    expandedThreadKeys,
   };
+}
+
+/**
+ * Fork: publishes what both producers keep live, so the project jump keys, the waiting jump and
+ * the strip read current data while the sidebar is hidden too.
+ */
+function usePublishSharedSnapshots(stores: SidebarModelStores, data: SidebarFilteredData): void {
+  const {
+    allWorkspaceEntriesByKey,
+    list: { projects: allProjects, workspaceSortSupported },
+    resolvedProjectFilters,
+    stripProjects,
+    listQuietCount,
+    projectNameHints,
+  } = data;
+  useIsomorphicLayoutEffect(() => {
+    stores.allEntriesStore.publish(allWorkspaceEntriesByKey);
+    stores.displayStore.publish(
+      {
+        allProjects,
+        resolvedProjectFilters,
+        workspaceSortSupported,
+        stripProjects,
+        listQuietCount,
+        projectNameHints,
+      },
+      areDisplayModelsEqual,
+    );
+  }, [
+    allProjects,
+    allWorkspaceEntriesByKey,
+    listQuietCount,
+    projectNameHints,
+    resolvedProjectFilters,
+    stores,
+    stripProjects,
+    workspaceSortSupported,
+  ]);
 }
 
 type SidebarFilteredData = ReturnType<typeof useSidebarFilteredData>;
@@ -628,10 +791,14 @@ function SidebarVisualProducerCore({
     data.list.projects.length > 0 || data.list.unownedWorkspaces.length > 0;
   const sidebarFilterEmpty =
     hasProjectsBeforeFilter &&
-    data.filteredProjects.length === 0 &&
+    data.unfoldedProjectCount === 0 &&
     data.filteredUnownedWorkspaces.length === 0;
   const hasActiveFilter =
     data.hasActiveHostFilter || data.hasActiveProjectFilter || data.hasActiveLabelFilter;
+  const quietFold = useMemo(
+    () => (data.listQuietCount > 0 ? { count: data.listQuietCount, open: data.quietOpen } : null),
+    [data.listQuietCount, data.quietOpen],
+  );
 
   const projection = useMemo(
     () =>
@@ -650,6 +817,8 @@ function SidebarVisualProducerCore({
           workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
+          parentKeyByWorkspaceKey: data.parentKeyByWorkspaceKey,
+          expandedThreadKeys: data.expandedThreadKeys,
           t,
           selected,
           selectionEnabled,
@@ -664,6 +833,8 @@ function SidebarVisualProducerCore({
           capabilities,
           hasActiveFilter,
           sidebarFilterEmpty,
+          projectNameHints: data.projectNameHints,
+          quietFold,
         },
         stores.visualStore.getSnapshot().projection,
       ),
@@ -674,6 +845,9 @@ function SidebarVisualProducerCore({
       connected,
       data.collapsedProjectKeys,
       data.collapsedWorkspaceGroupKeys,
+      data.expandedThreadKeys,
+      data.parentKeyByWorkspaceKey,
+      data.projectNameHints,
       data.filteredProjects,
       data.filteredUnownedWorkspaces,
       data.filteredWorkspaceEntriesByKey,
@@ -690,6 +864,7 @@ function SidebarVisualProducerCore({
       icons,
       pinning,
       preferredServerId,
+      quietFold,
       selected,
       selectionEnabled,
       showShortcutBadges,
@@ -699,17 +874,11 @@ function SidebarVisualProducerCore({
     ],
   );
 
+  usePublishSharedSnapshots(stores, data);
   useIsomorphicLayoutEffect(() => {
     stores.commitArrangementBucket(arrangementBucket);
     stores.entriesStore.publish(data.filteredWorkspaceEntriesByKey);
-    stores.displayStore.publish(
-      {
-        allProjects: data.list.projects,
-        resolvedProjectFilters: data.resolvedProjectFilters,
-        workspaceSortSupported: data.list.workspaceSortSupported,
-      },
-      areDisplayModelsEqual,
-    );
+    stores.shownProjectsStore.publishSilent(data.filteredProjects);
     stores.shortcutStore.publish({ shortcutModel: projection.shortcuts }, areShortcutModelsEqual);
     stores.listMetaStore.publish(
       {
@@ -729,13 +898,11 @@ function SidebarVisualProducerCore({
     );
   }, [
     arrangementBucket,
+    data.filteredProjects,
     data.filteredWorkspaceEntriesByKey,
     data.list.isInitialLoad,
     data.list.isRevalidating,
-    data.list.projects,
     data.list.refreshAll,
-    data.list.workspaceSortSupported,
-    data.resolvedProjectFilters,
     effectiveScrollResetVersion,
     projection,
     stores,
@@ -750,7 +917,8 @@ function SidebarVisualProducerCore({
  */
 function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): null {
   const { t } = useTranslation();
-  const data = useSidebarFilteredData({ entriesEnabled: false });
+  // Fork: entries stay hydrated so the waiting jump and Urgent first order work while hidden.
+  const data = useSidebarFilteredData({ entriesEnabled: true });
 
   const { shortcuts } = useMemo(
     () =>
@@ -769,6 +937,8 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
           workspacesCollapsed: data.workspacesCollapsed,
           collapsedProjectKeys: data.collapsedProjectKeys,
           collapsedWorkspaceGroupKeys: data.collapsedWorkspaceGroupKeys,
+          parentKeyByWorkspaceKey: data.parentKeyByWorkspaceKey,
+          expandedThreadKeys: data.expandedThreadKeys,
           t,
         },
         stores.shortcutStore.getSnapshot().shortcutModel,
@@ -776,6 +946,8 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
     [
       data.collapsedProjectKeys,
       data.collapsedWorkspaceGroupKeys,
+      data.expandedThreadKeys,
+      data.parentKeyByWorkspaceKey,
       data.filteredProjects,
       data.filteredUnownedWorkspaces,
       data.filteredWorkspaceEntriesByKey,
@@ -792,6 +964,7 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
     ],
   );
 
+  usePublishSharedSnapshots(stores, data);
   useIsomorphicLayoutEffect(() => {
     stores.shortcutStore.publish({ shortcutModel: shortcuts }, areShortcutModelsEqual);
   }, [shortcuts, stores]);
@@ -848,6 +1021,16 @@ export function useSidebarDisplayModel(): SidebarDisplayModel {
     stores.displayStore.subscribe,
     stores.displayStore.getSnapshot,
     stores.displayStore.getSnapshot,
+  );
+}
+
+/** Fork: every hydrated row, filters aside. Changes on every status update. */
+export function useSidebarAllWorkspaceEntries(): ReadonlyMap<string, SidebarWorkspaceEntry> {
+  const stores = useSidebarModelStores();
+  return useSyncExternalStore(
+    stores.allEntriesStore.subscribe,
+    stores.allEntriesStore.getSnapshot,
+    stores.allEntriesStore.getSnapshot,
   );
 }
 

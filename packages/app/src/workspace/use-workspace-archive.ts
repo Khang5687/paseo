@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useToast } from "@/contexts/toast-context";
 import {
+  buildWorktreeArchiveConfirmationMessage,
   confirmRiskyWorktreeArchive,
   createWorktreeArchiveWarningLabels,
   readWorktreeArchiveRisk,
   type WorktreeArchiveWarningLabels,
 } from "@/git/worktree-archive-warning";
+import { confirmArchive } from "@/utils/archive-confirm";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
@@ -22,8 +24,12 @@ import {
   type WorkspaceArchiveConfirmContext,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
+import { checkSaveBeforeArchive } from "@/workspace/save-before-archive";
 
-function purgeArchivedWorkspaceState(input: { serverId: string; workspaceId: string }): void {
+export function purgeArchivedWorkspaceState(input: {
+  serverId: string;
+  workspaceId: string;
+}): void {
   const workspaceKey = buildWorkspaceTabPersistenceKey(input);
   if (workspaceKey) {
     useWorkspaceLayoutStore.getState().purgeWorkspace(workspaceKey);
@@ -110,9 +116,14 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     [onSetHiding, serverId, t, toast, workspaceId],
   );
 
-  // Ask the host what the archive would lose (combined with any running agents).
+  // Ask the host what the archive would lose (combined with any running agents). The sidebar may
+  // not have loaded Git status. `skipPlainConfirm`: you already chose "Archive now" in the
+  // save-before-archive box.
   const confirmWorktreeArchive = useCallback(
-    async (context: WorkspaceArchiveConfirmContext): Promise<{ force: boolean } | null> => {
+    async (
+      context: WorkspaceArchiveConfirmContext,
+      skipPlainConfirm: boolean,
+    ): Promise<{ force: boolean } | null> => {
       const client = getHostRuntimeStore().getClient(serverId);
       if (!client) {
         toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
@@ -130,16 +141,21 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
         return null;
       }
       const { runningAgentCount } = getCurrentWorkspaceArchiveImpact({ serverId, workspaceId });
-      const confirmed = await confirmRiskyWorktreeArchive(
-        {
-          workspaceName: name,
-          diffStat,
-          ...risk,
-          ...(runningAgentCount > 0 ? { runningAgentCount } : {}),
-        },
-        warningLabels,
-        { onPromptOpen: context.onAwaitingConfirmation },
-      );
+      const confirmation = {
+        workspaceName: name,
+        diffStat,
+        ...risk,
+        ...(runningAgentCount > 0 ? { runningAgentCount } : {}),
+      };
+      // A risky worktree gets its own warning; a clean one gets the plain confirmation.
+      if (buildWorktreeArchiveConfirmationMessage(confirmation, warningLabels) === null) {
+        if (skipPlainConfirm) return { force: false };
+        context.onAwaitingConfirmation();
+        return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
+      }
+      const confirmed = await confirmRiskyWorktreeArchive(confirmation, warningLabels, {
+        onPromptOpen: context.onAwaitingConfirmation,
+      });
       return confirmed ? { force: risk.isDirty === true } : null;
     },
     [diffStat, name, serverId, t, toast, warningLabels, workspaceDirectory, workspaceId],
@@ -184,24 +200,45 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   );
 
   const archive = useCallback(() => {
-    let confirm:
-      | ((context: WorkspaceArchiveConfirmContext) => Promise<{ force: boolean } | null>)
-      | undefined;
-    if (workspaceKind === "worktree") {
-      confirm = confirmWorktreeArchive;
-    } else if (getCurrentWorkspaceArchiveImpact({ serverId, workspaceId }).runningAgentCount > 0) {
-      confirm = confirmRunningAgentsArchive;
-    }
+    // Every archive asks first: "save it first?" when a chat still lists open work, then a
+    // worktree after its host reports what removing it would lose, or running agents that the
+    // archive stops. Those warnings show even after "Archive now".
     void runWorkspaceArchiveAttempt({
       workspace: { serverId, workspaceId },
-      confirm,
+      confirm: async (context) => {
+        const client = getHostRuntimeStore().getClient(serverId);
+        if (!client) {
+          toast.error(t("sidebar.workspace.toasts.hostDisconnected"));
+          return null;
+        }
+        const step = await checkSaveBeforeArchive({
+          serverId,
+          workspaceId,
+          name,
+          client,
+          toast,
+          onAwaitingConfirmation: context.onAwaitingConfirmation,
+        });
+        if (step === "stop") return null;
+        const skipPlainConfirm = step === "archive-now";
+        if (workspaceKind === "worktree") return confirmWorktreeArchive(context, skipPlainConfirm);
+        if (getCurrentWorkspaceArchiveImpact({ serverId, workspaceId }).runningAgentCount > 0) {
+          return confirmRunningAgentsArchive(context);
+        }
+        if (skipPlainConfirm) return { force: false };
+        context.onAwaitingConfirmation();
+        return (await confirmArchive({ subject: "workspace", name })) ? { force: false } : null;
+      },
       archive: archiveWorkspaceRecord,
     });
   }, [
     archiveWorkspaceRecord,
     confirmRunningAgentsArchive,
     confirmWorktreeArchive,
+    name,
     serverId,
+    t,
+    toast,
     workspaceId,
     workspaceKind,
   ]);

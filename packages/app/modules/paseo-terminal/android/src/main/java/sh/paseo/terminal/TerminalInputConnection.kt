@@ -411,8 +411,15 @@ internal class TerminalInputConnection(
   }
 
   companion object {
-    internal fun configureEditorInfo(outAttrs: EditorInfo) {
-      outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+    /**
+     * [secure]: the program reads a hidden line (echo off), so the keyboard treats the field as
+     * a password: no suggestions and no learning from what is typed.
+     */
+    internal fun configureEditorInfo(outAttrs: EditorInfo, secure: Boolean = false) {
+      outAttrs.inputType =
+        InputType.TYPE_CLASS_TEXT or
+          InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+          (if (secure) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0)
       outAttrs.imeOptions =
         EditorInfo.IME_ACTION_NONE or
           EditorInfo.IME_FLAG_NO_FULLSCREEN or

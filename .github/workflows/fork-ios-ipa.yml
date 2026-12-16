@@ -1,0 +1,235 @@
+# Fork-only (Khang5687/paseo); never upstreamed. See "iPhone feed" in docs/fork-updates.md.
+# Builds an unsigned iPhone app (IPA) of one fork main commit and publishes it, with the AltStore
+# source BariStore reads, to the fixed release `ios-updates` (scripts/fork-ios-publish.mjs).
+# scripts/fork-build.mjs dispatches it after every green build that wrote a feed record
+# (`gh workflow run fork-ios-ipa.yml --ref main -f sha=<commit> -f build=<build id>`). The `plan`
+# job skips the macOS build when no file the phone app ships changed since the published build.
+# A dispatch runs this file from `main` and checks out the commit it is given.
+#
+# The app is the development variant (sh.paseo.debug, beside the App Store Paseo) named "Paseo"
+# under the icon (owner Q411). It is built without signing: no certificate, no entitlements. The
+# store on the phone signs it with the profile of a free Apple ID, which has no push entitlement,
+# so push never works there; the app catches the failed token lookup and runs without it.
+name: Fork iPhone IPA
+
+run-name: Fork iPhone IPA ${{ inputs.build }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit of fork main to build"
+        required: true
+        type: string
+      build:
+        description: "Fork build id (2026-12-11T150721Z); empty: the run's start time; test-<name>: build only, publish nothing"
+        required: false
+        type: string
+      force:
+        description: "Build even when no app file changed"
+        required: false
+        type: boolean
+        default: false
+
+# One at a time; a newer dispatch waits, and GitHub keeps only the newest waiting one.
+concurrency:
+  group: fork-ios-ipa
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          # The diff and log since the published build's commit; trees only, no file contents.
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Did the app change since the published build?
+        id: plan
+        run: node scripts/fork-ios-publish.mjs plan --sha "$SHA" ${{ inputs.force && '--force' || '' }}
+        env:
+          SHA: ${{ inputs.sha }}
+
+  ipa:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    # The Xcode 27 image (actions/runner-images#15397): the store builds use Xcode 27.1
+    # (packages/app/eas.json), so this one does too.
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Use Xcode 27.1, as the store builds
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+
+      - name: Build id
+        id: id
+        run: |
+          build="$BUILD"
+          if [ -z "$build" ]; then build="$(date -u +%Y-%m-%dT%H%M%SZ)"; fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+        env:
+          BUILD: ${{ inputs.build }}
+
+      - name: Install dependencies with retry
+        run: node scripts/npm-retry.mjs ci
+
+      - name: Build app dependencies
+        run: npm run build:app-deps
+
+      - name: Expo prebuild (iOS, Paseo Debug variant)
+        working-directory: packages/app
+        run: npx expo prebuild --platform ios --clean --non-interactive
+        env:
+          APP_VARIANT: development
+          NODE_ENV: production
+          # The fork build this app is (app.config.js extra.forkBuild), as the APK carries it.
+          PASEO_FORK_BUILD_SHA: ${{ inputs.sha }}
+          PASEO_FORK_BUILD_ID: ${{ steps.id.outputs.build }}
+
+      - name: Name under the icon is "Paseo"
+        working-directory: packages/app/ios
+        run: |
+          workspace="$(ls -d *.xcworkspace | head -n 1)"
+          plist="${workspace%.xcworkspace}/Info.plist"
+          plutil -replace CFBundleDisplayName -string "Paseo" "$plist"
+          echo "$plist: $(plutil -extract CFBundleDisplayName raw "$plist")"
+
+      # xcodebuild writes to a file (its full output is tens of MB), so the step prints a heartbeat
+      # every 2 minutes: files compiled, the last script phase, the build's processes (xcodebuild,
+      # SWBBuildService and their children: what runs now and for how long) and the log's last
+      # line. A log that has not grown for 20 minutes is a stall: the step prints the same and fails
+      # at once. The step's own timeout sits under the job's so the log upload still runs.
+      - name: Build unsigned app
+        working-directory: packages/app/ios
+        timeout-minutes: 60
+        run: |
+          workspace="$(ls -d *.xcworkspace | head -n 1)"
+          scheme="${workspace%.xcworkspace}"
+          log="$RUNNER_TEMP/xcodebuild.log"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build \
+            -showBuildTimingSummary \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build > "$log" 2>&1 < /dev/null &
+          pid=$!
+          SECONDS=0
+          build_processes() {
+            roots="$pid $(pgrep -x SWBBuildService | tr '\n' ' ')"
+            ps -Ao pid=,ppid=,pcpu=,etime=,command= | awk -v roots="$roots" '
+              BEGIN { n = split(roots, r, " "); for (i = 1; i <= n; i++) keep[r[i]] = 1 }
+              { p[NR] = $1; pp[NR] = $2; line[NR] = $0 }
+              END {
+                do { grew = 0; for (i = 1; i <= NR; i++) if (!keep[p[i]] && keep[pp[i]]) { keep[p[i]] = 1; grew = 1 } } while (grew)
+                for (i = 1; i <= NR; i++) if (keep[p[i]]) print substr(line[i], 1, 240)
+              }' | head -n "$1"
+          }
+          report() {
+            compiled="$(grep -cE '^(CompileC|SwiftCompile|CompileSwift) ' "$log" || true)"
+            phase="$(grep -E '^PhaseScriptExecution ' "$log" | tail -n 1 | cut -c1-160 || true)"
+            echo "[$((SECONDS / 60)) min] $1: compiled ${compiled} files; last script phase: ${phase:-none}"
+            echo "  pid ppid %cpu elapsed command"
+            build_processes "$2"
+            echo "  last line: $(grep -v '^[[:space:]]*$' "$log" | tail -n 1 | cut -c1-300)"
+          }
+          size=0
+          still=0
+          tick=0
+          while kill -0 "$pid" 2>/dev/null; do
+            sleep 30
+            kill -0 "$pid" 2>/dev/null || break
+            tick=$((tick + 1))
+            now=$(($(wc -c < "$log")))
+            if [ "$now" -eq "$size" ]; then still=$((still + 1)); else still=0; size="$now"; fi
+            if [ "$still" -ge 40 ]; then
+              report "STALLED, the log has not grown for 20 minutes" 60
+              tail -n 60 "$log"
+              kill "$pid"
+              exit 1
+            fi
+            if [ $((tick % 4)) -eq 0 ]; then report "building" 15; fi
+          done
+          if wait "$pid"; then status=0; else status=$?; fi
+          if [ "$status" -ne 0 ]; then
+            grep -E "error:" "$log" | head -n 40
+            tail -n 80 "$log"
+            exit 1
+          fi
+          sed -n '/Build Timing Summary/,$p' "$log" | head -n 40
+          tail -n 3 "$log"
+        env:
+          APP_VARIANT: development
+          NODE_ENV: production
+          PASEO_FORK_BUILD_SHA: ${{ inputs.sha }}
+          PASEO_FORK_BUILD_ID: ${{ steps.id.outputs.build }}
+          # The "Bundle React Native code and images" phase runs Metro (`expo export:embed`). Its
+          # transform workers need more than the 2 GB heap Node sizes from this runner's 7 GB of
+          # RAM (the generated ws-outbound.aot.js validator is 15 MB); under it Metro sat at 0% CPU
+          # waiting on a worker until the job timed out. With 4 GB it bundles in about 6 minutes.
+          # desktop-release.yml raises the heap for the same file.
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Pack the IPA
+        run: |
+          app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          plutil -convert json -o "$RUNNER_TEMP/info.json" "$app/Info.plist"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry ../Paseo.ipa Payload)
+          ls -l "$RUNNER_TEMP/Paseo.ipa"
+
+      # A build id starting `test-` stops after the build: it publishes nothing (the publish script
+      # also takes only date-and-time ids).
+      - name: Publish to the ios-updates release
+        if: ${{ !startsWith(steps.id.outputs.build, 'test-') }}
+        run: >
+          node scripts/fork-ios-publish.mjs publish
+          --ipa "$RUNNER_TEMP/Paseo.ipa" --info "$RUNNER_TEMP/info.json"
+          --build "$BUILD" --sha "$SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ steps.id.outputs.build }}
+          SHA: ${{ inputs.sha }}
+
+      # Also on a cancel or a timeout, which is when the log matters most.
+      - name: Upload the build log
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7

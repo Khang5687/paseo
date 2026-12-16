@@ -30,7 +30,8 @@ import {
   validateDraftSubmission,
 } from "@/composer/draft/workspace-tab-core";
 import { DRAFT_CAPABILITIES } from "@/composer/draft/timeline";
-import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
+import type { AgentSnapshotPayload, InlineAttachmentRef } from "@getpaseo/protocol/messages";
+import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, WorkspaceComposerAttachment } from "@/attachments/types";
 import {
@@ -138,7 +139,8 @@ function resolveDraftCreateConfig(input: {
 
 async function submitDraftCreateRequest(input: {
   draftId: string;
-  attempt: { clientMessageId: string };
+  hiddenFromAgents: boolean;
+  attempt: { clientMessageId: string; attachmentRefs?: InlineAttachmentRef[] };
   text: string;
   images?: AttachmentMetadata[];
   attachments?: unknown;
@@ -147,6 +149,7 @@ async function submitDraftCreateRequest(input: {
   workspaceDirectory: string | null;
   workspaceId: string | null;
   autoSubmitConfig: AutoSubmitConfig | null;
+  labels: Record<string, string> | undefined;
   composerState: {
     selectedProvider: string | null;
     effectiveModeId: string;
@@ -170,6 +173,7 @@ async function submitDraftCreateRequest(input: {
     workspaceId,
     autoSubmitConfig,
     composerState,
+    labels,
   } = input;
 
   invariant(workspaceDirectory, "Workspace directory is required");
@@ -198,8 +202,15 @@ async function submitDraftCreateRequest(input: {
     initialPrompt: text,
     clientMessageId: attempt.clientMessageId,
     ...(Object.keys(composerState.metadata).length > 0 ? { metadata: composerState.metadata } : {}),
+    ...(labels ? { labels } : {}),
+    ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
     ...(imagePayload.images ? { images: imagePayload.images } : {}),
     ...(mergedAttachments.length > 0 ? { attachments: mergedAttachments } : {}),
+    attachmentRefs: remapImageRefsToUploadedAttachments(attempt.attachmentRefs, {
+      uploadedCount: imagePayload.attachments?.length ?? 0,
+      imageCount: images?.length ?? 0,
+      attachmentOffset: attachmentsArray.length,
+    }),
   };
   const result = await client.createAgent({
     ...request,
@@ -218,6 +229,7 @@ function buildDraftAgentSnapshot(input: {
   tabId: string;
   workspaceDirectory: string | null;
   autoSubmitConfig: AutoSubmitConfig | null;
+  labels: Record<string, string> | undefined;
   composerState: {
     effectiveModelId: string | null;
     effectiveThinkingOptionId: string | null;
@@ -227,7 +239,8 @@ function buildDraftAgentSnapshot(input: {
   };
   selectModelMessage: string;
 }): Agent {
-  const { attempt, serverId, tabId, workspaceDirectory, autoSubmitConfig, composerState } = input;
+  const { attempt, serverId, tabId, workspaceDirectory, autoSubmitConfig, composerState, labels } =
+    input;
   invariant(workspaceDirectory, "Workspace directory is required");
   const now = attempt.timestamp;
   const model = autoSubmitConfig?.model ?? (composerState.effectiveModelId || null);
@@ -264,7 +277,7 @@ function buildDraftAgentSnapshot(input: {
     controls: composerState.agentControls.optionControls?.controls,
     thinkingOptionId,
     parentAgentId: null,
-    labels: {},
+    labels: labels ?? {},
   };
 }
 
@@ -287,6 +300,8 @@ interface WorkspaceDraftComposerProps {
   tabId: string;
   draftId: string;
   initialSetup?: WorkspaceDraftTabSetup;
+  /** Applied to the agent this draft creates. */
+  labels?: Record<string, string>;
   isPaneFocused: boolean;
   editingSession: ComposerEditingSession;
   onCreated: (snapshot: AgentSnapshotPayload) => void;
@@ -313,6 +328,7 @@ export function WorkspaceDraftComposer({
   tabId,
   draftId,
   initialSetup = undefined,
+  labels,
   isPaneFocused,
   editingSession,
   onCreated,
@@ -458,6 +474,7 @@ export function WorkspaceDraftComposer({
           tabId,
           workspaceDirectory: draftWorkingDirectory,
           autoSubmitConfig,
+          labels,
           composerState,
           selectModelMessage: t("workspaceSetup.errors.selectModel"),
         }),
@@ -468,6 +485,7 @@ export function WorkspaceDraftComposer({
         }
         return submitDraftCreateRequest({
           draftId,
+          hiddenFromAgents: draftSetup?.hiddenFromAgents === true,
           attempt,
           text,
           images,
@@ -477,6 +495,7 @@ export function WorkspaceDraftComposer({
           workspaceDirectory: draftWorkingDirectory,
           workspaceId: workspaceFields?.id ?? null,
           autoSubmitConfig,
+          labels,
           composerState,
           hostDisconnectedMessage: t("workspace.terminal.hostDisconnected"),
           selectModelMessage: t("workspaceSetup.errors.selectModel"),

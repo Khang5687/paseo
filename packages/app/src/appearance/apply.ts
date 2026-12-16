@@ -2,6 +2,8 @@ import { UnistylesRuntime } from "react-native-unistyles";
 import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight";
 import {
   DEFAULT_UI_FONT_STACK,
+  SIGNATURE_COLORS,
+  type SignatureColorName,
   DEFAULT_MONO_FONT_STACK,
   FONT_SIZE,
   REGISTERED_THEMES,
@@ -20,6 +22,7 @@ export interface AppearanceInput {
   codeFontSize: number; // already clamped
   contentMaxWidth: number | undefined; // undefined fills the available width
   syntaxTheme: SyntaxThemeId;
+  signatureColor: SignatureColorName;
 }
 
 /**
@@ -90,7 +93,11 @@ export function applyAppearance(input: AppearanceInput): void {
           fontSize,
           lineHeight,
           contentMaxWidth,
-          colors: { ...t.colors, syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme) },
+          colors: {
+            ...t.colors,
+            signature: SIGNATURE_COLORS[input.signatureColor],
+            syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+          },
         };
       }
       return {
@@ -99,7 +106,11 @@ export function applyAppearance(input: AppearanceInput): void {
         fontSize,
         lineHeight,
         contentMaxWidth,
-        colors: { ...t.colors, syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme) },
+        colors: {
+          ...t.colors,
+          signature: SIGNATURE_COLORS[input.signatureColor],
+          syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+        },
       };
     });
   }

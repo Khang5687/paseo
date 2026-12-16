@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { Platform } from "react-native";
 import type { PluginFilePanelProps } from "@getpaseo/plugin/client";
 import { useInstalledPlugins } from "@/plugins/registry";
 import type { PluginFilePanelContribution, InstalledPlugin } from "@/plugins/types";
@@ -41,5 +42,7 @@ function hostFilePanels(plugins: readonly InstalledPlugin[]): readonly FilePanel
         contribution,
       })),
     ),
+    // Android's WebView has no PDF viewer; DocumentFrame refuses PDFs there.
+    { inlinePdf: Platform.OS !== "android" },
   );
 }

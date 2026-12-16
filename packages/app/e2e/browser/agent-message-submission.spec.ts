@@ -1423,22 +1423,36 @@ test.describe("Agent message submission", () => {
     }
   });
 
-  test("does not accept a failed submission from an unrelated running turn", async ({
+  test("does not accept a photo send from an unrelated running turn and resends it after a lost connection", async ({
     page,
     unrelatedRunningScenario,
   }) => {
-    const prompt = "Restore this unsent prompt.";
+    const { gate, agent } = unrelatedRunningScenario;
+    const prompt = "Resend this prompt after the drop.";
     await submitMessageThatWillBeRejected(page, prompt);
-    await unrelatedRunningScenario.gate.waitForRequest();
-    await unrelatedRunningScenario.agent.client.sendAgentMessage(
-      unrelatedRunningScenario.agent.agentId,
-      "Start an unrelated turn.",
-    );
+    await gate.waitForRequest();
+    // The sending line is a polite status, so screen readers do not cry "alert" on each count.
+    const progress = page.getByTestId("composer-send-progress");
+    await expect(progress).toHaveText("Sending 1 photo…");
+    await expect(progress).toHaveAttribute("role", "status");
+    await expect(page.getByTestId("message-input-root").getByRole("alert")).toHaveCount(0);
+    await agent.client.sendAgentMessage(agent.agentId, "Start an unrelated turn.");
     await expect(
       page.getByTestId("user-message").filter({ hasText: "Start an unrelated turn." }),
     ).toBeVisible();
-    await unrelatedRunningScenario.gate.disconnect();
-    await expectFailedSubmissionRestored(page, prompt);
+    await gate.disconnect();
+    // A message with photos stays on the to-send list after a lost connection: it is sent
+    // again instead of coming back to the composer.
+    const resent = await gate.waitForRequest(2);
+    expect(resent.text).toBe(prompt);
+    await expectComposerDraft(page, "");
+    await expect(page.getByTestId("composer-error")).toHaveCount(0);
+    const sent = page.getByTestId("user-message").filter({ hasText: prompt });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toHaveAttribute("aria-busy", "true");
+    gate.accept(1);
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toHaveAttribute("aria-busy", "false");
   });
 
   test("keeps a submitted prompt before its response when canonical history arrives", async ({

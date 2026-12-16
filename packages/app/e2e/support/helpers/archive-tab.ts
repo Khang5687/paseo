@@ -124,7 +124,12 @@ export async function fetchAgentArchivedAt(
   return result?.agent.archivedAt ?? null;
 }
 
-export async function primeAdditionalPage(page: Page): Promise<void> {
+/**
+ * Seeds a second page's storage and blocks the real daemon port, without loading the app. The
+ * seed runs on every navigation, so the page's first `goto` can go straight to the route it needs:
+ * each app boot costs 10 s or more on a loaded e2e host.
+ */
+export async function seedAdditionalPage(page: Page): Promise<void> {
   const seedNonce = randomUUID();
   const { daemon, preferences } = buildSeededStoragePayload();
 
@@ -151,6 +156,10 @@ export async function primeAdditionalPage(page: Page): Promise<void> {
     },
     { daemon, preferences, seedNonce },
   );
+}
+
+export async function primeAdditionalPage(page: Page): Promise<void> {
+  await seedAdditionalPage(page);
   await page.goto("/");
 }
 
@@ -221,6 +230,8 @@ export async function selectWorkspaceAgentTab(page: Page, agentId: string): Prom
 }
 
 export async function closeActiveAgentWithShortcut(page: Page, agentId: string): Promise<void> {
+  // Closing a root agent tab archives it, which asks first.
+  page.once("dialog", (dialog) => void dialog.accept());
   await page.keyboard.press("Alt+Shift+w");
   await expectWorkspaceTabHidden(page, agentId);
 }
@@ -230,6 +241,8 @@ export async function closeWorkspaceAgentTab(page: Page, agentId: string): Promi
     visible: true,
   });
   await expect(closeButton.first()).toBeVisible({ timeout: 30_000 });
+  // Closing a root agent tab archives it, which asks first.
+  page.once("dialog", (dialog) => void dialog.accept());
   await closeButton.first().click();
   await expectWorkspaceTabHidden(page, agentId);
 }

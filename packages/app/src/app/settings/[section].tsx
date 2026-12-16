@@ -52,7 +52,11 @@ export default function SettingsSectionRoute() {
     );
   }
 
-  if (normalized && !isSettingsSectionSlug(rawSection)) {
+  if (normalized === null) {
+    return <Redirect href={buildSettingsSectionRoute("general")} />;
+  }
+
+  if (!isSettingsSectionSlug(rawSection)) {
     return <Redirect href={buildSettingsSectionRoute(normalized)} />;
   }
 

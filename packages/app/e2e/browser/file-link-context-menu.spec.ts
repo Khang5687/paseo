@@ -83,6 +83,8 @@ test("links in chat and file tabs offer file actions and reveal the file in File
       "Download",
       "Copy path",
       "Copy relative path",
+      "Copy file name",
+      "Save offline",
     ]);
     await screenshot(page, "chat-file-link-menu");
     await dismissMenu(page);

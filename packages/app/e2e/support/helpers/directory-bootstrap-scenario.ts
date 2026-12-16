@@ -59,7 +59,7 @@ export class DirectoryBootstrapScenario {
       (url) => url.pathname.includes("/workspace/") && !url.searchParams.has("open"),
     );
     await waitForWorkspaceTabsVisible(page);
-    await expect(page.getByRole("button", { name: agent.title, exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: agent.title, exact: true })).toBeVisible();
     return scenario;
   }
 
@@ -127,7 +127,7 @@ export class DirectoryBootstrapScenario {
         `/workspace/${workspace.workspaceId}/agent/${agent.id}|/workspace/${workspace.workspaceId}`,
       ),
     );
-    await expect(this.page.getByRole("button", { name: agent.title, exact: true })).toHaveAttribute(
+    await expect(this.page.getByRole("tab", { name: agent.title, exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );

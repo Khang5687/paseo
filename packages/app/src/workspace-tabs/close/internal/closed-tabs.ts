@@ -37,6 +37,8 @@ export function isRecoverableClosedTabTarget(target: WorkspaceTabTarget): boolea
       return false;
     case "agent":
     case "provider_subagent":
+    // The By the way panel shows topics its host keeps; reopening it shows them again.
+    case "btw":
     case "changes_tree":
     case "files":
     case "pull_request":

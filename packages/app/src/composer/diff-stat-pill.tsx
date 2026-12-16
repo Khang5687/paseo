@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useState, type ReactElement } from "react";
 import { Pressable } from "react-native";
 import { useTranslation } from "react-i18next";
 import { DiffStat } from "@/components/diff-stat";
+import { useComposerPillBody } from "@/composer/pill-styles";
 import { pillStyles } from "@/components/ui/pill";
 import { useVisibleWorkspaceDiffStat } from "@/composer/workspace-diff-stat";
 
@@ -16,9 +17,10 @@ export function ComposerDiffStatPill({ additions, deletions, onPress }: Composer
   const [isHovered, setIsHovered] = useState(false);
   const handleHoverIn = useCallback(() => setIsHovered(true), []);
   const handleHoverOut = useCallback(() => setIsHovered(false), []);
+  const pillBody = useComposerPillBody();
   const bodyStyle = useMemo(
-    () => [pillStyles.body, isHovered && pillStyles.bodyActive],
-    [isHovered],
+    () => [pillBody, isHovered && pillStyles.bodyActive],
+    [isHovered, pillBody],
   );
 
   return (

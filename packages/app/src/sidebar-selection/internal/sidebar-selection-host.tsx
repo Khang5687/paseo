@@ -71,7 +71,8 @@ export function SidebarSelectionHost({
     const entries: SidebarWorkspaceEntry[] = [];
     for (const key of store.selectedKeys) {
       const entry = entriesRef.current.get(key);
-      if (entry && entry.archivingAt === null) {
+      // A workspace whose chats are saving is its host's to archive already.
+      if (entry && entry.archivingAt === null && entry.archiveSaveStatus !== "saving") {
         entries.push(entry);
       }
     }

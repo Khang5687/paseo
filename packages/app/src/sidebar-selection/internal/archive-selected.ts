@@ -22,9 +22,16 @@ import {
   archiveWorkspaceOptimistically,
   type WorkspaceArchiveTarget,
 } from "@/workspace/workspace-archive";
+import type { WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
+import {
+  askSaveBeforeArchive,
+  supportsSaveBeforeArchive,
+  type SaveBeforeArchiveClient,
+} from "@/workspace/save-before-archive";
 import { getCurrentWorkspaceArchiveImpact } from "@/workspace/archive-impact";
 
-export interface BulkArchiveClient extends UndoableWorkspaceArchiveClient, CheckoutStatusClient {}
+export interface BulkArchiveClient
+  extends UndoableWorkspaceArchiveClient, CheckoutStatusClient, SaveBeforeArchiveClient {}
 
 export interface BulkArchiveWorkspacesDeps {
   getClient: (serverId: string) => BulkArchiveClient | null;
@@ -36,6 +43,8 @@ export interface BulkArchiveWorkspacesDeps {
   hasActiveUndo: () => boolean;
   purgeWorkspaceState: (workspace: WorkspaceArchiveTarget) => void;
   redirectActiveWorkspace: (workspace: WorkspaceArchiveTarget) => void;
+  supportsSaveBeforeArchive: (serverId: string) => boolean;
+  askSaveBeforeArchive: typeof askSaveBeforeArchive;
 }
 
 function defaultPurgeWorkspaceState(workspace: WorkspaceArchiveTarget): void {
@@ -64,6 +73,8 @@ export function createDefaultBulkArchiveDeps(
         activeWorkspaceSelection: getActiveWorkspaceSelection(),
       });
     },
+    supportsSaveBeforeArchive,
+    askSaveBeforeArchive,
   };
 }
 
@@ -78,6 +89,75 @@ function formatArchiveFailureMessage(failures: ReadonlyArray<{ error: unknown }>
 interface ResolvedWorkspaceTarget {
   entry: SidebarWorkspaceEntry;
   client: BulkArchiveClient;
+}
+
+// One request per host: a selection can span several.
+function groupByServer(
+  items: readonly ResolvedWorkspaceTarget[],
+): Array<{ client: BulkArchiveClient; items: ResolvedWorkspaceTarget[] }> {
+  const groups = new Map<string, { client: BulkArchiveClient; items: ResolvedWorkspaceTarget[] }>();
+  for (const item of items) {
+    const group = groups.get(item.entry.serverId);
+    if (group) group.items.push(item);
+    else groups.set(item.entry.serverId, { client: item.client, items: [item] });
+  }
+  return [...groups.values()];
+}
+
+/**
+ * The workspaces the bulk archive goes on with, or null to stop. A failed save is archived without
+ * asking again; a workspace you chose to save is its host's to archive from here on.
+ */
+async function askSaveBeforeArchiveForSelection(input: {
+  resolved: readonly ResolvedWorkspaceTarget[];
+  toast: ToastApi;
+  deps: BulkArchiveWorkspacesDeps;
+}): Promise<ResolvedWorkspaceTarget[] | null> {
+  const { resolved, toast, deps } = input;
+  const askable = resolved.filter(
+    ({ entry }) => !entry.archiveSaveStatus && deps.supportsSaveBeforeArchive(entry.serverId),
+  );
+  const open = new Map<ResolvedWorkspaceTarget, WorkspaceOpenWorkChat[]>();
+  try {
+    await Promise.all(
+      groupByServer(askable).map(async ({ client, items }) => {
+        const result = await client.getWorkspaceOpenWork(
+          items.map(({ entry }) => entry.workspaceId),
+        );
+        for (const item of items) {
+          const chats = result.find((w) => w.workspaceId === item.entry.workspaceId)?.chats ?? [];
+          if (chats.length > 0) open.set(item, chats);
+        }
+      }),
+    );
+  } catch (error) {
+    toast.error(
+      error instanceof Error ? error.message : i18n.t("sidebar.workspace.toasts.archiveFailed"),
+    );
+    return null;
+  }
+  if (open.size === 0) return [...resolved];
+
+  const choice = await deps.askSaveBeforeArchive({
+    workspaces: [...open].map(([item, chats]) => ({ name: item.entry.name, chats })),
+    totalCount: resolved.length,
+  });
+  if (choice === null) return null;
+  if (choice === "now") return [...resolved];
+
+  try {
+    await Promise.all(
+      groupByServer([...open.keys()]).map(({ client, items }) =>
+        client.saveAndArchiveWorkspaces(items.map(({ entry }) => entry.workspaceId)),
+      ),
+    );
+  } catch (error) {
+    toast.error(
+      error instanceof Error ? error.message : i18n.t("sidebar.workspace.toasts.archiveFailed"),
+    );
+    return null;
+  }
+  return resolved.filter((item) => !open.has(item));
 }
 
 async function collectBulkArchiveRisks(input: {
@@ -145,14 +225,23 @@ export async function archiveSelectedWorkspaces(input: {
   const { workspaces, toast, fallbackErrorToast, onArchiveStarted, deps } = input;
   if (workspaces.length === 0) return false;
 
-  const resolved: ResolvedWorkspaceTarget[] = [];
+  const selected: ResolvedWorkspaceTarget[] = [];
   for (const entry of workspaces) {
     const client = deps.getClient(entry.serverId);
     if (!client) {
       toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
       return false;
     }
-    resolved.push({ entry, client });
+    selected.push({ entry, client });
+  }
+
+  // Save before archive (docs/save-before-archive.md): one box lists the open work of every
+  // selected chat. "Save, then archive" hands those to their hosts and archives the clean ones now.
+  const resolved = await askSaveBeforeArchiveForSelection({ resolved: selected, toast, deps });
+  if (resolved === null) return false;
+  if (resolved.length === 0) {
+    onArchiveStarted();
+    return true;
   }
 
   const riskSummary = await collectBulkArchiveRisks({

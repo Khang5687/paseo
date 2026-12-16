@@ -3074,7 +3074,7 @@ async function openSelectionWorkspaceChanges(page: Page, workspace: DirtyWorkspa
 async function openChangesInVisibleExplorer(page: Page): Promise<void> {
   const explorer = page.getByTestId("workspace-explorer-sidebar");
   await expect(explorer).toBeVisible({ timeout: 30_000 });
-  const changesTab = explorer.getByRole("button", { name: /Working tree diff/i }).first();
+  const changesTab = explorer.getByRole("tab", { name: /Working tree diff/i }).first();
   await changesTab.click();
   const changedFile = explorer
     .locator('[data-testid^="diff-tree-file-"][data-testid$="-toggle"]')

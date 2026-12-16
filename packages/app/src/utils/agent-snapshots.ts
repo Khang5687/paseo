@@ -87,9 +87,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     pendingPermissions: agent.pendingPermissions,
     persistence: agent.persistence,
     ...(agent.runtimeInfo ? { runtimeInfo: agent.runtimeInfo } : {}),
-    ...(agent.usageScopeKey ? { usageScopeKey: agent.usageScopeKey } : {}),
-    ...(agent.lastUsage ? { lastUsage: agent.lastUsage } : {}),
-    ...(agent.sessionMetrics ? { sessionMetrics: agent.sessionMetrics } : {}),
+    ...projectUsage(agent),
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
     title: agent.title,
     labels: agent.labels,
@@ -98,7 +96,41 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectHiddenChat(agent),
+    ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
+  };
+}
+
+/** Hidden from agents, and the drafts hidden chats left for the owner (docs/hidden-chats.md). */
+function projectHiddenChat(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
+  return {
+    ...(agent.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(agent.ownerDrafts?.length ? { ownerDrafts: agent.ownerDrafts } : {}),
+  };
+}
+
+/** What the daemon reads out of the agent's replies and its to-do list. */
+function projectReplyLists(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "todoProgress"> {
+  return {
+    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
+    ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
+  };
+}
+
+function projectUsage(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "usageScopeKey" | "lastUsage" | "sessionMetrics"> {
+  return {
+    ...(agent.usageScopeKey ? { usageScopeKey: agent.usageScopeKey } : {}),
+    ...(agent.lastUsage ? { lastUsage: agent.lastUsage } : {}),
+    ...(agent.sessionMetrics ? { sessionMetrics: agent.sessionMetrics } : {}),
   };
 }
 
@@ -156,5 +188,16 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     parentAgentId,
     labels: snapshot.labels,
     metadata: snapshot.metadata,
+    // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
+    openQuestions: snapshot.openQuestions,
+    // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
+    ownerTodos: snapshot.ownerTodos,
+    // COMPAT(todoProgress): fork; absent on upstream daemons.
+    todoProgress: snapshot.todoProgress,
+    // COMPAT(spend): fork; absent on daemons without `features.spend`.
+    pausedAt: snapshot.pausedAt,
+    // COMPAT(hiddenChats): fork; absent on daemons without `features.hiddenChats`.
+    hiddenFromAgents: snapshot.hiddenFromAgents === true,
+    ownerDrafts: snapshot.ownerDrafts,
   };
 }

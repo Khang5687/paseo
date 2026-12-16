@@ -197,7 +197,6 @@ export interface DraftAgentControlsProps {
 }
 
 interface AgentControlsProps {
-  showToolbar: boolean;
   agentId: string;
   serverId: string;
   onDropdownClose?: () => void;
@@ -1170,7 +1169,6 @@ function resolveControlledAgentControlsProps(input: {
 }
 
 export const AgentControls = memo(function AgentControls({
-  showToolbar,
   agentId,
   serverId,
   onDropdownClose,
@@ -1672,38 +1670,33 @@ export const AgentControls = memo(function AgentControls({
   return (
     <ComposerModelProvider value={composer}>
       {commandCenterRegistration}
-      {showToolbar ? (
-        <>
-          {profileEditor.element}
-          <ControlledAgentControls
-            {...resolvedControlProps}
-            modelSelectorProviders={agentModelSelectorProviders}
-            modelOptions={modelOptions}
-            onSelectModel={handleSelectModel}
-            agentProfiles={agentProfiles}
-            onApplyAgentProfile={agentProfiles?.applyProfile}
-            onEditAgentProfiles={handleEditAgentProfiles}
-            onCreateAgentProfile={profileActions.create}
-            onEditAgentProfile={profileActions.edit}
-            onSelectThinkingOption={handleSelectThinkingOption}
-            optionControls={agentOptionControls}
-            onModelSelectorOpen={handleModelSelectorOpen}
-            onRetryModelProvider={handleRetryModelProvider}
-            isRetryingModelProvider={snapshotIsRefreshing}
-            onDropdownClose={onDropdownClose}
-            disabled={!client}
-            modeControl={modeControl}
-            modelSelectorServerId={serverId}
-            isCompactLayout={isCompactLayout}
-          />
-        </>
-      ) : null}
+      {profileEditor.element}
+      <ControlledAgentControls
+        {...resolvedControlProps}
+        modelSelectorProviders={agentModelSelectorProviders}
+        modelOptions={modelOptions}
+        onSelectModel={handleSelectModel}
+        agentProfiles={agentProfiles}
+        onApplyAgentProfile={agentProfiles?.applyProfile}
+        onEditAgentProfiles={handleEditAgentProfiles}
+        onCreateAgentProfile={profileActions.create}
+        onEditAgentProfile={profileActions.edit}
+        onSelectThinkingOption={handleSelectThinkingOption}
+        optionControls={agentOptionControls}
+        onModelSelectorOpen={handleModelSelectorOpen}
+        onRetryModelProvider={handleRetryModelProvider}
+        isRetryingModelProvider={snapshotIsRefreshing}
+        onDropdownClose={onDropdownClose}
+        disabled={!client}
+        modeControl={modeControl}
+        modelSelectorServerId={serverId}
+        isCompactLayout={isCompactLayout}
+      />
     </ComposerModelProvider>
   );
 });
 
 export function DraftAgentControls({
-  showToolbar,
   draftId,
   serverId,
   providerDefinitions,
@@ -1736,7 +1729,7 @@ export function DraftAgentControls({
   context = "draft",
   metadata,
   onSetMetadata,
-}: DraftAgentControlsProps & { draftId: string; serverId: string; showToolbar: boolean }) {
+}: DraftAgentControlsProps & { draftId: string; serverId: string }) {
   const mappedThinkingOptions = useMemo<AgentControlOption[]>(() => {
     return toThinkingControlOptions(thinkingOptions);
   }, [thinkingOptions]);
@@ -1892,37 +1885,33 @@ export function DraftAgentControls({
           enabled={!disabled}
           controls={commandCenterControls}
         />
-        {showToolbar ? (
-          <>
-            {profileEditor.element}
-            <ControlledAgentControls
-              provider={selectedProvider ?? ""}
-              modelSelectorProviders={modelSelectorProviders}
-              modelOptions={modelOptions}
-              selectedModelId={selectedModel}
-              onSelectModel={onSelectModel}
-              onSelectProviderAndModel={onSelectProviderAndModel}
-              isModelLoading={isAllModelsLoading}
-              agentProfiles={agentProfiles}
-              onApplyAgentProfile={agentProfiles?.applyProfile}
-              onEditAgentProfiles={handleEditAgentProfiles}
-              onCreateAgentProfile={profileActions.create}
-              onEditAgentProfile={profileActions.edit}
-              thinkingOptions={mappedThinkingOptions.length > 0 ? mappedThinkingOptions : undefined}
-              selectedThinkingOptionId={effectiveSelectedThinkingOption}
-              onSelectThinkingOption={onSelectThinkingOption}
-              optionControls={optionControls}
-              onDropdownClose={onDropdownClose}
-              onModelSelectorOpen={onModelSelectorOpen}
-              onRetryModelProvider={onRetryModelProvider}
-              isRetryingModelProvider={isRetryingModelProvider}
-              disabled={disabled}
-              modeControl={modeControl}
-              modelSelectorServerId={modelSelectorServerId}
-              isCompactLayout={isCompactLayout}
-            />
-          </>
-        ) : null}
+        {profileEditor.element}
+        <ControlledAgentControls
+          provider={selectedProvider ?? ""}
+          modelSelectorProviders={modelSelectorProviders}
+          modelOptions={modelOptions}
+          selectedModelId={selectedModel}
+          onSelectModel={onSelectModel}
+          onSelectProviderAndModel={onSelectProviderAndModel}
+          isModelLoading={isAllModelsLoading}
+          agentProfiles={agentProfiles}
+          onApplyAgentProfile={agentProfiles?.applyProfile}
+          onEditAgentProfiles={handleEditAgentProfiles}
+          onCreateAgentProfile={profileActions.create}
+          onEditAgentProfile={profileActions.edit}
+          thinkingOptions={mappedThinkingOptions.length > 0 ? mappedThinkingOptions : undefined}
+          selectedThinkingOptionId={effectiveSelectedThinkingOption}
+          onSelectThinkingOption={onSelectThinkingOption}
+          optionControls={optionControls}
+          onDropdownClose={onDropdownClose}
+          onModelSelectorOpen={onModelSelectorOpen}
+          onRetryModelProvider={onRetryModelProvider}
+          isRetryingModelProvider={isRetryingModelProvider}
+          disabled={disabled}
+          modeControl={modeControl}
+          modelSelectorServerId={modelSelectorServerId}
+          isCompactLayout={isCompactLayout}
+        />
       </ComposerModelProvider>
     </ComposerAgentProvider>
   );

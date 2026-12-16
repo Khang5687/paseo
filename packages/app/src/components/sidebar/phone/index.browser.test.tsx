@@ -961,161 +961,51 @@ describe("Phone sidebar plugin view bottom inset", () => {
   });
 });
 
-describe("Phone sidebar usage strip", () => {
-  it("mounts right after the logo row, holds Workspaces at 0px shift from loading to loaded, and opens Usage on tap", async () => {
+describe("Phone sidebar icon row", () => {
+  it("puts Usage and the plugin header items on one line under the logo, without numbers, and opens Usage on tap", async () => {
     pointerControl.setPointerMode("touch");
-    let releaseReports!: (result: { reports: UsageReportEntry[] }) => void;
-    let currentResult = new Promise<{ reports: UsageReportEntry[] }>((resolve) => {
-      releaseReports = resolve;
-    });
     await act(async () => {
       installUsageHost({
-        listUsageReports: () => currentResult,
+        listUsageReports: async () => ({ reports: makeUsageReports(2) }),
         withHeaderPlugin: true,
       });
     });
 
     const container = await mountCompactSidebar();
-
-    // Mounted from Frame 1 as loading placeholder, ordered: Logo -> Usage -> Plugins -> Workspaces.
+    const statusSelector = '[data-testid="plugin-sidebar-usage-test-plugin-status"]';
+    await expect.poll(() => container.querySelector(statusSelector)).not.toBeNull();
     const logo = container.querySelector<HTMLElement>('[data-testid="sidebar-phone-logo"]')!;
-    const usage = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
-    const pluginsHeader = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-plugins-header"]',
-    )!;
+    const row = container.querySelector<HTMLElement>('[data-testid="sidebar-phone-icon-row"]')!;
+    const usage = row.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
+    const status = row.querySelector<HTMLElement>(statusSelector)!;
     const workspacesTitle = container.querySelector<HTMLElement>(
       '[data-testid="sidebar-workspaces-section-header-title"]',
     )!;
-    expect(usage).not.toBeNull();
-    expect(usage.getAttribute("aria-busy")).toBe("true");
-    const skeleton = usage.querySelector<HTMLElement>('[data-testid="sidebar-usage-skeleton"]')!;
-    expect(skeleton).not.toBeNull();
-    expect(usage.textContent).not.toContain("Loading usage...");
 
-    const loadingLogoRect = logo.getBoundingClientRect();
-    const loadingUsageRect = usage.getBoundingClientRect();
-    const loadingPluginsRect = pluginsHeader.getBoundingClientRect();
-    const loadingWorkspacesTop = workspacesTitle.getBoundingClientRect().top;
+    // Logo, then the icon row, then Workspaces; the Plugins group is gone.
+    expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+      logo.getBoundingClientRect().bottom,
+    );
+    expect(workspacesTitle.getBoundingClientRect().top).toBeGreaterThan(
+      row.getBoundingClientRect().bottom,
+    );
+    expect(container.querySelector('[data-testid="sidebar-plugins-header"]')).toBeNull();
+    // Usage comes first, on the same line as the plugin's button, after the row's 4pt inset.
+    expect(usage.getBoundingClientRect().top).toBeCloseTo(status.getBoundingClientRect().top, 0);
+    expect(usage.getBoundingClientRect().left).toBeLessThan(status.getBoundingClientRect().left);
+    expect(usage.getBoundingClientRect().left - row.getBoundingClientRect().left).toBeCloseTo(4, 0);
 
-    expect(loadingUsageRect.top).toBeGreaterThan(loadingLogoRect.bottom);
-    expect(loadingPluginsRect.top).toBeGreaterThan(loadingUsageRect.bottom);
-    expect(loadingWorkspacesTop).toBeGreaterThan(loadingPluginsRect.bottom);
-    // Skeleton's leading icon circle sits on the 16pt rail aligned with Workspaces title.
-    expect(skeleton.getBoundingClientRect().left).toBeCloseTo(16, 1);
+    // Usage is a plain icon named Usage, with no pinned numbers.
+    await expect.poll(() => usage.getAttribute("aria-label")).toBe("Usage");
+    expect(container.querySelector('[data-testid="sidebar-usage-pinned-value"]')).toBeNull();
 
-    // Resolve with 2 providers (1-line summary): 0px shift on Plugins and Workspaces.
-    await act(async () => {
-      releaseReports({ reports: makeUsageReports(2) });
-    });
-    await expect.poll(() => usage.getAttribute("aria-busy")).toBe("false");
-    expect(usage.querySelector('[data-testid="sidebar-usage-skeleton"]')).toBeNull();
-    await expect
-      .poll(
-        () => container.querySelectorAll('[data-testid="sidebar-usage-pinned-value"]').length > 0,
-      )
-      .toBe(true);
-
-    expect(usage.getBoundingClientRect().height).toBeCloseTo(loadingUsageRect.height, 0.5);
-    expect(pluginsHeader.getBoundingClientRect().top).toBeCloseTo(loadingPluginsRect.top, 0.5);
-    expect(workspacesTitle.getBoundingClientRect().top).toBeCloseTo(loadingWorkspacesTop, 0.5);
-    const firstSource = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-usage-source"]',
-    )!;
-    expect(firstSource.getBoundingClientRect().left).toBeCloseTo(16, 1);
-
-    // Tapping the Usage strip on phone opens the Usage modal sheet (registers the dialog overlay).
     expect(hasActiveOverlay()).toBe(false);
     await page.getByTestId("sidebar-usage").click();
     await expect.poll(() => hasActiveOverlay()).toBe(true);
     expect(getTopOverlayLayer()).toBeGreaterThanOrEqual(20);
   });
 
-  it("holds 0px shift across 0-provider entry and multi-line wrapped summaries", async () => {
-    pointerControl.setPointerMode("touch");
-    let reports: UsageReportEntry[] = [];
-    await act(async () => {
-      installUsageHost({
-        listUsageReports: async () => ({ reports }),
-      });
-    });
-
-    const container = await mountCompactSidebar();
-    const usage = container.querySelector<HTMLElement>('[data-testid="sidebar-usage"]')!;
-    const workspacesTitle = container.querySelector<HTMLElement>(
-      '[data-testid="sidebar-workspaces-section-header-title"]',
-    )!;
-    const initialEntryTop = workspacesTitle.getBoundingClientRect().top;
-    await expect.poll(() => usage.getAttribute("aria-busy")).toBe("false");
-    const entryTop = workspacesTitle.getBoundingClientRect().top;
-    const entryHeight = usage.getBoundingClientRect().height;
-    expect(entryTop).toBeCloseTo(initialEntryTop, 0.5);
-    expect(usage.textContent).toContain("Usage");
-    expect(entryHeight).toBeGreaterThanOrEqual(28);
-
-    // Unmount first instance before testing wrapped multi-provider state.
-    for (const entry of mounted.splice(0)) {
-      act(() => entry.root.unmount());
-      entry.container.remove();
-    }
-
-    // Now simulate 6 providers wrapping onto two lines: settles at 44px max, and once remembered,
-    // a cold load with held reports holds the 44px height with 0px shift on Workspaces.
-    reports = makeUsageReports(6);
-    let releaseWrapped!: (result: { reports: UsageReportEntry[] }) => void;
-    const wrappedPromise = new Promise<{ reports: UsageReportEntry[] }>((resolve) => {
-      releaseWrapped = resolve;
-    });
-    pluginRegistry.removeHost(USAGE_HOST_ID);
-    await act(async () => {
-      installUsageHost({
-        listUsageReports: async () => ({ reports }),
-      });
-    });
-    const containerWrapped = await mountCompactSidebar();
-    const wrappedUsage = containerWrapped.querySelector<HTMLElement>(
-      '[data-testid="sidebar-usage"]',
-    )!;
-    await expect
-      .poll(
-        () =>
-          containerWrapped.querySelectorAll('[data-testid="sidebar-usage-pinned-value"]').length,
-      )
-      .toBeGreaterThanOrEqual(4);
-    expect(wrappedUsage.getBoundingClientRect().height).toBeCloseTo(44, 0.5);
-    await expect.poll(() => useUsageSummaryLines.getState().lines).toBe(2);
-
-    // Unmount before remounting with held reports.
-    for (const entry of mounted.splice(0)) {
-      act(() => entry.root.unmount());
-      entry.container.remove();
-    }
-
-    // Remount with held reports: loading skeleton reserves 44px and settles with 0px shift.
-    pluginRegistry.removeHost(USAGE_HOST_ID);
-    await act(async () => {
-      installUsageHost({
-        listUsageReports: () => wrappedPromise,
-      });
-    });
-    const containerReloaded = await mountCompactSidebar();
-    const reloadedUsage = containerReloaded.querySelector<HTMLElement>(
-      '[data-testid="sidebar-usage"]',
-    )!;
-    const reloadedWorkspacesTitle = containerReloaded.querySelector<HTMLElement>(
-      '[data-testid="sidebar-workspaces-section-header-title"]',
-    )!;
-    const loadingTop = reloadedWorkspacesTitle.getBoundingClientRect().top;
-    expect(reloadedUsage.getBoundingClientRect().height).toBeCloseTo(44, 0.5);
-
-    await act(async () => {
-      releaseWrapped({ reports });
-    });
-    await expect.poll(() => reloadedUsage.getAttribute("aria-busy")).toBe("false");
-    expect(reloadedUsage.getBoundingClientRect().height).toBeCloseTo(44, 0.5);
-    expect(reloadedWorkspacesTitle.getBoundingClientRect().top).toBeCloseTo(loadingTop, 0.5);
-  });
-
-  it("omits the Usage strip cleanly when Usage in sidebar is disabled", async () => {
+  it("omits the icon row cleanly when Usage in sidebar is disabled and no plugin adds items", async () => {
     pointerControl.setPointerMode("touch");
     await AsyncStorage.setItem(
       APP_SETTINGS_KEY,
@@ -1130,6 +1020,7 @@ describe("Phone sidebar usage strip", () => {
 
     const container = await mountCompactSidebar();
     await expect.poll(() => container.querySelector('[data-testid="sidebar-usage"]')).toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-phone-icon-row"]')).toBeNull();
     const leadingLine = container.querySelector<HTMLElement>('[data-testid="sidebar-phone-logo"]')!
       .parentElement!.parentElement!;
     const workspacesHeader = container.querySelector<HTMLElement>(

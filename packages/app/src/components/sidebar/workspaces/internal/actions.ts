@@ -1,3 +1,5 @@
+import { saveWorkspaceReorder } from "@/components/sidebar/workspace-reorder";
+import type { SidebarProjectEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { hasVisibleOrderChanged, mergeWithRemainder } from "@/utils/sidebar-reorder";
@@ -21,21 +23,35 @@ export function toggleSidebarFold(fold: Fold): void {
   }
 }
 
-export function persistRowReorder(order: RowOrder, reorderedVisibleKeys: string[]): boolean {
-  const orderStore = useSidebarOrderStore.getState();
+/**
+ * Fork: a workspace drag works under every sort. Under another sort it switches the sort to Manual
+ * and keeps the order `shownProjects` show now, so only the dragged row moves.
+ */
+export function persistRowReorder(
+  order: RowOrder,
+  reorderedVisibleKeys: string[],
+  options?: {
+    shownProjects?: readonly SidebarProjectEntry[];
+    onSwitchedToManual?: () => void;
+  },
+): boolean {
   if (order.kind === "pins") {
+    const orderStore = useSidebarOrderStore.getState();
     const currentOrder = orderStore.getPinnedWorkspaceOrder();
     if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys })) return false;
     orderStore.setPinnedWorkspaceOrder(mergeWithRemainder({ currentOrder, reorderedVisibleKeys }));
     return true;
   }
-  const currentOrder = orderStore.getWorkspaceOrder(order.viewKey);
-  if (!hasVisibleOrderChanged({ currentOrder, reorderedVisibleKeys })) return false;
-  orderStore.setWorkspaceOrder(
-    order.viewKey,
-    mergeWithRemainder({ currentOrder, reorderedVisibleKeys }),
-  );
-  return true;
+  const { saved, switchedToManual } = saveWorkspaceReorder({
+    projectViewKey: order.viewKey,
+    reorderedKeys: reorderedVisibleKeys,
+    shownOrders: (options?.shownProjects ?? []).map((project) => ({
+      projectViewKey: project.viewKey,
+      workspaceKeys: project.workspaces.map((workspace) => workspace.workspaceKey),
+    })),
+  });
+  if (switchedToManual) options?.onSwitchedToManual?.();
+  return saved;
 }
 
 export function persistSectionReorder(

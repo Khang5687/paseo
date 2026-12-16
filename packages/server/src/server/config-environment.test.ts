@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { daemonLaunchEnvironment } from "./config-environment.js";
+import { configurationEnvironment, daemonLaunchEnvironment } from "./config-environment.js";
 
 describe("daemonLaunchEnvironment", () => {
   const appDir = "/tmp/.mount_Paseo-abcdef";
@@ -114,5 +114,63 @@ describe("daemonLaunchEnvironment", () => {
     expect(result.APPDIR).toBe(darwinAppDir);
     expect(result.ARGV0).toBe("/Applications/Paseo.AppImage");
     expect(result.PATH).toBe(`${darwinAppDir}:/usr/bin`);
+  });
+});
+
+describe("configurationEnvironment ElevenLabs", () => {
+  test("lets the key and voice settings through to the speech config", () => {
+    const env = configurationEnvironment({
+      ELEVENLABS_API_KEY: "xi-key",
+      ELEVENLABS_VOICE_ID: "voice",
+      ELEVENLABS_BASE_URL: "http://127.0.0.1:1",
+      SOMETHING_ELSE: "x",
+    });
+
+    expect(env).toMatchObject({
+      ELEVENLABS_API_KEY: "xi-key",
+      ELEVENLABS_VOICE_ID: "voice",
+      ELEVENLABS_BASE_URL: "http://127.0.0.1:1",
+    });
+    expect("SOMETHING_ELSE" in env).toBe(false);
+  });
+
+  test("a managed launch drops the voice settings but keeps the key", () => {
+    const result = daemonLaunchEnvironment({
+      env: { ELEVENLABS_API_KEY: "xi-key", ELEVENLABS_VOICE_ID: "voice" },
+      home: "/home/user/.paseo",
+      mode: "managed",
+      platform: "linux",
+    });
+
+    expect(result.ELEVENLABS_API_KEY).toBe("xi-key");
+    expect(result.ELEVENLABS_VOICE_ID).toBeUndefined();
+  });
+});
+
+describe("configurationEnvironment OpenRouter", () => {
+  test("lets the key and base URL through to the speech config", () => {
+    const env = configurationEnvironment({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1",
+      SOMETHING_ELSE: "x",
+    });
+
+    expect(env).toMatchObject({
+      OPENROUTER_API_KEY: "or-key",
+      OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1",
+    });
+    expect("SOMETHING_ELSE" in env).toBe(false);
+  });
+
+  test("a managed launch drops the base URL but keeps the key", () => {
+    const result = daemonLaunchEnvironment({
+      env: { OPENROUTER_API_KEY: "or-key", OPENROUTER_BASE_URL: "http://127.0.0.1:1/v1" },
+      home: "/home/user/.paseo",
+      mode: "managed",
+      platform: "linux",
+    });
+
+    expect(result.OPENROUTER_API_KEY).toBe("or-key");
+    expect(result.OPENROUTER_BASE_URL).toBeUndefined();
   });
 });

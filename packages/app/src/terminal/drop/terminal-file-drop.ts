@@ -1,5 +1,5 @@
 import { getMimeTypeFromPath } from "@/attachments/file-types";
-import { readDesktopFileBytes } from "@/attachments/selected-file";
+import { uploadSourceFromDesktopPath } from "@/attachments/upload-source";
 import type { DroppedItem } from "@/components/file-drop/types";
 import type { DesktopHostBridge } from "@/desktop/host";
 import { readTerminalFile, type TerminalFile } from "../file-paste";
@@ -33,7 +33,7 @@ async function readDesktopFile(path: string): Promise<TerminalFile> {
   return {
     fileName: fileNameFromPath(path),
     mimeType: getMimeTypeFromPath(path),
-    bytes: await readDesktopFileBytes(path),
+    source: await uploadSourceFromDesktopPath(path),
   };
 }
 

@@ -1,0 +1,9 @@
+{
+  "pr": 324,
+  "title": "fix(server): send workspace and agent changes a list fetch finds to every client",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/found-changes-broadcast.e2e.test.ts",
+    "packages/server/src/server/directory-sync/index.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts"
+  ]
+}

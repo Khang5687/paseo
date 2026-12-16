@@ -1,0 +1,5 @@
+{
+  "pr": 272,
+  "title": "fix(app): keep the phone terminal drawer usable with the keyboard up",
+  "tests": ["packages/app/src/terminal-drawer/model.test.ts"]
+}

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import {
   garbageCollectAttachments,
@@ -228,6 +229,31 @@ describe("submitAgentInput", () => {
       draft: "active",
       isProcessing: false,
     });
+  });
+
+  it("says the host is reconnecting when a lost connection kept the message from leaving", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new DaemonConnectionError("Transport closed (code 1005)", "DAEMON_CONNECTION_LOST");
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer).toMatchObject({
+      text: "queued message",
+      error: "Not sent: the host is reconnecting. Try again in a moment.",
+    });
+  });
+
+  it("keeps the raw error when the message may have reached the host", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new DaemonConnectionError("Transport closed (code 1005)", "DAEMON_CONNECTION_LOST", {
+        outcome: "unknown",
+      });
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer.error).toBe("Transport closed (code 1005)");
   });
 
   it("restores the composer when submit fails", async () => {

@@ -22,6 +22,7 @@ import { ComboboxItem } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import { HostStatusIcon } from "@/hosts/host-status-icon";
+import { buildHostNameHints } from "@/hosts/host-name-hints";
 import { createControlGeometry, type ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
@@ -54,7 +55,9 @@ import type {
   ScheduleFormModel,
   ScheduleFormSnapshot,
   ScheduleFormState,
+  ScheduleSubmitBlocker,
 } from "@/schedules/schedule-form-model";
+import { parseScheduleMaxRuns } from "@/schedules/schedule-form-model";
 import { validateCron } from "@/utils/schedule-format";
 import { toErrorMessage } from "@/utils/error-messages";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
@@ -67,10 +70,17 @@ export interface ScheduleFormSheetProps {
   schedule?: ScheduleSummary;
 }
 
+// canSubmit stays false while Max runs is invalid, so a submit only ever sees a valid value.
 function parseMaxRuns(raw: string): number | null {
-  const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  const parsed = parseScheduleMaxRuns(raw);
+  return parsed.ok ? parsed.value : null;
 }
+
+const SUBMIT_BLOCKER_LABELS: Record<ScheduleSubmitBlocker, string> = {
+  prompt: "Add a prompt",
+  project: "Pick a project",
+  model: "Pick a model",
+};
 
 function requireCronCadence(
   cadence: Extract<ScheduleCadence, { type: "cron" }> | undefined,
@@ -408,30 +418,43 @@ function OpenScheduleFormSheet({
     return { title: schedule?.target.type === "agent" ? "Edit heartbeat" : "Edit schedule" };
   }, [mode, schedule?.target.type]);
 
+  // A grey Create button says why: the first thing the form still needs. The fields' own errors
+  // (cadence, Max runs) already show under them, so they get no line here.
+  const submitBlockerLabel =
+    !canSubmit && !isSubmitting && state.submitBlocker
+      ? SUBMIT_BLOCKER_LABELS[state.submitBlocker]
+      : null;
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={styles.footerButton}
-          variant="secondary"
-          onPress={onClose}
-          disabled={isSubmitting}
-        >
-          Cancel
-        </Button>
-        <Button
-          style={styles.footerButton}
-          variant="default"
-          onPress={handleSubmitPress}
-          disabled={!canSubmit}
-          loading={isSubmitting}
-          testID="schedule-form-submit"
-        >
-          {mode === "edit" ? "Save changes" : "Create schedule"}
-        </Button>
+      <View style={styles.footerStack}>
+        {submitBlockerLabel ? (
+          <Text style={styles.submitBlocker} testID="schedule-form-submit-blocker">
+            {submitBlockerLabel}
+          </Text>
+        ) : null}
+        <View style={styles.footer}>
+          <Button
+            style={styles.footerButton}
+            variant="secondary"
+            onPress={onClose}
+            disabled={isSubmitting}
+          >
+            Cancel
+          </Button>
+          <Button
+            style={styles.footerButton}
+            variant="default"
+            onPress={handleSubmitPress}
+            disabled={!canSubmit}
+            loading={isSubmitting}
+            testID="schedule-form-submit"
+          >
+            {mode === "edit" ? "Save changes" : "Create schedule"}
+          </Button>
+        </View>
       </View>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose],
+    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, submitBlockerLabel],
   );
 
   return (
@@ -513,7 +536,6 @@ function ScheduleFormFields({
           initialValue={state.prompt}
           onChangeText={model.setPrompt}
           placeholder="What should the agent do each run?"
-          style={styles.multilineInput}
           multiline
           numberOfLines={4}
           textAlignVertical="top"
@@ -536,7 +558,7 @@ function ScheduleFormFields({
         size={controlSize}
       />
 
-      <Field label="Max runs">
+      <Field label="Max runs" error={state.maxRunsError} testID="schedule-max-runs-field">
         <FormTextInput
           size={controlSize}
           testID="schedule-max-runs-input"
@@ -570,26 +592,30 @@ function ScheduleTargetFields({
   controlSize,
   mutationServerId,
 }: ScheduleTargetFieldsProps): ReactElement {
+  // Two hosts with the same name show their server ids in muted text, so the picker never lists
+  // the same name twice with nothing to tell them apart.
+  const hostNameHints = useMemo(() => buildHostNameHints(state.hosts), [state.hosts]);
   const hostOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
       state.hosts.map((host) => ({
         id: host.serverId,
         value: host.serverId,
         label: host.label,
+        description: hostNameHints.get(host.serverId),
         testID: buildScheduleHostOptionTestId(host.serverId),
       })),
-    [state.hosts],
+    [hostNameHints, state.hosts],
   );
   const selectedHost = state.hosts.find((host) => host.serverId === state.selectedServerId) ?? null;
   const selectedHostDisplay = useMemo<SelectFieldDisplay | null>(() => {
     if (selectedHost) {
-      return { label: selectedHost.label };
+      return { label: selectedHost.label, description: hostNameHints.get(selectedHost.serverId) };
     }
     if (state.selectedServerId) {
       return { label: state.selectedServerId };
     }
     return null;
-  }, [selectedHost, state.selectedServerId]);
+  }, [hostNameHints, selectedHost, state.selectedServerId]);
   const projectOptions = state.projectOptions;
   const modeOptions = useMemo<SelectFieldOption<string>[]>(
     () =>
@@ -977,6 +1003,7 @@ function HostOptionItem({
     <ComboboxItem
       testID={option.testID}
       label={option.label}
+      description={option.description}
       selected={selected}
       active={active}
       onPress={onPress}
@@ -1057,9 +1084,6 @@ const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
 
   return {
-    multilineInput: {
-      minHeight: 96,
-    },
     readonlyField: {
       flexDirection: "row",
       alignItems: "center",
@@ -1090,10 +1114,18 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
-    footer: {
+    footerStack: {
       flex: 1,
+      gap: theme.spacing[2],
+    },
+    footer: {
       flexDirection: "row",
       gap: theme.spacing[3],
+    },
+    submitBlocker: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      textAlign: "center",
     },
     footerButton: {
       flex: 1,

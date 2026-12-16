@@ -1,0 +1,5 @@
+{
+  "pr": 344,
+  "title": "fix(app): show a host's password sheet only when every connection refuses",
+  "tests": ["packages/app/src/runtime/host-runtime.test.ts"]
+}

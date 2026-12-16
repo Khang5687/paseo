@@ -197,6 +197,7 @@ describe("resolveStartupRoute", () => {
     startupBlocker: { kind: "none" as const },
     hostRegistryStatus: "ready" as const,
     hosts: [],
+    isWaitingForHost: false,
   };
 
   it("renders non-index routes instead of making an index startup decision", () => {
@@ -386,6 +387,16 @@ describe("resolveStartupRoute", () => {
         route: { kind: "host", serverId: "server-removed" },
       }),
     ).toEqual({ kind: "redirect", href: "/welcome" });
+  });
+
+  it("keeps a host link mounted while a startup probe can still add its host", () => {
+    // A fresh browser: the saved registry is empty and the serving host is still being probed.
+    expect(
+      resolveStartupRoute({
+        ...baseHostInput,
+        isWaitingForHost: true,
+      }),
+    ).toEqual({ kind: "render" });
   });
 });
 

@@ -9,14 +9,18 @@ import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-
 import { handoffCreatedAgentMessageSubmission } from "@/composer/submission/writer";
 import { useSessionStore } from "@/stores/session-store";
 import { createUserMessage } from "@/types/stream";
-import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import { agentMessageText } from "@/composer/spoken-text";
+import type { AgentAttachment, InlineAttachmentRef } from "@getpaseo/protocol/messages";
 
 interface CreateAttempt {
   clientMessageId: string;
   text: string;
+  /** The text came from the message box mic: the agent gets it in the spoken-input tag. */
+  spoken?: boolean;
   timestamp: Date;
   images?: AttachmentMetadata[];
   attachments?: AgentAttachment[];
+  attachmentRefs?: InlineAttachmentRef[];
 }
 
 type DraftAgentMachineState<TDraftAgent> =
@@ -77,10 +81,12 @@ interface SubmitContext {
   text: string;
   attachments: ComposerAttachment[];
   cwd: string;
+  spoken?: boolean;
 }
 
 interface CreateRequestContext {
   attempt: CreateAttempt;
+  /** The agent's first message: the attempt's words, in the spoken-input tag when dictated. */
   text: string;
   images?: AttachmentMetadata[];
   attachments?: AgentAttachment[];
@@ -178,7 +184,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
         });
         const createResult = await createRequest({
           attempt,
-          text: attempt.text,
+          text: agentMessageText(attempt.text, attempt.spoken),
           images: attempt.images,
           attachments: attempt.attachments,
           cwd,
@@ -186,17 +192,25 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
 
         if (createResult.agentId) {
           updatePendingAgentId({ draftId, agentId: createResult.agentId });
-          handoffCreatedAgentMessageSubmission(
-            pendingServerId,
-            createResult.agentId,
-            createUserMessage({
-              clientMessageId: attempt.clientMessageId,
-              text: attempt.text,
-              timestamp: attempt.timestamp,
-              images: attempt.images,
-              attachments: attempt.attachments,
-            }),
-          );
+          // An empty attempt (the new-chat Voice mode disc) sends no first message, so there is no
+          // row for the host to confirm; an optimistic one would stay as an empty bubble.
+          const hasContent =
+            attempt.text.length > 0 ||
+            (attempt.images?.length ?? 0) > 0 ||
+            (attempt.attachments?.length ?? 0) > 0;
+          if (hasContent) {
+            handoffCreatedAgentMessageSubmission(
+              pendingServerId,
+              createResult.agentId,
+              createUserMessage({
+                clientMessageId: attempt.clientMessageId,
+                text: attempt.text,
+                timestamp: attempt.timestamp,
+                images: attempt.images,
+                attachments: attempt.attachments,
+              }),
+            );
+          }
           markPendingCreateLifecycle({ draftId, lifecycle: "sent" });
         }
 
@@ -228,7 +242,7 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
   );
 
   const handleCreateFromInput = useCallback(
-    async ({ text, attachments, cwd }: SubmitContext) => {
+    async ({ text, attachments, cwd, spoken }: SubmitContext) => {
       const existing = useCreateFlowStore.getState().pendingByDraftId[draftId];
       if (
         isSubmitting ||
@@ -276,9 +290,11 @@ export function useDraftAgentCreateFlow<TDraftAgent, TCreateResult>({
       const attempt: CreateAttempt = {
         clientMessageId: `${draftId}:initial-message`,
         text: trimmedPrompt,
+        spoken,
         timestamp: new Date(),
         ...(images.length > 0 ? { images } : {}),
         ...(wirePayload.attachments.length > 0 ? { attachments: wirePayload.attachments } : {}),
+        attachmentRefs: wirePayload.attachmentRefs,
       };
 
       startCreateAttempt(attempt);

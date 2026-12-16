@@ -34,6 +34,7 @@ import {
   type FieldTriggerInteractionState,
   type FieldTriggerVariant,
 } from "./field-trigger";
+import { HiddenFromAgentsField } from "./hidden-from-agents-field";
 import {
   branchIcon,
   existingWorktreeIcon,
@@ -71,6 +72,8 @@ export interface NewWorkspaceFormProps {
   isPending: boolean;
   /** Plugin fields, drawn after the base ref. */
   pluginItems: ReactNode;
+  /** The "Hidden from agents" switch; null when the host or the launch target has none. */
+  hiddenFromAgents: { value: boolean; onValueChange: (value: boolean) => void } | null;
   /**
    * Where focus goes when a field's picker closes, so the user keeps typing the prompt. Without
    * one, focus returns to the field that opened the picker.
@@ -428,6 +431,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     isCompact,
     isPending,
     pluginItems,
+    hiddenFromAgents,
     restoreFocusRef,
     project,
     host,
@@ -630,6 +634,15 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
     </>
   );
 
+  const hiddenField = hiddenFromAgents ? (
+    <HiddenFromAgentsField
+      variant={variant}
+      value={hiddenFromAgents.value}
+      onValueChange={hiddenFromAgents.onValueChange}
+      disabled={isPending}
+    />
+  ) : null;
+
   if (isCompact) {
     return (
       <View testID="new-workspace-ref-picker-row" style={styles.compactStack}>
@@ -638,6 +651,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
         {isolationField}
         {baseField}
         {pluginItems}
+        {hiddenField}
         {launchField}
         {/* Isolation and Base come and go with the project; their rows stay reserved so the
             stack keeps one height and nothing above the composer jumps. */}
@@ -655,6 +669,7 @@ export function useNewWorkspaceForm(props: NewWorkspaceFormProps): ReactElement 
       {isolationField ? <View style={styles.desktopControl}>{isolationField}</View> : null}
       {baseField ? <View style={styles.desktopControl}>{baseField}</View> : null}
       {pluginItems}
+      {hiddenField ? <View style={styles.desktopControl}>{hiddenField}</View> : null}
       <View style={styles.launchSpacer} pointerEvents="none" />
       {launchField}
       {pickers}

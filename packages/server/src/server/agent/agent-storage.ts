@@ -6,9 +6,12 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 
 import { writeJsonFileAtomic } from "../atomic-file.js";
 import {
+  AgentAttachmentSchema,
   AgentFeatureSchema,
   AgentMetricSchema,
   AgentOptionControlSchema,
+  AgentOpenQuestionSchema,
+  AgentOwnerTodoSchema,
   AgentStatusSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
@@ -17,6 +20,7 @@ import type { AgentSessionConfig } from "./agent-sdk-types.js";
 import { AgentOwnerSchema, daemonExecutionKey, type DaemonAgentOwner } from "./agent-owner.js";
 import { controlsFromFeatures } from "@getpaseo/protocol/option-controls";
 import { foldFeatureValues } from "./option-controls.js";
+import { AgentOwnerDraftSchema } from "@getpaseo/protocol/hidden-chats/schemas";
 
 const SERIALIZABLE_CONFIG_SCHEMA = z
   .object({
@@ -54,6 +58,27 @@ const PERSISTENCE_HANDLE_OBJECT_SCHEMA = z.object({
 });
 
 const PERSISTENCE_HANDLE_SCHEMA = PERSISTENCE_HANDLE_OBJECT_SCHEMA.nullable().optional();
+
+const STORED_DRAFT_ATTACHMENT_SCHEMA = z.object({
+  kind: z.string(),
+  uploadId: z.string().optional(),
+  value: z.unknown(),
+});
+
+const STORED_DRAFT_SCHEMA = z.object({
+  text: z.string(),
+  attachments: z.array(STORED_DRAFT_ATTACHMENT_SCHEMA),
+  revision: z.number().int().nonnegative(),
+  updatedAt: z.number(),
+  updatedBy: z.string(),
+});
+
+const STORED_DRAFT_SNAPSHOT_SCHEMA = z.object({
+  id: z.string(),
+  createdAt: z.number(),
+  text: z.string(),
+  attachments: z.array(STORED_DRAFT_ATTACHMENT_SCHEMA),
+});
 
 const RAW_STORED_AGENT_SCHEMA = z.object({
   id: z.string(),
@@ -93,12 +118,32 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: z.string().nullable().optional(),
+  awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
+  openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
+  ownerTodosDone: z.array(z.string()).optional(),
+  // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
+  // theirs or Resume. Absent = not paused.
+  pausedAt: z.string().optional(),
+  // Fork (docs/hidden-chats.md): hidden from every agent; absent = visible. Drafts hidden chats
+  // left for the owner to send here, oldest first; absent = none.
+  hiddenFromAgents: z.boolean().optional(),
+  ownerDrafts: z.array(AgentOwnerDraftSchema).optional(),
   background: z.boolean().optional(),
   archivedAt: z.string().nullable().optional(),
   /** Queued message IDs cleared by an archive whose durable store removal is not yet confirmed. */
   archivedQueueIds: z.array(z.string().min(1)).optional(),
   owner: AgentOwnerSchema.optional(),
+  // Truncated copies of the first user message and latest assistant message. The daemon
+  // does not persist timelines, so search_agents reads these once the agent is unloaded.
+  firstUserMessage: z.string().nullable().optional(),
+  lastAssistantMessage: z.string().nullable().optional(),
+  // The unsent composer draft and its restore history. Only AgentDraftService
+  // writes these (see mutateDraft); every other write keeps the stored value.
+  draft: STORED_DRAFT_SCHEMA.optional(),
+  draftHistory: z.array(STORED_DRAFT_SNAPSHOT_SCHEMA).optional(),
 });
 
 export type SerializableAgentConfig = Pick<
@@ -119,6 +164,9 @@ type RawStoredAgentConfig = NonNullable<RawStoredAgentRecord["config"]>;
 export type StoredAgentRecord = Omit<RawStoredAgentRecord, "config" | "features"> & {
   config?: Omit<RawStoredAgentConfig, "featureValues"> | null;
 };
+export type StoredAgentDraft = z.infer<typeof STORED_DRAFT_SCHEMA>;
+export type StoredAgentDraftSnapshot = z.infer<typeof STORED_DRAFT_SNAPSHOT_SCHEMA>;
+export type StoredAgentDraftFields = Pick<StoredAgentRecord, "draft" | "draftHistory">;
 
 // COMPAT(daemonOwnedToolPolicy): added in v0.21.0, remove after 2027-06-08.
 // A daemon-owned agent stored without `unmatched` was refused everything it had not been granted.
@@ -143,9 +191,63 @@ function foldLegacyRecordFields(record: RawStoredAgentRecord): StoredAgentRecord
 }
 
 const STORED_AGENT_SCHEMA = RAW_STORED_AGENT_SCHEMA.transform(foldLegacyRecordFields);
-
 export function parseStoredAgentRecord(value: unknown): StoredAgentRecord {
   return STORED_AGENT_SCHEMA.parse(value);
+}
+
+// COMPAT(forkQueueImport): added with the move to upstream's message queue, remove after
+// 2027-06-01. Fork daemons kept each chat's queue on its agent record; the daemon reads it once at
+// startup, moves it into the message queue (importForkQueuedMessages) and rewrites the record.
+const FORK_QUEUED_MESSAGE_SCHEMA = z.object({
+  id: z.string(),
+  text: z.string(),
+  createdAt: z.string(),
+  images: z.array(z.object({ data: z.string(), mimeType: z.string() })),
+  attachments: z.array(AgentAttachmentSchema),
+});
+const FORK_QUEUE_SCHEMA = z.object({
+  queuedMessages: z.array(FORK_QUEUED_MESSAGE_SCHEMA).optional(),
+  queuePaused: z.boolean().optional(),
+});
+export type ForkQueuedMessage = z.infer<typeof FORK_QUEUED_MESSAGE_SCHEMA>;
+export interface ForkQueue {
+  messages: ForkQueuedMessage[];
+  paused: boolean;
+}
+
+function readForkQueue(value: unknown): ForkQueue | null {
+  const parsed = FORK_QUEUE_SCHEMA.safeParse(value);
+  if (!parsed.success || !parsed.data.queuedMessages?.length) return null;
+  return { messages: parsed.data.queuedMessages, paused: parsed.data.queuePaused === true };
+}
+
+const SEARCHABLE_MESSAGE_MAX_CHARS = 2000;
+
+/** The stored form of firstUserMessage/lastAssistantMessage. */
+export function toSearchableMessage(text: string | null | undefined): string | null {
+  const trimmed = text?.trim();
+  if (!trimmed) return null;
+  return trimmed.length > SEARCHABLE_MESSAGE_MAX_CHARS
+    ? trimmed.slice(0, SEARCHABLE_MESSAGE_MAX_CHARS)
+    : trimmed;
+}
+
+type SearchableMessages = Pick<StoredAgentRecord, "firstUserMessage" | "lastAssistantMessage">;
+
+/**
+ * The first user message is sticky: an agent reloaded without its history would otherwise
+ * replace it with the first prompt sent after the reload. The latest reply always wins.
+ */
+function mergeSearchableMessages(
+  existing: SearchableMessages | null,
+  next: SearchableMessages | undefined,
+): SearchableMessages {
+  const firstUserMessage = existing?.firstUserMessage ?? next?.firstUserMessage ?? null;
+  const lastAssistantMessage = next?.lastAssistantMessage ?? existing?.lastAssistantMessage ?? null;
+  return {
+    ...(firstUserMessage !== null ? { firstUserMessage } : {}),
+    ...(lastAssistantMessage !== null ? { lastAssistantMessage } : {}),
+  };
 }
 
 type StoredPersistenceHandle = z.infer<typeof PERSISTENCE_HANDLE_OBJECT_SCHEMA>;
@@ -185,6 +287,19 @@ function resolveSnapshotFields(
   return { title, createdAt: existing?.createdAt, internal };
 }
 
+/** Fields a live agent does not hold, so a snapshot write keeps them from the stored record. */
+function carryStoredOnlyFields(record: StoredAgentRecord, existing: StoredAgentRecord): void {
+  if (existing.archivedAt !== undefined) {
+    record.archivedAt = existing.archivedAt;
+  }
+  if (existing.archivedQueueIds?.length) {
+    record.archivedQueueIds = [...existing.archivedQueueIds];
+  }
+  if (existing.background) {
+    record.background = true;
+  }
+}
+
 function mergeStoredAgentSnapshot(
   agent: ManagedAgent,
   existing: StoredAgentRecord | null | undefined,
@@ -196,19 +311,12 @@ function mergeStoredAgentSnapshot(
       title?: string | null;
       internal?: boolean;
       previousSessions?: StoredPersistenceHandle[];
+      messages?: { firstUserMessage: string | null; lastAssistantMessage: string | null };
     };
   },
 ): StoredAgentRecord {
   const record = toStoredAgentRecord(agent, resolveSnapshotFields(agent, existing, overrides));
-  if (existing && existing.archivedAt !== undefined) {
-    record.archivedAt = existing.archivedAt;
-  }
-  if (existing?.archivedQueueIds?.length) {
-    record.archivedQueueIds = [...existing.archivedQueueIds];
-  }
-  if (existing?.background) {
-    record.background = true;
-  }
+  if (existing) carryStoredOnlyFields(record, existing);
   if (!record.lastSettledTurnId && existing?.lastSettledTurnId) {
     record.lastSettledTurnId = existing.lastSettledTurnId;
   }
@@ -218,6 +326,7 @@ function mergeStoredAgentSnapshot(
   if (previousSessions && previousSessions.length > 0) {
     record.previousSessions = previousSessions;
   }
+  Object.assign(record, mergeSearchableMessages(existing ?? null, overrides.options?.messages));
   record.resumeOnStartup =
     Boolean(existing?.resumeOnStartup) && agent.lifecycle !== "idle" && agent.lifecycle !== "error";
   return record;
@@ -234,6 +343,8 @@ export type AgentRecordChangeListener = (change: AgentRecordChange) => void;
 
 export class AgentStorage {
   private cache: Map<string, StoredAgentRecord> = new Map();
+  /** Fork (docs/hidden-chats.md): ids of cached records hidden from agents. */
+  private hiddenIds = new Set<string>();
   private readonly recordChangeListeners = new Set<AgentRecordChangeListener>();
   private pathById: Map<string, string> = new Map();
   private pathsById: Map<string, Set<string>> = new Map();
@@ -246,6 +357,8 @@ export class AgentStorage {
   private readonly activeIds = new Set<string>();
   private readonly promptTimeByAgent = new Map<string, string>();
   private readonly promptTimes = new Map<string, string>();
+  // COMPAT(forkQueueImport): queues fork daemons left on agent records, until imported.
+  private readonly forkQueues = new Map<string, ForkQueue>();
   private loaded = false;
   private baseDir: string;
   private loadPromise: Promise<void> | null = null;
@@ -396,6 +509,29 @@ export class AgentStorage {
     if (latest) this.promptTimes.set(workspaceId, latest);
   }
 
+  /**
+   * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. Synchronous, from the
+   * record cache, so filters on hot paths stay cheap. False before the store has loaded.
+   */
+  isHiddenFromAgents(agentId: string): boolean {
+    return this.hiddenIds.has(agentId);
+  }
+
+  /** True when any chat is hidden; agent-facing filters skip all work otherwise. */
+  hasHiddenChats(): boolean {
+    return this.hiddenIds.size > 0;
+  }
+
+  private indexHidden(record: StoredAgentRecord): void {
+    if (record.hiddenFromAgents) this.hiddenIds.add(record.id);
+    else this.hiddenIds.delete(record.id);
+  }
+
+  /** The cached record's labels, read synchronously; undefined when unknown or not loaded. */
+  peekLabels(agentId: string): Record<string, string> | undefined {
+    return this.cache.get(agentId)?.labels;
+  }
+
   async get(agentId: string): Promise<StoredAgentRecord | null> {
     await this.load();
     return this.cache.get(agentId) ?? null;
@@ -440,9 +576,33 @@ export class AgentStorage {
     return this.queueRecordMutation(record.id, () => record);
   }
 
+  /**
+   * Replaces the draft fields of a stored agent inside its write queue. Returns
+   * null without writing when the agent has no record.
+   */
+  async mutateDraft<T>(
+    agentId: string,
+    mutate: (fields: StoredAgentDraftFields) => { fields: StoredAgentDraftFields; result: T },
+  ): Promise<T | null> {
+    await this.load();
+    let result: T | null = null;
+    await this.queueRecordMutation(
+      agentId,
+      (existing) => {
+        if (!existing) return null;
+        const next = mutate({ draft: existing.draft, draftHistory: existing.draftHistory });
+        result = next.result;
+        return withDraftFields(existing, next.fields);
+      },
+      { ownsDraft: true },
+    );
+    return result;
+  }
+
   private queueRecordMutation(
     agentId: string,
     mutate: (existing: StoredAgentRecord | null) => StoredAgentRecord | null,
+    options?: { ownsDraft?: boolean },
   ): Promise<void> {
     const prev = this.pendingWrites.get(agentId) ?? Promise.resolve();
     const next = prev.then(async () => {
@@ -450,10 +610,12 @@ export class AgentStorage {
         return undefined;
       }
 
-      const record = mutate(this.cache.get(agentId) ?? null);
-      if (!record) {
-        return undefined;
-      }
+      const existing = this.cache.get(agentId) ?? null;
+      const mutated = mutate(existing);
+      if (!mutated) return undefined;
+      // Writers outside the draft service build records from older reads or
+      // from the live agent; the draft they carry is stale, so keep the stored one.
+      const record = options?.ownsDraft ? mutated : withDraftFields(mutated, existing ?? {});
       await this.writeRecord(record);
       return undefined;
     });
@@ -495,6 +657,7 @@ export class AgentStorage {
 
     const previousRecord = this.cache.get(agentId) ?? null;
     this.cache.set(agentId, record);
+    this.indexHidden(record);
     this.indexOwner(record);
     this.pathById.set(agentId, nextPath);
     this.emitRecordChange({ previous: previousRecord, next: record });
@@ -540,6 +703,7 @@ export class AgentStorage {
     }
     const removed = this.cache.get(agentId) ?? null;
     this.cache.delete(agentId);
+    this.hiddenIds.delete(agentId);
     this.removeOwnerIndex(agentId);
     this.pathById.delete(agentId);
     this.pathsById.delete(agentId);
@@ -551,6 +715,7 @@ export class AgentStorage {
     options?: {
       title?: string | null;
       internal?: boolean;
+      messages?: { firstUserMessage: string | null; lastAssistantMessage: string | null };
       previousSessions?: StoredPersistenceHandle[];
     },
   ): Promise<void> {
@@ -617,6 +782,19 @@ export class AgentStorage {
     await Promise.allSettled(writes);
   }
 
+  /** COMPAT(forkQueueImport): queues fork daemons left on agent records, by agent id. */
+  async listForkQueues(): Promise<ReadonlyMap<string, ForkQueue>> {
+    await this.load();
+    return new Map(this.forkQueues);
+  }
+
+  /** COMPAT(forkQueueImport): rewrites the record without the queue fields, once imported. */
+  async dropForkQueue(agentId: string): Promise<void> {
+    await this.load();
+    if (!this.forkQueues.delete(agentId)) return;
+    await this.queueRecordMutation(agentId, (existing) => existing);
+  }
+
   private async load(): Promise<void> {
     if (this.loaded) {
       return;
@@ -631,9 +809,11 @@ export class AgentStorage {
 
   private async doLoad(): Promise<void> {
     this.cache.clear();
+    this.hiddenIds.clear();
     this.pathById.clear();
     this.pathsById.clear();
     this.daemonAgentIdsByExecution.clear();
+    this.forkQueues.clear();
     this.daemonExecutionKeysByAgentId.clear();
 
     try {
@@ -693,6 +873,7 @@ export class AgentStorage {
       if (!item) continue;
       const { record, filePath } = item;
       this.cache.set(record.id, record);
+      this.indexHidden(record);
       this.indexOwner(record);
       this.pathById.set(record.id, filePath);
       this.addIndexedPath(record.id, filePath);
@@ -702,8 +883,11 @@ export class AgentStorage {
   private async readRecordFile(filePath: string): Promise<StoredAgentRecord | null> {
     try {
       const content = await fs.readFile(filePath, "utf8");
-      const parsed = JSON.parse(content);
-      return parseStoredAgentRecord(parsed);
+      const parsed: unknown = JSON.parse(content);
+      const record = parseStoredAgentRecord(parsed);
+      const forkQueue = readForkQueue(parsed);
+      if (forkQueue) this.forkQueues.set(record.id, forkQueue);
+      return record;
     } catch (error) {
       this.logger.error({ err: error, filePath }, "Skipping invalid agent record");
       return null;
@@ -758,6 +942,18 @@ export class AgentStorage {
   private async waitForPendingWrite(agentId: string): Promise<void> {
     await (this.pendingWrites.get(agentId) ?? Promise.resolve()).catch(() => undefined);
   }
+}
+
+function withDraftFields(
+  record: StoredAgentRecord,
+  fields: StoredAgentDraftFields,
+): StoredAgentRecord {
+  const { draft: _draft, draftHistory: _history, ...rest } = record;
+  return {
+    ...rest,
+    ...(fields.draft ? { draft: fields.draft } : {}),
+    ...(fields.draftHistory?.length ? { draftHistory: fields.draftHistory } : {}),
+  };
 }
 
 function projectDirNameFromCwd(cwd: string): string {

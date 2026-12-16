@@ -197,6 +197,28 @@ describe("composer track panel", () => {
     expect(select).toHaveBeenCalledTimes(1);
     expect(isPanelOpen()).toBe(false);
   });
+
+  it("titles the popover with the panel title and the pill's own text", () => {
+    mount(
+      <ComposerTrackPill
+        testID="pill"
+        segments={[
+          { bucket: "running", text: "1 working" },
+          { bucket: "failed", text: "2 failed" },
+        ]}
+        panelTitle="Subagents"
+      >
+        <ComposerTrackRow accessibilityLabel="Subagent one" testID="row">
+          <Text>Subagent one</Text>
+        </ComposerTrackRow>
+      </ComposerTrackPill>,
+    );
+
+    expect(row("pill-panel-title")).toBeNull();
+    openPanel();
+
+    expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
+  });
 });
 
 const BAR_PILL_STYLE = { width: 120, height: 32 };

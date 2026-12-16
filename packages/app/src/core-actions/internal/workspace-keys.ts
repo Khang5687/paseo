@@ -1,4 +1,9 @@
 import { whenMatchesPlatform, type DisplayPlatform, type EffectiveKeybinding } from "@/keyboard";
+import type {
+  ShortcutBadgeGroups,
+  ShortcutBadgeModifiers,
+  ShortcutBadgeTarget,
+} from "@/keyboard/shortcut-badges";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { chordStringToShortcutKeys } from "@/keyboard/shortcut-string";
 
@@ -16,19 +21,26 @@ function firstBinding(
   );
 }
 
+const BADGE_TARGET_ACTIONS: Record<ShortcutBadgeTarget, string> = {
+  project: "paseo/sidebar.project.navigate.index",
+  workspace: "paseo/workspace.navigate.index",
+};
+
 /**
- * The `KeyboardEvent.key` whose hold reveals the sidebar's 1-9 workspace
- * badges, or `null` when no badges should appear.
+ * The modifiers whose hold reveals the number badges for one digit jump, or
+ * `null` when no badges should appear.
  *
- * It must be the one modifier of the jump binding on this platform. Anything
- * else (unassigned, rebound to one digit, a chord, or a second modifier) yields
- * `null`, because the badges would advertise more than the shortcut delivers.
+ * They must match the jump's binding on this platform, otherwise the badges
+ * appear for keys that do not jump. Anything but a single combo on the `Digit`
+ * wildcard (unassigned, rebound to one digit, a chord) yields `null`, because
+ * the 1-9 badges would advertise more than the shortcut delivers.
  */
-export function getWorkspaceIndexJumpModifierKey(
+export function getIndexJumpBadgeModifiers(
+  target: ShortcutBadgeTarget,
   platform: DisplayPlatform,
   bindings: readonly EffectiveKeybinding[],
-): ModifierKey | null {
-  const binding = firstBinding(bindings, "paseo/workspace.navigate.index", platform);
+): ShortcutBadgeModifiers | null {
+  const binding = firstBinding(bindings, BADGE_TARGET_ACTIONS[target], platform);
   if (!binding || binding.parsedChord.length !== 1) {
     return null;
   }
@@ -36,15 +48,28 @@ export function getWorkspaceIndexJumpModifierKey(
   if (!combo || combo.code !== "Digit") {
     return null;
   }
-  const modifiers = [combo.mod, combo.meta, combo.ctrl, combo.alt, combo.shift];
-  if (modifiers.filter(Boolean).length !== 1) {
+  const modifiers = {
+    meta: Boolean(combo.meta || (combo.mod && platform.isMac)),
+    ctrl: Boolean(combo.ctrl || (combo.mod && !platform.isMac)),
+    alt: Boolean(combo.alt),
+    shift: Boolean(combo.shift),
+  };
+  // A bare digit has nothing to hold, so nothing could reveal its badges.
+  if (!modifiers.meta && !modifiers.ctrl && !modifiers.alt && !modifiers.shift) {
     return null;
   }
-  if (combo.mod) return platform.isMac ? "Meta" : "Control";
-  if (combo.meta) return "Meta";
-  if (combo.ctrl) return "Control";
-  if (combo.alt) return "Alt";
-  return null;
+  return modifiers;
+}
+
+/** Both badge groups for this platform: the project strip's and the sidebar rows'. */
+export function getIndexJumpBadgeGroups(
+  platform: DisplayPlatform,
+  bindings: readonly EffectiveKeybinding[],
+): ShortcutBadgeGroups {
+  return {
+    project: getIndexJumpBadgeModifiers("project", platform, bindings),
+    workspace: getIndexJumpBadgeModifiers("workspace", platform, bindings),
+  };
 }
 
 function switcherActionId(delta: 1 | -1): string {

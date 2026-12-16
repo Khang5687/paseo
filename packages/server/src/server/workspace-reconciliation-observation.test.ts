@@ -631,6 +631,28 @@ describe("observed workspace placement", () => {
     observed.dispose();
   });
 
+  test("republishes every project at a root when a root icon file changes", async () => {
+    const observed = new ObservedPlacements([
+      { id: "project-one", root: "repo" },
+      { id: "project-duplicate", root: "repo" },
+      { id: "project-other", root: "other" },
+    ]);
+    await observed.start();
+
+    observed.change("repo", "README.md");
+    observed.change("repo", "icon.png");
+    observed.change("repo", "icon.png");
+    observed.change("repo", "favicon-32x32.png");
+    await observed.advanceBy(DEBOUNCE_MS);
+
+    expect(observed.projectUpdates).toEqual([
+      { kind: "upsert", project: expect.objectContaining({ projectId: "project-one" }) },
+      { kind: "upsert", project: expect.objectContaining({ projectId: "project-duplicate" }) },
+    ]);
+    expect(observed.gitReads).toBe(0);
+    observed.dispose();
+  });
+
   test("reads only the workspaces of the project whose Git directory changed", async () => {
     const observed = new ObservedPlacements(threeProjects(3));
     await observed.start();

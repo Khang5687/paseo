@@ -130,10 +130,10 @@ function CappedComposer() {
     <View testID="cap" style={capStyle}>
       <ComposerInputPresentation
         fullscreen={false}
+        title="Message"
         controlSizing="touch"
         surface={text}
         toolbar={toolbar}
-        send={null}
         error={null}
         onExit={noop}
         inputWrapperRef={null}
@@ -143,6 +143,7 @@ function CappedComposer() {
         showFullscreenButton={false}
         onEnter={noop}
         overlay={null}
+        resizeGrip={null}
       />
     </View>
   );

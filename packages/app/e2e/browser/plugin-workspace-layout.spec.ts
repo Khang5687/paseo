@@ -493,7 +493,7 @@ async function expectDecisionsPanel(
   await expect(
     explorer(page)
       .getByTestId("workspace-tabs-row")
-      .getByRole("button", { name: "Decisions", exact: true }),
+      .getByRole("tab", { name: "Decisions", exact: true }),
   ).toHaveCount(input.tabs);
   await expect(
     explorer(page).getByText(
@@ -521,7 +521,7 @@ async function expectPrPanel(
     mainPanes(page)
       .first()
       .getByTestId("workspace-tabs-row")
-      .getByRole("button", { name: "PR", exact: true }),
+      .getByRole("tab", { name: "PR", exact: true }),
   ).toHaveCount(input.tabs);
   await expect(
     page.getByText(`pr:${input.prNumber}|comment:${input.commentId}|rev:${input.revision}`, {
@@ -758,7 +758,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await expectExplorerWidth(page, 480);
 
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 320);
       });
@@ -771,7 +771,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await expectExplorerWidth(page, 520);
 
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 320);
 
@@ -783,7 +783,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await expectExplorerWidth(page, 600);
 
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 320);
       });
@@ -796,7 +796,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await dragExplorerHandle(page, 120);
         await expectExplorerWidth(page, 480);
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 320);
 
@@ -806,16 +806,16 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await dragExplorerHandle(page, -80);
         await expectExplorerWidth(page, 560);
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 560);
         await explorer(page)
           .getByTestId("workspace-tabs-row")
-          .getByRole("button", { name: "sample.specfile", exact: true })
+          .getByRole("tab", { name: "sample.specfile", exact: true })
           .click();
         await expectExplorerWidth(page, 600);
         await explorer(page)
-          .getByRole("button", { name: "Browse workspace files", exact: true })
+          .getByRole("tab", { name: "Browse workspace files", exact: true })
           .click();
         await expectExplorerWidth(page, 560);
       });
@@ -823,7 +823,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
       await test.step("narrow desktop viewport keeps at least 360px for the workspace body", async () => {
         await explorer(page)
           .getByTestId("workspace-tabs-row")
-          .getByRole("button", { name: "sample.specfile", exact: true })
+          .getByRole("tab", { name: "sample.specfile", exact: true })
           .click();
         await expectExplorerWidth(page, 600);
 
@@ -845,7 +845,7 @@ test("plugin panel minWidth widens desktop Explorer non-destructively, respects 
         await expectMobileExplorerVisible(page);
         await explorer(page)
           .getByTestId("workspace-tabs-row")
-          .getByRole("button", { name: "Wide board", exact: true })
+          .getByRole("tab", { name: "Wide board", exact: true })
           .click();
         await expect(
           explorer(page).getByText("Wide workspace panel content", { exact: true }),

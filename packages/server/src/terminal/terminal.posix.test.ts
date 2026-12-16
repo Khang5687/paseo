@@ -494,6 +494,48 @@ describe.skipIf(isPlatform("win32"))("terminal POSIX-only", () => {
     });
   });
 
+  describe("secret input", () => {
+    function nextSecretInput(session: TerminalSession): Promise<boolean> {
+      return new Promise((resolve) => {
+        const stop = session.onSecretInputChange((secret) => {
+          stop();
+          resolve(secret);
+        });
+      });
+    }
+
+    it("reports a hidden line while the program reads with echo off", async () => {
+      const session = trackSession(
+        await createTerminal({
+          workspaceId: "ws-test",
+          cwd: "/tmp",
+          shell: "/bin/sh",
+          env: { PS1: "$ " },
+        }),
+      );
+      const changes: boolean[] = [];
+      session.onSecretInputChange((secret) => changes.push(secret));
+
+      // No prompt text that reads as a password: the flag comes from the pty, not the screen.
+      const hidden = nextSecretInput(session);
+      await runAtPrompt(
+        session,
+        "stty -echo; printf 'Key: '; read key; stty echo; echo; echo \"got=${#key}\"",
+      );
+      expect(await hidden).toBe(true);
+      expect(session.isSecretInput()).toBe(true);
+      expect(await session.refreshSecretInput()).toBe(true);
+
+      const shown = nextSecretInput(session);
+      session.send({ type: "input", data: "abc\r" });
+      expect(await shown).toBe(false);
+      const state = await waitForState(session, (next) => getLines(next).includes("got=3"));
+      expect(getLines(state).join("\n")).not.toContain("abc");
+      expect(await session.refreshSecretInput()).not.toBe(true);
+      expect(changes).toEqual([true, false]);
+    });
+  });
+
   describe("terminal title", () => {
     it.skipIf(!hasZsh)("restores the user's ZDOTDIR through the zsh wrapper", async () => {
       const homeDir = mkdtempSync(join(tmpdir(), "terminal-zsh-home-"));
