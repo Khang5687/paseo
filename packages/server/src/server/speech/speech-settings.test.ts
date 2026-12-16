@@ -151,3 +151,41 @@ describe("speech settings with dictation following voice mode", () => {
     expect(dictationProvider()).toBe("elevenlabs");
   });
 });
+
+describe("speech settings for word cleanup", () => {
+  test("cleanup is on with the picked model by default, and says whether the key is set, never the key", () => {
+    const persisted = PersistedConfigSchema.parse({});
+
+    const withKey = readSpeechSettings(persisted, { MISTRAL_VIBE_API_KEY: "mistral-secret" });
+    const withoutKey = readSpeechSettings(persisted, { MISTRAL_VIBE_API_KEY: "  " });
+
+    expect(withKey.features.voiceMode.cleanup).toEqual({
+      enabled: true,
+      provider: "mistral",
+      model: "mistral-medium-2604",
+      timeoutMs: 5000,
+      hasApiKey: true,
+    });
+    expect(JSON.stringify(withKey)).not.toContain("mistral-secret");
+    expect(withoutKey.features.voiceMode.cleanup?.hasApiKey).toBe(false);
+  });
+
+  test("turning cleanup off keeps its other fields, and a timeout out of range is refused", () => {
+    const persisted = mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+      voiceMode: { cleanup: { model: "mistral-small-latest" } },
+    });
+
+    const off = mergeSpeechSettingsPatch(persisted, { voiceMode: { cleanup: { enabled: false } } });
+
+    expect(off.features?.voiceMode?.cleanup).toEqual({
+      enabled: false,
+      model: "mistral-small-latest",
+    });
+    expect(readSpeechSettings(off, {}).features.voiceMode.cleanup).toEqual(
+      expect.objectContaining({ enabled: false, model: "mistral-small-latest" }),
+    );
+    expect(() =>
+      mergeSpeechSettingsPatch(off, { voiceMode: { cleanup: { timeoutMs: 60_000 } } }),
+    ).toThrow();
+  });
+});

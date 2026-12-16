@@ -188,6 +188,46 @@ test("a spoken message steers a running turn and never replaces it", async () =>
   expect(cancelAgentRun).not.toHaveBeenCalled();
 });
 
+// Dictation is cleaned in the message box before the owner sees it; what he then sends, typed or
+// edited, goes as he left it.
+test("a sent message is never cleaned, typed or dictated", async () => {
+  const agentId = "11111111-1111-4111-8111-111111111111";
+  const clean = vi.fn(async ({ text }: { text: string }) => text.toUpperCase());
+  const steerOrReplaceActiveTurn = vi.fn(async () => ({ status: "steered" as const }));
+  const replaceAgentRun = vi.fn();
+  const session = createSessionForTest({
+    voice: { cleanup: { clean, budgetMs: () => 1000 } },
+    agentStorage: { get: vi.fn(async () => null) },
+    agentManager: {
+      getAgent: vi.fn(() => ({ id: agentId, provider: "codex", lifecycle: "running" })),
+      hasInFlightRun: vi.fn(() => true),
+      tryRunOutOfBand: vi.fn(async () => false),
+      reloadStalePluginSession: vi.fn(async () => {}),
+      waitForAgentClose: vi.fn(async () => {}),
+      steerOrReplaceActiveTurn,
+      replaceAgentRun,
+      cancelAgentRun: vi.fn(),
+    },
+  });
+
+  for (const options of [undefined, { spokenInput: "dictation" as const }]) {
+    await asSessionInternals(session).handleSendAgentMessage(
+      agentId,
+      "um check the logs",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      options,
+    );
+  }
+
+  expect(clean).not.toHaveBeenCalled();
+  const sent = JSON.stringify([replaceAgentRun.mock.calls, steerOrReplaceActiveTurn.mock.calls]);
+  expect(sent).toContain(JSON.stringify("um check the logs").slice(1, -1));
+  expect(sent).toContain(JSON.stringify(wrapSpokenInput("um check the logs", "dictation")));
+});
+
 test("cancel_agent_request reports refusal only through its response", async () => {
   const agentId = "11111111-1111-4111-8111-111111111111";
   const messages: SessionOutboundMessage[] = [];

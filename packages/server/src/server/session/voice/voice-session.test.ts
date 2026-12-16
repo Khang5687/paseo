@@ -30,6 +30,7 @@ import type { ManagedAgent } from "../../agent/agent-manager.js";
 import type { AgentPermissionRequest, AgentSessionConfig } from "../../agent/agent-sdk-types.js";
 import { answerFromToolPolicy } from "../../agent/tool-policy.js";
 import type { VoiceTraceAudio, VoiceTraceRecord, VoiceTraceStore } from "./voice-trace.js";
+import type { SpokenTextCleaner, VoiceCleanupContext } from "./voice-cleanup.js";
 import { buildVoiceModeToolPolicy } from "../../voice-config.js";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage } from "../../messages.js";
@@ -163,6 +164,7 @@ function createFakeHost(): FakeVoiceHost {
       }),
     chats: [],
     listVoiceChats: async () => host.chats,
+    describeSpokenContext: async () => ({ chatTitle: "Login bug", workspaceName: "paseo" }),
     pickMedia: (agentId) =>
       new Promise((resolve) => {
         mediaPicks.push({ agentId, answer: resolve });
@@ -182,6 +184,7 @@ function createVoiceSession(
     listenMode?: () => VoiceListenMode;
     replyWindowMs?: () => number;
     trace?: VoiceTraceStore;
+    cleanup?: SpokenTextCleaner;
   } = {},
 ) {
   let speakHandler: VoiceSpeakHandler | undefined;
@@ -217,6 +220,7 @@ function createVoiceSession(
       listenMode: options.listenMode,
       replyWindowMs: options.replyWindowMs,
       trace: options.trace,
+      cleanup: options.cleanup,
     },
     navMemory: options.navMemory,
   });
@@ -2870,6 +2874,95 @@ describe("VoiceSession lost talk, live text and alerts", () => {
     const [level] = trace.all("mic.level");
     expect(trace.all("mic.level")).toHaveLength(1);
     expect(level).toEqual(expect.objectContaining({ peakDb: -30.3, rmsDb: -30.3, audioMs: 1100 }));
+    await voiceSession.cleanup();
+  });
+});
+
+describe("VoiceSession word cleanup", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function emittedTypes(host: FakeVoiceHost): string[] {
+    return host.emitted.map((message) => message.type);
+  }
+
+  /** A cleaner that answers from a table and remembers what it was given. */
+  function createCleaner(answers: Record<string, string>) {
+    const calls: Array<{ text: string; context: VoiceCleanupContext }> = [];
+    const cleaner: SpokenTextCleaner = {
+      budgetMs: () => 1000,
+      clean: async ({ text, context }) => {
+        calls.push({ text, context });
+        return answers[text] ?? text;
+      },
+    };
+    return { cleaner, calls };
+  }
+
+  test("over mode: the send word comes off the raw words, then the cleaned words go", async () => {
+    vi.useFakeTimers();
+    const { cleaner, calls } = createCleaner({
+      "Um, fix the login bug, no wait, the signup bug.": "Fix the signup bug.",
+    });
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(null, {
+      sendMode: () => "over",
+      cleanup: cleaner,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(
+      detector,
+      sttSession,
+      "Um, fix the login bug, no wait, the signup bug. Over.",
+      "segment-1",
+    );
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    expect(calls).toEqual([
+      {
+        text: "Um, fix the login bug, no wait, the signup bug.",
+        context: { chatTitle: "Login bug", workspaceName: "paseo" },
+      },
+    ]);
+    expect(host.spokenInput).toEqual([{ agentId: VOICE_AGENT_ID, text: "Fix the signup bug." }]);
+    await voiceSession.cleanup();
+  });
+
+  test("words that were only filler send nothing", async () => {
+    vi.useFakeTimers();
+    const trace = new MemoryTraceStore();
+    const { cleaner } = createCleaner({ "Um, uh, so yeah.": "" });
+    const { voiceSession, detector, sttSession, host } = createVoiceSession(null, {
+      cleanup: cleaner,
+      trace,
+    });
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID);
+
+    await sayTurn(detector, sttSession, "Um, uh, so yeah.", "segment-1");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    expect(host.spokenInput).toEqual([]);
+    expect(trace.all("turn.dropped")).toEqual([expect.objectContaining({ reason: "only filler" })]);
+    await voiceSession.cleanup();
+  });
+
+  test("'stop listening' is heard on the raw words and never cleaned", async () => {
+    vi.useFakeTimers();
+    const { cleaner, calls } = createCleaner({});
+    const setup = createVoiceSession(playedTts, { cleanup: cleaner });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, {
+      stopListening: true,
+    });
+
+    await sayTurn(detector, sttSession, "Stop listening.", "segment-1");
+    await vi.waitFor(() => expect(emittedTypes(host)).toContain("voice.stop"));
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
+
+    expect(calls).toEqual([]);
+    expect(host.spokenInput).toEqual([]);
     await voiceSession.cleanup();
   });
 });

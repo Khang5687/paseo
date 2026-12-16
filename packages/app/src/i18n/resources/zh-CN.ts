@@ -3810,6 +3810,11 @@ export const zhCN: TranslationResources = {
         noTextWarning: "收不到文字时提醒",
         noTextWarningHint:
           "说话 10 秒仍没有文字时，你会听到 “I'm not getting your words”，手机也会振动。",
+        cleanup: "整理我说的话",
+        cleanupHint:
+          "在你说的话发给智能体之前，去掉口头填充词，你改口时只保留最后的说法。用于语音模式和消息框麦克风。使用 Mistral。",
+        cleanupNoKeyHint:
+          "在你说的话发给智能体之前，去掉口头填充词和改口。需要此主机上的 MISTRAL_VIBE_API_KEY；在此之前按听到的原样发送。",
         traceAudio: "保留每轮录音",
         traceAudioHint:
           "把每一轮麦克风听到的声音保存在此主机的语音记录旁边，方便之后查看漏掉的一轮。保留 14 天，最多 5 GB，从不上传。",

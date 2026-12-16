@@ -117,6 +117,7 @@ const FIXED_OUTCOME_STEPS: Readonly<Record<string, string>> = {
   "gate.waiting_over": "waits for over",
   "gate.cancel": "cancelled",
   "gate.discard": "discarded",
+  "cleanup.done": "cleaned",
   "agent.send": "sent",
 };
 
@@ -137,6 +138,10 @@ function outcomeStep(record: VoiceTraceRecord): string | null {
       return `stop word "${stringField(record, "phrase") ?? "?"}"`;
     case "gate.send":
       return `send: ${stringField(record, "why") ?? "?"}`;
+    case "cleanup.skipped":
+      return `not cleaned: ${stringField(record, "reason") ?? "?"}`;
+    case "cleanup.failed":
+      return `cleanup failed: ${stringField(record, "reason") ?? "?"}`;
     default:
       return FIXED_OUTCOME_STEPS[record.event] ?? null;
   }

@@ -1839,6 +1839,10 @@ export class Session {
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
           hasActiveAgentRun: (agentId) => this.hasActiveAgentRun(agentId),
           waitForAgentIdle: (agentId, signal) => this.waitForAgentIdle(agentId, signal),
+          describeSpokenContext: async (agentId) => {
+            const record = await this.agentStorage.get(agentId);
+            return record ? { chatTitle: record.title, workspaceName: basename(record.cwd) } : {};
+          },
           listVoiceChats: async () => (await this.readVoiceChats()).directory,
           askSideHelper: createVoiceSideHelper({
             manager: this.agentManager,

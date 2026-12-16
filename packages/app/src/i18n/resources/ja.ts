@@ -3886,6 +3886,11 @@ export const ja: TranslationResources = {
         noTextWarning: "言葉が届かないときに知らせる",
         noTextWarningHint:
           "10 秒話しても言葉が出ないと、「I'm not getting your words」と聞こえ、スマホが振動します。",
+        cleanup: "話した言葉を整える",
+        cleanupHint:
+          "話した言葉がエージェントに届く前に、つなぎ言葉を除き、言い直したときは最後の言い方だけを残します。ボイスモードとメッセージ欄のマイクで使います。Mistral を使用します。",
+        cleanupNoKeyHint:
+          "話した言葉がエージェントに届く前に、つなぎ言葉と言い直しを除きます。このホストに MISTRAL_VIBE_API_KEY が必要です。それまでは聞き取ったまま送られます。",
         traceAudio: "各ターンの音声を保存",
         traceAudioHint:
           "各ターンでマイクが聞いた音を、このホストの音声トレースの横に保存します。聞き逃したターンを後で確認できます。14日間、最大5 GBまで保存し、アップロードはしません。",

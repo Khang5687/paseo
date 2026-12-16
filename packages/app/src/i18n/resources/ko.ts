@@ -3929,6 +3929,11 @@ export const ko: TranslationResources = {
         noTextWarning: "말이 인식되지 않을 때 알림",
         noTextWarningHint:
           '10초 동안 말해도 글자가 나오지 않으면 "I\'m not getting your words"가 들리고 휴대폰이 진동합니다.',
+        cleanup: "내 말 다듬기",
+        cleanupHint:
+          "말한 내용이 에이전트에 닿기 전에 군말을 빼고, 스스로 고쳐 말하면 마지막 말만 남깁니다. 음성 모드와 메시지 상자 마이크에 적용됩니다. Mistral을 사용합니다.",
+        cleanupNoKeyHint:
+          "말한 내용이 에이전트에 닿기 전에 군말과 고쳐 말한 부분을 뺍니다. 이 호스트에 MISTRAL_VIBE_API_KEY가 필요합니다. 그전까지는 들린 그대로 보냅니다.",
         traceAudio: "턴 오디오 보관",
         traceAudioHint:
           "각 턴에 마이크가 들은 소리를 이 호스트의 음성 기록 옆에 저장해, 놓친 턴을 나중에 확인할 수 있습니다. 14일, 최대 5GB까지 보관하며 업로드하지 않습니다.",
