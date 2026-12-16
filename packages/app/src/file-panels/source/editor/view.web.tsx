@@ -4,6 +4,7 @@ import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/s
 import { EditorView } from "@codemirror/view";
 import { getLanguageForFile } from "@getpaseo/highlight";
 import { getCM, vim } from "@replit/codemirror-vim";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 import type { FileEditorModel } from "./model";
 import { editorBaseExtensions, editorTheme, type EditorVisualTheme } from "./extensions.web";
@@ -49,6 +50,7 @@ export function FileEditorView({
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const active = useRetainedPanelActive();
   const initial = useRef({
     filename,
     model,
@@ -100,9 +102,11 @@ export function FileEditorView({
     };
   }, [find]);
 
+  // While hidden behind an editable Preview, the buffer changes with every key typed there; the
+  // editor catches up once, when it shows.
   useEffect(() => {
     const view = viewRef.current;
-    if (!view) return;
+    if (!view || !active) return;
     const document = view.state.toText(snapshot.content);
     if (view.state.doc.eq(document)) return;
     const head = Math.min(view.state.selection.main.head, document.length);
@@ -111,7 +115,7 @@ export function FileEditorView({
       selection: { anchor: head },
       annotations: [remoteUpdate.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [snapshot.content]);
+  }, [active, snapshot.content]);
 
   useEffect(() => {
     const view = viewRef.current;

@@ -38,13 +38,13 @@ async function viewScroll(page: Page, view: FileView, offset?: number): Promise<
         scroller =
           [...document.querySelectorAll<HTMLElement>(".cm-scroller")].find(visible) ?? null;
       } else {
+        // The editor's own scroller; table cells hold nested editors further down.
         scroller =
           [
-            ...document.querySelectorAll<HTMLElement>('[data-testid="markdown-preview-frame"]'),
+            ...document.querySelectorAll<HTMLElement>(
+              '[data-testid="markdown-live-editor"] .cm-editor > .cm-scroller',
+            ),
           ].find(visible) ?? null;
-        while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 10)) {
-          scroller = scroller.parentElement;
-        }
       }
       if (!scroller) throw new Error(`No visible scroller for the ${input.view}.`);
       if (input.offset !== undefined) scroller.scrollTop = input.offset;
@@ -123,7 +123,7 @@ test("Source keeps its scroll offset after showing Preview", async ({ page, with
   const offset = await scrollDown(page, "source");
 
   await showView(page, "preview");
-  await expect(page.getByTestId("markdown-preview-frame")).toBeVisible();
+  await expect(page.getByTestId("markdown-live-editor")).toBeVisible();
   await showView(page, "source");
 
   await expectOffsetKept(page, "source", offset);

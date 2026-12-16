@@ -110,7 +110,10 @@ function fileReadCount(
 }
 
 async function expectMarkdownImageLoaded(page: Page, name: string): Promise<void> {
-  const image = page.getByRole("button", { name, exact: true });
+  const image = page
+    .getByTestId("markdown-live-editor")
+    .filter({ visible: true })
+    .getByRole("img", { name, exact: true });
   await expect(image).toBeVisible();
   await expect
     .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
@@ -783,9 +786,7 @@ test.describe("CodeMirror workspace file editing", () => {
     await replaceEditorText(page, "# Saved from source\n");
     await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).toBeVisible();
     await selectFileView(page, "Preview");
-    await expect(
-      visibleFilePane.getByRole("heading", { name: "Saved from source", exact: true }),
-    ).toBeVisible();
+    await expect(visibleFilePane.getByText("Saved from source", { exact: true })).toBeVisible();
     await expect(toolbar.getByLabel("Line 1, column 1")).toHaveCount(0);
     await expect.poll(() => readFile(markdownPath, "utf8")).toBe("# Saved from source\n");
     await expect(page.getByTestId("workspace-tab-modified-file_notes.md")).not.toBeVisible();

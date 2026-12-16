@@ -58,9 +58,24 @@ export interface TextFilePreviewProps {
   host: BuiltinFilePanelProps["host"];
 }
 
+/** An editable Preview: the panel's rendered view, edited in place over the panel's buffer. */
+export interface TextFileEditorProps {
+  model: FileEditorModel;
+  params: BuiltinFilePanelProps["params"];
+  workspaceId: string;
+  host: BuiltinFilePanelProps["host"];
+  /** False while Source shows. */
+  active: boolean;
+}
+
 type TextFilePanelProps = BuiltinFilePanelProps & {
   /** The panel's Preview; with one, the toolbar switches between Preview and Source. */
   preview?: ComponentType<TextFilePreviewProps>;
+  /**
+   * The Preview of an editable file, in place of `preview`. With one, files up to 1 MiB are
+   * editable on native too, through this Preview; their Source stays read-only there.
+   */
+  editor?: ComponentType<TextFileEditorProps>;
 };
 
 /**
@@ -68,14 +83,17 @@ type TextFilePanelProps = BuiltinFilePanelProps & {
  * the panel passes one, its Preview. Both views show the one read of the file and, while editing, the one editor buffer, so switching
  * between them neither re-reads nor loses edits. Each view stays mounted once shown, so switching
  * back also returns to where it was scrolled. The exception is the HTML Preview on iOS: iOS
- * replaces the WebView of a hidden view, so the page loads again from the top. Edits files up to 1 MiB on web; shows larger files
- * and every file on native read-only, and refuses files above the display budget before reading.
+ * replaces the WebView of a hidden view, so the page loads again from the top. Edits files up to
+ * 1 MiB on web, and on native through the panel's `editor`; shows larger files and the rest on
+ * native read-only, and refuses files above the display budget before reading.
  */
 export function TextFilePanel(props: TextFilePanelProps) {
   const size = props.file.size;
   const presentation = selectSourcePresentation({ size });
   if (presentation === "unsupported") return <TooLargeTextFile size={size} />;
-  if (isWeb && size <= MAX_EDITABLE_BYTES) return <EditableTextFile {...props} />;
+  if (size <= MAX_EDITABLE_BYTES && (isWeb || props.editor)) {
+    return <EditableTextFile {...props} presentation={presentation} />;
+  }
   return <ReadonlyTextFile {...props} presentation={presentation} />;
 }
 
@@ -171,7 +189,9 @@ function EditableTextFile({
   workspaceId,
   host,
   preview: Preview,
-}: TextFilePanelProps) {
+  editor: Editor,
+  presentation,
+}: TextFilePanelProps & { presentation: "highlighted" | "plain" }) {
   const { settings } = useAppSettings();
   const { t } = useTranslation();
   const [model] = useState(() => new FileEditorModel({ file }));
@@ -233,42 +253,84 @@ function EditableTextFile({
       onOverwrite: handleOverwrite,
     };
   }
-  const showPreview = Preview !== undefined && view === "preview";
+  const hasPreview = Preview !== undefined || Editor !== undefined;
+  const showPreview = hasPreview && view === "preview";
+  let preview: ReactNode = null;
+  if (Editor) {
+    preview = (
+      <RetainedView active={showPreview}>
+        <Editor
+          model={model}
+          params={params}
+          workspaceId={workspaceId}
+          host={host}
+          active={showPreview}
+        />
+      </RetainedView>
+    );
+  } else if (Preview) {
+    preview = (
+      <RetainedPreview
+        active={showPreview}
+        preview={Preview}
+        text={snapshot.content}
+        params={params}
+        workspaceId={workspaceId}
+        host={host}
+      />
+    );
+  }
   return (
     <View style={styles.container}>
       <TextFileToolbar
         size={file.size}
         lineCount={snapshot.content.split("\n").length}
-        view={Preview ? view : undefined}
-        onViewChange={Preview ? setView : undefined}
+        view={hasPreview ? view : undefined}
+        onViewChange={hasPreview ? setView : undefined}
         editorStatus={snapshot.status}
-        cursor={showPreview ? undefined : cursor}
+        cursor={showPreview || !isWeb ? undefined : cursor}
         vimMode={showPreview ? null : vimMode}
         conflict={conflict}
       />
-      {Preview ? (
-        <RetainedPreview
-          active={showPreview}
-          preview={Preview}
-          text={snapshot.content}
-          params={params}
-          workspaceId={workspaceId}
-          host={host}
-        />
-      ) : null}
+      {preview}
       <RetainedView active={!showPreview}>
-        <SourceEditor
-          model={model}
-          filename={params.path}
-          location={editorLocation}
-          navigationRevision={revision}
-          vimEnabled={settings.vimKeybindings}
-          onCursorChange={setCursor}
-          onVimModeChange={setVimMode}
-        />
+        {isWeb ? (
+          <SourceEditor
+            model={model}
+            filename={params.path}
+            location={editorLocation}
+            navigationRevision={revision}
+            vimEnabled={settings.vimKeybindings}
+            onCursorChange={setCursor}
+            onVimModeChange={setVimMode}
+          />
+        ) : (
+          <RetainedSourceText
+            active={!showPreview}
+            content={snapshot.content}
+            filename={params.path}
+            location={editorLocation}
+            navigationRevision={revision}
+            presentation={presentation}
+          />
+        )}
       </RetainedView>
     </View>
   );
+}
+
+/**
+ * The read-only Source of a file edited through its Preview (native). While hidden it keeps the
+ * text it last showed, so typing in the Preview does not highlight the hidden Source each time.
+ */
+function RetainedSourceText({
+  active,
+  content,
+  ...props
+}: Omit<ComponentProps<typeof ThemedFileSourceView>, "theme"> & { active: boolean }) {
+  const [shownContent, setShownContent] = useState(content);
+  if (active && shownContent !== content) setShownContent(content);
+  return <ThemedFileSourceView {...props} content={active ? content : shownContent} />;
 }
 
 /**
