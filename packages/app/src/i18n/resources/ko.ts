@@ -3615,6 +3615,11 @@ export const ko: TranslationResources = {
     updated: "{{time}} 업데이트 · {{host}}",
     fromHost: "{{host}}에서",
   },
+  chatMenu: {
+    thisChat: "이 채팅",
+    workspace: "워크스페이스",
+    tabsAndTools: "탭 및 도구",
+  },
   hiddenChats: {
     hide: "에이전트에게서 숨기기",
     show: "에이전트에게 표시",

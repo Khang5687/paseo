@@ -214,6 +214,26 @@ Independent toggles stay on their page as a checkmark list. A pick-one group can
 below a `MenuSeparator`; make selecting the checked row clear it, so "none" doesn't need a row of
 its own.
 
+## The chat menu
+
+A chat's menu is one list wherever it opens: the sidebar row's kebab, right click and long press,
+a Paseo subagent row's kebab, and the workspace top bar ⋯. Every surface renders `ChatMenuItems`
+(`packages/app/src/chat-menu/chat-menu-items.tsx`), which draws two labelled groups, This chat and
+Workspace, in the order `CHAT_MENU_GROUPS` fixes (`chat-menu/layout.ts`). A surface passes only the
+rows it can offer; a row left out keeps its neighbours in order, and an empty group draws nothing.
+
+- Add a chat or workspace row to `CHAT_MENU_GROUPS` and `ChatMenuItems`, never to one surface.
+  The sidebar and top bar menus were separate lists once and drifted into different rows and
+  orders.
+- Each surface keeps its own testIDs through the `testID(slug)` it passes.
+- Rows that are not about the chat or its workspace stay out of the list. The phone ⋯ puts its
+  tab, pane, script and plugin rows on one Tabs and tools page under the two groups; the ⋯ and
+  that row carry the dot while a script is unhealthy.
+
+Check route: at phone width (390×844) on the web app, tap a sidebar row's kebab and the top bar ⋯.
+Both show This chat then Workspace with the same rows in the same order, and the ⋯ ends with Tabs
+and tools ›, whose page holds Scripts, Reopen closed tab and the terminal profiles.
+
 ## Gotchas
 
 - **Web enters without Reanimated.** For a custom keyframe, Reanimated's web path snapshots the

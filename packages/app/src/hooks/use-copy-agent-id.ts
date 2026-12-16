@@ -76,6 +76,11 @@ export function useThreadRootAgentId(
   );
 }
 
+/** `useThreadRootAgentId` read once, for a handler that runs on press. */
+export function readThreadRootAgentId(serverId: string, workspaceId: string): string | undefined {
+  return pickForThread(useSessionStore.getState().sessions, serverId, workspaceId)?.agentId;
+}
+
 function pickForThread(
   sessions: Record<string, { threadAgents: Map<string, ThreadAgents>; agents: Map<string, Agent> }>,
   serverId: string,

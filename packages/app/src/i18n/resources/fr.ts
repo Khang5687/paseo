@@ -3657,6 +3657,11 @@ export const fr: TranslationResources = {
     updated: "Mis à jour {{time}} · depuis {{host}}",
     fromHost: "Depuis {{host}}",
   },
+  chatMenu: {
+    thisChat: "Ce chat",
+    workspace: "Espace de travail",
+    tabsAndTools: "Onglets et outils",
+  },
   hiddenChats: {
     hide: "Masquer aux agents",
     show: "Montrer aux agents",

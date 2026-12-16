@@ -14,7 +14,20 @@ export function menuRow(page: Page, name: string | RegExp): Locator {
   return compactWorkspaceMenu(page).getByRole("menuitem", { name });
 }
 
-/** The root row that leads to the Scripts page; its accessible name carries its value. */
+/** The root row that leads to the Tabs and tools page, where Scripts and the pane rows live. */
+export function toolsMenuRow(page: Page): Locator {
+  return compactWorkspaceMenu(page).getByTestId("workspace-header-tabs-and-tools");
+}
+
+/** Opens the ⋯ sheet and its Tabs and tools page. */
+export async function openToolsPage(page: Page): Promise<void> {
+  await openCompactWorkspaceMenu(page);
+  await toolsMenuRow(page).click();
+  await expect(toolsMenuRow(page)).toHaveCount(0);
+  await expect(backButton(page)).toBeVisible();
+}
+
+/** The Tabs and tools row that leads to the Scripts page; its accessible name carries its value. */
 export function scriptsMenuRow(page: Page): Locator {
   return menuRow(page, /^Scripts/);
 }
@@ -25,7 +38,7 @@ export function scriptRow(page: Page, scriptName: string): Locator {
 }
 
 export async function openScriptsPage(page: Page): Promise<void> {
-  await openCompactWorkspaceMenu(page);
+  await openToolsPage(page);
   await scriptsMenuRow(page).click();
   await expect(scriptsMenuRow(page)).toHaveCount(0);
   await expect(backButton(page)).toBeVisible();

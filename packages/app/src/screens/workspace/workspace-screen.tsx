@@ -2933,7 +2933,6 @@ function WorkspaceScreenContent({
             onExitFocusMode={isFocusModeEnabled ? toggleFocusMode : undefined}
             workspace={workspace}
             scripts={compactHeaderScripts}
-            taskUrl={agentTaskUrl}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
             showCreateBrowserTab={showCreateBrowserTab}
@@ -2955,7 +2954,6 @@ function WorkspaceScreenContent({
     },
     [
       activeSpendChat,
-      agentTaskUrl,
       renderWorkspaceTabSwitcher,
       explorerControls.inDesktopTitlebar,
       compactHeaderActions,

@@ -3617,6 +3617,11 @@ export const en = {
     updated: "Updated {{time}} · from {{host}}",
     fromHost: "From {{host}}",
   },
+  chatMenu: {
+    thisChat: "This chat",
+    workspace: "Workspace",
+    tabsAndTools: "Tabs and tools",
+  },
   hiddenChats: {
     hide: "Hide from agents",
     show: "Show to agents",

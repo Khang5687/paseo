@@ -3650,6 +3650,11 @@ export const es: TranslationResources = {
     updated: "Actualizado {{time}} · desde {{host}}",
     fromHost: "Desde {{host}}",
   },
+  chatMenu: {
+    thisChat: "Este chat",
+    workspace: "Espacio de trabajo",
+    tabsAndTools: "Pestañas y herramientas",
+  },
   hiddenChats: {
     hide: "Ocultar a los agentes",
     show: "Mostrar a los agentes",

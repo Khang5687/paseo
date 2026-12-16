@@ -3649,6 +3649,11 @@ export const ru: TranslationResources = {
     updated: "Обновлено {{time}} · с {{host}}",
     fromHost: "С {{host}}",
   },
+  chatMenu: {
+    thisChat: "Этот чат",
+    workspace: "Рабочее пространство",
+    tabsAndTools: "Вкладки и инструменты",
+  },
   hiddenChats: {
     hide: "Скрыть от агентов",
     show: "Показать агентам",

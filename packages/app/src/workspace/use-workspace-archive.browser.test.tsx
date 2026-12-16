@@ -538,7 +538,6 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
             <OverlayTestProviders>
               <WorkspaceHeaderMenuMobile
                 workspace={TARGET_WORKSPACE_REF}
-                taskUrl={null}
                 activeChat={null}
                 scripts={NOOP_SCRIPTS}
                 showCreateBrowserTab={false}
@@ -565,7 +564,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
       expect(useSessionStore.getState().sessions[SERVER_ID]?.workspaces.get(WORKSPACE_ID)?.id).toBe(
         WORKSPACE_ID,
       );
-      await page.getByTestId("workspace-header-archive-workspace").click();
+      await page.getByTestId("workspace-header-archive").click();
 
       await expect.poll(() => archiveWorkspace.mock.calls.length).toBe(1);
       expect(archiveWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);

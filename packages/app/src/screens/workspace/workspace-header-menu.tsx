@@ -1,25 +1,27 @@
 import type { WorkspaceCompactHeaderActions } from "./adaptive-workspace-chrome";
-import React, { useCallback, useMemo, type ReactElement } from "react";
+import React, { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
 import { View } from "react-native";
 import { useRouter, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
-import Archive from "lucide-react-native/icons/archive";
-import Copy from "lucide-react-native/icons/copy";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
-import ExternalLink from "lucide-react-native/icons/external-link";
 import Globe from "lucide-react-native/icons/globe";
-import ImportIcon from "lucide-react-native/icons/import";
+import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import Settings from "lucide-react-native/icons/settings";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
+import { useActionRegistry } from "@/actions";
+import { ChatMenuItems, type ChatMenuChat } from "@/chat-menu/chat-menu-items";
+import { useChatMenuPages } from "@/chat-menu/pages";
+import { useChatRename } from "@/chat-menu/rename-chat";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
+  type MenuPageDefinition,
 } from "@/components/ui/dropdown-menu";
 import {
   extraMutedIconColorMapping,
@@ -27,10 +29,14 @@ import {
   iconButtonChromeStyle,
   useIconButtonChromeStyle,
 } from "@/components/ui/icon-button-chrome";
-import { useArchivedAgentsMenu } from "@/archived-agents";
 import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { useToast } from "@/contexts/toast-context";
+import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
+import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceArchiveAction } from "@/workspace/use-workspace-archive-action";
 import type { WorkspaceRef } from "@/workspace/ref";
@@ -38,6 +44,10 @@ import {
   getTerminalProfileIcon,
   resolveTerminalProfiles,
 } from "@getpaseo/protocol/terminal-profiles";
+import { useHostFeature } from "@/runtime/host-features";
+import { useSidebarSelectionStore } from "@/sidebar-selection";
+import { usePanelStore } from "@/stores/panel-store";
+import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { buildSettingsHostSectionRoute } from "@/utils/host-routes";
 import type { Theme } from "@/styles/theme";
 import {
@@ -45,28 +55,21 @@ import {
   type UseWorkspaceScriptsMenuPagesInput,
 } from "@/screens/workspace/scripts";
 import { usePluginWorkspaceMenu } from "@/plugins";
-import { openExternalUrl } from "@/utils/open-external-url";
-import { ChatSpendMenuItems, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
-import { ChatHiddenMenuItems } from "@/hidden-chats/hidden-chat-ui";
+import type { SpendMenuChat } from "@/spend/chat-spend-menu-items";
+import { useWorkspaceStatus } from "@/workspace-status";
 
 const ThemedEllipsis = withUnistyles(Ellipsis);
-const ThemedArchive = withUnistyles(Archive);
-const ThemedCopy = withUnistyles(Copy);
-const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedGlobe = withUnistyles(Globe);
-const ThemedImport = withUnistyles(ImportIcon);
+const ThemedLayoutGrid = withUnistyles(LayoutGrid);
 const ThemedRotateCcw = withUnistyles(RotateCcw);
-const ThemedSettings = withUnistyles(Settings);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const MENU_NEW_BROWSER_ICON = <ThemedGlobe size={16} uniProps={mutedColorMapping} />;
-const MENU_OPEN_TASK_ICON = <ThemedExternalLink size={16} uniProps={mutedColorMapping} />;
-const MENU_IMPORT_ICON = <ThemedImport size={16} uniProps={mutedColorMapping} />;
-const MENU_COPY_ICON = <ThemedCopy size={16} uniProps={mutedColorMapping} />;
 const MENU_REOPEN_CLOSED_ICON = <ThemedRotateCcw size={16} uniProps={mutedColorMapping} />;
-const MENU_ARCHIVE_ICON = <ThemedArchive size={16} uniProps={mutedColorMapping} />;
-const MENU_SETTINGS_ICON = <ThemedSettings size={16} uniProps={mutedColorMapping} />;
+const MENU_TOOLS_ICON = <ThemedLayoutGrid size={16} uniProps={mutedColorMapping} />;
+const TOOLS_PAGE_ID = "workspaceHeaderTools";
+const NO_LABELS: readonly string[] = [];
 function WorkspaceHeaderMenuTriggerIcon() {
   return (
     <ThemedEllipsis
@@ -94,8 +97,8 @@ function WorkspaceHeaderMenuAttentionTriggerIcon() {
 const COMPACT_HEADER_BUTTON_HIT_SLOP = { top: 8, bottom: 8 } as const;
 
 /**
- * Actions that belong to the workspace itself rather than to a tab. Both header menus render them,
- * from the same callbacks, so the two surfaces can't drift.
+ * The workspace rows whose handlers live on the workspace screen. Both header menus pass them to
+ * the one chat menu, so the two surfaces can't drift.
  */
 export interface WorkspaceHeaderWorkspaceActions {
   currentBranchName: string | null;
@@ -108,14 +111,84 @@ export interface WorkspaceHeaderWorkspaceActions {
   onOpenSetupTab: () => void;
 }
 
-interface WorkspaceHeaderWorkspaceActionItemsProps extends WorkspaceHeaderWorkspaceActions {
-  /** Compact sheet only: restores the most recently closed tab in the workspace. */
-  reopenClosedTabItem?: ReactElement | null;
-  /** The row leading to the workspace's archived agents, when its host can list them. */
-  archivedAgentsTrigger: ReactElement | null;
+interface WorkspaceHeaderChatMenuInput {
+  workspace: WorkspaceRef;
+  activeChat: SpendMenuChat | null;
 }
 
-function WorkspaceHeaderWorkspaceActionItems({
+interface WorkspaceHeaderChatMenu {
+  /** The chat This chat acts on: the active agent tab, else the thread's chat. */
+  chat: ChatMenuChat | null;
+  /** The descriptor id, which can differ from the route id (use-global-workspace-pin-action.ts). */
+  workspaceId: string | null;
+  workspaceDirectory: string | null;
+  pages: readonly MenuPageDefinition[];
+  archivedAgentsTrigger: ReactElement | null;
+  onRenameChat: () => void;
+  /** The rename dialog; it outlives the menu, so it renders beside it. */
+  renameModal: ReactNode;
+}
+
+/** What the header's chat menu needs outside its content: its pages and its rename dialog. */
+function useWorkspaceHeaderChatMenu({
+  workspace: { serverId, workspaceId: routeWorkspaceId },
+  activeChat,
+}: WorkspaceHeaderChatMenuInput): WorkspaceHeaderChatMenu {
+  const fields = useWorkspaceFields(serverId, routeWorkspaceId, (workspace) => ({
+    id: workspace.id,
+    labels: workspace.labels ?? NO_LABELS,
+    workspaceDirectory: workspace.workspaceDirectory,
+  }));
+  const workspaceId = fields?.id ?? null;
+  const labelTarget = useMemo(
+    () => (fields ? { serverId, workspaceId: fields.id, labels: fields.labels } : null),
+    [fields, serverId],
+  );
+  const { pages, archivedAgentsTrigger } = useChatMenuPages(labelTarget);
+  const threadAgentId = useThreadRootAgentId(serverId, workspaceId ?? undefined);
+  const chat = useMemo(
+    () => activeChat ?? (threadAgentId ? { serverId, agentId: threadAgentId } : null),
+    [activeChat, serverId, threadAgentId],
+  );
+  const resolveChat = useCallback(() => chat, [chat]);
+  const rename = useChatRename(resolveChat, "workspace-header-rename-chat-modal");
+  return {
+    chat,
+    workspaceId,
+    workspaceDirectory: fields?.workspaceDirectory ?? null,
+    pages,
+    archivedAgentsTrigger,
+    onRenameChat: rename.begin,
+    renameModal: rename.modal,
+  };
+}
+
+interface WorkspaceHeaderChatMenuItemsProps extends WorkspaceHeaderWorkspaceActions {
+  serverId: string;
+  workspaceId: string;
+  workspaceDirectory: string | null;
+  chat: ChatMenuChat | null;
+  onRenameChat: () => void;
+  archivedAgentsTrigger: ReactElement | null;
+  footer?: ReactNode;
+}
+
+function headerTestID(slug: string): string {
+  return `workspace-header-${slug}`;
+}
+
+/**
+ * The top bar's chat menu content. It mounts only while the menu is open, so the read state, pin
+ * and archive hooks cost nothing until then.
+ */
+function WorkspaceHeaderChatMenuItems({
+  serverId,
+  workspaceId,
+  workspaceDirectory,
+  chat,
+  onRenameChat,
+  archivedAgentsTrigger,
+  footer,
   currentBranchName,
   showWorkspaceSetup,
   importAgentDisabled,
@@ -124,52 +197,102 @@ function WorkspaceHeaderWorkspaceActionItems({
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
-  reopenClosedTabItem,
-  archivedAgentsTrigger,
-}: WorkspaceHeaderWorkspaceActionItemsProps) {
+}: WorkspaceHeaderChatMenuItemsProps): ReactElement {
   const { t } = useTranslation();
+  const toast = useToast();
+  const actions = useActionRegistry();
+  const isCompact = useIsCompactFormFactor();
+  const workspaceKey = `${serverId}:${workspaceId}`;
+  const fields = useWorkspaceFields(serverId, workspaceId, (workspace) => ({
+    pinnedAt: workspace.pinnedAt ?? null,
+    archiveSaveFailed: workspace.archiveSave?.status === "failed",
+  }));
+  const statusBucket = useWorkspaceStatus(serverId, workspaceId);
+  const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
+    useWorkspaceReadState({ serverId, workspaceId, statusBucket: statusBucket ?? "done" });
+  const handleMarkAsRead = useCallback(() => {
+    void clearAttention().catch((error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
+    });
+  }, [clearAttention, toast]);
+  const handleMarkAsUnread = useCallback(() => {
+    void markUnread().catch((error) => {
+      toast.error(error instanceof Error ? error.message : "Failed to mark workspace as unread");
+    });
+  }, [markUnread, toast]);
+
+  const canPin = useHostFeature(serverId, "workspacePinning");
+  const togglePin = useSidebarWorkspacePinController();
+  const pinnedAt = fields?.pinnedAt ?? null;
+  const pin = useMemo(
+    () =>
+      canPin && fields
+        ? {
+            pinned: pinnedAt !== null,
+            onToggle: () => togglePin({ serverId, workspaceId, workspaceKey, pinnedAt }),
+          }
+        : null,
+    [canPin, fields, pinnedAt, serverId, togglePin, workspaceId, workspaceKey],
+  );
+
+  const handleSelectChats = useCallback(() => {
+    useSidebarSelectionStore.getState().enter(workspaceKey);
+    usePanelStore.getState().openAgentListForLayout({ isCompact });
+  }, [isCompact, workspaceKey]);
+  const handleRenameWorkspace = useCallback(() => {
+    actions.dispatch("paseo/workspace.rename");
+  }, [actions]);
+
+  const archiveTarget = useMemo(() => ({ serverId, workspaceId }), [serverId, workspaceId]);
+  const { canArchive, archive } = useWorkspaceArchiveAction(archiveTarget);
+  const archiveShortcutKeys = useShortcutKeys("paseo/workspace.archive");
+  const archiveLabel = fields?.archiveSaveFailed
+    ? t("saveBeforeArchive.archiveNow")
+    : t("sidebar.workspace.actions.archive");
+  const archiveAction = useMemo(
+    () => ({
+      label: archiveLabel,
+      disabled: !canArchive,
+      shortcutKeys: archiveShortcutKeys,
+      onSelect: () => {
+        archive();
+      },
+    }),
+    [archive, archiveLabel, archiveShortcutKeys, canArchive],
+  );
+  const copyPath = useMemo(
+    () => ({ onSelect: onCopyWorkspacePath, disabled: copyPathDisabled }),
+    [copyPathDisabled, onCopyWorkspacePath],
+  );
+  const importSession = useMemo(
+    () => ({ onSelect: onOpenImportSheet, disabled: importAgentDisabled }),
+    [importAgentDisabled, onOpenImportSheet],
+  );
+  const openInFileManager = useMemo(
+    () => ({ serverId, path: workspaceDirectory }),
+    [serverId, workspaceDirectory],
+  );
+
   return (
-    <>
-      <DropdownMenuItem
-        testID="workspace-header-copy-path"
-        leading={MENU_COPY_ICON}
-        disabled={copyPathDisabled}
-        onSelect={onCopyWorkspacePath}
-      >
-        {t("workspace.header.actions.copyPath")}
-      </DropdownMenuItem>
-      {currentBranchName ? (
-        <DropdownMenuItem
-          testID="workspace-header-copy-branch-name"
-          leading={MENU_COPY_ICON}
-          onSelect={onCopyBranchName}
-        >
-          {t("workspace.header.actions.copyBranchName")}
-        </DropdownMenuItem>
-      ) : null}
-      <DropdownMenuItem
-        testID="workspace-header-import-agent"
-        leading={MENU_IMPORT_ICON}
-        disabled={importAgentDisabled}
-        onSelect={onOpenImportSheet}
-      >
-        {t("workspace.header.actions.importSession")}
-      </DropdownMenuItem>
-      {reopenClosedTabItem}
-      {archivedAgentsTrigger}
-      {showWorkspaceSetup ? (
-        <>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            testID="workspace-header-show-setup"
-            leading={MENU_SETTINGS_ICON}
-            onSelect={onOpenSetupTab}
-          >
-            {t("workspace.header.actions.showSetup")}
-          </DropdownMenuItem>
-        </>
-      ) : null}
-    </>
+    <ChatMenuItems
+      chat={chat}
+      testID={headerTestID}
+      onRenameChat={onRenameChat}
+      onMarkAsRead={hasClearableAttention ? handleMarkAsRead : undefined}
+      onMarkAsUnread={canMarkUnread ? handleMarkAsUnread : undefined}
+      pin={pin}
+      labels
+      onSelectChats={handleSelectChats}
+      archive={archiveAction}
+      copyPath={copyPath}
+      openInFileManager={openInFileManager}
+      onCopyBranchName={currentBranchName ? onCopyBranchName : undefined}
+      onRenameWorkspace={handleRenameWorkspace}
+      importSession={importSession}
+      archivedAgentsTrigger={archivedAgentsTrigger}
+      onShowSetup={showWorkspaceSetup ? onOpenSetupTab : undefined}
+      footer={footer}
+    />
   );
 }
 
@@ -186,11 +309,12 @@ function workspaceHeaderMenuButtonStyle({
 }
 
 /**
- * Wide layouts make tabs from the tab strip's `+` menu, so this one carries workspace actions only.
+ * Wide layouts make tabs from the tab strip's `+` menu, so this one is the chat menu only: the
+ * same rows as the sidebar row's menu (owner decisions Q468-Q474).
  */
 export interface WorkspaceHeaderMenuDesktopProps extends WorkspaceHeaderWorkspaceActions {
   workspace: WorkspaceRef;
-  /** The chat in the active tab: its spend and Pause sit at the top of the menu. */
+  /** The chat in the active tab: This chat acts on it. */
   activeChat: SpendMenuChat | null;
 }
 
@@ -200,31 +324,39 @@ export function WorkspaceHeaderMenuDesktop({
   ...workspaceActions
 }: WorkspaceHeaderMenuDesktopProps) {
   const { t } = useTranslation();
-  const archivedAgents = useArchivedAgentsMenu(workspace);
+  const chatMenu = useWorkspaceHeaderChatMenu({ workspace, activeChat });
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        testID="workspace-header-menu-trigger"
-        style={workspaceHeaderMenuButtonStyle}
-        accessibilityRole="button"
-        accessibilityLabel={t("workspace.header.actions.workspaceActions")}
-      >
-        <WorkspaceHeaderMenuTriggerIcon />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        width={260}
-        testID="workspace-header-menu"
-        pages={archivedAgents.pages}
-      >
-        <ChatSpendMenuItems chat={activeChat} />
-        <ChatHiddenMenuItems chat={activeChat} />
-        <WorkspaceHeaderWorkspaceActionItems
-          {...workspaceActions}
-          archivedAgentsTrigger={archivedAgents.trigger}
-        />
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          testID="workspace-header-menu-trigger"
+          style={workspaceHeaderMenuButtonStyle}
+          accessibilityRole="button"
+          accessibilityLabel={t("workspace.header.actions.workspaceActions")}
+        >
+          <WorkspaceHeaderMenuTriggerIcon />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          width={260}
+          testID="workspace-header-menu"
+          pages={chatMenu.pages}
+        >
+          {chatMenu.workspaceId ? (
+            <WorkspaceHeaderChatMenuItems
+              {...workspaceActions}
+              serverId={workspace.serverId}
+              workspaceId={chatMenu.workspaceId}
+              workspaceDirectory={chatMenu.workspaceDirectory}
+              chat={chatMenu.chat}
+              onRenameChat={chatMenu.onRenameChat}
+              archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
+            />
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {chatMenu.renameModal}
+    </>
   );
 }
 
@@ -264,8 +396,6 @@ export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDeskt
   onExitFocusMode?: () => void;
   workspace: WorkspaceRef;
   scripts: UseWorkspaceScriptsMenuPagesInput;
-  /** Board task of the active agent tab, when it has one. */
-  taskUrl: string | null;
   showCreateBrowserTab: boolean;
   createTerminalDisabled: boolean;
   canReopenClosedTab: boolean;
@@ -276,16 +406,16 @@ export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDeskt
 
 /**
  * Compact layouts have no tab strip. New agent and New terminal sit in the tab switcher's footer;
- * the rarer launches stay here alongside the workspace actions.
+ * the rarer launches, the pane controls, scripts and plugin buttons sit on one "Tabs and tools"
+ * page under the chat menu (owner decision Q475), so the chat menu reads the same as everywhere
+ * else.
  *
- * The header has no room for a scripts button either, so scripts are a page of this menu, and the
- * ⋯ carries a dot while a running service is unhealthy. Plugin header buttons are rows here for the
- * same reason.
+ * The header has no room for a scripts button, so the ⋯ and the Tabs and tools row carry a dot
+ * while a running service is unhealthy.
  */
 export function WorkspaceHeaderMenuMobile({
   workspace,
   scripts,
-  taskUrl,
   showCreateBrowserTab,
   createTerminalDisabled,
   canReopenClosedTab,
@@ -319,146 +449,166 @@ export function WorkspaceHeaderMenuMobile({
   const handleEditProfiles = useCallback(() => {
     router.push(buildSettingsHostSectionRoute(serverId, "terminals") as Href);
   }, [serverId, router]);
-  const handleOpenTask = useCallback(() => {
-    if (taskUrl) void openExternalUrl(taskUrl).catch(console.error);
-  }, [taskUrl]);
-  const { canArchive, archive } = useWorkspaceArchiveAction(workspace);
-  const handleArchiveWorkspace = useCallback(() => {
-    archive();
-  }, [archive]);
+  const chatMenu = useWorkspaceHeaderChatMenu({ workspace, activeChat });
   const scriptsMenu = useWorkspaceScriptsMenuPages(scripts);
   const pluginMenu = usePluginWorkspaceMenu(serverId, workspaceId);
-  const archivedAgents = useArchivedAgentsMenu(workspace);
   const reopenShortcutKeys = useShortcutKeys("paseo/workspace.tab.reopen-closed");
   const reopenShortcut = useMemo(
     () => (reopenShortcutKeys ? <Shortcut chord={reopenShortcutKeys} /> : undefined),
     [reopenShortcutKeys],
   );
-  const pages = useMemo(
-    () => [...scriptsMenu.pages, ...pluginMenu.pages, ...archivedAgents.pages],
-    [scriptsMenu.pages, pluginMenu.pages, archivedAgents.pages],
+  const toolsTitle = t("chatMenu.tabsAndTools");
+  const toolsPage = useMemo<MenuPageDefinition>(
+    () => ({
+      id: TOOLS_PAGE_ID,
+      title: toolsTitle,
+      content: (
+        <>
+          {scriptsMenu.trigger}
+          {pluginMenu.rows}
+          {showCreateBrowserTab ? (
+            <DropdownMenuItem
+              testID="workspace-header-new-browser"
+              leading={MENU_NEW_BROWSER_ICON}
+              onSelect={handleCreateBrowser}
+            >
+              {t("workspace.header.actions.newBrowser")}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuItem
+            testID="workspace-header-reopen-closed-tab"
+            leading={MENU_REOPEN_CLOSED_ICON}
+            trailing={reopenShortcut}
+            disabled={!canReopenClosedTab}
+            onSelect={onReopenClosedTab}
+          >
+            {t("workspace.tabs.actions.reopenClosedTab")}
+          </DropdownMenuItem>
+          {onExitFocusMode ? (
+            <DropdownMenuItem onSelect={onExitFocusMode}>
+              {t("workspace.tabs.actions.exitFocusMode")}
+            </DropdownMenuItem>
+          ) : null}
+          {pane?.splitRight ? (
+            <DropdownMenuItem onSelect={pane.splitRight}>
+              {t("workspace.tabs.actions.splitRight")}
+            </DropdownMenuItem>
+          ) : null}
+          {pane?.splitDown ? (
+            <DropdownMenuItem onSelect={pane.splitDown}>
+              {t("workspace.tabs.actions.splitDown")}
+            </DropdownMenuItem>
+          ) : null}
+          {pane?.toggleMaximized ? (
+            <DropdownMenuItem onSelect={pane.toggleMaximized}>
+              {t(
+                pane.maximized
+                  ? "workspace.tabs.actions.restorePane"
+                  : "workspace.tabs.actions.maximizePane",
+              )}
+            </DropdownMenuItem>
+          ) : null}
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel>{t("workspace.tabs.actions.terminalProfilesMenu")}</DropdownMenuLabel>
+          {profiles.map((profile) => (
+            <HeaderMenuProfileItem
+              key={profile.id}
+              profile={profile}
+              disabled={createTerminalDisabled}
+              onCreateTerminalWithProfile={handleCreateTerminalWithProfile}
+            />
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            testID="workspace-header-edit-terminal-profiles"
+            onSelect={handleEditProfiles}
+          >
+            {t("workspace.tabs.actions.editTerminalProfiles")}
+          </DropdownMenuItem>
+        </>
+      ),
+    }),
+    [
+      canReopenClosedTab,
+      createTerminalDisabled,
+      handleCreateBrowser,
+      handleCreateTerminalWithProfile,
+      handleEditProfiles,
+      onExitFocusMode,
+      onReopenClosedTab,
+      pane,
+      pluginMenu.rows,
+      profiles,
+      reopenShortcut,
+      scriptsMenu.trigger,
+      showCreateBrowserTab,
+      t,
+      toolsTitle,
+    ],
   );
-  const reopenClosedTabItem = useMemo(
+  const pages = useMemo(
+    () => [toolsPage, ...scriptsMenu.pages, ...pluginMenu.pages, ...chatMenu.pages],
+    [toolsPage, scriptsMenu.pages, pluginMenu.pages, chatMenu.pages],
+  );
+  const toolsTrigger = useMemo(
     () => (
-      <DropdownMenuItem
-        testID="workspace-header-reopen-closed-tab"
-        leading={MENU_REOPEN_CLOSED_ICON}
-        trailing={reopenShortcut}
-        disabled={!canReopenClosedTab}
-        onSelect={onReopenClosedTab}
+      <DropdownMenuSubTrigger
+        id={TOOLS_PAGE_ID}
+        leading={MENU_TOOLS_ICON}
+        indicator={scriptsMenu.needsAttention}
+        testID="workspace-header-tabs-and-tools"
       >
-        {t("workspace.tabs.actions.reopenClosedTab")}
-      </DropdownMenuItem>
+        {toolsTitle}
+      </DropdownMenuSubTrigger>
     ),
-    [canReopenClosedTab, onReopenClosedTab, reopenShortcut, t],
+    [scriptsMenu.needsAttention, toolsTitle],
   );
 
   return (
-    <DropdownMenu compactMode="sheet">
-      <DropdownMenuTrigger
-        testID="workspace-header-menu-trigger"
-        style={triggerStyle}
-        hitSlop={COMPACT_HEADER_BUTTON_HIT_SLOP}
-        accessibilityRole="button"
-        accessibilityLabel={
-          scriptsMenu.needsAttention
-            ? t("workspace.header.actions.workspaceActionsUnhealthy")
-            : t("workspace.header.actions.workspaceActions")
-        }
-      >
-        {scriptsMenu.needsAttention ? (
-          <WorkspaceHeaderMenuAttentionTriggerIcon />
-        ) : (
-          <WorkspaceHeaderMenuTriggerIcon />
-        )}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="start"
-        width={220}
-        testID="workspace-header-menu"
-        pages={pages}
-        sheetTitle={t("workspace.header.actions.workspaceActions")}
-      >
-        <ChatSpendMenuItems chat={activeChat} />
-        <ChatHiddenMenuItems chat={activeChat} />
-        {taskUrl ? (
-          <DropdownMenuItem
-            testID="workspace-header-open-task"
-            leading={MENU_OPEN_TASK_ICON}
-            onSelect={handleOpenTask}
-          >
-            {t("workspace.header.actions.openTask")}
-          </DropdownMenuItem>
-        ) : null}
-        {onExitFocusMode ? (
-          <DropdownMenuItem onSelect={onExitFocusMode}>
-            {t("workspace.tabs.actions.exitFocusMode")}
-          </DropdownMenuItem>
-        ) : null}
-        {pane?.splitRight ? (
-          <DropdownMenuItem onSelect={pane.splitRight}>
-            {t("workspace.tabs.actions.splitRight")}
-          </DropdownMenuItem>
-        ) : null}
-        {pane?.splitDown ? (
-          <DropdownMenuItem onSelect={pane.splitDown}>
-            {t("workspace.tabs.actions.splitDown")}
-          </DropdownMenuItem>
-        ) : null}
-        {pane?.toggleMaximized ? (
-          <DropdownMenuItem onSelect={pane.toggleMaximized}>
-            {t(
-              pane.maximized
-                ? "workspace.tabs.actions.restorePane"
-                : "workspace.tabs.actions.maximizePane",
-            )}
-          </DropdownMenuItem>
-        ) : null}
-        {scriptsMenu.trigger}
-        {pluginMenu.rows}
-        {pluginMenu.rows.length > 0 ? <DropdownMenuSeparator /> : null}
-        {showCreateBrowserTab ? (
-          <DropdownMenuItem
-            testID="workspace-header-new-browser"
-            leading={MENU_NEW_BROWSER_ICON}
-            onSelect={handleCreateBrowser}
-          >
-            {t("workspace.header.actions.newBrowser")}
-          </DropdownMenuItem>
-        ) : null}
-        <WorkspaceHeaderWorkspaceActionItems
-          {...workspaceActions}
-          reopenClosedTabItem={reopenClosedTabItem}
-          archivedAgentsTrigger={archivedAgents.trigger}
-        />
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          testID="workspace-header-archive-workspace"
-          leading={MENU_ARCHIVE_ICON}
-          disabled={!canArchive}
-          onSelect={handleArchiveWorkspace}
+    <>
+      <DropdownMenu compactMode="sheet">
+        <DropdownMenuTrigger
+          testID="workspace-header-menu-trigger"
+          style={triggerStyle}
+          hitSlop={COMPACT_HEADER_BUTTON_HIT_SLOP}
+          accessibilityRole="button"
+          accessibilityLabel={
+            scriptsMenu.needsAttention
+              ? t("workspace.header.actions.workspaceActionsUnhealthy")
+              : t("workspace.header.actions.workspaceActions")
+          }
         >
-          {t("sidebar.workspace.actions.archiveWorkspace")}
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DropdownMenuLabel>{t("workspace.tabs.actions.terminalProfilesMenu")}</DropdownMenuLabel>
-        {profiles.map((profile) => (
-          <HeaderMenuProfileItem
-            key={profile.id}
-            profile={profile}
-            disabled={createTerminalDisabled}
-            onCreateTerminalWithProfile={handleCreateTerminalWithProfile}
-          />
-        ))}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          testID="workspace-header-edit-terminal-profiles"
-          onSelect={handleEditProfiles}
+          {scriptsMenu.needsAttention ? (
+            <WorkspaceHeaderMenuAttentionTriggerIcon />
+          ) : (
+            <WorkspaceHeaderMenuTriggerIcon />
+          )}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          width={260}
+          testID="workspace-header-menu"
+          pages={pages}
+          sheetTitle={t("workspace.header.actions.workspaceActions")}
         >
-          {t("workspace.tabs.actions.editTerminalProfiles")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+          {chatMenu.workspaceId ? (
+            <WorkspaceHeaderChatMenuItems
+              {...workspaceActions}
+              serverId={workspace.serverId}
+              workspaceId={chatMenu.workspaceId}
+              workspaceDirectory={chatMenu.workspaceDirectory}
+              chat={chatMenu.chat}
+              onRenameChat={chatMenu.onRenameChat}
+              archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
+              footer={toolsTrigger}
+            />
+          ) : (
+            toolsTrigger
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {chatMenu.renameModal}
+    </>
   );
 }
 

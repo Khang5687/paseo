@@ -11,6 +11,8 @@ import { isNative, isWeb } from "@/constants/platform";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { SidebarThreadChildMenu } from "@/components/sidebar/sidebar-thread-child-menu";
+import type { SidebarWorkspaceMenuActions } from "@/components/sidebar/sidebar-workspace-menu";
+import { useChatRename } from "@/chat-menu/rename-chat";
 import { useOpenKebabMenuVisibility } from "@/components/sidebar/use-open-kebab-menu-visibility";
 import { useArchiveSubagent } from "@/subagents/use-archive-subagent";
 import { SidebarWorkspaceIconButton } from "@/components/sidebar/sidebar-workspace-icon-button";
@@ -55,6 +57,8 @@ export const SidebarThreadChildren = memo(function SidebarThreadChildren({
   workspaceKey,
   indentLevel,
   childWorkspaceCount,
+  workspaceActions,
+  openInFileManagerPath,
 }: {
   serverId: string;
   workspaceId: string;
@@ -63,6 +67,9 @@ export const SidebarThreadChildren = memo(function SidebarThreadChildren({
   indentLevel: number;
   /** Subagent workspace rows under this thread row, folded or not. */
   childWorkspaceCount: number;
+  /** The thread row's menu actions: a subagent's menu shows the thread's Workspace rows. */
+  workspaceActions: SidebarWorkspaceMenuActions;
+  openInFileManagerPath: string | null | undefined;
 }) {
   const { t } = useTranslation();
   const thread = useSessionStore((state) =>
@@ -170,6 +177,8 @@ export const SidebarThreadChildren = memo(function SidebarThreadChildren({
               workspaceId={workspaceId}
               row={node.row}
               indentLevel={indentLevel + Math.min(node.depth, MAX_TREE_INDENT_DEPTH)}
+              workspaceActions={workspaceActions}
+              openInFileManagerPath={openInFileManagerPath}
             />
           ))
         : null}
@@ -182,11 +191,15 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   workspaceId,
   row,
   indentLevel,
+  workspaceActions,
+  openInFileManagerPath,
 }: {
   serverId: string;
   workspaceId: string;
   row: SubagentRow;
   indentLevel: number;
+  workspaceActions: SidebarWorkspaceMenuActions;
+  openInFileManagerPath: string | null | undefined;
 }) {
   const { t } = useTranslation();
   const presentation = useSubagentRowPresentation(row, serverId);
@@ -213,6 +226,12 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
     archiveSubagent({ serverId, agentId: row.id });
   }, [archiveSubagent, row.id, serverId]);
   const kebab = useOpenKebabMenuVisibility(false);
+  // Here, not in the menu: the menu unmounts when the hover ends, and the dialog must outlive it.
+  const resolveChat = useCallback(
+    () => (noteAgentId ? { serverId, agentId: noteAgentId } : null),
+    [noteAgentId, serverId],
+  );
+  const chatRename = useChatRename(resolveChat, `sidebar-thread-child-rename-modal-${row.id}`);
   const accessibilityLabel = [label, ...chatNoteBadgeLabels(noteBadge, t)].join(", ");
   const handlePress = useCallback(() => {
     if (row.kind === "paseo") {
@@ -238,48 +257,55 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   );
 
   return (
-    <PressHighlight
-      accessibilityRole={isWeb ? undefined : "button"}
-      accessibilityLabel={accessibilityLabel}
-      onPress={handlePress}
-      style={rowStyle}
-      highlightStyle={styles.rowPressed}
-      testID={`sidebar-thread-child-${row.kind}-${row.id}`}
-    >
-      {({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
-        const showActions = kebab.showKebab || hovered || isNative || isCompact;
-        return (
-          <>
-            <WorkspaceTabIcon
-              presentation={presentation}
-              backdrop={rowBackdrop(hovered, pressed)}
-            />
-            <Text style={styles.label} numberOfLines={1}>
-              {label}
-            </Text>
-            <SidebarNoteBadge badge={noteBadge} />
-            {noteAgentId && showActions ? (
-              <View style={styles.rowAction}>
-                {isCompact ? null : (
-                  <SidebarWorkspaceIconButton
-                    renderIcon={renderCopyAgentIdIcon}
-                    label={t("sidebar.workspace.actions.copyAgentId")}
-                    onPress={handleCopyAgentId}
-                    testID={`sidebar-thread-child-copy-agent-id-${row.id}`}
+    <>
+      <PressHighlight
+        accessibilityRole={isWeb ? undefined : "button"}
+        accessibilityLabel={accessibilityLabel}
+        onPress={handlePress}
+        style={rowStyle}
+        highlightStyle={styles.rowPressed}
+        testID={`sidebar-thread-child-${row.kind}-${row.id}`}
+      >
+        {({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
+          const showActions = kebab.showKebab || hovered || isNative || isCompact;
+          return (
+            <>
+              <WorkspaceTabIcon
+                presentation={presentation}
+                backdrop={rowBackdrop(hovered, pressed)}
+              />
+              <Text style={styles.label} numberOfLines={1}>
+                {label}
+              </Text>
+              <SidebarNoteBadge badge={noteBadge} />
+              {noteAgentId && showActions ? (
+                <View style={styles.rowAction}>
+                  {isCompact ? null : (
+                    <SidebarWorkspaceIconButton
+                      renderIcon={renderCopyAgentIdIcon}
+                      label={t("sidebar.workspace.actions.copyAgentId")}
+                      onPress={handleCopyAgentId}
+                      testID={`sidebar-thread-child-copy-agent-id-${row.id}`}
+                    />
+                  )}
+                  <SidebarThreadChildMenu
+                    {...kebab.menuProps}
+                    serverId={serverId}
+                    workspaceId={workspaceId}
+                    agentId={noteAgentId}
+                    workspaceActions={workspaceActions}
+                    openInFileManagerPath={openInFileManagerPath}
+                    onRenameChat={chatRename.begin}
+                    onArchive={handleArchive}
                   />
-                )}
-                <SidebarThreadChildMenu
-                  {...kebab.menuProps}
-                  agentId={noteAgentId}
-                  onCopyAgentId={handleCopyAgentId}
-                  onArchive={handleArchive}
-                />
-              </View>
-            ) : null}
-          </>
-        );
-      }}
-    </PressHighlight>
+                </View>
+              ) : null}
+            </>
+          );
+        }}
+      </PressHighlight>
+      {chatRename.modal}
+    </>
   );
 });
 

@@ -1,19 +1,12 @@
 import type { ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
-import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { StatusBadge } from "@/components/ui/status-badge";
 import type { Theme } from "@/styles/theme";
-import {
-  useHiddenChatToggle,
-  useIsChatHiddenFromAgents,
-  type HiddenChatTarget,
-} from "./use-hidden-chat";
+import { useIsChatHiddenFromAgents } from "./use-hidden-chat";
 
-const ThemedEye = withUnistyles(Eye);
 const ThemedEyeOff = withUnistyles(EyeOff);
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const badgeIconMapping = (theme: Theme) => ({
@@ -21,11 +14,6 @@ const badgeIconMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
 
-/** Menu icons: the crossed-out eye hides, the open eye shows. */
-export const HIDE_FROM_AGENTS_MENU_ICON = <ThemedEyeOff size={14} uniProps={mutedColorMapping} />;
-export const SHOW_TO_AGENTS_MENU_ICON = <ThemedEye size={14} uniProps={mutedColorMapping} />;
-const HEADER_HIDE_ICON = <ThemedEyeOff size={16} uniProps={mutedColorMapping} />;
-const HEADER_SHOW_ICON = <ThemedEye size={16} uniProps={mutedColorMapping} />;
 const ROW_MARK_ICON = <ThemedEyeOff size={13} uniProps={mutedColorMapping} />;
 const BADGE_ICON = <ThemedEyeOff uniProps={badgeIconMapping} />;
 
@@ -62,34 +50,6 @@ export function HiddenFromAgentsMark({
     >
       {ROW_MARK_ICON}
     </View>
-  );
-}
-
-/**
- * "Hide from agents" / "Show to agents" in a chat's top bar ⋯ menu, with a separator after it.
- * Nothing when there is no chat or its host has no `features.hiddenChats`.
- */
-export function ChatHiddenMenuItems({
-  chat,
-}: {
-  chat: HiddenChatTarget | null;
-}): ReactElement | null {
-  const { t } = useTranslation();
-  const toggle = useHiddenChatToggle(chat);
-  if (!toggle) return null;
-  return (
-    <>
-      <DropdownMenuItem
-        testID={
-          toggle.hidden ? "workspace-header-show-to-agents" : "workspace-header-hide-from-agents"
-        }
-        leading={toggle.hidden ? HEADER_SHOW_ICON : HEADER_HIDE_ICON}
-        onSelect={toggle.toggle}
-      >
-        {toggle.hidden ? t("hiddenChats.show") : t("hiddenChats.hide")}
-      </DropdownMenuItem>
-      <DropdownMenuSeparator />
-    </>
   );
 }
 

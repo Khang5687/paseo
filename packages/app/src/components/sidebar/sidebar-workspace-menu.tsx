@@ -1,17 +1,17 @@
-import { useMemo, type ComponentProps, type PropsWithChildren, type ReactNode } from "react";
+import {
+  useCallback,
+  useMemo,
+  type ComponentProps,
+  type PropsWithChildren,
+  type ReactElement,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { GestureResponderEvent, PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Archive from "lucide-react-native/icons/archive";
-import CheckSquare from "lucide-react-native/icons/square-check-big";
-import Circle from "lucide-react-native/icons/circle";
-import CircleCheck from "lucide-react-native/icons/circle-check";
-import Copy from "lucide-react-native/icons/copy";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
-import Pencil from "lucide-react-native/icons/pencil";
-import Pin from "lucide-react-native/icons/pin";
-import PinOff from "lucide-react-native/icons/pin-off";
-import Tag from "lucide-react-native/icons/tag";
+import { ChatMenuItems } from "@/chat-menu/chat-menu-items";
+import { useChatMenuPages } from "@/chat-menu/pages";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isWeb } from "@/constants/platform";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
@@ -22,30 +22,19 @@ import { useWorkspaceHasUnsentDraft } from "@/hooks/use-workspace-has-unsent-dra
 import { useWorkspaceNoteBadge } from "@/notes/chat-badges-store";
 import { chatNoteBadgeLabels } from "@/components/sidebar/sidebar-note-badge";
 import { useCopyThreadAgentId, useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
-import {
-  HIDE_FROM_AGENTS_MENU_ICON,
-  SHOW_TO_AGENTS_MENU_ICON,
-} from "@/hidden-chats/hidden-chat-ui";
-import { useHiddenChatToggle } from "@/hidden-chats/use-hidden-chat";
+import { useHostFeature } from "@/runtime/host-features";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
+import { shouldShowWorkspaceSetup } from "@/stores/workspace-setup-store";
 import { densityIconProps } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { Shortcut } from "@/components/ui/shortcut";
-import { OpenInFileManagerMenuItem } from "@/workspace/open-in-file-manager/menu-item";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { resolveSidebarWorkspaceAccessibilityLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { bySizing } from "@/components/ui/control-geometry";
 import { trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
@@ -53,11 +42,7 @@ import {
   workspaceServiceLabelKey,
   type WorkspaceServiceSummary,
 } from "@/components/sidebar/workspace-meta-row";
-import {
-  useWorkspaceLabelMenuPages,
-  WORKSPACE_LABEL_PAGE_ID,
-  type WorkspaceLabelTarget,
-} from "@/workspace-labels/picker";
+import type { WorkspaceLabelTarget } from "@/workspace-labels/picker";
 
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
@@ -69,26 +54,7 @@ const ThemedMoreVertical = withUnistyles(MoreVertical);
 const KEBAB_BOX = { touch: 32, pointer: 18 };
 /** Trimmed top slop prevents overlap with the touch project '+' button immediately above. */
 const KEBAB_HIT_SLOP = { top: 4, bottom: 8, left: 8, right: 8 } as const;
-const ThemedCopy = withUnistyles(Copy);
 const ThemedArchive = withUnistyles(Archive);
-const ThemedCheckSquare = withUnistyles(CheckSquare);
-const ThemedCircle = withUnistyles(Circle);
-const ThemedPencil = withUnistyles(Pencil);
-const ThemedCircleCheck = withUnistyles(CircleCheck);
-const ThemedPin = withUnistyles(Pin);
-const ThemedPinOff = withUnistyles(PinOff);
-const ThemedTag = withUnistyles(Tag);
-
-const copyLeadingIcon = <ThemedCopy size={14} uniProps={foregroundMutedColorMapping} />;
-const renameLeadingIcon = <ThemedPencil size={14} uniProps={foregroundMutedColorMapping} />;
-const markAsReadLeadingIcon = (
-  <ThemedCircleCheck size={14} uniProps={foregroundMutedColorMapping} />
-);
-const markAsUnreadLeadingIcon = <ThemedCircle size={14} uniProps={foregroundMutedColorMapping} />;
-const selectLeadingIcon = <ThemedCheckSquare size={14} uniProps={foregroundMutedColorMapping} />;
-const archiveLeadingIcon = <ThemedArchive size={14} uniProps={foregroundMutedColorMapping} />;
-const pinLeadingIcon = <ThemedPin size={14} uniProps={foregroundMutedColorMapping} />;
-const unpinLeadingIcon = <ThemedPinOff size={14} uniProps={foregroundMutedColorMapping} />;
 
 /** Pointer-only, so it is always the kebab's pointer size. */
 const ARCHIVE_BUTTON_SIZE = 18;
@@ -131,24 +97,33 @@ export function SidebarWorkspaceArchiveButton({
   );
 }
 
-export interface SidebarWorkspaceMenuProps {
-  workspaceKey: string;
-  serverId?: string;
-  workspaceId?: string;
-  workspaceLabels?: readonly string[];
+/**
+ * What a sidebar thread row hands its menus. The rows that act on the row itself, or open a
+ * dialog that must outlive the menu, come from the row; the menu reads the rest when it opens.
+ */
+export interface SidebarWorkspaceMenuActions {
   onCopyPath?: () => void;
   onCopyBranchName?: () => void;
+  /** Rename workspace. */
   onRename?: () => void;
+  /** Rename the thread's chat. */
+  onRenameChat?: () => void;
+  onImportSession?: () => void;
   onMarkAsRead?: () => void;
   onMarkAsUnread?: () => void;
   onSelectWorkspace?: () => void;
-  onArchive: () => void;
+  onArchive?: () => void;
   archiveLabel?: string;
   archiveStatus?: "idle" | "pending" | "success";
   archivePendingLabel?: string;
   archiveShortcutKeys?: ShortcutKey[][] | null;
   isPinned?: boolean;
   onTogglePin?: () => void;
+}
+
+export interface SidebarWorkspaceMenuProps {
+  workspace: SidebarWorkspaceEntry;
+  actions: SidebarWorkspaceMenuActions;
   openInFileManagerPath?: string | null;
   /**
    * Lifted so the row that reveals the kebab can keep it mounted while its menu is up. See
@@ -158,226 +133,127 @@ export interface SidebarWorkspaceMenuProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-interface SidebarWorkspaceMenuItemsProps extends Omit<
-  SidebarWorkspaceMenuProps,
-  "onArchive" | "open" | "onOpenChange"
-> {
-  onArchive?: () => void;
+/** Show setup's handler while the workspace's setup is worth showing, for the sidebar menus. */
+export function useWorkspaceShowSetup(
+  serverId: string,
+  workspaceId: string,
+): (() => void) | undefined {
+  const setupStatus = useSessionStore(
+    (state) => state.sessions[serverId]?.workspaces.get(workspaceId)?.setupStatus ?? null,
+  );
+  const supportsSetupObservation = useHostFeature(serverId, "workspaceSetupObservation");
+  const handleShowSetup = useCallback(() => {
+    navigateToWorkspace({ serverId, workspaceId, target: { kind: "setup", workspaceId } });
+  }, [serverId, workspaceId]);
+  return shouldShowWorkspaceSetup(setupStatus, supportsSetupObservation)
+    ? handleShowSetup
+    : undefined;
 }
 
-type MenuSurface = "context" | "dropdown";
-
-function WorkspaceMenuItem({
-  surface,
-  children,
-  ...props
-}: PropsWithChildren<
-  Omit<ComponentProps<typeof DropdownMenuItem>, "children"> & { surface: MenuSurface }
->) {
-  if (surface === "context") {
-    return <ContextMenuItem {...props}>{children}</ContextMenuItem>;
-  }
-  return <DropdownMenuItem {...props}>{children}</DropdownMenuItem>;
-}
-
+/** The one chat menu (`ChatMenuItems`) for a sidebar thread row: kebab and right click alike. */
 function SidebarWorkspaceMenuItems({
-  surface,
-  workspaceKey,
-  serverId,
-  workspaceId,
-  onCopyPath,
-  onCopyBranchName,
-  onRename,
-  onMarkAsRead,
-  onMarkAsUnread,
-  onSelectWorkspace,
-  onArchive,
-  archiveLabel,
-  archiveStatus,
-  archivePendingLabel,
-  archiveShortcutKeys,
-  isPinned,
-  onTogglePin,
+  workspace,
+  actions,
   openInFileManagerPath,
-}: SidebarWorkspaceMenuItemsProps & { surface: MenuSurface }): ReactNode {
-  const { t } = useTranslation();
+  archivedAgentsTrigger,
+}: {
+  workspace: SidebarWorkspaceEntry;
+  actions: SidebarWorkspaceMenuActions;
+  openInFileManagerPath?: string | null;
+  archivedAgentsTrigger: ReactElement | null;
+}): ReactElement {
+  const { serverId, workspaceId, workspaceKey } = workspace;
   const copyAgentId = useCopyThreadAgentId(serverId, workspaceId);
   const threadAgentId = useThreadRootAgentId(serverId, workspaceId);
-  // The confirm names the chat as its row does.
-  const rowName = useSessionStore((state) =>
-    serverId && workspaceId
-      ? (state.sessions[serverId]?.workspaces.get(workspaceId)?.name ?? null)
-      : null,
+  const chat = useMemo(
+    () => (threadAgentId ? { serverId, agentId: threadAgentId } : null),
+    [serverId, threadAgentId],
   );
-  const hiddenChat = useHiddenChatToggle(
-    useMemo(
-      () => (serverId && threadAgentId ? { serverId, agentId: threadAgentId } : null),
-      [serverId, threadAgentId],
-    ),
-    rowName,
+  const onShowSetup = useWorkspaceShowSetup(serverId, workspaceId);
+  const testID = useCallback(
+    (slug: string) => `sidebar-workspace-menu-${slug}-${workspaceKey}`,
+    [workspaceKey],
   );
-  const archiveTrailing = useMemo(
-    () => (archiveShortcutKeys ? <Shortcut chord={archiveShortcutKeys} /> : null),
-    [archiveShortcutKeys],
+  const { onArchive, onTogglePin, onCopyPath, onImportSession } = actions;
+  const pin = useMemo(
+    () => (onTogglePin ? { pinned: actions.isPinned ?? false, onToggle: onTogglePin } : null),
+    [actions.isPinned, onTogglePin],
   );
-  const labelLeading = useMemo(
-    () => <ThemedTag size={14} uniProps={foregroundMutedColorMapping} />,
-    [],
+  const archive = useMemo(
+    () =>
+      onArchive
+        ? {
+            label: actions.archiveLabel ?? "",
+            onSelect: onArchive,
+            status: actions.archiveStatus,
+            pendingLabel: actions.archivePendingLabel,
+            shortcutKeys: actions.archiveShortcutKeys,
+          }
+        : null,
+    [
+      actions.archiveLabel,
+      actions.archivePendingLabel,
+      actions.archiveShortcutKeys,
+      actions.archiveStatus,
+      onArchive,
+    ],
+  );
+
+  const copyPath = useMemo(() => (onCopyPath ? { onSelect: onCopyPath } : null), [onCopyPath]);
+  const importSession = useMemo(
+    () => (onImportSession ? { onSelect: onImportSession } : null),
+    [onImportSession],
+  );
+  const openInFileManager = useMemo(
+    () => ({ serverId, path: openInFileManagerPath }),
+    [openInFileManagerPath, serverId],
   );
 
   return (
-    <>
-      {onCopyPath ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-copy-path-${workspaceKey}`}
-          leading={copyLeadingIcon}
-          onSelect={onCopyPath}
-        >
-          {t("sidebar.workspace.actions.copyPath")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onCopyBranchName ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-copy-branch-name-${workspaceKey}`}
-          leading={copyLeadingIcon}
-          onSelect={onCopyBranchName}
-        >
-          {t("sidebar.workspace.actions.copyBranchName")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {copyAgentId ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-copy-agent-id-${workspaceKey}`}
-          leading={copyLeadingIcon}
-          onSelect={copyAgentId}
-        >
-          {t("sidebar.workspace.actions.copyAgentId")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onRename ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-rename-${workspaceKey}`}
-          leading={renameLeadingIcon}
-          onSelect={onRename}
-        >
-          {t("sidebar.workspace.actions.rename")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {hiddenChat ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-${hiddenChat.hidden ? "show-to-agents" : "hide-from-agents"}-${workspaceKey}`}
-          leading={hiddenChat.hidden ? SHOW_TO_AGENTS_MENU_ICON : HIDE_FROM_AGENTS_MENU_ICON}
-          onSelect={hiddenChat.toggle}
-        >
-          {hiddenChat.hidden ? t("hiddenChats.show") : t("hiddenChats.hide")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onMarkAsRead ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-mark-as-read-${workspaceKey}`}
-          leading={markAsReadLeadingIcon}
-          onSelect={onMarkAsRead}
-        >
-          {t("sidebar.workspace.actions.markAsRead")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onMarkAsUnread ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-mark-as-unread-${workspaceKey}`}
-          leading={markAsUnreadLeadingIcon}
-          onSelect={onMarkAsUnread}
-        >
-          {t("sidebar.workspace.actions.markAsUnread")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onTogglePin ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-pin-${workspaceKey}`}
-          leading={isPinned ? unpinLeadingIcon : pinLeadingIcon}
-          onSelect={onTogglePin}
-        >
-          {isPinned ? t("sidebar.workspace.actions.unpin") : t("sidebar.workspace.actions.pin")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {serverId && workspaceId ? (
-        <DropdownMenuSubTrigger
-          id={WORKSPACE_LABEL_PAGE_ID}
-          leading={labelLeading}
-          testID={`sidebar-workspace-menu-labels-${workspaceKey}`}
-        >
-          {t("workspaceLabels.title")}
-        </DropdownMenuSubTrigger>
-      ) : null}
-      <OpenInFileManagerMenuItem
-        serverId={serverId}
-        surface={surface}
-        path={openInFileManagerPath}
-        testID={`sidebar-workspace-menu-open-folder-${workspaceKey}`}
-      />
-      {onSelectWorkspace ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-select-${workspaceKey}`}
-          leading={selectLeadingIcon}
-          onSelect={onSelectWorkspace}
-        >
-          {t("sidebar.workspace.actions.select")}
-        </WorkspaceMenuItem>
-      ) : null}
-      {onArchive ? (
-        <WorkspaceMenuItem
-          surface={surface}
-          testID={`sidebar-workspace-menu-archive-${workspaceKey}`}
-          leading={archiveLeadingIcon}
-          trailing={archiveTrailing}
-          status={archiveStatus}
-          pendingLabel={archivePendingLabel}
-          onSelect={onArchive}
-        >
-          {archiveLabel ?? t("sidebar.workspace.actions.archive")}
-        </WorkspaceMenuItem>
-      ) : null}
-    </>
+    <ChatMenuItems
+      chat={chat}
+      // The confirm names the chat as its row does.
+      chatName={workspace.name}
+      testID={testID}
+      onCopyAgentId={copyAgentId}
+      onRenameChat={actions.onRenameChat}
+      onMarkAsRead={actions.onMarkAsRead}
+      onMarkAsUnread={actions.onMarkAsUnread}
+      pin={pin}
+      labels
+      onSelectChats={actions.onSelectWorkspace}
+      archive={archive}
+      copyPath={copyPath}
+      openInFileManager={openInFileManager}
+      onCopyBranchName={actions.onCopyBranchName}
+      onRenameWorkspace={actions.onRename}
+      importSession={importSession}
+      archivedAgentsTrigger={archivedAgentsTrigger}
+      onShowSetup={onShowSetup}
+    />
   );
 }
 
 export function SidebarWorkspaceMenu({
-  workspaceKey,
-  serverId,
-  workspaceId,
-  workspaceLabels,
-  onCopyPath,
-  onCopyBranchName,
-  onRename,
-  onMarkAsRead,
-  onMarkAsUnread,
-  onSelectWorkspace,
-  onArchive,
-  archiveLabel,
-  archiveStatus,
-  archivePendingLabel,
-  archiveShortcutKeys,
-  isPinned,
-  onTogglePin,
+  workspace,
+  actions,
   openInFileManagerPath,
   open,
   onOpenChange,
 }: SidebarWorkspaceMenuProps) {
   const { t } = useTranslation();
-  const workspaceTarget = useMemo<WorkspaceLabelTarget | null>(
-    () =>
-      serverId && workspaceId ? { serverId, workspaceId, labels: workspaceLabels ?? [] } : null,
-    [serverId, workspaceId, workspaceLabels],
+  const workspaceTarget = useMemo<WorkspaceLabelTarget>(
+    () => ({
+      serverId: workspace.serverId,
+      workspaceId: workspace.workspaceId,
+      labels: workspace.labels ?? [],
+    }),
+    [workspace.serverId, workspace.workspaceId, workspace.labels],
   );
-  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const { pages, archivedAgentsTrigger } = useChatMenuPages(
+    workspaceTarget,
+    `sidebar-workspace-menu-archived-agents-${workspace.workspaceKey}`,
+  );
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -385,7 +261,7 @@ export function SidebarWorkspaceMenu({
         style={triggerStyle}
         accessibilityRole={isWeb ? undefined : "button"}
         accessibilityLabel={t("sidebar.workspace.actions.menu")}
-        testID={`sidebar-workspace-kebab-${workspaceKey}`}
+        testID={`sidebar-workspace-kebab-${workspace.workspaceKey}`}
       >
         {renderTriggerIcon}
       </DropdownMenuTrigger>
@@ -396,25 +272,10 @@ export function SidebarWorkspaceMenu({
         sheetTitle={t("sidebar.workspace.actions.menu")}
       >
         <SidebarWorkspaceMenuItems
-          surface="dropdown"
-          workspaceKey={workspaceKey}
-          serverId={serverId}
-          workspaceId={workspaceId}
-          workspaceLabels={workspaceLabels}
-          onCopyPath={onCopyPath}
-          onCopyBranchName={onCopyBranchName}
-          onRename={onRename}
-          onMarkAsRead={onMarkAsRead}
-          onMarkAsUnread={onMarkAsUnread}
-          onSelectWorkspace={onSelectWorkspace}
-          onArchive={onArchive}
-          archiveLabel={archiveLabel}
-          archiveStatus={archiveStatus}
-          archivePendingLabel={archivePendingLabel}
-          archiveShortcutKeys={archiveShortcutKeys}
-          isPinned={isPinned}
-          onTogglePin={onTogglePin}
+          workspace={workspace}
+          actions={actions}
           openInFileManagerPath={openInFileManagerPath}
+          archivedAgentsTrigger={archivedAgentsTrigger}
         />
       </DropdownMenuContent>
     </DropdownMenu>
@@ -434,35 +295,23 @@ export function SidebarWorkspaceContextMenu({
   leadingProjectName,
   hostBadgeLabel,
   serviceSummary,
-  workspaceKey,
-  onCopyPath,
-  onCopyBranchName,
-  onRename,
-  onMarkAsRead,
-  onMarkAsUnread,
-  onSelectWorkspace,
-  onArchive,
-  archiveLabel,
-  archiveStatus,
-  archivePendingLabel,
-  archiveShortcutKeys,
-  isPinned,
-  onTogglePin,
+  actions,
   openInFileManagerPath,
   accessibilityLabel,
   highlightStyle,
   ...triggerProps
 }: PropsWithChildren<
-  SidebarWorkspaceMenuItemsProps &
-    ContextTriggerProps & {
-      contextMenuOpen: boolean;
-      onContextMenuOpenChange: (open: boolean) => void;
-      workspace: SidebarWorkspaceEntry;
-      leadingProjectName?: string | null;
-      hostBadgeLabel?: string | null;
-      serviceSummary?: WorkspaceServiceSummary | null;
-      highlightStyle: ComponentProps<typeof ContextMenuTrigger>["highlightStyle"];
-    }
+  ContextTriggerProps & {
+    actions: SidebarWorkspaceMenuActions;
+    openInFileManagerPath?: string | null;
+    contextMenuOpen: boolean;
+    onContextMenuOpenChange: (open: boolean) => void;
+    workspace: SidebarWorkspaceEntry;
+    leadingProjectName?: string | null;
+    hostBadgeLabel?: string | null;
+    serviceSummary?: WorkspaceServiceSummary | null;
+    highlightStyle: ComponentProps<typeof ContextMenuTrigger>["highlightStyle"];
+  }
 >) {
   const {
     settings: { workspaceTitleSource },
@@ -501,7 +350,10 @@ export function SidebarWorkspaceContextMenu({
         : null,
     [finePointer, workspace],
   );
-  const pages = useWorkspaceLabelMenuPages(workspaceTarget);
+  const { pages, archivedAgentsTrigger } = useChatMenuPages(
+    workspaceTarget,
+    `sidebar-workspace-menu-archived-agents-${workspace.workspaceKey}`,
+  );
   const checkboxSpaceKeyProps = useMemo(() => {
     if (!isWeb || triggerProps.accessibilityRole !== "checkbox" || !triggerProps.onPress) {
       return {};
@@ -546,29 +398,14 @@ export function SidebarWorkspaceContextMenu({
         <ContextMenuContent
           align="start"
           width={260}
-          testID={`sidebar-workspace-context-menu-${workspaceKey}`}
+          testID={`sidebar-workspace-context-menu-${workspace.workspaceKey}`}
           pages={pages}
         >
           <SidebarWorkspaceMenuItems
-            surface="context"
-            workspaceKey={workspaceKey}
-            serverId={workspace.serverId}
-            workspaceId={workspace.workspaceId}
-            workspaceLabels={workspace.labels ?? []}
-            onCopyPath={onCopyPath}
-            onCopyBranchName={onCopyBranchName}
-            onRename={onRename}
-            onMarkAsRead={onMarkAsRead}
-            onMarkAsUnread={onMarkAsUnread}
-            onSelectWorkspace={onSelectWorkspace}
-            onArchive={onArchive}
-            archiveLabel={archiveLabel}
-            archiveStatus={archiveStatus}
-            archivePendingLabel={archivePendingLabel}
-            archiveShortcutKeys={archiveShortcutKeys}
-            isPinned={isPinned}
-            onTogglePin={onTogglePin}
+            workspace={workspace}
+            actions={actions}
             openInFileManagerPath={openInFileManagerPath}
+            archivedAgentsTrigger={archivedAgentsTrigger}
           />
         </ContextMenuContent>
       ) : null}

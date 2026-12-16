@@ -1,43 +1,74 @@
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { withUnistyles } from "react-native-unistyles";
-import Archive from "lucide-react-native/icons/archive";
-import Copy from "lucide-react-native/icons/copy";
+import { useArchivedAgentsMenu } from "@/archived-agents";
+import { ChatMenuItems } from "@/chat-menu/chat-menu-items";
 import { isWeb } from "@/constants/platform";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { renderTriggerIcon, triggerStyle } from "@/components/sidebar/sidebar-workspace-menu";
-import type { Theme } from "@/styles/theme";
-
-const foregroundMutedColorMapping = (theme: Theme) => ({
-  color: theme.colors.foregroundMuted,
-});
-const ThemedCopy = withUnistyles(Copy);
-const ThemedArchive = withUnistyles(Archive);
-const copyLeadingIcon = <ThemedCopy size={14} uniProps={foregroundMutedColorMapping} />;
-const archiveLeadingIcon = <ThemedArchive size={14} uniProps={foregroundMutedColorMapping} />;
+import {
+  renderTriggerIcon,
+  triggerStyle,
+  useWorkspaceShowSetup,
+  type SidebarWorkspaceMenuActions,
+} from "@/components/sidebar/sidebar-workspace-menu";
 
 /**
- * Kebab menu on a subagent row inside a thread: the touch path to Archive and Copy agent ID, since
- * the row has no hover-only icons on a phone. Archive confirms before it runs.
+ * Kebab menu on a Paseo subagent row inside a thread: the same chat menu as the thread row (owner
+ * decision Q476), with This chat acting on the subagent. Pin, Labels, Mark as read and Select act
+ * on a whole workspace, so they stay on the thread row; the Workspace rows are the thread's.
+ * Archive archives the subagent and confirms before it runs.
  */
 export function SidebarThreadChildMenu({
+  serverId,
+  workspaceId,
   agentId,
-  onCopyAgentId,
+  workspaceActions,
+  openInFileManagerPath,
+  onRenameChat,
   onArchive,
   open,
   onOpenChange,
 }: {
+  serverId: string;
+  workspaceId: string;
   agentId: string;
-  onCopyAgentId: () => void;
+  /** The thread row's menu actions; only its Workspace rows are used here. */
+  workspaceActions: SidebarWorkspaceMenuActions;
+  openInFileManagerPath: string | null | undefined;
+  onRenameChat: () => void;
   onArchive: () => void;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
+  const archivedAgents = useArchivedAgentsMenu(
+    useMemo(() => ({ serverId, workspaceId }), [serverId, workspaceId]),
+    `sidebar-thread-child-menu-archived-agents-${agentId}`,
+  );
+  const onShowSetup = useWorkspaceShowSetup(serverId, workspaceId);
+  const chat = useMemo(() => ({ serverId, agentId }), [agentId, serverId]);
+  const testID = useCallback(
+    (slug: string) => `sidebar-thread-child-menu-${slug}-${agentId}`,
+    [agentId],
+  );
+  const archiveLabel = t("sidebar.workspace.actions.archive");
+  const archive = useMemo(
+    () => ({ label: archiveLabel, onSelect: onArchive }),
+    [archiveLabel, onArchive],
+  );
+  const { onCopyPath, onImportSession } = workspaceActions;
+  const copyPath = useMemo(() => (onCopyPath ? { onSelect: onCopyPath } : null), [onCopyPath]);
+  const importSession = useMemo(
+    () => (onImportSession ? { onSelect: onImportSession } : null),
+    [onImportSession],
+  );
+  const openInFileManager = useMemo(
+    () => ({ serverId, path: openInFileManagerPath }),
+    [openInFileManagerPath, serverId],
+  );
   return (
     <DropdownMenu compactMode="sheet" open={open} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
@@ -49,21 +80,25 @@ export function SidebarThreadChildMenu({
       >
         {renderTriggerIcon}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" width={260} sheetTitle={t("sidebar.workspace.actions.menu")}>
-        <DropdownMenuItem
-          testID={`sidebar-thread-child-menu-copy-agent-id-${agentId}`}
-          leading={copyLeadingIcon}
-          onSelect={onCopyAgentId}
-        >
-          {t("sidebar.workspace.actions.copyAgentId")}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          testID={`sidebar-thread-child-menu-archive-${agentId}`}
-          leading={archiveLeadingIcon}
-          onSelect={onArchive}
-        >
-          {t("sidebar.workspace.actions.archive")}
-        </DropdownMenuItem>
+      <DropdownMenuContent
+        align="end"
+        width={260}
+        pages={archivedAgents.pages}
+        sheetTitle={t("sidebar.workspace.actions.menu")}
+      >
+        <ChatMenuItems
+          chat={chat}
+          testID={testID}
+          onRenameChat={onRenameChat}
+          archive={archive}
+          copyPath={copyPath}
+          openInFileManager={openInFileManager}
+          onCopyBranchName={workspaceActions.onCopyBranchName}
+          onRenameWorkspace={workspaceActions.onRename}
+          importSession={importSession}
+          archivedAgentsTrigger={archivedAgents.trigger}
+          onShowSetup={onShowSetup}
+        />
       </DropdownMenuContent>
     </DropdownMenu>
   );

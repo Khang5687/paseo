@@ -3617,6 +3617,11 @@ export const ja: TranslationResources = {
     updated: "{{time}} に更新 · {{host}} から",
     fromHost: "{{host}} から",
   },
+  chatMenu: {
+    thisChat: "このチャット",
+    workspace: "ワークスペース",
+    tabsAndTools: "タブとツール",
+  },
   hiddenChats: {
     hide: "エージェントから隠す",
     show: "エージェントに表示",

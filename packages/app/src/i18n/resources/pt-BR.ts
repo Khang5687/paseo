@@ -3628,6 +3628,11 @@ export const ptBR: TranslationResources = {
     updated: "Atualizado {{time}} · de {{host}}",
     fromHost: "De {{host}}",
   },
+  chatMenu: {
+    thisChat: "Este chat",
+    workspace: "Espaço de trabalho",
+    tabsAndTools: "Abas e ferramentas",
+  },
   hiddenChats: {
     hide: "Ocultar dos agentes",
     show: "Mostrar aos agentes",
