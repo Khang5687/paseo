@@ -25,6 +25,7 @@ import { CheckoutReadSession } from "../utils/checkout-read-session.js";
 import { getGitCommonDirForWorktreeRoot } from "../utils/worktree-metadata.js";
 import { watchDirectory } from "../utils/watch-directory.js";
 import { isProjectIconFileName } from "../utils/project-icon.js";
+import type { ProjectIconStore } from "../utils/project-custom-icon.js";
 import { deriveProjectKey } from "./project-key.js";
 
 const resolveRealpath = promisify(realpath);
@@ -108,6 +109,8 @@ export interface WorkspaceReconciliationServiceOptions {
   onChanges?: (changes: ReconciliationChange[]) => void;
   workspaceGitService?: Pick<WorkspaceGitService, "getCheckout">;
   onProjectUpdate?: (update: ProjectUpdate) => void;
+  /** Daemon-wide icon cache; an icon file change drops the project's cached icon. */
+  projectIconStore?: Pick<ProjectIconStore, "invalidate">;
   onWorkspaceArchived?: (workspaceId: string) => void | Promise<void>;
   onWorkspacesChanged?: (workspaceIds: string[]) => Promise<void>;
   watchProjectRoot?: ProjectRootWatch;
@@ -162,6 +165,7 @@ export class WorkspaceReconciliationService {
   private readonly onChanges: ((changes: ReconciliationChange[]) => void) | null;
   private readonly workspaceGitService: Pick<WorkspaceGitService, "getCheckout"> | null;
   private readonly onProjectUpdate: ((update: ProjectUpdate) => void) | null;
+  private readonly projectIconStore: Pick<ProjectIconStore, "invalidate"> | null;
   private readonly onWorkspaceArchived: ((workspaceId: string) => void | Promise<void>) | null;
   private readonly onWorkspacesChanged: ((workspaceIds: string[]) => Promise<void>) | null;
   private readonly watchProjectRoot: ProjectRootWatch;
@@ -199,6 +203,7 @@ export class WorkspaceReconciliationService {
     this.onChanges = options.onChanges ?? null;
     this.workspaceGitService = options.workspaceGitService ?? null;
     this.onProjectUpdate = options.onProjectUpdate ?? null;
+    this.projectIconStore = options.projectIconStore ?? null;
     this.onWorkspaceArchived = options.onWorkspaceArchived ?? null;
     this.onWorkspacesChanged = options.onWorkspacesChanged ?? null;
     this.watchProjectRoot = options.watchProjectRoot ?? watchProjectRoot;
@@ -762,6 +767,8 @@ export class WorkspaceReconciliationService {
       for (const project of projects) {
         if (project.archivedAt) continue;
         if (!rootPaths.some((rootPath) => areEquivalentPaths(rootPath, project.rootPath))) continue;
+        // The store keeps automatic icons for minutes; drop it so sessions read the new file.
+        this.projectIconStore?.invalidate(project.projectId);
         this.onProjectUpdate?.({ kind: "upsert", project });
       }
     } catch (error) {
