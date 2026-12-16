@@ -8,7 +8,7 @@ import { useFileExplorerActions } from "@/hooks/use-file-explorer-actions";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
 import { useSessionStore } from "@/stores/session-store";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
-import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { parseWorkspaceRef } from "@/workspace/ref";
 import {
   hasDesktopDefaultAppBridge,
   openDesktopTarget,
@@ -88,14 +88,14 @@ export function useWorkspaceFileActions({
         download: ({ cwd, path, fileName }) => downloadFile({ cwd, path, fileName }),
         revealInFiles: (relativePath) => {
           onRevealInFiles?.();
-          openExplorerSidebarView({
-            isCompact,
-            workspaceKey: buildWorkspaceTabPersistenceKey({
-              serverId,
-              workspaceId: workspaceId ?? "",
-            }),
-            view: "files",
-          });
+          const workspace = parseWorkspaceRef({ serverId, workspaceId });
+          if (workspace) {
+            openExplorerSidebarView({
+              isCompact,
+              workspaceKey: workspace.key,
+              view: "files",
+            });
+          }
           return revealEntry(relativePath);
         },
       }),

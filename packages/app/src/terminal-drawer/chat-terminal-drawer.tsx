@@ -23,8 +23,12 @@ export function ChatTerminalDrawerHost({
   agentId: string | undefined;
   children: ReactNode;
 }) {
-  const { serverId, workspaceId, host } = usePaneContext();
-  const drawer = useChatTerminalDrawer({ serverId, workspaceId, agentId: agentId ?? "" });
+  const { workspace, host } = usePaneContext();
+  const drawer = useChatTerminalDrawer({
+    serverId: workspace.serverId,
+    workspaceId: workspace.workspaceId,
+    agentId: agentId ?? "",
+  });
   const enabled = Boolean(agentId) && host === "main" && drawer.chat.supported;
   return (
     <DrawerLayout drawer={drawer} enabled={enabled}>

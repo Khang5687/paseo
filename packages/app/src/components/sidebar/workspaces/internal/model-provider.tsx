@@ -1,5 +1,6 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -25,11 +26,11 @@ import {
   useSidebarSelectedWorkspace,
   useSidebarWorkspaceHighlightEnabled,
 } from "@/components/sidebar/sidebar-selected-workspace";
-import { useShowShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import { usePinnedSidebarKeys } from "@/hooks/use-sidebar-pins";
 import { useSidebarWorkspaceEntries } from "@/hooks/use-sidebar-workspace-entries";
 import { useSidebarWorkspaceParents } from "@/hooks/use-sidebar-workspace-parents";
 import {
+  formatRegisteredHostIdsKey,
   shouldShowSidebarHostLabels,
   useQuietProjectKeys,
   useSidebarWorkspacesList,
@@ -41,7 +42,13 @@ import type { HostBadgeModel } from "@/hosts/appearance";
 import { useHostBadges } from "@/hosts/use-host-badges";
 import { useProjectIcons } from "@/projects/icons";
 import { useHostFeatureMap } from "@/runtime/host-features";
-import { useHostRuntimeConnectionStatuses, useHosts } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostRuntimeConnectionStatuses,
+  useHosts,
+} from "@/runtime/host-runtime";
+import type { ShortcutBadgeTarget } from "@/keyboard/shortcut-badges";
+import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
@@ -58,8 +65,12 @@ import {
   hasAuthoritativeWorkspaceLabelCatalog,
   useWorkspaceLabelProjection,
 } from "@/workspace-labels";
-import { buildSidebarProjection, buildSidebarShortcutsProjection } from "./projection";
-import type { HostSidebarCapabilities, SidebarProjection } from "./types";
+import {
+  buildSidebarProjection,
+  buildSidebarShortcutsProjection,
+  resolveEffectiveSidebarSelection,
+} from "./projection";
+import type { HostSidebarCapabilities, SidebarProjection, WorkspaceRef } from "./types";
 
 const EMPTY_WORKSPACE_ENTRIES: ReadonlyMap<string, SidebarWorkspaceEntry> = new Map();
 const EMPTY_PLACEMENTS: SidebarWorkspacePlacement[] = [];
@@ -80,7 +91,6 @@ const EMPTY_SHORTCUT_MODEL: SidebarShortcutModel = {
 
 const EMPTY_PROJECTION: SidebarProjection = {
   sections: [],
-  visibleKeys: EMPTY_STRINGS,
   shortcuts: EMPTY_SHORTCUT_MODEL,
   scrollTestID: "sidebar-project-workspace-list-scroll",
 };
@@ -115,9 +125,55 @@ class ExternalValueStore<T> {
   }
 }
 
+class KeyedListeners {
+  private readonly listenersByKey = new Map<string, Set<() => void>>();
+
+  subscribeKey = (key: string, listener: () => void) => {
+    let listeners = this.listenersByKey.get(key);
+    if (!listeners) {
+      listeners = new Set();
+      this.listenersByKey.set(key, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+      const current = this.listenersByKey.get(key);
+      if (!current) return;
+      current.delete(listener);
+      if (current.size === 0) {
+        this.listenersByKey.delete(key);
+      }
+    };
+  };
+
+  subscribeKeys = (keys: readonly string[], listener: () => void) => {
+    const unsubscribes = keys.map((key) => this.subscribeKey(key, listener));
+    return () => {
+      for (const unsubscribe of unsubscribes) {
+        unsubscribe();
+      }
+    };
+  };
+
+  notifyKeys(keys: readonly string[]): void {
+    if (this.listenersByKey.size === 0 || keys.length === 0) return;
+    const notified = new Set<() => void>();
+    for (const key of keys) {
+      const listeners = this.listenersByKey.get(key);
+      if (!listeners) continue;
+      for (const listener of listeners) {
+        if (!notified.has(listener)) {
+          notified.add(listener);
+          listener();
+        }
+      }
+    }
+  }
+}
+
 export interface SidebarEntriesStore {
   getSnapshot: () => ReadonlyMap<string, SidebarWorkspaceEntry>;
   getEntry: (workspaceKey: string) => SidebarWorkspaceEntry | undefined;
+  subscribeKey: (workspaceKey: string, listener: () => void) => () => void;
   subscribeKeys: (keys: readonly string[], listener: () => void) => () => void;
   subscribeAll: (listener: () => void) => () => void;
 }
@@ -125,7 +181,7 @@ export interface SidebarEntriesStore {
 class SidebarEntriesStoreController implements SidebarEntriesStore {
   private snapshot: ReadonlyMap<string, SidebarWorkspaceEntry>;
   private readonly allListeners = new Set<() => void>();
-  private readonly keyListeners = new Map<string, Set<() => void>>();
+  private readonly keyedListeners = new KeyedListeners();
 
   constructor(initialSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>) {
     this.snapshot = initialSnapshot;
@@ -142,47 +198,91 @@ class SidebarEntriesStoreController implements SidebarEntriesStore {
     };
   };
 
-  subscribeKeys = (keys: readonly string[], listener: () => void) => {
-    for (const key of keys) {
-      let listeners = this.keyListeners.get(key);
-      if (!listeners) {
-        listeners = new Set();
-        this.keyListeners.set(key, listeners);
-      }
-      listeners.add(listener);
-    }
-    return () => {
-      for (const key of keys) {
-        const listeners = this.keyListeners.get(key);
-        if (!listeners) continue;
-        listeners.delete(listener);
-        if (listeners.size === 0) {
-          this.keyListeners.delete(key);
-        }
-      }
-    };
-  };
+  subscribeKey = this.keyedListeners.subscribeKey;
+
+  subscribeKeys = this.keyedListeners.subscribeKeys;
 
   publish(nextSnapshot: ReadonlyMap<string, SidebarWorkspaceEntry>): void {
     const prevSnapshot = this.snapshot;
     if (prevSnapshot === nextSnapshot) return;
+
+    const changedKeys: string[] = [];
+    for (const [key, nextEntry] of nextSnapshot) {
+      if (prevSnapshot.get(key) !== nextEntry) {
+        changedKeys.push(key);
+      }
+    }
+    for (const key of prevSnapshot.keys()) {
+      if (!nextSnapshot.has(key)) {
+        changedKeys.push(key);
+      }
+    }
+    if (changedKeys.length === 0) return;
+
     this.snapshot = nextSnapshot;
 
     for (const listener of this.allListeners) {
       listener();
     }
+    this.keyedListeners.notifyKeys(changedKeys);
+  }
+}
 
-    if (this.keyListeners.size === 0) return;
-    const notified = new Set<() => void>();
-    for (const [key, listeners] of this.keyListeners) {
-      if (prevSnapshot.get(key) === nextSnapshot.get(key)) continue;
-      for (const listener of listeners) {
-        if (!notified.has(listener)) {
-          notified.add(listener);
-          listener();
-        }
-      }
-    }
+interface SidebarSelectionSnapshot {
+  raw: WorkspaceRef | null;
+  effective: WorkspaceRef | null;
+  effectiveKey: string | null;
+}
+
+const EMPTY_SELECTION_SNAPSHOT: SidebarSelectionSnapshot = {
+  raw: null,
+  effective: null,
+  effectiveKey: null,
+};
+
+function areWorkspaceRefsEqual(a: WorkspaceRef | null, b: WorkspaceRef | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.serverId === b.serverId && a.workspaceId === b.workspaceId;
+}
+
+class SidebarSelectionStoreController {
+  private snapshot: SidebarSelectionSnapshot = EMPTY_SELECTION_SNAPSHOT;
+  private readonly keyedListeners = new KeyedListeners();
+
+  getEffectiveKey = (): string | null => this.snapshot.effectiveKey;
+
+  getEffectiveSelection = (): WorkspaceRef | null => this.snapshot.effective;
+
+  getRawServerId = (): string | null => this.snapshot.raw?.serverId ?? null;
+
+  isKeySelected = (workspaceKey: string): boolean => this.snapshot.effectiveKey === workspaceKey;
+
+  subscribeKey = this.keyedListeners.subscribeKey;
+
+  subscribeKeys = this.keyedListeners.subscribeKeys;
+
+  publish(next: { raw: WorkspaceRef | null; effective: WorkspaceRef | null }): void {
+    const prev = this.snapshot;
+    const nextEffectiveKey = next.effective
+      ? `${next.effective.serverId}:${next.effective.workspaceId}`
+      : null;
+    const rawEqual = areWorkspaceRefsEqual(prev.raw, next.raw);
+    const effectiveEqual = prev.effectiveKey === nextEffectiveKey;
+    if (rawEqual && effectiveEqual) return;
+
+    const prevEffectiveKey = prev.effectiveKey;
+    this.snapshot = {
+      raw: rawEqual ? prev.raw : next.raw,
+      effective: effectiveEqual ? prev.effective : next.effective,
+      effectiveKey: nextEffectiveKey,
+    };
+
+    if (effectiveEqual) return;
+    const changedKeys: string[] = [];
+    if (prevEffectiveKey !== null) changedKeys.push(prevEffectiveKey);
+    if (nextEffectiveKey !== null) changedKeys.push(nextEffectiveKey);
+    this.keyedListeners.notifyKeys(changedKeys);
   }
 }
 
@@ -249,6 +349,7 @@ export interface SidebarModelStores {
   displayStore: ExternalValueStore<SidebarDisplayModel>;
   visualStore: ExternalValueStore<SidebarVisualSnapshot>;
   listMetaStore: ExternalValueStore<SidebarListMeta>;
+  primedStore: ExternalValueStore<string | null>;
   entriesStore: SidebarEntriesStoreController;
   /**
    * Fork: every hydrated row, before any filter: what "waiting on you in any project" reads. Its
@@ -260,6 +361,7 @@ export interface SidebarModelStores {
    * order the user saw when the drag switches the sort to Manual; never rendered, so silent.
    */
   shownProjectsStore: ExternalValueStore<readonly SidebarProjectEntry[]>;
+  selectionStore: SidebarSelectionStoreController;
   expandedStore: ExternalValueStore<ExpandedStoreState>;
   toggleExpanded: (expandKey: string) => void;
   commitArrangementBucket: (bucket: ArrangementBucket) => void;
@@ -267,6 +369,7 @@ export interface SidebarModelStores {
 
 function createSidebarModelStores(): SidebarModelStores {
   const entriesStore = new SidebarEntriesStoreController(EMPTY_WORKSPACE_ENTRIES);
+  const selectionStore = new SidebarSelectionStoreController();
   const expandedStore = new ExternalValueStore<ExpandedStoreState>({
     bucket: null,
     keys: EMPTY_STRING_SET,
@@ -318,11 +421,13 @@ function createSidebarModelStores(): SidebarModelStores {
       isRevalidating: false,
       refreshAll: NOOP,
     }),
+    primedStore: new ExternalValueStore<string | null>(null),
     entriesStore,
     allEntriesStore: new ExternalValueStore<ReadonlyMap<string, SidebarWorkspaceEntry>>(
       EMPTY_WORKSPACE_ENTRIES,
     ),
     shownProjectsStore: new ExternalValueStore<readonly SidebarProjectEntry[]>(EMPTY_PROJECTS),
+    selectionStore,
     expandedStore,
     toggleExpanded,
     commitArrangementBucket,
@@ -365,8 +470,12 @@ function areListMetasEqual(a: SidebarListMeta, b: SidebarListMeta): boolean {
 
 const SidebarModelStoresContext = createContext<SidebarModelStores | null>(null);
 
-function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
-  const list = useSidebarWorkspacesList({ enabled: true });
+function useSidebarFilteredData(options: {
+  entriesEnabled: boolean;
+  demandEnabled: boolean;
+  initialPreviousEntries?: ReadonlyMap<string, SidebarWorkspaceEntry>;
+}) {
+  const list = useSidebarWorkspacesList({ enabled: true, demandEnabled: options.demandEnabled });
   const showBackground = useSidebarViewStore((state) => state.showBackground);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
@@ -419,7 +528,11 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
     hasActiveLabelFilter ||
     !showBackground ||
     sortsByUrgency;
-  const workspaceEntriesByKey = useSidebarWorkspaceEntries(list.workspacePlacements, needsEntries);
+  const workspaceEntriesByKey = useSidebarWorkspaceEntries(
+    list.workspacePlacements,
+    needsEntries,
+    options.initialPreviousEntries,
+  );
 
   // Fork: background and label filters decide which workspaces show at all; the project filter
   // only narrows the list. The strip lists every project the display filters leave, so the project
@@ -438,12 +551,23 @@ function useSidebarFilteredData(options: { entriesEnabled: boolean }) {
   );
   const filteredWorkspaceEntriesByKey = useMemo(() => {
     if (!needsEntries) return EMPTY_WORKSPACE_ENTRIES;
+    if (showBackground && !hasActiveProjectFilter && !hasActiveLabelFilter) {
+      return workspaceEntriesByKey;
+    }
     const filtered = filterWorkspacesByProjects({
       workspaces: displayWorkspaceEntries,
       projectFilters: resolvedProjectFilters,
     });
     return new Map(filtered.map((workspace) => [workspace.workspaceKey, workspace]));
-  }, [displayWorkspaceEntries, needsEntries, resolvedProjectFilters]);
+  }, [
+    displayWorkspaceEntries,
+    hasActiveLabelFilter,
+    hasActiveProjectFilter,
+    needsEntries,
+    resolvedProjectFilters,
+    showBackground,
+    workspaceEntriesByKey,
+  ]);
 
   // Status updates rebuild the entries but rarely the key set; keeping the previous set keeps
   // `displayProjects` (and every model built on it) the same object.
@@ -640,14 +764,24 @@ type SidebarFilteredData = ReturnType<typeof useSidebarFilteredData>;
 /**
  * Mounted while the visual sidebar is active (docked or settled overlay), or during cold-hidden
  * startup until the first loaded snapshot has been committed.
- * Owns every visual subscription (directory demand, entries, pins, selection, badges, icons,
- * host capabilities, shortcut badges) and publishes structurally shared immutable snapshots.
- * Unmounting detaches all subscriptions while leaving the last committed snapshot intact so the
- * retained native view keeps its geometry, scroll range, and gesture host with zero offscreen work.
+ * Owns structural placement, live entries, badges, icons, and host capabilities, publishing
+ * structurally shared immutable snapshots. Unmounting detaches all subscriptions while leaving
+ * the last committed snapshot intact so the retained native view keeps its geometry, scroll
+ * range, and gesture host with zero offscreen work.
  */
-function SidebarVisualProducer({ stores }: { stores: SidebarModelStores }) {
+function SidebarVisualProducer({
+  stores,
+  demandEnabled,
+}: {
+  stores: SidebarModelStores;
+  demandEnabled: boolean;
+}) {
   const queryClient = useContext(QueryClientContext);
-  const data = useSidebarFilteredData({ entriesEnabled: true });
+  const data = useSidebarFilteredData({
+    entriesEnabled: true,
+    demandEnabled,
+    initialPreviousEntries: stores.entriesStore.getSnapshot(),
+  });
   const shouldShowHostLabels = shouldShowSidebarHostLabels({
     projects: data.filteredProjects,
     unownedWorkspaces: data.filteredUnownedWorkspaces,
@@ -698,6 +832,29 @@ function SidebarVisualProducerWithQuery({
   return <SidebarVisualProducerCore stores={stores} data={data} badges={badges} icons={icons} />;
 }
 
+/**
+ * Always mounted inside `SidebarModelProvider` so active workspace selection stays live even when
+ * the mobile drawer is closed (`active === false`). Isolates Expo Router context changes behind
+ * `selectionStore`'s keyed subscriptions so switching workspaces wakes strictly the 2 affected
+ * rows (and any collapsed/truncated section whose hidden set contains old or new selection).
+ */
+function SidebarSelectionSync({ stores }: { stores: SidebarModelStores }): null {
+  const selected = useSidebarSelectedWorkspace();
+  const pathname = usePathname();
+  const selectionEnabled = useSidebarWorkspaceHighlightEnabled(pathname);
+  const groupMode = useSidebarViewStore((state) => state.groupMode);
+  const effective = useMemo(
+    () => resolveEffectiveSidebarSelection({ selected, selectionEnabled, groupMode }),
+    [groupMode, selected, selectionEnabled],
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    stores.selectionStore.publish({ raw: selected, effective });
+  }, [effective, selected, stores]);
+
+  return null;
+}
+
 function SidebarVisualProducerCore({
   stores,
   data,
@@ -711,10 +868,6 @@ function SidebarVisualProducerCore({
 }): null {
   const { t } = useTranslation();
 
-  const pathname = usePathname();
-  const selectionEnabled = useSidebarWorkspaceHighlightEnabled(pathname);
-  const selected = useSidebarSelectedWorkspace();
-  const showShortcutBadges = useShowShortcutBadges();
   const hosts = useHosts();
   const expandedState = useSyncExternalStore(
     stores.expandedStore.subscribe,
@@ -736,11 +889,8 @@ function SidebarVisualProducerCore({
     for (const workspace of data.filteredUnownedWorkspaces) {
       set.add(workspace.serverId);
     }
-    if (selected?.serverId) {
-      set.add(selected.serverId);
-    }
     return [...set];
-  }, [allServerIds, data.filteredUnownedWorkspaces, selected?.serverId]);
+  }, [allServerIds, data.filteredUnownedWorkspaces]);
 
   const connectionStatusByServerId = useHostRuntimeConnectionStatuses(allRelevantServerIds);
   const connected = useMemo(() => {
@@ -752,9 +902,6 @@ function SidebarVisualProducerCore({
     }
     return online;
   }, [allRelevantServerIds, connectionStatusByServerId]);
-
-  const preferredServerId =
-    selected?.serverId && connected.has(selected.serverId) ? selected.serverId : null;
 
   const supportsMultiplicityByServerId = useHostFeatureMap(
     allRelevantServerIds,
@@ -820,19 +967,16 @@ function SidebarVisualProducerCore({
           parentKeyByWorkspaceKey: data.parentKeyByWorkspaceKey,
           expandedThreadKeys: data.expandedThreadKeys,
           t,
-          selected,
-          selectionEnabled,
           expanded: effectiveExpanded,
-          showShortcutBadges,
           badges,
           icons,
           pinning,
-          preferredServerId,
           allServerIds,
           connected,
           capabilities,
           hasActiveFilter,
           sidebarFilterEmpty,
+          isInitialLoad: data.list.isInitialLoad,
           projectNameHints: data.projectNameHints,
           quietFold,
         },
@@ -852,6 +996,7 @@ function SidebarVisualProducerCore({
       data.filteredUnownedWorkspaces,
       data.filteredWorkspaceEntriesByKey,
       data.groupMode,
+      data.list.isInitialLoad,
       data.list.projectNamesByViewKey,
       data.list.workspaceSortSupported,
       data.pinnedCollapsed,
@@ -863,11 +1008,7 @@ function SidebarVisualProducerCore({
       hasActiveFilter,
       icons,
       pinning,
-      preferredServerId,
       quietFold,
-      selected,
-      selectionEnabled,
-      showShortcutBadges,
       sidebarFilterEmpty,
       stores.visualStore,
       t,
@@ -896,13 +1037,18 @@ function SidebarVisualProducerCore({
       },
       areVisualSnapshotsEqual,
     );
+    if (data.list.allCachedDirectoriesSettled) {
+      stores.primedStore.publish(data.list.registeredHostIdsKey);
+    }
   }, [
     arrangementBucket,
     data.filteredProjects,
     data.filteredWorkspaceEntriesByKey,
+    data.list.allCachedDirectoriesSettled,
     data.list.isInitialLoad,
     data.list.isRevalidating,
     data.list.refreshAll,
+    data.list.registeredHostIdsKey,
     effectiveScrollResetVersion,
     projection,
     stores,
@@ -918,7 +1064,7 @@ function SidebarVisualProducerCore({
 function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): null {
   const { t } = useTranslation();
   // Fork: entries stay hydrated so the waiting jump and Urgent first order work while hidden.
-  const data = useSidebarFilteredData({ entriesEnabled: true });
+  const data = useSidebarFilteredData({ entriesEnabled: true, demandEnabled: true });
 
   const { shortcuts } = useMemo(
     () =>
@@ -972,6 +1118,14 @@ function SidebarShortcutProducer({ stores }: { stores: SidebarModelStores }): nu
   return null;
 }
 
+function getRegisteredHostIdsKey(): string {
+  return formatRegisteredHostIdsKey(getHostRuntimeStore().getHosts());
+}
+
+function subscribeRegisteredHostIdsKey(onStoreChange: () => void): () => void {
+  return getHostRuntimeStore().subscribeHostList(onStoreChange);
+}
+
 export function SidebarModelProvider({
   active,
   keyboardNavigationActive = false,
@@ -983,17 +1137,29 @@ export function SidebarModelProvider({
 }) {
   const [stores] = useState(createSidebarModelStores);
   const visualActive = active !== false;
-  const primed = useSyncExternalStore(
-    stores.listMetaStore.subscribe,
-    () => !stores.listMetaStore.getSnapshot().isInitialLoad,
-    () => !stores.listMetaStore.getSnapshot().isInitialLoad,
+  const hostIdsKey = useSyncExternalStore(
+    subscribeRegisteredHostIdsKey,
+    getRegisteredHostIdsKey,
+    getRegisteredHostIdsKey,
   );
+  const primedHostIdsKey = useSyncExternalStore(
+    stores.primedStore.subscribe,
+    stores.primedStore.getSnapshot,
+    stores.primedStore.getSnapshot,
+  );
+  const primed = primedHostIdsKey === hostIdsKey;
   const shouldMountVisualProducer = visualActive || !primed;
   const shortcutOnlyActive = !shouldMountVisualProducer && keyboardNavigationActive;
 
   return (
     <SidebarModelStoresContext.Provider value={stores}>
-      {shouldMountVisualProducer ? <SidebarVisualProducer stores={stores} /> : null}
+      <SidebarSelectionSync stores={stores} />
+      {shouldMountVisualProducer ? (
+        <SidebarVisualProducer
+          stores={stores}
+          demandEnabled={visualActive || keyboardNavigationActive}
+        />
+      ) : null}
       {shortcutOnlyActive ? <SidebarShortcutProducer stores={stores} /> : null}
       {children}
     </SidebarModelStoresContext.Provider>
@@ -1054,6 +1220,80 @@ export function useSidebarVisualSnapshot(): SidebarVisualSnapshot {
 
 const NOOP_SUBSCRIBE = () => NOOP;
 const GET_EMPTY_ENTRIES = () => EMPTY_WORKSPACE_ENTRIES;
+
+export function useSidebarWorkspaceEntry(workspaceKey: string): SidebarWorkspaceEntry | undefined {
+  const stores = useSidebarModelStores();
+  const subscribe = useCallback(
+    (listener: () => void) => stores.entriesStore.subscribeKey(workspaceKey, listener),
+    [stores, workspaceKey],
+  );
+  const getSnapshot = useCallback(
+    () => stores.entriesStore.getEntry(workspaceKey),
+    [stores, workspaceKey],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export function useIsSidebarRowSelected(workspaceKey: string): boolean {
+  const stores = useSidebarModelStores();
+  const subscribe = useCallback(
+    (listener: () => void) => stores.selectionStore.subscribeKey(workspaceKey, listener),
+    [stores, workspaceKey],
+  );
+  const getSnapshot = useCallback(
+    () => stores.selectionStore.isKeySelected(workspaceKey),
+    [stores, workspaceKey],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+/** Fork: the row numbers show while the workspace jump modifiers are held (see the badge store). */
+function showsWorkspaceShortcutBadges(state: {
+  shortcutBadgeTarget: ShortcutBadgeTarget | null;
+}): boolean {
+  return state.shortcutBadgeTarget === "workspace";
+}
+
+export function useSidebarRowShortcut(workspaceKey: string): number | null {
+  const stores = useSidebarModelStores();
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      let unsubscribeShortcuts: (() => void) | null = null;
+      const syncShortcutsSubscription = () => {
+        const showing = showsWorkspaceShortcutBadges(useKeyboardShortcutsStore.getState());
+        if (showing && !unsubscribeShortcuts) {
+          unsubscribeShortcuts = stores.shortcutStore.subscribe(listener);
+        } else if (!showing && unsubscribeShortcuts) {
+          unsubscribeShortcuts();
+          unsubscribeShortcuts = null;
+        }
+      };
+      syncShortcutsSubscription();
+      const unsubscribeKeyboard = useKeyboardShortcutsStore.subscribe((state, prevState) => {
+        if (showsWorkspaceShortcutBadges(state) === showsWorkspaceShortcutBadges(prevState)) {
+          return;
+        }
+        syncShortcutsSubscription();
+        listener();
+      });
+      return () => {
+        unsubscribeKeyboard();
+        unsubscribeShortcuts?.();
+      };
+    },
+    [stores],
+  );
+  const getSnapshot = useCallback(
+    () =>
+      showsWorkspaceShortcutBadges(useKeyboardShortcutsStore.getState())
+        ? (stores.shortcutStore
+            .getSnapshot()
+            .shortcutModel.shortcutIndexByWorkspaceKey.get(workspaceKey) ?? null)
+        : null,
+    [stores, workspaceKey],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
 
 export function useSidebarEntriesMap(
   entriesStore: SidebarEntriesStore,

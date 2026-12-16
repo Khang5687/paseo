@@ -3,8 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import { useSessionStore } from "@/stores/session-store";
-import { useWorkspaceDirectoryServerIds } from "@/stores/session-store-hooks";
-import { useWorkspaceStructure } from "@/stores/session-store-hooks";
+import {
+  useSettledCachedDirectoryServerIds,
+  useWorkspaceDirectoryServerIds,
+  useWorkspaceStructure,
+} from "@/stores/session-store-hooks";
 import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { resolveProjectSort } from "@/components/sidebar/sidebar-sort";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
@@ -173,6 +176,11 @@ const EMPTY_PROJECTS: SidebarProjectEntry[] = [];
 const EMPTY_WORKSPACES: SidebarWorkspacePlacement[] = [];
 const EMPTY_PROJECT_NAMES = new Map<string, string>();
 
+export function formatRegisteredHostIdsKey(hosts: readonly { serverId: string }[]): string {
+  if (hosts.length === 0) return "";
+  return hosts.map((host) => host.serverId).join("\0");
+}
+
 export interface SidebarWorkspacesListResult {
   workspaceSortSupported: boolean;
   workspacePlacements: SidebarWorkspacePlacement[];
@@ -183,12 +191,15 @@ export interface SidebarWorkspacesListResult {
   isLoading: boolean;
   isInitialLoad: boolean;
   isRevalidating: boolean;
+  registeredHostIdsKey: string;
+  allCachedDirectoriesSettled: boolean;
   refreshAll: () => void;
 }
 
 export function useSidebarWorkspacesList(options?: {
   hostFilters?: readonly string[];
   enabled?: boolean;
+  demandEnabled?: boolean;
 }): SidebarWorkspacesListResult {
   const runtime = getHostRuntimeStore();
   const allHosts = useHosts();
@@ -199,6 +210,7 @@ export function useSidebarWorkspacesList(options?: {
   const hostFilters = options?.hostFilters ?? storeHostFilters;
   const reconcileHostFilters = useSidebarViewStore((state) => state.reconcileHostFilters);
   const isActive = options?.enabled !== false;
+  const isDemandActive = options?.demandEnabled ?? isActive;
 
   const serverIds = useMemo(() => {
     if (hostFilters.length === 0) {
@@ -214,10 +226,10 @@ export function useSidebarWorkspacesList(options?: {
     return matched;
   }, [allServerIds, hostFilters, hostRegistryLoaded]);
   useEffect(() => {
-    if (!isActive) return;
+    if (!isDemandActive) return;
     const releases = serverIds.map((serverId) => runtime.acquireDirectoryDemand(serverId));
     return () => releases.forEach((release) => release());
-  }, [isActive, runtime, serverIds]);
+  }, [isDemandActive, runtime, serverIds]);
 
   useEffect(() => {
     if (!hostRegistryLoaded) {
@@ -229,6 +241,7 @@ export function useSidebarWorkspacesList(options?: {
   const persistedProjectOrder = useSidebarOrderStore((state) => state.projectOrder ?? EMPTY_ORDER);
 
   const directoryServerIds = useWorkspaceDirectoryServerIds(serverIds);
+  const settledCacheServerIds = useSettledCachedDirectoryServerIds(serverIds);
 
   const workspaceSort = useSidebarViewStore((state) => state.workspaceSort);
   const groupMode = useSidebarViewStore((state) => state.groupMode);
@@ -296,8 +309,14 @@ export function useSidebarWorkspacesList(options?: {
     }
   }, [isActive, runtime, serverIds]);
 
+  const registeredHostIdsKey = formatRegisteredHostIdsKey(allHosts);
+  const allCachedDirectoriesSettled =
+    (hostRegistryLoaded || serverIds.length > 0) &&
+    settledCacheServerIds.length === serverIds.length;
+
   const { isLoading, isInitialLoad, isRevalidating } = deriveSidebarLoadingState({
     isActive,
+    hostRegistryLoaded,
     serverIds,
     hydratedServerIds: directoryServerIds,
     hasProjects: projects.length > 0 || unownedWorkspaces.length > 0,
@@ -315,6 +334,8 @@ export function useSidebarWorkspacesList(options?: {
       isLoading,
       isInitialLoad,
       isRevalidating,
+      registeredHostIdsKey,
+      allCachedDirectoriesSettled,
       refreshAll,
     }),
     [
@@ -326,6 +347,8 @@ export function useSidebarWorkspacesList(options?: {
       isLoading,
       isInitialLoad,
       isRevalidating,
+      registeredHostIdsKey,
+      allCachedDirectoriesSettled,
       refreshAll,
     ],
   );

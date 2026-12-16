@@ -25,8 +25,13 @@ export async function openSideTopics(input: {
     const topic = await sideTopicsController.ask(serverId, { agentId, question });
     useSideTopicSelectionStore.getState().select(serverId, agentId, topic.id);
   }
+  const workspaceKey = buildWorkspaceTabPersistenceKey({
+    serverId,
+    workspaceId: input.workspaceId,
+  });
+  if (!workspaceKey) return;
   openWorkspaceTargetBeside({
-    workspaceKey: buildWorkspaceTabPersistenceKey({ serverId, workspaceId: input.workspaceId }),
+    workspaceKey,
     target: { kind: "btw", agentId },
     parentTabId: input.parentTabId,
   });

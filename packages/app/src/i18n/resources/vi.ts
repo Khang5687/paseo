@@ -1318,6 +1318,13 @@ export const vi: TranslationResources = {
             "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
           runningAgents:
             "{{count}} agent đang chạy sẽ bị dừng (Hoàn tác không chạy tiếp được lượt đã dừng)",
+          uncommittedFileDeleted: "{{count}} tệp chưa commit sẽ bị xóa vĩnh viễn",
+          uncommittedFilesDeleted: "{{count}} tệp chưa commit sẽ bị xóa vĩnh viễn",
+          reasonWithDiffStat: "{{reason}} ({{diffStat}})",
+          folderItemDeleted: "{{count}} mục trong thư mục sẽ bị xóa vĩnh viễn",
+          folderItemsDeleted: "{{count}} mục trong thư mục sẽ bị xóa vĩnh viễn",
+          checkFailed: "Không kiểm tra được workspace này: {{message}}",
+          pluginWarning: "{{plugin}}: {{warning}}",
         },
       },
       diff: {
@@ -1769,6 +1776,11 @@ export const vi: TranslationResources = {
           'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và {{agents}}, rồi đóng terminal. Tệp trên ổ đĩa sẽ không bị thay đổi.',
         removeMessageWithRunningAgents:
           'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và dừng {{runningAgents}} (lưu trữ {{agents}} và đóng terminal). Tệp trên ổ đĩa sẽ không bị thay đổi.',
+        removeMessageDisposingWorktrees:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}}, đóng terminal và xóa các worktree của Paseo. Thư mục dự án sẽ không bị thay đổi.',
+        removeMessageDisposingWorktreesWithAgents:
+          'Gỡ "{{projectName}}"?\n\nSẽ lưu trữ {{workspaces}} và {{agents}}, đóng terminal và xóa các worktree của Paseo. Thư mục dự án sẽ không bị thay đổi.',
+        removeMessageWithWarnings: 'Gỡ "{{projectName}}"?\n\n{{warnings}}',
         workspaceCount_one: "{{count}} workspace",
         workspaceCount_other: "{{count}} workspace",
         agentCount_one: "{{count}} agent",
@@ -1858,6 +1870,8 @@ export const vi: TranslationResources = {
         archivedCount: "Đã lưu trữ {{count}} workspace",
         undoArchive: "Hoàn tác",
         undoArchiveFailed: "Không thể hoàn tác lưu trữ",
+        archivedDirectoryLeftBehind:
+          "Đã lưu trữ workspace. Thư mục của nó vẫn còn trên ổ đĩa: {{path}}",
       },
     },
   },

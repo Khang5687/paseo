@@ -52,7 +52,8 @@ function useOtherHostLabel(serverId: string | undefined): string | null {
 
 function FilePanel() {
   const { t } = useTranslation();
-  const { serverId, workspaceId, target, panelRevision } = usePaneContext();
+  const { workspace, target, panelRevision } = usePaneContext();
+  const { serverId, workspaceId } = workspace;
   const workspaceDirectory = useWorkspaceDirectory(serverId, workspaceId);
   invariant(target.kind === "file", "FilePanel requires file target");
   // A file on another host has no workspace there; its path is absolute or `~`-relative.

@@ -102,8 +102,8 @@ function SavedFileContext({ entry }: { entry: OfflineFile }) {
   const [state, setState] = useState<JsonValue | undefined>(undefined);
   const pane = useMemo<PaneContextValue>(
     () => ({
-      serverId: entry.serverId,
-      workspaceId: "",
+      // No workspace holds a saved file: an empty workspace id keeps workspace lookups empty.
+      workspace: { serverId: entry.serverId, workspaceId: "", key: `${entry.serverId}:` },
       host: "main",
       tabId: `saved:${entry.serverId}:${entry.path}`,
       target: { kind: "file", path: entry.path },
