@@ -1158,14 +1158,10 @@ export const vi: TranslationResources = {
         openUrl: "Mở URL tunnel",
         copyUrl: "Sao chép URL tunnel",
         stop: "Dừng tunnel",
-        loadingProviders: "Đang kiểm tra provider tunnel...",
-        noProviders: "Không có provider tunnel nào.",
         providersLoadFailed: "Không tải được provider tunnel.",
-        retry: "Thử lại",
         openFailed: "Không mở được tunnel cho {{scriptName}}",
         stopFailed: "Không dừng được tunnel cho {{scriptName}}",
         errorFallback: "Tunnel thất bại.",
-        unavailable: "Không khả dụng",
       },
       states: {
         exitCode: "thoát {{code}}",
@@ -5154,6 +5150,12 @@ export const vi: TranslationResources = {
       switch: "mở",
       cancel: "hủy",
     },
+  },
+  tunnels: {
+    unavailable: "Không khả dụng",
+    loadingProviders: "Đang kiểm tra provider tunnel...",
+    noProviders: "Không có provider tunnel nào.",
+    retry: "Thử lại",
   },
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,
