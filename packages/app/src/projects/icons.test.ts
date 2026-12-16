@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { resolveProjectIconLookup, stabilizeProjectIconMap } from "./icons";
+import {
+  resolveProjectIconLookup,
+  resolveProjectIconsByView,
+  stabilizeProjectIconMap,
+} from "./icons";
 
 describe("project icon lookup", () => {
   const target = {
@@ -23,6 +27,50 @@ describe("project icon lookup", () => {
 
   it("waits while custom-icon capability is unknown", () => {
     expect(resolveProjectIconLookup(target, null)).toBeNull();
+  });
+});
+
+describe("resolveProjectIconsByView", () => {
+  function target(projectViewKey: string, serverId: string) {
+    return { projectViewKey, serverId, projectId: `prj_${serverId}`, iconWorkingDir: "/repo" };
+  }
+  const icon = "data:image/png;base64,AAA";
+
+  it("shows the icon from whichever host has it", () => {
+    const targets = [target("school", "mac"), target("school", "omen")];
+    const iconByTarget = new Map<string, string | null>([
+      ["mac:prj_mac", null],
+      ["omen:prj_omen", icon],
+    ]);
+
+    expect(resolveProjectIconsByView(targets, iconByTarget).get("school")).toBe(icon);
+  });
+
+  it("keeps an earlier host's icon when a later host has none", () => {
+    const targets = [target("school", "omen"), target("school", "mac")];
+    const iconByTarget = new Map<string, string | null>([
+      ["omen:prj_omen", icon],
+      ["mac:prj_mac", null],
+    ]);
+
+    expect(resolveProjectIconsByView(targets, iconByTarget).get("school")).toBe(icon);
+  });
+
+  it("prefers the first host when several have an icon", () => {
+    const other = "data:image/png;base64,BBB";
+    const targets = [target("school", "mac"), target("school", "omen")];
+    const iconByTarget = new Map<string, string | null>([
+      ["mac:prj_mac", other],
+      ["omen:prj_omen", icon],
+    ]);
+
+    expect(resolveProjectIconsByView(targets, iconByTarget).get("school")).toBe(other);
+  });
+
+  it("maps a project with no icon on any host, or an unfetched one, to null", () => {
+    const targets = [target("school", "mac"), target("school", "omen")];
+
+    expect(resolveProjectIconsByView(targets, new Map()).get("school")).toBeNull();
   });
 });
 

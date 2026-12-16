@@ -6,7 +6,6 @@ import type {
 import {
   resolveCapableProjectHosts,
   resolveProjectCreateHost,
-  resolveSidebarProjectIconTarget,
   resolveSidebarProjectIconTargets,
   resolveNoProjectNewWorkspaceServerId,
   resolveSidebarProjectLocalPath,
@@ -252,21 +251,31 @@ describe("resolveCapableProjectHosts & resolveProjectCreateHost", () => {
     ]);
   });
 
-  it("resolves project icons from the project host, not the focused host", () => {
-    const iconTarget = resolveSidebarProjectIconTarget(
+  it("looks for a project's icon on every host it lives on, in host order", () => {
+    const iconTargets = resolveSidebarProjectIconTargets([
       project({
         hosts: [
           { serverId: "host-b", iconWorkingDir: "/repo/b", worktreeSupport: "supported" as const },
           { serverId: "host-a", iconWorkingDir: "/repo/a", worktreeSupport: "supported" as const },
+          { serverId: "host-c", iconWorkingDir: "   ", worktreeSupport: "supported" as const },
         ],
       }),
-    );
+    ]);
 
-    expect(iconTarget).toEqual({
-      serverId: "host-b",
-      projectId: "project-host-b",
-      iconWorkingDir: "/repo/b",
-    });
+    expect(iconTargets).toEqual([
+      {
+        projectViewKey: "project-1",
+        serverId: "host-b",
+        projectId: "project-host-b",
+        iconWorkingDir: "/repo/b",
+      },
+      {
+        projectViewKey: "project-1",
+        serverId: "host-a",
+        projectId: "project-host-a",
+        iconWorkingDir: "/repo/a",
+      },
+    ]);
   });
 
   it("keys project icon results by the rendered project view", () => {
