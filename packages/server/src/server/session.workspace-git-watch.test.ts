@@ -3,12 +3,14 @@ import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
 import {
   createMessageReceiptsStub,
   createTestCreationService,
+  createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
 import { describe, expect, test, vi } from "vitest";
 import path from "node:path";
 import type pino from "pino";
 import { buildServiceTunnelExposureId } from "./tunnels/index.js";
 import { Session, type SessionOptions } from "./session.js";
+import { ProjectIconStore } from "../utils/project-custom-icon.js";
 import { TunnelManager } from "./tunnels/index.js";
 import { OWNER_PERMISSIONS } from "./authorization/index.js";
 import { asInternals, createStub } from "./test-utils/class-mocks.js";
@@ -194,6 +196,7 @@ function createSessionForWorkspaceGitWatchTests(options?: {
     messageReceipts: createMessageReceiptsStub(),
     agentMessages: createAgentMessageDeliveryStub(),
     creationService: createTestCreationService(),
+    ...createTestProjectConfigResources(),
     clientId: "test-client",
     permissions: OWNER_PERMISSIONS,
     onMessage: (message) => emitted.push(message as { type: string; payload: unknown }),
@@ -201,6 +204,7 @@ function createSessionForWorkspaceGitWatchTests(options?: {
     downloadTokenStore: createStub<SessionOptions["downloadTokenStore"]>({}),
     pushNotifications: createStub<SessionOptions["pushNotifications"]>({}),
     paseoHome: "/tmp/paseo-test",
+    projectIconStore: new ProjectIconStore({ paseoHome: "/tmp/paseo-test" }),
     agentManager: createStub<SessionOptions["agentManager"]>({
       subscribe: () => () => {},
       listAgents: () => [],

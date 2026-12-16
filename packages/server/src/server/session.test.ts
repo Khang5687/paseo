@@ -6,6 +6,7 @@ import { createAgentMessageDeliveryStub } from "./test-utils/session-stubs.js";
 import {
   createMessageReceiptsStub,
   createTestCreationService,
+  createTestProjectConfigResources,
 } from "./test-utils/session-stubs.js";
 import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
 import { execSync } from "child_process";
@@ -29,6 +30,7 @@ import {
 } from "../services/github-service.js";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
+import { ProjectIconStore } from "../utils/project-custom-icon.js";
 import type { UsageReportEntry, WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
   decodeFileTransferFrame,
@@ -485,6 +487,7 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     agentMessages: options.agentMessages ?? createAgentMessageDeliveryStub(),
     agentQueue: options.agentQueue,
     creationService: createTestCreationService(),
+    ...createTestProjectConfigResources(),
     clientId: options.clientId ?? "test-client",
     onMessage: (message) => messages.push(message),
     ...(options.targetedMessages
@@ -502,6 +505,9 @@ function createSessionForTest(options: SessionForTestOptions = {}): Session {
     downloadTokenStore: options.downloadTokenStore ?? asDownloadTokenStore(),
     pushNotifications: options.pushNotifications ?? asPushNotifications(),
     paseoHome: options.paseoHome ?? "/tmp/paseo-home",
+    projectIconStore: new ProjectIconStore({
+      paseoHome: options.paseoHome ?? "/tmp/paseo-home",
+    }),
     agentManager: asAgentManager({
       listAgents: vi.fn(() => []),
       listProviderAvailability: vi.fn(async () => []),

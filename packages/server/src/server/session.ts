@@ -271,11 +271,7 @@ import {
 } from "./workspace-registry.js";
 import { normalizeSnoozedUntil, projectSnoozeField } from "./project-snooze.js";
 import { wrapSpokenInput, type SpokenInputSource } from "@getpaseo/protocol/voice/spoken-input";
-import {
-  ProjectIconReader,
-  removeProjectCustomIcon,
-  setProjectCustomIcon,
-} from "../utils/project-custom-icon.js";
+import { ProjectIconReader, ProjectIconStore } from "../utils/project-custom-icon.js";
 import { VoiceSessions } from "./session/voice/index.js";
 import type { VoiceSessionHost, VoiceSessionOptions } from "./session/voice/voice-session.js";
 import {
@@ -302,6 +298,8 @@ import {
   SpeechModelsSession,
   type SpeechModelsSessionOptions,
 } from "./session/speech/speech-models-session.js";
+import type { FileObserver } from "./file-explorer/observer.js";
+import type { ProjectConfigStore } from "../utils/paseo-config-file.js";
 import { WorkspaceFilesSession } from "./session/files/workspace-files-session.js";
 import { AgentConfigSession } from "./session/agent-config/agent-config-session.js";
 import { ProjectConfigSession } from "./session/project-config/project-config-session.js";
@@ -655,8 +653,14 @@ export interface SessionOptions {
   agentQueue?: AgentQueueBackend;
   /** The daemon's archive heads, shared by every session. A session without them builds its own. */
   archiveHeads?: ArchiveHeads;
+  /** The daemon's file observer, owned by bootstrap and shared by every session. */
+  workspaceFileObserver: FileObserver;
+  /** The daemon's project config store, owned by bootstrap and shared by every session. */
+  projectConfigStore: ProjectConfigStore;
   creationService: Pick<CreationService, "create" | "subscribe">;
   projectRegistry: ProjectRegistry;
+  /** Daemon-scoped project icon store shared by every session. */
+  projectIconStore: ProjectIconStore;
   workspaceRegistry: WorkspaceRegistry;
   workspaceBaseBranch?: WorkspaceBaseBranchService;
   directorySync?: DirectorySyncService;
@@ -1109,6 +1113,7 @@ export class Session {
     | null;
   private readonly sessionLogger: pino.Logger;
   private readonly paseoHome: string;
+  private readonly projectIconStore: ProjectIconStore;
   private readonly projectIcons: ProjectIconReader;
   private readonly worktreesRoot: string | undefined;
   private readonly daemonState: DaemonStateGuard;
@@ -1231,6 +1236,8 @@ export class Session {
   private readonly ownsAgentQueue: boolean;
   private readonly archiveHeads: ArchiveHeads;
   private readonly ownsArchiveHeads: boolean;
+  private readonly workspaceFileObserver: FileObserver;
+  private readonly projectConfigStore: ProjectConfigStore;
   private readonly createAgentLifecycleDispatch: CreateAgentLifecycleDispatch;
   private readonly creationService: Pick<CreationService, "create" | "subscribe">;
 
@@ -1349,14 +1356,18 @@ export class Session {
     this.archiveHeads = this.resolveArchiveHeads(options);
     this.creationService = options.creationService;
     this.worktreesRoot = worktreesRoot;
+    const canAccessDaemonState = () =>
+      this.authorization.allowsPermission("daemon.manage") &&
+      this.authorization.allowsPermission("access.manage");
     this.daemonState = new DaemonStateGuard({
       paseoHome,
       worktreesRoot,
-      canAccessDaemonState: () =>
-        this.authorization.allowsPermission("daemon.manage") &&
-        this.authorization.allowsPermission("access.manage"),
+      canAccessDaemonState,
     });
-    this.projectIcons = new ProjectIconReader(paseoHome, { daemonState: this.daemonState });
+    this.projectIconStore = options.projectIconStore;
+    this.projectIcons = new ProjectIconReader(this.projectIconStore, {
+      canAccessDaemonState,
+    });
     this.pluginRuntime = pluginRuntime;
     this.orchestrationSkills = orchestrationSkills;
     this.sessionLogger = logger.child({
@@ -1364,6 +1375,8 @@ export class Session {
       clientId: this.clientId,
       sessionId: this.sessionId,
     });
+    this.workspaceFileObserver = options.workspaceFileObserver;
+    this.projectConfigStore = options.projectConfigStore;
     this.workspaceFilesSession = new WorkspaceFilesSession({
       host: {
         emit: (msg, source) => this.emitForSource(msg, source),
@@ -1373,6 +1386,7 @@ export class Session {
       downloadTokenStore,
       paseoHome,
       daemonState: this.daemonState,
+      fileObserver: this.workspaceFileObserver,
       logger: this.sessionLogger,
     });
     this.fileCopiesSession = this.createFileCopiesSession(fileCopies, paseoHome);
@@ -1502,6 +1516,7 @@ export class Session {
       checkoutDiffManager,
       gitMetadataGenerator: createGitMetadataGenerator({
         workspaceGitService: this.workspaceGitService,
+        projectConfigStore: this.projectConfigStore,
         readHostInstructions: () =>
           this.readStructuredGenerationDaemonConfig().metadataGeneration?.instructions,
         generation: createAgentStructuredTextGeneration({
@@ -1519,6 +1534,7 @@ export class Session {
     });
     this.workspaceGitObserver = createWorkspaceGitObserverService({
       workspaceGitService: this.workspaceGitService,
+      projectConfigStore: this.projectConfigStore,
       emitWorkspaceUpdateForCwd: (cwd) => this.emitWorkspaceUpdateForCwd(cwd),
       emitStatusUpdate: (cwd, snapshot) => this.checkoutSession.emitStatusUpdate(cwd, snapshot),
       onBranchChanged,
@@ -1614,6 +1630,7 @@ export class Session {
         emit: (msg) => this.emit(msg),
       },
       projectRegistry: this.projectRegistry,
+      projectConfigStore: this.projectConfigStore,
       logger: this.sessionLogger,
     });
     this.getSourceLocalEndpoint = options.getSourceLocalEndpoint;
@@ -1765,6 +1782,7 @@ export class Session {
       scriptRuntimeStore: this.scriptRuntimeStore,
       terminalManager: this.terminalManager,
       tunnelManager: this.tunnelManager,
+      projectConfigStore: this.projectConfigStore,
       workspaceRegistry: this.workspaceRegistry,
       workspaceRuntimeStore: this.workspaceRuntimeStore,
       getDaemonTcpHost: this.getDaemonTcpHost,
@@ -5580,8 +5598,7 @@ export class Session {
   ): Promise<void> {
     const { projectId, requestId } = request;
     try {
-      const updated = await setProjectCustomIcon({
-        paseoHome: this.paseoHome,
+      const updated = await this.projectIconStore.setCustomIcon({
         projectId,
         source: request.source,
         projects: this.projectRegistry,
@@ -5831,10 +5848,7 @@ export class Session {
   }): Promise<void> {
     const { projectId, resolvedProjectId, projectWorkspaces, removedWorkspaceIds } = input;
     await this.projectRegistry.remove(resolvedProjectId);
-    await removeProjectCustomIcon({
-      paseoHome: this.paseoHome,
-      projectId: resolvedProjectId,
-    }).catch((error) => {
+    await this.projectIconStore.removeCustomIcon(resolvedProjectId).catch((error) => {
       this.sessionLogger.warn(
         { err: error, projectId: resolvedProjectId },
         "Failed to clean up removed project icon",
@@ -10670,6 +10684,7 @@ export class Session {
         sessionLogger: this.sessionLogger,
         terminalManager: this.terminalManager,
         scriptRuntimeStore: this.scriptRuntimeStore,
+        projectConfigStore: this.projectConfigStore,
         getDaemonTcpPort: this.getDaemonTcpPort,
         getDaemonTcpHost: this.getDaemonTcpHost,
         onScriptsChanged: (workspaceId, workspaceDirectory) => {
@@ -10722,6 +10737,7 @@ export class Session {
         sessionLogger: this.sessionLogger,
         terminalManager: this.terminalManager,
         scriptRuntimeStore: this.scriptRuntimeStore,
+        projectConfigStore: this.projectConfigStore,
         getDaemonTcpPort: this.getDaemonTcpPort,
         getDaemonTcpHost: this.getDaemonTcpHost,
         onScriptsChanged: (workspaceId, workspaceDirectory) =>
@@ -10796,6 +10812,7 @@ export class Session {
       workspaceArchiveOperations: this.workspaceArchiveOperations,
       github: this.github,
       workspaceGitService: this.workspaceGitService,
+      projectConfigStore: this.projectConfigStore,
       agentManager: this.agentManager,
       agentStorage: this.agentStorage,
       findWorkspaceIdForCwd: (cwd) => this.findWorkspaceIdForCwd(cwd),

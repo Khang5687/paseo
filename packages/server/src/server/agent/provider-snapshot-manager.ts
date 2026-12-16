@@ -238,7 +238,7 @@ export interface ProviderDiagnosticResult {
 
 export interface AgentManagerProviderDefinition extends Pick<
   ProviderDefinition,
-  "enabled" | "derivedFromProviderId" | "mcpServers"
+  "enabled" | "derivedFromProviderId" | "nativeSessionStoreKey" | "mcpServers"
 > {
   disabledModels?: readonly string[];
 }
@@ -594,6 +594,7 @@ export class ProviderSnapshotManager {
       providerDefinitions[provider] = {
         enabled: definition.enabled,
         derivedFromProviderId: definition.derivedFromProviderId,
+        nativeSessionStoreKey: definition.nativeSessionStoreKey,
         disabledModels: overrides?.[provider]?.disabledModels,
         mcpServers: definition.mcpServers,
       };

@@ -37,7 +37,7 @@ import {
   streamExplorerFile,
   writeExplorerFile,
 } from "../../file-explorer/service.js";
-import { workspaceFileObserver, type FileObserver } from "../../file-explorer/observer.js";
+import type { FileObserver } from "../../file-explorer/observer.js";
 import {
   workspaceDirectoryObserver,
   type DirectoryObserver,
@@ -64,7 +64,7 @@ export interface WorkspaceFilesSessionOptions {
   paseoHome: string;
   daemonState: DaemonStateGuard;
   logger: pino.Logger;
-  fileObserver?: FileObserver;
+  fileObserver: FileObserver;
   directoryObserver?: DirectoryObserver;
 }
 
@@ -90,7 +90,7 @@ export class WorkspaceFilesSession {
     this.downloadTokenStore = options.downloadTokenStore;
     this.logger = options.logger;
     this.fileUploads = new FileUploadStore({ paseoHome: options.paseoHome });
-    this.fileObserver = options.fileObserver ?? workspaceFileObserver;
+    this.fileObserver = options.fileObserver;
     this.directoryObserver = options.directoryObserver ?? workspaceDirectoryObserver;
     this.daemonState = options.daemonState;
   }

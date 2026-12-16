@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { findFreePort } from "./workspace-service-port-allocator.js";
 import { ScriptHealthMonitor, type ScriptHealthEntry } from "./script-health-monitor.js";
 import { spawnWorkspaceScript } from "./worktree-bootstrap.js";
+import { createTestProjectConfigStore } from "../test-utils/project-config-store.js";
 import { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 
@@ -476,6 +477,7 @@ describe("ScriptHealthMonitor", () => {
       [];
 
     try {
+      const projectConfigStore = createTestProjectConfigStore();
       await Promise.all(
         ["typecheck", "api"].map((scriptName) =>
           spawnWorkspaceScript({
@@ -484,6 +486,7 @@ describe("ScriptHealthMonitor", () => {
             branchName: null,
             scriptName,
             runtimeStore,
+            projectConfigStore,
             terminalManager: createStubTerminalManager(
               createTerminalCalls,
             ) as unknown as TerminalManager,
