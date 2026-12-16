@@ -3898,6 +3898,11 @@ export const ptBR: TranslationResources = {
         noTextWarning: "Avisar quando nenhuma palavra chega",
         noTextWarningHint:
           'Depois de 10 segundos falando sem palavras, você ouve "I\'m not getting your words" e o celular vibra.',
+        cleanup: "Limpar minhas palavras",
+        cleanupHint:
+          "Tira as palavras de preenchimento e mantém só o que você quis dizer quando se corrige, antes que suas palavras cheguem ao agente. Modo de voz e microfone da caixa de mensagem. Usa Mistral.",
+        cleanupNoKeyHint:
+          "Tira as palavras de preenchimento e as correções faladas antes que suas palavras cheguem ao agente. Precisa de MISTRAL_VIBE_API_KEY neste host; até lá suas palavras vão como foram ouvidas.",
         traceAudio: "Guardar o áudio de cada turno",
         traceAudioHint:
           "Salva o que o microfone ouviu em cada turno junto ao registro de voz neste host, para conferir depois um turno perdido. Fica 14 dias, no máximo 5 GB. Nunca é enviado.",

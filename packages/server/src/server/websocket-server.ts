@@ -220,6 +220,13 @@ import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
 import { FileVoiceTraceStore, resolveVoiceTraceDir } from "./session/voice/voice-trace.js";
+import {
+  DEFAULT_VOICE_CLEANUP_MODEL,
+  DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+  MistralVoiceCleanup,
+  VOICE_CLEANUP_KEY_ENV,
+} from "./session/voice/voice-cleanup.js";
+import { buildElevenLabsKeyterms } from "./speech/providers/elevenlabs/stt-config.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -900,6 +907,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonConfigStore: DaemonConfigStore;
   /** One trace folder for every voice session (`voice-trace.ts`). */
   private readonly voiceTraceStore: FileVoiceTraceStore;
+  /** "Clean up my words" for every voice session (`voice-cleanup.ts`). */
+  private readonly voiceCleanup: MistralVoiceCleanup;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
@@ -1235,6 +1244,24 @@ export class VoiceAssistantWebSocketServer {
       dir: resolveVoiceTraceDir(),
       audioEnabled: () => daemonConfigStore.get().features?.voiceMode.traceAudio !== false,
       logger: this.logger.child({ component: "voice-trace" }),
+    });
+    this.voiceCleanup = new MistralVoiceCleanup({
+      // The speech settings read fills in the defaults; no features at all means none stored.
+      settings: () =>
+        daemonConfigStore.get().features?.voiceMode.cleanup ?? {
+          enabled: true,
+          model: DEFAULT_VOICE_CLEANUP_MODEL,
+          timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+        },
+      apiKey: () => process.env[VOICE_CLEANUP_KEY_ENV],
+      // The words Scribe is told to expect are the names cleanup must spell right.
+      keyterms: () => {
+        const stt = daemonConfigStore.get().features?.voiceMode.stt;
+        return buildElevenLabsKeyterms(
+          stt?.provider === "elevenlabs" && Array.isArray(stt.keyterms) ? stt.keyterms : undefined,
+        );
+      },
+      logger: this.logger.child({ component: "voice-cleanup" }),
     });
     this.unsubscribePasswordChange = this.bindPasswordReloadListener();
     this.mcpBaseUrl = mcpBaseUrl;
@@ -2396,6 +2423,7 @@ export class VoiceAssistantWebSocketServer {
           this.daemonConfigStore.get().features?.voiceMode.noTextWarning !== false,
         smartEnd: () => this.daemonConfigStore.get().features?.voiceMode.smartEnd === true,
         trace: this.voiceTraceStore,
+        cleanup: this.voiceCleanup,
       },
       voiceBridge: {
         registerVoiceSpeakHandler: (agentId, handler) => {
@@ -2972,6 +3000,8 @@ export class VoiceAssistantWebSocketServer {
         voiceSendBeep: true,
         // COMPAT(voiceTraceAudio): added after v0.18.1, remove gate after 2027-12-01.
         voiceTraceAudio: true,
+        // COMPAT(voiceCleanup): added after v0.21.5, remove gate after 2027-12-01.
+        voiceCleanup: true,
         // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
         voiceThinkingSound: true,
         // COMPAT(voiceSmartEnd): added after v0.18.1, remove gate after 2027-12-01.

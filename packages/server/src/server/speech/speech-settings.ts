@@ -25,6 +25,11 @@ import type { SpeechService } from "./speech-runtime.js";
 import { LocalSttModelIdSchema, LocalTtsModelIdSchema } from "./providers/local/models.js";
 import { DEFAULT_SIDE_HELPER_MODEL } from "../session/voice/voice-side-helper.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
+import {
+  DEFAULT_VOICE_CLEANUP_MODEL,
+  DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+  VOICE_CLEANUP_KEY_ENV,
+} from "../session/voice/voice-cleanup.js";
 
 // Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
 const DEFAULT_SMART_END = false;
@@ -33,6 +38,18 @@ const DEFAULT_SMART_END = false;
 const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
 
 type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
+
+/** "Clean up my words", stored or its default; on unless turned off. */
+function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS.ProcessEnv) {
+  const cleanup = voiceMode?.cleanup;
+  return {
+    enabled: cleanup?.enabled ?? true,
+    provider: cleanup?.provider ?? "mistral",
+    model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
+    timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
+    hasApiKey: Boolean(firstString(env[VOICE_CLEANUP_KEY_ENV])),
+  };
+}
 
 /** The voice mode sound and record switches, stored or their default. */
 function readVoiceModeSounds(voiceMode: PersistedVoiceMode | undefined) {
@@ -204,6 +221,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         ...readVoiceModeChoices(voiceMode),
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
+        cleanup: readVoiceCleanup(voiceMode, env),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {
@@ -287,8 +305,9 @@ export function mergeSpeechSettingsPatch(
     features.dictation = PersistedConfigSchema.shape.features.unwrap().shape.dictation.parse(next);
   }
   if (patch.voiceMode) {
-    const { stt, tts, llm, turnDetection, ...rest } = patch.voiceMode;
+    const { stt, tts, llm, turnDetection, cleanup, ...rest } = patch.voiceMode;
     const next = mergeFields(features.voiceMode, rest);
+    if (cleanup) next.cleanup = mergeFields(features.voiceMode?.cleanup, cleanup);
     if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
     if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
     if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);

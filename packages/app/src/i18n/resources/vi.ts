@@ -3925,6 +3925,11 @@ export const vi: TranslationResources = {
         noTextWarning: "Báo khi không nhận được lời",
         noTextWarningHint:
           'Sau 10 giây nói mà không ra chữ, bạn nghe "I\'m not getting your words" và điện thoại rung.',
+        cleanup: "Làm gọn lời nói",
+        cleanupHint:
+          "Bỏ từ đệm và chỉ giữ ý cuối khi bạn tự sửa lời, trước khi lời nói tới agent. Dùng cho chế độ giọng nói và mic ở ô tin nhắn. Dùng Mistral.",
+        cleanupNoKeyHint:
+          "Bỏ từ đệm và lời tự sửa trước khi lời nói tới agent. Cần MISTRAL_VIBE_API_KEY trên máy chủ này; trước đó lời nói được gửi nguyên văn.",
         traceAudio: "Giữ âm thanh từng lượt nói",
         traceAudioHint:
           "Lưu những gì mic nghe được ở mỗi lượt, cạnh nhật ký giọng nói trên máy chủ này, để kiểm tra lại lượt bị mất. Giữ 14 ngày, tối đa 5 GB. Không bao giờ tải lên.",

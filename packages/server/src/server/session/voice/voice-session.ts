@@ -48,6 +48,7 @@ import { CANCELLED_SPEECH, SHORT_WORD_CONFIRM_MS, VoiceSendGate } from "./send-g
 import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
 import { dropWakeWord } from "./wake-word-text.js";
+import type { SpokenTextCleaner, VoiceCleanupContext } from "./voice-cleanup.js";
 import {
   DEFAULT_REPLY_WINDOW_MS,
   VoiceMicFlow,
@@ -376,6 +377,8 @@ export interface VoiceSessionHost {
   }): Promise<SideHelperReply>;
   /** Runs an action the owner confirmed out loud; resolves to what to say ("Sent."). */
   runSideHelperAction?(action: VoiceHelperAction): Promise<string>;
+  /** The chat's title and workspace, a spelling reference for word cleanup. */
+  describeSpokenContext?(agentId: string): Promise<VoiceCleanupContext>;
   /**
    * Asks a chat's "By the way" copy (docs/by-the-way.md) and resolves once it answered: a new
    * topic when `topicId` is null, a follow-up in that topic otherwise. `answer` is null when the
@@ -423,6 +426,11 @@ export interface VoiceSessionOptions {
     listenMode?: () => VoiceListenMode;
     /** How long the mic stays open after the agent speaks, in "wake" mode. */
     replyWindowMs?: () => number;
+    /**
+     * "Clean up my words": cleans a spoken message (voice mode) and a dictation before they go
+     * on. None: the raw words go on.
+     */
+    cleanup?: SpokenTextCleaner;
   };
   voiceBridge?: {
     registerVoiceSpeakHandler?: (agentId: string, handler: VoiceSpeakHandler) => void;
@@ -571,9 +579,11 @@ export class VoiceSession {
   private mediaPick: object | null = null;
   /** Picked and uploaded; they go with the next spoken message. */
   private pendingMediaAttachments: UploadedFileAttachment[] = [];
+  private readonly wordCleanup: SpokenTextCleaner | undefined;
 
   private createDictationStreamManager(options: VoiceSessionOptions): DictationStreamManager {
     const { dictation, voice } = options;
+    const cleanup = voice?.cleanup;
     return new DictationStreamManager({
       logger: this.sessionLogger,
       sessionId: this.sessionId,
@@ -583,6 +593,12 @@ export class VoiceSession {
       finalTimeoutMs: dictation?.finalTimeoutMs,
       onIdle: this.onIdle,
       trace: voice?.trace,
+      cleanup: cleanup
+        ? {
+            clean: (text, agentId, trace) => this.cleanSpokenText(text, agentId, trace),
+            budgetMs: () => cleanup.budgetMs(),
+          }
+        : undefined,
     });
   }
 
@@ -596,6 +612,7 @@ export class VoiceSession {
     this.sttLanguage = sttLanguage ?? "en";
     this.abortController = new AbortController();
     this.trace = new VoiceTrace(voice?.trace, () => this.voiceModeAgentId);
+    this.wordCleanup = voice?.cleanup;
 
     this.resolveVoiceTurnDetection = toResolver(voice?.turnDetection ?? null);
     this.registerVoiceSpeakHandler = voiceBridge?.registerVoiceSpeakHandler;
@@ -2463,7 +2480,32 @@ export class VoiceSession {
     });
   }
 
-  private async deliverSpokenMessage(text: string): Promise<void> {
+  /**
+   * The words with fillers and spoken self-corrections cleaned up; the raw words when cleanup is
+   * off or fails, `""` when they were only filler. Stop and send words were read on the raw
+   * words before this.
+   */
+  private async cleanSpokenText(
+    text: string,
+    agentId: string | null,
+    trace: VoiceTrace,
+  ): Promise<string> {
+    const cleanup = this.wordCleanup;
+    if (!cleanup) return text;
+    let context: VoiceCleanupContext = {};
+    if (agentId && this.host.describeSpokenContext && cleanup.budgetMs() > 0) {
+      context = await this.host.describeSpokenContext(agentId).catch((error: unknown) => {
+        this.sessionLogger.warn(
+          { err: error, agentId },
+          "Failed to read the voice cleanup context",
+        );
+        return {};
+      });
+    }
+    return cleanup.clean({ text, context, trace });
+  }
+
+  private async deliverSpokenMessage(rawText: string): Promise<void> {
     const agentId = this.voiceModeAgentId;
     if (!agentId) {
       this.sessionLogger.warn("Dropping spoken message: no agent is voice-enabled");
@@ -2472,6 +2514,13 @@ export class VoiceSession {
     // Taken before the send, so a message spoken during a slow send does not carry them again.
     const attachments = this.pendingMediaAttachments;
     this.pendingMediaAttachments = [];
+    const text = await this.cleanSpokenText(rawText, agentId, this.trace);
+    if (!text) {
+      // Only filler: nothing to send. Photos picked for it wait for the next message.
+      this.pendingMediaAttachments = [...attachments, ...this.pendingMediaAttachments];
+      this.trace.event("turn.dropped", { reason: "only filler" });
+      return;
+    }
     this.trace.event("agent.send", {
       agentId,
       chars: text.length,
