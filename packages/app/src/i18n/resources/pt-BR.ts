@@ -254,7 +254,6 @@ export const ptBR: TranslationResources = {
       removeAttachment: "Remover anexo",
       removeImage: "Remover anexo de imagem",
       removeFile: "Remover anexo de arquivo",
-      trayChip: "{{count}} arquivos",
       openGithub: "Abrir {{kind}} {{number}}",
       removeGithub: "Remover {{kind}} {{number}}",
       element: "Elemento",

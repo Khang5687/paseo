@@ -254,7 +254,6 @@ export const vi: TranslationResources = {
       removeAttachment: "Gỡ tệp đính kèm",
       removeImage: "Gỡ ảnh đính kèm",
       removeFile: "Gỡ tệp đính kèm",
-      trayChip: "{{count}} tệp",
       openGithub: "Mở {{kind}} {{number}}",
       removeGithub: "Gỡ {{kind}} {{number}}",
       element: "Phần tử",

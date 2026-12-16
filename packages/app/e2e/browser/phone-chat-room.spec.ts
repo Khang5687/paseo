@@ -92,34 +92,38 @@ test("on a phone the composer leaves the chat its room", async ({ page }, testIn
     });
 
     const tray = page.getByTestId("composer-attachment-tray");
-    const chip = page.getByTestId("composer-attachment-tray-chip");
-    const pills = tray.getByTestId("composer-file-attachment-pill");
+    const summary = tray.getByTestId("attachment-summary");
+    const list = page.getByTestId("attachment-list");
+    const listedFiles = list.getByTestId("composer-file-attachment-pill");
 
-    await test.step("up to four files are one row of tiles, each with its own remove", async () => {
-      for (let index = 1; index <= 4; index += 1) {
+    await test.step("five files stay one line, one chip tall, above the text", async () => {
+      for (let index = 1; index <= 5; index += 1) {
         await attachFileFromMenu(page, textFile(index));
-        await expect(pills).toHaveCount(index, { timeout: 10_000 });
+        // Each file puts its inline token in the draft once it is attached.
+        await expect(composerLocator(page)).toHaveValue(new RegExp(`\\[File #${index}\\]`), {
+          timeout: 10_000,
+        });
       }
-      await expect(chip).toHaveCount(0);
-      const boxes = await Promise.all((await pills.all()).map((pill) => pill.boundingBox()));
-      const tops = new Set(boxes.map((box) => Math.round(box!.y)));
-      expect(tops.size).toBe(1);
-      for (const box of boxes) expect(box!.height).toBeLessThanOrEqual(48);
-      await expect(tray.getByRole("button", { name: "Remove file attachment" })).toHaveCount(4);
-      await shot("tiles");
+      await expect(summary).toContainText("5 attachments", { timeout: 10_000 });
+      const lineBox = await tray.getByTestId("attachment-line").boundingBox();
+      const inputBox = await composerLocator(page).boundingBox();
+      expect(lineBox && inputBox).toBeTruthy();
+      expect(lineBox!.height).toBeLessThanOrEqual(30);
+      expect(lineBox!.y + lineBox!.height).toBeLessThanOrEqual(inputBox!.y);
+      await shot("attachment-summary");
     });
 
-    await test.step("a fifth file folds them into one chip that lists each file", async () => {
-      await attachFileFromMenu(page, textFile(5));
-      await expect(chip).toContainText("5 files", { timeout: 10_000 });
-      await expect(pills).toHaveCount(0);
-      await chip.click();
-      const panel = page.getByTestId("composer-attachment-tray-panel");
-      await expect(panel.getByTestId("composer-file-attachment-pill")).toHaveCount(5);
-      await shot("chip-panel");
-      await panel.getByRole("button", { name: "Remove file attachment" }).first().click();
-      await expect(chip).toHaveCount(0);
-      await expect(pills).toHaveCount(4);
+    await test.step("the summary lists each file, and removing down to one closes the list", async () => {
+      await summary.click();
+      await expect(listedFiles).toHaveCount(5);
+      await shot("attachment-list");
+      for (let remaining = 4; remaining >= 1; remaining -= 1) {
+        await list.getByRole("button", { name: "Remove file attachment" }).first().click();
+        if (remaining > 1) await expect(listedFiles).toHaveCount(remaining);
+      }
+      await expect(list).toHaveCount(0);
+      await expect(summary).toHaveCount(0);
+      await expect(tray.getByTestId("composer-file-attachment-pill")).toHaveCount(1);
     });
 
     await test.step("jump to latest is a corner arrow that counts new replies", async () => {

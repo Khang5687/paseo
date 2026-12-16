@@ -252,7 +252,10 @@ test("compact fullscreen editing preserves the live draft and selection and retu
     });
     await test.step("the fullscreen + menu adds a file to the same row", async () => {
       await attachComposerTestImage(page);
-      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(2);
+      // On a phone, several attachments are one summary line rather than a pill each.
+      await expect(
+        page.getByTestId("composer-attachment-tray").getByTestId("attachment-summary"),
+      ).toContainText("2 attachments");
       await writeCompactDraft(page, "Edited fullscreen draft\nSecond line\nThird line");
       await selectComposerDraftRange(page, 3, 12);
       await shot("fullscreen-editor-second-file");
@@ -264,13 +267,18 @@ test("compact fullscreen editing preserves the live draft and selection and retu
         "Edited fullscreen draft\nSecond line\nThird line",
       );
       await expectComposerDraftSelection(page, 3, 12);
-      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(2);
+      await expect(
+        page.getByTestId("composer-attachment-tray").getByTestId("attachment-summary"),
+      ).toContainText("2 attachments");
       await expect(composerLocator(page)).toBeFocused();
       await shot("fullscreen-editor-returned");
     });
     await test.step("sending inline after a fullscreen edit clears the visible editor", async () => {
       await sendComposerWithButton(page);
       await expect(composerLocator(page)).toHaveValue("");
+      await expect(
+        page.getByTestId("composer-attachment-tray").getByTestId("attachment-summary"),
+      ).toHaveCount(0);
       await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
       await writeCompactDraft(page, "Typed after the fullscreen cycle");
       await sendComposerWithButton(page);
