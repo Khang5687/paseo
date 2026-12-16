@@ -17,7 +17,10 @@ import {
   showAllArchivedAgents,
 } from "../support/helpers/archived-agents";
 import { expectCommandCenterTab } from "../support/helpers/command-center";
-import { openCompactWorkspaceMenu } from "../support/helpers/compact-workspace-scripts";
+import {
+  openCompactWorkspaceMenu,
+  toolsMenuRow,
+} from "../support/helpers/compact-workspace-scripts";
 import { openFileExplorer, openFileFromExplorer } from "../support/helpers/file-explorer";
 import { gotoWorkspace, openNewTabMenuWithShortcut } from "../support/helpers/launcher";
 import { openAgentRoute } from "../support/helpers/mock-agent";
@@ -351,10 +354,11 @@ test.describe("compact phone tab recovery", () => {
       await backdrop.first().click({ position: { x: 20, y: 80 } });
       await expect(backdrop).toHaveCount(0);
       await openCompactWorkspaceMenu(page);
+      // Archived agents is a Workspace row of the chat menu; Reopen closed tab is on Tabs and tools.
+      await expect(page.getByRole("menuitem", { name: /^Archived agents/ })).toBeVisible();
+      await toolsMenuRow(page).click();
       const reopenRow = page.getByTestId("workspace-header-reopen-closed-tab");
-      const archivedRow = page.getByRole("menuitem", { name: /^Archived agents/ });
       await expect(reopenRow).toBeVisible();
-      await expect(archivedRow).toBeVisible();
       await reopenRow.click();
 
       await expectAgentArchivedState(workspace.client, agent.id, false);

@@ -4,11 +4,7 @@ import Pause from "lucide-react-native/icons/pause";
 import Play from "lucide-react-native/icons/play";
 import { withUnistyles } from "react-native-unistyles";
 import { formatUsd } from "@getpaseo/protocol/spend/schemas";
-import {
-  DropdownMenuHint,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@/components/ui/dropdown-menu";
+import { DropdownMenuHint, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/contexts/toast-context";
 import { useHostFeature } from "@/runtime/host-features";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -38,17 +34,22 @@ export function useSpendMenuChat(
   return useMemo(() => (agentId ? { serverId, agentId } : null), [agentId, serverId]);
 }
 
-/**
- * The top of a chat's ⋯ menu (owner decision Q282, Q283): what the chat spent today and this
- * week, and Pause after this turn / Resume. Nothing on hosts without `features.spend`.
- */
-export function ChatSpendMenuItems({ chat }: { chat: SpendMenuChat | null }): ReactElement | null {
-  const supported = useHostFeature(chat?.serverId, "spend");
-  if (!chat || !supported) return null;
-  return <ChatSpendMenuItemsContent chat={chat} />;
+/** Whether the chat menu offers Pause: only on hosts with `features.spend`. */
+export function useChatSpendMenuSupported(chat: SpendMenuChat | null): boolean {
+  return useHostFeature(chat?.serverId, "spend") && chat !== null;
 }
 
-function ChatSpendMenuItemsContent({ chat }: { chat: SpendMenuChat }): ReactElement {
+/**
+ * The top of a chat menu (owner decision Q282, Q283): what the chat spent today and this week,
+ * and Pause after this turn / Resume. Render it only when `useChatSpendMenuSupported` says so.
+ */
+export function ChatSpendMenuItems({
+  chat,
+  testID,
+}: {
+  chat: SpendMenuChat;
+  testID: (slug: string) => string;
+}): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
   const { reports } = useSpendReports([chat.serverId]);
@@ -79,15 +80,14 @@ function ChatSpendMenuItemsContent({ chat }: { chat: SpendMenuChat }): ReactElem
 
   return (
     <>
-      <DropdownMenuHint testID="workspace-header-spend">{line}</DropdownMenuHint>
+      <DropdownMenuHint testID={testID("spend")}>{line}</DropdownMenuHint>
       <DropdownMenuItem
-        testID={paused ? "workspace-header-resume-chat" : "workspace-header-pause-chat"}
+        testID={testID(paused ? "resume-chat" : "pause-chat")}
         leading={paused ? RESUME_ICON : PAUSE_ICON}
         onSelect={handleTogglePause}
       >
         {paused ? t("spend.resume") : t("spend.pause")}
       </DropdownMenuItem>
-      <DropdownMenuSeparator />
     </>
   );
 }

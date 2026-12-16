@@ -3515,6 +3515,11 @@ export const zhCN: TranslationResources = {
     updated: "更新于 {{time}} · 来自 {{host}}",
     fromHost: "来自 {{host}}",
   },
+  chatMenu: {
+    thisChat: "此聊天",
+    workspace: "工作区",
+    tabsAndTools: "标签页和工具",
+  },
   hiddenChats: {
     hide: "对智能体隐藏",
     show: "对智能体显示",

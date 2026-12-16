@@ -3382,7 +3382,6 @@ function WorkspaceScreenContent({
             normalizedServerId={normalizedServerId}
             normalizedWorkspaceId={normalizedWorkspaceId}
             scripts={compactHeaderScripts}
-            taskUrl={agentTaskUrl}
             currentBranchName={currentBranchName}
             showWorkspaceSetup={showWorkspaceSetup}
             showCreateBrowserTab={showCreateBrowserTab}
@@ -3404,7 +3403,6 @@ function WorkspaceScreenContent({
     },
     [
       activeSpendChat,
-      agentTaskUrl,
       renderWorkspaceTabSwitcher,
       explorerControls.inDesktopTitlebar,
       compactHeaderActions,

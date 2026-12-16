@@ -3606,6 +3606,11 @@ export const ar: TranslationResources = {
     updated: "آخر تحديث {{time}} · من {{host}}",
     fromHost: "من {{host}}",
   },
+  chatMenu: {
+    thisChat: "هذه الدردشة",
+    workspace: "مساحة العمل",
+    tabsAndTools: "علامات التبويب والأدوات",
+  },
   hiddenChats: {
     hide: "إخفاء عن الوكلاء",
     show: "إظهار للوكلاء",

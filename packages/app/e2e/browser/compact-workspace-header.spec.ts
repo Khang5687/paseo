@@ -9,12 +9,12 @@ import {
   closeCompactWorkspaceMenu,
   goBackInMenu,
   menuRow,
-  openCompactWorkspaceMenu,
   openRunningScriptPage,
   openScriptsPage,
   runScriptFromScriptsPage,
   scriptRow,
   scriptsMenuRow,
+  openToolsPage,
 } from "../support/helpers/compact-workspace-scripts";
 
 const labels = {
@@ -148,7 +148,7 @@ test("compact header menu runs, shows, and stops workspace scripts", async ({ pa
     await expectOpenTabCount(page, 1);
 
     await test.step("nothing running: the Scripts row has no value", async () => {
-      await openCompactWorkspaceMenu(page);
+      await openToolsPage(page);
       await expect(scriptsMenuRow(page)).toHaveAccessibleName("Scripts");
       await closeCompactWorkspaceMenu(page);
     });
@@ -156,7 +156,7 @@ test("compact header menu runs, shows, and stops workspace scripts", async ({ pa
     await test.step("a stopped script runs from the Scripts page into a terminal tab", async () => {
       await runScriptFromScriptsPage(page, "lint");
       await expectOpenTabCount(page, 2);
-      await openCompactWorkspaceMenu(page);
+      await openToolsPage(page);
       await expect(scriptsMenuRow(page)).toHaveAccessibleName(/^Scripts\s*lint$/);
       await closeCompactWorkspaceMenu(page);
     });
@@ -164,7 +164,7 @@ test("compact header menu runs, shows, and stops workspace scripts", async ({ pa
     await test.step("two running scripts are counted on the root row", async () => {
       await runScriptFromScriptsPage(page, "web");
       await expectOpenTabCount(page, 3);
-      await openCompactWorkspaceMenu(page);
+      await openToolsPage(page);
       await expect(scriptsMenuRow(page)).toHaveAccessibleName(/^Scripts\s*2 running$/);
       await closeCompactWorkspaceMenu(page);
     });

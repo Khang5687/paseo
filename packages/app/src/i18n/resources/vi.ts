@@ -3584,6 +3584,11 @@ export const vi: TranslationResources = {
     updated: "Cập nhật {{time}} · từ {{host}}",
     fromHost: "Từ {{host}}",
   },
+  chatMenu: {
+    thisChat: "Chat này",
+    workspace: "Workspace",
+    tabsAndTools: "Tab và công cụ",
+  },
   hiddenChats: {
     hide: "Ẩn khỏi agent",
     show: "Hiện cho agent",

@@ -105,6 +105,7 @@ test("focus mode only applies to the active workspace screen", async ({ page, wi
 async function exitFocusModeFromCompactHeader(page: Page) {
   await page.setViewportSize({ width: 400, height: 844 });
   await page.getByTestId("workspace-header-menu-trigger").click();
+  await page.getByTestId("workspace-header-tabs-and-tools").click();
   await page.getByRole("menuitem", { name: "Exit focus mode", exact: true }).click();
   await page.setViewportSize({ width: 1280, height: 900 });
 }
