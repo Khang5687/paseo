@@ -1,5 +1,6 @@
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
+import { gotoAppShell } from "../support/helpers/app";
 import { openProjectDirectoryWithHosts } from "../support/helpers/project-grouping";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
@@ -70,6 +71,13 @@ async function expectSettled(locator: Locator) {
       return before?.y === after?.y && before?.x === after?.x;
     })
     .toBe(true);
+}
+
+/** The project header test IDs in the order the sidebar list shows them. */
+async function projectHeaderOrder(page: Page): Promise<string[]> {
+  return page
+    .locator('[data-testid^="sidebar-project-row-"]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-testid") ?? ""));
 }
 
 function projectRowIcon(page: Page, projectViewKey: string) {
@@ -174,4 +182,96 @@ test("Change icon in a project menu sets the icon on every host of the project",
     await otherRepo.cleanup().catch(() => undefined);
     await secondary.close().catch(() => undefined);
   }
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("holding a project header opens its menu and does not drag it", async ({ page }) => {
+    test.setTimeout(180_000);
+    const firstRepo = await createTempGitRepo("change-icon-touch-first-");
+    const secondRepo = await createTempGitRepo("change-icon-touch-second-");
+    const client = await connectSeedClient();
+    const created: string[] = [];
+
+    try {
+      const first = await createProject(client, firstRepo.path, PROJECT_NAME, "First");
+      created.push(first.projectId);
+      const second = await createProject(client, secondRepo.path, OTHER_PROJECT_NAME, "Second");
+      created.push(second.projectId);
+      const projectRows = new Set(
+        [first, second].map(
+          (project) => `sidebar-project-row-${projectEquivalenceViewKey(project.projectKey)}`,
+        ),
+      );
+
+      // The phone layout starts on a chat screen; its menu button opens the sidebar.
+      await gotoAppShell(page);
+      await page.getByRole("button", { name: "Open menu", exact: true }).first().tap();
+      const shownOrder = async () =>
+        (await projectHeaderOrder(page)).filter((testID) => projectRows.has(testID));
+      await expect.poll(shownOrder, { timeout: 60_000 }).toHaveLength(2);
+      const orderBefore = await shownOrder();
+      const topHeader = page.getByTestId(orderBefore[0]);
+      const bottomHeader = page.getByTestId(orderBefore[1]);
+      await expect(bottomHeader).toBeInViewport();
+      const topBox = await topHeader.boundingBox();
+      const bottomBox = await bottomHeader.boundingBox();
+      if (!topBox || !bottomBox) throw new Error("project headers must be laid out");
+      const start = { x: topBox.x + topBox.width / 2, y: topBox.y + topBox.height / 2 };
+      const cdp = await page.context().newCDPSession(page);
+
+      // Hold and move: a phone row would lift after 180 ms. The header must stay put.
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await page.waitForTimeout(400);
+      const endY = bottomBox.y + bottomBox.height + 24;
+      for (let step = 1; step <= 10; step += 1) {
+        const y = start.y + ((endY - start.y) * step) / 10;
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: start.x, y }],
+        });
+        await page.waitForTimeout(30);
+      }
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(500);
+      expect(await shownOrder()).toEqual(orderBefore);
+
+      // Hold still: mobile Chrome turns the hold into a `contextmenu` event at the finger.
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await page.waitForTimeout(600);
+      await topHeader.evaluate((element, point) => {
+        element.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+            clientX: point.x,
+            clientY: point.y,
+            button: 2,
+          }),
+        );
+      }, start);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await cdp.detach();
+
+      const viewKey = orderBefore[0].slice("sidebar-project-row-".length);
+      const changeIconRow = page.getByTestId(`sidebar-project-menu-change-icon-${viewKey}`);
+      await expectSettled(changeIconRow);
+      await expect(page.getByTestId(`sidebar-project-menu-move-bottom-${viewKey}`)).toBeVisible();
+      await expect(page.getByTestId(`sidebar-project-menu-reorder-${viewKey}`)).toBeVisible();
+      await page.screenshot({
+        path: test.info().outputPath("project-change-icon-header-hold.png"),
+      });
+      await changeIconRow.tap();
+      await expect(page.getByTestId("project-edit-sheet")).toBeVisible();
+    } finally {
+      for (const projectId of created) {
+        await client.removeProject(projectId).catch(() => undefined);
+      }
+      await client.close().catch(() => undefined);
+      await firstRepo.cleanup().catch(() => undefined);
+      await secondRepo.cleanup().catch(() => undefined);
+    }
+  });
 });

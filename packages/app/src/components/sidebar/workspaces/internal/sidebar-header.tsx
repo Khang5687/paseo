@@ -38,6 +38,7 @@ import {
 import { sectionActionSlot } from "@/components/sidebar/sidebar-metrics";
 import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
 import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
+import { swallowTouchRelease } from "@/components/sidebar/swallow-touch-release";
 import { SidebarSectionHeader } from "@/components/sidebar/sidebar-section-header";
 import { useLongPressDragInteraction } from "@/components/sidebar/use-long-press-drag-interaction";
 import { WaitingRingIcon } from "@/components/status-ring/waiting";
@@ -57,6 +58,7 @@ import { getIsElectron, isWeb as platformIsWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
 import { getDesktopHost } from "@/desktop/host";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
+import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import type { StatusBucket } from "@/hooks/sidebar-status-view-model";
 import {
   useCanChangeProjectIcon,
@@ -318,10 +320,16 @@ function GroupHeaderWithMenu({
   const menuPages = useProjectSnoozeMenuPages(menu);
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
+  // Fork (owner Q497): on a touch screen a hold opens the project menu, so the header does not
+  // drag there; its Move to top, Move to bottom and Reorder projects… rows move the project. A
+  // mouse keeps the drag and opens the menu with a right click.
+  const { finePointer } = usePointerCapabilities();
+  const headerDragHandleProps = finePointer ? dragHandleProps : undefined;
+  const headerDrag = finePointer ? drag : undefined;
   // Fork: desktop rows carry a grip on hover or focus (docs/drag-reorder.md); the grip is then the
   // drag activator, which is what lets the keyboard pick the row up. Phone rows stay as they were.
   const { grip, rowActivatorRef } = sidebarRowGripParts({
-    dragHandleProps,
+    dragHandleProps: headerDragHandleProps,
     enabled: !isCompact,
     rowHovered: isHovered,
     dragging: isDragging,
@@ -332,7 +340,7 @@ function GroupHeaderWithMenu({
   });
 
   const interaction = useLongPressDragInteraction({
-    drag,
+    drag: headerDrag,
     menuController: null,
   });
   const {
@@ -340,7 +348,7 @@ function GroupHeaderWithMenu({
     tabIndex: _dragTabIndex,
     "aria-roledescription": _dragRoleDescription,
     ...dragAttributes
-  } = dragHandleProps?.attributes ?? {};
+  } = headerDragHandleProps?.attributes ?? {};
 
   const handlePress = useCallback(() => {
     if (interaction.didLongPressRef.current) {
@@ -387,22 +395,24 @@ function GroupHeaderWithMenu({
     <ContextMenu open={contextMenuOpen} onOpenChange={handleContextMenuOpenChange}>
       <View
         {...dragAttributes}
-        {...dragHandleProps?.listeners}
+        {...headerDragHandleProps?.listeners}
         ref={rowActivatorRef}
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
         <ContextMenuTrigger
-          enabledOnMobile={false}
           accessibilityRole="button"
           aria-expanded={!header.collapsed}
           style={rowStyle}
           highlightStyle={sidebarGroupStyles.headerPressed}
           onHighlightChange={setIsHighlighted}
-          onPressIn={interaction.handlePressIn}
-          onTouchMove={interaction.handleTouchMove}
-          onPressOut={interaction.handlePressOut}
+          onPressIn={headerDrag ? interaction.handlePressIn : undefined}
+          onTouchMove={headerDrag ? interaction.handleTouchMove : undefined}
+          onPressOut={headerDrag ? interaction.handlePressOut : undefined}
           onPress={handlePress}
+          // A phone browser opens the menu while the finger is still down; the lift must not
+          // click the sheet's backdrop and close it again.
+          onContextMenu={swallowTouchRelease}
           testID={header.testID}
         >
           <GroupHeaderBody

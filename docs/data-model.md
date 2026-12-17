@@ -557,7 +557,7 @@ project.
 
 Three ways in, all through `project.icon.set.request`: the editor in Project settings, the
 Change icon row in the sidebar's project menus (right-click the project header or chip; hold the
-chip on a phone), and `paseo project icon <picture>` (`--automatic` to go back; the project comes
+header or chip on a phone), and `paseo project icon <picture>` (`--automatic` to go back; the project comes
 from the current directory, or `--cwd <dir>` / `--project <id>`). None of them write a file into
 the repository. The icon is per host, but the sidebar shows a project's icon from the first host in
 its host order that has one, so Change icon writes to every connected host of the project; a host
@@ -567,7 +567,8 @@ Project settings edits the one host it is open on.
 To check it again: `e2e/browser/sidebar-project-change-icon.spec.ts` (from `packages/app`) sets an
 icon through Change icon on a project that lives on two hosts, checks both hosts store it and the
 sidebar draws it, then goes back to automatic from the chip menu at 390×844
-(`project-change-icon-compact.png` in its output folder). For the CLI, start a daemon with its own
+(`project-change-icon-compact.png` in its output folder), then, with touch input, holds the project
+header and checks its menu opens and the header does not drag. For the CLI, start a daemon with its own
 `PASEO_HOME` and `PASEO_LISTEN`, run `paseo --home <home> project create` in a repository, then
 `paseo --home <home> project icon <png>` from a subfolder: `projects/icons/` in that home gets one
 file, `git status` in the repository stays clean, and `--automatic` removes the file.
