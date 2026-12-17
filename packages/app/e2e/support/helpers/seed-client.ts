@@ -21,6 +21,7 @@ export interface SeedWorkspaceDescriptor {
 interface SeedProjectDescriptor {
   projectId: string;
   projectKey?: string;
+  projectCustomIconRevision?: string | null;
 }
 
 /**

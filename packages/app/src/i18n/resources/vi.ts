@@ -1747,6 +1747,8 @@ export const vi: TranslationResources = {
         openSettings: "Mở cài đặt dự án",
         openNewWindow: "Mở trong cửa sổ mới",
         openNewWindowFailed: "Không mở được cửa sổ mới",
+        changeIcon: "Đổi biểu tượng",
+        changeIconNoHost: "Không có máy chủ nào của dự án này đang kết nối",
         openFolder: "Mở trong trình quản lý tệp",
         openFolderFailed: "Không mở được thư mục",
         remove: "Gỡ dự án",

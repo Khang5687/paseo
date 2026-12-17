@@ -314,6 +314,10 @@ function ProjectSettingsBody({
       selectedHost.projectName,
     ],
   );
+  const editTargets = useMemo(
+    () => [{ projectId: selectedHost.projectId, client }],
+    [client, selectedHost.projectId],
+  );
   const loadedConfig: PaseoConfigRaw | null = data?.ok ? (data.config ?? {}) : null;
   const loadedRevision: PaseoConfigRevision | null = data?.ok ? data.revision : null;
   const hasUncommittedWorktreeSetupChanges =
@@ -364,10 +368,8 @@ function ProjectSettingsBody({
         key={`${selectedHost.serverId}:${selectedHost.projectId}:${editSessionId}`}
         visible={isEditSheetOpen}
         onClose={closeEditSheet}
-        serverId={selectedHost.serverId}
-        projectId={selectedHost.projectId}
+        targets={editTargets}
         projectViewKey={project.viewKey}
-        client={client}
         supportsCustomIcon={supportsCustomIcon}
         snapshot={editSnapshot}
       />

@@ -96,6 +96,26 @@ export function projectIconForViewKey(
   return iconByProjectViewKey.get(projectViewKey) ?? null;
 }
 
+function iconTargetKey(target: Pick<ProjectIconTarget, "serverId" | "projectId">): string {
+  return `${target.serverId}:${target.projectId}`;
+}
+
+/**
+ * A project placed on several hosts may have its icon on one host only (a folder not pulled yet,
+ * a host asleep). The first target with an icon wins, in target order.
+ */
+export function resolveProjectIconsByView(
+  targets: readonly ProjectIconTarget[],
+  iconByTarget: ReadonlyMap<string, string | null>,
+): Map<string, string | null> {
+  const byProject = new Map<string, string | null>();
+  for (const target of targets) {
+    if (byProject.get(target.projectViewKey)) continue;
+    byProject.set(target.projectViewKey, iconByTarget.get(iconTargetKey(target)) ?? null);
+  }
+  return byProject;
+}
+
 export function stabilizeProjectIconMap(
   previous: Map<string, string | null> | null,
   next: Map<string, string | null>,
@@ -120,7 +140,7 @@ export function useProjectIcons(input: {
     const unique = new Map<string, ProjectIconTarget>();
     for (const project of input.projects) {
       if (!project.serverId || !project.projectId || !project.iconWorkingDir.trim()) continue;
-      unique.set(`${project.serverId}:${project.projectId}`, project);
+      unique.set(iconTargetKey(project), project);
     }
     return Array.from(unique.values());
   }, [input.projects]);
@@ -151,16 +171,9 @@ export function useProjectIcons(input: {
   return useMemo(() => {
     const byTarget = new Map<string, string | null>();
     requests.forEach((request, index) => {
-      byTarget.set(`${request.serverId}:${request.projectId}`, data[index] ?? null);
+      byTarget.set(iconTargetKey(request), data[index] ?? null);
     });
-
-    const byProject = new Map<string, string | null>();
-    for (const project of input.projects) {
-      byProject.set(
-        project.projectViewKey,
-        byTarget.get(`${project.serverId}:${project.projectId}`) ?? null,
-      );
-    }
+    const byProject = resolveProjectIconsByView(input.projects, byTarget);
     const stabilized = stabilizeProjectIconMap(previousResultRef.current, byProject);
     previousResultRef.current = stabilized;
     return stabilized;
