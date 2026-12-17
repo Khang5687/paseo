@@ -83,6 +83,16 @@ export interface DesktopNotificationBridge {
   ) => Promise<boolean>;
 }
 
+export type DesktopCleanShotOpenResult =
+  | { status: "opened" }
+  | { status: "not-found" }
+  | { status: "failed"; message: string };
+
+export interface DesktopCaptureBridge {
+  /** Opens CleanShot X's area picker (macOS only). */
+  openCleanShot?: () => Promise<DesktopCleanShotOpenResult>;
+}
+
 export interface DesktopOpenerBridge {
   openUrl?: (url: string) => Promise<void>;
   listAllowedProtocols?: () => Promise<string[]>;
@@ -153,6 +163,8 @@ export interface DesktopWindowBridge {
     handler: (event: TEvent) => void,
   ) => Promise<() => void> | (() => void);
   setBadgeCount?: (count?: number) => Promise<void>;
+  /** Fires with `{ focused }` when the OS window loses or gets focus. */
+  onFocusChanged?: (handler: (event: unknown) => void) => () => void;
   onDragDropEvent?: <TEvent = unknown>(
     handler: (event: TEvent) => void,
   ) => Promise<() => void> | (() => void);
@@ -308,6 +320,7 @@ export interface DesktopHostBridge {
   dialog?: DesktopDialogBridge;
   files?: DesktopFilesBridge;
   notification?: DesktopNotificationBridge;
+  capture?: DesktopCaptureBridge;
   opener?: DesktopOpenerBridge;
   editor?: DesktopEditorBridge;
   webUtils?: DesktopWebUtilsBridge;

@@ -231,6 +231,23 @@ export function setupWindowResizeEvents(win: BrowserWindow): void {
 }
 
 /**
+ * Tells the renderer when the OS window loses or gets focus. The renderer's own `window` blur also
+ * fires when focus moves into a `<webview>`, so it cannot tell another app taking focus apart from
+ * a click in the browser pane.
+ */
+export function setupWindowFocusEvents(win: BrowserWindow): void {
+  const notifyFocus = (focused: boolean) => {
+    if (win.isDestroyed() || win.webContents.isDestroyed()) {
+      return;
+    }
+    win.webContents.send("paseo:window:focus-changed", { focused });
+  };
+
+  win.on("focus", () => notifyFocus(true));
+  win.on("blur", () => notifyFocus(false));
+}
+
+/**
  * Persist the window's size/position/maximized state so it can be restored on
  * the next launch. Debounces disk writes on resize/move, writes immediately on
  * maximize/unmaximize, and flushes synchronously on close so the final state

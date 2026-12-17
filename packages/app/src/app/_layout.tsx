@@ -45,6 +45,7 @@ import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AppearanceProvider, useContributedThemes } from "@/appearance/provider";
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
 import { SkinBackdrop } from "@/skins";
+import { PlainCaptureHost } from "@/plain-capture";
 import { CommandCenter } from "@/command-center/command-center";
 import { WorkspaceSwitcherHud } from "@/workspace-switcher";
 import { CommandCenterRootActions } from "@/command-center/root-registration";
@@ -578,6 +579,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <LegacyAgentSkillsMigration />
         <WorktreeSetupCalloutSource />
         <CommandCenterRootActions />
+        <PlainCaptureHost />
         <CommandCenterWorkspaceActions />
         <PluginCommandCenterActions />
         <PluginNeedsYouCounters />

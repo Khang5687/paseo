@@ -3,6 +3,7 @@ import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import Camera from "lucide-react-native/icons/camera";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
 import Copy from "lucide-react-native/icons/copy";
 import Folder from "lucide-react-native/icons/folder";
@@ -28,6 +29,7 @@ import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { isPlainCaptureSupported, PLAIN_CAPTURE_ACTION_ID } from "@/plain-capture";
 import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
@@ -72,6 +74,7 @@ const ThemedArrowLeftRight = withUnistyles(ArrowLeftRight, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const BrowserHostCopyIcon = getCommandCenterIcon(Copy);
+const PlainCaptureIcon = getCommandCenterIcon(Camera);
 const ThemeIcon = getCommandCenterIcon(Palette);
 
 function PlusIcon({ size }: CommandCenterIconProps) {
@@ -348,6 +351,27 @@ export function CommandCenterRootActions() {
           subtitle: browserHostLabel,
           sectionTitle: t("shell.commandCenter.actions"),
           icon: BrowserHostCopyIcon,
+        },
+      });
+    }
+
+    if (isPlainCaptureSupported()) {
+      availableActions.push({
+        id: "plain-capture",
+        group: "actions",
+        groupRank: 0,
+        rank: 9.5,
+        keywords: ["screenshot", "capture", "cleanshot", "plain", "background", "skin"],
+        visibility: "query",
+        run: () => {
+          actionRegistry.dispatch(PLAIN_CAPTURE_ACTION_ID);
+        },
+        presentation: {
+          kind: "action",
+          title: t("settings.shortcuts.help.plainCapture"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: PlainCaptureIcon,
+          shortcutKeys: shortcutKeys(PLAIN_CAPTURE_ACTION_ID),
         },
       });
     }

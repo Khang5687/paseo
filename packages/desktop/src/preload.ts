@@ -86,6 +86,15 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
           ipcRenderer.removeListener("paseo:window:resized", listener);
         };
       },
+      onFocusChanged: (handler: EventHandler): (() => void) => {
+        const listener = (_ipcEvent: Electron.IpcRendererEvent, payload: unknown) => {
+          handler(payload);
+        };
+        ipcRenderer.on("paseo:window:focus-changed", listener);
+        return () => {
+          ipcRenderer.removeListener("paseo:window:focus-changed", listener);
+        };
+      },
       setBadgeCount: (count?: number) => ipcRenderer.invoke("paseo:window:setBadgeCount", count),
     }),
   },
@@ -105,6 +114,9 @@ contextBridge.exposeInMainWorld("paseoDesktop", {
     isSupported: () => ipcRenderer.invoke("paseo:notification:isSupported"),
     sendNotification: (payload: { title: string; body?: string; data?: Record<string, unknown> }) =>
       ipcRenderer.invoke("paseo:notification:send", payload),
+  },
+  capture: {
+    openCleanShot: () => ipcRenderer.invoke("paseo:capture:openCleanShot"),
   },
   opener: {
     openUrl: (url: string) => ipcRenderer.invoke("paseo:opener:openUrl", url),

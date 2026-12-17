@@ -1,5 +1,6 @@
 export * from "./types";
 export { SkinBackdrop } from "./backdrop";
+export { setSkinArtHidden } from "./art-hidden";
 export { useSkinPreferences, useSkinRenderState } from "./active";
 export { useSkinCatalog } from "./catalog";
 export { useSkinThumbnail } from "./thumbnails";

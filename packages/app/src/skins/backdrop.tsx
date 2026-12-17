@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import { Image } from "expo-image";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { usePrefersMoreContrast, useReduceMotion } from "./accessibility";
+import { useSkinArtHidden } from "./art-hidden";
 import { useActiveSkin } from "./active";
 import { useRefreshSelectedPluginSkins } from "./catalog";
 import { computeArtLimit } from "./contrast";
@@ -17,6 +18,7 @@ const FADE_MS = 220;
 // Static layout only: Reanimated views must not take Unistyles styles.
 const layout = StyleSheet.create({
   fill: { ...StyleSheet.absoluteFill },
+  hiddenFill: { ...StyleSheet.absoluteFill, opacity: 0 },
 });
 
 interface ShownSkin {
@@ -40,6 +42,7 @@ export function SkinBackdrop() {
   const scheme = useActiveSkinScheme();
   const { state, metadata, images } = useActiveSkin(scheme);
   const [shown, setShown] = useState<ShownSkin | null>(null);
+  const artHidden = useSkinArtHidden();
   useRefreshSelectedPluginSkins();
 
   useEffect(() => {
@@ -48,7 +51,13 @@ export function SkinBackdrop() {
   }, [state, metadata, images]);
 
   if (!shown) return null;
-  return <ThemedSkinArt metadata={shown.metadata} images={shown.images} />;
+  // Hiding is instant and skips the fade, so a screenshot taken a frame later has no art in it.
+  // The canvases stay transparent, so the root `surface0` fill shows: the theme's own background.
+  return (
+    <View pointerEvents="none" style={artHidden ? layout.hiddenFill : layout.fill}>
+      <ThemedSkinArt metadata={shown.metadata} images={shown.images} />
+    </View>
+  );
 }
 
 /**
