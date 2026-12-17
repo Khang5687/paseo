@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { openProjectDirectoryWithHosts } from "../support/helpers/project-grouping";
 import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
@@ -41,6 +42,34 @@ async function customIconRevision(client: SeedDaemonClient, projectId: string) {
     listed.projects.find((project) => project.projectId === projectId)?.projectCustomIconRevision ??
     null
   );
+}
+
+/** Waits for a menu row to finish its open animation, so a screenshot shows the whole menu. */
+async function expectSettled(locator: Locator) {
+  await expect(locator).toBeInViewport({ ratio: 1 });
+  await expect
+    .poll(() =>
+      locator.evaluate((element) => {
+        let opacity = 1;
+        for (let node: Element | null = element; node; node = node.parentElement) {
+          opacity *= Number(getComputedStyle(node).opacity);
+        }
+        return opacity;
+      }),
+    )
+    .toBe(1);
+  await expect
+    .poll(async () => {
+      const before = await locator.boundingBox();
+      await locator.page().evaluate(() => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        requestAnimationFrame(() => resolve());
+        return promise;
+      });
+      const after = await locator.boundingBox();
+      return before?.y === after?.y && before?.x === after?.x;
+    })
+    .toBe(true);
 }
 
 function projectRowIcon(page: Page, projectViewKey: string) {
@@ -98,7 +127,10 @@ test("Change icon in a project menu sets the icon on every host of the project",
 
     // Desktop: right-click the project header.
     await page.getByTestId(`sidebar-project-row-${viewKey}`).click({ button: "right" });
-    await page.getByTestId(`sidebar-project-menu-change-icon-${viewKey}`).click();
+    const headerRow = page.getByTestId(`sidebar-project-menu-change-icon-${viewKey}`);
+    await expectSettled(headerRow);
+    await page.screenshot({ path: test.info().outputPath("project-change-icon-header-menu.png") });
+    await headerRow.click();
     const sheet = page.getByTestId("project-edit-sheet");
     await expect(sheet).toBeVisible();
     await page.getByTestId("project-edit-image-url").fill(ICON_URL);
@@ -118,9 +150,13 @@ test("Change icon in a project menu sets the icon on every host of the project",
     const chip = page.getByTestId(`sidebar-project-chip-item-${viewKey}`);
     await expect(chip).toBeVisible();
     await chip.click({ button: "right" });
-    await page.getByTestId(`sidebar-project-chip-change-icon-${viewKey}`).click();
+    const changeIconRow = page.getByTestId(`sidebar-project-chip-change-icon-${viewKey}`);
+    await expectSettled(changeIconRow);
+    await page.screenshot({ path: test.info().outputPath("project-change-icon-chip-menu.png") });
+    await changeIconRow.click();
     await expect(sheet).toBeVisible();
     await page.getByTestId("project-edit-use-automatic").click();
+    await expectSettled(page.getByTestId("project-edit-save"));
     await page.screenshot({ path: test.info().outputPath("project-change-icon-compact.png") });
     await page.getByTestId("project-edit-save").click();
     await expect(sheet).toBeHidden({ timeout: 30_000 });
