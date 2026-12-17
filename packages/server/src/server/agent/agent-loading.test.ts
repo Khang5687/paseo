@@ -5,7 +5,12 @@ import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentNotFoundError, ensureAgentLoaded, loadAgentHistory } from "./agent-loading.js";
+import {
+  AgentNotFoundError,
+  ensureAgentLoaded,
+  loadAgentHistory,
+  readHistoryInBackground,
+} from "./agent-loading.js";
 import { startAgentRun } from "./agent-prompt.js";
 import { AgentStorage } from "./agent-storage.js";
 import type {
@@ -586,4 +591,99 @@ test.each(["mode", "thinking", "rewind"])(
     }
   },
   30000,
+);
+
+test.each([
+  ["a timeline read", loadAgentHistory],
+  ["a load", ensureAgentLoaded],
+] as const)(
+  "a background history read leaves open a chat the owner opens meanwhile (%s)",
+  async (_open, openChat) => {
+    const root = await mkdtemp(path.join(tmpdir(), "agent-loading-background-read-"));
+    const logger = createTestLogger();
+    const storage = new AgentStorage(path.join(root, "agents"), logger);
+    const baseClient = createTestAgentClients().codex;
+    if (!baseClient) {
+      throw new Error("expected Codex test client");
+    }
+    let holdResume: { started: () => void; release: Promise<void> } | null = null;
+    const client: AgentClient = {
+      provider: baseClient.provider,
+      capabilities: baseClient.capabilities,
+      createSession: async (config: AgentSessionConfig, launchContext?: AgentLaunchContext) =>
+        await baseClient.createSession(config, launchContext),
+      resumeSession: async (
+        handle: AgentPersistenceHandle,
+        overrides?: Partial<AgentSessionConfig>,
+        launchContext?: AgentLaunchContext,
+      ) => {
+        const hold = holdResume;
+        if (hold) {
+          hold.started();
+          await hold.release;
+        }
+        return await baseClient.resumeSession(handle, overrides, launchContext);
+      },
+      fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+      isAvailable: async () => await baseClient.isAvailable(),
+    };
+    const aloneId = "00000000-0000-4000-8000-000000000701";
+    const openedId = "00000000-0000-4000-8000-000000000702";
+    const managers: AgentManager[] = [];
+    function startDaemon(): AgentManager {
+      const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+      managers.push(manager);
+      return manager;
+    }
+
+    try {
+      const first = startDaemon();
+      for (const agentId of [aloneId, openedId]) {
+        await first.createAgent({ provider: "codex", cwd: root }, agentId, {
+          workspaceId: "workspace-a",
+        });
+        await first.closeAgent(agentId);
+      }
+      await first.flush();
+      await storage.flush();
+
+      // A restarted daemon has none of these chats' history, so reading one loads its runtime.
+      const manager = startDaemon();
+      const deps = { agentManager: manager, agentStorage: storage, logger };
+
+      // Nobody else asks for the chat: the read closes the runtime it loaded.
+      await readHistoryInBackground(aloneId, { ...deps, purpose: "history" });
+      expect(manager.getAgent(aloneId)).toBeNull();
+      expect(await manager.hasStoredHistory(aloneId)).toBe(true);
+
+      // The owner opens the chat while the read still holds it.
+      let started!: () => void;
+      const resumeStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let release!: () => void;
+      holdResume = {
+        started,
+        release: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+      const read = readHistoryInBackground(openedId, { ...deps, purpose: "history" });
+      await resumeStarted;
+      const opened = openChat(openedId, deps);
+      release();
+      await Promise.all([read, opened]);
+
+      expect(manager.getAgent(openedId)).toMatchObject({ id: openedId });
+    } finally {
+      for (const manager of managers) {
+        for (const agentId of [aloneId, openedId]) {
+          await manager.closeAgent(agentId).catch(() => undefined);
+        }
+        await manager.flush().catch(() => undefined);
+      }
+      await storage.flush().catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
 );

@@ -29,8 +29,9 @@ Work runs in 20 ms slices on the daemon's event loop, saved batch by batch, so a
 
 ## Old chats
 
-Chats from before the timeline owned history have none in `paseo.db`. Once the index is caught up, the daemon reads those in one at a time, newest first, through the same path as opening the chat (`loadAgentHistory`), and closes the runtime again. Rules:
+Chats from before the timeline owned history have none in `paseo.db`. Once the index is caught up, the daemon reads those in one at a time, newest first, through the same path as opening the chat (`readHistoryInBackground` in `agent/agent-loading.ts`), and closes the runtime again. Rules:
 
+- a chat that anything else opens or loads while the read holds it (the owner opening it, a prompt, a tool) stays open; so does one that was already loaded;
 - only Claude, Codex and OMP, whose history is read from local files at no token cost;
 - only while no agent is running or starting, and at most one chat every 2 s;
 - each chat is tried once (`message_search_backfill`); a failure is logged and counted as read;
