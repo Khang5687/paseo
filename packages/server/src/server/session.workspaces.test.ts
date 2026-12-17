@@ -5236,6 +5236,7 @@ test("workspace updates stay scoped to the matching cwd", async () => {
     filter: undefined,
     subscribe: { subscriptionId: "sub-dedup" },
   });
+  await flushWorkspaceUpdateBackgroundWork();
   session.buildWorkspaceDescriptorMap = async () =>
     new Map([
       [
@@ -8833,6 +8834,7 @@ test("workspace mutation handling does not let a delayed upsert recreate an arch
     }),
   });
   try {
+    session.workspaceObservation.touchWorkspace(workspace.workspaceId);
     await session.handleMessage({
       type: "fetch_workspaces_request",
       requestId: "req-fetch-workspaces-subscribe",
@@ -9163,6 +9165,7 @@ test("workspace mutation handling drops queued observer sync after session clean
   });
 
   try {
+    session.workspaceObservation.touchWorkspace(firstWorkspace.workspaceId);
     await session.handleMessage({
       type: "fetch_workspaces_request",
       requestId: "req-fetch-workspaces-cleanup-subscribe",
@@ -11878,6 +11881,7 @@ test.each([
     });
 
     try {
+      session.workspaceObservation.touchWorkspace(foreground.workspaceId);
       await session.handleMessage({
         type: "fetch_workspaces_request",
         requestId: "initial",
@@ -12625,7 +12629,7 @@ test("fetch_workspaces_request pre-filters without building unrelated descriptor
   }
 });
 
-test("reconcileWorkspaceGitObservers orders active workspaces by priority and excludes background and expired idle workspaces", async () => {
+test("reconcileWorkspaceGitObservers live-watches only active workspaces and one-shot hydrates remaining foreground workspaces in priority order", async () => {
   const nowMs = Date.now();
   const isoAgo = (ms: number) => new Date(nowMs - ms).toISOString();
   const hourMs = 60 * 60_000;
@@ -12701,7 +12705,10 @@ test("reconcileWorkspaceGitObservers orders active workspaces by priority and ex
   ];
 
   const registerOrder: string[] = [];
+  const oneShotOrder: string[] = [];
+  const workspaceRuntimeStore = createWorkspaceRuntimeStore();
   const session = createSessionForWorkspaceTests({
+    workspaceRuntimeStore,
     projectRegistry: {
       initialize: async () => {},
       existsOnDisk: async () => true,
@@ -12729,6 +12736,12 @@ test("reconcileWorkspaceGitObservers orders active workspaces by priority and ex
       registerWorkspace: ({ cwd }) => {
         registerOrder.push(path.basename(cwd));
         return { unsubscribe: () => {} };
+      },
+      getSnapshot: async (cwd) => {
+        oneShotOrder.push(path.basename(cwd));
+        const snapshot = createWorkspaceRuntimeSnapshot(cwd);
+        workspaceRuntimeStore.set(snapshot);
+        return snapshot;
       },
     }),
   });
@@ -12782,13 +12795,19 @@ test("reconcileWorkspaceGitObservers orders active workspaces by priority and ex
       subscribe: {},
     });
 
-    expect(registerOrder).toEqual([
-      "pinned-done",
-      "needs-input-old",
-      "running-mid",
-      "done-recent-msg",
-      "newest-done",
-    ]);
+    // Mode 1 (live watch): only foreground running workspace; background and idle stay unwatched.
+    expect(registerOrder).toEqual(["running-mid"]);
+
+    // Mode 2 (one-shot refresh): all remaining foreground workspaces hydrate in exact priority order.
+    await vi.waitFor(() =>
+      expect(oneShotOrder).toEqual([
+        "needs-input-old",
+        "pinned-done",
+        "done-recent-msg",
+        "newest-done",
+        "oldest-done",
+      ]),
+    );
   } finally {
     await session.cleanup();
   }
