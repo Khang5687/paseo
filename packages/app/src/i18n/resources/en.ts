@@ -2749,6 +2749,7 @@ export const en = {
       endVoice: "End voice. The agent keeps working",
       black: "Turn the screen black while voice keeps running",
     },
+    sayOverToSend: "Say 'over' to send",
     blackScreen: {
       button: "Black",
       wake: "Black screen. Double-tap to wake",

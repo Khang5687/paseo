@@ -1853,6 +1853,11 @@ export class Session {
               },
             );
           },
+          saveSpokenDraft: async (agentId, text) => {
+            if (!this.agentDrafts) throw new Error("This host does not keep drafts.");
+            const saved = await this.agentDrafts.appendText(agentId, { text, clientId: "voice" });
+            if (!saved) throw new Error(`Agent not found: ${agentId}`);
+          },
           interruptAgentIfRunning: (agentId) => this.interruptAgentIfRunning(agentId),
           hasActiveAgentRun: (agentId) => this.hasActiveAgentRun(agentId),
           waitForAgentIdle: (agentId, signal) => this.waitForAgentIdle(agentId, signal),

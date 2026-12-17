@@ -6,8 +6,9 @@ import { DEFAULT_ELEVENLABS_BASE_URL, firstString } from "./config.js";
 export const DEFAULT_ELEVENLABS_STT_MODEL = "scribe_v3_live";
 
 /**
- * Words Scribe should expect: names and terms of the owner's work that general speech models
- * get wrong. A site's `keyterms` are added to these.
+ * Words Scribe should expect: the spoken send word "over" (`send-words.ts`), and names and terms
+ * of the owner's work that general speech models get wrong. A site's `keyterms` are added to
+ * these.
  */
 export const DEFAULT_ELEVENLABS_KEYTERMS: readonly string[] = [
   "Paseo",
@@ -24,6 +25,7 @@ export const DEFAULT_ELEVENLABS_KEYTERMS: readonly string[] = [
   "Codex",
   "APK",
   "daemon",
+  "over",
 ];
 
 // The realtime API's limits (keyterm prompting docs, checked 2026-12-13): at most 100 keyterms

@@ -14,14 +14,25 @@ export function parseVoiceSendMode(value: unknown): VoiceSendMode {
   return value === "over" ? "over" : "auto";
 }
 
-// "over" as the last word: a word boundary before it, nothing but punctuation after it. Commas
-// and dashes in front of it go with it; a full stop stays with the sentence it ends.
-const TRAILING_OVER =
-  /^([\s\S]*?)[\s,;:\u2013\u2014-]*(?<![\p{L}\p{N}'\u2019])over[\s.!?,;:\u2026]*$/iu;
+/**
+ * "over" and what speech-to-text wrote for it: on earbuds Parakeet heard three spoken "over"s as
+ * "Oba Ober Ober" (voice trace 2026-12-17). Only words that are not English words of their own,
+ * so a sentence that really ends on one is rare. A regex source, matched case-insensitively.
+ */
+export const OVER_WORD = "(?:over|ober|oba|ova)";
+
+// "over" as the last word: a word boundary before it, nothing but punctuation after it. Said
+// twice ("Oba Ober.") both go. Commas and dashes in front of it go with it; a full stop stays
+// with the sentence it ends.
+const TRAILING_OVER = new RegExp(
+  `^([\\s\\S]*?)[\\s,;:\\u2013\\u2014-]*(?<![\\p{L}\\p{N}'\\u2019])(?:${OVER_WORD}[\\s.!?,;:\\u2026]*)+$`,
+  "iu",
+);
 
 /**
- * Splits off a closing "over". `over` is true only when "over" is the last word of the
- * utterance; "go over the plan", "overall" and "hangover" stay plain text.
+ * Splits off a closing "over" (or a mishearing of it, `OVER_WORD`). `over` is true only when it
+ * is the last word of the utterance; "go over the plan", "overall", "cover" and "hangover" stay
+ * plain text.
  */
 export function takeOverWord(transcript: string): { over: boolean; text: string } {
   const trimmed = transcript.trim();

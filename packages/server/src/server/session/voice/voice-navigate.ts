@@ -11,6 +11,7 @@ import {
   wordsOf,
   type VoiceHostMatch,
 } from "@getpaseo/protocol/voice/chat-match";
+import { OVER_WORD } from "./send-words.js";
 import { prepareTextForSpeech } from "./speech-text.js";
 import { spokenOrdinalIndex } from "./spoken-question.js";
 
@@ -76,7 +77,7 @@ export const NO_PREVIOUS_CHAT_SPEECH = "No previous chat.";
 export const NO_MACHINE_SPEECH = "No machine called that.";
 
 const LEAD_WORDS = /^(?:(?:ok|okay|hey|please|now|and|so) )+/;
-const TRAIL_WORDS = /(?: (?:please|now|over))+$/;
+const TRAIL_WORDS = new RegExp(`(?: (?:please|now|${OVER_WORD}))+$`);
 const GO_TO = /^(?:go|switch|jump|take me) to (?:the )?(.+)$/;
 const LIST_CHATS =
   /^(?:list|show|which|what)(?: are)?(?: the| my| all)?(?: the)? chats?(?: are (?:there|open)| do i have| in this project)?$/;

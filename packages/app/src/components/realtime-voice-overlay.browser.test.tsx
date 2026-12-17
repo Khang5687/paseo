@@ -17,12 +17,14 @@ void i18n;
 const voice = vi.hoisted(() => ({
   listenState: null as VoiceListenView | null,
   liveText: "",
+  waitingForOver: false,
 }));
 
 vi.mock("@/contexts/voice-context", () => ({
   useVoice: () => ({
     listenState: voice.listenState,
     liveText: voice.liveText,
+    waitingForOver: voice.waitingForOver,
     phase: "listening",
     wake: () => {},
   }),
@@ -77,6 +79,7 @@ afterEach(() => {
   largeText = null;
   voice.listenState = null;
   voice.liveText = "";
+  voice.waitingForOver = false;
 });
 
 async function mountBar(screenWidth: number, fontScale: number): Promise<HTMLElement> {
@@ -189,6 +192,24 @@ describe("voice bar at phone width", () => {
       });
     }
   }
+
+  it("says how to send while words wait for 'over', with every button still in reach", async () => {
+    voice.waitingForOver = true;
+    voice.listenState = { state: "listening", mode: "always", endsAt: null };
+    const bar = await mountBar(360, 1.3);
+    expectFits(bar);
+    const hint = rectOf(bar, '[data-testid="realtime-voice-say-over"]');
+    expect(inside(hint, bar.getBoundingClientRect())).toBe(true);
+    expect(bar.textContent).toContain("Say 'over' to send");
+  });
+
+  it("shows the live words instead of the 'over' hint while he talks", async () => {
+    voice.waitingForOver = true;
+    voice.liveText = LONG_TALK;
+    const bar = await mountBar(390, 1);
+    expect(bar.querySelector('[data-testid="realtime-voice-say-over"]')).toBeNull();
+    expect(bar.querySelector('[data-testid="realtime-voice-live-text"]')).not.toBeNull();
+  });
 
   it("shows the sleeping state in the meter row with every button still in reach", async () => {
     voice.listenState = { state: "waiting_for_wake", mode: "wake", endsAt: null };

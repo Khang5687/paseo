@@ -3068,6 +3068,8 @@ export class VoiceAssistantWebSocketServer {
         voiceLiveText: true,
         // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
         voiceAlerts: true,
+        // COMPAT(voiceWaitingOver): fork, remove gate after 2027-12-01.
+        voiceWaitingOver: true,
         // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
         ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.

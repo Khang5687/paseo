@@ -2745,6 +2745,7 @@ export const ja: TranslationResources = {
       endVoice: "音声を終了。エージェントは作業を続けます",
       black: "音声を続けたまま画面を黒にする",
     },
+    sayOverToSend: "「over」と言うと送信",
     blackScreen: {
       button: "黒画面",
       wake: "黒画面。ダブルタップで戻ります",

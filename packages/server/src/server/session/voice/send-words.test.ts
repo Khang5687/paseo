@@ -15,6 +15,31 @@ describe("takeOverWord", () => {
     expect(takeOverWord(transcript)).toEqual({ over: true, text });
   });
 
+  // What Parakeet wrote for a spoken "over" on earbuds (voice trace 2026-12-17).
+  test.each([
+    ["Oba Ober.", ""],
+    ["Ober", ""],
+    ["Oba.", ""],
+    ["Reboot the Omen, ober.", "Reboot the Omen"],
+    ["Reboot the Omen. Oba.", "Reboot the Omen."],
+    ["Ship it, ova!", "Ship it"],
+    ["Fix it. Over over.", "Fix it."],
+  ])("the misheard %j ends the message as %j", (transcript, text) => {
+    expect(takeOverWord(transcript)).toEqual({ over: true, text });
+  });
+
+  test.each([
+    "Put it under the cover.",
+    "Moreover",
+    "It is a takeover",
+    "Oberon is the moon.",
+    "The Ober team called.",
+    "Oba what",
+    "Oh well.",
+  ])("the ending word in %j does not send", (transcript) => {
+    expect(takeOverWord(transcript)).toEqual({ over: false, text: transcript.trim() });
+  });
+
   test.each([
     "Let's go over the plan.",
     "Go over the plan first",

@@ -3,19 +3,27 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   CANCELLED_SPEECH,
   NOTHING_TO_CANCEL_SPEECH,
+  OVER_REMINDER_MS,
   VOICE_SEND_HOLD_MS,
   VoiceSendGate,
   WORD_HOLD_MS,
 } from "./send-gate.js";
 import type { VoiceSendMode } from "./send-words.js";
 
-function createGate(initialMode: VoiceSendMode = "auto", options: { smartEnd?: boolean } = {}) {
+function createGate(
+  initialMode: VoiceSendMode = "auto",
+  options: { smartEnd?: boolean; draftFails?: boolean } = {},
+) {
   let mode = initialMode;
   const smartEnd = options.smartEnd ?? false;
   const sent: string[] = [];
   const spoken: string[] = [];
   const shortWord: boolean[] = [];
   const traces: string[] = [];
+  const traceLines: { event: string; fields?: Record<string, unknown> }[] = [];
+  const drafts: string[] = [];
+  const waitingForOver: boolean[] = [];
+  let reminders = 0;
   let cues = 0;
   const gate = new VoiceSendGate({
     getMode: () => mode,
@@ -31,14 +39,29 @@ function createGate(initialMode: VoiceSendMode = "auto", options: { smartEnd?: b
     onSendError: (error) => {
       throw error;
     },
-    trace: (event) => traces.push(event),
+    saveDraft: async (text) => {
+      if (options.draftFails) throw new Error("This host does not sync drafts.");
+      drafts.push(text);
+    },
+    setWaitingForOver: (waiting) => waitingForOver.push(waiting),
+    remindOver: () => {
+      reminders += 1;
+    },
+    trace: (event, fields) => {
+      traces.push(event);
+      traceLines.push({ event, fields });
+    },
   });
   return {
     traces,
+    traceLines,
     gate,
     sent,
     spoken,
     shortWord,
+    drafts,
+    waitingForOver,
+    reminders: () => reminders,
     cues: () => cues,
     setMode: (next: VoiceSendMode) => {
       mode = next;
@@ -305,18 +328,116 @@ describe("over mode", () => {
 });
 
 describe("voice turning off", () => {
-  test("a held message goes at once; text still waiting for 'over' is dropped", async () => {
+  test("a held message goes at once", async () => {
     const auto = createGate();
     await say(auto.gate, "Fix the bug.");
     await auto.gate.flush();
     expect(auto.sent).toEqual(["Fix the bug."]);
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
     expect(auto.sent).toEqual(["Fix the bug."]);
+    expect(auto.drafts).toEqual([]);
+  });
 
+  test("text still waiting for 'over' goes to the message box as a draft, not to the agent", async () => {
     const over = createGate("over");
+    await say(over.gate, "Reboot the Omen.");
+    await say(over.gate, "Then check the GPU.");
+    await over.gate.flush();
+    expect(over.sent).toEqual([]);
+    expect(over.drafts).toEqual(["Reboot the Omen. Then check the GPU."]);
+    expect(over.traceLines).toContainEqual({
+      event: "gate.draft",
+      fields: { parts: 2, chars: 36 },
+    });
+    expect(over.waitingForOver.at(-1)).toBe(false);
+  });
+
+  test("a draft that cannot be saved stays in the trace as lost words", async () => {
+    const over = createGate("over", { draftFails: true });
     await say(over.gate, "Half a thought");
     await over.gate.flush();
     expect(over.sent).toEqual([]);
+    expect(over.traceLines).toContainEqual({
+      event: "turn.lost",
+      fields: { reason: "hung up before over", text: "Half a thought" },
+    });
+  });
+
+  test("'stop listening' still drops waiting text: no draft", async () => {
+    const over = createGate("over");
+    await say(over.gate, "Delete the staging database.");
+    over.gate.discard();
+    await over.gate.flush();
+    expect(over.sent).toEqual([]);
+    expect(over.drafts).toEqual([]);
+  });
+});
+
+describe("waiting for 'over'", () => {
+  test("the app is told while words wait, and told again once they are sent", async () => {
+    const { gate, waitingForOver } = createGate("over");
+    await say(gate, "Fix the bug.");
+    await say(gate, "And the docs.");
+    expect(waitingForOver).toEqual([true]);
+    await say(gate, "Over.");
+    expect(waitingForOver).toEqual([true, false]);
+  });
+
+  test("after 8 quiet seconds the reminder plays once per message", async () => {
+    const { gate, reminders, traces } = createGate("over");
+    await say(gate, "Fix the bug.");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS - 1);
+    expect(reminders()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reminders()).toBe(1);
+    expect(traces).toContain("gate.over_reminder");
+
+    await say(gate, "And the docs.");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 3);
+    expect(reminders()).toBe(1);
+
+    await say(gate, "Over.");
+    await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+    await say(gate, "Next message.");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS);
+    expect(reminders()).toBe(2);
+  });
+
+  test("speech holds the reminder; the quiet counts again from the end of the turn", async () => {
+    const { gate, reminders } = createGate("over");
+    await say(gate, "Fix the bug.");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS - 1000);
+    gate.handleSpeechStarted();
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 2);
+    expect(reminders()).toBe(0);
+    // A turn that came back without words still ends the speech.
+    gate.handleTurnEnded();
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS - 1);
+    expect(reminders()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(reminders()).toBe(1);
+  });
+
+  test("'cancel' and voice off stop the reminder", async () => {
+    const cancelled = createGate("over");
+    await say(cancelled.gate, "Fix the bug.");
+    await say(cancelled.gate, "Cancel.");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 2);
+    expect(cancelled.reminders()).toBe(0);
+
+    const off = createGate("over");
+    await say(off.gate, "Fix the bug.");
+    await off.gate.flush();
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 2);
+    expect(off.reminders()).toBe(0);
+  });
+
+  test("auto mode never waits for 'over'", async () => {
+    const { gate, reminders, waitingForOver } = createGate("auto", { smartEnd: true });
+    await say(gate, "Run the tests and");
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 2);
+    expect(reminders()).toBe(0);
+    expect(waitingForOver).toEqual([]);
   });
 });
 

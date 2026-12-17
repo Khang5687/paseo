@@ -5,7 +5,7 @@ import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { VoiceSession, type VoiceArrival, type VoiceSessionHost } from "./voice-session.js";
-import { SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
+import { OVER_REMINDER_MS, SHORT_WORD_CONFIRM_MS, VOICE_SEND_HOLD_MS } from "./send-gate.js";
 import { sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { MIN_WAKE_WINDOW_MS, WINDOW_CLOSE_GRACE_MS, type VoiceListenMode } from "./mic-flow.js";
 import type { VoiceSendMode } from "./send-words.js";
@@ -99,6 +99,8 @@ class FakeVoiceSttSession extends EventEmitter implements StreamingTranscription
 interface FakeVoiceHost extends VoiceSessionHost {
   readonly emitted: SessionOutboundMessage[];
   readonly spokenInput: Array<{ agentId: string; text: string }>;
+  /** Words put in a chat's message box (`saveSpokenDraft`). */
+  readonly drafts: Array<{ agentId: string; text: string }>;
   readonly reloadedAgentIds: string[];
   readonly speakToolReady: boolean[];
   readonly reloads: Array<Partial<AgentSessionConfig>>;
@@ -115,6 +117,7 @@ interface FakeVoiceHost extends VoiceSessionHost {
 function createFakeHost(): FakeVoiceHost {
   const emitted: SessionOutboundMessage[] = [];
   const spokenInput: Array<{ agentId: string; text: string }> = [];
+  const drafts: Array<{ agentId: string; text: string }> = [];
   const reloadedAgentIds: string[] = [];
   const speakToolReady: boolean[] = [];
   const reloads: Array<Partial<AgentSessionConfig>> = [];
@@ -125,6 +128,7 @@ function createFakeHost(): FakeVoiceHost {
   const host: FakeVoiceHost = {
     emitted,
     spokenInput,
+    drafts,
     reloadedAgentIds,
     speakToolReady,
     reloads,
@@ -154,6 +158,9 @@ function createFakeHost(): FakeVoiceHost {
       spokenInput.push({ agentId, text });
       spokenAttachments.push(options.attachments);
       speakToolReady.push(options.speakToolReady);
+    },
+    saveSpokenDraft: async (agentId, text) => {
+      drafts.push({ agentId, text });
     },
     interruptAgentIfRunning: vi.fn(async () => {}),
     hasActiveAgentRun: () => runActive,
@@ -260,6 +267,12 @@ function acknowledgeAudio(setup: ReturnType<typeof createVoiceSession>): void {
     emit(message);
     if (message.type === "audio_output") setup.voiceSession.handleAudioPlayed(message.payload.id);
   };
+}
+
+function waitingOverEvents(host: FakeVoiceHost): boolean[] {
+  return host.emitted.flatMap((message) =>
+    message.type === "voice.waiting_over" ? [message.payload.waiting] : [],
+  );
 }
 
 function spokenAnnouncements(host: FakeVoiceHost): string[] {
@@ -1563,6 +1576,25 @@ describe("VoiceSession send words", () => {
     await voiceSession.cleanup();
   });
 
+  test("over mode shows the hint, reminds once after a quiet spell, and voice off keeps the words in the message box", async () => {
+    vi.useFakeTimers();
+    const setup = createVoiceSession(playedTts, { sendMode: () => "over" });
+    acknowledgeAudio(setup);
+    const { voiceSession, detector, sttSession, host } = setup;
+    await voiceSession.handleSetVoiceMode(true, VOICE_AGENT_ID, undefined, { waitingOver: true });
+
+    await sayTurn(detector, sttSession, "Reboot the Omen.", "segment-1");
+    expect(waitingOverEvents(host)).toEqual([true]);
+    await vi.advanceTimersByTimeAsync(OVER_REMINDER_MS * 3);
+    expect(spokenAnnouncements(host)).toEqual(["Say over to send."]);
+
+    await voiceSession.handleSetVoiceMode(false);
+    expect(host.drafts).toEqual([{ agentId: VOICE_AGENT_ID, text: "Reboot the Omen." }]);
+    expect(host.spokenInput).toEqual([]);
+    expect(waitingOverEvents(host)).toEqual([true, false]);
+    await voiceSession.cleanup();
+  });
+
   test("smart end is told to the VAD when voice starts and re-read at every utterance, in auto mode only", async () => {
     vi.useFakeTimers();
     let smartEnd = true;
@@ -2714,6 +2746,8 @@ describe("VoiceSession stop listening", () => {
     await expectVoiceOff(host);
     await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS * 2);
     expect(host.spokenInput).toEqual([]);
+    // "Stop listening" means drop them: they never reach the message box either.
+    expect(host.drafts).toEqual([]);
     expect(host.emitted.some(isBeep)).toBe(false);
     await voiceSession.cleanup();
   });

@@ -2688,6 +2688,7 @@ export const zhCN: TranslationResources = {
       endVoice: "结束语音。Agent 继续工作",
       black: "保持语音运行并将屏幕变黑",
     },
+    sayOverToSend: "说“over”即可发送",
     blackScreen: {
       button: "黑屏",
       wake: "黑屏。双击唤醒",

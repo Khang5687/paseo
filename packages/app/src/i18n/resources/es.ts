@@ -2779,6 +2779,7 @@ export const es: TranslationResources = {
       endVoice: "Terminar la voz. El agente sigue trabajando",
       black: "Poner la pantalla en negro mientras la voz sigue activa",
     },
+    sayOverToSend: "Di 'over' para enviar",
     blackScreen: {
       button: "Negro",
       wake: "Pantalla negra. Toca dos veces para activarla",

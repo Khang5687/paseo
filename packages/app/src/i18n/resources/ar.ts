@@ -2741,6 +2741,7 @@ export const ar: TranslationResources = {
       endVoice: "إنهاء الصوت. يواصل الوكيل العمل",
       black: "جعل الشاشة سوداء مع استمرار الصوت",
     },
+    sayOverToSend: "قل 'over' للإرسال",
     blackScreen: {
       button: "أسود",
       wake: "شاشة سوداء. انقر مرتين للإيقاظ",

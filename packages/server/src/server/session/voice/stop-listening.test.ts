@@ -14,6 +14,7 @@ describe("isStopListeningCommand", () => {
     "Okay, stop listening.",
     "Hey, please stop listening now",
     "Stop listening, over.",
+    "Stop listening. Ober.",
     "Stop listening please.",
     // Vietnamese, with accents, without them, and with polite endings
     "Tắt nghe.",
