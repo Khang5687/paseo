@@ -83,6 +83,10 @@ export const en = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "CleanShot not found",
+      cleanShotFailed: "Couldn't open CleanShot",
+    },
     menu: {
       toggleSidebar: "Toggle sidebar",
       open: "Open menu",
@@ -4619,6 +4623,7 @@ export const en = {
         toggleFocusMode: "Toggle focus mode",
         toggleChatTerminal: "Toggle chat terminal",
         cycleTheme: "Cycle theme",
+        plainCapture: "Screenshot with plain background",
         focusMessageInput: "Focus message input",
         toggleModelPicker: "Toggle model picker",
         cycleEffort: "Cycle effort",
@@ -4632,6 +4637,7 @@ export const en = {
         switchProject: "Switch project",
       },
       helpNotes: {
+        plainCapture: "Mac app. Opens CleanShot X with the background art turned off.",
         showKeyboardShortcuts: "Available when focus is not in a text field or terminal.",
       },
     },

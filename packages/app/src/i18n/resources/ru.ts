@@ -86,6 +86,10 @@ export const ru: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "CleanShot не найден",
+      cleanShotFailed: "Не удалось открыть CleanShot",
+    },
     menu: {
       toggleSidebar: "Переключить боковую панель",
       open: "Открыть меню",
@@ -4538,6 +4542,7 @@ export const ru: TranslationResources = {
         toggleFocusMode: "Переключить режим фокусировки",
         toggleChatTerminal: "Переключить терминал чата",
         cycleTheme: "Переключить тему",
+        plainCapture: "Снимок экрана с однотонным фоном",
         focusMessageInput: "Перейти к полю ввода сообщения",
         toggleModelPicker: "Открыть или закрыть выбор модели",
         cycleEffort: "Переключить уровень усилий",
@@ -4551,6 +4556,8 @@ export const ru: TranslationResources = {
         switchProject: "Сменить проект",
       },
       helpNotes: {
+        plainCapture:
+          "Приложение для Mac. Открывает CleanShot X с выключенным фоновым изображением.",
         showKeyboardShortcuts: "Доступно, когда фокус находится не в текстовом поле или терминале.",
       },
     },

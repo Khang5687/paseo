@@ -85,6 +85,10 @@ export const ar: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "لم يتم العثور على CleanShot",
+      cleanShotFailed: "تعذّر فتح CleanShot",
+    },
     menu: {
       toggleSidebar: "تبديل الشريط الجانبي",
       open: "فتح القائمة",
@@ -4510,6 +4514,7 @@ export const ar: TranslationResources = {
         toggleFocusMode: "تبديل وضع التركيز",
         toggleChatTerminal: "تبديل طرفية المحادثة",
         cycleTheme: "موضوع الدورة",
+        plainCapture: "لقطة شاشة بخلفية سادة",
         focusMessageInput: "التركيز على إدخال الرسالة",
         toggleModelPicker: "فتح منتقي النموذج أو إغلاقه",
         cycleEffort: "التنقل بين مستويات الجهد",
@@ -4523,6 +4528,7 @@ export const ar: TranslationResources = {
         switchProject: "تبديل المشروع",
       },
       helpNotes: {
+        plainCapture: "تطبيق Mac. يفتح CleanShot X مع إيقاف صورة الخلفية.",
         showKeyboardShortcuts: "متاح عندما لا يكون التركيز في حقل نص أو محطة طرفية.",
       },
     },

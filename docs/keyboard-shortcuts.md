@@ -100,6 +100,9 @@ Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl
 
 The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
 
+Screenshot with plain background (Cmd+Shift+2) exists only in the Mac desktop app; see
+[Screenshots with a plain background](skins.md#screenshots-with-a-plain-background).
+
 ## Native sources
 
 Use the iOS window press stream for hardware keys. The stream reaches JavaScript

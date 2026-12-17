@@ -86,6 +86,10 @@ export const ja: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "CleanShot が見つかりません",
+      cleanShotFailed: "CleanShot を開けませんでした",
+    },
     menu: {
       toggleSidebar: "サイドバーを切り替え",
       open: "メニューを開く",
@@ -4492,6 +4496,7 @@ export const ja: TranslationResources = {
         toggleFocusMode: "フォーカスモードを切り替え",
         toggleChatTerminal: "チャットのターミナルを切り替え",
         cycleTheme: "テーマを順に切り替え",
+        plainCapture: "無地の背景でスクリーンショット",
         focusMessageInput: "メッセージ入力にフォーカス",
         toggleModelPicker: "モデル選択を開く／閉じる",
         cycleEffort: "推論の強度を順に切り替え",
@@ -4505,6 +4510,7 @@ export const ja: TranslationResources = {
         switchProject: "プロジェクトを切り替え",
       },
       helpNotes: {
+        plainCapture: "Mac アプリ。背景画像をオフにして CleanShot X を開きます。",
         showKeyboardShortcuts:
           "テキストフィールドまたはターミナルにフォーカスがない場合に利用できます。",
       },

@@ -84,6 +84,10 @@ export const vi: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "Không tìm thấy CleanShot",
+      cleanShotFailed: "Không mở được CleanShot",
+    },
     menu: {
       toggleSidebar: "Ẩn/hiện thanh bên",
       open: "Mở menu",
@@ -4528,6 +4532,7 @@ export const vi: TranslationResources = {
         toggleFocusMode: "Bật/tắt chế độ tập trung",
         toggleChatTerminal: "Bật/tắt terminal chat",
         cycleTheme: "Đổi chủ đề",
+        plainCapture: "Chụp màn hình với nền trơn",
         focusMessageInput: "Chọn ô soạn tin",
         toggleModelPicker: "Bật/tắt bộ chọn model",
         cycleEffort: "Đổi mức effort",
@@ -4541,6 +4546,7 @@ export const vi: TranslationResources = {
         switchProject: "Chuyển dự án",
       },
       helpNotes: {
+        plainCapture: "Ứng dụng Mac. Mở CleanShot X với ảnh nền đã tắt.",
         showKeyboardShortcuts: "Dùng được khi không ở trong ô nhập chữ hoặc terminal.",
       },
     },

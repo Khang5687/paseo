@@ -85,6 +85,10 @@ export const zhCN: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "未找到 CleanShot",
+      cleanShotFailed: "无法打开 CleanShot",
+    },
     menu: {
       toggleSidebar: "切换侧边栏",
       open: "打开菜单",
@@ -4400,6 +4404,7 @@ export const zhCN: TranslationResources = {
         toggleFocusMode: "切换专注模式",
         toggleChatTerminal: "切换聊天终端",
         cycleTheme: "循环切换主题",
+        plainCapture: "纯色背景截图",
         focusMessageInput: "聚焦消息输入框",
         toggleModelPicker: "打开或关闭模型选择器",
         cycleEffort: "循环切换推理强度",
@@ -4413,6 +4418,7 @@ export const zhCN: TranslationResources = {
         switchProject: "切换项目",
       },
       helpNotes: {
+        plainCapture: "Mac 应用。关闭背景图后打开 CleanShot X。",
         showKeyboardShortcuts: "焦点不在文本输入框或终端内时可用。",
       },
     },

@@ -585,6 +585,15 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Ctrl+Alt+T",
     when: { mac: false, commandCenter: false, terminal: false },
   },
+  // --- Screenshot with plain background ---
+  // Mac desktop app only: it opens CleanShot X, a Mac app. macOS keeps Cmd+Shift+3, 4 and 5 for
+  // its own screenshots; Cmd+Shift+2 sits next to them and is free.
+  {
+    id: "capture-plain-background-cmd-shift-2-mac",
+    actionId: "paseo/capture.plain-background",
+    combo: "Cmd+Shift+2",
+    when: { mac: true, desktop: true, commandCenter: false },
+  },
   // --- Message input ---
   {
     id: "message-input-focus-cmd-l-mac",
