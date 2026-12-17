@@ -306,6 +306,7 @@ export const vi: TranslationResources = {
       removePluginCommandAttachments: "Gỡ tệp đính kèm để chạy /{{command}}.",
       failedToSend: "Không gửi được tin nhắn",
       notSentHostReconnecting: "Chưa gửi: máy chủ đang kết nối lại. Thử lại sau giây lát.",
+      sendConnectionLost: "Mất kết nối. Paseo không xác nhận được tin nhắn đã gửi đi chưa.",
       failedToCreateAgent: "Không tạo được agent",
       noHostSelected: "Chưa chọn máy chủ",
       initialPromptRequired: "Cần nhập prompt ban đầu",

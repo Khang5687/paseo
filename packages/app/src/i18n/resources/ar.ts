@@ -313,6 +313,7 @@ export const ar: TranslationResources = {
       removePluginCommandAttachments: "أزل المرفقات لتشغيل الأمر /{{command}}.",
       failedToSend: "فشل في إرسال الرسالة",
       notSentHostReconnecting: "لم تُرسل: المضيف يعيد الاتصال. حاول مرة أخرى بعد قليل.",
+      sendConnectionLost: "انقطع الاتصال. لم يتمكن Paseo من تأكيد إرسال رسالتك.",
       failedToCreateAgent: "فشل في إنشاء الوكيل",
       noHostSelected: "لم يتم تحديد مضيف",
       initialPromptRequired: "مطلوب موجه الأولي",
@@ -1711,6 +1712,9 @@ export const ar: TranslationResources = {
     },
     plugins: {
       title: "الإضافات",
+    },
+    workspaces: {
+      title: "مساحات العمل",
     },
     host: {
       noHost: "لا مضيف",
@@ -4613,9 +4617,13 @@ export const ar: TranslationResources = {
         relay: "تتابع",
         local: "محلي",
         remoteSsh: "SSH عن بُعد",
+        routedVia: "عبر {{origin}}",
       },
       connectionKinds: {
         local: "محلي",
+        localSocket: "مقبس محلي",
+        localPipe: "أنبوب محلي",
+        localhost: "المضيف المحلي",
         relay: "تتابع",
         tailscale: "Tailscale",
         ssh: "SSH",

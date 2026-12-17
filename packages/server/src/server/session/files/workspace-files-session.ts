@@ -56,6 +56,7 @@ export interface WorkspaceFilesSessionHost {
   emit(msg: SessionOutboundMessage, source?: object): void;
   emitBinary(frame: Uint8Array, source?: object): Promise<void>;
   hasBinaryChannel(): boolean;
+  retainWorkspaceDemand(key: string, cwd: string): () => void;
 }
 
 export interface WorkspaceFilesSessionOptions {
@@ -108,10 +109,12 @@ export class WorkspaceFilesSession {
     ownership: SessionDelivery,
   ): Promise<void> {
     let bootstrap: ReturnType<FileObserver["subscribe"]> | undefined;
+    let releaseDemand: (() => void) | undefined;
     const owner = ownership.begin(
       "files",
       request.subscriptionId,
       async () => {
+        releaseDemand?.();
         await bootstrap?.then(
           (subscription) => subscription.unsubscribe(),
           () => undefined,
@@ -119,6 +122,9 @@ export class WorkspaceFilesSession {
       },
       `file:${request.subscriptionId}`,
     );
+    if (!owner.signal.aborted) {
+      releaseDemand = this.host.retainWorkspaceDemand(`file:${owner.id}`, request.cwd);
+    }
     let ready = false;
     let pending: FileVersion | null = null;
     const emitVersion = (version: FileVersion) =>

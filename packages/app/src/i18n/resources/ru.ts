@@ -311,6 +311,7 @@ export const ru: TranslationResources = {
       failedToSend: "Не удалось отправить сообщение",
       notSentHostReconnecting:
         "Не отправлено: хост переподключается. Попробуйте ещё раз через минуту.",
+      sendConnectionLost: "Соединение прервано. Paseo не удалось подтвердить отправку сообщения.",
       failedToCreateAgent: "Не удалось создать агента.",
       noHostSelected: "Хост не выбран",
       initialPromptRequired: "Необходим инициализирующий промпт",
@@ -1723,6 +1724,9 @@ export const ru: TranslationResources = {
     },
     plugins: {
       title: "Плагины",
+    },
+    workspaces: {
+      title: "Рабочие пространства",
     },
     host: {
       noHost: "Нет хоста",
@@ -4642,9 +4646,13 @@ export const ru: TranslationResources = {
         relay: "Ретранслятор",
         local: "Локальный",
         remoteSsh: "Удалённый SSH",
+        routedVia: "Через {{origin}}",
       },
       connectionKinds: {
         local: "Локальный",
+        localSocket: "Локальный сокет",
+        localPipe: "Локальный канал",
+        localhost: "Локальный хост",
         relay: "Ретранслятор",
         tailscale: "Tailscale",
         ssh: "SSH",

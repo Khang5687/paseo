@@ -305,6 +305,7 @@ export const zhCN: TranslationResources = {
       removePluginCommandAttachments: "请先移除附件，再运行 /{{command}}。",
       failedToSend: "发送消息失败",
       notSentHostReconnecting: "未发送：主机正在重新连接。请稍后再试。",
+      sendConnectionLost: "连接已断开。Paseo 无法确认消息是否已发送。",
       failedToCreateAgent: "创建 Agent 失败",
       noHostSelected: "未选择 Host",
       initialPromptRequired: "初始 prompt 必填",
@@ -1688,6 +1689,9 @@ export const zhCN: TranslationResources = {
     },
     plugins: {
       title: "插件",
+    },
+    workspaces: {
+      title: "工作区",
     },
     host: {
       noHost: "没有 Host",
@@ -4503,9 +4507,13 @@ export const zhCN: TranslationResources = {
         relay: "Relay",
         local: "本地",
         remoteSsh: "远程 SSH",
+        routedVia: "经由 {{origin}}",
       },
       connectionKinds: {
         local: "本地",
+        localSocket: "本地套接字",
+        localPipe: "本地管道",
+        localhost: "本地主机",
         relay: "中继",
         tailscale: "Tailscale",
         ssh: "SSH",

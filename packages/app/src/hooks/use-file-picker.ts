@@ -82,6 +82,8 @@ async function pickFilesWithDocumentPicker(): Promise<SelectedFile[] | null> {
     return null;
   }
 
+  // Streams the cached copy through a file handle, so an oversized pick is never read whole;
+  // uploadFileAttachments rejects it by size before the first read.
   return result.assets.map((asset) => ({
     fileName: asset.name,
     mimeType: asset.mimeType ?? getMimeTypeFromPath(asset.name),

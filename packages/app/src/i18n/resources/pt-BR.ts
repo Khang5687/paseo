@@ -307,6 +307,8 @@ export const ptBR: TranslationResources = {
       failedToSend: "Falha ao enviar mensagem",
       notSentHostReconnecting:
         "Não enviado: o host está reconectando. Tente novamente em instantes.",
+      sendConnectionLost:
+        "A conexão foi perdida. O Paseo não conseguiu confirmar o envio da sua mensagem.",
       failedToCreateAgent: "Falha ao criar agente",
       noHostSelected: "Nenhum host selecionado",
       initialPromptRequired: "O prompt inicial é obrigatório",
@@ -1726,6 +1728,9 @@ export const ptBR: TranslationResources = {
     },
     plugins: {
       title: "Plugins",
+    },
+    workspaces: {
+      title: "Espaços de trabalho",
     },
     host: {
       noHost: "Nenhum host",
@@ -4615,9 +4620,13 @@ export const ptBR: TranslationResources = {
         relay: "Relay",
         local: "Local",
         remoteSsh: "SSH remoto",
+        routedVia: "Via {{origin}}",
       },
       connectionKinds: {
         local: "Local",
+        localSocket: "Socket local",
+        localPipe: "Pipe local",
+        localhost: "Localhost",
         relay: "Relay",
         tailscale: "Tailscale",
         ssh: "SSH",

@@ -697,7 +697,12 @@ function ControlledAgentControls({
 
   return (
     <ComposerControlLayoutProvider value={layoutContextValue}>
-      <View style={styles.container} onLayout={handleLayout} testID="agent-controls-toolbar">
+      <View
+        style={styles.container}
+        onLayout={handleLayout}
+        testID="agent-controls-toolbar"
+        dataSet={agentControlsToolbarDataSet}
+      >
         {!presentation.foldControls ? (
           <DesktopAgentControlsContent
             provider={provider}
@@ -1916,6 +1921,8 @@ export function DraftAgentControls({
     </ComposerAgentProvider>
   );
 }
+
+const agentControlsToolbarDataSet = { agentControlsToolbar: "true" };
 
 const styles = StyleSheet.create((theme) => ({
   container: {

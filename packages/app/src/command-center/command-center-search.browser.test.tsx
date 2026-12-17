@@ -44,6 +44,7 @@ import { seedSessionWorkspaces } from "@/test/seed-session";
 import type { HostProfile } from "@/types/host-connection";
 import { CommandCenter } from "./command-center";
 import type { CommandCenterContribution } from "./contributions";
+import { getCommandCenterListMetrics } from "./list-metrics";
 import { CommandCenterProvider, useCommandCenterActions } from "./provider";
 
 interface PendingRequest {
@@ -1759,8 +1760,12 @@ describe.each([
     expect(second.getBoundingClientRect().height).toBe(latest.getBoundingClientRect().height);
     expect(showAll.getBoundingClientRect().height).toBe(newAgent.getBoundingClientRect().height);
     if (direction === "top-down") {
-      expect(latest.getBoundingClientRect().height).toBe(46);
-      expect(showAll.getBoundingClientRect().height).toBe(32);
+      // Row heights scale from the test theme's base size (pinned at 16 in the
+      // unistyles stub); derive the expectation from the same metrics function
+      // the component uses instead of pinning the baseline-size numbers.
+      const desktopMetrics = getCommandCenterListMetrics(16, false);
+      expect(latest.getBoundingClientRect().height).toBe(desktopMetrics.twoLineRow);
+      expect(showAll.getBoundingClientRect().height).toBe(desktopMetrics.singleLineRow);
     }
   });
 

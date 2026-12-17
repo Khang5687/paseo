@@ -648,6 +648,19 @@ npm run cli -- clone owner/repo --dir ~/workspace # Clone GitHub repo and regist
 
 `logs --seq` takes the agent id, epoch, and seq from a Paseo debug reference and prints the projected timeline row whose `sourceSeqRanges` contain that seq, one JSON object per line, with `"target": true` on that row. One projected row can merge many seqs (a streamed assistant reply, a tool call and its completion), so any seq inside the row finds it. `--context <k>` adds the `k` rows displayed before and after it (default 0). A seq is only meaningful within its epoch: when `--epoch` differs from the agent's current epoch, the command fails and names both rather than matching a different row. `--subagent <subagentId>` searches that provider subagent's timeline, with `<id>` as the parent agent. `--seq` cannot be combined with `--follow`, `--tail`, `--filter`, or `--since`. There is no canonical-row view: the daemon keeps only projected rows (see [timeline-sync.md](timeline-sync.md)).
 
+`attach <id> --json` (or `--format json` / `-o json`, including `agent attach`)
+streams compact NDJSON: one full received timeline item per line, first all
+projected history, then live items until SIGINT, SIGTERM, or a closed stdout reader.
+Empty history emits no stdout. Non-timeline events such as permission requests
+are excluded; use `permit ls` for pending permissions. For a finite snapshot,
+use `logs <id> --json`, which emits `{agentId, items}`.
+
+Attach notices and diagnostics go to stderr in JSON mode; keep stderr separate
+when parsing stdout. History is projected and live items can be fragments or
+updates. The stream is not gap-free or exactly-once: replacement invalidates
+earlier output, and reconnection may miss events. Watch stderr for these notices
+and use `logs --json` for a fresh snapshot after a discontinuity.
+
 Use the global `--host` option to point the CLI at a different daemon:
 
 ```bash

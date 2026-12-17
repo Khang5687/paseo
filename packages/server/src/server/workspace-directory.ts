@@ -508,7 +508,12 @@ export class WorkspaceDirectory {
         : this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
     ]);
-    const activeRecords = activeWorkspaceRecords(persistedWorkspaces, persistedProjects).filter(
+    const activeWorkspaces = activeWorkspaceRecords(persistedWorkspaces, persistedProjects);
+    this.forgetInactiveBucketHistory(
+      requestedIds ?? this.bucketHistoryByWorkspaceId.keys(),
+      activeWorkspaces,
+    );
+    const activeRecords = activeWorkspaces.filter(
       (workspace) => !this.deps.workspaceRegistry.isPublicationDeferred?.(workspace.workspaceId),
     );
     return this.buildDescriptorsForRecords({
@@ -610,7 +615,7 @@ export class WorkspaceDirectory {
   }
 
   private async computeStatusAggregation(input: {
-    records: PersistedWorkspaceRecord[];
+    records: readonly Pick<PersistedWorkspaceRecord, "workspaceId">[];
     activeWorkspaceIds: ReadonlySet<string>;
   }): Promise<{
     statusHolders: Map<string, WorkspaceStatusHolder>;
@@ -655,6 +660,19 @@ export class WorkspaceDirectory {
         input.activeWorkspaceIds,
       ),
     };
+  }
+
+  /** Bucket history covers active workspaces; an archived or removed one starts over. */
+  private forgetInactiveBucketHistory(
+    workspaceIds: Iterable<string>,
+    activeWorkspaces: readonly PersistedWorkspaceRecord[],
+  ): void {
+    const activeIds = new Set(activeWorkspaces.map((workspace) => workspace.workspaceId));
+    for (const workspaceId of workspaceIds) {
+      if (!activeIds.has(workspaceId)) {
+        this.bucketHistoryByWorkspaceId.delete(workspaceId);
+      }
+    }
   }
 
   private updateBucketHistoryFromAggregation(input: {
@@ -1000,9 +1018,7 @@ export class WorkspaceDirectory {
       }));
   }
 
-  async listObservationTargets(): Promise<
-    Pick<WorkspaceDescriptorPayload, "id" | "workspaceDirectory" | "workspaceKind">[]
-  > {
+  async listObservationTargets(): Promise<WorkspaceObservationTarget[]> {
     const [workspaces, projects] = await Promise.all([
       this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
@@ -1016,7 +1032,44 @@ export class WorkspaceDirectory {
         id: workspace.workspaceId,
         workspaceDirectory: workspace.cwd,
         workspaceKind: workspace.kind,
+        background: workspace.background === true,
+        pinnedAt: workspace.pinnedAt ?? null,
+        createdAt: workspace.createdAt,
+        updatedAt: workspace.updatedAt,
       }));
+  }
+
+  async listObservationStatusByWorkspaceId(
+    workspaceIds: ReadonlySet<string>,
+  ): Promise<Map<string, WorkspaceObservationStatusSnapshot>> {
+    if (workspaceIds.size === 0) {
+      return new Map();
+    }
+    const records = Array.from(workspaceIds, (workspaceId) => ({
+      workspaceId,
+    }));
+    const { statusHolders, activityEntriesByWorkspaceId, contributingAgentsByWorkspaceId } =
+      await this.computeStatusAggregation({
+        records,
+        activeWorkspaceIds: workspaceIds,
+      });
+
+    const result = new Map<string, WorkspaceObservationStatusSnapshot>();
+    for (const workspaceId of workspaceIds) {
+      const status = statusHolders.get(workspaceId)?.status ?? "done";
+      let activityAt: string | null = null;
+      for (const entry of activityEntriesByWorkspaceId.get(workspaceId) ?? []) {
+        activityAt = maxValidIsoTimestamp(activityAt, entry.changedAtIso);
+      }
+      let updatedAt: string | null = null;
+      let lastUserMessageAt: string | null = null;
+      for (const agent of contributingAgentsByWorkspaceId.get(workspaceId) ?? []) {
+        updatedAt = maxValidIsoTimestamp(updatedAt, agent.updatedAt);
+        lastUserMessageAt = maxValidIsoTimestamp(lastUserMessageAt, agent.lastUserMessageAt);
+      }
+      result.set(workspaceId, { status, activityAt, updatedAt, lastUserMessageAt });
+    }
+    return result;
   }
 
   // Every active workspace, background ones included. Callers that answer a
@@ -1095,6 +1148,10 @@ export class WorkspaceDirectory {
       this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
     ]);
+    this.forgetInactiveBucketHistory(
+      this.bucketHistoryByWorkspaceId.keys(),
+      activeWorkspaceRecords(persistedWorkspaces, persistedProjects),
+    );
     const page = await this.queryFromLoadedRecords({
       persistedWorkspaces,
       persistedProjects,
@@ -1251,6 +1308,10 @@ export class WorkspaceDirectory {
       this.deps.workspaceRegistry.listActive(),
       this.deps.projectRegistry.list(),
     ]);
+    this.forgetInactiveBucketHistory(
+      this.bucketHistoryByWorkspaceId.keys(),
+      activeWorkspaceRecords(persistedWorkspaces, persistedProjects),
+    );
     const limit = request.page?.limit ?? 200;
     const cursorToken = request.page?.cursor;
     const emptyProjects = this.resolveFetchEmptyProjects({
@@ -1700,13 +1761,51 @@ export interface WorkspaceObservationPriorityInput {
 
 const DONE_BUCKET_PRIORITY = getWorkspaceStateBucketPriority("done");
 
+export function maxValidIsoTimestamp(
+  left: string | null | undefined,
+  right: string | null | undefined,
+): string | null {
+  if (!left) {
+    return right ?? null;
+  }
+  if (!right) {
+    return left;
+  }
+  const leftMs = parseTimestampMs(left);
+  const rightMs = parseTimestampMs(right);
+  if (!Number.isFinite(leftMs)) {
+    return right;
+  }
+  if (!Number.isFinite(rightMs)) {
+    return left;
+  }
+  return rightMs > leftMs ? right : left;
+}
+
 function parseTimestampMs(value: string | null | undefined): number {
   if (!value) return Number.NEGATIVE_INFINITY;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
 }
 
-function latestWorkspaceActivityMs(workspace: WorkspaceObservationPriorityInput): number {
+export interface WorkspaceObservationStatusSnapshot {
+  status: WorkspaceStateBucket;
+  activityAt: string | null;
+  updatedAt: string | null;
+  lastUserMessageAt: string | null;
+}
+
+export interface WorkspaceObservationTarget {
+  id: string;
+  workspaceDirectory: string;
+  workspaceKind: WorkspaceDescriptorPayload["workspaceKind"];
+  background: boolean;
+  pinnedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export function latestWorkspaceActivityMs(workspace: WorkspaceObservationPriorityInput): number {
   return Math.max(
     parseTimestampMs(workspace.lastUserMessageAt),
     parseTimestampMs(workspace.activityAt),

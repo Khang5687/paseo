@@ -26,6 +26,7 @@ import type {
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { isWeb } from "@/constants/platform";
 import { FormTextInput } from "@/components/ui/form-field";
+import { CONTROL_FOCUS_RING_EXTENT } from "@/components/ui/control-geometry";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { ScrollableCodeSurface } from "@/components/ui/scrollable-code-surface";
 import { AnswerFileList, AttachFilesButton } from "@/questions/answer-files";
@@ -935,9 +936,11 @@ const styles = StyleSheet.create((theme) => ({
   body: {
     flexShrink: 1,
     minHeight: 0,
+    margin: -CONTROL_FOCUS_RING_EXTENT,
   },
   bodyContent: {
     gap: theme.spacing[3],
+    padding: CONTROL_FOCUS_RING_EXTENT,
   },
   questionBlock: {
     gap: theme.spacing[2],

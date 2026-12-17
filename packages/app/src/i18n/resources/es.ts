@@ -307,6 +307,8 @@ export const es: TranslationResources = {
       failedToSend: "No se pudo enviar el mensaje",
       notSentHostReconnecting:
         "No enviado: el host se está reconectando. Inténtalo de nuevo en un momento.",
+      sendConnectionLost:
+        "Se perdió la conexión. Paseo no pudo confirmar que se enviara tu mensaje.",
       failedToCreateAgent: "No se pudo crear el agente",
       noHostSelected: "Ningún anfitrión seleccionado",
       initialPromptRequired: "Se requiere aviso inicial",
@@ -1737,6 +1739,9 @@ export const es: TranslationResources = {
     },
     plugins: {
       title: "Plugins",
+    },
+    workspaces: {
+      title: "Espacios de trabajo",
     },
     host: {
       noHost: "Sin anfitrión",
@@ -4638,9 +4643,13 @@ export const es: TranslationResources = {
         relay: "Relé",
         local: "Local",
         remoteSsh: "SSH remoto",
+        routedVia: "Vía {{origin}}",
       },
       connectionKinds: {
         local: "Local",
+        localSocket: "Socket local",
+        localPipe: "Canalización local",
+        localhost: "Localhost",
         relay: "Relé",
         tailscale: "Tailscale",
         ssh: "SSH",

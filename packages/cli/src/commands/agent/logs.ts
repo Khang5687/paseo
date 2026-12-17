@@ -6,6 +6,7 @@ import {
   rethrowCommandOrDisconnectError,
 } from "../../utils/wait-for-stop.js";
 import type { CommandError, CommandOptions } from "../../output/index.js";
+import { createJsonLineWriter, usesJsonOutput } from "../../output/json-lines.js";
 import {
   fetchLiveTimelineHistory,
   fetchProjectedTimelineItems,
@@ -246,10 +247,6 @@ function formatAgentLogsJson(
   return JSON.stringify({ agentId, items: selectTailItems(timelineItems, tailCount) }, null, 2);
 }
 
-function usesJsonOutput(options: AgentLogsOptions): boolean {
-  return options.json === true || options.format?.trim().toLowerCase() === "json";
-}
-
 type StreamingTextType = "assistant_message" | "reasoning";
 
 const THOUGHT_PREFIX = "[Thought] ";
@@ -413,11 +410,10 @@ export function createFollowJsonWriter(
   filter?: string,
   write: (chunk: string) => void = (chunk) => void process.stdout.write(chunk),
 ): FollowTranscriptWriter {
+  const lines = createJsonLineWriter(write);
   return {
     push(item) {
-      if (matchesFilter(item, filter)) {
-        write(`${JSON.stringify(item)}\n`);
-      }
+      if (matchesFilter(item, filter)) lines.push(item);
     },
     end() {},
   };

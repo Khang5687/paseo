@@ -741,6 +741,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   useInitialHistoryVisibilityReport(
     historyStartPaginationState.visible,
     onInitialHistoryVisibilityChange,
+    props.agentId,
   );
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {

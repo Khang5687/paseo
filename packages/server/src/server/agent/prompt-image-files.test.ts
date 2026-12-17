@@ -24,7 +24,7 @@ describe("saveInlineImages", () => {
   it("writes each pasted picture as image-<N>.<ext> in today's upload folder", async () => {
     const paseoHome = makePaseoHome();
 
-    const paths = await saveInlineImages(
+    const saved = await saveInlineImages(
       paseoHome,
       [
         { data: png, mimeType: "image/png" },
@@ -32,8 +32,13 @@ describe("saveInlineImages", () => {
       ],
       [{ label: "Image #4", imageIndex: 1 }],
     );
+    const paths = saved?.map((image) => image.path);
 
     expect(paths?.map((path) => basename(path))).toEqual(["image-1.png", "image-4.jpg"]);
+    expect(saved?.map((image) => [image.fileName, image.role, image.size])).toEqual([
+      ["image-1.png", "image", 9],
+      ["image-4.jpg", "image", 9],
+    ]);
     expect(dirname(paths![0])).toMatch(/uploads\/\d{4}-\d{2}-\d{2}$/);
     expect(readFileSync(paths![0], "utf8")).toBe("png-bytes");
   });
@@ -42,8 +47,8 @@ describe("saveInlineImages", () => {
     const paseoHome = makePaseoHome();
     const image = { data: png, mimeType: "image/png" };
 
-    const [first] = (await saveInlineImages(paseoHome, [image], undefined))!;
-    const [second] = (await saveInlineImages(paseoHome, [image], undefined))!;
+    const first = (await saveInlineImages(paseoHome, [image], undefined))![0]!.path;
+    const second = (await saveInlineImages(paseoHome, [image], undefined))![0]!.path;
 
     expect(basename(first)).toBe("image-1.png");
     expect(basename(second)).toBe("image-1-2.png");

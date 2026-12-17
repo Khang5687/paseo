@@ -307,6 +307,8 @@ export const ja: TranslationResources = {
       failedToSend: "メッセージの送信に失敗しました",
       notSentHostReconnecting:
         "未送信: ホストが再接続中です。少し待ってからもう一度お試しください。",
+      sendConnectionLost:
+        "接続が切断されました。Paseo はメッセージが送信されたことを確認できませんでした。",
       failedToCreateAgent: "エージェントの作成に失敗しました",
       noHostSelected: "ホストが選択されていません",
       initialPromptRequired: "初期プロンプトが必要です",
@@ -1714,6 +1716,9 @@ export const ja: TranslationResources = {
     },
     plugins: {
       title: "プラグイン",
+    },
+    workspaces: {
+      title: "ワークスペース",
     },
     host: {
       noHost: "ホストなし",
@@ -4597,9 +4602,13 @@ export const ja: TranslationResources = {
         relay: "リレー",
         local: "ローカル",
         remoteSsh: "リモート SSH",
+        routedVia: "{{origin}} 経由",
       },
       connectionKinds: {
         local: "ローカル",
+        localSocket: "ローカルソケット",
+        localPipe: "ローカルパイプ",
+        localhost: "ローカルホスト",
         relay: "リレー",
         tailscale: "Tailscale",
         ssh: "SSH",

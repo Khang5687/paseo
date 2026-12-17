@@ -45,6 +45,9 @@ export class AgentTurnChangedError extends Error {}
  */
 export class AgentPausedError extends Error {}
 
+/** The agent's provider has no such session mode, so no retry can succeed. */
+export class AgentModeUnavailableError extends Error {}
+
 /** The provider took a queued prompt and then refused to start a turn with it. */
 export class AgentTurnStartRejectedError extends Error {}
 
@@ -62,8 +65,6 @@ export interface StartAgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** Publish canonical prompt before turn_started and gate start settlement on prompt publication. */
-  publishPromptBeforeTurnStart?: boolean;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
@@ -74,20 +75,18 @@ function toSubmissionOptions(
   runOptions: AgentRunOptions | undefined,
   uploadedImages: readonly UploadedImage[] | undefined,
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>,
-  publishPromptBeforeTurnStart?: boolean,
 ): AgentPromptSubmissionOptions | undefined {
   const hasImages = Boolean(uploadedImages && uploadedImages.length > 0);
   const hasPerMessageImages = Boolean(
     uploadedImagesByMessageId && uploadedImagesByMessageId.size > 0,
   );
-  if (!hasImages && !hasPerMessageImages && !publishPromptBeforeTurnStart) {
+  if (!hasImages && !hasPerMessageImages) {
     return runOptions;
   }
   return {
     ...runOptions,
     ...(hasImages ? { uploadedImages } : {}),
     ...(hasPerMessageImages ? { uploadedImagesByMessageId } : {}),
-    ...(publishPromptBeforeTurnStart ? { publishPromptBeforeTurnStart: true } : {}),
   };
 }
 
@@ -119,7 +118,6 @@ async function steerOrReplaceActiveRun(
     options.runOptions,
     options.uploadedImages,
     options.uploadedImagesByMessageId,
-    options.publishPromptBeforeTurnStart,
   );
   const steerOptions =
     submissionOptions || options.clearPendingPermissions || options.replaceRunning === false
@@ -161,7 +159,6 @@ async function startOrReplaceRun(
     options?.runOptions,
     options?.uploadedImages,
     options?.uploadedImagesByMessageId,
-    options?.publishPromptBeforeTurnStart,
   );
   const replaced = Boolean(options?.replaceRunning && agentManager.hasInFlightRun(agentId));
   const iterator = replaced
@@ -374,8 +371,6 @@ export interface SendPromptToAgentParams {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** Publish canonical prompt before turn_started and gate start settlement on prompt publication. */
-  publishPromptBeforeTurnStart?: boolean;
   source?: AgentPromptSource;
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -402,9 +397,7 @@ export interface SendDirectPromptParams extends SendPromptToAgentParams {
   text?: string;
   /** Raw message attachments when the caller has them, used if queueing behind a boundary. */
   attachments?: readonly AgentAttachment[];
-  /** Lazy attachment persistence invoked only when a direct prompt is queued behind a boundary. */
-  resolveAttachments?: () => Promise<AgentAttachment[]>;
-  /** Fork: inline labels on `attachments` (or what `resolveAttachments` returns) if queued. */
+  /** Fork: inline labels on `attachments` if queued. */
   attachmentRefs?: readonly InlineAttachmentRef[];
   /** The sender's identity for retries of `messageId` when queued behind a boundary. */
   fingerprint?: string;
@@ -525,7 +518,6 @@ export async function sendPromptToAgent(
     messageId,
     text,
     attachments,
-    resolveAttachments,
     attachmentRefs,
     fingerprint,
     resumesTurn,
@@ -537,7 +529,6 @@ export async function sendPromptToAgent(
       prompt: params.prompt,
       text,
       attachments,
-      resolveAttachments,
       attachmentRefs,
       uploadedImages: params.uploadedImages,
       source: await resolvePromptSource(source, params.agentManager, params.agentStorage),
@@ -600,7 +591,13 @@ export async function sendPreparedPromptToAgent(
     throw new AgentTurnBusyError(`Agent ${params.agentId} is running`);
   }
   if (params.sessionMode) {
-    await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
+    try {
+      await params.agentManager.setAgentMode(params.agentId, params.sessionMode);
+    } catch (error) {
+      // The provider refused the mode. If the session does not list it, no retry can succeed.
+      params.agentManager.assertModeAvailable(params.agentId, params.sessionMode);
+      throw error;
+    }
   }
 
   await params.beforeDispatch?.();
@@ -617,7 +614,6 @@ export async function sendPreparedPromptToAgent(
     runOptions: params.runOptions,
     uploadedImages: params.uploadedImages,
     uploadedImagesByMessageId: params.uploadedImagesByMessageId,
-    publishPromptBeforeTurnStart: params.publishPromptBeforeTurnStart,
   });
 }
 

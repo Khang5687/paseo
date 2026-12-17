@@ -1,16 +1,16 @@
-import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
+
+import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { i18n } from "@/i18n/i18next";
 
 function describeSendError(error: unknown, failedToSendMessage: string | undefined): string {
-  // A lost connection reads as raw transport text ("Transport closed (code 1005)"). When the
-  // message never left (no "unknown" outcome), say so in plain words; the text stays in the box.
-  if (
-    error instanceof DaemonConnectionError &&
-    error.code === "DAEMON_CONNECTION_LOST" &&
-    error.outcome !== "unknown"
-  ) {
-    return i18n.t("composer.errors.notSentHostReconnecting");
+  // A lost connection reads as raw transport text ("Transport closed (code 1005)"), so say it in
+  // plain words. A message that never left (no "unknown" outcome) is not on the host; the text
+  // stays in the box. One that left may have run there, so its delivery is unconfirmed.
+  if (error instanceof DaemonConnectionError && error.code === "DAEMON_CONNECTION_LOST") {
+    return error.outcome === "unknown"
+      ? i18n.t("composer.errors.sendConnectionLost")
+      : i18n.t("composer.errors.notSentHostReconnecting");
   }
   if (error instanceof Error) return error.message;
   return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");

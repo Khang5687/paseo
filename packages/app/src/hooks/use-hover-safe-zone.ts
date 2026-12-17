@@ -1,6 +1,7 @@
 import { useLayoutEffect, type RefObject } from "react";
 import type { View } from "react-native";
 import { isWeb } from "@/constants/platform";
+import { useWindowExit } from "@/hooks/use-window-exit";
 import { createHoverSafeZoneTracker, type RectLike } from "@/hooks/hover-safe-zone-tracker";
 
 interface UseHoverSafeZoneParams {
@@ -23,6 +24,8 @@ export function useHoverSafeZone({
   onEnterSafeZone,
   onLeaveSafeZone,
 }: UseHoverSafeZoneParams): void {
+  useWindowExit({ enabled: isWeb && enabled, onExit: onLeaveSafeZone });
+
   // A layout effect, so tracking starts in the commit that opens the card: a pointer that leaves
   // before a passive effect would attach still closes it.
   useLayoutEffect(() => {
@@ -39,23 +42,9 @@ export function useHoverSafeZone({
       tracker.pointerMoved(event.clientX, event.clientY);
     }
 
-    function handlePointerOut(event: PointerEvent) {
-      if (event.relatedTarget === null) {
-        tracker.pointerLeftWindow();
-      }
-    }
-
-    function handleBlur() {
-      tracker.windowBlurred();
-    }
-
     document.addEventListener("pointermove", handlePointerMove);
-    window.addEventListener("pointerout", handlePointerOut);
-    window.addEventListener("blur", handleBlur);
     return () => {
       document.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("pointerout", handlePointerOut);
-      window.removeEventListener("blur", handleBlur);
     };
   }, [enabled, triggerRef, contentRef, onEnterSafeZone, onLeaveSafeZone]);
 }

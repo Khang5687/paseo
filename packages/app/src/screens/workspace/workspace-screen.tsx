@@ -1345,6 +1345,7 @@ function WorkspaceScreenContent({
     createTerminal,
     handleScriptTerminalStarted,
     handleViewScriptTerminal,
+    hasSettled: terminalsSettledForTabs,
     knownTerminalIds,
     liveTerminalIds,
     pendingCreateInput: pendingTerminalCreateInput,
@@ -1391,6 +1392,7 @@ function WorkspaceScreenContent({
     serverId: normalizedServerId,
     workspaceId: normalizedWorkspaceId,
   });
+  const agentsHydratedForTabs = hasHydratedAgents && !isArchiveUndoRunning;
   const hostName = useWorkspaceHostName(normalizedServerId);
   const workspaceRouteState = useResolvedWorkspaceRouteState({
     serverId: normalizedServerId,
@@ -1664,8 +1666,9 @@ function WorkspaceScreenContent({
       workspaceKey,
       buildWorkspaceTabSnapshot({
         agentVisibility: workspaceAgentVisibility,
-        agentsHydrated: hasHydratedAgents && !isArchiveUndoRunning,
+        agentsHydrated: agentsHydratedForTabs,
         terminalsHydrated: terminalsQuery.isSuccess,
+        terminalsSettled: terminalsSettledForTabs,
         knownTerminalIds,
         standaloneTerminalIds,
         hasActivePendingTerminalCreate:
@@ -1674,8 +1677,7 @@ function WorkspaceScreenContent({
       }),
     );
   }, [
-    hasHydratedAgents,
-    isArchiveUndoRunning,
+    agentsHydratedForTabs,
     hasHydratedWorkspaceLayoutStore,
     pendingTerminalCreateInput,
     createTerminalMutation.isPending,
@@ -1687,6 +1689,7 @@ function WorkspaceScreenContent({
     knownTerminalIds,
     standaloneTerminalIds,
     terminalsQuery.isSuccess,
+    terminalsSettledForTabs,
     uiTabs,
     workspaceAgentVisibility,
   ]);
@@ -2630,16 +2633,16 @@ function WorkspaceScreenContent({
       isMissingWorkspaceDirectory,
       activeTabDescriptor,
       hasHydratedLayout: hasHydratedWorkspaceLayoutStore,
-      hasHydratedAgents,
-      hasLoadedTerminals: terminalsQuery.isSuccess,
+      hasHydratedAgents: agentsHydratedForTabs,
+      hasLoadedTerminals: terminalsSettledForTabs,
     });
 
   const content = renderWorkspaceContent({
     isMissingWorkspaceDirectory,
     activeTabDescriptor,
     hasHydratedWorkspaceLayoutStore,
-    hasHydratedAgents,
-    hasLoadedTerminals: terminalsQuery.isSuccess,
+    hasHydratedAgents: agentsHydratedForTabs,
+    hasLoadedTerminals: terminalsSettledForTabs,
     mountedFocusedPaneTabIds,
     focusedPaneTabDescriptorMap,
     isRouteFocused: isPaneRouteFocused,

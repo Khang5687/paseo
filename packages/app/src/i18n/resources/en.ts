@@ -303,6 +303,7 @@ export const en = {
       removePluginCommandAttachments: "Remove attachments to run /{{command}}.",
       failedToSend: "Failed to send message",
       notSentHostReconnecting: "Not sent: the host is reconnecting. Try again in a moment.",
+      sendConnectionLost: "Connection lost. Paseo could not confirm that your message was sent.",
       failedToCreateAgent: "Failed to create agent",
       noHostSelected: "No host selected",
       initialPromptRequired: "Initial prompt is required",
@@ -1710,6 +1711,9 @@ export const en = {
     },
     plugins: {
       title: "Plugins",
+    },
+    workspaces: {
+      title: "Workspaces",
     },
     host: {
       noHost: "No host",
@@ -4722,9 +4726,13 @@ export const en = {
         relay: "Relay",
         local: "Local",
         remoteSsh: "Remote SSH",
+        routedVia: "Via {{origin}}",
       },
       connectionKinds: {
         local: "Local",
+        localSocket: "Local socket",
+        localPipe: "Local pipe",
+        localhost: "Localhost",
         relay: "Relay",
         tailscale: "Tailscale",
         ssh: "SSH",

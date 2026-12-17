@@ -1,4 +1,3 @@
-import { getForgeDefinitionOrNeutral } from "@getpaseo/protocol/forge-manifest";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type {
   AgentAttachment,
@@ -8,6 +7,7 @@ import type {
   UploadedImage,
 } from "@getpaseo/protocol/messages";
 import type { UserMessageAttachmentFile } from "@getpaseo/protocol/agent-types";
+import { renderPromptAttachmentAsText } from "@getpaseo/protocol/prompt-attachment-text";
 import type { Logger } from "pino";
 import { readUploadedImageFile } from "../file-upload/index.js";
 import { saveInlineImages } from "./prompt-image-files.js";
@@ -15,11 +15,17 @@ import type { AgentPromptContentBlock, AgentPromptInput } from "./agent-sdk-type
 import { sniffRasterMimeType } from "./image-dimensions.js";
 import { preprocessImages } from "./preprocess-image.js";
 
-const REVIEW_LINE_MARKERS = { add: "+", remove: "-", context: " " } as const;
+export { renderPromptAttachmentAsText };
 
 export interface ResolvedAgentPrompt {
   prompt: AgentPromptInput;
   uploadedImages: UploadedImage[];
+  /** The uploaded images the client sent, without the files just saved from inline images. */
+  clientUploadedImages: UploadedImage[];
+  /** What a queued message saves: inline images as uploaded files, then the sent attachments. */
+  attachments: AgentAttachment[];
+  /** Fork: the request's inline labels re-pointed at `attachments`, for a queued message. */
+  attachmentRefs?: InlineAttachmentRef[];
 }
 
 export function buildAgentPrompt(
@@ -143,9 +149,10 @@ function isUploadedImageAttachment(
 }
 
 /**
- * The prompt for a request: uploaded image attachments (`role: "image"`) become native image
- * blocks, pasted base64 images are saved to files, and `attachmentRefs` label both in the notes.
- * `imagePaths` skips saving the pasted images again (the queue saves once per message).
+ * The prompt for a request. Pasted base64 images are saved as uploaded files first (see
+ * saveInlineImages), so history records name a file instead of its bytes. Every uploaded image
+ * attachment (`role: "image"`) then becomes a native image block, and `attachmentRefs` label
+ * images and attachments in the notes.
  */
 export async function resolveAgentPrompt(input: {
   paseoHome?: string;
@@ -153,31 +160,34 @@ export async function resolveAgentPrompt(input: {
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentAttachment[];
   attachmentRefs?: InlineAttachmentRef[];
-  imagePaths?: readonly string[];
   logger?: Logger;
 }): Promise<ResolvedAgentPrompt> {
   const inlineImages = input.images ?? [];
-  const resolvedImages: Array<{ data: string; mimeType: string }> = [...inlineImages];
-  const uploadedImages: UploadedImage[] = [];
-  const imagePaths: string[] = [];
-  if (inlineImages.length > 0) {
-    const saved =
-      input.imagePaths ??
-      (input.paseoHome
-        ? await saveInlineImages(input.paseoHome, inlineImages, input.attachmentRefs)
-        : undefined);
-    if (saved) {
-      inlineImages.forEach((_image, index) => {
-        imagePaths[index] = saved[index] as string;
-      });
-    }
+  if (inlineImages.length > 0 && !input.paseoHome) {
+    throw new Error("paseoHome is required to save inline images.");
   }
+  const savedInlineImages =
+    (input.paseoHome
+      ? await saveInlineImages(input.paseoHome, inlineImages, input.attachmentRefs)
+      : undefined) ?? [];
+  const attachments = [...savedInlineImages, ...(input.attachments ?? [])];
+  // The saved images lead `attachments`: a ref to a pasted image or a sent attachment moves with it.
+  const queuedRefs = input.attachmentRefs?.map((ref): InlineAttachmentRef => {
+    if (ref.imageIndex !== undefined) return { label: ref.label, attachmentIndex: ref.imageIndex };
+    if (ref.attachmentIndex !== undefined) {
+      return { label: ref.label, attachmentIndex: ref.attachmentIndex + savedInlineImages.length };
+    }
+    return ref;
+  });
 
   // Refs index the request's own arrays; moving an attachment out shifts them.
+  const resolvedImages: Array<{ data: string; mimeType: string }> = [];
+  const imagePaths: string[] = [];
+  const uploadedImages: UploadedImage[] = [];
   const imageIndexByAttachment = new Map<number, number>();
   const attachmentIndexByOriginal = new Map<number, number>();
   const remainingAttachments: AgentAttachment[] = [];
-  for (const [originalIndex, attachment] of (input.attachments ?? []).entries()) {
+  for (const [originalIndex, attachment] of attachments.entries()) {
     if (!isUploadedImageAttachment(attachment)) {
       attachmentIndexByOriginal.set(originalIndex, remainingAttachments.length);
       remainingAttachments.push(attachment);
@@ -209,7 +219,7 @@ export async function resolveAgentPrompt(input: {
     });
   }
 
-  const attachmentRefs = input.attachmentRefs?.flatMap((ref): InlineAttachmentRef[] => {
+  const promptRefs = queuedRefs?.flatMap((ref): InlineAttachmentRef[] => {
     if (ref.attachmentIndex === undefined) return [ref];
     const imageIndex = imageIndexByAttachment.get(ref.attachmentIndex);
     if (imageIndex !== undefined) return [{ label: ref.label, imageIndex }];
@@ -222,177 +232,20 @@ export async function resolveAgentPrompt(input: {
       ? ((await preprocessImages({ images: resolvedImages, logger: input.logger })) ?? [])
       : [];
 
+  const savedInlineImageIds = new Set(savedInlineImages.map((image) => image.id));
   return {
     prompt: buildAgentPrompt(
       input.text,
       processedImages,
       remainingAttachments,
-      attachmentRefs,
+      promptRefs,
       imagePaths.length > 0 ? imagePaths : undefined,
     ),
     uploadedImages,
+    clientUploadedImages: uploadedImages.filter((image) => !savedInlineImageIds.has(image.id)),
+    attachments,
+    ...(queuedRefs ? { attachmentRefs: queuedRefs } : {}),
   };
-}
-
-export function renderPromptAttachmentAsText(attachment: AgentAttachment): string {
-  switch (attachment.type) {
-    case "forge_change_request": {
-      return renderChangeRequestAttachment({
-        forge: attachment.forge,
-        number: attachment.number,
-        title: attachment.title,
-        url: attachment.url,
-        body: attachment.body,
-        projectPath: attachment.projectPath,
-        baseRefName: attachment.baseRefName,
-        headRefName: attachment.headRefName,
-      });
-    }
-    // COMPAT(githubAttachmentKinds): render legacy wire attachments until
-    // 2027-01-17, when supported client and daemon floors are >= v0.2.0.
-    case "github_pr": {
-      return renderChangeRequestAttachment({
-        forge: "github",
-        number: attachment.number,
-        title: attachment.title,
-        url: attachment.url,
-        body: attachment.body,
-        baseRefName: attachment.baseRefName,
-        headRefName: attachment.headRefName,
-      });
-    }
-    case "forge_issue": {
-      return renderIssueAttachment({
-        forge: attachment.forge,
-        number: attachment.number,
-        title: attachment.title,
-        url: attachment.url,
-        body: attachment.body,
-        projectPath: attachment.projectPath,
-      });
-    }
-    // COMPAT(githubAttachmentKinds): render legacy wire attachments until
-    // 2027-01-17, when supported client and daemon floors are >= v0.2.0.
-    case "github_issue": {
-      return renderIssueAttachment({
-        forge: "github",
-        number: attachment.number,
-        title: attachment.title,
-        url: attachment.url,
-        body: attachment.body,
-      });
-    }
-    case "text": {
-      return attachment.text;
-    }
-    case "review": {
-      const lines = [`Paseo review attachment (${attachment.mode})`, `CWD: ${attachment.cwd}`];
-      if (attachment.baseRef) {
-        lines.push(`Base: ${attachment.baseRef}`);
-      }
-      attachment.comments.forEach((comment, index) => {
-        lines.push(
-          "",
-          `Comment ${index + 1}: ${comment.filePath}:${comment.side}:${comment.lineNumber}`,
-          comment.body,
-          comment.context.hunkHeader,
-        );
-        const target = comment.context.targetLine;
-        for (const line of comment.context.lines) {
-          const isTarget =
-            line.oldLineNumber === target.oldLineNumber &&
-            line.newLineNumber === target.newLineNumber &&
-            line.type === target.type &&
-            line.content === target.content;
-          const prefix = isTarget ? "> " : "  ";
-          const oldLn = padLineNumber(line.oldLineNumber);
-          const newLn = padLineNumber(line.newLineNumber);
-          lines.push(`${prefix}${oldLn} ${newLn} ${REVIEW_LINE_MARKERS[line.type]}${line.content}`);
-        }
-      });
-      return lines.join("\n");
-    }
-    case "uploaded_file": {
-      return [
-        `Uploaded file: ${attachment.fileName}`,
-        `Path: ${attachment.path}`,
-        `MIME: ${attachment.mimeType}`,
-        `Size: ${attachment.size} bytes`,
-      ].join("\n");
-    }
-    default:
-      throw new Error("unreachable");
-  }
-}
-
-function renderChangeRequestAttachment(input: {
-  forge: string;
-  number: number;
-  title: string;
-  url: string;
-  body?: string | null;
-  projectPath?: string;
-  baseRefName?: string | null;
-  headRefName?: string | null;
-}): string {
-  const lines = [
-    `${formatForgeLabel(input.forge)} ${formatChangeRequestAbbrev(input.forge)} ${formatChangeRequestNumber(input.forge, input.number)}: ${input.title}`,
-    input.url,
-  ];
-  if (input.projectPath) {
-    lines.push(`Project: ${input.projectPath}`);
-  }
-  if (input.baseRefName) {
-    lines.push(`Base: ${input.baseRefName}`);
-  }
-  if (input.headRefName) {
-    lines.push(`Head: ${input.headRefName}`);
-  }
-  if (input.body) {
-    lines.push("", input.body);
-  }
-  return lines.join("\n");
-}
-
-function renderIssueAttachment(input: {
-  forge: string;
-  number: number;
-  title: string;
-  url: string;
-  body?: string | null;
-  projectPath?: string;
-}): string {
-  const lines = [
-    `${formatForgeLabel(input.forge)} Issue ${formatIssueNumber(input.forge, input.number)}: ${input.title}`,
-    input.url,
-  ];
-  if (input.projectPath) {
-    lines.push(`Project: ${input.projectPath}`);
-  }
-  if (input.body) {
-    lines.push("", input.body);
-  }
-  return lines.join("\n");
-}
-
-function formatForgeLabel(forge: string): string {
-  return getForgeDefinitionOrNeutral(forge).displayName;
-}
-
-function formatChangeRequestAbbrev(forge: string): string {
-  return getForgeDefinitionOrNeutral(forge).changeRequestAbbrev;
-}
-
-function formatChangeRequestNumber(forge: string, number: number): string {
-  return `${getForgeDefinitionOrNeutral(forge).changeRequestNumberPrefix}${number}`;
-}
-
-function formatIssueNumber(forge: string, number: number): string {
-  return `${getForgeDefinitionOrNeutral(forge).issueNumberPrefix}${number}`;
-}
-
-function padLineNumber(lineNumber: number | null): string {
-  return (lineNumber?.toString() ?? "-").padStart(2);
 }
 
 export type WorkspaceNamingContext = FirstAgentContext & { imageCount?: number };
