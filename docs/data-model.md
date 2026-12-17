@@ -564,6 +564,14 @@ its host order that has one, so Change icon writes to every connected host of th
 that only had the automatic icon would otherwise keep hiding the new one behind an earlier host.
 Project settings edits the one host it is open on.
 
+To check it again: `e2e/browser/sidebar-project-change-icon.spec.ts` (from `packages/app`) sets an
+icon through Change icon on a project that lives on two hosts, checks both hosts store it and the
+sidebar draws it, then goes back to automatic from the chip menu at 390×844
+(`project-change-icon-compact.png` in its output folder). For the CLI, start a daemon with its own
+`PASEO_HOME` and `PASEO_LISTEN`, run `paseo --home <home> project create` in a repository, then
+`paseo --home <home> project icon <png>` from a subfolder: `projects/icons/` in that home gets one
+file, `git status` in the repository stays clean, and `--automatic` removes the file.
+
 Active exact roots are idempotent using lexical platform-equivalence semantics. Existing legacy
 remote-shaped and path-shaped IDs remain readable, including duplicate roots; reconciliation never
 merges them, transfers names, archives them, or moves workspace foreign keys. An explicit
