@@ -44,7 +44,12 @@ import {
   parseSpokenQuestions,
   type SpokenQuestion,
 } from "./spoken-question.js";
-import { CANCELLED_SPEECH, SHORT_WORD_CONFIRM_MS, VoiceSendGate } from "./send-gate.js";
+import {
+  CANCELLED_SPEECH,
+  OVER_REMINDER_SPEECH,
+  SHORT_WORD_CONFIRM_MS,
+  VoiceSendGate,
+} from "./send-gate.js";
 import { SEND_CUE_FORMAT, sendCuePcm, wakeCuePcm } from "./send-cue.js";
 import { isCancelCommand, type VoiceSendMode } from "./send-words.js";
 import { dropWakeWord } from "./wake-word-text.js";
@@ -351,6 +356,11 @@ export interface VoiceSessionHost {
     /** `attachments`: photos and videos picked after "attach a photo", already uploaded. */
     options: { speakToolReady: boolean; attachments?: UploadedFileAttachment[] },
   ): Promise<void>;
+  /**
+   * Adds words to the end of the chat's message box draft (daemon-owned, so every app shows it).
+   * Rejects when the words could not be kept there.
+   */
+  saveSpokenDraft?(agentId: string, text: string): Promise<void>;
   interruptAgentIfRunning(agentId: string): Promise<void>;
   hasActiveAgentRun(agentId: string | null): boolean;
   /** Resolves once the agent has no run in flight, or the signal aborts. */
@@ -567,6 +577,8 @@ export class VoiceSession {
   private lastLiveText = "";
   /** The app buzzes the phone on `voice.alert`. */
   private alertsEnabled = false;
+  /** The app shows "Say 'over' to send" on `voice.waiting_over`. */
+  private waitingOverEnabled = false;
   /** Mic level once a second for the trace, while the mic is open. */
   private readonly micLevel = new MicLevelMeter();
   /** What the agent is saying now and just said, so its echo never counts as the owner's words. */
@@ -646,6 +658,13 @@ export class VoiceSession {
         this.refreshSpeechConfirm();
       },
       onSendError: (error) => this.reportSendError(error),
+      saveDraft: (text) => this.saveSpokenDraft(text),
+      setWaitingForOver: (waiting) => {
+        if (this.waitingOverEnabled) {
+          this.emit({ type: "voice.waiting_over", payload: { waiting } });
+        }
+      },
+      remindOver: () => this.queueAnnouncement(OVER_REMINDER_SPEECH, { clip: true }),
       trace: (event, fields) => this.trace.event(event, fields),
     });
     this.navMemory = options.navMemory ?? createVoiceNavMemory();
@@ -784,6 +803,7 @@ export class VoiceSession {
       attachMedia?: boolean;
       liveText?: boolean;
       alerts?: boolean;
+      waitingOver?: boolean;
     } = {},
   ): Promise<void> {
     const startedAt = Date.now();
@@ -850,11 +870,13 @@ export class VoiceSession {
         this.startMicFlow(options.micFlow);
         this.liveTextEnabled = options.liveText === true;
         this.alertsEnabled = options.alerts === true;
+        this.waitingOverEnabled = options.waitingOver === true;
         this.refreshSpeechConfirm();
         this.recordVoiceArrival(normalizedAgentId, options.arrival);
         this.prepareSideHelperCue();
         this.prepareStopListeningCue();
         this.prepareNoTextWarning();
+        this.prepareOverReminder();
         this.sessionLogger.info(
           {
             agentId: this.voiceModeAgentId,
@@ -887,6 +909,7 @@ export class VoiceSession {
       this.isVoiceMode = false;
       this.liveTextEnabled = false;
       this.alertsEnabled = false;
+      this.waitingOverEnabled = false;
       this.navigationEnabled = false;
       this.navigationHostsEnabled = false;
       this.stopListeningEnabled = false;
@@ -1244,6 +1267,7 @@ export class VoiceSession {
             });
           } finally {
             this.micFlow.ownerTurnEnded();
+            this.sendGate.handleTurnEnded();
           }
         },
         onError: (error) => {
@@ -1252,6 +1276,7 @@ export class VoiceSession {
         onTurnLost: ({ turnId, reason, speechMs, partialText, audio }) => {
           const turn = shortTurnId(turnId);
           this.emitLiveText("");
+          this.sendGate.handleTurnEnded();
           this.trace.event(
             "turn.lost",
             {
@@ -2481,6 +2506,26 @@ export class VoiceSession {
     this.ttsManager.prepareSpeechClip(NO_TEXT_WARNING_SPEECH).catch((error) => {
       this.sessionLogger.warn({ err: error }, "Failed to prepare the no-text warning");
     });
+  }
+
+  /** Makes "Say over to send." ahead of time in over mode, so the reminder plays at once. */
+  private prepareOverReminder(): void {
+    if (this.resolveSendMode() !== "over") return;
+    this.ttsManager.prepareSpeechClip(OVER_REMINDER_SPEECH).catch((error) => {
+      this.sessionLogger.warn({ err: error }, "Failed to prepare the over reminder");
+    });
+  }
+
+  /**
+   * Voice is going off with words that never got their "over": they go to the chat's message box,
+   * cleaned like a message would be, for the owner to send or delete (owner Q492).
+   */
+  private async saveSpokenDraft(rawText: string): Promise<void> {
+    const agentId = this.voiceModeAgentId;
+    if (!agentId || !this.host.saveSpokenDraft) throw new Error("No chat to keep the words in.");
+    // Words that were only filler stay as said: the owner decides what to keep.
+    const text = (await this.cleanSpokenText(rawText, agentId, this.trace)) || rawText;
+    await this.host.saveSpokenDraft(agentId, text);
   }
 
   /**

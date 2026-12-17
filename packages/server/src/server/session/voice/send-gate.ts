@@ -24,6 +24,14 @@ export const SHORT_WORD_CONFIRM_MS = 300;
  */
 export const WORD_HOLD_MS = 4000;
 
+/**
+ * Over mode: how long words may wait for "over" in quiet before the reminder plays. Long enough
+ * that a speaker who pauses to think is not nagged; short enough that a forgotten or misheard
+ * "over" is noticed while the owner still waits for an answer.
+ */
+export const OVER_REMINDER_MS = 8000;
+export const OVER_REMINDER_SPEECH = "Say over to send.";
+
 export const CANCELLED_SPEECH = "Cancelled.";
 export const NOTHING_TO_CANCEL_SPEECH = "Nothing to cancel.";
 
@@ -40,6 +48,15 @@ export interface VoiceSendGateDeps {
   /** `true` while a short word ("over", "cancel") may come next. */
   setExpectingShortWord(expecting: boolean): void;
   onSendError(error: unknown): void;
+  /**
+   * Voice is going off with words that never got their "over": put them in the chat's message
+   * box. Rejects when they could not be kept there.
+   */
+  saveDraft?(text: string): Promise<void>;
+  /** `true` while words wait for "over" (over mode), so the app can say so. */
+  setWaitingForOver?(waiting: boolean): void;
+  /** Words have waited for "over" in quiet for `OVER_REMINDER_MS`: say how to send them. */
+  remindOver?(): void;
   /** One line in the voice trace (`voice-trace.ts`): what the gate did and why. */
   trace?(event: string, fields?: Record<string, unknown>): void;
 }
@@ -72,6 +89,11 @@ export class VoiceSendGate {
   private held: HeldMessage | null = null;
   private expectingShortWord = false;
   private wordHold: WordHold | null = null;
+  private waitingForOver = false;
+  /** Runs while words wait for "over" and nobody speaks; fires the reminder. */
+  private overReminder: ReturnType<typeof setTimeout> | undefined;
+  /** The reminder already played for the words waiting now. */
+  private overReminded = false;
 
   constructor(deps: VoiceSendGateDeps) {
     this.deps = deps;
@@ -85,6 +107,15 @@ export class VoiceSendGate {
   handleSpeechStarted(): void {
     if (this.held) this.held.heardSpeech = true;
     if (this.wordHold) this.wordHold.heardSpeech = true;
+    this.clearOverReminder();
+  }
+
+  /**
+   * The speaker's turn is over, with or without words: the quiet before the "over" reminder
+   * counts from here.
+   */
+  handleTurnEnded(): void {
+    this.armOverReminder();
   }
 
   /**
@@ -154,6 +185,7 @@ export class VoiceSendGate {
       }
       this.trace("gate.waiting_over", { parts: this.waiting.length });
       this.refreshShortWord();
+      this.armOverReminder();
       return;
     }
 
@@ -191,12 +223,16 @@ export class VoiceSendGate {
   }
 
   /**
-   * Voice is turning off. A held message was already confirmed (beep played), so it goes now;
-   * text still waiting for "over" was never confirmed and is dropped.
+   * Voice is turning off. A held message was already confirmed (beep played), so it goes now.
+   * Words still waiting for "over" (or for more talk in a word hold) were never confirmed: they
+   * go to the chat's message box, never to the agent (owner Q492).
    */
   async flush(): Promise<void> {
-    this.waiting = [];
+    const parts = this.waiting.length;
+    const waiting = this.takeWaiting();
     this.clearWordHold();
+    this.refreshShortWord();
+    if (waiting) await this.saveDraft(waiting, parts);
     if (this.held) await this.release("voice off");
     this.refreshShortWord();
   }
@@ -216,8 +252,38 @@ export class VoiceSendGate {
   dispose(): void {
     this.waiting = [];
     this.clearWordHold();
+    this.clearOverReminder();
     clearTimeout(this.held?.timer);
     this.held = null;
+  }
+
+  private async saveDraft(text: string, parts: number): Promise<void> {
+    try {
+      if (!this.deps.saveDraft) throw new Error("No message box to keep the words in.");
+      await this.deps.saveDraft(text);
+      this.trace("gate.draft", { parts, chars: text.length });
+    } catch {
+      // `paseo voice recover` finds them here.
+      this.trace("turn.lost", { reason: "hung up before over", text });
+    }
+  }
+
+  /** Starts the quiet count before the reminder, once per message and only in over mode. */
+  private armOverReminder(): void {
+    this.clearOverReminder();
+    if (!this.waitingForOver || this.overReminded || !this.deps.remindOver) return;
+    this.overReminder = setTimeout(() => {
+      this.overReminder = undefined;
+      if (!this.waitingForOver) return;
+      this.overReminded = true;
+      this.trace("gate.over_reminder", { parts: this.waiting.length });
+      this.deps.remindOver?.();
+    }, OVER_REMINDER_MS);
+  }
+
+  private clearOverReminder(): void {
+    clearTimeout(this.overReminder);
+    this.overReminder = undefined;
   }
 
   private startWordHold(): void {
@@ -310,12 +376,21 @@ export class VoiceSendGate {
   }
 
   private refreshShortWord(): void {
-    const expecting =
-      this.held !== null ||
-      this.wordHold !== null ||
-      (this.deps.getMode() === "over" && this.waiting.length > 0);
+    this.refreshWaitingForOver();
+    const expecting = this.held !== null || this.wordHold !== null || this.waitingForOver;
     if (expecting === this.expectingShortWord) return;
     this.expectingShortWord = expecting;
     this.deps.setExpectingShortWord(expecting);
+  }
+
+  private refreshWaitingForOver(): void {
+    const waiting = this.deps.getMode() === "over" && this.waiting.length > 0;
+    if (waiting === this.waitingForOver) return;
+    this.waitingForOver = waiting;
+    if (!waiting) {
+      this.clearOverReminder();
+      this.overReminded = false;
+    }
+    this.deps.setWaitingForOver?.(waiting);
   }
 }

@@ -2744,6 +2744,7 @@ export const vi: TranslationResources = {
       endVoice: "Kết thúc giọng nói. Agent vẫn tiếp tục làm việc",
       black: "Tắt đen màn hình, giọng nói vẫn chạy",
     },
+    sayOverToSend: "Nói 'over' để gửi",
     blackScreen: {
       button: "Màn đen",
       wake: "Màn hình đen. Chạm hai lần để mở",

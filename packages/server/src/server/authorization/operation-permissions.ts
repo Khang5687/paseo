@@ -629,6 +629,7 @@ const OUTBOUND_PERMISSION = {
   "voice.stop": "workspace.write",
   "voice.live_text": "workspace.write",
   "voice.alert": "workspace.write",
+  "voice.waiting_over": "workspace.write",
   voice_input_state: "workspace.write",
   wait_for_finish_response: "workspace.read",
   "workspace.clear_attention.response": "workspace.write",

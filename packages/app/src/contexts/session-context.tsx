@@ -259,6 +259,8 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
             liveText: features?.voiceLiveText === true,
             // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
             alerts: features?.voiceAlerts === true,
+            // COMPAT(voiceWaitingOver): fork, remove gate after 2027-12-01.
+            waitingOver: features?.voiceWaitingOver === true,
           });
         } catch (error) {
           if (isVoiceActiveElsewhereError(error)) {
@@ -705,6 +707,11 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       voiceRuntime?.onLiveText(serverId, message.payload.text);
     });
 
+    const unsubVoiceWaitingOver = client.on("voice.waiting_over", (message) => {
+      if (message.type !== "voice.waiting_over") return;
+      voiceRuntime?.onWaitingOver(serverId, message.payload.waiting);
+    });
+
     const unsubVoiceAlert = client.on("voice.alert", (message) => {
       if (message.type !== "voice.alert") return;
       if (!voiceRuntime?.shouldPlayVoiceAudio(serverId)) return;
@@ -771,6 +778,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       unsubVoiceInputState();
       unsubVoiceListenState();
       unsubVoiceLiveText();
+      unsubVoiceWaitingOver();
       unsubVoiceAlert();
       unsubVoiceNavigate();
       unsubVoiceFindChats();

@@ -2776,6 +2776,7 @@ export const ru: TranslationResources = {
       endVoice: "Завершить голос. Агент продолжит работу",
       black: "Сделать экран чёрным, не останавливая голос",
     },
+    sayOverToSend: "Скажите «over», чтобы отправить",
     blackScreen: {
       button: "Чёрный",
       wake: "Чёрный экран. Коснитесь дважды, чтобы вернуться",

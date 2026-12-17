@@ -2755,6 +2755,7 @@ export const ko: TranslationResources = {
       endVoice: "음성 종료. 에이전트는 계속 작업합니다",
       black: "음성을 유지한 채 화면을 검게 만들기",
     },
+    sayOverToSend: "보내려면 'over'라고 말하세요",
     blackScreen: {
       button: "검은 화면",
       wake: "검은 화면. 두 번 탭하면 돌아옵니다",

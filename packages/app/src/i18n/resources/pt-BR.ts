@@ -2766,6 +2766,7 @@ export const ptBR: TranslationResources = {
       endVoice: "Encerrar a voz. O agente continua trabalhando",
       black: "Deixar a tela preta enquanto a voz continua",
     },
+    sayOverToSend: "Diga 'over' para enviar",
     blackScreen: {
       button: "Preto",
       wake: "Tela preta. Toque duas vezes para voltar",

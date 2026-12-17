@@ -290,6 +290,7 @@ export class VoiceSessions {
           attachMedia: message.attachMedia === true,
           liveText: message.liveText === true,
           alerts: message.alerts === true,
+          waitingOver: message.waitingOver === true,
         });
       case "voice.navigate.find_chats.response":
       case "voice.attach_media.response":
@@ -320,6 +321,7 @@ export function isVoiceOutput(message: SessionOutboundMessage): boolean {
     case "audio_output":
     case "voice.live_text":
     case "voice.alert":
+    case "voice.waiting_over":
     case "transcription_result":
     case "voice_input_state":
     case "voice.navigate":
