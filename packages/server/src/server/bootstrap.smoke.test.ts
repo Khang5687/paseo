@@ -1674,6 +1674,9 @@ test("disabled recovery closes stale active records without resuming sessions", 
   const handle = await createTestPaseoDaemon({
     paseoHomeRoot: root,
     resumeOnStartup: false,
+    // Fork (docs/chat-search.md, Old chats): search reads these history-less chats in at startup
+    // by loading them; that load is not recovery, so it stays out of this test.
+    messageSearchBackfill: false,
     agentClients: createTestAgentClients({
       beforeCreateSession: async () => {
         sessionsCreated++;
