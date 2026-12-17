@@ -27,6 +27,46 @@ interface RealtimeVoiceOverlayProps {
 const OVERLAY_BUTTON_SIZE = 44;
 const OVERLAY_VERTICAL_PADDING = (FOOTER_HEIGHT - OVERLAY_BUTTON_SIZE) / 2;
 
+/** One line beside the meter: his words while he talks, else how to send, else the mic state. */
+function VoiceBarWords({
+  liveText,
+  waitingForOver,
+  listenLabel,
+}: {
+  liveText: string;
+  waitingForOver: boolean;
+  listenLabel: string | undefined;
+}) {
+  const { t } = useTranslation();
+  if (liveText) {
+    return (
+      // The newest words matter: a long turn is cut at its start, not its end.
+      <Text
+        style={styles.liveText}
+        numberOfLines={1}
+        ellipsizeMode="head"
+        testID="realtime-voice-live-text"
+      >
+        {liveText}
+      </Text>
+    );
+  }
+  if (waitingForOver) {
+    // Words wait for "over": without it they never reach the agent.
+    return (
+      <Text style={styles.listenLabel} numberOfLines={1} testID="realtime-voice-say-over">
+        {t("realtimeVoice.sayOverToSend")}
+      </Text>
+    );
+  }
+  if (!listenLabel) return null;
+  return (
+    <Text style={styles.listenLabel} numberOfLines={1}>
+      {listenLabel}
+    </Text>
+  );
+}
+
 export function RealtimeVoiceOverlay({
   agentStop,
   isMuted,
@@ -38,7 +78,7 @@ export function RealtimeVoiceOverlay({
   const isCompact = useIsCompactFormFactor();
   const { t } = useTranslation();
   const { volume, isSpeaking } = useVoiceTelemetry();
-  const { listenState, liveText, wake, phase } = useVoice();
+  const { listenState, liveText, waitingForOver, wake, phase } = useVoice();
   const listen = useVoiceListenLabels(listenState);
   const isAsleep = listen?.asleep === true;
   // A tap wakes a sleeping mic, and cuts the agent's voice while it speaks.
@@ -92,22 +132,11 @@ export function RealtimeVoiceOverlay({
             variant={isCompact ? "compact" : "default"}
           />
         )}
-        {liveText ? (
-          // The newest words matter: a long turn is cut at its start, not its end.
-          <Text
-            style={styles.liveText}
-            numberOfLines={1}
-            ellipsizeMode="head"
-            testID="realtime-voice-live-text"
-          >
-            {liveText}
-          </Text>
-        ) : null}
-        {!liveText && listen ? (
-          <Text style={styles.listenLabel} numberOfLines={1}>
-            {listen.short}
-          </Text>
-        ) : null}
+        <VoiceBarWords
+          liveText={liveText}
+          waitingForOver={waitingForOver}
+          listenLabel={listen?.short}
+        />
       </Pressable>
 
       <View style={isCompact ? styles.actionsContainerCompact : styles.actionsContainer}>

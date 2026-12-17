@@ -6760,6 +6760,7 @@ export class DaemonClientCore {
    * `arrival`: voice just moved here from another host (what to say, and where "go back" goes).
    * `attachMedia`: it opens its photo picker on `voice.attach_media.request`.
    * `micFlow`: this client shows `voice.listen_state` and can wake a sleeping mic (`wakeVoice`).
+   * `waitingOver`: it shows `voice.waiting_over` ("Say 'over' to send").
    */
   async setVoiceMode(
     enabled: boolean,
@@ -6773,6 +6774,7 @@ export class DaemonClientCore {
       micFlow?: boolean;
       liveText?: boolean;
       alerts?: boolean;
+      waitingOver?: boolean;
     } = {},
   ): Promise<SetVoiceModePayload> {
     const requestId = this.createRequestId();
@@ -6789,6 +6791,7 @@ export class DaemonClientCore {
       ...(options.micFlow ? { micFlow: true } : {}),
       ...(options.liveText ? { liveText: true } : {}),
       ...(options.alerts ? { alerts: true } : {}),
+      ...(options.waitingOver ? { waitingOver: true } : {}),
     });
     const response = await this.sendRequest({
       requestId,

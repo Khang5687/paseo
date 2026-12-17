@@ -1765,6 +1765,9 @@ export const SetVoiceModeMessageSchema = z.object({
   // COMPAT(voiceAlerts): added after v0.18.1. The app buzzes the phone on `voice.alert`; without
   // it the daemon sends none.
   alerts: z.boolean().optional(),
+  // COMPAT(voiceWaitingOver): fork. The app shows "Say 'over' to send" on `voice.waiting_over`;
+  // without it the daemon sends none.
+  waitingOver: z.boolean().optional(),
 });
 
 export const VoiceChatSchema = z.object({
@@ -5429,6 +5432,16 @@ export const VoiceAlertMessageSchema = z.object({
   }),
 });
 
+// COMPAT(voiceWaitingOver): fork. Sent only to a socket whose `set_voice_mode` had
+// `waitingOver: true`. `waiting: true` while spoken words wait for "over" (the "over" send mode),
+// `false` once they were sent, cancelled or put in the message box.
+export const VoiceWaitingOverMessageSchema = z.object({
+  type: z.literal("voice.waiting_over"),
+  payload: z.object({
+    waiting: z.boolean(),
+  }),
+});
+
 // COMPAT(voiceNavigate): added after v0.18.1. A spoken "go to <project> <chat>" named this chat;
 // the app opens it and turns voice on there. Sent only to the socket that has voice on, and only
 // when its `set_voice_mode` had `navigation: true`.
@@ -5736,6 +5749,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(voiceAlerts): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `set_voice_mode` `alerts` and send `voice.alert`.
         voiceAlerts: z.boolean().optional(),
+        // COMPAT(voiceWaitingOver): fork, remove gate after 2027-12-01.
+        // Hosts with it accept `set_voice_mode` `waitingOver` and send `voice.waiting_over`.
+        voiceWaitingOver: z.boolean().optional(),
         // COMPAT(voiceThinkingSound): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it let the app play its repeating waiting tone only when
         // `features.voiceMode.thinkingSound` is `true`.
@@ -10216,6 +10232,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   VoiceListenStateMessageSchema,
   VoiceLiveTextMessageSchema,
   VoiceAlertMessageSchema,
+  VoiceWaitingOverMessageSchema,
   VoiceInputStateMessageSchema,
   VoiceNavigateMessageSchema,
   VoiceStopMessageSchema,

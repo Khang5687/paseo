@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { applyDraftSet, releasedUploadIds } from "./agent-draft-service.js";
+import { applyDraftAppend, applyDraftSet, releasedUploadIds } from "./agent-draft-service.js";
 import type { StoredAgentDraftFields } from "../agent/agent-storage.js";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -62,5 +62,35 @@ describe("applyDraftSet", () => {
     ).fields;
     expect(after.draftHistory).toEqual([]);
     expect(releasedUploadIds(before, after)).toEqual(["upload_i"]);
+  });
+});
+
+describe("applyDraftAppend", () => {
+  test("voice words land after a typed draft and keep its attachments", () => {
+    const image = { kind: "image", uploadId: "upload_i", value: {} };
+    // Written later on another device's clock than the daemon's.
+    const typed: StoredAgentDraftFields = {
+      draft: {
+        text: "Check the logs ",
+        attachments: [image],
+        revision: 4,
+        updatedAt: policy.now + 5000,
+        updatedBy: "phone",
+      },
+    };
+    const next = applyDraftAppend(typed, { text: "Reboot the Omen.", clientId: "voice" }, policy);
+    expect(next.accepted).toBe(true);
+    expect(next.fields.draft).toMatchObject({
+      text: "Check the logs\n\nReboot the Omen.",
+      attachments: [image],
+      revision: 5,
+      updatedBy: "voice",
+    });
+    expect(next.fields.draft?.updatedAt).toBeGreaterThan(policy.now + 5000);
+  });
+
+  test("an empty box gets the words alone", () => {
+    const next = applyDraftAppend({}, { text: "Reboot the Omen.", clientId: "voice" }, policy);
+    expect(next.fields.draft?.text).toBe("Reboot the Omen.");
   });
 });

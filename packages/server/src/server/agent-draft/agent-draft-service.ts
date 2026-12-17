@@ -168,6 +168,30 @@ export function applyDraftSet(
   };
 }
 
+/**
+ * Adds words after whatever the draft holds, as a writer that saw the latest revision, so it is
+ * never refused as stale. Attachments stay.
+ */
+export function applyDraftAppend(
+  fields: StoredAgentDraftFields,
+  input: { text: string; clientId: string },
+  policy: DraftPolicy,
+): DraftTransition {
+  const current = fields.draft;
+  const before = current?.text.trimEnd() ?? "";
+  return applyDraftSet(
+    fields,
+    {
+      text: before ? `${before}\n\n${input.text}` : input.text,
+      attachments: current?.attachments ?? [],
+      updatedAt: Math.max(policy.now, (current?.updatedAt ?? 0) + 1),
+      baseRevision: current?.revision ?? null,
+      clientId: input.clientId,
+    },
+    policy,
+  );
+}
+
 export function applyDraftRestore(
   fields: StoredAgentDraftFields,
   input: { snapshotId: string; clientId: string },
@@ -271,6 +295,18 @@ export class AgentDraftService {
     input: { snapshotId: string; clientId: string },
   ): Promise<{ accepted: boolean; state: AgentDraftState } | null> {
     return this.mutate(agentId, (fields) => applyDraftRestore(fields, input, this.policy()));
+  }
+
+  /**
+   * Adds words to the end of the agent's draft. Voice mode keeps words that never got their
+   * "over" here when voice goes off. False when the agent does not exist.
+   */
+  async appendText(agentId: string, input: { text: string; clientId: string }): Promise<boolean> {
+    if ((await this.storage.get(agentId))?.archivedAt) throw new Error("The agent is archived.");
+    const result = await this.mutate(agentId, (fields) =>
+      applyDraftAppend(fields, input, this.policy()),
+    );
+    return result !== null;
   }
 
   /** Drops the draft, its history and their image uploads. Called when the agent is archived. */

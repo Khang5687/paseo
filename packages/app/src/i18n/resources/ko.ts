@@ -85,6 +85,10 @@ export const ko: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "CleanShot을 찾을 수 없습니다",
+      cleanShotFailed: "CleanShot을 열 수 없습니다",
+    },
     menu: {
       toggleSidebar: "사이드바 토글",
       open: "메뉴 열기",
@@ -2755,6 +2759,7 @@ export const ko: TranslationResources = {
       endVoice: "음성 종료. 에이전트는 계속 작업합니다",
       black: "음성을 유지한 채 화면을 검게 만들기",
     },
+    sayOverToSend: "보내려면 'over'라고 말하세요",
     blackScreen: {
       button: "검은 화면",
       wake: "검은 화면. 두 번 탭하면 돌아옵니다",
@@ -4541,6 +4546,7 @@ export const ko: TranslationResources = {
         toggleFocusMode: "집중 모드 토글",
         toggleChatTerminal: "채팅 터미널 토글",
         cycleTheme: "테마 순환",
+        plainCapture: "단색 배경으로 스크린샷",
         focusMessageInput: "메시지 입력란에 포커스",
         toggleModelPicker: "모델 선택기 열기 또는 닫기",
         cycleEffort: "추론 강도 순환",
@@ -4554,6 +4560,7 @@ export const ko: TranslationResources = {
         switchProject: "프로젝트 전환",
       },
       helpNotes: {
+        plainCapture: "Mac 앱. 배경 이미지를 끈 채로 CleanShot X를 엽니다.",
         showKeyboardShortcuts: "포커스가 텍스트 필드나 터미널에 있지 않을 때 사용할 수 있습니다.",
       },
     },

@@ -11,7 +11,7 @@ import type { z } from "zod";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
-import { loadAgentHistory } from "../agent-loading.js";
+import { readHistoryInBackground } from "../agent-loading.js";
 import {
   resolveProjectDisplayName,
   resolveWorkspaceDisplayName,
@@ -340,17 +340,12 @@ export class MessageSearch {
   }
 
   private async importHistory(agentId: string): Promise<void> {
-    const wasLoaded = this.deps.agentManager.getAgent(agentId) !== null;
-    await loadAgentHistory(agentId, {
+    await readHistoryInBackground(agentId, {
       agentManager: this.deps.agentManager,
       agentStorage: this.deps.agentStorage,
       purpose: "history",
       logger: this.deps.logger,
     });
-    const agent = this.deps.agentManager.getAgent(agentId);
-    if (!wasLoaded && agent && agent.lifecycle !== "running") {
-      await this.deps.agentManager.closeAgent(agentId);
-    }
   }
 
   private schedule(delayMs: number): void {

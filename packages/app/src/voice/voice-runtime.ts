@@ -54,6 +54,8 @@ export interface VoiceRuntimeSnapshot {
   listenState: VoiceListenView | null;
   /** The owner's words so far in the turn he is speaking; "" when none or the host sends none. */
   liveText: string;
+  /** Spoken words wait for "over" (the "over" send mode); false when the host sends none. */
+  waitingForOver: boolean;
 }
 
 /**
@@ -199,6 +201,7 @@ const INITIAL_SNAPSHOT: VoiceRuntimeSnapshot = {
   activeAgentId: null,
   listenState: null,
   liveText: "",
+  waitingForOver: false,
 };
 
 const INITIAL_TELEMETRY: VoiceRuntimeTelemetrySnapshot = {
@@ -218,7 +221,8 @@ function snapshotsEqual(left: VoiceRuntimeSnapshot, right: VoiceRuntimeSnapshot)
     left.activeServerId === right.activeServerId &&
     left.activeAgentId === right.activeAgentId &&
     listenViewsEqual(left.listenState, right.listenState) &&
-    left.liveText === right.liveText
+    left.liveText === right.liveText &&
+    left.waitingForOver === right.waitingForOver
   );
 }
 
@@ -261,6 +265,8 @@ export interface VoiceRuntime {
   onListenStateChanged(serverId: string, payload: VoiceListenStatePayload): void;
   /** The owner's words so far in the turn he is speaking (`voice.live_text`); "" clears. */
   onLiveText(serverId: string, text: string): void;
+  /** Spoken words started or stopped waiting for "over" (`voice.waiting_over`). */
+  onWaitingOver(serverId: string, waiting: boolean): void;
   /** The overlay or black screen was tapped, or the wake word was heard. */
   wake(source: string): void;
   /** A host's "Hey Jarvis" settings; null when the host has no wake word. */
@@ -891,6 +897,7 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
         activeAgentId: agentId,
         listenState: null,
         liveText: "",
+        waitingForOver: false,
       }));
 
       try {
@@ -1097,6 +1104,11 @@ export function createVoiceRuntime(deps: VoiceRuntimeDeps): VoiceRuntime {
     onLiveText(serverId, text) {
       if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) return;
       patchSnapshot((prev) => ({ ...prev, liveText: text }));
+    },
+
+    onWaitingOver(serverId, waiting) {
+      if (serverId !== state.snapshot.activeServerId || !state.snapshot.isVoiceMode) return;
+      patchSnapshot((prev) => ({ ...prev, waitingForOver: waiting }));
     },
 
     wake(source) {

@@ -93,6 +93,32 @@ scrolling content costs GPU readback on every frame and lags with hardware accel
 
 Android has no reduce-transparency signal in React Native.
 
+## Screenshots with a plain background
+
+On the Mac desktop app, **Screenshot with plain background** (Cmd+Shift+2, rebindable, also in
+the Command Center) hides the art and opens CleanShot X's area picker through its URL API
+(`cleanshot://capture-area`). Code: `packages/app/src/plain-capture/`, and
+`packages/desktop/src/features/cleanshot-capture.ts` for the open.
+
+- Only `SkinBackdrop` is hidden (`setSkinArtHidden`, opacity 0, no fade). The canvases stay
+  transparent, so the root `surface0` fill shows: the theme's own background, dark or light, never
+  black. The URL opens two animation frames later, once a frame without art is painted.
+- CleanShot has no callback. The end signal is the OS window losing focus to CleanShot's overlay
+  and getting it back, from the main process's `BrowserWindow` `blur` and `focus`
+  (`paseo:window:focus-changed`). The renderer's own `window` blur also fires when focus moves into
+  a browser pane `<webview>`, so it is not used.
+- The art also comes back after 60 s, on a second press, and at once when CleanShot is missing
+  (`app.getApplicationNameForProtocol` is empty; toast "CleanShot not found"). If the window is not
+  blurred within 2 s, CleanShot did not take focus; then any later focus ends it, and otherwise the
+  60 s timeout does.
+- The desktop opens only the fixed CleanShot URL on this channel, so the renderer cannot use it to
+  open anything else, and it skips the external-protocol prompt that `opener.openUrl` shows.
+
+Check route, on the Mac with CleanShot X installed and a skin selected: press Cmd+Shift+2 in
+Paseo. CleanShot's area picker opens over a plain background in the theme's color. Take the
+capture or press Escape: the art comes back. Without CleanShot, the toast shows and the art is back
+at once.
+
 ## QA
 
 Check home, a workspace, settings, sessions, and schedules under a light and a dark theme, at

@@ -86,6 +86,10 @@ export const es: TranslationResources = {
     },
   },
   shell: {
+    plainCapture: {
+      cleanShotNotFound: "No se encontró CleanShot",
+      cleanShotFailed: "No se pudo abrir CleanShot",
+    },
     menu: {
       toggleSidebar: "Alternar barra lateral",
       open: "abrir menú",
@@ -2786,6 +2790,7 @@ export const es: TranslationResources = {
       endVoice: "Terminar la voz. El agente sigue trabajando",
       black: "Poner la pantalla en negro mientras la voz sigue activa",
     },
+    sayOverToSend: "Di 'over' para enviar",
     blackScreen: {
       button: "Negro",
       wake: "Pantalla negra. Toca dos veces para activarla",
@@ -4542,6 +4547,7 @@ export const es: TranslationResources = {
         toggleFocusMode: "Alternar modo de enfoque",
         toggleChatTerminal: "Alternar terminal del chat",
         cycleTheme: "Tema del ciclo",
+        plainCapture: "Captura de pantalla con fondo liso",
         focusMessageInput: "Entrada de mensaje de enfoque",
         toggleModelPicker: "Abrir o cerrar el selector de modelos",
         cycleEffort: "Alternar el nivel de esfuerzo",
@@ -4555,6 +4561,7 @@ export const es: TranslationResources = {
         switchProject: "Cambiar proyecto",
       },
       helpNotes: {
+        plainCapture: "App de Mac. Abre CleanShot X con la imagen de fondo desactivada.",
         showKeyboardShortcuts: "Disponible cuando el foco no está en un campo de texto o terminal.",
       },
     },

@@ -1,0 +1,5 @@
+{
+  "pr": 354,
+  "title": "fix(server): chat search's old-chat reader no longer closes a chat the owner opened",
+  "tests": ["packages/server/src/server/agent/agent-loading.test.ts"]
+}

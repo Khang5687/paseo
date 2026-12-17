@@ -1936,3 +1936,47 @@ describe("tab recovery and terminal shortcuts", () => {
     expect(reopenRow?.chord).toEqual([["mod", "shift", "T"]]);
   });
 });
+
+describe("screenshot with plain background", () => {
+  const PLAIN_CAPTURE = "paseo/capture.plain-background";
+  const macDesktop = { isMac: true, usesDesktopBindings: true };
+  const cmdShift2 = { key: "@", code: "Digit2", metaKey: true, shiftKey: true };
+
+  it("runs on Cmd+Shift+2 in the Mac desktop app", () => {
+    expectShortcutResolution({ event: cmdShift2, context: macDesktop, action: PLAIN_CAPTURE });
+  });
+
+  it("has no key in a Mac browser or on Windows and Linux", () => {
+    expectNoShortcutResolution({ event: cmdShift2, context: { isMac: true } });
+    expectNoShortcutResolution({
+      event: { key: "@", code: "Digit2", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+    });
+  });
+
+  it("moves to the key the user sets and leaves Cmd+Shift+2 free", () => {
+    const overrides = { "capture-plain-background-cmd-shift-2-mac": "Cmd+Alt+S" };
+
+    expect(
+      resolveShortcut({
+        event: { key: "s", code: "KeyS", metaKey: true, altKey: true },
+        context: macDesktop,
+        overrides,
+      }).match?.action,
+    ).toBe(PLAIN_CAPTURE);
+    expect(resolveShortcut({ event: cmdShift2, context: macDesktop, overrides }).match).toBeNull();
+    expect(findRow(sectionsFor(macDesktop, overrides), PLAIN_CAPTURE)?.chord).toEqual([
+      ["mod", "alt", "S"],
+    ]);
+  });
+
+  it("is listed in Settings with its note on the Mac desktop app only", () => {
+    const row = findRow(sectionsFor(macDesktop), PLAIN_CAPTURE);
+    expect(row?.label).toBe("t:settings.shortcuts.help.plainCapture");
+    expect(row?.note).toBe("t:settings.shortcuts.helpNotes.plainCapture");
+    expect(row?.chord).toEqual([["mod", "shift", "2"]]);
+    expect(findRow(sectionsFor({ isMac: true, usesDesktopBindings: false }), PLAIN_CAPTURE)).toBe(
+      null,
+    );
+  });
+});
