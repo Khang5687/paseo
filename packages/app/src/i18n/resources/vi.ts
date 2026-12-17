@@ -1701,6 +1701,9 @@ export const vi: TranslationResources = {
     plugins: {
       title: "Plugin",
     },
+    workspaces: {
+      title: "Workspace",
+    },
     host: {
       noHost: "Không có máy chủ",
       switchTitle: "Đổi máy chủ",
@@ -4632,9 +4635,13 @@ export const vi: TranslationResources = {
         relay: "Relay",
         local: "Cục bộ",
         remoteSsh: "SSH từ xa",
+        routedVia: "Qua {{origin}}",
       },
       connectionKinds: {
         local: "Cục bộ",
+        localSocket: "Socket cục bộ",
+        localPipe: "Pipe cục bộ",
+        localhost: "Localhost",
         relay: "Relay",
         tailscale: "Tailscale",
         ssh: "SSH",

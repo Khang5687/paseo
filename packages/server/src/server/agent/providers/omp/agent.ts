@@ -656,9 +656,6 @@ function modelToId(model: OmpModel | null | undefined): string | null {
   return model?.provider && model.id ? `${model.provider}/${model.id}` : null;
 }
 
-// A bare role name: OMP resolves it to the model its own config picks for that role.
-const OMP_DEFAULT_MODEL_ROLE = "default";
-
 const SESSION_MODEL_RESTORE_FAILURE = /Could not restore model (\S+)/;
 
 // The model OMP could not restore, read from the startup failure that carries its stderr.
@@ -2722,9 +2719,12 @@ export class OmpAgentSession implements AgentSession {
   ): void {
     // A continuation keeps the run going: the final end owns the idle
     // wait, and starting the failure clock here would fail a turn that is
-    // still running.
-    if (!endsOmpRun(event)) {
+    // still running. Any non-terminal end waits on a continuation or on background work,
+    // which can stay quiet for long, so the silence watchdog stays off until the next turn.
+    if (event.isTerminal === false) {
       this.suspendProviderSilenceWatchdog();
+    }
+    if (!endsOmpRun(event)) {
       return;
     }
     const messages = event.messages ?? [];
@@ -3568,12 +3568,12 @@ export class OmpAgentClient implements AgentClient {
     } catch (error) {
       const missingModel = readMissingSessionModel(error);
       if (missingModel === null) throw error;
-      const fallbackModel =
-        (await this.findResumeFallbackModel({
-          runtime,
-          startInput,
-          requestedModel: resumeConfig.model,
-        })) ?? OMP_DEFAULT_MODEL_ROLE;
+      const fallbackModel = await this.findResumeFallbackModel({
+        runtime,
+        startInput,
+        requestedModel: resumeConfig.model,
+      });
+      if (!fallbackModel) throw error;
       this.logger.warn(
         { missingModel, requestedModel: resumeConfig.model, fallbackModel },
         "OMP could not start the session on its recorded model, resuming on a model that exists",

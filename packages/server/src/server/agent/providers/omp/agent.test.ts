@@ -368,9 +368,10 @@ test.each([
 );
 
 test("OMP resumes a session whose recorded model was removed on OMP's default model", async () => {
+  const { dir, file } = await writeSessionFile();
   const runtime = new FakeOmp();
   runtime.removeModel("9router/deepseek-v4-flash");
-  runtime.recordSessionModel("/tmp/omp-session.jsonl", "9router/deepseek-v4-flash");
+  runtime.recordSessionModel(file, "9router/deepseek-v4-flash");
   const defaultModelSetup = (session: { state: object }) => {
     session.state = { ...session.state, model: { provider: "openrouter", id: "fallback" } };
   };
@@ -382,8 +383,8 @@ test("OMP resumes a session whose recorded model was removed on OMP's default mo
   const session = await client.resumeSession({
     provider: "omp",
     sessionId: "omp-session-1",
-    nativeHandle: "/tmp/omp-session.jsonl",
-    metadata: { cwd: "/workspace/project", model: "9router/deepseek-v4-flash" },
+    nativeHandle: file,
+    metadata: { cwd: dir, model: "9router/deepseek-v4-flash" },
   });
   onTestFinished(() => session.close());
 
@@ -393,9 +394,10 @@ test("OMP resumes a session whose recorded model was removed on OMP's default mo
 });
 
 test("OMP resumes a session whose recorded model was removed on the requested model when it exists", async () => {
+  const { dir, file } = await writeSessionFile();
   const runtime = new FakeOmp();
   runtime.removeModel("9router/deepseek-v4-flash");
-  runtime.recordSessionModel("/tmp/omp-session.jsonl", "9router/deepseek-v4-flash");
+  runtime.recordSessionModel(file, "9router/deepseek-v4-flash");
   runtime.queueSessionSetup((session) => {
     session.models = [{ provider: "openrouter", id: "requested" }];
   });
@@ -405,8 +407,8 @@ test("OMP resumes a session whose recorded model was removed on the requested mo
     {
       provider: "omp",
       sessionId: "omp-session-1",
-      nativeHandle: "/tmp/omp-session.jsonl",
-      metadata: { cwd: "/workspace/project", model: "9router/deepseek-v4-flash" },
+      nativeHandle: file,
+      metadata: { cwd: dir, model: "9router/deepseek-v4-flash" },
     },
     { model: "openrouter/requested" },
   );
@@ -416,17 +418,18 @@ test("OMP resumes a session whose recorded model was removed on the requested mo
 });
 
 test("OMP resume reports the original error when no replacement model can be found", async () => {
+  const { dir, file } = await writeSessionFile();
   const runtime = new FakeOmp();
   runtime.removeModel("9router/deepseek-v4-flash");
-  runtime.recordSessionModel("/tmp/omp-session.jsonl", "9router/deepseek-v4-flash");
+  runtime.recordSessionModel(file, "9router/deepseek-v4-flash");
   const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
 
   await expect(
     client.resumeSession({
       provider: "omp",
       sessionId: "omp-session-1",
-      nativeHandle: "/tmp/omp-session.jsonl",
-      metadata: { cwd: "/workspace/project", model: "9router/deepseek-v4-flash" },
+      nativeHandle: file,
+      metadata: { cwd: dir, model: "9router/deepseek-v4-flash" },
     }),
   ).rejects.toThrow("Could not restore model 9router/deepseek-v4-flash");
 });
@@ -544,9 +547,12 @@ test("OMP resumes a session whose recorded model is gone by retrying on its defa
   const { dir, file } = await writeSessionFile();
   const runtime = new FakeOmp();
   runtime.failNextStart(MODEL_RESTORE_FAILURE);
-  runtime.queueSessionSetup((session) => {
+  const defaultModelSetup = (session: { state: object }) => {
     session.state = { ...session.state, model: { provider: "anthropic", id: "claude-opus-5-5" } };
-  });
+  };
+  // A probe reads OMP's default model, then the resume retries on it.
+  runtime.queueSessionSetup(defaultModelSetup);
+  runtime.queueSessionSetup(defaultModelSetup);
   const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
 
   const session = await client.resumeSession({
@@ -557,10 +563,10 @@ test("OMP resumes a session whose recorded model is gone by retrying on its defa
   });
   onTestFinished(() => session.close());
 
-  expect(runtime.recordedLaunches).toHaveLength(1);
-  expect(runtime.recordedLaunches[0]).toMatchObject({
+  expect(runtime.recordedLaunches).toHaveLength(2);
+  expect(runtime.recordedLaunches[1]).toMatchObject({
     session: file,
-    model: "default",
+    model: "anthropic/claude-opus-5-5",
   });
   await expect(session.getRuntimeInfo()).resolves.toMatchObject({
     model: "anthropic/claude-opus-5-5",

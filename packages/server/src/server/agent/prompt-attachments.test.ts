@@ -331,13 +331,15 @@ describe("resolveAgentPrompt uploaded images", () => {
       images: [{ data: rawBytes.toString("base64"), mimeType: "image/png" }],
     });
 
-    expect(resolved.prompt).toEqual([
-      { type: "text", text: "What is in this image?" },
-      { type: "image", data: rawBytes.toString("base64"), mimeType: "image/png" },
-    ]);
     expect(resolved.uploadedImages).toHaveLength(1);
     expect(resolved.clientUploadedImages).toEqual([]);
     const [saved] = resolved.uploadedImages;
+    // Fork: the agent also gets the saved file's path, to copy the picture into a project.
+    expect(resolved.prompt).toEqual([
+      { type: "text", text: "What is in this image?" },
+      { type: "text", mimeType: "text/plain", text: `[Image #1]: ${saved!.path}` },
+      { type: "image", data: rawBytes.toString("base64"), mimeType: "image/png" },
+    ]);
     expect(saved?.path.startsWith(join(home, "uploads"))).toBe(true);
     expect(await readFile(saved!.path)).toEqual(rawBytes);
     expect(resolved.attachments).toEqual([

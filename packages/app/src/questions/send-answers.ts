@@ -5,7 +5,6 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { dispatchComposerAgentMessage, type ComposerSendClient } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { buildAnswerMessage } from "./answer-message";
 import { clearQuestionAnswers } from "./answer-store";
 
@@ -35,11 +34,6 @@ export async function sendQuestionAnswers(input: {
     })),
     submission: createMessageSubmissionWriter(serverId),
     activeTurnBehavior,
-    activeTurnId:
-      activeTurnBehavior === "steer"
-        ? (selectAgentTurnPresentation(useSessionStore.getState().sessions[serverId], agentId)
-            .turnId ?? undefined)
-        : undefined,
   });
   clearQuestionAnswers({ serverId, agentId, questionIds: message.questionIds });
   return true;
