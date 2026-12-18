@@ -35,6 +35,8 @@ import { apkDownloader } from "../../modules/paseo-apk-download";
 
 interface ForkUpdatesState {
   own: { platform: ForkUpdatePlatform; build: ForkBuildIdentity } | null;
+  /** True once loadOwnForkBuild answered, so `own: null` means "no fork build", not "not asked yet". */
+  ownLoaded: boolean;
   source: ForkUpdateSource | null;
   download: ForkUpdateDownload;
   install: ForkUpdateInstall;
@@ -44,6 +46,7 @@ interface ForkUpdatesState {
 
 export const useForkUpdatesStore = create<ForkUpdatesState>()(() => ({
   own: null,
+  ownLoaded: false,
   source: null,
   download: { kind: "none" },
   install: { kind: "idle" },
@@ -64,7 +67,16 @@ const SYSTEM_POLL_MS = 1_000;
 
 export async function loadOwnForkBuild(): Promise<void> {
   const own = await readOwnForkBuild().catch(() => null);
-  set({ own });
+  set({ own, ownLoaded: true });
+}
+
+/**
+ * Upstream's own desktop updater (Release channel, Automatic updates, Check for updates, its
+ * sidebar card) reads an app-update.yml that fork builds do not have, so every check fails. It
+ * runs only once this app knows it is no fork build; fork builds update through this store.
+ */
+export function useStockDesktopUpdaterAllowed(): boolean {
+  return useForkUpdatesStore((state) => state.ownLoaded && state.own === null);
 }
 
 /**
