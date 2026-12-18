@@ -9,7 +9,7 @@ import {
   DOMAIN_LIKE_SEGMENT,
   URL_TAIL,
 } from "@/assistant-file-links/web-address";
-import { normalizeMarkdownHtml } from "./html";
+import { CELL_LINE_BREAK, normalizeMarkdownHtml } from "./html";
 import { adaptMarkdownMath, isOffsetInRanges } from "./math";
 import { gfmTable } from "micromark-extension-gfm-table";
 import { gfmTableFromMarkdown } from "mdast-util-gfm-table";
@@ -96,13 +96,22 @@ const DIRECTORY_FILE_NAME = String.raw`(?:${PATH_SEGMENT}\.(?:[a-z][a-z0-9]{0,9}
 // A host-like first segment (`github.com/a/b`, `v1.2/build/out`) is never a workspace path.
 const PROSE_PATH = String.raw`(?:${PATH_PREFIX}${HAS_PATH_LETTER}${SEPARATED_PATH}|(?:~|\.{1,2})\/${HAS_PATH_LETTER}${PATH_SEGMENT}|${HAS_PATH_LETTER}(?!${DOMAIN_LIKE_SEGMENT}[\\/])(?:${PATH_SEGMENT}(?:[\\/]${PATH_SEGMENT})*[\\/]${DIRECTORY_FILE_NAME}|${PATH_SEGMENT}(?:[\\/]${PATH_SEGMENT}){2,}|${SEPARATED_PATH}(?=:\d)))`;
 
+// A colon ends a path only before a line number or a space: `src/app.ts:12`, `src/app.ts: …`.
+const PATH_END = String.raw`(?![a-zA-Z0-9${PATH_NON_ASCII}_@%+/\\-]|:(?!\s|$)|\.${PATH_CHARACTER})`;
+// Korean particles attach without whitespace. Prefer a known filename before a
+// complete particle, even where the broader absolute-path rule could consume it.
+// Particles stack (에는, 에서도, 와의) and a copula can follow (입니다, 이다).
+const KOREAN_PARTICLE =
+  "(?:에서|에게|한테|으로|부터|까지|처럼|보다|이나|은|는|이|가|을|를|에|로|와|과|의|도|만)";
+const KOREAN_ENDING = String.raw`(?:${KOREAN_PARTICLE}{1,3}(?:입니다|이다)?|입니다|이다)`;
+const FILE_BEFORE_PARTICLE = String.raw`${PATH_PREFIX}?(?:${PATH_SEGMENT}[\\/])*${FILE_NAME}${LINE_SUFFIX}(?=${KOREAN_ENDING}${PATH_END})`;
+
 function createTextPattern(path: string, forgeReferencePattern?: string): RegExp {
   // Forge references come before paths so `group/project#12` is not read as a path.
   const forgeReference = forgeReferencePattern ? `|${forgeReferencePattern}` : "";
   // The native adapter mistakes a literal + in lookbehind for a quantifier; use its hex escape.
   return new RegExp(
-    // A colon ends a path only before a line number or a space: `src/app.ts:12`, `src/app.ts: …`.
-    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b~:/\\-])(?:${BARE_WEB_ADDRESS}|(?:${path}|${FILE_NAME}|${BARE_NAMED_FILE}|${DOTFILE})${LINE_SUFFIX}(?![a-zA-Z0-9${PATH_NON_ASCII}_@%+/\\-]|:(?!\s|$)|\.${PATH_CHARACTER})))`,
+    String.raw`(?:${BARE_URL}${forgeReference}|(?<![a-zA-Z0-9${PATH_NON_ASCII}_@.%\x2b~:/\\-])(?:${BARE_WEB_ADDRESS}|${FILE_BEFORE_PARTICLE}|(?:${path}|${FILE_NAME}|${BARE_NAMED_FILE}|${DOTFILE})${LINE_SUFFIX}${PATH_END}))`,
     "g",
   );
 }
@@ -484,19 +493,22 @@ export function prepareMarkdownSource(
       edits.push({ start: start + match.index + 1, end: start + match.index + 1, text: " " });
     }
   }
-  function adaptTextNode(start: number, end: number) {
+  function adaptTextNode(start: number, end: number, inTableCell: boolean) {
     const slice = source.slice(start, end);
     const text = slice.replace(
-      /(?<!\\)(?:(&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]+);)|(\|\|))/g,
-      (match, entity: string | undefined, _bars: string | undefined, offset: number) => {
+      /(?<!\\)(?:((?:&(?:#(?:[xX][\da-fA-F]+|\d+)|[a-zA-Z][a-zA-Z\d]+);)+)|\|\|)/g,
+      (match, entities: string | undefined, offset: number) => {
         if (isOffsetInRanges(start + offset, mathRanges)) return match;
-        if (entity) return decodeString(entity).replace(/[!-/:-@[-`{-~]/g, "\\$&");
+        if (entities) {
+          const decoded = escapeMarkdownText(decodeString(entities));
+          return inTableCell ? decoded.replace(/\r\n?|\n/g, CELL_LINE_BREAK) : decoded;
+        }
         return "\\|\\|";
       },
     );
     if (text !== slice) edits.push({ start, end, text });
   }
-  function visit(node: Nodes, previous?: Nodes) {
+  function visit(node: Nodes, previous?: Nodes, inTableCell = false) {
     const position = node.position;
     if (position?.start.offset !== undefined && position.end.offset !== undefined) {
       const start = position.start.offset;
@@ -521,10 +533,12 @@ export function prepareMarkdownSource(
         if (!isOffsetInRanges(start, mathRanges)) collectImage(node, start, end);
         return;
       }
-      if (node.type === "text") adaptTextNode(start, end);
+      if (node.type === "text") adaptTextNode(start, end, inTableCell);
     }
     if ("children" in node)
-      node.children.forEach((child, index) => visit(child, node.children[index - 1]));
+      node.children.forEach((child, index) =>
+        visit(child, node.children[index - 1], inTableCell || node.type === "tableCell"),
+      );
   }
   visit(getTree());
   return {

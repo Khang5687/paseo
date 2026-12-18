@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { PluginSidebarGroup } from "@/plugins/sidebar-groups";
+import type { PluginFooterSidebarGroup, PluginSidebarGroup } from "@/plugins/sidebar-groups";
 import {
   arrangeSidebarItems,
   moveSidebarItem,
@@ -17,30 +17,24 @@ import {
   type SidebarNavItem,
   type SidebarNavPreference,
 } from "./model";
+import { testFooterSidebarGroup, testHeaderSidebarGroup } from "./testing";
 
-function group(pluginId: string, contributionId: string): PluginSidebarGroup {
-  return {
-    kind: "item",
-    key: `${pluginId}/sidebar/${contributionId}`,
-    pluginId,
-    contributionId,
-    title: contributionId,
-    targets: [],
-  };
-}
-
-const inbox = group("inbox", "inbox");
-const deploys = group("deploys", "deploys");
-const linear = group("linear", "linear");
+const inbox = testHeaderSidebarGroup("inbox", "inbox");
+const deploys = testHeaderSidebarGroup("deploys", "deploys");
+const linear = testFooterSidebarGroup("linear", "linear");
+const inboxIcon = testFooterSidebarGroup("inbox", "inbox-icon", "icon");
+const toolsIcon = testFooterSidebarGroup("tools", "tools-icon", "icon");
 const inboxKey = pluginSidebarNavKey(inbox);
 const deploysKey = pluginSidebarNavKey(deploys);
 const linearKey = pluginSidebarNavKey(linear);
+const inboxIconKey = pluginSidebarNavKey(inboxIcon);
+const toolsIconKey = pluginSidebarNavKey(toolsIcon);
 
 function sources(input: {
   header?: SidebarNavPreference[];
   footer?: SidebarNavPreference[];
   headerPlugins?: PluginSidebarGroup[];
-  footerPlugins?: PluginSidebarGroup[];
+  footerPlugins?: PluginFooterSidebarGroup[];
 }): SidebarItemSources {
   return {
     preferences: { header: input.header ?? [], footer: input.footer ?? [] },
@@ -156,7 +150,9 @@ describe("arrangeSidebarItems on compact", () => {
   it("types each place by what it holds", () => {
     const arrangement = arrangeSidebarItems("compact", sources({}));
 
-    expectTypeOf(shownSidebarItems(arrangement.plugins)).toEqualTypeOf<PluginSidebarNavItem[]>();
+    expectTypeOf(shownSidebarItems(arrangement.plugins)).toEqualTypeOf<
+      PluginSidebarNavItem<"header">[]
+    >();
   });
 });
 
@@ -296,8 +292,93 @@ describe("arrangeSidebarItems on wide", () => {
     const arrangement = arrangeSidebarItems("wide", sources({}));
 
     expectTypeOf(shownSidebarItems(arrangement.header)).toEqualTypeOf<
-      (PluginSidebarNavItem | ForkHeaderBuiltinItem)[]
+      (PluginSidebarNavItem<"header"> | ForkHeaderBuiltinItem)[]
     >();
     expectTypeOf(shownSidebarItems(arrangement.footer)).toEqualTypeOf<SidebarNavItem<"footer">[]>();
+  });
+
+  it("splits footerRows and footerIcons into separate ordered holdings on wide and merges on compact", () => {
+    const from = sources({ footerPlugins: [linear, inboxIcon, toolsIcon] });
+
+    expect(listed("wide", from)).toEqual([
+      {
+        place: "header",
+        rows: [
+          { key: "notes", move: [false, true] },
+          { key: "spend", move: [true, true] },
+          { key: "agent-usage", move: [true, false] },
+        ],
+      },
+      {
+        place: "footer",
+        rows: [
+          { key: "saved", move: [false, true] },
+          { key: "usage", move: [true, true] },
+          { key: linearKey, move: [true, false] },
+          { key: inboxIconKey, move: [false, true] },
+          { key: toolsIconKey, move: [true, false] },
+        ],
+      },
+    ]);
+
+    // Reordering a footer icon only moves within footerIcons, never into footerRows.
+    const movedIcon = moveSidebarItem({
+      layout: "wide",
+      sources: from,
+      placeId: "footer",
+      key: toolsIconKey,
+      direction: "up",
+    });
+    expect(shownKeys(arrangeSidebarItems("wide", apply(from, movedIcon)).footer)).toEqual([
+      "saved",
+      "usage",
+      linearKey,
+      toolsIconKey,
+      inboxIconKey,
+    ]);
+
+    // Attempting to move the first footer icon up does not cross into footerRows.
+    const topIconUp = moveSidebarItem({
+      layout: "wide",
+      sources: from,
+      placeId: "footer",
+      key: inboxIconKey,
+      direction: "up",
+    });
+    expect(shownKeys(arrangeSidebarItems("wide", apply(from, topIconUp)).footer)).toEqual([
+      "saved",
+      "usage",
+      linearKey,
+      inboxIconKey,
+      toolsIconKey,
+    ]);
+
+    // Toggling visibility hides only the targeted footer icon.
+    const hiddenIcon = setSidebarItemVisible({
+      layout: "wide",
+      sources: from,
+      placeId: "footer",
+      key: inboxIconKey,
+      visible: false,
+    });
+    expect(shownKeys(arrangeSidebarItems("wide", apply(from, hiddenIcon)).footer)).toEqual([
+      "saved",
+      "usage",
+      linearKey,
+      toolsIconKey,
+    ]);
+
+    // Compact More sheet lists both footer rows and footer icons in one ordered place.
+    expect(listed("compact", from)).toEqual([
+      {
+        place: "more",
+        rows: [
+          ...MORE_BUILTIN_ROWS,
+          { key: linearKey, move: [false, true] },
+          { key: inboxIconKey, move: [true, true] },
+          { key: toolsIconKey, move: [true, false] },
+        ],
+      },
+    ]);
   });
 });

@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import type { AgentDraftUpdateMessage, SessionOutboundMessage } from "../messages.js";
@@ -16,13 +16,13 @@ beforeEach(async () => {
   ctx = await createDaemonTestContext();
   clientB = new DaemonClient({ url: `ws://127.0.0.1:${ctx.daemon.port}/ws` });
   await clientB.connect();
-  cwd = mkdtempSync(path.join(tmpdir(), "daemon-e2e-draft-"));
+  cwd = createTempDirSync("daemon-e2e-draft-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
   await clientB.close();
   await ctx.cleanup();
-  rmSync(cwd, { recursive: true, force: true });
+  removeTempDirSync(cwd);
 }, 60000);
 
 function collectDraftUpdates(client: DaemonClient, agentId: string) {
@@ -47,7 +47,11 @@ function collectDraftUpdates(client: DaemonClient, agentId: string) {
 }
 
 test("client A's draft reaches client B and sending clears it on both", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Draft sync" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Draft sync",
+  });
   const onB = collectDraftUpdates(clientB, agent.id);
   const initial = await onB.subscription.ready;
   expect(initial.state?.draft ?? null).toBeNull();
@@ -81,7 +85,11 @@ test("client A's draft reaches client B and sending clears it on both", async ()
 });
 
 test("a stale offline write loses to a newer draft and lands in the history", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Draft conflict" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Draft conflict",
+  });
   const now = Date.now();
   await ctx.client.setAgentDraft({
     agentId: agent.id,
@@ -106,7 +114,11 @@ test("a stale offline write loses to a newer draft and lands in the history", as
 });
 
 test("another client fetches a draft image, and removing it deletes the upload", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Draft image" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Draft image",
+  });
   const bytes = new Uint8Array([137, 80, 78, 71, 1, 2, 3]);
   const uploaded = await ctx.client.uploadFile({
     fileName: "shot.png",
@@ -140,7 +152,11 @@ test("another client fetches a draft image, and removing it deletes the upload",
 });
 
 test("a file attachment's upload survives the composer dropping it from the draft", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Draft file" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Draft file",
+  });
   const uploaded = await ctx.client.uploadFile({
     fileName: "Archive.zip",
     mimeType: "application/zip",
@@ -151,7 +167,13 @@ test("a file attachment's upload survives the composer dropping it from the draf
   const first = await ctx.client.setAgentDraft({
     agentId: agent.id,
     text,
-    attachments: [{ kind: "file", uploadId: file.id, value: { kind: "file", attachment: file } }],
+    attachments: [
+      {
+        kind: "file",
+        uploadId: file.id,
+        value: { kind: "file", attachment: file },
+      },
+    ],
     updatedAt: Date.now(),
     baseRevision: null,
   });
@@ -167,22 +189,32 @@ test("a file attachment's upload survives the composer dropping it from the draf
 });
 
 test("sending a message whose uploaded file is gone fails instead of handing over the path", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Missing upload" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Missing upload",
+  });
   const uploaded = await ctx.client.uploadFile({
     fileName: "Archive.zip",
     mimeType: "application/zip",
     bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
   });
   const file = uploaded.file!;
-  rmSync(path.dirname(file.path), { recursive: true, force: true });
+  removeTempDirSync(path.dirname(file.path));
 
   await expect(
-    ctx.client.sendAgentMessage(agent.id, "[File #1] has the assets", { attachments: [file] }),
+    ctx.client.sendAgentMessage(agent.id, "[File #1] has the assets", {
+      attachments: [file],
+    }),
   ).rejects.toThrow('Attached file "Archive.zip" is no longer on this host');
 });
 
 test("archiving an agent deletes its draft, history and uploads", async () => {
-  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Draft archive" });
+  const agent = await ctx.client.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Draft archive",
+  });
   const uploaded = await ctx.client.uploadFile({
     fileName: "shot.png",
     mimeType: "image/png",

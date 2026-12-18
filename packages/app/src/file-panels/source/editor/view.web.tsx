@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FileFind, FileFindModel } from "../find/index.web";
 import { Annotation, Compartment, EditorState, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { getLanguageForFile } from "@getpaseo/highlight";
+import { useHighlightEngine } from "@/utils/highlight-cache";
 import { getCM, vim } from "@replit/codemirror-vim";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
@@ -49,6 +49,7 @@ export function FileEditorView({
   const [find] = useState(() => new FileFindModel());
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
+  const highlightEngine = useHighlightEngine();
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const active = useRetainedPanelActive();
   const initial = useRef({
@@ -57,6 +58,7 @@ export function FileEditorView({
     theme,
     vimEnabled,
     content: snapshot.content,
+    highlightEngine,
     onReady,
   });
   const onCursorChangeRef = useRef(onCursorChange);
@@ -73,9 +75,11 @@ export function FileEditorView({
           vimCompartment.of(values.vimEnabled ? vim() : []),
           find.extension,
           ...editorBaseExtensions(() => void values.model.save()),
-          languageCompartment.of(getLanguageForFile(values.filename)?.extension ?? []),
+          languageCompartment.of(
+            values.highlightEngine?.getLanguageForFile(values.filename)?.extension ?? [],
+          ),
           wrappingCompartment.of(wrappingForFile(values.filename)),
-          themeCompartment.of(editorTheme(values.theme)),
+          themeCompartment.of(editorTheme(values.theme, values.highlightEngine)),
           EditorView.updateListener.of((update) => {
             if (
               update.docChanged &&
@@ -133,15 +137,19 @@ export function FileEditorView({
   useEffect(() => {
     viewRef.current?.dispatch({
       effects: [
-        languageCompartment.reconfigure(getLanguageForFile(filename)?.extension ?? []),
+        languageCompartment.reconfigure(
+          highlightEngine?.getLanguageForFile(filename)?.extension ?? [],
+        ),
         wrappingCompartment.reconfigure(wrappingForFile(filename)),
       ],
     });
-  }, [filename]);
+  }, [filename, highlightEngine]);
 
   useEffect(() => {
-    viewRef.current?.dispatch({ effects: themeCompartment.reconfigure(editorTheme(theme)) });
-  }, [theme]);
+    viewRef.current?.dispatch({
+      effects: themeCompartment.reconfigure(editorTheme(theme, highlightEngine)),
+    });
+  }, [theme, highlightEngine]);
 
   useEffect(() => {
     const view = viewRef.current;

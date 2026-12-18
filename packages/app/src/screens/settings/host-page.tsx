@@ -807,6 +807,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
 }
 
 function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
 
@@ -828,13 +829,13 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
   return (
     <SettingsCard testID="host-page-auto-archive-merged-workspaces-card">
       <SettingsRow
-        label="Archive merged PR workspaces"
-        hint="Automatically archive clean Paseo workspaces after their pull request is merged"
+        label={t("settings.host.workspaces.archiveAfterMerge.label")}
+        hint={t("settings.host.workspaces.archiveAfterMerge.description")}
       >
         <Switch
           value={config?.autoArchiveAfterMerge === true}
           onValueChange={handleValueChange}
-          accessibilityLabel="Archive merged PR workspaces"
+          accessibilityLabel={t("settings.host.workspaces.archiveAfterMerge.label")}
           testID="host-page-auto-archive-merged-workspaces-switch"
         />
       </SettingsRow>
@@ -843,6 +844,7 @@ function AutoArchiveMergedWorkspacesCard({ serverId }: { serverId: string }) {
 }
 
 function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
 
@@ -864,13 +866,13 @@ function EnableTerminalAgentHooksCard({ serverId }: { serverId: string }) {
   return (
     <SettingsCard testID="host-page-terminal-agent-hooks-card">
       <SettingsRow
-        label="Enable terminal agent hooks"
-        hint="Get notifications and status from terminal agents. This installs hooks in your agent config files."
+        label={t("settings.host.terminalAgents.hooks.label")}
+        hint={t("settings.host.terminalAgents.hooks.description")}
       >
         <Switch
           value={config?.enableTerminalAgentHooks === true}
           onValueChange={handleValueChange}
-          accessibilityLabel="Enable terminal agent hooks"
+          accessibilityLabel={t("settings.host.terminalAgents.hooks.label")}
           testID="host-page-terminal-agent-hooks-switch"
         />
       </SettingsRow>
@@ -1323,6 +1325,7 @@ function TerminalProfilesSection({ serverId }: { serverId: string }) {
 }
 
 export function HostTerminalsPage({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const host = useHostProfile(serverId);
 
   if (!host) {
@@ -1331,7 +1334,7 @@ export function HostTerminalsPage({ serverId }: { serverId: string }) {
 
   return (
     <View>
-      <SettingsSection title="Terminal agents">
+      <SettingsSection title={t("settings.host.terminalAgents.title")}>
         <EnableTerminalAgentHooksCard serverId={serverId} />
       </SettingsSection>
       <TerminalProfilesSection serverId={serverId} />

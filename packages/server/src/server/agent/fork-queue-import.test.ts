@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
-import os from "node:os";
 import path from "node:path";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { promises as fs } from "node:fs";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import {
@@ -29,12 +29,12 @@ describe("importForkQueuedMessages", () => {
   const logger = createTestLogger();
 
   beforeEach(() => {
-    tmpDir = mkdtempSync(path.join(os.tmpdir(), "fork-queue-import-"));
+    tmpDir = createTempDirSync("fork-queue-import-", { cleanup: "manual" });
     storagePath = path.join(tmpDir, "agents");
   });
 
   afterEach(() => {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeTempDirSync(tmpDir);
   });
 
   /** Writes an agent record the way a fork daemon left it: queue fields on the record. */
@@ -62,7 +62,12 @@ describe("importForkQueuedMessages", () => {
   async function runImport(store: AgentMessageQueueStore): Promise<AgentStorage> {
     const storage = new AgentStorage(storagePath, logger);
     await storage.initialize();
-    await importForkQueuedMessages({ storage, store, paseoHome: tmpDir, logger });
+    await importForkQueuedMessages({
+      storage,
+      store,
+      paseoHome: tmpDir,
+      logger,
+    });
     await storage.flush();
     return storage;
   }
@@ -99,7 +104,11 @@ describe("importForkQueuedMessages", () => {
       ["q-2", "then open a PR", true, "queued"],
     ]);
     const [image] = items[0]!.attachments;
-    expect(image).toMatchObject({ type: "uploaded_file", role: "image", mimeType: "image/png" });
+    expect(image).toMatchObject({
+      type: "uploaded_file",
+      role: "image",
+      mimeType: "image/png",
+    });
     expect(image?.type === "uploaded_file" && (await fs.readFile(image.path, "utf8"))).toBe(
       "png-bytes",
     );
@@ -124,7 +133,9 @@ describe("importForkQueuedMessages", () => {
   });
 
   test("a failed import keeps the old queue for the next start without doubling what landed", async () => {
-    const file = await writeForkRecord("agent-1", { queuedMessages: forkMessages });
+    const file = await writeForkRecord("agent-1", {
+      queuedMessages: forkMessages,
+    });
     const store = createMemoryAgentMessageQueueStore();
     const failSecond: AgentMessageQueueStore = {
       ...store,

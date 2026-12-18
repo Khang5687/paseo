@@ -24,6 +24,8 @@ afterEach(() => {
 
 interface TestAgent {
   id: string;
+  serverId: string;
+  labels: Record<string, string>;
   workspaceId: string;
   parentAgentId: string | null;
   archivedAt: Date | null;
@@ -37,6 +39,8 @@ function agent(
 ): TestAgent {
   return {
     id,
+    serverId: "srv",
+    labels: {},
     workspaceId,
     parentAgentId: options.parent ?? null,
     archivedAt: options.archived ? new Date(0) : null,

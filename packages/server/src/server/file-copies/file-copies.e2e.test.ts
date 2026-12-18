@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { afterEach, expect, test } from "vitest";
 import { createHostClient } from "@getpaseo/client/node";
 import type { DaemonClient } from "@getpaseo/client";
@@ -40,8 +40,8 @@ test(
   "a mentioned file is copied to the target host and stays readable there while its host is down",
   { timeout: 60000 },
   async () => {
-    const workspace = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-file-copies-")));
-    cleanup.push(() => rm(workspace, { recursive: true, force: true }));
+    const workspace = await createTempDir("paseo-file-copies-", { cleanup: "manual" });
+    cleanup.push(() => removeTempDir(workspace));
     await mkdir(path.join(workspace, "notes"));
     const planPath = path.join(workspace, "notes", "plan.md");
     await writeFile(planPath, "# Plan\n\nShip the copies.\n");

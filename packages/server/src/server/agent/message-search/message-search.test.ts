@@ -1,7 +1,7 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
@@ -17,7 +17,7 @@ const searches: MessageSearch[] = [];
 
 afterEach(async () => {
   for (const search of searches.splice(0)) await search.close();
-  for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  for (const home of homes.splice(0)) removeTempDirSync(home);
 });
 
 function entry(item: AgentTimelineItem, at = TIMESTAMP): TimelineEntry {
@@ -69,7 +69,9 @@ function bridge(link: CopyLink): MessageCopyTarget {
 }
 
 function fixture(copyTo?: CopyLink): Fixture {
-  const home = mkdtempSync(path.join(tmpdir(), "paseo-message-search-"));
+  const home = createTempDirSync("paseo-message-search-", {
+    cleanup: "manual",
+  });
   homes.push(home);
   const database = openTestTimelineDatabase();
   const records = new Map<string, StoredAgentRecord>();
@@ -123,7 +125,11 @@ describe("MessageSearch", () => {
   it("finds part of a word that arrived split across streamed chunks", async () => {
     const f = fixture();
     await chat(f, "a1", [
-      entry({ type: "user_message", text: "Where is the ticket?", messageId: "m1" }),
+      entry({
+        type: "user_message",
+        text: "Where is the ticket?",
+        messageId: "m1",
+      }),
       entry({ type: "assistant_message", text: "It is in libre" }),
       entry({ type: "assistant_message", text: "desk, column two." }),
     ]);
@@ -140,7 +146,11 @@ describe("MessageSearch", () => {
   it("ignores accents and case, and marks the original characters", async () => {
     const f = fixture();
     await chat(f, "a1", [
-      entry({ type: "user_message", text: "Đường đến Hà Nội rất xa", messageId: "m1" }),
+      entry({
+        type: "user_message",
+        text: "Đường đến Hà Nội rất xa",
+        messageId: "m1",
+      }),
     ]);
     const page = await (await f.open()).search({ requestId: "r", query: "duong HA noi" });
     expect(page.results).toHaveLength(1);
@@ -154,7 +164,11 @@ describe("MessageSearch", () => {
   it("requires every word, and matches words shorter than three characters", async () => {
     const f = fixture();
     await chat(f, "a1", [
-      entry({ type: "user_message", text: "go build the app", messageId: "m1" }),
+      entry({
+        type: "user_message",
+        text: "go build the app",
+        messageId: "m1",
+      }),
     ]);
     await chat(f, "a2", [entry({ type: "user_message", text: "build the docs", messageId: "m2" })]);
     const search = await f.open();
@@ -167,7 +181,11 @@ describe("MessageSearch", () => {
   it("finds a word typed with a typo when nothing matches exactly", async () => {
     const f = fixture();
     await chat(f, "a1", [
-      entry({ type: "user_message", text: "deploy the libredesk server", messageId: "m1" }),
+      entry({
+        type: "user_message",
+        text: "deploy the libredesk server",
+        messageId: "m1",
+      }),
     ]);
     const page = await (await f.open()).search({ requestId: "r", query: "libredsk" });
     expect(page.results.map((result) => result.agentId)).toEqual(["a1"]);
@@ -257,7 +275,11 @@ describe("MessageSearch copies", () => {
   async function hosts() {
     const omen = fixture();
     const omenSearch = await omen.open();
-    const link: CopyLink = { sourceServerId: "mac", target: () => omenSearch, puts: [] };
+    const link: CopyLink = {
+      sourceServerId: "mac",
+      target: () => omenSearch,
+      puts: [],
+    };
     const mac = fixture(link);
     return { omen, omenSearch, mac, link };
   }
@@ -274,14 +296,26 @@ describe("MessageSearch copies", () => {
   it("finds a sleeping host's chats in the copy it pushed, never among the target's own", async () => {
     const { omen, omenSearch, mac } = await hosts();
     await chat(omen, "o1", [
-      entry({ type: "user_message", text: "libredesk on the omen", messageId: "m1" }),
+      entry({
+        type: "user_message",
+        text: "libredesk on the omen",
+        messageId: "m1",
+      }),
     ]);
     await chat(mac, "m1", [
-      entry({ type: "user_message", text: "open the libredesk ticket", messageId: "m2" }),
+      entry({
+        type: "user_message",
+        text: "open the libredesk ticket",
+        messageId: "m2",
+      }),
     ]);
     await chat(mac, "m2", [entry({ type: "assistant_message", text: "libredesk is archived" })]);
     await chat(mac, "secret", [
-      entry({ type: "user_message", text: "libredesk internal", messageId: "m3" }),
+      entry({
+        type: "user_message",
+        text: "libredesk internal",
+        messageId: "m3",
+      }),
     ]);
     mac.records.set("m2", record("m2", { archivedAt: TIMESTAMP }));
     mac.records.set("secret", record("secret", { internal: true }));
@@ -292,7 +326,10 @@ describe("MessageSearch copies", () => {
     expect(await ids(omenSearch, "desk", { sourceServerId: "mac" })).toEqual(["m1", "m2"]);
     expect(await ids(omenSearch, "desk")).toEqual(["o1"]);
     expect(
-      await ids(omenSearch, "desk", { sourceServerId: "mac", filter: { archived: "hide" } }),
+      await ids(omenSearch, "desk", {
+        sourceServerId: "mac",
+        filter: { archived: "hide" },
+      }),
     ).toEqual(["m1"]);
     const page = await omenSearch.search({
       requestId: "r",
@@ -342,6 +379,9 @@ describe("MessageSearch copies", () => {
     await ids(macSearch, "fresh");
     await macSearch.pushCopy();
     expect(await ids(omenSearch, "fresh", { sourceServerId: "mac" })).toEqual([]);
-    expect(omenSearch.copyState("mac")).toMatchObject({ scopes: [], chatHashes: {} });
+    expect(omenSearch.copyState("mac")).toMatchObject({
+      scopes: [],
+      chatHashes: {},
+    });
   });
 });

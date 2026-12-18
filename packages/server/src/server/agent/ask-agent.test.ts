@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import type { AgentAskReplyInfo } from "@getpaseo/protocol/messages";
 
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
@@ -101,7 +102,12 @@ class ScriptedSession implements AgentSession {
           type: "permission_requested",
           provider: this.provider,
           turnId,
-          request: { id: "perm-1", provider: this.provider, name: "Bash", kind: "tool" },
+          request: {
+            id: "perm-1",
+            provider: this.provider,
+            name: "Bash",
+            kind: "tool",
+          },
         });
       }
     });
@@ -121,7 +127,10 @@ class ScriptedSession implements AgentSession {
       type: "timeline",
       provider: this.provider,
       turnId,
-      item: { type: "assistant_message", text: this.script.reply(this.turn, this.id) },
+      item: {
+        type: "assistant_message",
+        text: this.script.reply(this.turn, this.id),
+      },
     });
     this.emit({
       type: "turn_completed",
@@ -143,7 +152,12 @@ class ScriptedSession implements AgentSession {
   async *streamHistory(): AsyncGenerator<AgentStreamEvent> {}
 
   async getRuntimeInfo() {
-    return { provider: this.provider, sessionId: this.id, model: null, modeId: null };
+    return {
+      provider: this.provider,
+      sessionId: this.id,
+      model: null,
+      modeId: null,
+    };
   }
 
   async getAvailableModes() {
@@ -172,7 +186,11 @@ class ScriptedSession implements AgentSession {
   }
 
   describePersistence(): AgentPersistenceHandle {
-    return { provider: this.provider, sessionId: this.id, metadata: { cwd: this.config.cwd } };
+    return {
+      provider: this.provider,
+      sessionId: this.id,
+      metadata: { cwd: this.config.cwd },
+    };
   }
 
   async interrupt(): Promise<void> {
@@ -267,7 +285,7 @@ afterEach(async () => {
 });
 
 async function scenario(options: { settings?: Partial<AskThreadSettings> } = {}) {
-  const workdir = mkdtempSync(join(tmpdir(), "ask-agent-"));
+  const workdir = createTempDirSync("ask-agent-", { cleanup: "manual" });
   const logger = createTestLogger();
   const client = new ForkingClient();
   const clients = { codex: client };
@@ -279,7 +297,12 @@ async function scenario(options: { settings?: Partial<AskThreadSettings> } = {})
   });
   manager.setAgentArchivedCallback((agentId) => threads.handleAgentArchived(agentId));
   const source = await manager.createAgent(
-    { provider: "codex", cwd: workdir, model: "source-model", title: "builder" },
+    {
+      provider: "codex",
+      cwd: workdir,
+      model: "source-model",
+      title: "builder",
+    },
     undefined,
     { workspaceId: undefined },
   );
@@ -287,7 +310,7 @@ async function scenario(options: { settings?: Partial<AskThreadSettings> } = {})
   cleanups.push(async () => {
     await threads.closeAll();
     await manager.closeAgent(source.id).catch(() => undefined);
-    rmSync(workdir, { recursive: true, force: true });
+    removeTempDirSync(workdir);
   });
   const sourceSession = client.sessions.get("source-session")!;
   const readOpenForks = (): unknown =>
@@ -335,7 +358,12 @@ test("the first ask forks once; later asks reach the same copy, which remembers 
   expect(client.forks).toBe(1);
   expect(first.answer).toBe(`answer 1 from ${COPY}`);
   expect(third.answer).toBe(`answer 3 from ${COPY}`);
-  expect(third.thread).toMatchObject({ status: "open", round: 3, maxRounds: 10, roundsLeft: 7 });
+  expect(third.thread).toMatchObject({
+    status: "open",
+    round: 3,
+    maxRounds: 10,
+    roundsLeft: 7,
+  });
   expect(sourceSession.prompts).toEqual(["remember the plan"]);
   expect(client.copy.reply(1, "x")).toBe("answer 1 from x");
 });
@@ -349,7 +377,11 @@ test("the opening prompt names the asker by title and id, once; later rounds sen
     askerId: "asker-1",
     askedBy: "planner",
   });
-  await threads.ask({ agentId: sourceId, question: "And then?", askerId: "asker-1" });
+  await threads.ask({
+    agentId: sourceId,
+    question: "And then?",
+    askerId: "asker-1",
+  });
 
   const copy = client.sessions.get(COPY)!;
   expect(copy.config).toMatchObject({ internal: true, modeId: "read-only" });
@@ -363,13 +395,26 @@ test("the opening prompt names the asker by title and id, once; later rounds sen
 test("each asker gets its own thread with the same agent, and only its owner can use it", async () => {
   const { client, threads, sourceId } = await scenario();
 
-  const a = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
-  const b = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-2" });
+  const a = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
+  const b = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-2",
+  });
 
   expect(b.threadId).not.toBe(a.threadId);
   expect(client.forks).toBe(2);
   await expect(
-    threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-2", threadId: a.threadId }),
+    threads.ask({
+      agentId: sourceId,
+      question: "Q",
+      askerId: "asker-2",
+      threadId: a.threadId,
+    }),
   ).rejects.toThrow("belongs to another asker");
 });
 
@@ -386,8 +431,16 @@ test("the last round says so and closes the thread", async () => {
     settings: { maxRounds: 2 },
   });
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
-  const two = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
+  const two = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
 
   expect(one.thread).toMatchObject({ status: "open", roundsLeft: 1 });
   expect(two.thread).toMatchObject({
@@ -401,38 +454,72 @@ test("the last round says so and closes the thread", async () => {
   expect(client.discarded).toEqual([COPY]);
   expect(readOpenForks()).toEqual([]);
   await expect(
-    threads.ask({ agentId: sourceId, question: "Q3", askerId: "asker-1", threadId: two.threadId }),
+    threads.ask({
+      agentId: sourceId,
+      question: "Q3",
+      askerId: "asker-1",
+      threadId: two.threadId,
+    }),
   ).rejects.toThrow("closed (round limit reached)");
 });
 
 test("the asker can close a thread; the copy and its provider state are deleted", async () => {
   const { client, manager, threads, sourceId, readOpenForks } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   expect(readOpenForks()).toEqual([
     { threadId, handle: expect.objectContaining({ sessionId: COPY }) },
   ]);
 
-  const closed = await threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
+  const closed = await threads.close({
+    agentId: sourceId,
+    threadId,
+    askerId: "asker-1",
+  });
 
-  expect(closed.thread).toMatchObject({ status: "closed", closeReason: "closed by the asker" });
+  expect(closed.thread).toMatchObject({
+    status: "closed",
+    closeReason: "closed by the asker",
+  });
   expect(client.sessions.get(COPY)!.closed).toBe(true);
   expect(client.discarded).toEqual([COPY]);
   expect(manager.listAgents().map((agent) => agent.id)).toEqual([sourceId]);
   expect(readOpenForks()).toEqual([]);
   await expect(
-    threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1", threadId }),
+    threads.ask({
+      agentId: sourceId,
+      question: "Q",
+      askerId: "asker-1",
+      threadId,
+    }),
   ).rejects.toThrow("closed (closed by the asker)");
 });
 
 test("status reports rounds without asking, for open and closed threads", async () => {
   const { client, threads, sourceId } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   const open = threads.status({ agentId: sourceId, askerId: "asker-1" });
   await threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
-  const closed = threads.status({ agentId: sourceId, threadId, askerId: "asker-1" });
+  const closed = threads.status({
+    agentId: sourceId,
+    threadId,
+    askerId: "asker-1",
+  });
 
-  expect(open.thread).toMatchObject({ threadId, status: "open", round: 1, roundsLeft: 9 });
+  expect(open.thread).toMatchObject({
+    threadId,
+    status: "open",
+    round: 1,
+    roundsLeft: 9,
+  });
   expect(closed.thread).toMatchObject({ threadId, status: "closed" });
   expect(client.sessions.get(COPY)!.prompts).toHaveLength(1);
 });
@@ -442,7 +529,11 @@ test("a thread with no round for the idle limit closes itself", async () => {
   const { client, threads, sourceId } = await scenario({
     settings: { idleTimeoutMs: 10 * 60_000 },
   });
-  const asking = threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const asking = threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const { threadId } = await asking;
 
@@ -452,20 +543,38 @@ test("a thread with no round for the idle limit closes itself", async () => {
   );
   await vi.advanceTimersByTimeAsync(10);
 
-  const status = threads.status({ agentId: sourceId, threadId, askerId: "asker-1" });
-  expect(status.thread).toMatchObject({ status: "closed", closeReason: "idle too long" });
+  const status = threads.status({
+    agentId: sourceId,
+    threadId,
+    askerId: "asker-1",
+  });
+  expect(status.thread).toMatchObject({
+    status: "closed",
+    closeReason: "idle too long",
+  });
   expect(client.sessions.get(COPY)!.closed).toBe(true);
   expect(client.discarded).toEqual([COPY]);
 });
 
 test("a round restarts the idle clock", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { threads, sourceId } = await scenario({ settings: { idleTimeoutMs: 1000 } });
-  const first = threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const { threads, sourceId } = await scenario({
+    settings: { idleTimeoutMs: 1000 },
+  });
+  const first = threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const { threadId } = await first;
   await vi.advanceTimersByTimeAsync(900);
-  const second = threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1", threadId });
+  const second = threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+    threadId,
+  });
   await vi.advanceTimersByTimeAsync(5);
   await second;
 
@@ -478,7 +587,11 @@ test("a round restarts the idle clock", async () => {
 
 test("archiving the asked agent closes its threads", async () => {
   const { client, manager, threads, sourceId } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   await manager.archiveAgent(sourceId);
 
@@ -498,7 +611,11 @@ test("archiving the asking agent closes its threads", async () => {
     { workspaceId: undefined },
   );
   await manager.runAgent(asker.id, "hello");
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: asker.id });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: asker.id,
+  });
 
   await manager.archiveAgent(asker.id);
 
@@ -509,8 +626,14 @@ test("archiving the asking agent closes its threads", async () => {
 });
 
 test("a full daemon refuses a new copy, and a close frees the slot", async () => {
-  const { threads, sourceId } = await scenario({ settings: { maxOpenThreads: 1 } });
-  const first = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threads, sourceId } = await scenario({
+    settings: { maxOpenThreads: 1 },
+  });
+  const first = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   await expect(
     threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-2" }),
@@ -522,7 +645,11 @@ test("a full daemon refuses a new copy, and a close frees the slot", async () =>
     askerId: "asker-1",
     threadId: first.threadId,
   });
-  await threads.close({ agentId: sourceId, threadId: first.threadId, askerId: "asker-1" });
+  await threads.close({
+    agentId: sourceId,
+    threadId: first.threadId,
+    askerId: "asker-1",
+  });
 
   await expect(
     threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-2" }),
@@ -535,7 +662,9 @@ test("a new daemon deletes the forks an earlier one left behind", async () => {
   expect(readOpenForks()).toHaveLength(1);
 
   // The first daemon dies without closing: a second one starts on the same home.
-  const restarted = new AskAgentThreads(manager, logger, { paseoHome: workdir });
+  const restarted = new AskAgentThreads(manager, logger, {
+    paseoHome: workdir,
+  });
   await restarted.discardLeftovers();
 
   expect(client.discardedHandles).toEqual([COPY]);
@@ -546,7 +675,9 @@ test("a fork that cannot be deleted at startup stays recorded for the next start
   const { client, manager, logger, workdir, threads, sourceId, readOpenForks } = await scenario();
   await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
   client.failHandleDiscard = true;
-  const restarted = new AskAgentThreads(manager, logger, { paseoHome: workdir });
+  const restarted = new AskAgentThreads(manager, logger, {
+    paseoHome: workdir,
+  });
 
   await restarted.discardLeftovers();
 
@@ -574,7 +705,9 @@ const PARAGRAPHS = Array.from({ length: 6 }, (_, i) => `para ${i} ${"w".repeat(2
 const LONG_TEXT = PARAGRAPHS.join("\n\n");
 
 async function longScenario(settings: Partial<AskThreadSettings> = {}, text: string = LONG_TEXT) {
-  const base = await scenario({ settings: { replyCharLimit: PAGE, ...settings } });
+  const base = await scenario({
+    settings: { replyCharLimit: PAGE, ...settings },
+  });
   base.client.copy.reply = (turn) => (turn === 1 ? text : `short ${turn}`);
   return base;
 }
@@ -609,12 +742,23 @@ async function readRest(
 test("a long reply returns page 1 and a cursor; reading every page gives the text back with no round and no model turn", async () => {
   const { client, threads, sourceId } = await longScenario();
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   const copy = client.sessions.get(COPY)!;
   const promptsAfterAsk = copy.prompts.length;
-  const pages = await readRest(threads, first, { agentId: sourceId, askerId: "asker-1" });
+  const pages = await readRest(threads, first, {
+    agentId: sourceId,
+    askerId: "asker-1",
+  });
 
-  expect(first.reply).toMatchObject({ page: 1, round: 1, totalChars: LONG_TEXT.length });
+  expect(first.reply).toMatchObject({
+    page: 1,
+    round: 1,
+    totalChars: LONG_TEXT.length,
+  });
   expect(first.reply!.pages).toBeGreaterThan(1);
   expect(pages).toHaveLength(first.reply!.pages);
   expect(pages.join("")).toBe(LONG_TEXT);
@@ -623,7 +767,9 @@ test("a long reply returns page 1 and a cursor; reading every page gives the tex
   expect(threads.status({ agentId: sourceId, askerId: "asker-1" }).thread.round).toBe(1);
   // Notes live in thread.notes once, never inside the answer.
   expect(first.thread!.notes).toContain(
-    `Long reply: page 1 of ${first.reply!.pages}. Call ask_agent with reply.next to read more; it runs no model and uses no round.`,
+    `Long reply: page 1 of ${
+      first.reply!.pages
+    }. Call ask_agent with reply.next to read more; it runs no model and uses no round.`,
   );
   for (const page of pages) expect(page).not.toMatch(/Long reply|\[Reply/);
   expect(JSON.stringify([first, pages])).not.toContain(CONTINUE_FROM_CHARACTER);
@@ -632,7 +778,11 @@ test("a long reply returns page 1 and a cursor; reading every page gives the tex
 test("a reply at the page size is one page with no reply info", async () => {
   const { threads, sourceId } = await longScenario({}, "y".repeat(PAGE));
 
-  const whole = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const whole = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   expect(whole.answer).toBe("y".repeat(PAGE));
   expect(whole.reply).toBeUndefined();
@@ -666,8 +816,15 @@ test("a page break never splits a surrogate pair", async () => {
   const text = `a${"😀".repeat(120)}`;
   const { threads, sourceId } = await longScenario({}, text);
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
-  const pages = await readRest(threads, first, { agentId: sourceId, askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
+  const pages = await readRest(threads, first, {
+    agentId: sourceId,
+    askerId: "asker-1",
+  });
 
   expect(pages.join("")).toBe(text);
   expect(first.reply!.totalChars).toBe(121);
@@ -685,19 +842,34 @@ test.each(["the round limit", "an explicit close", "an idle close", "a compactio
       how === "the round limit" ? { maxRounds: 1 } : { idleTimeoutMs: 60_000 },
     );
     if (how === "a compaction") client.copy.compactOnTurn = 1;
-    const asking = threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+    const asking = threads.act({
+      agentId: sourceId,
+      question: "Q",
+      askerId: "asker-1",
+    });
     await vi.advanceTimersByTimeAsync(5);
     const first = await asking;
     if (how === "an explicit close") {
-      await threads.act({ agentId: sourceId, question: "", action: "close", askerId: "asker-1" });
+      await threads.act({
+        agentId: sourceId,
+        question: "",
+        action: "close",
+        askerId: "asker-1",
+      });
     }
     if (how === "an idle close") await vi.advanceTimersByTimeAsync(61_000);
 
     expect(
-      threads.status({ agentId: sourceId, askerId: "asker-1", threadId: first.thread!.threadId })
-        .thread.status,
+      threads.status({
+        agentId: sourceId,
+        askerId: "asker-1",
+        threadId: first.thread!.threadId,
+      }).thread.status,
     ).toBe("closed");
-    const pages = await readRest(threads, first, { agentId: sourceId, askerId: "asker-1" });
+    const pages = await readRest(threads, first, {
+      agentId: sourceId,
+      askerId: "asker-1",
+    });
     expect(pages.join("")).toBe(LONG_TEXT);
     expect(client.discarded).toContain(COPY);
   },
@@ -706,15 +878,28 @@ test.each(["the round limit", "an explicit close", "an idle close", "a compactio
 test("a saved reply expires 30 minutes after it was made, and reads do not extend that", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   const { threads, sourceId } = await longScenario();
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   const readAt = async (minutes: number, cursor: string) => {
     vi.setSystemTime(new Date(Date.parse(first.reply!.expiresAt) - 30 * 60_000 + minutes * 60_000));
-    return threads.act({ agentId: sourceId, question: "", cursor, askerId: "asker-1" });
+    return threads.act({
+      agentId: sourceId,
+      question: "",
+      cursor,
+      askerId: "asker-1",
+    });
   };
 
   const cursor = first.reply!.nextCursor!;
-  await expect(readAt(20, cursor)).resolves.toMatchObject({ reply: { page: 2 } });
-  await expect(readAt(29.9, cursor)).resolves.toMatchObject({ reply: { page: 2 } });
+  await expect(readAt(20, cursor)).resolves.toMatchObject({
+    reply: { page: 2 },
+  });
+  await expect(readAt(29.9, cursor)).resolves.toMatchObject({
+    reply: { page: 2 },
+  });
   await expect(readAt(30.1, cursor)).rejects.toThrow(
     "That reply is no longer stored (expired or the host restarted). Ask again if you still need it.",
   );
@@ -724,8 +909,16 @@ test("the store drops the oldest replies first when it passes the character cap"
   const text = "z".repeat(200);
   const { threads, sourceId } = await longScenario({ replyStoreChars: 300 }, text);
 
-  const old = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
-  const newer = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-2" });
+  const old = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
+  const newer = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-2",
+  });
 
   await expect(
     threads.act({
@@ -748,7 +941,11 @@ test("the store drops the oldest replies first when it passes the character cap"
 test("a reply bigger than the whole store is not saved; page 1 comes with a note and no cursor", async () => {
   const { threads, sourceId } = await longScenario({ replyStoreChars: 100 }, "z".repeat(200));
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   expect(first.answer).toBe("z".repeat(PAGE));
   expect(first.reply).toBeUndefined();
@@ -757,7 +954,11 @@ test("a reply bigger than the whole store is not saved; page 1 comes with a note
 
 test("only the asker of the same agent can read a saved reply", async () => {
   const { threads, sourceId } = await longScenario();
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   const cursor = first.reply!.nextCursor!;
 
   await expect(
@@ -767,22 +968,46 @@ test("only the asker of the same agent can read a saved reply", async () => {
     REPLY_GONE,
   );
   await expect(
-    threads.act({ agentId: "other-agent", question: "", cursor, askerId: "asker-1" }),
+    threads.act({
+      agentId: "other-agent",
+      question: "",
+      cursor,
+      askerId: "asker-1",
+    }),
   ).rejects.toThrow(REPLY_GONE);
   await expect(
-    threads.act({ agentId: sourceId, question: "", cursor: "not-a-cursor", askerId: "asker-1" }),
+    threads.act({
+      agentId: sourceId,
+      question: "",
+      cursor: "not-a-cursor",
+      askerId: "asker-1",
+    }),
   ).rejects.toThrow("no longer stored");
 });
 
 test("reading a page repeats the same text and does not restart the idle clock", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { threads, sourceId } = await longScenario({ idleTimeoutMs: 1000 });
-  const asking = threads.act({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const asking = threads.act({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const first = await asking;
   const cursor = first.reply!.nextCursor!;
-  const read = () => threads.act({ agentId: sourceId, question: "", cursor, askerId: "asker-1" });
-  const thread = { agentId: sourceId, askerId: "asker-1", threadId: first.thread!.threadId };
+  const read = () =>
+    threads.act({
+      agentId: sourceId,
+      question: "",
+      cursor,
+      askerId: "asker-1",
+    });
+  const thread = {
+    agentId: sourceId,
+    askerId: "asker-1",
+    threadId: first.thread!.threadId,
+  };
 
   // A read at 600 ms must not push the idle close past 1000 ms.
   await vi.advanceTimersByTimeAsync(600);
@@ -796,13 +1021,21 @@ test("reading a page repeats the same text and does not restart the idle clock",
 test("a cursor read works while another round is still running", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { client, threads, sourceId } = await longScenario();
-  const firstAsk = threads.act({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const firstAsk = threads.act({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const first = await firstAsk;
   const copy = client.sessions.get(COPY)!;
 
   client.copy.replyDelayMs = 1000;
-  const second = threads.act({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const second = threads.act({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const during = await threads.act({
     agentId: sourceId,
@@ -838,15 +1071,27 @@ test("one call does exactly one thing: question, cursor, status or close", async
 test("an anonymous one-shot long reply can be read only by the same caller", async () => {
   const { client, threads, sourceId } = await longScenario();
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", callerKey: "client:a" });
-  const pages = await readRest(threads, first, { agentId: sourceId, callerKey: "client:a" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    callerKey: "client:a",
+  });
+  const pages = await readRest(threads, first, {
+    agentId: sourceId,
+    callerKey: "client:a",
+  });
 
   expect(first.thread).toBeUndefined();
   expect(pages.join("")).toBe(LONG_TEXT);
   expect(client.sessions.get(COPY)!.closed).toBe(true);
   const cursor = first.reply!.nextCursor!;
   await expect(
-    threads.act({ agentId: sourceId, question: "", cursor, callerKey: "client:b" }),
+    threads.act({
+      agentId: sourceId,
+      question: "",
+      cursor,
+      callerKey: "client:b",
+    }),
   ).rejects.toThrow(REPLY_GONE);
   await expect(threads.act({ agentId: sourceId, question: "", cursor })).rejects.toThrow(
     REPLY_GONE,
@@ -869,21 +1114,43 @@ test("a caller with no identity at all gets page 1 and a note, and nothing is st
 test("a one-shot reply too big to store gets the note after page 1", async () => {
   const { threads, sourceId } = await longScenario({ replyStoreChars: 100 }, "z".repeat(200));
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", callerKey: "client:a" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    callerKey: "client:a",
+  });
 
   expect(first.reply).toBeUndefined();
   expect(first.answer).toBe(
-    `${"z".repeat(PAGE)}\n\n[This reply is too long to store, so only page 1 is available. Ask again with a narrower question.]`,
+    `${"z".repeat(
+      PAGE,
+    )}\n\n[This reply is too long to store, so only page 1 is available. Ask again with a narrower question.]`,
   );
 });
 
 test("an old-style status or close that still carries a question is honored, and the question ignored", async () => {
   const { client, threads, sourceId } = await longScenario();
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
-  const target = { agentId: sourceId, askerId: "asker-1", threadId: first.thread!.threadId };
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
+  const target = {
+    agentId: sourceId,
+    askerId: "asker-1",
+    threadId: first.thread!.threadId,
+  };
 
-  const status = await threads.act({ ...target, question: "ignored", action: "status" });
-  const closed = await threads.act({ ...target, question: "ignored", action: "close" });
+  const status = await threads.act({
+    ...target,
+    question: "ignored",
+    action: "status",
+  });
+  const closed = await threads.act({
+    ...target,
+    question: "ignored",
+    action: "close",
+  });
 
   expect(status.thread).toMatchObject({ status: "open", round: 1 });
   expect(closed.thread).toMatchObject({ status: "closed" });
@@ -894,7 +1161,11 @@ test("an answer loses its leading blank lines and trailing whitespace but keeps 
   const { client, threads, sourceId } = await scenario();
   client.copy.reply = () => "\n \r\n  indented\nline  \n\n";
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   expect(first.answer).toBe("  indented\nline");
 });
@@ -903,8 +1174,15 @@ test("CRLF text pages at paragraph breaks and rejoins exactly", async () => {
   const text = PARAGRAPHS.join("\r\n\r\n");
   const { threads, sourceId } = await longScenario({}, text);
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
-  const pages = await readRest(threads, first, { agentId: sourceId, askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
+  const pages = await readRest(threads, first, {
+    agentId: sourceId,
+    askerId: "asker-1",
+  });
 
   expect(pages[0]).toBe(`${PARAGRAPHS[0]}\r\n\r\n`);
   expect(pages.join("")).toBe(text);
@@ -914,7 +1192,11 @@ test("the store cap counts code points, like totalChars", async () => {
   // 200 code points are 400 UTF-16 units: they fit a cap of 300 only if the cap counts points.
   const { threads, sourceId } = await longScenario({ replyStoreChars: 300 }, "😀".repeat(200));
 
-  const first = await threads.act({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const first = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   expect(first.reply).toMatchObject({ totalChars: 200 });
 });
@@ -928,7 +1210,11 @@ test("a client that cannot read pages gets page 1 and a fixed note that points t
     askerId: "a",
     paged: false,
   });
-  const oneShot = await threads.act({ agentId: sourceId, question: "Q", paged: false });
+  const oneShot = await threads.act({
+    agentId: sourceId,
+    question: "Q",
+    paged: false,
+  });
   const note = `Reply was longer than ${PAGE} characters; this host can return the rest to updated clients.`;
 
   expect(threaded.reply).toBeUndefined();
@@ -941,20 +1227,37 @@ test("a client that cannot read pages gets page 1 and a fixed note that points t
 });
 
 test("a reply at the cap is returned whole", async () => {
-  const { client, threads, sourceId } = await scenario({ settings: { replyCharLimit: 50 } });
+  const { client, threads, sourceId } = await scenario({
+    settings: { replyCharLimit: 50 },
+  });
   client.copy.reply = () => "y".repeat(50);
 
-  const whole = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const whole = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
 
   expect(whole.answer).toBe("y".repeat(50));
 });
 
 test("the asker is warned once when the copy passes 80% of its context", async () => {
   const { client, threads, sourceId } = await scenario();
-  client.copy.usage = { contextWindowUsedTokens: 85, contextWindowMaxTokens: 100 };
+  client.copy.usage = {
+    contextWindowUsedTokens: 85,
+    contextWindowMaxTokens: 100,
+  };
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
-  const two = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
+  const two = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.notes.join("\n")).toContain("85% full");
   expect(two.thread.notes.join("\n")).not.toContain("full");
@@ -962,9 +1265,16 @@ test("the asker is warned once when the copy passes 80% of its context", async (
 
 test("a copy below 80% gets no warning", async () => {
   const { client, threads, sourceId } = await scenario();
-  client.copy.usage = { contextWindowUsedTokens: 79, contextWindowMaxTokens: 100 };
+  client.copy.usage = {
+    contextWindowUsedTokens: 79,
+    contextWindowMaxTokens: 100,
+  };
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.notes).toEqual([]);
 });
@@ -973,7 +1283,11 @@ test("a copy whose size the provider does not report says so", async () => {
   const { client, threads, sourceId } = await scenario();
   client.copy.usage = undefined;
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.notes).toContain("Copy size unknown.");
 });
@@ -982,8 +1296,16 @@ test("a copy that compacts closes the thread with a plain warning", async () => 
   const { client, threads, sourceId } = await scenario();
   client.copy.compactOnTurn = 2;
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
-  const two = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
+  const two = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.status).toBe("open");
   expect(two.thread).toMatchObject({
@@ -999,10 +1321,18 @@ test("a copy that compacts closes the thread with a plain warning", async () => 
 test("each answer counts the turns the source finished since the copy was made", async () => {
   const { manager, threads, sourceId } = await scenario();
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   await manager.runAgent(sourceId, "keep working");
   await manager.runAgent(sourceId, "keep working again");
-  const two = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const two = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.sourceTurnsSince).toBe(0);
   expect(two.thread.sourceTurnsSince).toBe(2);
@@ -1012,11 +1342,23 @@ test("rounds more than five minutes apart note the cost of a pause", async () =>
   vi.useFakeTimers({ toFake: ["Date"] });
   const { threads, sourceId } = await scenario();
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   vi.setSystemTime(Date.now() + 4 * 60_000);
-  const quick = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const quick = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
   vi.setSystemTime(Date.now() + 6 * 60_000);
-  const slow = await threads.ask({ agentId: sourceId, question: "Q3", askerId: "asker-1" });
+  const slow = await threads.ask({
+    agentId: sourceId,
+    question: "Q3",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.notes.join("\n")).not.toContain("minutes passed");
   expect(quick.thread.notes.join("\n")).not.toContain("minutes passed");
@@ -1027,7 +1369,10 @@ test("a provider that cannot fork gets a hint, and the failed attempt holds no s
   const { client, threads, sourceId, sourceSession } = await scenario({
     settings: { maxOpenThreads: 1 },
   });
-  Object.defineProperty(client, "forkNativeSession", { value: undefined, configurable: true });
+  Object.defineProperty(client, "forkNativeSession", {
+    value: undefined,
+    configurable: true,
+  });
 
   await expect(
     threads.ask({ agentId: sourceId, question: "Status?", askerId: "asker-1" }),
@@ -1118,13 +1463,23 @@ async function lockdownScenario(settings: Partial<AskThreadSettings> = {}) {
     agentMessages: () => agentMessages,
     askThreads: () => base.threads,
   };
-  await base.threads.ask({ agentId: base.sourceId, question: "Q", askerId: "asker-1" });
+  await base.threads.ask({
+    agentId: base.sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   const copyAgentId = base.client.agentIdBySession.get(COPY)!;
   return {
     ...base,
     copyAgentId,
-    copyCatalog: createPaseoToolCatalog({ ...dependencies, callerAgentId: copyAgentId }),
-    sourceCatalog: createPaseoToolCatalog({ ...dependencies, callerAgentId: base.sourceId }),
+    copyCatalog: createPaseoToolCatalog({
+      ...dependencies,
+      callerAgentId: copyAgentId,
+    }),
+    sourceCatalog: createPaseoToolCatalog({
+      ...dependencies,
+      callerAgentId: base.sourceId,
+    }),
     dependencies,
   };
 }
@@ -1201,7 +1556,10 @@ test("ask_agent as a tool: follow-ups with threadId, status, close, and the aske
     { workspaceId: undefined },
   );
   await manager.runAgent(asker.id, "hello");
-  const catalog = createPaseoToolCatalog({ ...dependencies, callerAgentId: asker.id });
+  const catalog = createPaseoToolCatalog({
+    ...dependencies,
+    callerAgentId: asker.id,
+  });
   const call = async (input: Record<string, unknown>) =>
     (await catalog.executeTool("ask_agent", { agentId: sourceId, ...input })).structuredContent as {
       threadId?: string;
@@ -1239,7 +1597,10 @@ test("ask_agent as a tool: a long reply gives reply.next, which is the whole nex
     { workspaceId: undefined },
   );
   await manager.runAgent(asker.id, "hello");
-  const catalog = createPaseoToolCatalog({ ...dependencies, callerAgentId: asker.id });
+  const catalog = createPaseoToolCatalog({
+    ...dependencies,
+    callerAgentId: asker.id,
+  });
   const call = async (input: Record<string, unknown>) =>
     (await catalog.executeTool("ask_agent", input)).structuredContent as AskToolOutput;
   client.copy.reply = (turn) => (turn === 1 ? LONG_TEXT : `short ${turn}`);
@@ -1254,7 +1615,11 @@ test("ask_agent as a tool: a long reply gives reply.next, which is the whole nex
   }
 
   expect(Object.keys(first)).toEqual(["agentId", "threadId", "answer", "reply", "thread"]);
-  expect(first.reply).toMatchObject({ page: 1, round: 1, next: { agentId: sourceId } });
+  expect(first.reply).toMatchObject({
+    page: 1,
+    round: 1,
+    next: { agentId: sourceId },
+  });
   expect(first.thread).toEqual({
     status: "open",
     round: 1,
@@ -1269,7 +1634,11 @@ test("ask_agent as a tool: a long reply gives reply.next, which is the whole nex
     "exactly one of question, cursor, status or close",
   );
   await expect(
-    call({ agentId: sourceId, cursor: first.reply.next?.cursor as string, close: true }),
+    call({
+      agentId: sourceId,
+      cursor: first.reply.next?.cursor as string,
+      close: true,
+    }),
   ).rejects.toThrow("exactly one of question, cursor, status or close");
 });
 
@@ -1280,7 +1649,11 @@ test("ask_agent as a tool: for a remote host, reply.next carries serverId and re
     undefined,
     { workspaceId: undefined },
   );
-  const sent: Array<{ agentId: string; question: string; options: Record<string, unknown> }> = [];
+  const sent: Array<{
+    agentId: string;
+    question: string;
+    options: Record<string, unknown>;
+  }> = [];
   const remote = {
     askAgent: async (agentId: string, question: string, options: Record<string, unknown>) => {
       sent.push({ agentId, question, options });
@@ -1312,7 +1685,11 @@ test("ask_agent as a tool: for a remote host, reply.next carries serverId and re
   const call = async (input: Record<string, unknown>) =>
     (await catalog.executeTool("ask_agent", input)).structuredContent as AskToolOutput;
 
-  const first = await call({ serverId: "host-b", agentId: "remote-agent", question: "Q" });
+  const first = await call({
+    serverId: "host-b",
+    agentId: "remote-agent",
+    question: "Q",
+  });
   const second = await call(first.reply.next ?? {});
 
   expect(first.reply.next).toEqual({
@@ -1320,10 +1697,18 @@ test("ask_agent as a tool: for a remote host, reply.next carries serverId and re
     serverId: "host-b",
     cursor: "cursor-2",
   });
-  expect(second).toMatchObject({ answer: "page 2", serverId: "host-b", reply: { next: null } });
+  expect(second).toMatchObject({
+    answer: "page 2",
+    serverId: "host-b",
+    reply: { next: null },
+  });
   expect(sent[1]).toMatchObject({
     agentId: "remote-agent",
-    options: { threadAction: "read", readCursor: "cursor-2", askerAgentId: asker.id },
+    options: {
+      threadAction: "read",
+      readCursor: "cursor-2",
+      askerAgentId: asker.id,
+    },
   });
 });
 
@@ -1343,7 +1728,11 @@ test("closing a thread while its copy is still being made undoes the copy and fr
   });
   const forkGate = gate();
   client.forkGate = forkGate.promise;
-  const asking = threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const asking = threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   asking.catch(() => undefined);
 
   // The target is archived while forkAgentSession has not returned yet.
@@ -1385,7 +1774,9 @@ test("a daemon that cannot read or write its fork records still starts and still
   const { manager, logger, workdir, sourceId } = await scenario();
   const notADirectory = join(workdir, "plain-file");
   writeFileSync(notADirectory, "x");
-  const broken = new AskAgentThreads(manager, logger, { paseoHome: notADirectory });
+  const broken = new AskAgentThreads(manager, logger, {
+    paseoHome: notADirectory,
+  });
 
   await expect(broken.loadLeftovers()).resolves.toBeUndefined();
   await expect(broken.discardLeftovers()).resolves.toBeUndefined();
@@ -1397,15 +1788,25 @@ test("a daemon that cannot read or write its fork records still starts and still
 
 test("a fork whose delete failed keeps its record, and the next start retries it", async () => {
   const { client, manager, logger, workdir, threads, sourceId, readOpenForks } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   client.failForkDiscard = true;
 
   await threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
 
   expect(readOpenForks()).toEqual([
-    { threadId, handle: expect.objectContaining({ sessionId: COPY }), attempts: 0 },
+    {
+      threadId,
+      handle: expect.objectContaining({ sessionId: COPY }),
+      attempts: 0,
+    },
   ]);
-  const restarted = new AskAgentThreads(manager, logger, { paseoHome: workdir });
+  const restarted = new AskAgentThreads(manager, logger, {
+    paseoHome: workdir,
+  });
   await restarted.discardLeftovers();
   expect(client.discardedHandles).toEqual([COPY]);
   expect(readOpenForks()).toEqual([]);
@@ -1413,14 +1814,20 @@ test("a fork whose delete failed keeps its record, and the next start retries it
 
 test("a fork the provider keeps failing to delete is given up on after five starts", async () => {
   const { client, manager, logger, workdir, threads, sourceId, readOpenForks } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   client.failForkDiscard = true;
   await threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
   client.failHandleDiscard = true;
 
   const attempts: unknown[] = [];
   for (let start = 0; start < 5; start++) {
-    await new AskAgentThreads(manager, logger, { paseoHome: workdir }).discardLeftovers();
+    await new AskAgentThreads(manager, logger, {
+      paseoHome: workdir,
+    }).discardLeftovers();
     attempts.push((readOpenForks() as Array<{ attempts?: number }>)[0]?.attempts);
   }
 
@@ -1433,7 +1840,9 @@ test("a record the provider refuses is dropped at once, not retried", async () =
   await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
   client.refuseHandleDiscard = true;
 
-  await new AskAgentThreads(manager, logger, { paseoHome: workdir }).discardLeftovers();
+  await new AskAgentThreads(manager, logger, {
+    paseoHome: workdir,
+  }).discardLeftovers();
 
   expect(readOpenForks()).toEqual([]);
 });
@@ -1446,10 +1855,15 @@ test("damaged entries in the fork record file are skipped; valid ones are still 
     JSON.stringify([
       { threadId: 1, handle: "nope" },
       "text",
-      { threadId: "t-ok", handle: { provider: "codex", sessionId: "leftover-1" } },
+      {
+        threadId: "t-ok",
+        handle: { provider: "codex", sessionId: "leftover-1" },
+      },
     ]),
   );
-  const restarted = new AskAgentThreads(manager, logger, { paseoHome: workdir });
+  const restarted = new AskAgentThreads(manager, logger, {
+    paseoHome: workdir,
+  });
 
   await restarted.discardLeftovers();
   expect(client.discardedHandles).toEqual(["leftover-1"]);
@@ -1457,7 +1871,9 @@ test("damaged entries in the fork record file are skipped; valid ones are still 
 
   writeFileSync(file, "{ not json");
   await expect(
-    new AskAgentThreads(manager, logger, { paseoHome: workdir }).discardLeftovers(),
+    new AskAgentThreads(manager, logger, {
+      paseoHome: workdir,
+    }).discardLeftovers(),
   ).resolves.toBeUndefined();
 });
 
@@ -1478,7 +1894,11 @@ test("closing a thread while a round is running cancels the round and deletes th
   client.copy.behavior = "hangs";
   const started = gate();
   client.copy.onTurnStarted = started.release;
-  const asking = threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const asking = threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   asking.catch(() => undefined);
   await started.promise;
 
@@ -1494,26 +1914,47 @@ test("two first asks at once share one copy; the second is told to wait", async 
   const forkGate = gate();
   client.forkGate = forkGate.promise;
 
-  const first = threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
-  const second = threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const first = threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
+  const second = threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
   second.catch(() => undefined);
   forkGate.release();
 
   await expect(second).rejects.toThrow("still answering");
-  await expect(first).resolves.toMatchObject({ answer: `answer 1 from ${COPY}` });
+  await expect(first).resolves.toMatchObject({
+    answer: `answer 1 from ${COPY}`,
+  });
   expect(client.forks).toBe(1);
 });
 
 test("the idle clock does not run while a round is in flight", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const { client, threads, sourceId } = await scenario({ settings: { idleTimeoutMs: 1000 } });
-  const one = threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
+  const { client, threads, sourceId } = await scenario({
+    settings: { idleTimeoutMs: 1000 },
+  });
+  const one = threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   const { threadId } = await one;
   await vi.advanceTimersByTimeAsync(900);
   client.copy.replyDelayMs = 5000;
 
-  const two = threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1", threadId });
+  const two = threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+    threadId,
+  });
   // The round starts after real async work (the copy's timeline reads); the idle clock must
   // already be cleared by the time fake time moves.
   await new Promise<void>((resolve) => setImmediate(resolve));
@@ -1529,11 +1970,19 @@ test("a closing thread answers closed at once but holds its slot and record unti
   const { client, threads, sourceId, readOpenForks } = await scenario({
     settings: { maxOpenThreads: 1 },
   });
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   const discardGate = gate();
   client.discardGate = discardGate.promise;
 
-  const closing = threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
+  const closing = threads.close({
+    agentId: sourceId,
+    threadId,
+    askerId: "asker-1",
+  });
 
   expect(threads.status({ agentId: sourceId, threadId, askerId: "asker-1" }).thread).toMatchObject({
     status: "closed",
@@ -1554,7 +2003,11 @@ test("a closing thread answers closed at once but holds its slot and record unti
 test("daemon stop does not wait forever for a fork that will not delete", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const { client, threads, sourceId } = await scenario();
-  const asking = threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const asking = threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   await vi.advanceTimersByTimeAsync(5);
   await asking;
   const stuck = gate();
@@ -1569,7 +2022,11 @@ test("daemon stop does not wait forever for a fork that will not delete", async 
 
 test("only the asker can read or close a thread, open or closed", async () => {
   const { threads, sourceId } = await scenario();
-  const { threadId } = await threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-1" });
+  const { threadId } = await threads.ask({
+    agentId: sourceId,
+    question: "Q",
+    askerId: "asker-1",
+  });
   await threads.close({ agentId: sourceId, threadId, askerId: "asker-1" });
 
   expect(() => threads.status({ agentId: sourceId, threadId, askerId: "asker-2" })).toThrow(
@@ -1579,7 +2036,12 @@ test("only the asker can read or close a thread, open or closed", async () => {
     "belongs to another asker",
   );
   await expect(
-    threads.ask({ agentId: sourceId, question: "Q", askerId: "asker-2", threadId }),
+    threads.ask({
+      agentId: sourceId,
+      question: "Q",
+      askerId: "asker-2",
+      threadId,
+    }),
   ).rejects.toThrow("belongs to another asker");
 });
 
@@ -1587,8 +2049,16 @@ test("'size unknown' is said once per thread, not every round", async () => {
   const { client, threads, sourceId } = await scenario();
   client.copy.usage = undefined;
 
-  const one = await threads.ask({ agentId: sourceId, question: "Q1", askerId: "asker-1" });
-  const two = await threads.ask({ agentId: sourceId, question: "Q2", askerId: "asker-1" });
+  const one = await threads.ask({
+    agentId: sourceId,
+    question: "Q1",
+    askerId: "asker-1",
+  });
+  const two = await threads.ask({
+    agentId: sourceId,
+    question: "Q2",
+    askerId: "asker-1",
+  });
 
   expect(one.thread.notes).toContain("Copy size unknown.");
   expect(two.thread.notes).not.toContain("Copy size unknown.");

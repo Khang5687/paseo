@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
 import { setImmediate } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import {
   resolveSpendWarningConfig,
   SPEND_WARNING_DEFAULTS,
@@ -53,14 +53,14 @@ async function settle(): Promise<void> {
 }
 
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "spend-tracker-"));
+  home = await createTempDir("spend-tracker-", { cleanup: "manual" });
   now = START;
   config = resolveSpendWarningConfig(undefined);
   warnings = [];
 });
 
 afterEach(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTempDir(home);
 });
 
 describe("spend warning settings", () => {

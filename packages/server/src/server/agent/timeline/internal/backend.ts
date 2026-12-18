@@ -27,6 +27,12 @@ export interface ChatMessageRange {
   throughSeq: number;
 }
 
+/** Batch descriptor updates returned from an `updateChildren` callback. */
+export interface ChildUpdatePlan<T> {
+  updates: ReadonlyArray<{ subagentId: string; descriptor: ProviderSubagentDescriptor }>;
+  result: T;
+}
+
 export interface TimelineEntry {
   item: AgentTimelineItem;
   /** The provider that wrote the entry. */
@@ -197,6 +203,11 @@ export interface AgentTimelineBackend {
   child(scope: TimelineScope): MaybePromise<TimelineChild | null>;
   /** Stores a child's descriptor, creating its scope when absent. */
   setChild(scope: TimelineScope, descriptor: ProviderSubagentDescriptor): MaybePromise<void>;
+  /** Atomically reads and updates matching non-retired children in one commit. */
+  updateChildren<T>(
+    agentId: string,
+    update: (children: readonly TimelineChild[]) => ChildUpdatePlan<T>,
+  ): MaybePromise<T>;
   attachProviderMessageId(
     scope: TimelineScope,
     clientMessageId: string,

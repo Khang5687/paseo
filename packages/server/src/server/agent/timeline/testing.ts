@@ -15,6 +15,7 @@ import type { ChatMessage } from "../assistant-message.js";
 import type {
   AgentTimelineBackend,
   ChatMessageRange,
+  ChildUpdatePlan,
   MaybePromise,
   RetiredChildSelector,
   TimelineBackendAppendResult,
@@ -141,6 +142,12 @@ export class DeferredTimelineBackend implements AgentTimelineBackend {
   }
   setChild(scope: TimelineScope, descriptor: ProviderSubagentDescriptor): Promise<void> {
     return this.defer(() => this.inner.setChild(scope, descriptor));
+  }
+  updateChildren<T>(
+    agentId: string,
+    update: (children: readonly TimelineChild[]) => ChildUpdatePlan<T>,
+  ): Promise<T> {
+    return this.defer(() => this.inner.updateChildren(agentId, update));
   }
   retire(
     scope: TimelineScope,

@@ -7,7 +7,7 @@ import NotebookPen from "lucide-react-native/icons/notebook-pen";
 import Plus from "lucide-react-native/icons/plus";
 import Search from "lucide-react-native/icons/search";
 import Wallet from "lucide-react-native/icons/wallet";
-import type { PluginSidebarGroup } from "@/plugins/sidebar-groups";
+import type { PluginFooterSidebarGroup, PluginSidebarGroup } from "@/plugins/sidebar-groups";
 import type { PluginSidebarSection } from "@/plugins/types";
 
 export type SidebarSection = PluginSidebarSection;
@@ -37,16 +37,24 @@ export interface BuiltinSidebarNavItem<Section extends SidebarSection = SidebarS
   visible: boolean;
 }
 
-export interface PluginSidebarNavItem {
+export interface SectionPluginGroups {
+  header: PluginSidebarGroup;
+  footer: PluginFooterSidebarGroup;
+}
+
+export type SectionPluginGroup<Section extends SidebarSection = SidebarSection> =
+  SectionPluginGroups[Section];
+
+export interface PluginSidebarNavItem<Section extends SidebarSection = SidebarSection> {
   kind: "plugin";
   key: string;
-  group: PluginSidebarGroup;
+  group: SectionPluginGroup<Section>;
   visible: boolean;
 }
 
 export type SidebarNavItem<Section extends SidebarSection = SidebarSection> =
   | BuiltinSidebarNavItem<Section>
-  | PluginSidebarNavItem;
+  | PluginSidebarNavItem<Section>;
 
 const BUILTIN_LABEL_KEYS: Record<BuiltinSidebarItemId, string> = {
   "new-workspace": "sidebar.actions.newWorkspace",
@@ -125,7 +133,7 @@ export function isBuiltinSidebarItemId<Section extends SidebarSection>(
 
 export function resolveSidebarNavItems<Section extends SidebarSection>(input: {
   section: Section;
-  pluginGroups: readonly PluginSidebarGroup[];
+  pluginGroups: readonly SectionPluginGroup<Section>[];
   preferences: readonly SidebarNavPreference[];
   /** The compact (phone) layout, whose defaults hide `COMPACT_HIDDEN_BY_DEFAULT`. */
   compact?: boolean;
@@ -133,7 +141,7 @@ export function resolveSidebarNavItems<Section extends SidebarSection>(input: {
   const compact = input.compact ?? false;
   const builtinIds: readonly BuiltinSidebarItemId<Section>[] =
     BUILTIN_SIDEBAR_ITEM_IDS[input.section];
-  const groupsByKey = new Map(
+  const groupsByKey = new Map<string, SectionPluginGroup<Section>>(
     input.pluginGroups.map((group) => [pluginSidebarNavKey(group), group] as const),
   );
   const items: SidebarNavItem<Section>[] = [];

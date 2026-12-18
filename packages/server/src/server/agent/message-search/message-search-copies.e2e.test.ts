@@ -1,7 +1,5 @@
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 import { createHostClient } from "@getpaseo/client/node";
 import type { DaemonClient } from "@getpaseo/client";
 import { createTestAgentClients } from "../../test-utils/fake-agent-client.js";
@@ -35,8 +33,10 @@ test(
   "a host's chats stay searchable on its copy target while it is down",
   { timeout: 90000 },
   async () => {
-    const workspace = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-search-copies-")));
-    cleanup.push(() => rm(workspace, { recursive: true, force: true }));
+    const workspace = await createTempDir("paseo-search-copies-", {
+      cleanup: "manual",
+    });
+    cleanup.push(() => removeTempDir(workspace));
 
     const omen = await daemon();
     const mac = await daemon({ agentClients: createTestAgentClients() });
@@ -47,9 +47,13 @@ test(
     expect(omenClient.getLastServerInfoMessage()?.features?.messageSearchCopies).toBe(true);
     await macClient.addHost({ connection: `127.0.0.1:${omen.port}` });
     await expect
-      .poll(async () => (await macClient.listHosts()).hosts[0]?.status, { timeout: 15000 })
+      .poll(async () => (await macClient.listHosts()).hosts[0]?.status, {
+        timeout: 15000,
+      })
       .toBe("online");
-    await macClient.updateFileCopySettings({ targetServerId: omen.daemon.getServerId() });
+    await macClient.updateFileCopySettings({
+      targetServerId: omen.daemon.getServerId(),
+    });
 
     const agent = await macClient.createAgent({
       provider: "claude",
@@ -62,7 +66,10 @@ test(
 
     const copied = async () =>
       (
-        await omenClient.searchAgentMessages({ query: "desk", sourceServerId: macServerId })
+        await omenClient.searchAgentMessages({
+          query: "desk",
+          sourceServerId: macServerId,
+        })
       ).results.map((result) => [result.agentId, result.title]);
     await expect
       .poll(copied, { timeout: 45000, interval: 1000 })

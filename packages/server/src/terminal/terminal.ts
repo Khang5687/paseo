@@ -126,7 +126,6 @@ export interface TerminalSession {
   getActivity(): TerminalActivity | null;
   setActivity(state: TerminalActivityState): void;
   clearActivityAttention(): boolean;
-  setTitle(title: string): void;
   /** The chat whose terminal drawer holds this terminal; null for a workspace tab terminal. */
   getOwnerAgentId(): string | null;
   setOwnerAgentId(ownerAgentId: string | null): void;
@@ -137,6 +136,7 @@ export interface TerminalSession {
 
 /** A session that owns its PTY in this process, so it knows the program's pid. */
 export interface LocalTerminalSession extends TerminalSession {
+  setTitle(title: string): void;
   readonly pid: number;
   serializeReplay(options?: TerminalReplayOptions): {
     metadata: TerminalReplayMetadata;

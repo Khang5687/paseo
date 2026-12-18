@@ -4,6 +4,8 @@ import { StyleSheet } from "react-native-unistyles";
 import { TerminalPane } from "@/components/terminal-pane";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
+import type { TerminalLocalFileLinkTarget } from "@/terminal/local-links/terminal-local-link-provider";
+import { normalizeWorkspaceFileLocation, type OpenFileDisposition } from "@/workspace/file-open";
 import { showExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { DrawerHeader } from "./drawer-header";
 import type { ChatTerminalDrawer } from "./use-chat-terminal-drawer";
@@ -33,6 +35,13 @@ export function DrawerContent({
   const handlePopOutActive = useCallback(() => {
     if (activeTerminalId) void popOut(activeTerminalId, openTerminalTab);
   }, [activeTerminalId, openTerminalTab, popOut]);
+  const handleOpenPath = useCallback(
+    (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => {
+      const location = normalizeWorkspaceFileLocation(target);
+      if (location) openFileInWorkspace({ location, disposition });
+    },
+    [openFileInWorkspace],
+  );
   const handleToggleMaximized = useCallback(
     () => setMaximized(!view.maximized),
     [setMaximized, view.maximized],
@@ -71,7 +80,7 @@ export function DrawerContent({
             isWorkspaceFocused={isWorkspaceFocused}
             isPaneFocused={isInteractive && focused}
             onOpenFileExplorer={handleOpenFileExplorer}
-            onOpenWorkspaceFile={openFileInWorkspace}
+            onOpenPath={handleOpenPath}
             onSwipe={drawer.selectNeighbor}
           />
         ) : null}

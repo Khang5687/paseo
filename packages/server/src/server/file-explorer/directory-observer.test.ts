@@ -1,7 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { DirectoryObserver, type DirectoryObserverDependencies } from "./directory-observer.js";
 
 class ObservationControls implements DirectoryObserverDependencies {
@@ -70,11 +70,11 @@ class ObservationControls implements DirectoryObserverDependencies {
 
 const roots: string[] = [];
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(roots.splice(0).map((root) => removeTempDir(root)));
 });
 
 async function workspace() {
-  const root = await mkdtemp(path.join(os.tmpdir(), "paseo-directory-observer-"));
+  const root = await createTempDir("paseo-directory-observer-", { cleanup: "manual" });
   roots.push(root);
   await mkdir(path.join(root, "out"));
   await writeFile(path.join(root, "out", "first.txt"), "one", "utf8");
@@ -191,7 +191,7 @@ describe("DirectoryObserver", () => {
     let calls = 0;
     const subscription = await observer.subscribe({ cwd: root, path: "out" }, () => (calls += 1));
 
-    await rm(path.join(root, "out"), { recursive: true });
+    await removeTempDir(path.join(root, "out"));
     controls.event("rename", "out");
     controls.settle();
     await observer.settled();

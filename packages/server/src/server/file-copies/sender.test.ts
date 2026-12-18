@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { FileCopySender, isSecretPath } from "./sender.js";
 
 describe("isSecretPath", () => {
@@ -36,7 +36,7 @@ describe("FileCopySender.findMentionedFiles", () => {
   let workspace: string;
 
   beforeEach(async () => {
-    home = await realpath(await mkdtemp(path.join(tmpdir(), "file-copy-sender-")));
+    home = await createTempDir("file-copy-sender-", { cleanup: "manual" });
     workspace = path.join(home, "work");
     for (const dir of [".ssh", ".paseo", "work/notes", "work/docs"]) {
       await mkdir(path.join(home, dir), { recursive: true });
@@ -55,7 +55,7 @@ describe("FileCopySender.findMentionedFiles", () => {
   });
 
   afterEach(async () => {
-    await rm(home, { recursive: true, force: true });
+    await removeTempDir(home);
   });
 
   it("drops secrets and links to them before anything is read", async () => {

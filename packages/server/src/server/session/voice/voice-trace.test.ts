@@ -1,8 +1,8 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../../test-utils/temp-dir.js";
 
 import {
   FileVoiceTraceStore,
@@ -18,11 +18,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 let dir: string;
 
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "voice-trace-test-"));
+  dir = await createTempDir("voice-trace-test-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
-  await rm(dir, { recursive: true, force: true });
+  await removeTempDir(dir);
 });
 
 function createStore(options: { audio?: boolean; now?: number; audioCapBytes?: number } = {}) {

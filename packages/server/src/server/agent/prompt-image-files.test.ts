@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
 import { buildAgentPrompt, splitInlineRefNotes } from "./prompt-attachments.js";
 import { saveInlineImages } from "./prompt-image-files.js";
@@ -9,7 +9,7 @@ import { saveInlineImages } from "./prompt-image-files.js";
 const tempDirs: string[] = [];
 
 function makePaseoHome(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "prompt-image-files-")));
+  const root = createTempDirSync("prompt-image-files-", { cleanup: "manual" });
   tempDirs.push(root);
   return root;
 }
@@ -18,7 +18,7 @@ const png = Buffer.from("png-bytes").toString("base64");
 
 describe("saveInlineImages", () => {
   afterEach(() => {
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs.splice(0)) removeTempDirSync(dir);
   });
 
   it("writes each pasted picture as image-<N>.<ext> in today's upload folder", async () => {
@@ -81,7 +81,11 @@ describe("image path notes", () => {
     );
 
     expect(prompt).toEqual([
-      { type: "text", text: "Look at [Image #3]", placeholders: ["[Image #3]"] },
+      {
+        type: "text",
+        text: "Look at [Image #3]",
+        placeholders: ["[Image #3]"],
+      },
       {
         type: "text",
         mimeType: "text/plain",

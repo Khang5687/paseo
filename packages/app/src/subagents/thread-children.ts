@@ -4,7 +4,10 @@ import { isWorkspaceRootAgent } from "./workspace-root-policy";
 // Type-only: the session store builds its index from this module, and select.ts imports the store.
 import type { ProviderSubagentRow, SubagentRow } from "./select";
 
-type ThreadAgent = Pick<Agent, "id" | "workspaceId" | "parentAgentId" | "archivedAt" | "createdAt">;
+type ThreadAgent = Pick<
+  Agent,
+  "id" | "serverId" | "workspaceId" | "parentAgentId" | "labels" | "archivedAt" | "createdAt"
+>;
 
 export interface ThreadAgents<A extends ThreadAgent = Agent> {
   /** Every unarchived agent in the workspace. Provider subagents hang off any of them. */

@@ -500,6 +500,18 @@ function renderInlineRefChips(
   return parts;
 }
 
+// The time and actions row shows on hover, on touch screens, and while a waiting note's clock is up.
+function shouldShowTrailingRow(input: {
+  isPending: boolean;
+  hasContent: boolean;
+  revealsWithoutHover: boolean;
+  isHovered: boolean;
+  hasWaitingNote: boolean;
+}): boolean {
+  if (input.isPending || !input.hasContent) return false;
+  return input.revealsWithoutHover || input.isHovered || input.hasWaitingNote;
+}
+
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
@@ -567,10 +579,15 @@ export const UserMessage = memo(function UserMessage({
     setAttachmentLineWidth(event.nativeEvent.layout.width);
   }, []);
   const getMessageContent = useCallback(() => message, [message]);
-  // A waiting note's clock stays on screen, so the row does not hide behind hover then.
   const hasWaitingNote = useMessageHasWaitingNote();
-  const showTrailingRow =
-    !isPending && hasText && (revealsWithoutHover || isHovered || hasWaitingNote);
+  const hasContent = hasText || hasAttachments;
+  const showTrailingRow = shouldShowTrailingRow({
+    isPending,
+    hasContent,
+    revealsWithoutHover,
+    isHovered,
+    hasWaitingNote,
+  });
   const formattedTimestamp = useMemo(
     () => formatMessageTimestamp(new Date(timestamp)),
     [timestamp],
@@ -581,6 +598,8 @@ export const UserMessage = memo(function UserMessage({
     client,
     messageId,
     clientMessageId,
+    images,
+    attachments,
   });
 
   // Optimistic rows know both ids; remember the daemon id so the images still resolve once
@@ -600,9 +619,9 @@ export const UserMessage = memo(function UserMessage({
   const handlePointerLeave = useCallback(() => setIsHovered(false), []);
   const handleRewind = useCallback(
     (input: { mode: RewindMode; rewoundText: string }) => {
-      return rewindMutation.rewindAgent({ ...input, rewoundImages: fileImages });
+      return rewindMutation.rewindAgent(input);
     },
-    [fileImages, rewindMutation],
+    [rewindMutation],
   );
 
   const containerStyle = useMemo(
@@ -656,31 +675,33 @@ export const UserMessage = memo(function UserMessage({
             ) : null}
           </MessagePreview>
         </View>
-        {hasText ? (
-          <View
-            style={trailingRowStyle}
-            pointerEvents={showTrailingRow ? "auto" : "none"}
-            testID="user-message-trailing-row"
-          >
-            <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
-              {formattedTimestamp}
-            </Text>
-            {capabilities && isRewindableMessage(messageId, message) ? (
-              <RewindMenu
-                capabilities={capabilities}
-                isPending={rewindMutation.isPending}
-                rewoundText={message}
-                onRewind={handleRewind}
-              />
-            ) : null}
-            <MessageNoteControls getQuote={getMessageContent} />
-            <TurnCopyButton
-              getContent={getMessageContent}
-              containerStyle={userMessageStylesheet.copyButton}
-              accessibilityLabel={t("message.actions.copyMessage")}
+        <View
+          style={trailingRowStyle}
+          pointerEvents={showTrailingRow ? "auto" : "none"}
+          testID="user-message-trailing-row"
+        >
+          <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
+            {formattedTimestamp}
+          </Text>
+          {capabilities && isRewindableMessage(messageId, hasContent) ? (
+            <RewindMenu
+              capabilities={capabilities}
+              isPending={rewindMutation.isPending}
+              rewoundText={message}
+              onRewind={handleRewind}
             />
-          </View>
-        ) : null}
+          ) : null}
+          {hasText ? (
+            <>
+              <MessageNoteControls getQuote={getMessageContent} />
+              <TurnCopyButton
+                getContent={getMessageContent}
+                containerStyle={userMessageStylesheet.copyButton}
+                accessibilityLabel={t("message.actions.copyMessage")}
+              />
+            </>
+          ) : null}
+        </View>
       </View>
       {hasAttachments ? (
         <View
@@ -2385,6 +2406,7 @@ export const ToolCall = memo(function ToolCall({
     if (!shouldRenderInline) return null;
     return (
       <ToolCallDetailsContent
+        borderless
         toolName={toolName}
         mcp={mcp}
         detail={presentation.detail}

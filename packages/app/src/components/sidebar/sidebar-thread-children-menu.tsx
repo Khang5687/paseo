@@ -38,14 +38,8 @@ export function SidebarThreadChildrenMenu({
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const archiving = status.kind === "archiving";
   let label = t("subagents.archiveFinishedCountAction", { count: finishedCount });
-  if (status.kind === "archiving") {
-    label = t("subagents.archiveFinishedProgress", {
-      completed: status.completedCount,
-      total: status.totalCount,
-    });
-  } else if (status.kind === "failed") {
+  if (status.kind === "failed") {
     label = t("subagents.archiveFinishedRetry", {
       failed: status.failedCount,
       total: status.totalCount,
@@ -66,7 +60,6 @@ export function SidebarThreadChildrenMenu({
         <DropdownMenuItem
           testID={`sidebar-thread-children-archive-finished-${workspaceKey}`}
           leading={archiveLeadingIcon}
-          disabled={archiving}
           onSelect={onArchiveFinished}
         >
           {label}

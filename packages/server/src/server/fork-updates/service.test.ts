@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createPushNotifications, type PushPayload } from "../push/index.js";
 import { parseForkFeed, resolveForkUpdate, type ForkFeed, type ForkFeedBuild } from "./feed.js";
 import { ForkUpdatesService, formatForkBuildLabel } from "./service.js";
@@ -84,13 +84,13 @@ describe("update pushes", () => {
   let sent: { tokens: string[]; payload: PushPayload }[];
 
   beforeEach(() => {
-    home = mkdtempSync(path.join(tmpdir(), "fork-updates-"));
+    home = createTempDirSync("fork-updates-", { cleanup: "manual" });
     feedPath = path.join(home, "updates.json");
     sent = [];
   });
 
   afterEach(() => {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   });
 
   function writeFeed(builds: ForkFeedBuild[], mtime: number): void {

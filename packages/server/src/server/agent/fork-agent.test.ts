@@ -1,7 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
@@ -30,11 +29,11 @@ interface Harness {
 let root: string;
 
 beforeEach(async () => {
-  root = await mkdtemp(path.join(tmpdir(), "fork-agent-"));
+  root = await createTempDir("fork-agent-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
-  await rm(root, { recursive: true, force: true });
+  await removeTempDir(root);
 });
 
 async function createHarness(options: {
@@ -49,7 +48,10 @@ async function createHarness(options: {
   });
   const client: AgentClient = {
     provider: base.provider,
-    capabilities: { ...base.capabilities, supportsNativeFork: options.nativeFork },
+    capabilities: {
+      ...base.capabilities,
+      supportsNativeFork: options.nativeFork,
+    },
     createSession: (...args) => base.createSession(...args),
     resumeSession: (...args) => base.resumeSession(...args),
     fetchCatalog: (...args) => base.fetchCatalog(...args),
@@ -71,7 +73,11 @@ async function createHarness(options: {
       : {}),
   };
   const storage = new AgentStorage(path.join(root, "agents"), logger);
-  const manager = new AgentManager({ clients: { omp: client }, registry: storage, logger });
+  const manager = new AgentManager({
+    clients: { omp: client },
+    registry: storage,
+    logger,
+  });
   const source = await manager.createAgent({ provider: "omp", cwd: root }, undefined, {
     workspaceId: "workspace-1",
     labels: {
@@ -96,7 +102,10 @@ async function seedConversation(harness: Harness, withCompaction: boolean): Prom
     messageId: "entry-a0",
   });
   if (withCompaction) {
-    await manager.appendTimelineItem(sourceId, { type: "compaction", status: "completed" });
+    await manager.appendTimelineItem(sourceId, {
+      type: "compaction",
+      status: "completed",
+    });
   }
   await manager.appendTimelineItem(sourceId, {
     type: "user_message",
@@ -160,7 +169,10 @@ describe("forkAgent", () => {
   test("a fork that fits the model window adds no summary even when the source compacted", async () => {
     const harness = await createHarness({
       nativeFork: true,
-      forkUsage: { contextWindowUsedTokens: 80_000, contextWindowMaxTokens: 100_000 },
+      forkUsage: {
+        contextWindowUsedTokens: 80_000,
+        contextWindowMaxTokens: 100_000,
+      },
     });
     await seedConversation(harness, true);
 
@@ -173,7 +185,10 @@ describe("forkAgent", () => {
   test("a fork that exceeds the model window adds one summary of the compacted history", async () => {
     const harness = await createHarness({
       nativeFork: true,
-      forkUsage: { contextWindowUsedTokens: 209_000, contextWindowMaxTokens: 100_000 },
+      forkUsage: {
+        contextWindowUsedTokens: 209_000,
+        contextWindowMaxTokens: 100_000,
+      },
     });
     await seedConversation(harness, true);
 
@@ -193,7 +208,10 @@ describe("forkAgent", () => {
   test("an oversized fork with nothing compacted away adds no summary", async () => {
     const harness = await createHarness({
       nativeFork: true,
-      forkUsage: { contextWindowUsedTokens: 209_000, contextWindowMaxTokens: 100_000 },
+      forkUsage: {
+        contextWindowUsedTokens: 209_000,
+        contextWindowMaxTokens: 100_000,
+      },
     });
     await seedConversation(harness, false);
 
@@ -225,7 +243,11 @@ describe("forkAgent", () => {
 describe("fork_agent tool", () => {
   function catalogFor(
     harness: Harness,
-    extra: { callerAgentId?: string; serverId?: string; hosts?: () => ToolHosts } = {},
+    extra: {
+      callerAgentId?: string;
+      serverId?: string;
+      hosts?: () => ToolHosts;
+    } = {},
   ) {
     return createPaseoToolCatalog({
       agentManager: harness.manager,
@@ -303,7 +325,9 @@ describe("fork_agent tool", () => {
     function remoteHarness() {
       const calls: string[] = [];
       const client = {
-        fetchAgent: async (id: string) => ({ agent: { id, workspaceId: "remote-ws" } }),
+        fetchAgent: async (id: string) => ({
+          agent: { id, workspaceId: "remote-ws" },
+        }),
         forkAgent: async (id: string) => {
           calls.push(`fork:${id}`);
           return { forkedAgentId: "remote-fork", method: "native" };
@@ -366,7 +390,9 @@ describe("fork_agent tool", () => {
         hosts: () => remote.hosts,
       });
 
-      const response = await catalog.executeTool("fork_agent", { serverId: "host-b" });
+      const response = await catalog.executeTool("fork_agent", {
+        serverId: "host-b",
+      });
 
       expect(response.isError).toBe(true);
       expect(JSON.stringify(response.structuredContent)).toContain("same host");

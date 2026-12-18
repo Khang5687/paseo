@@ -1,8 +1,7 @@
-import { mkdtempSync, realpathSync } from "node:fs";
-import { rm, unlink, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createTempDirSync, removeTempDir } from "../../test-utils/temp-dir.js";
 
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { DaemonClient, type DaemonEvent } from "../test-utils/daemon-client.js";
@@ -58,17 +57,17 @@ afterEach(async () => {
   cleanupClients.clear();
   await Promise.all(Array.from(cleanupDaemons, (daemon) => daemon.close().catch(() => undefined)));
   cleanupDaemons.clear();
-  await Promise.all(
-    Array.from(cleanupPaths, (target) => rm(target, { recursive: true, force: true })),
-  );
+  await Promise.all(Array.from(cleanupPaths, (target) => removeTempDir(target)));
   cleanupPaths.clear();
 });
 
 test("an icon file added to or removed from a project root reaches every connected client", async () => {
-  const projectRoot = realpathSync(mkdtempSync(path.join(os.tmpdir(), "paseo-icon-refresh-")));
-  const paseoHomeRoot = realpathSync(
-    mkdtempSync(path.join(os.tmpdir(), "paseo-icon-refresh-home-")),
-  );
+  const projectRoot = createTempDirSync("paseo-icon-refresh-", {
+    cleanup: "manual",
+  });
+  const paseoHomeRoot = createTempDirSync("paseo-icon-refresh-home-", {
+    cleanup: "manual",
+  });
   cleanupPaths.add(projectRoot);
   cleanupPaths.add(paseoHomeRoot);
 
@@ -102,5 +101,8 @@ test("an icon file added to or removed from a project root reaches every connect
   await unlink(path.join(projectRoot, "icon.png"));
   await Promise.all([adderGone, otherGone]);
 
-  await expect(other.getProjectIcon(projectId)).resolves.toMatchObject({ icon: null, error: null });
+  await expect(other.getProjectIcon(projectId)).resolves.toMatchObject({
+    icon: null,
+    error: null,
+  });
 }, 30_000);

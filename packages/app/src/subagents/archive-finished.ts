@@ -4,7 +4,6 @@ import type { ProviderSubagentRow, SubagentRow } from "./select";
 
 export type ArchiveFinishedStatus =
   | { kind: "idle" }
-  | { kind: "archiving"; completedCount: number; totalCount: number }
   | { kind: "failed"; failedCount: number; totalCount: number };
 
 export interface ArchiveFinishedState {
@@ -14,8 +13,10 @@ export interface ArchiveFinishedState {
 
 export interface ArchiveFinishedOutcome {
   archivedPaseoIds: string[];
+  archivedProviderIds: string[];
   dismissedProviderIds: string[];
   skippedPaseoIds: string[];
+  skippedProviderIds: string[];
   failures: Array<{ id: string; error: unknown }>;
 }
 
@@ -24,6 +25,18 @@ export type ManagedSubagentSnapshot = Pick<
   "id" | "status" | "parentAgentId" | "archivedAt" | "backgroundWork" | "waitingOn"
 >;
 
+export interface ArchiveFinishedManagedBatchItem {
+  address: AgentAddress;
+  onError: (error: unknown) => void;
+}
+
+export interface ArchiveFinishedProviderResult {
+  archivedIds: string[];
+  skippedIds: string[];
+  dismissedIds: string[];
+  failures: Array<{ id: string; error: unknown }>;
+}
+
 export interface ArchiveFinishedSubagentsDeps {
   /**
    * Re-checked against the live agent right before each archive: false skips it. Scopes the
@@ -31,9 +44,13 @@ export interface ArchiveFinishedSubagentsDeps {
    */
   isInScope: (agent: ManagedSubagentSnapshot) => boolean;
   getManagedSubagent: (address: AgentAddress) => ManagedSubagentSnapshot | undefined;
-  archiveManagedSubagent: (address: AgentAddress) => Promise<void>;
-  /** Provider rows hide under the agent that owns them, so each carries its owner. */
-  dismissProviderSubagents: (rows: ProviderSubagentRow[]) => void;
+  archiveManagedSubagentsBatch: (items: readonly ArchiveFinishedManagedBatchItem[]) => void;
+  whenManagedSubagentSettled: (address: AgentAddress) => Promise<void>;
+  /** Provider rows archive under the agent that owns them, so each carries its owner. */
+  archiveProviderSubagents: (
+    rows: readonly ProviderSubagentRow[],
+  ) => Promise<ArchiveFinishedProviderResult>;
+  reportError?: (error: unknown) => void;
 }
 
 export interface ArchiveFinishedSubagents {
@@ -80,8 +97,12 @@ function managedRowIdentity(address: AgentAddress): string {
   return `paseo:${address.serverId}:${address.agentId}`;
 }
 
+function providerRowIdentity(id: string): string {
+  return `provider:${id}`;
+}
+
 function rowIdentity(row: SubagentRow): string {
-  return row.kind === "paseo" ? managedRowIdentity(row.address) : `provider:${row.id}`;
+  return row.kind === "paseo" ? managedRowIdentity(row.address) : providerRowIdentity(row.id);
 }
 
 function rowIdentities(rows: readonly SubagentRow[]): Set<string> {
@@ -95,8 +116,10 @@ function identitySignature(ids: ReadonlySet<string>): string {
 function emptyOutcome(): ArchiveFinishedOutcome {
   return {
     archivedPaseoIds: [],
+    archivedProviderIds: [],
     dismissedProviderIds: [],
     skippedPaseoIds: [],
+    skippedProviderIds: [],
     failures: [],
   };
 }
@@ -140,22 +163,15 @@ export function createArchiveFinishedSubagents(
   };
 
   const archiveFinished = () => {
-    if (state.status.kind === "archiving" || eligibleRows.length === 0) {
+    if (eligibleRows.length === 0) {
       return Promise.resolve(emptyOutcome());
     }
 
     const snapshot = eligibleRows;
-    const totalCount = snapshot.length;
-    setState({
-      eligibleCount: eligibleRows.length,
-      status: { kind: "archiving", completedCount: 0, totalCount },
-    });
-    return runArchiveFinished(snapshot, deps, (completedCount) => {
-      setState({
-        eligibleCount: eligibleRows.length,
-        status: { kind: "archiving", completedCount, totalCount },
-      });
-    }).then(({ outcome, retryableFailureIds }) => {
+    return runArchiveFinished(snapshot, deps).then(({ outcome, retryableFailureIds }) => {
+      if (outcome.failures.length > 0) {
+        deps.reportError?.(outcome.failures[0].error);
+      }
       failedSignature =
         retryableFailureIds.size > 0 ? identitySignature(retryableFailureIds) : null;
       setState({
@@ -187,38 +203,65 @@ export function createArchiveFinishedSubagents(
 async function runArchiveFinished(
   rows: readonly SubagentRow[],
   deps: ArchiveFinishedSubagentsDeps,
-  reportProgress: (completedCount: number) => void,
 ): Promise<{ outcome: ArchiveFinishedOutcome; retryableFailureIds: Set<string> }> {
   const providerRows = rows.filter((row) => row.kind === "provider");
   const paseoAddresses = rows.filter((row) => row.kind === "paseo").map((row) => row.address);
-  let completedCount = 0;
   const outcome = emptyOutcome();
   const retryableFailureIds = new Set<string>();
 
-  if (providerRows.length > 0) {
-    deps.dismissProviderSubagents(providerRows);
-    outcome.dismissedProviderIds.push(...providerRows.map((row) => row.id));
-    completedCount += providerRows.length;
-    reportProgress(completedCount);
+  const eligiblePaseoAddresses: AgentAddress[] = [];
+  for (const address of paseoAddresses) {
+    if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
+      eligiblePaseoAddresses.push(address);
+    } else {
+      outcome.skippedPaseoIds.push(address.agentId);
+    }
   }
 
-  for (const address of paseoAddresses) {
-    const id = address.agentId;
-    if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
-      try {
-        await deps.archiveManagedSubagent(address);
-        outcome.archivedPaseoIds.push(id);
-      } catch (error) {
-        outcome.failures.push({ id, error });
-        if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
-          retryableFailureIds.add(managedRowIdentity(address));
-        }
+  // Dispatch both Paseo and provider batches synchronously in the same frame so all finished
+  // rows clear optimistically together, then await settlement in parallel.
+  const paseoFailures = new Map<string, unknown>();
+  if (eligiblePaseoAddresses.length > 0) {
+    deps.archiveManagedSubagentsBatch(
+      eligiblePaseoAddresses.map((address) => ({
+        address,
+        onError: (error) => {
+          paseoFailures.set(managedRowIdentity(address), error);
+        },
+      })),
+    );
+  }
+  const providerPromise =
+    providerRows.length > 0 ? deps.archiveProviderSubagents(providerRows) : null;
+  const paseoSettledPromise =
+    eligiblePaseoAddresses.length > 0
+      ? Promise.all(
+          eligiblePaseoAddresses.map((address) => deps.whenManagedSubagentSettled(address)),
+        )
+      : Promise.resolve([]);
+
+  const [, providerResult] = await Promise.all([paseoSettledPromise, providerPromise]);
+
+  for (const address of eligiblePaseoAddresses) {
+    const identity = managedRowIdentity(address);
+    if (paseoFailures.has(identity)) {
+      outcome.failures.push({ id: address.agentId, error: paseoFailures.get(identity) });
+      if (canArchiveManagedSubagent(deps.getManagedSubagent(address), deps.isInScope)) {
+        retryableFailureIds.add(identity);
       }
     } else {
-      outcome.skippedPaseoIds.push(id);
+      outcome.archivedPaseoIds.push(address.agentId);
     }
-    completedCount += 1;
-    reportProgress(completedCount);
+  }
+
+  if (providerResult) {
+    outcome.archivedProviderIds.push(...providerResult.archivedIds);
+    outcome.skippedProviderIds.push(...providerResult.skippedIds);
+    outcome.dismissedProviderIds.push(...providerResult.dismissedIds);
+    for (const failure of providerResult.failures) {
+      outcome.failures.push(failure);
+      retryableFailureIds.add(providerRowIdentity(failure.id));
+    }
   }
 
   return { outcome, retryableFailureIds };

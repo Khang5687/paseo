@@ -197,9 +197,29 @@ describe("dictation transcript behavior", () => {
       attachments: [],
       cwd: "/repo",
       autoSend: true,
+      isSubmitDisabled: false,
       ...overrides,
     };
   }
+
+  it.each([false, true])(
+    "keeps a blocked transcript in the draft (running: %s)",
+    (isAgentRunning) => {
+      const actions: string[] = [];
+      applyDictationTranscript(
+        "spoken prompt",
+        transcriptContext(actions, {
+          defaultSendBehavior: "queue",
+          isAgentRunning,
+          onQueue: () => actions.push("queue"),
+          onSubmit: () => actions.push("submit"),
+          replaceText: (text) => actions.push(text),
+          isSubmitDisabled: true,
+        }),
+      );
+      expect(actions).toEqual(["typed context spoken prompt"]);
+    },
+  );
 
   it("publishes an auto-sent transcript to the composer before submitting it", () => {
     const actions: string[] = [];

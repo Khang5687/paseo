@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { discoverOutputStyleFiles } from "./output-styles.js";
+import { createTempDirSync } from "../../test-utils/temp-dir.js";
 
 function writeStyle(dir: string, fileName: string, source: string): void {
   mkdirSync(dir, { recursive: true });
@@ -11,7 +11,7 @@ function writeStyle(dir: string, fileName: string, source: string): void {
 
 describe("discoverOutputStyleFiles", () => {
   test("reads user and project styles; the closest project dir wins a name clash", async () => {
-    const root = mkdtempSync(join(tmpdir(), "paseo-output-styles-"));
+    const root = createTempDirSync("paseo-output-styles-");
     const claudeDir = join(root, "claude-config");
     const repo = join(root, "repo");
     const cwd = join(repo, "packages", "app");
@@ -36,16 +36,23 @@ describe("discoverOutputStyleFiles", () => {
     });
 
     expect(styles).toEqual([
-      { name: "ELI5", description: "keep it simple pls", body: "Talk to me like I'm 5." },
+      {
+        name: "ELI5",
+        description: "keep it simple pls",
+        body: "Talk to me like I'm 5.",
+      },
       { name: "terse", body: "Package terse." },
     ]);
   });
 
   test("returns nothing when no style dirs exist", async () => {
-    const root = mkdtempSync(join(tmpdir(), "paseo-output-styles-empty-"));
+    const root = createTempDirSync("paseo-output-styles-empty-");
     mkdirSync(join(root, ".git"));
     await expect(
-      discoverOutputStyleFiles({ cwd: root, env: { CLAUDE_CONFIG_DIR: join(root, "none") } }),
+      discoverOutputStyleFiles({
+        cwd: root,
+        env: { CLAUDE_CONFIG_DIR: join(root, "none") },
+      }),
     ).resolves.toEqual([]);
   });
 });

@@ -1,9 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { buildStoredAgentPayload } from "../agent/agent-projections.js";
 import { AgentStorage, type StoredAgentRecord } from "../agent/agent-storage.js";
@@ -42,7 +40,7 @@ function record(id: string, extra: Partial<StoredAgentRecord> = {}): StoredAgent
 const childOf = (parent: string) => ({ labels: { [PARENT_AGENT_ID_LABEL]: parent } });
 
 beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), "hidden-chats-"));
+  home = await createTempDir("hidden-chats-", { cleanup: "manual" });
   storage = new AgentStorage(home, createTestLogger());
   // visible-parent -> hidden-child -> hidden-grandchild; hidden-child -> visible-of-hidden
   await storage.upsert(record("visible-parent"));
@@ -57,7 +55,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(home, { recursive: true, force: true });
+  await removeTempDir(home);
 });
 
 describe("agent view", () => {

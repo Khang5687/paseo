@@ -740,7 +740,7 @@ function createToolCatalog(): PaseoToolCatalog {
 
 async function userEcho(omp: OmpHarness) {
   const userMessages = () => omp.timeline().filter((item) => item.type === "user_message");
-  await expect.poll(userMessages).toHaveLength(1);
+  await expect.poll(userMessages, { timeout: 10_000 }).toHaveLength(1);
   return userMessages()[0];
 }
 

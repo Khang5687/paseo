@@ -1,15 +1,7 @@
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
 import {
   createUploadFile,
@@ -21,14 +13,14 @@ import {
 const tempDirs: string[] = [];
 
 function makePaseoHome(): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "upload-location-test-")));
+  const root = createTempDirSync("upload-location-test-", { cleanup: "manual" });
   tempDirs.push(root);
   return root;
 }
 
 describe("upload locations", () => {
   afterEach(() => {
-    for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of tempDirs.splice(0)) removeTempDirSync(dir);
   });
 
   it("names the day folder after the host's local date", async () => {

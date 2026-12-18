@@ -209,6 +209,7 @@ import type {
   MutableDaemonConfig,
   MutableDaemonConfigPatch,
 } from "@getpaseo/protocol/messages";
+import { isReservedRelayRouteId } from "@getpaseo/protocol/connection-offer-wire";
 import { isRelayClientWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
 import {
   asUint8Array,
@@ -1136,6 +1137,10 @@ export type ProviderSubagentListPayload = Extract<
   SessionOutboundMessage,
   { type: "agent.provider_subagents.list.response" }
 >["payload"];
+export type ProviderSubagentsArchivePayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.provider_subagents.archive.response" }
+>["payload"];
 export type ProviderSubagentTimelinePayload = Extract<
   SessionOutboundMessage,
   { type: "agent.provider_subagents.timeline.get.response" }
@@ -1838,6 +1843,18 @@ function hashForLog(value: string): string {
   return `h_${Math.abs(hash).toString(16)}`;
 }
 
+function resolveLogServerId(url: string): string | null {
+  let parsedUrl: URL | null = null;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    return null;
+  }
+  const rawServerId = normalizeClientId(parsedUrl.searchParams.get("serverId"));
+  const serverId = rawServerId && isReservedRelayRouteId(rawServerId) ? null : rawServerId;
+  return serverId ?? (parsedUrl.host || null);
+}
+
 function toReasonCode(reason: string | null | undefined): string | null {
   if (!reason) {
     return null;
@@ -2132,14 +2149,7 @@ export class DaemonClientCore {
     this.logger = config.logger ?? consoleLogger;
     this.relaySecurityFloorValue = config.e2ee?.minimumMode;
     this.logConnectionPath = isRelayClientWebSocketUrl(this.config.url) ? "relay" : "direct";
-    let parsedUrlForLog: URL | null = null;
-    try {
-      parsedUrlForLog = new URL(this.config.url);
-    } catch {
-      parsedUrlForLog = null;
-    }
-    const parsedServerIdForLog = normalizeClientId(parsedUrlForLog?.searchParams.get("serverId"));
-    this.logServerId = parsedServerIdForLog ?? parsedUrlForLog?.host ?? null;
+    this.logServerId = resolveLogServerId(this.config.url);
     const resolvedClientId = normalizeClientId(this.config.clientId);
     if (!resolvedClientId) {
       throw new Error("Daemon client requires a non-empty clientId");
@@ -5138,6 +5148,43 @@ export class DaemonClientCore {
     return { archivedAt: result.archivedAt };
   }
 
+  /**
+   * Requires `server_info.features.unarchiveAgent` (upstream) or `agentUnarchive` (fork).
+   * The workspace fields come only from a fork daemon; an upstream one leaves them at defaults.
+   */
+  async unarchiveAgent(
+    agentId: string,
+    options: { requestId?: string; timeout?: number } = {},
+  ): Promise<{
+    wasArchived: boolean;
+    workspaceId: string | null;
+    workspaceRestored: boolean;
+    warning: string | null;
+  }> {
+    const features = this.lastServerInfoMessage?.features;
+    // COMPAT(unarchiveAgent): added in v0.23.0, remove gate after 2027-06-16.
+    if (features?.unarchiveAgent !== true && features?.agentUnarchive !== true) {
+      throw new Error("Update the host to unarchive an agent without reloading.");
+    }
+    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.unarchive.response">({
+      requestId: options.requestId,
+      timeout: options.timeout,
+      message: {
+        type: "agent.unarchive.request",
+        agentId,
+      },
+    });
+    if (payload.error || payload.accepted === false) {
+      throw new Error(payload.error ?? "unarchiveAgent rejected");
+    }
+    return {
+      wasArchived: payload.wasArchived ?? false,
+      workspaceId: payload.workspaceId ?? null,
+      workspaceRestored: payload.workspaceRestored ?? false,
+      warning: payload.warning ?? null,
+    };
+  }
+
   async detachAgent(agentId: string): Promise<void> {
     const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.detach.response">({
       message: {
@@ -5177,27 +5224,6 @@ export class DaemonClientCore {
       matches: payload.matches ?? [],
       scanned: payload.scanned ?? 0,
       truncated: payload.truncated ?? false,
-    };
-  }
-
-  /** Requires `server_info.features.agentUnarchive`. */
-  async unarchiveAgent(agentId: string): Promise<{
-    wasArchived: boolean;
-    workspaceId: string | null;
-    workspaceRestored: boolean;
-    warning: string | null;
-  }> {
-    const payload = await this.sendNamespacedCorrelatedSessionRequest<"agent.unarchive.response">({
-      message: { type: "agent.unarchive.request", agentId },
-    });
-    if (!payload.accepted) {
-      throw new Error(payload.error ?? "unarchiveAgent rejected");
-    }
-    return {
-      wasArchived: payload.wasArchived ?? false,
-      workspaceId: payload.workspaceId ?? null,
-      workspaceRestored: payload.workspaceRestored ?? false,
-      warning: payload.warning ?? null,
     };
   }
 
@@ -5773,13 +5799,16 @@ export class DaemonClientCore {
 
   async listProviderSubagents(
     parentAgentId: string,
-    options: { requestId?: string; timeout?: number } = {},
+    options: { includeArchived?: boolean; requestId?: string; timeout?: number } = {},
   ): Promise<ProviderSubagentListPayload> {
     const requestId = this.createRequestId(options.requestId);
     const message = this.codec.parseInbound({
       type: "agent.provider_subagents.list.request",
       parentAgentId,
       requestId,
+      ...(options.includeArchived !== undefined
+        ? { includeArchived: options.includeArchived }
+        : {}),
     });
     const payload = await this.sendRequest({
       requestId,
@@ -5792,6 +5821,40 @@ export class DaemonClientCore {
           ? response.payload
           : null,
     });
+    if (payload.error) {
+      throw new Error(payload.error);
+    }
+    return payload;
+  }
+
+  async archiveProviderSubagents(
+    parentAgentId: string,
+    options: {
+      subagentIds?: string[];
+      parentSubagentId?: string | null;
+      requestId?: string;
+      timeout?: number;
+    } = {},
+  ): Promise<ProviderSubagentsArchivePayload> {
+    // COMPAT(providerSubagentArchive): added in v0.23.0, remove gate after 2027-06-16.
+    if (this.lastServerInfoMessage?.features?.providerSubagentArchive !== true) {
+      throw new Error("Update the host to archive provider subagents.");
+    }
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.provider_subagents.archive.response">(
+        {
+          requestId: options.requestId,
+          timeout: options.timeout,
+          message: {
+            type: "agent.provider_subagents.archive.request",
+            parentAgentId,
+            ...(options.subagentIds !== undefined ? { subagentIds: options.subagentIds } : {}),
+            ...(options.parentSubagentId !== undefined
+              ? { parentSubagentId: options.parentSubagentId }
+              : {}),
+          },
+        },
+      );
     if (payload.error) {
       throw new Error(payload.error);
     }
@@ -9845,18 +9908,24 @@ export class DaemonClientCore {
   async closeItems(
     input: { agentIds?: string[]; terminalIds?: string[] },
     requestId?: string,
+    options?: { timeout?: number },
   ): Promise<CloseItemsPayload> {
+    const agentIds = input.agentIds ?? [];
+    const terminalIds = input.terminalIds ?? [];
     const resolvedRequestId = this.createRequestId(requestId);
     const message = this.codec.parseInbound({
       type: "close_items_request",
-      agentIds: input.agentIds ?? [],
-      terminalIds: input.terminalIds ?? [],
+      agentIds,
+      terminalIds,
       requestId: resolvedRequestId,
     });
+    const count = agentIds.length + terminalIds.length;
+    const timeout = options?.timeout ?? Math.min(300_000, Math.max(60_000, 15_000 + count * 5_000));
     return this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message,
       responseType: "close_items_response",
+      timeout,
       options: { skipQueue: true },
     });
   }

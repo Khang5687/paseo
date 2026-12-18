@@ -67,6 +67,7 @@ interface DraftStoreActions {
   }) => void;
   /** Records that `version` matches the daemon's copy, unless the draft moved on since. */
   markDraftSynced: (input: { draftKey: string; version: number }) => void;
+  restoreDraftInputIfEmpty: (input: { draftKey: string; draft: DraftInput }) => boolean;
   /** Saves what `update` makes of the current input; an emptied input abandons the draft. */
   updateDraftInput: (input: {
     draftKey: string;
@@ -415,6 +416,19 @@ export const useDraftStore = create<DraftStore>()(
             drafts: { ...state.drafts, [draftKey]: { ...existing, syncedVersion: version } },
           };
         });
+      },
+
+      restoreDraftInputIfEmpty: ({ draftKey, draft }) => {
+        get().flushDraftText(draftKey);
+        const store = get();
+        const record = store.drafts[draftKey];
+        if (record?.lifecycle === "active") {
+          const current = toDraftInputIfReady(record);
+          if (!current || hasDraftContent(current)) return false;
+        }
+        if (!hasDraftContent(draft)) return false;
+        store.saveDraftInput({ draftKey, draft });
+        return true;
       },
 
       updateDraftInput: ({ draftKey, update }) => {

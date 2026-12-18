@@ -54,6 +54,7 @@ import { getActiveMessageSubmissions } from "@/composer/submission/model";
 import {
   RewindCommandCenterRegistration,
   RewindComposerRestoreProvider,
+  useIsRewinding,
 } from "@/components/rewind";
 import { useAgentDescriptor } from "@/agent-presentation";
 import {
@@ -75,6 +76,7 @@ import {
 } from "@/composer/draft/input-draft";
 import { useAgentDraftSync } from "@/composer/draft/use-agent-draft-sync";
 import { DraftHistoryControl } from "@/composer/draft/draft-history-control";
+import type { DraftInput } from "@/stores/draft-store";
 import {
   type AgentScreenAgent,
   type AgentScreenContinuity,
@@ -1365,6 +1367,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     textSource,
     editText,
     replaceText,
+    restoreIfEmpty,
     textReplacement,
     attachments,
     setAttachments,
@@ -1379,6 +1382,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       textSource,
       editText,
       replaceText,
+      restoreIfEmpty,
       textReplacement,
       attachments,
       setAttachments,
@@ -1392,6 +1396,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       textSource,
       editText,
       replaceText,
+      restoreIfEmpty,
       textReplacement,
       attachments,
       setAttachments,
@@ -1528,11 +1533,13 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     </ChatSurface>
   );
 
+  const restoreRewoundDraft = useStableEvent((rewoundDraft: DraftInput) => {
+    if (composerEditingSession.hasAttachments()) return false;
+    return agentInputDraft.restoreIfEmpty(rewoundDraft);
+  });
   const content = (
     <RewindComposerRestoreProvider
-      textSource={agentInputDraft.textSource}
-      setText={agentInputDraft.replaceText}
-      setAttachments={agentInputDraft.setAttachments}
+      restoreIfEmpty={restoreRewoundDraft}
       onRewindComplete={handleRewindComplete}
     >
       {hasAgentComposer ? (
@@ -2020,6 +2027,7 @@ function AgentComposer({
   placeholder,
   topAccessory,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
+  const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
   const { onLayout: onInputAreaLayout, isBelow: isCompactComposerLayout } = useContainerWidthBelow(
     COMPACT_CONTENT_WIDTH,
@@ -2048,6 +2056,7 @@ function AgentComposer({
         autoFocus={autoFocus}
         autoFocusKey={String(agentInputDraft.attachmentFocusRequestId)}
         isSubmitLoading={isSubmitLoading}
+        isSubmitBlocked={isRewinding}
         onAttentionInputFocus={onAttentionInputFocus}
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
@@ -2072,7 +2081,6 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
   const toast = useToast();
   const forkAgent = useForkAgent({ serverId, toast });
   const closeWorkspaceTab = useWorkspaceLayoutStore((state) => state.closeTab);
-  const hideWorkspaceAgent = useWorkspaceLayoutStore((state) => state.hideAgent);
   const unpinWorkspaceAgent = useWorkspaceLayoutStore((state) => state.unpinAgent);
   const workspaceAttachmentScopeKey = useWorkspaceAttachmentScopeKey({
     serverId,
@@ -2125,7 +2133,6 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       }
 
       unpinWorkspaceAgent(workspace.key, agentId);
-      hideWorkspaceAgent(workspace.key, agentId);
 
       if (command.kind === "replace-agent-with-draft") {
         retargetCurrentTab({
@@ -2144,7 +2151,6 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       archiveAgent,
       closeWorkspaceTab,
       forkAgent,
-      hideWorkspaceAgent,
       retargetCurrentTab,
       serverId,
       tabId,

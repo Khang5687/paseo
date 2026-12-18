@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { rm, writeFile } from "node:fs/promises";
-import os from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createTempDirSync, removeTempDir } from "../../test-utils/temp-dir.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 
 import { withTimeout } from "../../utils/promise-timeout.js";
@@ -31,16 +31,12 @@ afterEach(async () => {
   cleanupClients.clear();
   await Promise.all(Array.from(cleanupDaemons, (daemon) => daemon.close().catch(() => undefined)));
   cleanupDaemons.clear();
-  await Promise.all(
-    Array.from(cleanupPaths, (target) =>
-      rm(target, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
-    ),
-  );
+  await Promise.all(Array.from(cleanupPaths, (target) => removeTempDir(target)));
   cleanupPaths.clear();
 });
 
 function tempDir(prefix: string): string {
-  const dir = realpathSync(mkdtempSync(path.join(os.tmpdir(), prefix)));
+  const dir = createTempDirSync(prefix, { cleanup: "manual" });
   cleanupPaths.add(dir);
   return dir;
 }
@@ -132,8 +128,16 @@ test("an agent change one client's agent fetch finds reaches every other client"
   cleanupDaemons.add(daemon);
   const lister = await connect(daemon);
   const other = await connect(daemon);
-  const listed = await lister.fetchAgents({ scope: "active", subscribe: {}, sync: {} });
-  const seen = await other.fetchAgents({ scope: "active", subscribe: {}, sync: {} });
+  const listed = await lister.fetchAgents({
+    scope: "active",
+    subscribe: {},
+    sync: {},
+  });
+  const seen = await other.fetchAgents({
+    scope: "active",
+    subscribe: {},
+    sync: {},
+  });
   expect(seen.entries.find((entry) => entry.agent.id === "agent-found")?.project).toMatchObject({
     projectName: "Before",
   });
@@ -151,13 +155,19 @@ test("an agent change one client's agent fetch finds reaches every other client"
   );
   const caughtUp = await lister.fetchAgents({
     scope: "active",
-    sync: { generation: listed.sync!.generation, afterSeq: listed.sync!.headSeq },
+    sync: {
+      generation: listed.sync!.generation,
+      afterSeq: listed.sync!.headSeq,
+    },
   });
   const found = caughtUp.entries.find((entry) => entry.agent.id === "agent-found");
   expect(found?.project.projectName).toBe("After");
 
   const heard = await otherHeard;
-  expect(heard).toMatchObject({ seq: found?.syncSeq, generation: caughtUp.sync?.generation });
+  expect(heard).toMatchObject({
+    seq: found?.syncSeq,
+    generation: caughtUp.sync?.generation,
+  });
 }, 30_000);
 
 test("a workspace change one client's workspace fetch finds reaches every other client", async () => {
@@ -167,7 +177,10 @@ test("a workspace change one client's workspace fetch finds reaches every other 
     path.join(projectRoot, "paseo.json"),
     JSON.stringify({
       scripts: {
-        sleeper: { type: "script", command: `node -e "setInterval(() => {}, 60000)"` },
+        sleeper: {
+          type: "script",
+          command: `node -e "setInterval(() => {}, 60000)"`,
+        },
       },
     }),
   );
@@ -208,7 +221,10 @@ test("a workspace change one client's workspace fetch finds reaches every other 
       : null,
   );
   const caughtUp = await lister.fetchWorkspaces({
-    sync: { generation: listed.sync!.generation, afterSeq: listed.sync!.headSeq },
+    sync: {
+      generation: listed.sync!.generation,
+      afterSeq: listed.sync!.headSeq,
+    },
   });
   const found = caughtUp.entries.find((entry) => entry.id === workspaceId);
   expect(found && isRunning(found)).toBe(true);

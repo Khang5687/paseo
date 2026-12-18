@@ -1,3 +1,6 @@
+import type { AttachmentMetadata } from "@/attachments/types";
+import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
+import type { UserMessageItem } from "@/types/stream";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,7 +12,6 @@ import { useRewindComposerRestore } from "./composer-restore";
 import { useSessionStore } from "@/stores/session-store";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import type { AttachmentMetadata } from "@/attachments/types";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import { hostSupportsFeature } from "@/runtime/host-features";
 
@@ -19,12 +21,21 @@ interface UseRewindAgentMutationInput {
   messageId?: string;
   clientMessageId?: string;
   client?: DaemonClient | null;
+  images: UserMessageItem["images"];
+  attachments: UserMessageItem["attachments"];
 }
 
 interface RewindAgentInput {
   mode: RewindMode;
   rewoundText: string;
-  rewoundImages?: AttachmentMetadata[];
+}
+
+function rewindKey(serverId?: string, agentId?: string) {
+  return ["agent-rewind", serverId, agentId];
+}
+
+export function useIsRewinding(serverId?: string, agentId?: string) {
+  return useIsMutating({ mutationKey: rewindKey(serverId, agentId), exact: true }) > 0;
 }
 
 export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
@@ -36,17 +47,26 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
   const composerRestore = useRewindComposerRestore();
   const queryClient = useQueryClient();
   const mutationKey = useMemo(
-    () => ["agent-rewind", input.serverId, input.agentId],
+    () => rewindKey(input.serverId, input.agentId),
     [input.serverId, input.agentId],
   );
-  const isPending = useIsMutating({ mutationKey, exact: true }) > 0;
+  const isPending = useIsRewinding(input.serverId, input.agentId);
   const { mutateAsync } = useMutation({
     mutationKey,
-    mutationFn: async ({ mode }: RewindAgentInput) => {
+    mutationFn: async ({ mode, rewoundText }: RewindAgentInput) => {
       if (!input.client || !input.agentId || !input.messageId) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
       }
-      await input.client.rewindAgent(input.agentId, input.messageId, mode);
+      const client = input.client;
+      const restore = composerRestore && shouldRestoreComposerForRewindMode(mode);
+      let images: PromiseSettledResult<AttachmentMetadata>[] = [];
+      if (restore) {
+        const reads = (input.images ?? []).map((image) =>
+          acquireUserMessageImage({ image, client, serverId: input.serverId }),
+        );
+        images = await Promise.allSettled(reads);
+      }
+      await client.rewindAgent(input.agentId, input.messageId, mode);
       // COMPAT(timelineRewindOperations): added in v0.18.0, remove after 2027-05-25. A daemon with
       // the feature delivers the rewind on the live timeline; an older one replaced the timeline
       // and this client has to read it again.
@@ -68,16 +88,20 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
           ...(cursor ? { cursor: { epoch: cursor.epoch, seq: cursor.endSeq } } : {}),
         });
       }
+      if (!restore) return null;
+      return { text: rewoundText, images, attachments: input.attachments };
     },
-    onSuccess: (_data, variables) => {
-      if (!shouldRestoreComposerForRewindMode(variables.mode)) {
-        return;
-      }
-      if (!composerRestore) return;
-      composerRestore.completeRewind(variables.rewoundText, variables.rewoundImages ?? []);
+    onSuccess: (draft) => {
+      if (!draft) return;
+      const images = draft.images.flatMap((result) =>
+        result.status === "fulfilled" ? [result.value] : [],
+      );
+      const restored = composerRestore?.completeRewind({ ...draft, images }) ?? false;
+      if (images.length < draft.images.length) toast.show(t("rewind.errors.missingImages"));
       // The composer draft owns the images now; drop the sent-message entry so GC can free
-      // them if the draft is discarded.
-      if (input.serverId && input.agentId) {
+      // them if the draft is discarded. A composer that kept its own draft did not take them,
+      // so the entry stays and GC keeps the only copy.
+      if (restored && input.serverId && input.agentId) {
         const store = useSentMessageImagesStore.getState();
         for (const messageId of [input.messageId, input.clientMessageId]) {
           if (!messageId) continue;

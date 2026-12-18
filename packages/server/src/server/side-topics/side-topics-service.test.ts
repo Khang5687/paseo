@@ -1,9 +1,8 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, test } from "vitest";
 
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "../agent/agent-manager.js";
 import { AgentStorage } from "../agent/agent-storage.js";
@@ -174,7 +173,7 @@ afterEach(async () => {
 });
 
 async function scenario(options: { liveCopiesPerChat?: number } = {}) {
-  const workdir = mkdtempSync(join(tmpdir(), "side-topics-"));
+  const workdir = createTempDirSync("side-topics-", { cleanup: "manual" });
   const logger = createTestLogger();
   const client = new ForkingClient();
   const clients = { codex: client };
@@ -202,7 +201,7 @@ async function scenario(options: { liveCopiesPerChat?: number } = {}) {
   const service = await open();
   cleanups.push(async () => {
     for (const s of services) await s.stop();
-    rmSync(workdir, { recursive: true, force: true });
+    removeTempDirSync(workdir);
   });
   return {
     workdir,

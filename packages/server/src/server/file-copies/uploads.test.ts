@@ -1,19 +1,19 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { FILE_COPY_UPLOAD_NAME, removeLeftoverCopyUploads } from "./uploads.js";
 
 let paseoHome: string;
 
 beforeEach(async () => {
-  paseoHome = await mkdtemp(path.join(tmpdir(), "file-copy-uploads-"));
+  paseoHome = await createTempDir("file-copy-uploads-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
-  await rm(paseoHome, { recursive: true, force: true });
+  await removeTempDir(paseoHome);
 });
 
 async function upload(names: string[], ageHours: number): Promise<string> {

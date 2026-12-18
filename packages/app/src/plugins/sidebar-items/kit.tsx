@@ -50,6 +50,9 @@ export function SidebarRow({ id, icon, label, onPress, active, trailing, badge }
   }, [anchorTo, onPress]);
   const testID = id ? `${frame.testID}-${id}` : frame.testID;
   const rowLabel = label ?? frame.title;
+  if (frame.kind === "icon" || presentation === "icon") {
+    throw new Error("SidebarRow cannot render inside addSidebarFooterIcon; use SidebarFooterIcon");
+  }
   let row: ReactElement;
   if (presentation === "menu") {
     row = (
@@ -127,6 +130,9 @@ export function SidebarSeparator() {
   const frame = useSidebarItemFrame("SidebarSeparator");
   const inIconRow = useContext(SidebarIconRowContext);
   if (inIconRow) return null;
+  if (frame.kind === "icon" || frame.presentation === "icon") {
+    throw new Error("SidebarSeparator cannot render inside addSidebarFooterIcon");
+  }
   if (frame.presentation === "menu") return <DropdownMenuSeparator />;
   return (
     <View style={frame.presentation === "row" ? styles.header : styles.footer}>

@@ -28,6 +28,7 @@ import { useKeyboardShiftStyle } from "@/keyboard/shift";
 import { useAppActivelyVisible, useAppVisible } from "@/hooks/use-app-visible";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import {
+  type TerminalDataInput,
   hasPendingTerminalModifiers,
   resolvePendingModifierDataInput,
 } from "@/utils/terminal-keys";
@@ -114,11 +115,7 @@ import {
   TerminalFileLinkMenu,
   type TerminalFileLinkMenuRequest,
 } from "@/terminal/local-links/terminal-file-link-menu";
-import {
-  normalizeWorkspaceFileLocation,
-  type OpenFileDisposition,
-  type WorkspaceFileOpenRequest,
-} from "@/workspace/file-open";
+import type { OpenFileDisposition } from "@/workspace/file-open";
 import {
   TerminalSelectionNoteAction,
   useTerminalPaneNotes,
@@ -135,7 +132,7 @@ interface TerminalPaneProps {
   isWorkspaceFocused: boolean;
   isPaneFocused: boolean;
   onOpenFileExplorer: () => void;
-  onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
+  onOpenPath: (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => void;
   /** Replaces the phone swipe that opens the sidebar or the explorer; -1 is a swipe right. */
   onSwipe?: (delta: 1 | -1) => void;
   onOpenBrowserUrl?: (url: string) => void;
@@ -293,7 +290,7 @@ export function TerminalPane({
   isWorkspaceFocused,
   isPaneFocused,
   onOpenFileExplorer,
-  onOpenWorkspaceFile,
+  onOpenPath,
   onSwipe,
   onOpenBrowserUrl,
 }: TerminalPaneProps) {
@@ -911,7 +908,8 @@ export function TerminalPane({
   );
 
   const handleTerminalData = useCallback(
-    async (data: string) => {
+    async (input: TerminalDataInput) => {
+      const { data } = input;
       if (data.length === 0) {
         return;
       }
@@ -922,7 +920,7 @@ export function TerminalPane({
 
       if (hasPendingTerminalModifiers(modifiers)) {
         const pendingResolution = resolvePendingModifierDataInput({
-          data,
+          ...input,
           pendingModifiers: modifiers,
         });
         if (pendingResolution.mode === "key") {
@@ -1157,16 +1155,6 @@ export function TerminalPane({
     },
     [client, cwd],
   );
-  const handleOpenLocalFileLink = useCallback(
-    (target: TerminalLocalFileLinkTarget, disposition: OpenFileDisposition) => {
-      const location = normalizeWorkspaceFileLocation(target);
-      if (!location) {
-        return;
-      }
-      onOpenWorkspaceFile({ location, disposition });
-    },
-    [onOpenWorkspaceFile],
-  );
   const [fileLinkMenuRequest, setFileLinkMenuRequest] =
     useState<TerminalFileLinkMenuRequest | null>(null);
   // Right click only: on a phone a long press in the terminal selects text.
@@ -1348,7 +1336,7 @@ export function TerminalPane({
             onSelectionChange={handleSelectionChange}
             {...notes.emulatorProps}
             onResolveLocalFileLink={handleResolveLocalFileLink}
-            onOpenLocalFileLink={handleOpenLocalFileLink}
+            onOpenLocalFileLink={onOpenPath}
             onLocalFileLinkContextMenu={isWeb ? handleLocalFileLinkContextMenu : undefined}
             onOpenExternalUrl={handleOpenExternalUrl}
             onPendingModifiersConsumed={handlePendingModifiersConsumed}

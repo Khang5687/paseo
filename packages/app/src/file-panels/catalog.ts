@@ -1,3 +1,4 @@
+import type { PluginFilePanelContribution, InstalledPlugin } from "@/plugins/types";
 import type { FilePanelCandidate } from "./resolve";
 
 /**
@@ -77,4 +78,31 @@ export function filePanelCatalog<Plugin extends FilePanelCandidate>(
     ? renderingPanels
     : renderingPanels.filter((panel) => panel.id !== "builtin:pdf");
   return [...builtins, ...pluginPanels, sourceFilePanel];
+}
+
+export interface PluginFilePanel {
+  id: string;
+  builtin: false;
+  files: PluginFilePanelContribution["files"];
+  plugin: InstalledPlugin;
+  contribution: PluginFilePanelContribution;
+}
+export type FilePanel = RenderingFilePanel | PluginFilePanel | SourceFilePanel;
+
+export function hostFilePanels(
+  plugins: readonly InstalledPlugin[],
+  device?: { inlinePdf: boolean },
+): readonly FilePanel[] {
+  return filePanelCatalog<PluginFilePanel>(
+    plugins.flatMap((plugin) =>
+      plugin.filePanels.map((contribution) => ({
+        id: `plugin:${plugin.id}/${contribution.id}`,
+        builtin: false,
+        files: contribution.files,
+        plugin,
+        contribution,
+      })),
+    ),
+    device,
+  );
 }

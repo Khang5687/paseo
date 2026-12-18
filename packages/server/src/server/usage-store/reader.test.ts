@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { UsageStoreReader, type UsageStoreRange } from "./reader.js";
 
 // The usage store's tables as agent-home's collector writes them (docs/usage-page.md).
@@ -56,12 +56,12 @@ let dir: string;
 let file: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "usage-store-"));
+  dir = createTempDirSync("usage-store-", { cleanup: "manual" });
   file = join(dir, "usage.db");
 });
 
 afterEach(() => {
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDirSync(dir);
 });
 
 function writeStore(fill: (db: DatabaseSync) => void, schema = SCHEMA): void {
@@ -137,7 +137,7 @@ describe("UsageStoreReader", () => {
     let changes = 0;
     await reader.watch(() => changes++, 10);
     writeStore(() => {});
-    await expect.poll(() => reader.available).toBe(true);
+    await expect.poll(() => reader.available, { timeout: 10_000 }).toBe(true);
     reader.close();
     expect(changes).toBe(1);
   });

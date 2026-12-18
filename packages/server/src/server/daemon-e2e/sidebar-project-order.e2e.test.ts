@@ -1,7 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { afterEach, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 
@@ -14,7 +12,7 @@ afterEach(async () => {
   clients.clear();
   await Promise.all(Array.from(daemons, (daemon) => daemon.close().catch(() => undefined)));
   daemons.clear();
-  await Promise.all(Array.from(homes, (home) => rm(home, { recursive: true, force: true })));
+  await Promise.all(Array.from(homes, (home) => removeTempDir(home)));
   homes.clear();
 });
 
@@ -39,7 +37,7 @@ function nextOrder(subscription: ReturnType<DaemonClient["observeSidebarProjectO
 }
 
 test("the newest project order wins and reaches every watching device, across restarts", async () => {
-  const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-project-order-"));
+  const paseoHomeRoot = await createTempDir("paseo-project-order-", { cleanup: "manual" });
   homes.add(paseoHomeRoot);
   // cleanup: false keeps the home for the second daemon; afterEach removes it.
   const first = await createTestPaseoDaemon({ paseoHomeRoot, cleanup: false });
@@ -79,7 +77,7 @@ test("the newest project order wins and reaches every watching device, across re
 });
 
 test("each project's workspace order and the sort keep their own newest stamp", async () => {
-  const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-workspace-order-"));
+  const paseoHomeRoot = await createTempDir("paseo-workspace-order-", { cleanup: "manual" });
   homes.add(paseoHomeRoot);
   const first = await createTestPaseoDaemon({ paseoHomeRoot, cleanup: false });
   daemons.add(first);

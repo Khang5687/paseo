@@ -1,8 +1,8 @@
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { FileCopyStore, type FileCopyLimits } from "./store.js";
 
 const SOURCE = "srv_mac";
@@ -15,13 +15,13 @@ describe("FileCopyStore", () => {
   const stores: FileCopyStore[] = [];
 
   beforeEach(async () => {
-    paseoHome = await mkdtemp(path.join(tmpdir(), "file-copies-"));
+    paseoHome = await createTempDir("file-copies-", { cleanup: "manual" });
     clock = Date.parse("2026-11-01T00:00:00.000Z");
   });
 
   afterEach(async () => {
     await Promise.all(stores.splice(0).map((store) => store.stop()));
-    await rm(paseoHome, { recursive: true, force: true });
+    await removeTempDir(paseoHome);
   });
 
   async function openStore(limits: Partial<FileCopyLimits> = {}): Promise<FileCopyStore> {

@@ -1,9 +1,9 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import type { SessionOutboundMessage } from "../messages.js";
 import type { PushPayload } from "../push/index.js";
 import { FileDeviceRegistry } from "./device-registry.js";
@@ -39,7 +39,7 @@ describe("send to device", () => {
     FileDeviceRegistry.open(createLogger(), path.join(home, "devices.json"), () => now);
 
   beforeEach(async () => {
-    home = mkdtempSync(path.join(tmpdir(), "paseo-file-send-"));
+    home = createTempDirSync("paseo-file-send-", { cleanup: "manual" });
     clip = path.join(home, "clip.mp4");
     writeFileSync(clip, "bytes");
     now = Date.parse("2026-11-26T00:00:00.000Z");
@@ -59,7 +59,7 @@ describe("send to device", () => {
   });
 
   afterEach(() => {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   });
 
   function target(appVisible: boolean) {

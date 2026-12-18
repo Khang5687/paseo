@@ -1,8 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import pino from "pino";
 import { afterEach, expect, test } from "vitest";
+import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 
 import { createPaseoDaemon, type PaseoDaemon, type PaseoDaemonConfig } from "./bootstrap.js";
 import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
@@ -14,7 +13,7 @@ const daemons: PaseoDaemon[] = [];
 afterEach(async () => {
   // Leftover terminals belong to the test: close them with the last daemon.
   await Promise.all(daemons.splice(0).map((daemon) => daemon.stop().catch(() => undefined)));
-  if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
+  if (tempRoot) await removeTempDir(tempRoot);
   tempRoot = null;
 });
 
@@ -40,7 +39,9 @@ async function startDaemon(paseoHome: string): Promise<PaseoDaemon> {
 }
 
 test("a keep-terminals stop waits for pending terminal requests, so a late owner move survives", async () => {
-  tempRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-terminal-shutdown-"));
+  tempRoot = await createTempDir("paseo-terminal-shutdown-", {
+    cleanup: "manual",
+  });
   const paseoHome = path.join(tempRoot, ".paseo");
 
   const first = await startDaemon(paseoHome);

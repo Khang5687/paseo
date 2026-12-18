@@ -1,14 +1,17 @@
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import { useEffect, useMemo, useSyncExternalStore } from "react";
-import { useArchiveAgent } from "@/hooks/use-archive-agent";
+import { useToast } from "@/contexts/toast-context";
+import { useHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { toErrorMessage } from "@/utils/error-messages";
 import {
   createArchiveFinishedSubagents,
   type ArchiveFinishedOutcome,
+  type ArchiveFinishedProviderResult,
   type ArchiveFinishedState,
   type ArchiveFinishedSubagents,
+  type ArchiveFinishedSubagentsDeps,
 } from "./archive-finished";
-import { useProviderSubagentStore } from "./provider-store";
 import type { ProviderSubagentRow, SubagentRow } from "./select";
 
 export type { ArchiveFinishedStatus } from "./archive-finished";
@@ -16,6 +19,7 @@ export type { ArchiveFinishedStatus } from "./archive-finished";
 export interface UseArchiveFinishedSubagentsInput {
   serverId: string;
   parentAgentId: string;
+  parentSubagentId?: string | null;
   rows: readonly SubagentRow[];
 }
 
@@ -31,16 +35,55 @@ export interface ArchiveFinishedSubagentsCapability extends ArchiveFinishedState
   archiveFinished: () => Promise<ArchiveFinishedOutcome>;
 }
 
-/** Provider rows hide under the agent that owns them, so group them by owner. */
-function dismissProviderRows(serverId: string, rows: ProviderSubagentRow[]): void {
+type HostRuntime = ReturnType<typeof useHostRuntimeStore>;
+
+/** The archive side shared by the track and the thread; only the provider scope differs. */
+function managedArchiveDeps(
+  runtime: HostRuntime,
+  reportError: (error: unknown) => void,
+): Pick<
+  ArchiveFinishedSubagentsDeps,
+  "archiveManagedSubagentsBatch" | "whenManagedSubagentSettled" | "reportError"
+> {
+  return {
+    archiveManagedSubagentsBatch: (items) => {
+      runtime.setAgentArchiveDesiredBatch(
+        items.map((item) => ({
+          serverId: item.address.serverId,
+          agentId: item.address.agentId,
+          desired: "archived",
+          onError: item.onError,
+        })),
+        { immediate: true },
+      );
+    },
+    whenManagedSubagentSettled: (address) =>
+      runtime.whenAgentArchiveSettled(address.serverId, address.agentId),
+    reportError,
+  };
+}
+
+/** Provider rows archive under the agent that owns them, so a thread archives once per owner. */
+async function archiveProviderRowsByOwner(
+  runtime: HostRuntime,
+  serverId: string,
+  rows: readonly ProviderSubagentRow[],
+): Promise<ArchiveFinishedProviderResult> {
   const idsByOwner = new Map<string, string[]>();
   for (const row of rows) {
     const ids = idsByOwner.get(row.parentAgentId);
     if (ids) ids.push(row.id);
     else idsByOwner.set(row.parentAgentId, [row.id]);
   }
-  const store = useProviderSubagentStore.getState();
-  for (const [owner, ids] of idsByOwner) store.hideFromTrack(serverId, owner, ids);
+  const results = await Promise.all(
+    [...idsByOwner].map(([owner, ids]) => runtime.archiveProviderSubagents(serverId, owner, ids)),
+  );
+  return {
+    archivedIds: results.flatMap((result) => result.archivedIds),
+    skippedIds: results.flatMap((result) => result.skippedIds),
+    dismissedIds: results.flatMap((result) => result.dismissedIds),
+    failures: results.flatMap((result) => result.failures),
+  };
 }
 
 function useArchiveFinishedState(
@@ -64,10 +107,12 @@ function useArchiveFinishedState(
 export function useArchiveFinishedSubagents({
   serverId,
   parentAgentId,
+  parentSubagentId,
   rows,
 }: UseArchiveFinishedSubagentsInput): ArchiveFinishedSubagentsCapability {
-  const { archiveAgent } = useArchiveAgent();
-  const archiveFinished = useMemo(
+  const toast = useToast();
+  const runtime = useHostRuntimeStore();
+  const archiveFinished = useMemo<ArchiveFinishedSubagents>(
     () =>
       createArchiveFinishedSubagents([], {
         isInScope: (agent) => agent.parentAgentId === parentAgentId,
@@ -80,10 +125,16 @@ export function useArchiveFinishedSubagents({
           if (parent?.serverId !== serverId) return undefined;
           return { ...agent, parentAgentId: parent.agentId };
         },
-        archiveManagedSubagent: archiveAgent,
-        dismissProviderSubagents: (providerRows) => dismissProviderRows(serverId, providerRows),
+        ...managedArchiveDeps(runtime, (error) => toast.error(toErrorMessage(error))),
+        archiveProviderSubagents: (providerRows) =>
+          runtime.archiveProviderSubagents(
+            serverId,
+            parentAgentId,
+            providerRows.map((row) => row.id),
+            { parentSubagentId },
+          ),
       }),
-    [archiveAgent, parentAgentId, serverId],
+    [parentAgentId, parentSubagentId, runtime, serverId, toast],
   );
   return useArchiveFinishedState(archiveFinished, rows);
 }
@@ -97,17 +148,19 @@ export function useArchiveFinishedThread({
   agentIds,
   rows,
 }: UseArchiveFinishedThreadInput): ArchiveFinishedSubagentsCapability {
-  const { archiveAgent } = useArchiveAgent();
-  const archiveFinished = useMemo(
+  const toast = useToast();
+  const runtime = useHostRuntimeStore();
+  const archiveFinished = useMemo<ArchiveFinishedSubagents>(
     () =>
       createArchiveFinishedSubagents([], {
         isInScope: (agent) => agentIds.has(agent.id),
         getManagedSubagent: (address) =>
           useSessionStore.getState().sessions[address.serverId]?.agents.get(address.agentId),
-        archiveManagedSubagent: archiveAgent,
-        dismissProviderSubagents: (providerRows) => dismissProviderRows(serverId, providerRows),
+        ...managedArchiveDeps(runtime, (error) => toast.error(toErrorMessage(error))),
+        archiveProviderSubagents: (providerRows) =>
+          archiveProviderRowsByOwner(runtime, serverId, providerRows),
       }),
-    [agentIds, archiveAgent, serverId],
+    [agentIds, runtime, serverId, toast],
   );
   return useArchiveFinishedState(archiveFinished, rows);
 }

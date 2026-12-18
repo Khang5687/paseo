@@ -108,7 +108,7 @@ export interface TerminalManager {
     options: TerminalReplayOptions | undefined,
     sink: TerminalReplaySink,
   ): Promise<TerminalReplayMetadata | null>;
-  setTerminalTitle(id: string, title: string): boolean;
+  setTerminalTitle(id: string, title: string): Promise<boolean>;
   /** Moves a terminal into a chat's drawer, or out of it with null. False when it is gone. */
   setTerminalOwner(id: string, ownerAgentId: string | null): boolean;
   setTerminalActivity(id: string, state: TerminalActivityState): Promise<boolean>;
@@ -474,7 +474,7 @@ export function createTerminalManager(
       return session ? replayTerminal(session, options, sink) : null;
     },
 
-    setTerminalTitle(id: string, title: string): boolean {
+    async setTerminalTitle(id: string, title: string): Promise<boolean> {
       const session = terminalsById.get(id);
       if (!session) {
         return false;

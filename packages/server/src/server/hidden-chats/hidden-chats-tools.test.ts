@@ -1,8 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createProviderSnapshotManagerStub } from "../test-utils/session-stubs.js";
 import { AgentManager } from "../agent/agent-manager.js";
@@ -117,7 +116,7 @@ afterEach(async () => {
 
 async function createHarness() {
   const logger = createTestLogger();
-  const workdir = await mkdtemp(join(tmpdir(), "hidden-chats-tools-"));
+  const workdir = await createTempDir("hidden-chats-tools-", { cleanup: "manual" });
   const agentStorage = new AgentStorage(join(workdir, "agents"), logger);
   const client = new StubClient();
   const agentManager = new AgentManager({
@@ -134,7 +133,7 @@ async function createHarness() {
   cleanups.push(async () => {
     await agentManager.flush();
     await agentStorage.flush();
-    await rm(workdir, { recursive: true, force: true });
+    await removeTempDir(workdir);
   });
 
   const spawn = (opts: { parentId?: string; hidden?: boolean } = {}) =>

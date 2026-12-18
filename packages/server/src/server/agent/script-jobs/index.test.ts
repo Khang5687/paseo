@@ -1,8 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import type { DaemonBackgroundWorkInput } from "../background-work/index.js";
 import {
   createScriptJobs,
@@ -36,7 +36,7 @@ describe("script jobs", () => {
   let ended: ScriptJobEndedEvent[];
 
   beforeEach(() => {
-    home = mkdtempSync(join(tmpdir(), "paseo-script-jobs-"));
+    home = createTempDirSync("paseo-script-jobs-", { cleanup: "manual" });
     clock = Date.parse("2026-12-01T10:00:00.000Z");
     alive = new Set([4242]);
     items = new Map();
@@ -44,7 +44,7 @@ describe("script jobs", () => {
   });
 
   afterEach(() => {
-    rmSync(home, { recursive: true, force: true });
+    removeTempDirSync(home);
   });
 
   function makeJobs() {
@@ -68,7 +68,11 @@ describe("script jobs", () => {
     writeFileSync(log, "\u001b[32mmerging #248\u001b[0m\nbuilding desktop\n");
     const jobs = makeJobs();
 
-    const first = await jobs.startJob({ agentId: "agent-1", name: "Fork build", logPath: log });
+    const first = await jobs.startJob({
+      agentId: "agent-1",
+      name: "Fork build",
+      logPath: log,
+    });
     expect(first.estimateMs).toBeUndefined();
     const running = items.get(first.jobId);
     expect(running).toMatchObject({
@@ -82,10 +86,20 @@ describe("script jobs", () => {
     });
 
     clock += 84 * MINUTE;
-    expect(await jobs.endJob({ jobId: first.jobId, status: "ok", summary: "build OK" })).toBe(true);
+    expect(
+      await jobs.endJob({
+        jobId: first.jobId,
+        status: "ok",
+        summary: "build OK",
+      }),
+    ).toBe(true);
     expect(items.get(first.jobId)).toMatchObject({
       countsAsRunning: false,
-      job: { status: "ok", summary: "build OK", endedAt: new Date(clock).toISOString() },
+      job: {
+        status: "ok",
+        summary: "build OK",
+        endedAt: new Date(clock).toISOString(),
+      },
     });
     expect(ended).toEqual([
       {
@@ -100,7 +114,11 @@ describe("script jobs", () => {
     // A second end is refused: the job is no longer running.
     expect(await jobs.endJob({ jobId: first.jobId, status: "failed" })).toBe(false);
 
-    const second = await jobs.startJob({ agentId: "agent-1", name: "Fork build", logPath: log });
+    const second = await jobs.startJob({
+      agentId: "agent-1",
+      name: "Fork build",
+      logPath: log,
+    });
     expect(second.estimateMs).toBe(84 * MINUTE);
     expect(items.get(second.jobId)?.job?.estimateMs).toBe(84 * MINUTE);
     await jobs.close();
@@ -127,7 +145,11 @@ describe("script jobs", () => {
     });
     expect(ended.map((event) => event.status)).toEqual(["failed"]);
     // A failed run does not feed the estimate.
-    const next = await jobs.startJob({ agentId: "agent-1", name: "Fork build", logPath: "/x.log" });
+    const next = await jobs.startJob({
+      agentId: "agent-1",
+      name: "Fork build",
+      logPath: "/x.log",
+    });
     expect(next.estimateMs).toBeUndefined();
     await jobs.close();
   });
@@ -157,10 +179,18 @@ describe("script jobs", () => {
   it("refuses a relative log path and an unknown agent", async () => {
     const jobs = makeJobs();
     await expect(
-      jobs.startJob({ agentId: "agent-1", name: "Fork build", logPath: "build.log" }),
+      jobs.startJob({
+        agentId: "agent-1",
+        name: "Fork build",
+        logPath: "build.log",
+      }),
     ).rejects.toThrow("absolute");
     await expect(
-      jobs.startJob({ agentId: "nobody", name: "Fork build", logPath: "/tmp/build.log" }),
+      jobs.startJob({
+        agentId: "nobody",
+        name: "Fork build",
+        logPath: "/tmp/build.log",
+      }),
     ).rejects.toThrow("Unknown agent");
     await jobs.close();
   });

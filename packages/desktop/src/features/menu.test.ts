@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  buildApplicationMenuTemplate,
   buildTerminalContextMenuTemplate,
   reloadActiveBrowserOrWindow,
   setupApplicationMenu,
@@ -23,6 +24,17 @@ vi.mock("electron", () => ({
   },
   webContents: { fromId: () => null, getAllWebContents: () => [] },
 }));
+
+it.runIf(process.platform !== "darwin")("keeps the Window > Close action without Ctrl+W", () => {
+  const template = buildApplicationMenuTemplate(
+    { onNewWindow: () => {}, onQuitShortcut: null },
+    false,
+  );
+  const windowMenu = template.find((item) => item.label === "Window");
+  const closeItem = windowMenu?.submenu?.find((item) => item.role === "close");
+
+  expect(closeItem).toMatchObject({ role: "close", accelerator: "", registerAccelerator: false });
+});
 
 class FakeWebContents {
   public readonly reloads: string[] = [];

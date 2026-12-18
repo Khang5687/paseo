@@ -1,7 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { join } from "node:path";
-import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { NotesService, type NoteFiredEvent } from "./notes-service.js";
 
@@ -24,7 +22,7 @@ describe("NotesService", () => {
   }
 
   beforeEach(async () => {
-    paseoHome = await mkdtemp(join(tmpdir(), "notes-service-test-"));
+    paseoHome = await createTempDir("notes-service-test-", { cleanup: "manual" });
     fired = [];
     services = [];
   });
@@ -32,7 +30,7 @@ describe("NotesService", () => {
   afterEach(async () => {
     vi.useRealTimers();
     await Promise.all(services.map((service) => service.stop()));
-    await rm(paseoHome, { recursive: true, force: true });
+    await removeTempDir(paseoHome);
   });
 
   test("persists notes and their state across restarts", async () => {

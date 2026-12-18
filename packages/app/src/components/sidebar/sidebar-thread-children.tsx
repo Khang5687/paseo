@@ -130,10 +130,7 @@ export const SidebarThreadChildren = memo(function SidebarThreadChildren({
   );
 
   const archiveFinishedStatus = archiveFinishedThread.status;
-  const showBulkMenu =
-    finishedCount > 0 ||
-    archiveFinishedStatus.kind === "archiving" ||
-    archiveFinishedStatus.kind === "failed";
+  const showBulkMenu = finishedCount > 0 || archiveFinishedStatus.kind === "failed";
   const bulkMenu = useMemo(
     () =>
       showBulkMenu ? (

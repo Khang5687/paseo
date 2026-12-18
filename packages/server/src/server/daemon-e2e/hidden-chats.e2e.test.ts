@@ -1,8 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
@@ -25,23 +23,30 @@ beforeEach(async () => {
       },
     }),
   });
-  owner = new DaemonClient({ url: `ws://127.0.0.1:${ctx.daemon.port}/ws`, clientType: "browser" });
+  owner = new DaemonClient({
+    url: `ws://127.0.0.1:${ctx.daemon.port}/ws`,
+    clientType: "browser",
+  });
   await owner.connect();
-  cwd = await mkdtemp(join(tmpdir(), "hidden-chats-e2e-"));
+  cwd = await createTempDir("hidden-chats-e2e-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
   held.resolve();
   await owner.close();
   await ctx.cleanup();
-  await rm(cwd, { recursive: true, force: true });
+  await removeTempDir(cwd);
 }, 60_000);
 
 const listedIds = async (client: DaemonClient) =>
   (await client.fetchAgents()).entries.map((entry) => entry.agent.id);
 
 test("an agent's CLI cannot list, fetch or change a hidden chat; the owner can", async () => {
-  const visible = await owner.createAgent({ provider: "codex", cwd, title: "Visible" });
+  const visible = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Visible",
+  });
   const hidden = await owner.createAgent({
     provider: "codex",
     cwd,
@@ -85,7 +90,11 @@ test("an agent's CLI hears nothing about a hidden chat", async () => {
 });
 
 test("hiding a running chat ends an agent CLI's wait on it and drops it from its updates", async () => {
-  const chat = await owner.createAgent({ provider: "codex", cwd, title: "Worker" });
+  const chat = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Worker",
+  });
   await owner.sendMessage(chat.id, "hold");
   await ctx.client.waitForAgentUpsert(chat.id, (snapshot) => snapshot.status === "running", 30_000);
   const removed: unknown[] = [];

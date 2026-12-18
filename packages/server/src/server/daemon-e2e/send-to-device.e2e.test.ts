@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import path from "node:path";
+import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import type { PushPayload } from "../push/index.js";
@@ -26,7 +26,7 @@ beforeEach(async () => {
   });
   phone = new DaemonClient({ url: `ws://127.0.0.1:${ctx.daemon.port}/ws` });
   await phone.connect();
-  dir = mkdtempSync(path.join(tmpdir(), "daemon-send-to-"));
+  dir = createTempDirSync("daemon-send-to-", { cleanup: "manual" });
   clip = path.join(dir, "clip.mp4");
   writeFileSync(clip, "bytes");
 });
@@ -34,7 +34,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await phone.close();
   await ctx.cleanup();
-  rmSync(dir, { recursive: true, force: true });
+  removeTempDirSync(dir);
 }, 60000);
 
 async function waitFor<T>(read: () => T | undefined, timeoutMs = 10000): Promise<T> {

@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { createTempDirSync, removeTempDirSync } from "../../../../test-utils/temp-dir.js";
 
 import type { AgentSlashCommand } from "../../agent-sdk-types.js";
 import { attachOmpSkillSourcePaths } from "./skill-source-path.js";
@@ -29,14 +29,14 @@ async function resolve(commands: AgentSlashCommand[], cwd = repo) {
 }
 
 beforeEach(() => {
-  tmp = mkdtempSync(path.join(tmpdir(), "omp-skill-path-"));
+  tmp = createTempDirSync("omp-skill-path-", { cleanup: "manual" });
   home = path.join(tmp, "home");
   repo = path.join(home, "work", "repo");
   mkdirSync(path.join(repo, ".git"), { recursive: true });
 });
 
 afterEach(() => {
-  rmSync(tmp, { recursive: true, force: true });
+  removeTempDirSync(tmp);
 });
 
 describe("attachOmpSkillSourcePaths", () => {
@@ -118,7 +118,12 @@ describe("attachOmpSkillSourcePaths", () => {
 
   test("ignores non-skill commands and skills whose name escapes the root", async () => {
     const commands: AgentSlashCommand[] = [
-      { name: "compact", description: "Compact", argumentHint: "", kind: "command" },
+      {
+        name: "compact",
+        description: "Compact",
+        argumentHint: "",
+        kind: "command",
+      },
       skillCommand("skill:../escape", "x"),
     ];
 
