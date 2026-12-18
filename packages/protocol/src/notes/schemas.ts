@@ -143,6 +143,8 @@ export const NotesChangedMessageSchema = z.object({
 export const NotesFiredMessageSchema = z.object({
   type: z.literal("notes.fired"),
   payload: z.object({
+    // Set by owned event subscriptions; the client routes the event to its subscription by it.
+    subscriptionId: z.string().optional(),
     serverId: z.string(),
     note: NoteSchema,
     title: z.string(),

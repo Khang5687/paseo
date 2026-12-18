@@ -75,6 +75,8 @@ export const FileSendToDeviceResponseSchema = z.object({
 export const FilesSentMessageSchema = z.object({
   type: z.literal("files.sent"),
   payload: z.object({
+    // Set by owned event subscriptions; the client routes the event to its subscription by it.
+    subscriptionId: z.string().optional(),
     serverId: z.string(),
     path: z.string(),
     fileName: z.string(),

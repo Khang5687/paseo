@@ -8945,6 +8945,10 @@ describe("session agent_update and agent_stream ordering", () => {
         getAgent: () => null,
         unarchiveSnapshot: async () => {
           unarchiveAttempts += 1;
+          // reqB's unarchive is the last step before it waits on the agent_update flush.
+          if (unarchiveAttempts >= 2) {
+            markReqBReachedFlush();
+          }
           if (!storedRecord.archivedAt) return false;
           storedRecord = {
             ...storedRecord,
@@ -8962,13 +8966,7 @@ describe("session agent_update and agent_stream ordering", () => {
         getRegisteredProviderIds: () => ["codex"],
       },
       agentStorage: {
-        get: async (id: string) => {
-          if (id !== storedRecord.id) return null;
-          if (unarchiveAttempts >= 2) {
-            markReqBReachedFlush();
-          }
-          return storedRecord;
-        },
+        get: async (id: string) => (id === storedRecord.id ? storedRecord : null),
         upsert: async (record: StoredAgentRecord) => {
           storedRecord = record;
         },
@@ -8977,7 +8975,9 @@ describe("session agent_update and agent_stream ordering", () => {
       workspaceRegistry: {
         get: async (id: string) => {
           if (id !== workspaceId) return null;
-          if (holdPlacementAfterSubscribe) {
+          // The fork's unarchive looks the workspace up before unarchiving; hold only the
+          // agent_update placement that follows reqA's unarchive.
+          if (holdPlacementAfterSubscribe && unarchiveAttempts >= 1) {
             holdPlacementAfterSubscribe = false;
             markEnteredPlacement();
             await blockPlacement;
@@ -9062,6 +9062,7 @@ describe("session agent_update and agent_stream ordering", () => {
         payload: {
           requestId: "req-unarchive-internal",
           agentId: "internal-live",
+          accepted: false,
           error: "Unknown agent 'internal-live'",
         },
       });

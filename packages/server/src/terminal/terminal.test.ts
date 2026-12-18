@@ -1330,8 +1330,7 @@ describe.skipIf(isPlatform("win32"))("terminal title", () => {
   it.skipIf(!hasBash)(
     "emits bash shell integration command completion and keeps the user's bashrc",
     async () => {
-      const homeDir = mkdtempSync(join(tmpdir(), "terminal-bash-command-finished-home-"));
-      temporaryDirs.push(homeDir);
+      const homeDir = createManagedTempDir("terminal-bash-command-finished-home-");
       writeFileSync(
         join(homeDir, ".bashrc"),
         "PS1='$ '\nPROMPT_COMMAND='PASEO_USER_PROMPT_RAN=1;'\n",
