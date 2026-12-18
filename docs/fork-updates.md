@@ -73,6 +73,8 @@ Only one fetch or install runs at a time (lock `$TMPDIR/paseo-fork-update.lock`)
 
 ## Settings › About
 
+Upstream's own updater stays out of a fork build: Settings › About shows no Release channel, Automatic updates or Updates row, the sidebar never gets upstream's update card, and none of its checks run (`useStockDesktopUpdaterAllowed` in `packages/app/src/fork-updates/store.ts`). It reads an `app-update.yml` that fork builds do not have, so every check failed with `ENOENT` and a non-silent one showed "Update failed" in the sidebar; upstream's Nightly channel would also point a fork build at upstream's feed. The `[auto-updater] … app-update.yml` lines can still appear in the desktop log at start.
+
 Fork builds add five rows under App version: This device, Newest build ("N changes since yours"), Update (the same button as the card), Fork builds (every build the feed keeps, with its PRs, the update's builds marked New), and the "Download updates automatically" switch (the app setting `forkUpdatesAutoDownload`, kept per device). The Fork builds row is not called "What's new" because About already has Paseo's own release-notes row by that name; the card's button keeps "What's new". Turning the switch on starts a waiting download at once; it does not wait for the next refresh. Opening About asks the host again, so the rows never show a build the feed already replaced while the 10-minute refresh waits.
 
 ## First rollout
