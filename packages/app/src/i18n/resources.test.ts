@@ -364,7 +364,14 @@ describe("translation resources", () => {
 
     expect(matchingKeys).toEqual(
       [
+        "codeRun.keys.enter",
+        "codeRun.keys.interrupt",
+        "codeRun.keys.tab",
         "desktop.daemon.status.pid",
+        "panels.file.filePanels.builtin.pdf",
+        "settings.appearance.background.blur.value",
+        "settings.voice.elevenlabs.sttTitle",
+        "settings.voice.providers.elevenlabs",
         "devices.auth.hub",
         "devices.kind.hub",
         "devices.transport.hub",

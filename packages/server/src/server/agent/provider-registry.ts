@@ -87,6 +87,7 @@ export interface ProviderRuntimeConfig {
   enabled: boolean;
   derivedFromProviderId: string | null;
   providerOptions?: ProviderOptions;
+  mcpServers?: Record<string, McpServerConfig>;
   configurationError?: string;
 }
 
@@ -849,6 +850,7 @@ function createRegistryEntry(
     enabled: resolved.enabled,
     derivedFromProviderId: resolved.derivedFromProviderId,
     providerOptions: resolved.providerOptions,
+    ...(resolved.mcpServers ? { mcpServers: resolved.mcpServers } : {}),
     ...(resolved.configurationError ? { configurationError: resolved.configurationError } : {}),
   };
   return {
