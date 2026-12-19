@@ -235,5 +235,13 @@ view, and is skipped the same way. Inputs, focus moved by a keyboard, and a sele
 still scroll into view. The inverted timeline guarded this with a rule tied to the inversion, which
 went with it; keep this one while chat text is selectable.
 
+**Inputs that mount focused (Android).** An input with `autoFocus` takes focus when it attaches to
+the window, and Fabric attaches a new view before it applies the view's layout. React Native then
+reveals an empty rect at the top of the input's parent, which threw the timeline up to a screen
+away and dropped the end pin: a Run card's password box mounts focused, and mounts again after every
+Send. `PaseoScrollView` skips the focus scroll for a view that is not laid out yet. The input still
+reveals itself once laid out, when the focused text view brings its cursor on screen with its real
+rect.
+
 Remove the content clamp and removed-anchor overrides once the installed React Native includes
 their fixes.
