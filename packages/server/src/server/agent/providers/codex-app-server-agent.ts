@@ -9081,6 +9081,7 @@ export class CodexAppServerAgentClient implements AgentClient {
       command: launch.command,
       args: [...launch.args, "--version"],
       env: this.runtimeSettings?.env,
+      unsetEnv: this.runtimeSettings?.unsetEnv,
       signal,
     });
   }

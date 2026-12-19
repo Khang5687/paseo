@@ -1,3 +1,4 @@
+import { appendFileChunk, type FileReadBuffer } from "./file-read-buffer.js";
 import {
   DiffStreamRouter,
   DiffSubscriptionError,
@@ -150,6 +151,7 @@ import type {
   ProviderDiagnosticResponseMessage,
   ProviderUsageListResponseMessage,
   ProviderInstallationInspectResponseMessage,
+  ProviderInstanceSecretsSetResponseMessage,
   ProviderInstallationCheckUpdatesResponseMessage,
   UsageReportEntry,
   DaemonGetStatusResponse,
@@ -1055,6 +1057,7 @@ type GetProvidersSnapshotPayload = GetProvidersSnapshotResponseMessage["payload"
 type RefreshProvidersSnapshotPayload = RefreshProvidersSnapshotResponseMessage["payload"];
 type ProviderDiagnosticPayload = ProviderDiagnosticResponseMessage["payload"];
 type ProviderUsageListPayload = ProviderUsageListResponseMessage["payload"];
+type ProviderInstanceSecretsSetPayload = ProviderInstanceSecretsSetResponseMessage["payload"];
 type ProviderInstallationInspectPayload = ProviderInstallationInspectResponseMessage["payload"];
 type ProviderInstallationCheckUpdatesPayload =
   ProviderInstallationCheckUpdatesResponseMessage["payload"];
@@ -1598,17 +1601,14 @@ interface PendingBinaryFileRead {
   onProgress?: (received: number, total: number) => void;
 }
 
-interface BinaryFileTransferState extends PendingBinaryFileRead {
+interface BinaryFileTransferState extends PendingBinaryFileRead, FileReadBuffer {
   mime: string;
-  size: number;
   encoding: Extract<
     FileTransferFrame,
     { opcode: typeof FileTransferOpcode.FileBegin }
   >["metadata"]["encoding"];
   modifiedAt: string;
   revision?: string;
-  chunks: Uint8Array[];
-  received: number;
   /** Sink writes run one at a time, in arrival order. */
   sinkWrites: Promise<void>;
   sinkError?: unknown;
@@ -1860,6 +1860,13 @@ function binaryFileKind(mime: string, encoding: string): FileReadResult["kind"] 
     return "text";
   }
   return "binary";
+}
+
+/** `appendFileChunk`'s size bound for a read that streams to a sink: counts the chunk, keeps no copy. */
+function countFileChunk(buffer: FileReadBuffer, chunk: Uint8Array): boolean {
+  if (chunk.byteLength > buffer.size - buffer.receivedBytes) return false;
+  buffer.receivedBytes += chunk.byteLength;
+  return true;
 }
 
 function concatByteChunks(chunks: Uint8Array[], size: number): Uint8Array {
@@ -8070,7 +8077,8 @@ export class DaemonClientCore {
     sink?: FileReadSink;
     onProgress?: (received: number, total: number) => void;
   }): Promise<ConditionalFileReadResult> {
-    const { cwd, path, maxBytes, sink, onProgress } = input;
+    const { cwd, path, sink, onProgress } = input;
+    const maxBytes = input.maxBytes || undefined;
     const resolvedRequestId = this.createRequestId(input.requestId);
     this.pendingBinaryFileReads.set(resolvedRequestId, { cwd, path, maxBytes, sink, onProgress });
     try {
@@ -8341,6 +8349,10 @@ export class DaemonClientCore {
   }
 
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
+    const chunkSize = input.chunkSize ?? 128 * 1024;
+    if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
+      throw new Error("Invalid chunkSize: expected a positive integer.");
+    }
     const source = resolveFileUploadSource(input);
     // The file frames bypass the send queue, so start only on an open connection.
     await this.whenConnected();
@@ -8396,7 +8408,7 @@ export class DaemonClientCore {
       if (settled) return await responsePromise;
       const settledDuringChunks = await this.streamUploadFileChunks({
         source,
-        chunkSize: input.chunkSize ?? 128 * 1024,
+        chunkSize,
         requestId: resolvedRequestId,
         uploadTransport,
         isSettled: () => settled,
@@ -9247,6 +9259,22 @@ export class DaemonClientCore {
         timeout: 60_000,
       },
     );
+  }
+
+  /**
+   * Store (string) or clear (null) secrets of a provider instance. Resolves with which secret
+   * fields now have a value, never the values.
+   */
+  async setProviderInstanceSecrets(
+    provider: AgentProvider,
+    secrets: Record<string, string | null>,
+    options?: { requestId?: string },
+  ): Promise<ProviderInstanceSecretsSetPayload> {
+    return this.sendNamespacedCorrelatedSessionRequest<"provider.instance.secrets.set.response">({
+      requestId: options?.requestId,
+      message: { type: "provider.instance.secrets.set.request", provider, secrets },
+      timeout: 15_000,
+    });
   }
 
   /** Starts the provider's update, or joins the running one. Follow it with `observeProviderUpdates`. */
@@ -10903,17 +10931,55 @@ export class DaemonClientCore {
       return;
     }
 
-    const dispatchTrace = this.beginSessionDispatchTrace(parsed.data.message);
+    this.dispatchSessionMessage(parsed.data.message, bytes, startMs);
+  }
+
+  private dispatchSessionMessage(
+    message: Extract<WSOutboundMessage, { type: "session" }>["message"],
+    bytes?: number,
+    startMs?: number,
+  ): void {
+    const dispatchTrace = this.beginSessionDispatchTrace(message);
+    let durationMs: number | undefined;
     try {
-      this.handleSessionMessage(parsed.data.message);
+      this.handleSessionMessage(message);
+      durationMs = startMs === undefined ? undefined : perfNow() - startMs;
     } finally {
       this.endTraceSection(dispatchTrace);
     }
-    const msgType = parsed.data.message.type;
-    this.runtimeMetrics?.recordMessage(msgType, bytes, perfNow() - startMs);
-    if (parsed.data.message.type === "agent_stream") {
-      this.runtimeMetrics?.recordAgentStream(parsed.data.message.payload);
+    if (bytes === undefined || durationMs === undefined) {
+      return;
     }
+    // Metrics run outside the dispatch guard: the message was already delivered,
+    // so a metrics failure must not be reported as a discarded frame.
+    try {
+      this.runtimeMetrics?.recordMessage(message.type, bytes, durationMs);
+      if (message.type === "agent_stream") {
+        this.runtimeMetrics?.recordAgentStream(message.payload);
+      }
+    } catch {
+      // no-op
+    }
+  }
+
+  /**
+   * Logs and drops a session message whose pre-delivery normalization/mapping hit a
+   * shape violation (TypeError/RangeError reading fields of missing payload parts).
+   * Returns false for other errors so callers rethrow them: application listener
+   * invocation stays outside this guard and keeps its propagation contract.
+   */
+  private discardMalformedSessionMessage(message: SessionOutboundMessage, error: unknown): boolean {
+    if (!(error instanceof TypeError) && !(error instanceof RangeError)) {
+      return false;
+    }
+    this.logger.warn(
+      {
+        msgType: message.type,
+        error: error instanceof Error ? error.message : String(error),
+      },
+      "Discarding session message that failed dispatch",
+    );
+    return true;
   }
 
   private handlePluginFrame(rawBytes: Uint8Array): void {
@@ -11009,7 +11075,7 @@ export class DaemonClientCore {
         modifiedAt: frame.metadata.modifiedAt,
         revision: frame.metadata.revision,
         chunks: [],
-        received: 0,
+        receivedBytes: 0,
         sinkWrites: Promise.resolve(),
       };
       this.activeBinaryFileTransfers.set(frame.requestId, transfer);
@@ -11041,21 +11107,43 @@ export class DaemonClientCore {
       if (transfer.maxBytes && transfer.size > transfer.maxBytes) {
         return;
       }
-      transfer.received += frame.payload.byteLength;
       const { sink } = transfer;
-      if (sink) {
-        this.queueSinkWrite(frame.requestId, transfer, () => sink.write(frame.payload));
-      } else {
-        transfer.chunks.push(frame.payload);
+      // A sink gets the chunk instead of the buffer, under the same announced-size bound.
+      const accepted = sink
+        ? countFileChunk(transfer, frame.payload)
+        : appendFileChunk(transfer, frame.payload);
+      if (!accepted) {
+        const receivedBytes = transfer.receivedBytes + frame.payload.byteLength;
+        this.activeBinaryFileTransfers.delete(frame.requestId);
+        transfer.chunks.length = 0;
+        this.logger.warn(
+          {
+            requestId: frame.requestId,
+            expectedBytes: transfer.size,
+            receivedBytes,
+            maxBytes: transfer.maxBytes,
+          },
+          "Discarding file transfer that exceeds its announced size",
+        );
+        this.rejectWaitersForRequestId(
+          frame.requestId,
+          new Error(
+            `File transfer exceeds announced size: expected ${transfer.size} bytes, received ${receivedBytes}.`,
+          ),
+        );
+        return;
       }
-      transfer.onProgress?.(transfer.received, transfer.size);
+      if (sink && frame.payload.byteLength > 0) {
+        this.queueSinkWrite(frame.requestId, transfer, () => sink.write(frame.payload));
+      }
+      transfer.onProgress?.(transfer.receivedBytes, transfer.size);
       return;
     }
 
     // COMPAT(fileReadByteBudget): added in v0.5.0, remove after 2027-02-21 once daemon floor >= v0.5.0.
     if (transfer.maxBytes && transfer.size > transfer.maxBytes) {
       this.activeBinaryFileTransfers.delete(frame.requestId);
-      this.handleSessionMessage({
+      this.dispatchSessionMessage({
         type: "file_explorer_response",
         payload: {
           cwd: transfer.cwd,
@@ -11070,12 +11158,12 @@ export class DaemonClientCore {
       return;
     }
 
-    if (transfer.received !== transfer.size) {
+    if (transfer.receivedBytes !== transfer.size) {
       this.activeBinaryFileTransfers.delete(frame.requestId);
       this.rejectWaitersForRequestId(
         frame.requestId,
         new Error(
-          `File transfer incomplete: expected ${transfer.size} bytes, received ${transfer.received}.`,
+          `File transfer incomplete: expected ${transfer.size} bytes, received ${transfer.receivedBytes}.`,
         ),
       );
       return;
@@ -11142,7 +11230,7 @@ export class DaemonClientCore {
       revision: transfer.revision,
     });
     if (transfer.fileCopy) return;
-    this.handleSessionMessage({
+    this.dispatchSessionMessage({
       type: "file_explorer_response",
       payload: {
         cwd: transfer.cwd,
@@ -11369,15 +11457,24 @@ export class DaemonClientCore {
   }
 
   private handleSessionMessage(msg: SessionOutboundMessage): void {
-    msg = this.owned.normalize(msg);
-    msg = this.legacyProviderOptions()?.normalize(msg) ?? msg;
-    if (
-      msg.type === "providers_snapshot_update" &&
-      this.config.providerSnapshots !== "wire" &&
-      msg.payload.snapshotHash &&
-      !msg.payload.compactSnapshot
-    ) {
-      if (this.owned.owns(msg)) this.providerSnapshotUpdates.receive(msg);
+    try {
+      msg = this.owned.normalize(msg);
+      msg = this.legacyProviderOptions()?.normalize(msg) ?? msg;
+      if (
+        msg.type === "providers_snapshot_update" &&
+        this.config.providerSnapshots !== "wire" &&
+        msg.payload.snapshotHash &&
+        !msg.payload.compactSnapshot
+      ) {
+        if (this.owned.owns(msg)) this.providerSnapshotUpdates.receive(msg);
+        return;
+      }
+    } catch (error) {
+      // Only pre-delivery normalization is guarded here, before any listener,
+      // waiter, or owned-store delivery in deliverSessionMessage.
+      if (!this.discardMalformedSessionMessage(msg, error)) {
+        throw error;
+      }
       return;
     }
     this.deliverSessionMessage(msg);
@@ -11457,16 +11554,38 @@ export class DaemonClientCore {
   }
 
   private deliverSessionMessage(msg: SessionOutboundMessage): void {
-    const consumerMessage = normalizeProviderSnapshotUpdateMessage(
-      msg,
-      this.config.providerSnapshots !== "wire",
-    );
+    let consumerMessage: SessionOutboundMessage;
+    try {
+      consumerMessage = normalizeProviderSnapshotUpdateMessage(
+        msg,
+        this.config.providerSnapshots !== "wire",
+      );
+    } catch (error) {
+      // Snapshot normalization is pre-delivery mapping, guarded like toEvent below.
+      // This also covers the synthesized emit path, which enters here directly.
+      if (!this.discardMalformedSessionMessage(msg, error)) {
+        throw error;
+      }
+      return;
+    }
 
     if (consumerMessage.type === "status") {
       const serverInfo = this.codec.parseServerInfo(consumerMessage.payload);
       if (serverInfo && !this.applyServerInfo(serverInfo)) {
         return;
       }
+    }
+
+    let event: DaemonEvent | null;
+    try {
+      event = this.toEvent(consumerMessage);
+    } catch (error) {
+      // Event mapping is pre-delivery: a malformed payload drops the frame here
+      // instead of crashing before listeners/waiters below.
+      if (!this.discardMalformedSessionMessage(consumerMessage, error)) {
+        throw error;
+      }
+      return;
     }
 
     if (this.rawMessageListeners.size > 0) {
@@ -11490,12 +11609,10 @@ export class DaemonClientCore {
       }
     }
 
-    const event = this.toEvent(consumerMessage);
-    if (event) {
-      for (const handler of this.eventListeners) {
-        handler(event);
-      }
-    }
+    // Application listeners stay outside the dispatch guard: every listener runs,
+    // waiters and owned stores still receive the message, and only then does the
+    // first listener error propagate (existing listener-error contract).
+    const listenerFailure = event ? this.invokeEventListeners(event) : null;
 
     if (
       consumerMessage.type === "workspace.create.update" ||
@@ -11505,6 +11622,26 @@ export class DaemonClientCore {
     }
     this.resolveWaiters(consumerMessage);
     this.owned.receive(consumerMessage);
+
+    if (listenerFailure?.failed) {
+      throw listenerFailure.failure;
+    }
+  }
+
+  private invokeEventListeners(event: DaemonEvent): { failed: boolean; failure: unknown } {
+    let firstFailure: unknown;
+    let failed = false;
+    for (const handler of this.eventListeners) {
+      try {
+        handler(event);
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          firstFailure = error;
+        }
+      }
+    }
+    return { failed, failure: firstFailure };
   }
 
   private resolveWaiters(msg: SessionOutboundMessage): void {

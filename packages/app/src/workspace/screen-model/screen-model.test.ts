@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   collectAllPanes,
   collectAllTabs,
@@ -7,6 +7,7 @@ import {
   findPaneById,
   findPaneContainingTab,
 } from "@/stores/workspace-layout-store";
+import { createTestDiffFile, createTestDiffModelInput } from "@/git/diff-document/testing";
 import type { BulkCloseScope } from "@/workspace-tabs/close";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { workspaceRef } from "@/workspace/ref";
@@ -16,6 +17,7 @@ import {
   type WorkspaceHostPort,
   type WorkspaceCopyOutcome,
   type WorkspaceCreatedTerminal,
+  type MountedTabSet,
   type WorkspaceScreenLive,
   type WorkspaceScript,
   type WorkspaceTerminalListTarget,
@@ -118,6 +120,10 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
   }> = [];
   const refreshedTerminalLists: WorkspaceTerminalListTarget[] = [];
   const scriptFailures: string[] = [];
+  // Keyed `${workspaceId}/${kind}:${id}` so a lookup in the wrong workspace finds nothing.
+  const tabTitles = new Map<string, string>();
+  const renameRequests: Array<Parameters<WorkspaceHostPort["renames"]["rename"]>[0]> = [];
+  let renameFailure: string | null = null;
   const scheduledFrames = new Map<number, () => void>();
   let nextFrameId = 1;
   let cancelledFrameCount = 0;
@@ -240,6 +246,18 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
       refreshTerminals: (target) => refreshedTerminalLists.push(target),
       notifyFailure: (message) => scriptFailures.push(message),
     },
+    renames: {
+      currentTitle({ workspaceId, subject }) {
+        const id = subject.kind === "terminal" ? subject.terminalId : subject.agentId;
+        return tabTitles.get(`${workspaceId}/${subject.kind}:${id}`) ?? "";
+      },
+      async rename(input) {
+        renameRequests.push(input);
+        if (renameFailure) {
+          throw new Error(renameFailure);
+        }
+      },
+    },
     browsers: {
       isSupported: () => browserSupported,
       create(input) {
@@ -309,6 +327,8 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
     scriptRequests,
     refreshedTerminalLists,
     scriptFailures,
+    tabTitles,
+    renameRequests,
     /** The daemon answers the oldest unanswered script request of `kind` and returns it. */
     answerScript(
       kind: ScriptRequest["kind"],
@@ -338,6 +358,9 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
         const { terminalId } = outcome;
         pending.resolve({ id: terminalId, name: terminalId, cwd: "/ignored" });
       }
+    },
+    setRenameFailure(message: string | null) {
+      renameFailure = message;
     },
     setClipboardFails(value: boolean) {
       clipboardFails = value;
@@ -1725,6 +1748,304 @@ describe("WorkspaceScreenModel scripts", () => {
   });
 });
 
+describe("WorkspaceScreenModel dialogs", () => {
+  const terminalTab = (terminalId: string) => ({
+    target: { kind: "terminal" as const, terminalId },
+  });
+  const agentTab = (agentId: string) => ({ target: { kind: "agent" as const, agentId } });
+
+  it("opens and closes the import sheet, telling subscribers once per change", () => {
+    const { model } = createBoundModel();
+    const seen: boolean[] = [];
+    model.dialogs.subscribe(() => seen.push(model.dialogs.getSnapshot().isImportSheetOpen));
+
+    model.dialogs.openImportSheet();
+    model.dialogs.openImportSheet();
+    model.dialogs.closeImportSheet();
+    model.dialogs.closeImportSheet();
+
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("opens the rename dialog on the tab's current title and submits the trimmed title", async () => {
+    const { ws, fake, model } = createBoundModel("wks-1", undefined, { directory: "/repo/app" });
+    fake.tabTitles.set("wks-1/terminal:term-1", "dev server");
+
+    model.dialogs.openRenameTab(terminalTab("term-1"));
+
+    expect(model.dialogs.getSnapshot().renamingTab).toEqual({
+      kind: "terminal",
+      id: "term-1",
+      currentTitle: "dev server",
+    });
+    await model.dialogs.submitRenameTab("  server  ");
+    expect(fake.renameRequests).toEqual([
+      {
+        serverId: ws.serverId,
+        workspaceId: "wks-1",
+        directory: "/repo/app",
+        subject: { kind: "terminal", terminalId: "term-1" },
+        title: "server",
+      },
+    ]);
+  });
+
+  it("renames an agent tab", async () => {
+    const { fake, model } = createBoundModel();
+    fake.tabTitles.set("wks-1/agent:agent-1", "Fix the bug");
+
+    model.dialogs.openRenameTab(agentTab("agent-1"));
+    expect(model.dialogs.getSnapshot().renamingTab).toEqual({
+      kind: "agent",
+      id: "agent-1",
+      currentTitle: "Fix the bug",
+    });
+    await model.dialogs.submitRenameTab("Fix the other bug");
+
+    expect(fake.renameRequests).toEqual([
+      expect.objectContaining({
+        subject: { kind: "agent", agentId: "agent-1" },
+        title: "Fix the other bug",
+      }),
+    ]);
+  });
+
+  it("leaves tabs that cannot be renamed alone", async () => {
+    const { fake, model } = createBoundModel();
+    const listener = vi.fn();
+    model.dialogs.subscribe(listener);
+
+    model.dialogs.openRenameTab({ target: { kind: "draft", draftId: "draft-1" } });
+    await model.dialogs.submitRenameTab("anything");
+
+    expect(model.dialogs.getSnapshot().renamingTab).toBeNull();
+    expect(fake.renameRequests).toEqual([]);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("submits nothing once the rename dialog was cancelled", async () => {
+    const { fake, model } = createBoundModel();
+    model.dialogs.openRenameTab(agentTab("agent-1"));
+
+    model.dialogs.closeRenameTab();
+    await model.dialogs.submitRenameTab("late");
+
+    expect(model.dialogs.getSnapshot().renamingTab).toBeNull();
+    expect(fake.renameRequests).toEqual([]);
+  });
+
+  it("rejects with the host's reason and keeps the dialog open", async () => {
+    const { fake, model } = createBoundModel();
+    fake.setRenameFailure("Host is disconnected");
+    model.dialogs.openRenameTab(terminalTab("term-1"));
+
+    await expect(model.dialogs.submitRenameTab("next")).rejects.toThrow("Host is disconnected");
+
+    expect(model.dialogs.getSnapshot().renamingTab).toMatchObject({ id: "term-1" });
+  });
+
+  it("submits to the directory the dialog opened with, even after the screen rebinds", async () => {
+    const { fake, model, live } = createBoundModel("wks-1", undefined, { directory: "/repo/old" });
+    model.dialogs.openRenameTab(terminalTab("term-1"));
+
+    model.bindScreen({ ...live, directory: "/repo/new" });
+    await model.dialogs.submitRenameTab("next");
+
+    expect(fake.renameRequests[0]?.directory).toBe("/repo/old");
+  });
+
+  it("looks up no directory when no screen is bound", async () => {
+    const ws = workspaceRef("srv-1", "wks-1");
+    const fake = createFakeWorkspaceHost();
+    const model = createWorkspaceScreenModel(ws, fake.host);
+
+    model.dialogs.openRenameTab(terminalTab("term-1"));
+    await model.dialogs.submitRenameTab("next");
+
+    expect(fake.renameRequests[0]?.directory).toBeNull();
+  });
+
+  it("replaces snapshots instead of changing them", () => {
+    const { model } = createBoundModel();
+    const initial = model.dialogs.getSnapshot();
+
+    model.dialogs.openImportSheet();
+    const opened = model.dialogs.getSnapshot();
+    model.dialogs.openImportSheet();
+
+    expect(initial.isImportSheetOpen).toBe(false);
+    expect(opened).not.toBe(initial);
+    expect(model.dialogs.getSnapshot()).toBe(opened);
+  });
+
+  it("closes every dialog on dispose and ignores later opens", async () => {
+    const { fake, model } = createBoundModel();
+    const listener = vi.fn();
+    model.dialogs.openImportSheet();
+    model.dialogs.openRenameTab(agentTab("agent-1"));
+    model.dialogs.subscribe(listener);
+
+    model.dispose();
+
+    expect(model.dialogs.getSnapshot()).toEqual({ isImportSheetOpen: false, renamingTab: null });
+    expect(listener).toHaveBeenCalledTimes(1);
+    model.dialogs.openImportSheet();
+    model.dialogs.openRenameTab(agentTab("agent-1"));
+    await model.dialogs.submitRenameTab("late");
+    expect(model.dialogs.getSnapshot()).toEqual({ isImportSheetOpen: false, renamingTab: null });
+    expect(fake.renameRequests).toEqual([]);
+  });
+
+  it("keeps two workspaces' dialogs and rename targets apart", async () => {
+    const sharedLayout = createTestLayoutStore();
+    const a = createBoundModel("wks-a", sharedLayout, { directory: "/repo/a" });
+    const b = createBoundModel("wks-b", sharedLayout, { directory: "/repo/b" });
+    a.fake.tabTitles.set("wks-a/terminal:term-1", "a's terminal");
+    b.fake.tabTitles.set("wks-b/terminal:term-1", "b's terminal");
+
+    a.model.dialogs.openImportSheet();
+    a.model.dialogs.openRenameTab(terminalTab("term-1"));
+
+    expect(b.model.dialogs.getSnapshot()).toEqual({ isImportSheetOpen: false, renamingTab: null });
+    b.model.dialogs.openRenameTab(terminalTab("term-1"));
+    expect(b.model.dialogs.getSnapshot().renamingTab?.currentTitle).toBe("b's terminal");
+
+    a.model.dispose();
+    await b.model.dialogs.submitRenameTab("renamed");
+
+    expect(a.fake.renameRequests).toEqual([]);
+    expect(b.fake.renameRequests).toEqual([
+      expect.objectContaining({
+        workspaceId: "wks-b",
+        directory: "/repo/b",
+        subject: { kind: "terminal", terminalId: "term-1" },
+        title: "renamed",
+      }),
+    ]);
+    expect(b.model.dialogs.getSnapshot().renamingTab?.currentTitle).toBe("b's terminal");
+  });
+});
+
+describe("WorkspaceScreenModel mounted tabs", () => {
+  const NONE: ReadonlySet<string> = new Set();
+
+  function openSet(workspaceId = "wks-1") {
+    return createBoundModel(workspaceId).model.mountedTabs.open();
+  }
+
+  function input(
+    tabIds: readonly string[],
+    activeTabId: string | null,
+    { cap = 3, retainedTabIds = NONE } = {},
+  ) {
+    return { tabIds, activeTabId, retainedTabIds, cap };
+  }
+
+  /** One render that reaches the screen. */
+  function show(set: MountedTabSet, ...args: Parameters<typeof input>) {
+    const shown = input(...args);
+    const mounted = set.select(shown);
+    set.commit(shown);
+    return mounted;
+  }
+
+  it("selects a newly active tab at once, and only a committed selection counts", () => {
+    const set = openSet();
+    const tabs = ["a", "b", "c"];
+    expect(show(set, tabs, "a", { cap: 2 })).toEqual(["a"]);
+
+    expect(set.select(input(tabs, "b", { cap: 2 }))).toEqual(["a", "b"]);
+    // A render React threw away leaves no trace.
+    expect(set.select(input(tabs, "c", { cap: 2 }))).toEqual(["a", "c"]);
+  });
+
+  it("evicts the least recently active tab at the cap, keeping tab order", () => {
+    const set = openSet();
+    const tabs = ["a", "b", "c"];
+    show(set, tabs, "a", { cap: 2 });
+    expect(show(set, tabs, "b", { cap: 2 })).toEqual(["a", "b"]);
+    expect(show(set, tabs, "c", { cap: 2 })).toEqual(["b", "c"]);
+    // Activating b again makes c the one to go.
+    expect(show(set, tabs, "b", { cap: 2 })).toEqual(["b", "c"]);
+    expect(show(set, tabs, "a", { cap: 2 })).toEqual(["a", "b"]);
+  });
+
+  it("follows the host's tab order when tabs are reordered", () => {
+    const set = openSet();
+    show(set, ["a", "b"], "a");
+    show(set, ["a", "b"], "b");
+    expect(show(set, ["b", "a"], "b")).toEqual(["b", "a"]);
+  });
+
+  it("keeps retained tabs beyond the cap, and evicts them normally afterwards", () => {
+    const set = openSet();
+    const tabs = ["a", "b", "c", "d", "e"];
+    for (const tabId of ["a", "b", "c", "d"]) {
+      show(set, tabs, tabId);
+    }
+    const retainedTabIds = new Set(["a", "b", "c", "d"]);
+    expect(show(set, tabs, "e", { retainedTabIds })).toEqual(tabs);
+    expect(show(set, tabs, "e")).toEqual(["a", "b", "e"]);
+  });
+
+  it("counts a retained tab once against the cap", () => {
+    const set = openSet();
+    const tabs = ["a", "b", "c"];
+    const retainedTabIds = new Set(["a"]);
+    expect(show(set, tabs, "b", { retainedTabIds })).toEqual(["a", "b"]);
+    expect(show(set, tabs, "a", { retainedTabIds })).toEqual(["a", "b"]);
+    expect(show(set, tabs, "c", { retainedTabIds })).toEqual(["a", "b", "c"]);
+  });
+
+  it("forgets a closed tab, even once the same tab id is opened again", () => {
+    const set = openSet();
+    show(set, ["a", "working_diff"], "working_diff");
+    show(set, ["a", "working_diff"], "a");
+    expect(show(set, ["a"], "a")).toEqual(["a"]);
+    expect(show(set, ["a", "working_diff"], "a")).toEqual(["a"]);
+  });
+
+  it("mounts only tabs the host has, and always room for the active one", () => {
+    const set = openSet();
+    expect(show(set, ["a", "b"], null)).toEqual([]);
+    expect(show(set, ["a", "b"], "gone", { retainedTabIds: new Set(["also-gone"]) })).toEqual([]);
+    show(set, ["a", "b"], "a", { cap: 0 });
+    expect(show(set, ["a", "b"], "b", { cap: 0 })).toEqual(["b"]);
+  });
+
+  it("keeps each host's set apart, and starts a newly opened one empty", () => {
+    const { model } = createBoundModel();
+    const first = model.mountedTabs.open();
+    show(first, ["a", "b"], "a");
+
+    const second = model.mountedTabs.open();
+    expect(show(second, ["a", "b"], "b")).toEqual(["b"]);
+    expect(show(first, ["a", "b"], "a")).toEqual(["a"]);
+  });
+
+  it("forgets its history on dispose and records nothing afterwards", () => {
+    const { model } = createBoundModel();
+    const set = model.mountedTabs.open();
+    show(set, ["a", "b"], "a");
+
+    model.dispose();
+
+    expect(show(set, ["a", "b"], "b")).toEqual(["b"]);
+    expect(show(set, ["a", "b"], "a")).toEqual(["a"]);
+  });
+
+  it("never mounts one workspace's tabs in another, even when the tab ids collide", () => {
+    const a = openSet("wks-a");
+    const b = openSet("wks-b");
+    const tabs = ["agent", "working_diff"];
+    show(a, tabs, "working_diff");
+    show(a, tabs, "agent");
+
+    expect(show(b, tabs, "agent")).toEqual(["agent"]);
+    expect(show(a, tabs, "agent")).toEqual(tabs);
+  });
+});
+
 const INITIAL_SCRIPT_STATE_SHAPE = {
   isStarting: false,
   isStopping: false,
@@ -1734,3 +2055,57 @@ const INITIAL_SCRIPT_STATE_SHAPE = {
   tunnelErrors: {},
   pendingTerminalIds: new Set(),
 };
+
+describe("WorkspaceScreenModel resource caches", () => {
+  const measureText = { measure: (text: string) => text.length * 8 };
+  const diffInput = createTestDiffModelInput([createTestDiffFile()], measureText);
+  const typographyInput = {
+    typography: diffInput.typography,
+    load: async () => {},
+    createMeasurer: () => measureText,
+  };
+
+  function createCachingModel(workspaceId: string) {
+    return createWorkspaceScreenModel(
+      workspaceRef("srv-1", workspaceId),
+      createFakeWorkspaceHost().host,
+    );
+  }
+
+  it("keeps each workspace's diff documents and tab widths apart under equal paths and tab keys", () => {
+    const modelA = createCachingModel("ws-a");
+    const modelB = createCachingModel("ws-b");
+
+    const documentA = modelA.diffDocuments.buildModel(diffInput);
+    expect(modelB.diffDocuments.buildModel(diffInput)).not.toBe(documentA);
+    expect(modelA.diffDocuments.buildModel(diffInput)).toBe(documentA);
+    expect(modelB.diffDocuments.typography(typographyInput)).not.toBe(
+      modelA.diffDocuments.typography(typographyInput),
+    );
+
+    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
+    expect(modelB.tabMeasurements.read().has("working_diff")).toBe(false);
+    modelB.tabMeasurements.record("working_diff", { label: "Changes", width: 90 });
+    expect(modelA.tabMeasurements.read().get("working_diff")?.width).toBe(60);
+  });
+
+  it("drops its diff documents and tab widths on dispose and leaves other workspaces alone", () => {
+    const modelA = createCachingModel("ws-a");
+    const modelB = createCachingModel("ws-b");
+    const documentA = modelA.diffDocuments.buildModel(diffInput);
+    const typographyA = modelA.diffDocuments.typography(typographyInput);
+    const documentB = modelB.diffDocuments.buildModel(diffInput);
+    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
+    modelB.tabMeasurements.record("working_diff", { label: "Changes", width: 90 });
+
+    modelA.dispose();
+
+    expect(modelA.tabMeasurements.read().size).toBe(0);
+    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
+    expect(modelA.tabMeasurements.read().size).toBe(0);
+    expect(modelA.diffDocuments.buildModel(diffInput)).not.toBe(documentA);
+    expect(modelA.diffDocuments.typography(typographyInput)).not.toBe(typographyA);
+    expect(modelB.diffDocuments.buildModel(diffInput)).toBe(documentB);
+    expect(modelB.tabMeasurements.read().get("working_diff")?.width).toBe(90);
+  });
+});

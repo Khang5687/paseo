@@ -19,6 +19,7 @@ import {
   type ToolPolicy,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { ProviderInstanceSettingsSnapshot } from "@getpaseo/protocol/provider-config";
 import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment, ProviderInstallationInspection } from "@getpaseo/protocol/messages";
 import type {
@@ -179,6 +180,8 @@ export interface ProviderSnapshotEntry {
   launchWrap?: boolean;
   /** User-picked model IDs, in display order. Pickers show these first and fold the rest. */
   shownModels?: string[];
+  /** Settings schema, non-secret values and secret presence for provider instances. */
+  instanceSettings?: ProviderInstanceSettingsSnapshot;
 }
 
 export interface AgentCreateConfigParent {
@@ -1103,6 +1106,19 @@ export type AgentClientAvailability =
   | { status: "available" }
   | { status: "unavailable" }
   | { status: "error"; message: string };
+
+/**
+ * A client's availability by the one rule everything shares: its detailed check when it has one,
+ * otherwise its boolean answer, where false means the binary is missing.
+ */
+export async function checkClientAvailability(
+  client: Pick<AgentClient, "checkAvailability" | "isAvailable">,
+  signal?: AbortSignal,
+  options?: FetchCatalogOptions,
+): Promise<AgentClientAvailability> {
+  if (client.checkAvailability) return client.checkAvailability(signal, options);
+  return { status: (await client.isAvailable(signal, options)) ? "available" : "unavailable" };
+}
 
 export interface AgentClient {
   /** Internal identity of a native session store shared across provider profiles. */

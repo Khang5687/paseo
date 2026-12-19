@@ -1,11 +1,22 @@
 # Changelog
 
-Not released yet. These changes are on `main` but not in 0.22.0; the next release entry includes them.
+Not released yet. These changes are on `main` but not in 0.22.1; the next release entry includes them.
 
 Added:
 
 - Agents can ask another agent questions with `ask_agent` without interrupting it: a hidden read-only copy of its conversation answers and stays open for follow-ups with the returned `threadId`, up to a round cap, then closes after the last round, on idle, on archive, or when the asker closes it. The copy cannot call mutating Paseo tools. Works on the same host or a connected one for Claude, Codex, OpenCode, and OMP agents; limits are set under `agents.askAgent` in `config.json`; `list_agents` now includes each agent's `workspaceId`
 - Agents can answer another agent's question boxes with `respond_to_permission` `answers` keyed by question header; `list_pending_permissions` filters by `agentId`, and both reach agents on connected hosts with `serverId`. The `paseo` skill now covers finding, asking, messaging, and unblocking other agents
+
+## 0.22.1 - 2026-12-19
+
+### Fixed
+
+- Fixed the Antigravity provider connection closing, which interrupted every Antigravity agent, when resuming a session with nested subagents ([#14026](https://github.com/getpaseo/paseo/pull/14026))
+- Fixed the Antigravity provider connection closing when a subagent is closed while its own subagent is still being discovered ([#14063](https://github.com/getpaseo/paseo/pull/14063))
+- Fixed Markdown text in iOS and Android chat messages briefly rendering blank when messages first appear ([#13974](https://github.com/getpaseo/paseo/pull/13974))
+- Fixed iOS and Android chats flashing a blank viewport when switching to a cached chat that is behind ([#14005](https://github.com/getpaseo/paseo/pull/14005))
+- Fixed chats jumping to an older turn before showing the latest messages when switching to a cached chat that is more than one page behind ([#14005](https://github.com/getpaseo/paseo/pull/14005))
+- Fixed `Cannot find module 'zod-aot'` type errors when type-checking plugins that use `@getpaseo/plugin` or `@getpaseo/protocol` 0.22.0 ([#14061](https://github.com/getpaseo/paseo/pull/14061))
 
 ## 0.22.0 - 2026-12-18
 

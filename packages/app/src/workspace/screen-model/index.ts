@@ -8,12 +8,15 @@ export type {
   WorkspacePaneCommands,
   WorkspaceTabCommands,
 } from "./internal/commands";
+export type { RenamingTab, WorkspaceDialogs, WorkspaceDialogsState } from "./internal/dialogs";
 export type {
   WorkspaceHostPort,
   WorkspaceLayoutStoreApi,
   WorkspaceLayoutStoreSnapshot,
   WorkspaceCopyOutcome,
   WorkspaceCreatedTerminal,
+  WorkspaceRenameSubject,
+  WorkspaceRenameTarget,
   WorkspaceScreenLive,
   WorkspaceScript,
   WorkspaceScriptsTarget,
@@ -24,7 +27,9 @@ export type {
   WorkspaceTerminalNotice,
   WorkspaceTerminalTarget,
 } from "./internal/host";
+export type { MountedTabs, MountedTabSet, MountedTabsInput } from "./internal/mounted-tabs";
 export type { Readable } from "./internal/readable";
+export type { TabLabelMeasurement, TabMeasurements } from "./internal/tab-measurements";
 export type {
   ScriptObservation,
   ScriptOperations,

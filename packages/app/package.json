@@ -1,6 +1,6 @@
 {
   "name": "@getpaseo/app",
-  "version": "0.22.0",
+  "version": "0.22.1",
   "private": true,
   "main": "index.ts",
   "scripts": {
@@ -69,6 +69,7 @@
     "@legendapp/list": "3.7.1",
     "@lezer/common": "1.5.2",
     "@lezer/highlight": "1.2.3",
+    "@lezer/lr": "1.4.8",
     "@lezer/markdown": "1.6.4",
     "@marijn/find-cluster-break": "1.0.2",
     "@mattermost/react-native-paste-input": "2.0.1",
