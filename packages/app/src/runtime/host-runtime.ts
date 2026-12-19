@@ -61,6 +61,7 @@ import {
   decodeOfferFragmentPayload,
   normalizeHostPort,
   parseRelayConnectionUri,
+  readDirectInviteLink,
   shouldUseTlsForDefaultHostedRelay,
 } from "@/utils/daemon-endpoints";
 import { resolveAppVersion } from "@/utils/app-version";
@@ -71,7 +72,8 @@ import { HostConfirmations, type HostConfirmationRequest } from "./host-confirma
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { isNative, isWeb } from "@/constants/platform";
 import { connectToDaemon, getConnectionHelloRejection } from "@/utils/test-daemon-connection";
-import { isPasswordRefusal } from "@/hosts/host-refusal";
+import { canRecoverWithPassword } from "@/hosts/host-refusal";
+import { RefusedInviteMemory } from "./refused-invite-memory";
 import { getOrCreateClientId } from "@/utils/client-id";
 import { z } from "zod";
 import { readValidatedString } from "@/storage/validated-storage";
@@ -126,6 +128,8 @@ import {
   createViewedTimelineOwner,
   type TimelineLiveScope,
   type TimelineReplica,
+  type TimelineResponseApplyOptions,
+  type TimelineSettledOutcome,
   type ViewedTimelineOwner,
   type ViewedTimelineOwnerPorts,
 } from "@/timeline/viewed-timeline-sync";
@@ -143,6 +147,11 @@ export type HostRegistryStatus = "loading" | "ready";
 export interface LinkPairing {
   /** Probes the linked host and saves it. Connection and password errors throw. */
   submit(link: string, password?: string): Promise<LinkPairingResult>;
+  /** Redeems an invite the caller already read from a `tcp://` link, through the same retry memory. */
+  submitDirectInvite(
+    target: { endpoint: string; useTls: boolean; invite: string },
+    password?: string,
+  ): Promise<LinkPairingResult>;
 }
 
 export type LinkPairingResult =
@@ -2243,6 +2252,11 @@ function parseOfferConnectionUrl(input: string): { offer: ConnectionOffer; passw
   return { offer: ConnectionOfferSchema.parse(payload) };
 }
 
+function withInvite(offer: ConnectionOffer, invite: string | undefined): ConnectionOffer {
+  const { invite: _sent, ...rest } = offer;
+  return invite ? { ...rest, invite } : rest;
+}
+
 export function hasConfiguredLocalDaemonOverride(): boolean {
   return readConfiguredLocalDaemonOverride() !== null;
 }
@@ -2794,14 +2808,35 @@ export class HostRuntimeStore {
    */
   beginLinkPairing(): LinkPairing {
     let approvedOffer: ConnectionOffer | null = null;
+    const refusedInvites = new RefusedInviteMemory();
+    const submitDirectInvite: LinkPairing["submitDirectInvite"] = async (target, password) => {
+      const { endpoint, useTls, invite } = target;
+      const result = await refusedInvites.attempt(invite, password, (sentInvite) =>
+        this.probeAndUpsertDirectConnection({
+          endpoint,
+          useTls,
+          ...(sentInvite ? { invite: sentInvite } : {}),
+          password,
+        }),
+      );
+      return { status: "connected", ...result };
+    };
     return {
+      submitDirectInvite,
       submit: async (link, password) => {
+        const directInvite = readDirectInviteLink(link);
+        if (directInvite.status === "valid") {
+          return submitDirectInvite(directInvite, password ?? directInvite.password);
+        }
         const { offer, password: linkPassword } = parseOfferConnectionUrl(link);
         if (!approvedOffer || !isSameLinkedConnection(approvedOffer, offer)) {
           if (!(await this.confirmLink(offer))) return { status: "cancelled" };
           approvedOffer = offer;
         }
-        const result = await this.probeAndUpsertOffer(offer, password ?? linkPassword);
+        const effectivePassword = password ?? linkPassword;
+        const result = await refusedInvites.attempt(offer.invite, effectivePassword, (sentInvite) =>
+          this.probeAndUpsertOffer(withInvite(offer, sentInvite), effectivePassword),
+        );
         return { status: "connected", ...result };
       },
     };
@@ -2828,7 +2863,7 @@ export class HostRuntimeStore {
       return { status: "connected", serverId: result.serverId };
     } catch (error) {
       const rejection = getConnectionHelloRejection(error);
-      if (!rejection || !isPasswordRefusal(rejection)) throw error;
+      if (!rejection || !canRecoverWithPassword(rejection)) throw error;
       return { status: "password_required", link: url, pairing };
     }
   }
@@ -3730,11 +3765,15 @@ export class HostRuntimeStore {
     await replica.prepare(agentId);
   }
 
-  async fetchAgentTimeline(
+  async fetchAgentTimelinePage(
     serverId: string,
     agentId: string,
     request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
-  ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
+    options?: TimelineResponseApplyOptions,
+  ): Promise<{
+    page: Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>;
+    outcome: TimelineSettledOutcome;
+  }> {
     const directory = this.directorySyncByServer.get(serverId);
     if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
     const owner = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
@@ -3743,14 +3782,24 @@ export class HostRuntimeStore {
     for (let attempt = 1; ; attempt += 1) {
       const page = await directory.fetchTimeline(agentId, request);
       if (!owner || useSessionStore.getState().sessions[serverId]?.viewedTimelineSync !== owner) {
-        return page;
+        return { page, outcome: "discarded" };
       }
       owner.flushStreamAgent(agentId);
-      if (owner.applyTimelineResponse(page) !== "stale") return page;
+      const outcome = owner.applyTimelineResponse(page, options);
+      if (outcome !== "stale") return { page, outcome };
       if (attempt === MAX_STALE_TIMELINE_PAGE_ATTEMPTS) {
         throw new Error(`Timeline page for ${agentId} stayed behind a rewind`);
       }
     }
+  }
+
+  async fetchAgentTimeline(
+    serverId: string,
+    agentId: string,
+    request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+  ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
+    const { page } = await this.fetchAgentTimelinePage(serverId, agentId, request);
+    return page;
   }
 
   createViewedTimelineOwner(

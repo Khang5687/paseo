@@ -89,8 +89,6 @@ interface AgentAutocompleteResult {
   selectedIndex: number;
   /** Shown in place of options; set exactly when `options` is empty. */
   status: AutocompleteStatus | null;
-  /** Offset of the `/` or `@` that opened the menu. */
-  triggerOffset: number | null;
   onSelectOption: (option: AutocompleteOption, input?: AgentAutocompleteInputSnapshot) => void;
   onKeyPress: (event: AgentAutocompleteKeyPressEvent) => boolean;
 }
@@ -367,16 +365,6 @@ function buildArgumentAutocomplete(
     hint: null,
     enterSelects: query ? !isExactChoice : entry.command.argumentHint.trim().startsWith("<"),
   };
-}
-
-/** The file mention wins over a slash command, as it does for the menu's mode. */
-function resolveTriggerOffset(
-  fileMention: FileMentionRange | null,
-  slashCommand: SlashCommandRange | null,
-): number | null {
-  if (fileMention) return fileMention.start;
-  if (slashCommand) return slashCommand.start;
-  return null;
 }
 
 function resolveAutocompleteMode(args: {
@@ -1057,7 +1045,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     options,
     selectedIndex,
     status,
-    triggerOffset: resolveTriggerOffset(activeFileMention, activeSlashCommand),
     onSelectOption,
     onKeyPress,
   };

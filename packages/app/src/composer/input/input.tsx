@@ -102,7 +102,6 @@ import {
   type PromptKeyEvent,
   type PromptPaste,
   type PromptReplaceOptions,
-  type PromptRect,
   type PromptSelection,
   type PromptTokenizer,
 } from "@/rich-text";
@@ -271,8 +270,6 @@ export interface MessageInputRef {
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
   /** Marks the draft as spoken, as if its text came from the message box mic. */
   markSpoken: () => void;
-  /** Viewport rectangle of a character offset. Null where the input cannot measure. */
-  getOffsetRect: (offset: number) => PromptRect | null;
 }
 
 const MIN_INPUT_HEIGHT = composerMinInputHeight;
@@ -1597,7 +1594,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           isRealtimeVoiceActive: isRealtimeVoiceForCurrentAgent,
           toggleRealtimeVoiceMute: () => voice?.toggleMute(),
         }),
-      getOffsetRect: (offset) => textInputRef.current?.getOffsetRect(offset) ?? null,
     }));
     const sendAfterTranscriptRef = useRef(false);
     const serverInfo = useSessionStore(

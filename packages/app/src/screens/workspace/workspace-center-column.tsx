@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, View } from "react-native";
+import { WorkspacePaneSurface } from "@/components/workspace-pane-surface";
 import { StreamTopOverlayProvider } from "@/agent-stream/top-overlay";
 import { useDownloadStripShown } from "@/components/download-bar";
 import { FloatingHeaderLayout } from "@/components/floating-header";
@@ -17,6 +18,11 @@ export interface WorkspaceCenterColumnProps {
   headerHeight?: number;
   /** Optional compact sheet stack mounted beside the content host without changing body ancestry. */
   sheets?: ReactNode;
+  /**
+   * True when no split container paints the pane page, so the column paints it. Tab chips in the
+   * header assume that page behind them.
+   */
+  shouldPaintPaneSurface: boolean;
   /** Persistent workspace body (chat timeline, composer, terminal, or split container). */
   children: ReactNode;
 }
@@ -33,6 +39,7 @@ export function WorkspaceCenterColumn({
   floating,
   headerHeight,
   sheets,
+  shouldPaintPaneSurface,
   children,
 }: WorkspaceCenterColumnProps) {
   // The download strip sits under the header; over the content it would cover the newest text.
@@ -40,7 +47,7 @@ export function WorkspaceCenterColumn({
   return (
     <WorkspaceTabMeasurementScope>
       <WindowChromeRegion corners={corners}>
-        <View style={styles.centerColumn}>
+        <WorkspacePaneSurface painted={shouldPaintPaneSurface} style={styles.centerColumn}>
           <FloatingHeaderLayout
             header={header}
             floating={floating && !stripShown}
@@ -55,7 +62,7 @@ export function WorkspaceCenterColumn({
             )}
           </FloatingHeaderLayout>
           {sheets ?? null}
-        </View>
+        </WorkspacePaneSurface>
       </WindowChromeRegion>
     </WorkspaceTabMeasurementScope>
   );

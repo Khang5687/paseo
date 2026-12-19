@@ -2616,6 +2616,26 @@ export const vi: TranslationResources = {
       title: "Cần ghép nối",
       description: "Ghép nối lại thiết bị này với máy chủ để kết nối.",
     },
+    inviteRequired: {
+      title: "Cần lời mời",
+      description: "{{hostName}} chỉ nhận tài khoản được mời. Hãy xin chủ máy một lời mời.",
+    },
+    accessRevoked: {
+      title: "Đã bị thu hồi quyền truy cập",
+      description: "Chủ máy đã gỡ quyền truy cập của bạn vào máy chủ này. Hãy xin họ lời mời mới.",
+    },
+    deviceNotRecognized: {
+      title: "Không nhận ra thiết bị",
+      description: "{{hostName}} không nhận ra thiết bị này. Hãy xin chủ máy lời mời mới.",
+    },
+    inviteExpired: {
+      title: "Lời mời đã hết hạn",
+      description: "Lời mời này không còn dùng được. Hãy xin chủ máy lời mời mới.",
+    },
+    invalidInvite: {
+      title: "Link mời không hợp lệ",
+      description: "Không dùng được link mời này. Hãy xin chủ máy lời mời mới.",
+    },
     refusedByHost: {
       title: "{{hostName}} đã từ chối kết nối",
       description: "Kiểm tra cài đặt của máy chủ này rồi thử lại.",
@@ -2625,11 +2645,13 @@ export const vi: TranslationResources = {
       passwordRequired: "Cần mật khẩu",
       updateRequired: "Cần cập nhật",
       pairingRequired: "Cần ghép nối",
+      inviteRequired: "Cần lời mời",
+      accessRevoked: "Đã bị thu hồi quyền",
       refused: "Bị từ chối",
     },
     actions: {
       enterPassword: "Nhập mật khẩu",
-      pairLink: "Dán link ghép nối",
+      pairLink: "Dán link mời",
       scanQr: "Quét mã QR",
       checkForUpdates: "Kiểm tra cập nhật",
     },
@@ -2716,6 +2738,7 @@ export const vi: TranslationResources = {
         hostRequired: "Cần nhập máy chủ",
         invalidPort: "Cổng phải từ 1 đến 65535",
         invalidConnection: "Kết nối không hợp lệ",
+        emptyInvite: "Link mời không chứa lời mời nào",
         failedTitle: "Kết nối thất bại",
         failedToConnect: "Không thể kết nối tới {{endpoint}}.",
         noAdditionalDetails: "{{detail}} (không có thêm chi tiết)",

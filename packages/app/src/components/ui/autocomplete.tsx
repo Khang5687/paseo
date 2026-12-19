@@ -133,7 +133,7 @@ const AutocompleteRow = memo(function AutocompleteRow({
       accessibilityLabel={description ? `${label}, ${description}` : label}
     >
       <View style={styles.itemMainRow}>
-        <View style={styles.itemIcon} testID="composer-autocomplete-row-icon">
+        <View style={styles.itemIcon}>
           <Icon size={ROW_ICON_SIZE} />
         </View>
         <HighlightedText
