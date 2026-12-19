@@ -12,12 +12,14 @@ import {
   githubCheckOutcome,
   hashInputs,
   MIN_FREE_GB,
+  newUpstreamRelease,
   parseSyncBgArgs,
   pickManager,
   planBuilds,
   syncBgMessage,
   syncBusyReason,
   syncManagerMessage,
+  syncNotifyDecision,
   syncOutcome,
 } from "./fork-build-lib.mjs";
 
@@ -147,9 +149,85 @@ test("fork-sync exit codes pick nobody, a skip, a message to the manager, or a c
   assert.equal(syncOutcome(1).kind, "notify");
   assert.equal(syncOutcome(2).kind, "notify");
   assert.equal(syncOutcome(137).kind, "crash");
-  const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
+  const input = {
+    why: "w",
+    reason: { kind: "weekly" },
+    reportPath: "/r.md",
+    checkout: "/c",
+    worktree: "/c-sync",
+  };
   assert.match(syncManagerMessage({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
   assert.match(syncManagerMessage({ ...input, code: 1 }), /commits on top of it/);
+  assert.match(syncManagerMessage({ ...input, code: 2 }), /^This is the weekly upstream sync/);
+  assert.match(
+    syncManagerMessage({ ...input, code: 2, reason: { kind: "release", tag: "v0.23.0" } }),
+    /^Upstream released v0\.23\.0, so this comes before the weekly sync/,
+  );
+});
+
+// 03:00 Asia/Bangkok (UTC+7) is 20:00 UTC the day before.
+const mondayRun = new Date("2026-12-20T20:00:00Z"); // Mon 21 Dec, 03:00 Bangkok
+const thursdayRun = new Date("2026-12-23T20:00:00Z"); // Thu 24 Dec, 03:00 Bangkok
+
+test("a failed sync messages the manager only on the Sunday-night run in Bangkok time", () => {
+  const monday = syncNotifyDecision({ code: 2, told: "", now: mondayRun, newRelease: null });
+  assert.equal(monday.send, true);
+  assert.deepEqual(monday.reason, { kind: "weekly" });
+  const thursday = syncNotifyDecision({ code: 1, told: "", now: thursdayRun, newRelease: null });
+  assert.equal(thursday.send, false);
+  assert.match(thursday.note, /waiting for the weekly sync on Sunday night/);
+  // Sunday 23:00 UTC is already Monday 06:00 in Bangkok; Monday 18:00 UTC is Tuesday there.
+  assert.equal(
+    syncNotifyDecision({ code: 2, told: "", now: new Date("2026-12-20T23:00:00Z") }).send,
+    true,
+  );
+  assert.equal(
+    syncNotifyDecision({ code: 2, told: "", now: new Date("2026-12-21T18:00:00Z") }).send,
+    false,
+  );
+});
+
+test("a new stable upstream release messages the manager on any night", () => {
+  const decision = syncNotifyDecision({
+    code: 2,
+    told: "",
+    now: thursdayRun,
+    newRelease: "v0.23.0",
+  });
+  assert.equal(decision.send, true);
+  assert.deepEqual(decision.reason, { kind: "release", tag: "v0.23.0" });
+});
+
+test("the manager hears about one outcome once, weekly or release", () => {
+  for (const newRelease of [null, "v0.23.0"]) {
+    const again = syncNotifyDecision({ code: 2, told: "2", now: mondayRun, newRelease });
+    assert.equal(again.send, false);
+    assert.match(again.note, /already knows/);
+  }
+  assert.equal(syncNotifyDecision({ code: 1, told: "2", now: mondayRun }).send, true);
+});
+
+test("a new upstream release is the newest stable tag above main's version; nightly, beta, rc never count", () => {
+  const lsRemote = [
+    "aaa1\trefs/tags/v0.9.2",
+    "bbb1\trefs/tags/v0.9.2^{}",
+    "ccc1\trefs/tags/v0.10.0",
+    "ddd1\trefs/tags/v0.10.0^{}",
+    "eee1\trefs/tags/v0.10.1-nightly.3",
+    "fff1\trefs/tags/v0.11.0-beta.1",
+    "abc1\trefs/tags/v0.11.0-rc.2",
+    "",
+  ].join("\n");
+  assert.equal(newUpstreamRelease({ lsRemote, mainVersion: "0.9.2" }), "v0.10.0");
+  assert.equal(newUpstreamRelease({ lsRemote, mainVersion: "0.10.0" }), null);
+  assert.equal(newUpstreamRelease({ lsRemote, mainVersion: "0.10.0-beta.2" }), "v0.10.0");
+  assert.equal(
+    newUpstreamRelease({
+      lsRemote: "eee1\trefs/tags/v0.21.7-nightly.20261219\n0aa1\trefs/tags/v1.0.0-beta.1\n",
+      mainVersion: "0.21.6",
+    }),
+    null,
+  );
 });
 
 test("fork-sync-bg needs --notify and passes every other argument to fork-sync", () => {
