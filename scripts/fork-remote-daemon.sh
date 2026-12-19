@@ -371,11 +371,22 @@ case "$action" in
       say "building $sha (npm ci + build:server + build:plugin + build:daemon-web-ui; several minutes)"
       (
         cd "$release"
+        # The login PATH carries mise's global Node, whose npm can differ from the repo's pin (npm 12
+        # refuses the zod-aot tarball dependency). Each release is a fresh mise dir, so trust it and
+        # run under its pin. A host without mise builds with the login PATH's npm.
+        run=()
+        if command -v mise >/dev/null; then
+          mise trust --quiet "$release"
+          run=(mise exec --)
+        fi
+        # tsc in build:server runs out of heap under Node 22's default limit (Node 26's is larger).
+        export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144"
         # The daemon never needs the Electron binary the desktop workspace downloads.
-        ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci --no-audit --no-fund
-        npm run build:server
-        npm run build:plugin
-        npm run build:daemon-web-ui
+        # ${run[@]+...}: an empty array under set -u is an error in bash before 4.4 (macOS bash 3.2).
+        ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} npm ci --no-audit --no-fund
+        ${run[@]+"${run[@]}"} npm run build:server
+        ${run[@]+"${run[@]}"} npm run build:plugin
+        ${run[@]+"${run[@]}"} npm run build:daemon-web-ui
       ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
       touch "$release/.fork-built"
     fi
