@@ -147,6 +147,8 @@ function DesktopTerminalDrawer({
     (_groupId: string, nextSizes: number[]) => setPreviewHeight(toHeight(nextSizes)),
     [toHeight],
   );
+  const readContainerHeight = useCallback(() => containerHeight, [containerHeight]);
+
   const handleResize = useCallback(
     (_groupId: string, nextSizes: number[]) => {
       setDesktopHeight(toHeight(nextSizes));
@@ -166,7 +168,7 @@ function DesktopTerminalDrawer({
           groupId="terminal-drawer"
           index={0}
           sizes={sizes}
-          containerSize={containerHeight}
+          readContainerSize={readContainerHeight}
           onResizeSplit={handleResize}
           onPreviewResizeSplit={handlePreview}
           testID="terminal-drawer-resize"

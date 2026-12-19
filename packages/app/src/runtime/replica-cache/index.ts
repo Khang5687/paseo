@@ -7,6 +7,7 @@ import {
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
+  UserMessageAuthorSchema,
   WorkspaceGitHubRuntimePayloadSchema,
 } from "@getpaseo/protocol/messages";
 import { AgentProviderSchema } from "@getpaseo/protocol/provider-manifest";
@@ -142,6 +143,7 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     messageId: z.string().optional(),
     text: z.string(),
     attachmentFiles: z.array(z.object({ label: z.string(), path: z.string() })).optional(),
+    author: UserMessageAuthorSchema.optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -585,6 +587,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         ...(item.messageId ? { messageId: item.messageId } : {}),
         text: item.text,
         ...(item.attachmentFiles ? { attachmentFiles: item.attachmentFiles } : {}),
+        ...(item.author ? { author: item.author } : {}),
       };
     case "assistant_message":
       return {
@@ -717,6 +720,7 @@ function deserializeBuiltinTimelineItem(
         messageId: item.messageId,
         text: item.text,
         attachmentFiles: item.attachmentFiles,
+        author: item.author,
       });
     case "assistant_message":
       return {

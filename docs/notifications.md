@@ -42,12 +42,17 @@ receive nothing while closed. A phone with its app open also gets `files.sent`
 and shows an in-app toast, because a foreground push shows no banner.
 
 See [agent targets and deferred opens](expo-router.md#agent-targets) for route
-ownership and workspace recovery. Per-device two-knob notification preferences
+ownership and workspace recovery. Per-device notification preferences
 (`@getpaseo/protocol/notification-preferences`) sync with mobile push tokens via
 `register_push_token` (gated on `server_info.features.pushNotificationPreferences`)
 so the daemon filters Expo pushes per token, while desktop and web clients filter
 in-app OS notifications locally before calling `sendOsNotification`. Notification
 generation and presence remain daemon concerns.
+
+`hidePreviews` is one of those preferences. When it is on, the daemon strips
+previews and paths from that token's push at `packages/server/src/server/push/`
+and keeps only the routing IDs above. Older daemons ignore it, so the app warns
+when a connected host lacks `server_info.features.pushNotificationHidePreviews`.
 
 ## Agent error alerts
 

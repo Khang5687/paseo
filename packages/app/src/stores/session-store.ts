@@ -477,6 +477,8 @@ export interface DaemonServerInfo {
   passwordManagedByEnv?: boolean;
   localCredentialAuth?: boolean;
   permissions?: ServerInfoStatusPayload["permissions"];
+  /** The account this connection signed in as. A reconnect can sign in as another one. */
+  currentAccount?: ServerInfoStatusPayload["currentAccount"];
   capabilities?: ServerCapabilities;
   features?: ServerInfoStatusPayload["features"];
 }
@@ -501,6 +503,7 @@ export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonS
       ? { localCredentialAuth: serverInfo.localCredentialAuth }
       : {}),
     ...(serverInfo.permissions ? { permissions: serverInfo.permissions } : {}),
+    ...(serverInfo.currentAccount ? { currentAccount: serverInfo.currentAccount } : {}),
     ...(serverInfo.capabilities ? { capabilities: serverInfo.capabilities } : {}),
     ...(serverInfo.features ? { features: serverInfo.features } : {}),
   };
@@ -1088,14 +1091,53 @@ function areServerInfoAuthFieldsEqual(
     nextPasswordManagedByEnv: boolean | undefined;
     nextLocalCredentialAuth: boolean | undefined;
     nextPermissions: ServerInfoStatusPayload["permissions"] | undefined;
+    nextCurrentAccount: ServerInfoStatusPayload["currentAccount"];
   },
 ): boolean {
+  const account = currentServerInfo.currentAccount;
+  const nextAccount = input.nextCurrentAccount;
   return (
     currentServerInfo.passwordConfigured === input.nextPasswordConfigured &&
     currentServerInfo.passwordManagedByEnv === input.nextPasswordManagedByEnv &&
     currentServerInfo.localCredentialAuth === input.nextLocalCredentialAuth &&
-    areServerInfoPermissionsEqual(currentServerInfo.permissions, input.nextPermissions)
+    areServerInfoPermissionsEqual(currentServerInfo.permissions, input.nextPermissions) &&
+    account?.id === nextAccount?.id &&
+    account?.label === nextAccount?.label &&
+    account?.avatarRevision === nextAccount?.avatarRevision
   );
+}
+
+/** The stored server info: `info` with its trimmed strings, and absent fields left out. */
+function buildSessionServerInfo(
+  info: DaemonServerInfo,
+  trimmed: {
+    hostname: string | null;
+    version: string | null;
+    homeDirectory: string | undefined;
+    machineKind: string | null;
+  },
+): DaemonServerInfo {
+  return {
+    serverId: info.serverId,
+    hostname: trimmed.hostname,
+    version: trimmed.version,
+    ...(trimmed.homeDirectory ? { homeDirectory: trimmed.homeDirectory } : {}),
+    ...(trimmed.machineKind !== null ? { machineKind: trimmed.machineKind } : {}),
+    ...(info.desktopManaged !== undefined ? { desktopManaged: info.desktopManaged } : {}),
+    ...(info.passwordConfigured !== undefined
+      ? { passwordConfigured: info.passwordConfigured }
+      : {}),
+    ...(info.passwordManagedByEnv !== undefined
+      ? { passwordManagedByEnv: info.passwordManagedByEnv }
+      : {}),
+    ...(info.localCredentialAuth !== undefined
+      ? { localCredentialAuth: info.localCredentialAuth }
+      : {}),
+    ...(info.permissions ? { permissions: info.permissions } : {}),
+    ...(info.currentAccount ? { currentAccount: info.currentAccount } : {}),
+    ...(info.capabilities ? { capabilities: info.capabilities } : {}),
+    ...(info.features ? { features: info.features } : {}),
+  };
 }
 
 // oxlint-disable-next-line complexity
@@ -1110,6 +1152,7 @@ function isSessionServerInfoUnchanged(input: {
   nextPasswordManagedByEnv: boolean | undefined;
   nextLocalCredentialAuth: boolean | undefined;
   nextPermissions: ServerInfoStatusPayload["permissions"] | undefined;
+  nextCurrentAccount: ServerInfoStatusPayload["currentAccount"];
   nextCapabilities: ServerCapabilities | undefined;
   nextFeatures: ServerInfoStatusPayload["features"] | undefined;
   nextServerId: string;
@@ -1272,6 +1315,7 @@ export const useSessionStore = create<SessionStore>()(
           const nextPasswordManagedByEnv = info.passwordManagedByEnv;
           const nextLocalCredentialAuth = info.localCredentialAuth;
           const nextPermissions = info.permissions;
+          const nextCurrentAccount = info.currentAccount;
           const nextCapabilities = info.capabilities;
           const nextFeatures = info.features;
 
@@ -1287,6 +1331,7 @@ export const useSessionStore = create<SessionStore>()(
               nextPasswordManagedByEnv,
               nextLocalCredentialAuth,
               nextPermissions,
+              nextCurrentAccount,
               nextCapabilities,
               nextFeatures,
               nextServerId: info.serverId,
@@ -1301,28 +1346,12 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: {
                 ...session,
-                serverInfo: {
-                  serverId: info.serverId,
+                serverInfo: buildSessionServerInfo(info, {
                   hostname: nextHostname,
                   version: nextVersion,
-                  ...(nextHomeDirectory ? { homeDirectory: nextHomeDirectory } : {}),
-                  ...(nextMachineKind !== null ? { machineKind: nextMachineKind } : {}),
-                  ...(nextDesktopManaged !== undefined
-                    ? { desktopManaged: nextDesktopManaged }
-                    : {}),
-                  ...(nextPasswordConfigured !== undefined
-                    ? { passwordConfigured: nextPasswordConfigured }
-                    : {}),
-                  ...(nextPasswordManagedByEnv !== undefined
-                    ? { passwordManagedByEnv: nextPasswordManagedByEnv }
-                    : {}),
-                  ...(nextLocalCredentialAuth !== undefined
-                    ? { localCredentialAuth: nextLocalCredentialAuth }
-                    : {}),
-                  ...(nextPermissions ? { permissions: nextPermissions } : {}),
-                  ...(nextCapabilities ? { capabilities: nextCapabilities } : {}),
-                  ...(nextFeatures ? { features: nextFeatures } : {}),
-                },
+                  homeDirectory: nextHomeDirectory,
+                  machineKind: nextMachineKind,
+                }),
               },
             },
           };

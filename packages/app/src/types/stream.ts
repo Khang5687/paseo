@@ -8,6 +8,7 @@ import type {
   ToolCallDetail,
   UploadedImage,
   UserMessageAttachmentFile,
+  UserMessageAuthor,
   McpToolIdentity,
 } from "@getpaseo/protocol/agent-types";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
@@ -153,6 +154,13 @@ export function toDaemonUploadedImageAttachments(
   }));
 }
 
+/** Who wrote a prompt as the screen names them: its stamp, or the account's profile as it is now. */
+export interface ResolvedAuthor {
+  accountId: string;
+  label: string;
+  avatarRevision: string | null;
+}
+
 export interface UserMessageItem {
   /** Attribution added by presentation for received agent messages. */
   sender?: AgentMessage["sender"];
@@ -168,6 +176,8 @@ export interface UserMessageItem {
   attachments?: AgentAttachment[];
   /** Files the host saved for this message; how any client finds its images again. */
   attachmentFiles?: UserMessageAttachmentFile[];
+  /** The account that sent the prompt, as the host stamped it. Absent without accounts. */
+  author?: UserMessageAuthor;
 }
 
 export interface UserMessageInput {
@@ -181,6 +191,7 @@ export interface UserMessageInput {
   images?: UserMessageImageAttachment[];
   attachments?: AgentAttachment[];
   attachmentFiles?: UserMessageAttachmentFile[];
+  author?: UserMessageAuthor;
 }
 
 export function createUserMessage(input: UserMessageInput): UserMessageItem {
@@ -204,6 +215,7 @@ export function createUserMessage(input: UserMessageInput): UserMessageItem {
     ...(input.attachmentFiles && input.attachmentFiles.length > 0
       ? { attachmentFiles: input.attachmentFiles }
       : {}),
+    ...(input.author ? { author: input.author } : {}),
   };
 }
 
@@ -323,7 +335,8 @@ function isSameUserMessage(existing: UserMessageItem, merged: UserMessageItem): 
     existing.timestamp === merged.timestamp &&
     existing.images === merged.images &&
     existing.attachments === merged.attachments &&
-    existing.attachmentFiles === merged.attachmentFiles
+    existing.attachmentFiles === merged.attachmentFiles &&
+    existing.author === merged.author
   );
 }
 
@@ -358,6 +371,7 @@ function produceUserMessage(
   const merged = createUserMessage({
     ...presentation,
     images: presentation.images ?? fallback.images,
+    author: presentation.author ?? fallback.author,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,
     messageId: incoming.messageId ?? existing.messageId,
     turnId: incoming.turnId ?? existing.turnId,
@@ -1151,6 +1165,7 @@ function appendUserMessage(
   turnId?: string,
   images?: UserMessageImageAttachment[],
   attachmentFiles?: UserMessageAttachmentFile[],
+  author?: UserMessageAuthor,
 ): StreamItem[] {
   const { chunk, hasContent: hasText } = normalizeUserMessageText(text, attachmentFiles);
   const hasContent = hasText || Boolean(images && images.length > 0);
@@ -1167,6 +1182,7 @@ function appendUserMessage(
     turnId,
     text: chunk,
     images,
+    author,
     timestamp,
     attachmentFiles,
   });
@@ -1912,6 +1928,7 @@ function reduceTimelineEvent(
         event.turnId,
         toDaemonUploadedImageAttachments(item.images),
         item.attachmentFiles,
+        item.author,
       );
     case "assistant_message":
       return appendAssistantMessage(
@@ -2273,6 +2290,7 @@ function buildCanonicalUserMessage(params: {
     timelineCursor,
     text: normalized.chunk,
     images,
+    author: item.author,
     timestamp,
     attachmentFiles,
   });

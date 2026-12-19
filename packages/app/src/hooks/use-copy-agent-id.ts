@@ -10,8 +10,8 @@ import { pickThreadRootAgent } from "@/subagents/thread-children";
 const SHORT_ID_LENGTH = 7;
 
 /**
- * Puts one agent id on the clipboard and toasts "<label> copied". The one implementation behind
- * every "Copy agent ID" action: the workspace tab menu and the sidebar rows.
+ * Puts one agent id on the clipboard and toasts "<label> copied". Behind the sidebar rows'
+ * "Copy agent ID" actions; the workspace tab menu copies through the screen model.
  */
 export function useCopyAgentId(): (agentId: string, label?: string) => Promise<void> {
   const { t } = useTranslation();

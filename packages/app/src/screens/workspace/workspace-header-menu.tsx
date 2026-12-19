@@ -400,7 +400,7 @@ export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDeskt
   createTerminalDisabled: boolean;
   canReopenClosedTab: boolean;
   onReopenClosedTab: () => void;
-  onCreateTerminalWithProfile: (profile: TerminalProfile, paneId?: string) => void;
+  onCreateTerminal: (input: { profile: TerminalProfile; paneId?: string }) => void;
   onCreateBrowser: (input?: { paneId?: string }) => void;
 }
 
@@ -420,7 +420,7 @@ export function WorkspaceHeaderMenuMobile({
   createTerminalDisabled,
   canReopenClosedTab,
   onReopenClosedTab,
-  onCreateTerminalWithProfile,
+  onCreateTerminal,
   onCreateBrowser,
   pane,
   onExitFocusMode,
@@ -434,8 +434,8 @@ export function WorkspaceHeaderMenuMobile({
     [onCreateBrowser, paneId],
   );
   const handleCreateTerminalWithProfile = useCallback(
-    (profile: TerminalProfile) => onCreateTerminalWithProfile(profile, paneId),
-    [onCreateTerminalWithProfile, paneId],
+    (profile: TerminalProfile) => onCreateTerminal({ profile, paneId }),
+    [onCreateTerminal, paneId],
   );
   const { t } = useTranslation();
   const router = useRouter();
