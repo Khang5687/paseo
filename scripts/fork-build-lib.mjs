@@ -278,6 +278,84 @@ export function syncManagerMessage({ code, why, reportPath, checkout, worktree }
   ].join("\n");
 }
 
+/**
+ * fork-sync-bg.mjs's arguments: `--notify <agent>` (required), `--worker <dir>` (internal, the
+ * detached half), and everything else for fork-sync.mjs. Returns `{ error }` when unusable.
+ */
+export function parseSyncBgArgs(argv) {
+  const rest = [...argv];
+  const take = (name) => {
+    const index = rest.indexOf(name);
+    if (index === -1) return { value: undefined };
+    const value = rest[index + 1];
+    if (value === undefined || value.startsWith("--")) return { error: `${name} needs a value` };
+    rest.splice(index, 2);
+    return { value };
+  };
+  const worker = take("--worker");
+  const notify = take("--notify");
+  const error =
+    worker.error ?? notify.error ?? (notify.value ? null : "--notify <agent-id> is required");
+  if (error) return { error };
+  return { notifyId: notify.value, workerDir: worker.value, syncArgs: rest };
+}
+
+/**
+ * Why a background fork-sync must not start, or null when it may. `lockHolder` is the pid in
+ * ~/.paseo-fork-sync/lock (fork-sync's own lock, also taken by the sync inside a fork build) and
+ * `holderAlive` whether it still runs; `units` is systemctl's list of active sync units (a
+ * background sync that has not taken the lock yet, or the nightly timer's service).
+ */
+export function syncBusyReason({ lockHolder, holderAlive, units }) {
+  if (lockHolder && holderAlive) {
+    return `another fork-sync is running (pid ${lockHolder}, lock ~/.paseo-fork-sync/lock).`;
+  }
+  if (units.trim()) return `another fork-sync is running:\n${units.trim()}`;
+  return null;
+}
+
+/**
+ * The one message fork-sync-bg.mjs sends the agent that started the sync: the exit code and what
+ * it means, the next step, the report and the log. `syncArgs` tells a push run from a rehearsal.
+ */
+export function syncBgMessage({ code, syncArgs, reportPath, logPath, checkout, worktree }) {
+  const applying = syncArgs.includes("--apply") || syncArgs.includes("--apply-if-green");
+  const keepsConflicts = syncArgs.includes("--apply") && !syncArgs.includes("--apply-if-green");
+  const command = `node scripts/fork-sync.mjs ${syncArgs.join(" ")}`.trim();
+  const { note } = syncOutcome(code);
+  const lines = [];
+  if (code === 0) {
+    lines.push(
+      `Fork sync finished green (exit 0): ${note}.`,
+      applying
+        ? "Fork main on origin now has the merge (when there was one to push)."
+        : "No push was asked for: fork main was not changed.",
+    );
+  } else if (code === 1) {
+    lines.push(
+      `Fork sync FAILED (exit 1): ${note}. Nothing was pushed.`,
+      `The merge is committed in ${worktree}. Fix what upstream broke as commits on top of it, then run \`node scripts/fork-sync.mjs --apply --resume\` from ${checkout}.`,
+    );
+  } else if (code === 2) {
+    lines.push(
+      `Fork sync stopped (exit 2): ${note}. Nothing was pushed.`,
+      keepsConflicts
+        ? `The conflicts are left in ${worktree}: resolve them there, commit, then run \`node scripts/fork-sync.mjs --apply --resume\` from ${checkout}.`
+        : `The merge was aborted. To resolve it, run \`node scripts/fork-sync.mjs --apply\` from ${checkout} (it leaves the conflicts in ${worktree}), resolve, commit, then \`--apply --resume\`.`,
+    );
+  } else if (code === 3) {
+    lines.push(
+      `Fork sync did not run (exit 3): ${note}. Nothing changed. Start it again once that one ends: ${command}`,
+    );
+  } else {
+    lines.push(
+      `Fork sync CRASHED (exit ${code}). Read the log, fix the cause, and rerun: ${command}`,
+    );
+  }
+  lines.push(`Command: ${command}`, `Report: ${reportPath}`, `Log: ${logPath}`);
+  return lines.join("\n");
+}
+
 // The GitHub Actions workflow that runs the fork check split across machines (CLAUDE.md "Build it").
 export const GITHUB_CHECK_WORKFLOW = "fork-check.yml";
 // The GitHub Actions workflow that builds and publishes the iPhone app (docs/fork-updates.md).
