@@ -3,14 +3,14 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import { seedSubagent } from "../support/helpers/subagents";
-import { expectWorkspaceHeaderVisible, submitMessageWithButton } from "../support/helpers/composer";
+import {
+  expectComposerText,
+  expectWorkspaceHeaderVisible,
+  submitMessageWithButton,
+} from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
-import {
-  fillComposerDraft,
-  expectComposerDraft,
-  attachFileFromMenu,
-} from "../support/helpers/composer";
+import { fillComposerDraft, attachFileFromMenu } from "../support/helpers/composer";
 import { ensureExplorerSidebar, openFilesPanel } from "../support/helpers/workspace-tabs";
 
 const APP_SETTINGS_KEY = "@paseo:app-settings";
@@ -366,7 +366,7 @@ test.describe("send review feedback", () => {
         await showWideLayout(page);
         await selectAgentTab(page, workspace.agentId);
         // A picked file puts its inline reference in the draft at the caret.
-        await expectComposerDraft(page, "Keep this thought [File #1] ");
+        await expectComposerText(page, "Keep this thought [File #1] ");
         await expect(page.getByText("unrelated.txt", { exact: true })).toBeVisible();
         await expect(page.getByTestId("composer-review-attachment-pill")).toHaveCount(0);
       });

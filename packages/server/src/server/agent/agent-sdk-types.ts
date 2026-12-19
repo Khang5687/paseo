@@ -19,6 +19,7 @@ import {
   type ToolPolicy,
 } from "@getpaseo/protocol/agent-types";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
 import type { AgentAttachment, ProviderInstallationInspection } from "@getpaseo/protocol/messages";
 import type {
   ProviderCatalogRefreshMode,
@@ -44,6 +45,12 @@ export type {
 };
 
 export type AgentProvider = string;
+
+export interface ProviderInstanceIdentity {
+  id: string;
+  label: string;
+  extends: string | null;
+}
 
 export interface AgentMetadata {
   [key: string]: unknown;
@@ -151,10 +158,12 @@ export function filterSelectableAgentModels(
 }
 
 export interface ProviderSnapshotEntry {
+  authentication?: { sourceId: string; credentialType?: string };
   provider: AgentProvider;
   status: ProviderStatus;
   enabled: boolean;
   source?: "builtin" | "custom";
+  extends?: string;
   error?: string;
   models?: AgentModelDefinition[];
   /** Reported models disabled in Provider settings; never also present in `models`. */
@@ -462,6 +471,8 @@ export type AgentTimelineItem =
       messageId?: string;
       clientMessageId?: string;
       attachmentFiles?: UserMessageAttachmentFile[];
+      /** The account that sent it, stamped by the daemon and never taken from a client. */
+      author?: UserMessageAuthor;
     }
   | { type: "assistant_message"; text: string; messageId?: string }
   | { type: "reasoning"; text: string }

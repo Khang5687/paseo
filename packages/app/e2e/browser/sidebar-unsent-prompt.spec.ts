@@ -1,5 +1,9 @@
 import { expect, test, type Page } from "../support/fixtures";
-import { expectComposerEditable, fillComposerDraft } from "../support/helpers/composer";
+import {
+  expectComposerEditable,
+  expectComposerText,
+  fillComposerDraft,
+} from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
 import {
@@ -54,7 +58,7 @@ test("a workspace left holding an unsent prompt is marked in the sidebar until t
     // Going back finds the prompt where it was left; emptying it removes the mark.
     await tapWorkspace(page, drafted.workspaceId);
     const composer = page.getByRole("textbox", { name: "Message agent..." }).first();
-    await expect(composer).toHaveValue("Refactor the parser before lunch");
+    await expectComposerText(composer, "Refactor the parser before lunch");
     await fillComposerDraft(page, "   ");
 
     await openSidebar(page);

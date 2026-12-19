@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
-import { composerLocator } from "../support/helpers/composer";
+import { composerLocator, expectComposerText } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
 
@@ -155,7 +155,7 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
 
     await card.getByTestId("code-run-send").click();
     const composer = composerLocator(page);
-    await expect(composer).toHaveValue(/\$ echo "hello from[\s\S]*Exit status 0/);
+    await expectComposerText(page, /\$ echo "hello from[\s\S]*Exit status 0/);
     await expect(composer).toBeFocused();
 
     // A success found on return opens folded to its status line.

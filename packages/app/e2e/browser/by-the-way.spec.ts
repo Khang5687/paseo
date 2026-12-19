@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "../support/fixtures";
 import {
   composerLocator,
+  expectComposerText,
   expectComposerVisible,
   submitMessageWithButton,
 } from "../support/helpers/composer";
@@ -54,7 +55,7 @@ test.describe("By the way", () => {
 
       await expect(page.getByTestId("btw-panel")).toBeVisible({ timeout: 30_000 });
       await expectAnswered(page, "why is the scan slow?");
-      await expect(composerLocator(page)).toHaveValue("");
+      await expectComposerText(page, "");
       await expect(page.getByTestId("btw-chip")).toContainText("1 topic");
 
       await page.getByTestId("btw-reply-input").fill("and the cache?");

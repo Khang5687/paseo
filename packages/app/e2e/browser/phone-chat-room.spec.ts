@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../support/fixtures";
 import {
   attachFileFromMenu,
   composerLocator,
+  expectComposerText,
   expectComposerVisible,
 } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -100,7 +101,7 @@ test("on a phone the composer leaves the chat its room", async ({ page }, testIn
       for (let index = 1; index <= 5; index += 1) {
         await attachFileFromMenu(page, textFile(index));
         // Each file puts its inline token in the draft once it is attached.
-        await expect(composerLocator(page)).toHaveValue(new RegExp(`\\[File #${index}\\]`), {
+        await expectComposerText(page, new RegExp(`\\[File #${index}\\]`), {
           timeout: 10_000,
         });
       }

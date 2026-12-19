@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "../support/fixtures";
-import { expectComposerDraft } from "../support/helpers/composer";
+import { expectComposerText } from "../support/helpers/composer";
 import { connectNewWorkspaceDaemonClient } from "../support/helpers/new-workspace";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { pluginRequirements } from "../support/helpers/plugin-fixture";
@@ -91,7 +91,7 @@ test("a plugin opens a labelled chat draft that creates its agent only on Send",
 
     // The draft opens in the workspace with the text typed in, and no agent exists yet.
     await expect(page).toHaveURL(new RegExp(`/workspace/${workspace.workspaceId}`));
-    await expectComposerDraft(page, DRAFT_TEXT);
+    await expectComposerText(page, DRAFT_TEXT);
     await page.screenshot({ path: testInfo.outputPath("draft-open.png") });
     expect(await workspaceAgents(workspace)).toEqual([]);
 

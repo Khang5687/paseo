@@ -3,6 +3,7 @@ import {
   buildApplicationMenuTemplate,
   buildTerminalContextMenuTemplate,
   reloadActiveBrowserOrWindow,
+  runEditCommand,
   setupApplicationMenu,
 } from "./menu.js";
 
@@ -180,5 +181,76 @@ describe("macOS Quit menu item", () => {
 
     expect(confirmations).toEqual([]);
     expect(electron.quit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("runEditCommand", () => {
+  class FakeContents {
+    public readonly edits: string[] = [];
+
+    public constructor(public readonly id: number) {}
+
+    public undo(): void {
+      this.edits.push("undo");
+    }
+
+    public redo(): void {
+      this.edits.push("redo");
+    }
+  }
+
+  it("leaves Undo and Redo to the app when an editor in it takes the command", async () => {
+    const host = new FakeContents(101);
+    const asked: string[] = [];
+    const askApp = (command: string) => {
+      asked.push(command);
+      return Promise.resolve(true);
+    };
+
+    await runEditCommand({ hostContents: host, focusedContents: host, command: "undo", askApp });
+    await runEditCommand({ hostContents: host, focusedContents: null, command: "redo", askApp });
+
+    expect(asked).toEqual(["undo", "redo"]);
+    expect(host.edits).toEqual([]);
+  });
+
+  it("keeps Chromium's own command for a text field or frame the app does not take", async () => {
+    const host = new FakeContents(101);
+
+    await runEditCommand({
+      hostContents: host,
+      focusedContents: host,
+      command: "undo",
+      askApp: () => Promise.resolve(false),
+    });
+
+    expect(host.edits).toEqual(["undo"]);
+  });
+
+  it("undoes inside a browser page that has focus without asking the app", async () => {
+    const host = new FakeContents(101);
+    const page = new FakeContents(11);
+    const asked: string[] = [];
+
+    await runEditCommand({
+      hostContents: host,
+      focusedContents: page,
+      command: "redo",
+      askApp: (command) => {
+        asked.push(command);
+        return Promise.resolve(true);
+      },
+    });
+
+    expect(page.edits).toEqual(["redo"]);
+    expect(asked).toEqual([]);
+  });
+
+  it("offers Undo and Redo as menu items the app handles", () => {
+    const template = buildApplicationMenuTemplate({ onNewWindow: () => {} }, false);
+    const editMenu = template.find((item) => item.label === "Edit");
+    const items = Array.isArray(editMenu?.submenu) ? editMenu.submenu : [];
+
+    expect(items.slice(0, 2).map((item) => item.label)).toEqual(["Undo", "Redo"]);
   });
 });

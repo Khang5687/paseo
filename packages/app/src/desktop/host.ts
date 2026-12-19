@@ -143,6 +143,8 @@ export interface DesktopTerminalContextMenuActionEvent {
 export interface DesktopMenuBridge {
   showContextMenu?: (input?: DesktopTerminalContextMenuInput) => Promise<void>;
   setCapturingShortcut?: (capturing: boolean) => Promise<void>;
+  /** Answers an Edit menu command: whether an editor in the page took it. */
+  reportEditCommand?: (requestId: string, handled: boolean) => Promise<void>;
 }
 
 export interface DesktopWindowChromeUpdate {

@@ -1,33 +1,31 @@
 ---
 title: Voice
-description: Paseo voice architecture, local-first model execution, and provider configuration.
+description: Configure local-first ONNX or OpenAI speech models for dictation and hands-free voice mode in Paseo.
 nav: Voice
-order: 41
-category: Configuration
+order: 16
+category: Features
 ---
 
 # Voice
 
-Paseo has first-class voice support for dictation and voice mode conversations with your coding environment.
+Paseo includes built-in voice support for dictating prompts into the composer and holding hands-free voice mode conversations with your coding environment.
 
-## Philosophy
+Voice is local-first. You can run speech recognition and synthesis completely on your own machine with local ONNX models, or configure OpenAI (or any OpenAI-compatible endpoint) per site, or ElevenLabs for the spoken voice and for listening. For voice mode reasoning and orchestration, Paseo reuses any agent provider already installed and authenticated on your host.
 
-Voice is local-first. You can run speech fully on-device, or choose OpenAI for speech features, or ElevenLabs for the spoken voice and for listening. For voice reasoning/orchestration, Paseo reuses agent providers already installed and authenticated on your machine.
+## How voice works
 
-This keeps credentials and execution in your environment and avoids introducing a separate cloud-only voice stack.
-
-## Architecture
-
-- Speech I/O: STT and TTS providers per feature (`local`, `openai` or `elevenlabs`; turn detection is always local)
-- Local speech runtime: ONNX models executed on CPU by default
-- Voice mode conversation: the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the `speak` tool.
-- Tooling path: `speak` is part of the [Paseo tools](/docs/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
+- **Speech I/O:** dictation speech-to-text (`features.dictation.stt`), voice mode listening (`features.voiceMode.stt`), and voice mode speaking (`features.voiceMode.tts`) each choose `local`, `openai`, or `elevenlabs` independently. Turn detection is always local.
+- **Local speech runtime:** ONNX models executed on CPU by default.
+- **Voice mode conversation:** the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the [`speak`](/docs/reference/mcp#speak) tool.
+- **Tooling path:** `speak` is part of the [Paseo tools](/docs/reference/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
 
 Voice mode needs **Enable Paseo tools** on (**Settings → Host → Tools & prompts**, or `daemon.mcp.injectIntoAgents: true`). Tool injection is off by default. With it off, the agent has no `speak` tool, so Paseo refuses to start voice mode and shows why. A provider with `paseoTools.enabled: false` is refused the same way.
 
-## Talking While the Agent Works
+Dictation is enabled by default. Voice mode stays off until you turn it on in **Settings → Host → Voice** or set `features.voiceMode.enabled` to `true`.
 
-You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the Mic Listens](#when-the-mic-listens)).
+## Talking while the agent works
+
+You can start voice mode while the agent is running, and talk at any time. With the mic on **Wake word**, wake it first while the agent works (see [When the mic listens](#when-the-mic-listens)).
 
 - While the agent speaks, only a stop word cuts its voice: "Jarvis", "hey Jarvis", "wait", "stop", "over", "hold on", or in Vietnamese "khoan", "dừng lại", "chờ đã", "thôi". Say it first: "wait, run the tests" stops the voice and sends "run the tests"; "stop" alone only stops it. A tap on the voice panel, or the double-tap that leaves the black screen, also stops it. The agent keeps working either way.
 - Anything else you say while the agent speaks is kept, and goes to the agent a second after its voice ends, or at the front of your next message if you talk again first. One or two words ("yeah", "okay sure") are ignored, and so is the agent's own voice coming back through the speaker.
@@ -35,7 +33,7 @@ You can start voice mode while the agent is running, and talk at any time. With 
 - To stop the agent, press **Stop**, the red square. While voice is on and the agent runs, it sits at the end of the voice panel. Speaking never stops the agent, and neither does ending voice: the hang-up button and the voice shortcut only turn voice off.
 - Voice mode gives the agent a voice prompt and a `speak` tool by reloading its session, and a reload ends a running turn. If you start voice mode during a run, Paseo waits for the run to finish and then applies them. Until then your messages reach the agent without the `speak` tool, so it answers in normal chat messages instead of speaking. Turning voice mode off during a run waits for the run to finish in the same way.
 
-## Sending a Message
+## Sending a message
 
 Pick how a spoken message is sent in **Settings → Host → Voice → Send**:
 
@@ -46,11 +44,11 @@ When a message is ready you hear a short, soft beep. Turn it off with **Settings
 
 "Over" and "cancel" are English words whatever language you speak. Turning voice mode off sends a message that was already waiting to go. Words still waiting for "over" are not sent and not lost: they land in the chat's message box, for you to send, edit or delete. Saying "stop listening" drops them instead. While words wait for "over", the voice bar shows "Say 'over' to send", and after 8 seconds of quiet Paseo says "Say over to send." once. Speech-to-text often mishears "over"; "ober", "oba" and "ova" at the end count as "over" too. The **Send** row appears once the host runs a version that supports it.
 
-## The Waiting Sound
+## The waiting sound
 
 While you wait for the agent in voice mode, the app can play a soft two-beat tone, like a heartbeat, that repeats every few seconds. It is **off** by default. Turn it on with **Settings > Voice > Thinking sound**, or set `features.voiceMode.thinkingSound` to `true`. The change applies at once, even in the middle of a wait. The row appears once the host runs a version that supports it; a host that does not have it keeps playing the tone.
 
-## Smart End of Talk
+## Smart end of talk
 
 Turn on **Settings > Voice > Smart end of talk**, or set `features.voiceMode.smartEnd` to `true` (it is off by default). It works in the **By itself** mode only; "Say over" keeps working as before. Instead of waiting a fixed second, Paseo listens for whether you sound finished: a short pause after a finished sentence sends in about 0.7 s, and a pause where you sound like you are still thinking keeps listening, up to 2.5 s. If the model cannot be loaded, Paseo logs it once and uses the fixed second. The change applies from your next sentence, even while voice is on.
 
@@ -61,7 +59,7 @@ Paseo also keeps your message when its words say you are not done. After one of 
 
 These words hold even with a full stop: wait, hold on, hang on, let me think; khoan (đã), chờ / đợi chút / đã / tí, để anh / em / tôi / mình nghĩ (đã / chút / tí). "I can't wait." does not hold. The lists are fixed. A word like "rồi" or "mà" can also end a finished sentence ("Được rồi."), which is why a full stop cancels the hold for the connector words. If a word on these lists gets in your way, or one is missing, tell us and we change the list. Saying "over" at the end still sends at once, and "cancel" still works in the two seconds after the beep. The audio model that judges pauses is weakest on Vietnamese, so check how it feels for you before leaving it on. The row appears once the host runs a version that supports it.
 
-## Turning Voice Off by Voice
+## Turning voice off by voice
 
 Say "stop listening" by itself and voice turns fully off, the same as the hang-up button. Paseo says "Voice off.", closes the microphone, and the agent keeps working. Voice stays off until you turn it on again.
 
@@ -70,7 +68,7 @@ Say "stop listening" by itself and voice turns fully off, the same as the hang-u
 
 It works in every state: while a message waits out its two seconds (that message is dropped, not sent), while Paseo waits for your "yes", and while the agent is speaking. Only the whole phrase counts: "I told it to stop listening for events" is sent as a message. It needs an app and host that support it.
 
-## When the Mic Listens
+## When the mic listens
 
 Pick when the mic listens in **Settings → Host → Voice → Mic**:
 
@@ -87,7 +85,7 @@ The wake word listens on your phone or in your browser, not on the host, so a sl
 
 The wake word model is openWakeWord's "hey jarvis", licensed CC BY-NC-SA 4.0 (non-commercial).
 
-## Moving Between Chats
+## Moving between chats
 
 Say a command by itself, as the whole sentence, and voice moves to another chat without a tap:
 
@@ -100,7 +98,7 @@ Once voice is on in the new chat, Paseo says where you are ("fitup, food scan.")
 
 "Go to" looks on every host the app is connected to. When the chat is on another host, Paseo names the host as you arrive ("fitup on Mac, gym log."). When two hosts have a project of the same name, Paseo asks "fitup on Omen or on Mac?"; answer with the host's name or "the second one". When the only match is on a host that is offline or asleep, Paseo says so ("groceries is on Mac, which is offline.") and voice stays where it is. Host names are the names the hosts have in the app. "List chats" reads the project you are in, on the host you are on.
 
-## Attaching Photos and Videos
+## Attaching photos and videos
 
 Say **"attach a photo"** by itself, and Paseo opens your photo picker on the chat voice is on. It says "Opening photos." and stops listening while the picker is open. Pick one or more photos or videos. Paseo says "Attached 2. Say your message.", and your next spoken message goes to the agent with them. Close the picker without picking and Paseo says "No photos attached."
 
@@ -143,29 +141,35 @@ Pick the model in **Settings > Voice > Answers "Paseo, …"**, or set `features.
 - Long answers are cut after a few sentences; the rest is in the panel.
 - After 2 minutes, "and…" is plain talk for the agent again.
 
-## Speaking Speed
+## Speaking speed
 
 Paseo reads answers at 1.2x by default. Pick **Normal**, **1.2x** or **1.4x** in **Settings > Voice > Speaking speed**, or set `features.voiceMode.speechSpeed` (a number from 0.5 to 2, 1 is normal). The change applies from the next sentence, even while voice is on. The same value drives every speech provider: the local voice and OpenAI both get it, so it carries over when you change the voice provider. A local `features.voiceMode.tts.speed` or `PASEO_VOICE_LOCAL_TTS_SPEED` set before this setting existed is used until you pick a speed. The row appears once the host runs a version that supports it.
 
-With ElevenLabs the speed is also applied from the next sentence; see [ElevenLabs Voice Option](#elevenlabs-voice-option) for the 0.7x to 1.2x limit.
+With ElevenLabs the speed is also applied from the next sentence; see [ElevenLabs voice option](#elevenlabs-voice-option) for the 0.7x to 1.2x limit.
 
-## Dictation Follows Voice Mode
+## Dictation follows voice mode
 
 Dictation in the message box uses the same speech-to-text as voice mode's listening unless you give it its own. In **Settings > Voice > Dictation > Speech-to-text** this is **Same as voice mode**, the first choice and the default. It takes everything voice mode's listening has: provider, model, language, and with ElevenLabs Scribe the word list and the local model behind it. Change listening and dictation changes with it, also while voice mode is off. Only how the mic records stays separate.
 
 In config this is `features.dictation.stt` unset, or `{ "provider": "voice" }` (`PASEO_DICTATION_STT_PROVIDER=voice`). Any other provider there gives dictation its own speech-to-text, as before. While dictation follows, the dictation-only env vars `PASEO_DICTATION_LOCAL_STT_MODEL` and `PASEO_DICTATION_LANGUAGE` give way to their voice mode ones.
 
-## Local Speech
+## Local speech
 
-Local speech defaults to model IDs `parakeet-tdt-0.6b-v2-int8` (STT) and `kokoro-en-v0_19` (TTS, speaker 0 / voice 00).
+Local speech defaults to `parakeet-tdt-0.6b-v2-int8` for speech-to-text and `kokoro-en-v0_19` (`speakerId: 0`) for text-to-speech.
 
-Dictation is on by default. Voice mode is off until you turn it on in **Settings > Voice** or set `features.voiceMode.enabled: true`.
-
-Missing models for enabled features are downloaded at daemon startup into `$PASEO_HOME/models/local-speech`. Downloads happen only for missing files. **Settings > Voice** lists every local model with its size and languages, and lets you download or delete each one.
+Missing models for enabled features download automatically at daemon startup into `$PASEO_HOME/models/local-speech`. Only missing files are downloaded. Open **Settings → Host → Voice** to inspect each local model's size and language coverage, or to download and delete models manually.
 
 ### Local STT models and language support
 
-**Settings > Voice** lists every local STT model with the languages it supports. The default, `parakeet-tdt-0.6b-v2-int8`, is English-only. For other languages, pick a multilingual model such as `parakeet-tdt-0.6b-v3-int8` (25 European languages) or `whisper-base` (99 languages). The `language` field is passed to STT sessions for both providers. Local recognizers currently detect the spoken language themselves; setting `language` does not expand a model’s supported languages.
+| Model ID                    | Languages                                  |
+| --------------------------- | ------------------------------------------ |
+| `parakeet-tdt-0.6b-v2-int8` | English only (default).                    |
+| `parakeet-tdt-0.6b-v3-int8` | 25 European languages, automatic detection |
+| `whisper-base`              | 99 languages                               |
+
+The `language` field is passed to speech-to-text sessions for both providers. Local recognizers currently detect the spoken language themselves, so setting `language` does not expand a model's supported languages. Set `features.dictation.stt.language` only when dictation has its own provider (see [Dictation follows voice mode](#dictation-follows-voice-mode)); leave it unset for automatic detection. When `features.voiceMode.stt.language` is omitted, Paseo uses the dictation language before falling back to `en`.
+
+Default local configuration in `config.json`:
 
 ```json
 {
@@ -188,7 +192,7 @@ Missing models for enabled features are downloaded at daemon startup into `$PASE
 }
 ```
 
-For multilingual local dictation, set a multilingual model. No `language` field is needed:
+For multilingual local dictation, select a multilingual model such as `parakeet-tdt-0.6b-v3-int8` or `whisper-base`:
 
 ```json
 {
@@ -201,19 +205,20 @@ For multilingual local dictation, set a multilingual model. No `language` field 
 }
 ```
 
-For either STT provider, set `features.dictation.stt.language` for dictation (when it has its own provider) and `features.voiceMode.stt.language` for voice mode. Leave the dictation language unset for automatic detection. If voice language is omitted, Paseo uses the dictation language before falling back to `en`.
+## OpenAI speech
 
-## OpenAI Voice Option
-
-Set `provider` to `openai` and enter credentials at each use site that needs them.
-Dictation, listening and speaking each own their key, base URL and model:
+Set `provider` to `openai` and configure credentials inline at each site that uses it. Dictation, voice mode listening, and voice mode speaking each own their own `apiKey`, `baseUrl`, and `model`:
 
 ```json
 {
   "version": 1,
   "features": {
     "dictation": {
-      "stt": { "provider": "openai", "apiKey": "sk-...", "model": "gpt-4o-mini-transcribe" }
+      "stt": {
+        "provider": "openai",
+        "apiKey": "sk-...",
+        "model": "gpt-4o-mini-transcribe"
+      }
     },
     "voiceMode": {
       "enabled": true,
@@ -224,7 +229,12 @@ Dictation, listening and speaking each own their key, base URL and model:
         "model": "gpt-4o-transcribe",
         "language": "en"
       },
-      "tts": { "provider": "openai", "apiKey": "sk-...", "model": "tts-1", "voice": "alloy" }
+      "tts": {
+        "provider": "openai",
+        "apiKey": "sk-...",
+        "model": "tts-1",
+        "voice": "alloy"
+      }
     }
   }
 }
@@ -235,33 +245,21 @@ Dictation, listening and speaking each own their key, base URL and model:
 | `local`  | `model`, `language`                                             | `model`, `speakerId`, `speed`, `numThreads` |
 | `openai` | `apiKey`, `baseUrl`, `model`, `language`, `confidenceThreshold` | `apiKey`, `baseUrl`, `model`, `voice`       |
 
-Fields other than `provider` are optional. Omit `model` to use the provider's default.
-Local `numThreads` (1 to 32) sets how many CPU threads the local voice uses to speak.
-Without it Paseo uses half the CPU cores, at least 2 and at most 6. More threads make
-the first words start sooner; on a 12-core host, 6 threads instead of 2 cut the wait
-for the first sound from about 3.4 s to about 2 s.
-OpenAI model and voice names accept custom IDs from compatible servers. Keys saved
-on the host are write-only in the app.
+Fields other than `provider` are optional; omit `model` to use the provider's default. Local `numThreads` (1 to 32) sets how many CPU threads the local voice uses to speak. Without it Paseo uses half the CPU cores, at least 2 and at most 6. More threads make the first words start sooner; on a 12-core host, 6 threads instead of 2 cut the wait for the first sound from about 3.4 s to about 2 s. OpenAI `model` and `voice` fields accept custom IDs for OpenAI-compatible servers. Saved API keys are write-only in the app.
 
-A saved `apiKey` or `baseUrl` wins over env settings. Without a saved value, STT
-uses `OPENAI_STT_API_KEY` / `OPENAI_STT_BASE_URL`, TTS uses
-`OPENAI_TTS_API_KEY` / `OPENAI_TTS_BASE_URL`, and both fall back to
-`OPENAI_API_KEY` / `OPENAI_BASE_URL`. These settings affect Paseo speech traffic.
+A saved inline `apiKey` or `baseUrl` takes precedence over environment variables. Without saved inline values, speech-to-text checks `OPENAI_STT_API_KEY` and `OPENAI_STT_BASE_URL`, text-to-speech checks `OPENAI_TTS_API_KEY` and `OPENAI_TTS_BASE_URL`, and both fall back to `OPENAI_API_KEY` and `OPENAI_BASE_URL`. These credentials apply only to Paseo speech traffic.
 
-Existing `providers.openai` settings load automatically into OpenAI use sites that
-lack inline values. Endpoint settings take precedence over the old shared settings.
-The next save writes the inline shape. A legacy key without an OpenAI site to
-receive it is dropped with a warning; enter a key when you later select OpenAI.
+Legacy `providers.openai` settings load automatically into OpenAI sites that lack inline values and migrate to the inline shape on the next save. A legacy key with no OpenAI site to receive it is dropped with a warning.
 
-Paseo uses these paths under the configured OpenAI base URL:
+Under the configured OpenAI `baseUrl`, Paseo calls:
 
-- dictation STT: `/v1/audio/transcriptions`
-- voice mode STT: `/v1/audio/transcriptions`
-- voice mode TTS: `/v1/audio/speech`
+- Dictation STT: `/v1/audio/transcriptions`
+- Voice mode STT: `/v1/audio/transcriptions`
+- Voice mode TTS: `/v1/audio/speech`
 
-## ElevenLabs Voice Option
+## ElevenLabs voice option
 
-ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. To have ElevenLabs listen as well, see [ElevenLabs Scribe Option](#elevenlabs-scribe-option).
+ElevenLabs can read answers aloud in a fast cloud voice (Flash v2.5), either directly or through OpenRouter. To have ElevenLabs listen as well, see [ElevenLabs Scribe option](#elevenlabs-scribe-option).
 
 Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"elevenlabs"` (or `PASEO_VOICE_TTS_PROVIDER=elevenlabs`). The option appears once the host runs a version that supports it.
 
@@ -280,7 +278,7 @@ Choose **ElevenLabs** under **Settings > Voice > Speaking**, or set `features.vo
 - **The local voice stands by.** If ElevenLabs cannot be reached (no key, no answer in 2 seconds, a stalled stream, an error from ElevenLabs or OpenRouter), Paseo reads that sentence in the local Kokoro voice and keeps using it for 30 seconds before trying ElevenLabs again. Nothing is read out about the failure; the host log gets one warning. Choosing ElevenLabs downloads the local voice model so it is ready. Until it has downloaded, voice mode shows as unavailable. With no key at all, the local voice does all the speaking.
 - **Speaking speed still works.** ElevenLabs accepts 0.7x to 1.2x on both routes. A speed outside that range is set to the nearest limit at ElevenLabs, and Paseo stretches the audio by the rest without changing the pitch.
 
-## ElevenLabs Scribe Option
+## ElevenLabs Scribe option
 
 ElevenLabs Scribe (v3 Live) can do the listening: what you say in voice mode, and dictation in the message box. It streams, so live text keeps working, and it finds the language by itself, including a switch mid-sentence. It costs about $0.22 per hour of audio sent, plus a small extra for the word list.
 
@@ -302,7 +300,7 @@ Choose **ElevenLabs** under **Settings > Voice > Listening** (voice mode) or **S
 - **`language`** sets one language, such as `"en"`. Leave it out to let Scribe detect it.
 - **The voice trace says who heard each turn.** `stt.final` has `provider`, and a turn the local model heard after Scribe failed has an `stt.fallback` line with the reason.
 
-## What Voice Reads Aloud
+## What voice reads aloud
 
 Paseo cleans text before it reaches the speech engine. Fenced code blocks are replaced by the words "Code block" (once per message), file paths shrink to their last segment, and URLs shrink to their host. Inline code keeps its words. The chat log keeps the original text. The voice prompt also tells the agent to answer first, in at most three short sentences, and to leave code and paths on screen.
 
@@ -313,40 +311,15 @@ When the agent asks you something, Paseo reads it as soon as it appears, without
 
 Voice mode runs on one device per chat. A second device that tries to start it sees "Voice is on for this chat on another device".
 
-## Environment Variables
+## Long talks
 
-Provider, enablement, model, language, voice and tuning env vars override config.
-Keys and base URLs follow the fallback rule above.
-
-- `PASEO_DICTATION_ENABLED`, `PASEO_VOICE_MODE_ENABLED`, feature enablement
-- `STT_MODEL`, model override for both OpenAI STT sites
-- `STT_CONFIDENCE_THRESHOLD`, confidence threshold for both OpenAI STT sites
-- `TTS_MODEL`, `TTS_VOICE`, OpenAI speaking model and voice
-
-- `PASEO_VOICE_LLM_PROVIDER`, voice agent provider override
-- `PASEO_DICTATION_STT_PROVIDER`, `PASEO_VOICE_STT_PROVIDER`, speech-to-text provider selection (`local`, `openai` or `elevenlabs`; dictation also takes `voice`, the same as voice mode)
-- `PASEO_VOICE_TTS_PROVIDER`, voice mode TTS provider selection (`local`, `openai` or `elevenlabs`)
-- `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL`, OpenAI speech-to-text endpoint (dictation + voice mode STT)
-- `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL`, OpenAI text-to-speech endpoint (voice mode TTS)
-- `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `ELEVENLABS_BASE_URL`, `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL`, ElevenLabs and OpenRouter keys, voice and endpoints. Scribe listening uses only `ELEVENLABS_API_KEY` and `ELEVENLABS_BASE_URL`. The keys are only read from the environment.
-- `PASEO_LOCAL_MODELS_DIR`, local model storage directory
-- `PASEO_DICTATION_LOCAL_STT_MODEL`, local dictation STT model ID
-- `PASEO_VOICE_LOCAL_STT_MODEL`, `PASEO_VOICE_LOCAL_TTS_MODEL`, local voice STT/TTS model IDs
-- `PASEO_DICTATION_LANGUAGE`, dictation STT language
-- `PASEO_VOICE_LANGUAGE`, voice mode STT language; falls back to `PASEO_DICTATION_LANGUAGE` when unset
-- `PASEO_DICTATION_TRANSCRIPTION_PROMPT`, optional OpenAI dictation transcription prompt (including compatible servers). Unset by default; empty or whitespace-only is treated as unset
-- `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`, `PASEO_VOICE_LOCAL_TTS_SPEED`, `PASEO_VOICE_LOCAL_TTS_THREADS`, optional local voice TTS tuning
-- `PASEO_VOICE_TRACE_DIR`, where the voice trace is written (default `~/.local/state/paseo/voice-trace`)
-
-## Long Talks
-
-You can talk for minutes in one go. With local speech, Paseo turns your words into text in pieces while you talk, so the text is ready about a second after you stop, and the voice panel shows the words so far as they come in. If you turn voice off mid-sentence or the text never comes, the audio is kept on the host (see [The Voice Trace](#the-voice-trace)).
+You can talk for minutes in one go. With local speech, Paseo turns your words into text in pieces while you talk, so the text is ready about a second after you stop, and the voice panel shows the words so far as they come in. If you turn voice off mid-sentence or the text never comes, the audio is kept on the host (see [The voice trace](#the-voice-trace)).
 
 If you have talked for 10 seconds and Paseo has no words from you yet, the phone buzzes and Paseo says "I'm not getting your words." once. Check your mic or headset before you go on. Turn it off with **Settings > Voice > Warn when no words come**, or set `features.voiceMode.noTextWarning` to `false`. The row appears once the host runs a version that supports it.
 
 When the mic wakes, the phone gives a short buzz along with the wake tone.
 
-## The Voice Trace
+## The voice trace
 
 The host writes down each voice turn and each message box dictation: what it heard, how loud the mic was, how long you paused, whether the beep played, and where your words went. Run `paseo voice trace <agentId>` on the host to see it, one row per turn, or `paseo voice events <agentId>` for every step. It keeps 14 days and never leaves the host.
 
@@ -356,21 +329,25 @@ A turn whose words never arrived shows as `lost` with the reason. Run `paseo voi
 
 In the message box, a dictation that fails keeps its audio on your device until you tap Retry or X, even if you close the app. A dictation of a few seconds that comes back with no words now says so ("The mic sent only silence" or "Speech-to-text heard no words") instead of leaving the box empty.
 
-## Transcription Prompt
+## Transcription prompt
 
-With the OpenAI provider, including compatible servers, Paseo sends no transcription prompt by default. Whisper-family models use `prompt` as transcript context, so instruction text can distort the transcript or bias its language. Omitting it does not prevent every hallucination on silence or noise.
+With the OpenAI provider (including compatible servers), Paseo sends no transcription prompt by default. Whisper-family models treat `prompt` as transcript context, so instruction text can distort output or bias the detected language. Omitting it does not prevent every hallucination on silence or background noise.
 
-For OpenAI dictation, set `PASEO_DICTATION_TRANSCRIPTION_PROMPT` to send a prompt explicitly, for example to bias toward project vocabulary. An empty or whitespace-only value means no prompt. Local providers ignore this setting, and voice mode never sends a prompt.
-
-Export the hint, then start the Paseo daemon from the same shell.
+To bias OpenAI dictation toward project vocabulary, export `PASEO_DICTATION_TRANSCRIPTION_PROMPT` before starting the daemon from that shell. An empty or whitespace-only value is treated as unset. Local providers ignore this variable, and voice mode never sends a prompt.
 
 ```bash
 export PASEO_DICTATION_TRANSCRIPTION_PROMPT="Vocabulary: Paseo, TypeScript."
 ```
 
-## Operational Notes
+## Live reload and environment overrides
 
-Voice mode can launch and control agents. Treat voice prompts with the same care as direct agent instructions, especially when specifying working directories or destructive operations.
+Changes to `features.dictation.*` and `features.voiceMode.*` apply live when you save in **Settings → Host → Voice** or run `paseo reload`, unless a deployment environment variable overrides that path. Changing `providers.local.modelsDir` requires `paseo daemon restart`.
+
+`PASEO_VOICE_LLM_PROVIDER` accepts any valid provider ID configured on the host, including built-in and custom providers. ElevenLabs and OpenRouter keys (`ELEVENLABS_API_KEY`, `OPENROUTER_API_KEY`) are only read from the environment. For the complete list of speech and voice environment variables, see [Environment variables](/docs/reference/configuration#environment-variables).
+
+## Operational notes
+
+Voice mode can launch and control agent sessions. Treat spoken prompts with the same care as typed agent instructions, especially when referencing working directories or destructive operations.
 
 Music and other audio on the phone keep playing, quieter, while voice mode or dictation is on, and return to full volume when it stops. On Android, a podcast app may pause instead, because Android lets apps that play speech choose, and pressing play in a music app while voice mode is on ends voice mode.
 

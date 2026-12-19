@@ -2,16 +2,16 @@ import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { expectAgentIdle, expectAgentReadyToInterrupt } from "../support/helpers/agent-stream";
 import {
+  attachComposerTestImage,
   blurComposerInput,
   cancelAgent,
-  fillComposerDraft,
-  expectComposerDraft,
+  expectAttachmentPill,
   expectComposerNotFocused,
+  expectComposerText,
   expectComposerVisible,
+  fillComposerDraft,
   submitMessage,
   submitMessageWithButton,
-  attachComposerTestImage,
-  expectAttachmentPill,
 } from "../support/helpers/composer";
 import { expectNearBottom, scrollChatAwayFromBottom } from "../support/helpers/agent-bottom-anchor";
 import { holdRewindCompletion } from "../support/helpers/agent-timeline-gate";
@@ -171,7 +171,7 @@ test.describe("Agent message rewind", () => {
         await expectPrompts(page, [retainedPrompt]);
         await expectStillMounted(retainedMessage);
         expect(rewindCompletion.timelineFetchCount()).toBe(0);
-        await expectComposerDraft(page, preservedDraft);
+        await expectComposerText(page, preservedDraft);
         await expectComposerNotFocused(page);
         await expectNearBottom(page);
         await expectPrompts(otherClient, [retainedPrompt]);
@@ -305,7 +305,7 @@ test.describe("Agent message rewind", () => {
       await rewindConversation(page, userMessage, prompt);
 
       await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
-      await expectComposerDraft(page, prompt);
+      await expectComposerText(page, prompt);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(1);
     } finally {

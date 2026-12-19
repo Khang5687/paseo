@@ -38,12 +38,6 @@ interface FindActiveSlashCommandInput {
   cursorIndex: number;
 }
 
-interface ApplySlashCommandReplacementInput {
-  text: string;
-  command: SlashCommandRange;
-  commandName: string;
-}
-
 interface ScoredCommandAutocompleteEntry<TEntry> {
   entry: TEntry;
   score: MatchScore;
@@ -126,13 +120,6 @@ export function findActiveSlashCommand(
   }
 
   return null;
-}
-
-export function applySlashCommandReplacement(input: ApplySlashCommandReplacementInput): string {
-  const before = input.text.slice(0, input.command.start);
-  const after = input.text.slice(input.command.end);
-  const replacement = `${before}/${input.commandName}${after}`;
-  return input.command.end === input.text.length ? `${replacement} ` : replacement;
 }
 
 /** The first argument of a `/command` that starts the composer text. */

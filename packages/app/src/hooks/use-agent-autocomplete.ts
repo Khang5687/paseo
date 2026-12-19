@@ -18,35 +18,37 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { pluginDisplayName, usePluginList } from "@/plugins/plugin-list";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
-import {
-  CLIENT_SLASH_COMMANDS,
-  isClientSlashCommandAvailable,
-  type ClientSlashCommand,
-} from "@/client-slash-commands";
+import type { ClientSlashCommand } from "@/client-slash-commands";
 import { useHostFeature } from "@/runtime/host-features";
 import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
-import { mergeSlashCommandSources } from "@/plugins/client-slash-commands/model";
+import {
+  availableCommandsOf,
+  promptCommandsOf,
+  type AvailableCommand,
+} from "@/composer/available-commands";
 import {
   applySlashArgumentReplacement,
-  applySlashCommandReplacement,
   filterAndRankCommandAutocompleteEntries,
-  filterInlineSkillCommandEntries,
   filterSlashArgumentChoices,
   findActiveSlashArgument,
   findActiveSlashCommand,
   type SlashArgumentRange,
   type SlashCommandRange,
 } from "@/utils/agent-command-autocomplete";
+import { findActiveFileMention, type FileMentionRange } from "@/utils/file-mention-autocomplete";
 import {
-  applyFileMentionReplacement,
-  findActiveFileMention,
-  type FileMentionRange,
-} from "@/utils/file-mention-autocomplete";
+  createPromptTokenizer,
+  formatFileMention,
+  insertPickedToken,
+  NO_PROMPT_COMMANDS,
+  type PromptCommands,
+} from "@/composer/prompt-tokens";
+import type { PromptSelection, PromptTokenizer } from "@/rich-text";
 
 interface UseAgentAutocompleteInput {
   userInput: string;
   cursorIndex: number;
-  setUserInput: (nextValue: string) => void;
+  setUserInput: (nextValue: string, selection?: PromptSelection) => void;
   serverId: string;
   agentId: string;
   draft?: DraftCommandTarget;
@@ -87,6 +89,8 @@ interface AgentAutocompleteResult {
   selectedIndex: number;
   /** Shown in place of options; set exactly when `options` is empty. */
   status: AutocompleteStatus | null;
+  /** Offset of the `/` or `@` that opened the menu. */
+  triggerOffset: number | null;
   onSelectOption: (option: AutocompleteOption, input?: AgentAutocompleteInputSnapshot) => void;
   onKeyPress: (event: AgentAutocompleteKeyPressEvent) => boolean;
 }
@@ -129,11 +133,6 @@ interface DirectorySuggestionEntry {
   path: string;
   kind: "file" | "directory";
 }
-
-type AvailableCommand =
-  | { source: "client"; command: ClientSlashCommand }
-  | { source: "plugin"; command: PluginClientSlashCommand }
-  | { source: "provider"; command: AgentSlashCommand };
 
 function resolveDraftQueryConfig(draft?: DraftCommandTarget): DraftCommandConfig | undefined {
   if (draft?.status !== "ready") {
@@ -247,24 +246,22 @@ interface RootCommandsInput {
   supportsAgentFork: boolean;
 }
 
-function resolveRootCommands(input: RootCommandsInput): AvailableCommand[] {
-  return mergeSlashCommandSources({
-    builtIn: CLIENT_SLASH_COMMANDS.filter((command) =>
-      isClientSlashCommandAvailable(command, input),
-    ),
-    plugins: input.pluginCommands,
-    provider: input.commands,
-    onPluginCollision(command, winner) {
+function rootCommandsSource(input: RootCommandsInput) {
+  return {
+    commands: input.commands,
+    pluginCommands: input.pluginCommands,
+    isDraftContext: input.isDraftContext,
+    supportsAgentFork: input.supportsAgentFork,
+    onPluginCollision(command: PluginClientSlashCommand, winner: "built-in" | "plugin") {
       console.warn(
         `[Plugins] Client slash command /${command.name} from ${command.pluginId} ignored; ${winner} command wins`,
       );
     },
-  })
-    .filter((entry) => !input.isDraftContext || entry.source !== "built-in")
-    .map((entry): AvailableCommand => {
-      if (entry.source === "built-in") return { source: "client", command: entry.command };
-      return entry;
-    });
+  };
+}
+
+function resolveRootCommands(input: RootCommandsInput): AvailableCommand[] {
+  return availableCommandsOf(rootCommandsSource(input)).atStart;
 }
 
 interface BuildAutocompleteOptionsInput extends RootCommandsInput {
@@ -279,13 +276,9 @@ interface BuildAutocompleteOptionsInput extends RootCommandsInput {
 
 function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAutocompleteOption[] {
   if (input.mode === "command") {
-    const providerCommands = input.commands.map((command) => ({
-      source: "provider" as const,
-      command,
-    }));
     const availableCommands: AvailableCommand[] =
       input.activeSlashCommand?.position === "inline"
-        ? filterInlineSkillCommandEntries(providerCommands)
+        ? availableCommandsOf(rootCommandsSource(input)).inline
         : resolveRootCommands(input);
     const matches = filterAndRankCommandAutocompleteEntries(
       availableCommands,
@@ -374,6 +367,16 @@ function buildArgumentAutocomplete(
     hint: null,
     enterSelects: query ? !isExactChoice : entry.command.argumentHint.trim().startsWith("<"),
   };
+}
+
+/** The file mention wins over a slash command, as it does for the menu's mode. */
+function resolveTriggerOffset(
+  fileMention: FileMentionRange | null,
+  slashCommand: SlashCommandRange | null,
+): number | null {
+  if (fileMention) return fileMention.start;
+  if (slashCommand) return slashCommand.start;
+  return null;
 }
 
 function resolveAutocompleteMode(args: {
@@ -678,6 +681,34 @@ function resolveCommandsEmptyText(args: {
   return args.t("agentAutocomplete.noCommands");
 }
 
+interface CommandCatalogInput {
+  serverId: string;
+  agentId: string;
+  draft: DraftCommandTarget | undefined;
+  /** Whether the caller needs the list now. A caller that cannot ask for it keeps the query off. */
+  load: boolean;
+}
+
+/**
+ * The agent's commands, for the menu and for the pills. Who may list commands, and for which
+ * agent or draft, is decided here once; each caller decides only when it needs the list.
+ */
+function useCommandCatalog(input: CommandCatalogInput) {
+  const { serverId, agentId, draft, load } = input;
+  const { isDraftContext, queryDraftConfig, canListCommands } = useMemo(
+    () => resolveDraftCommandContext(draft),
+    [draft],
+  );
+  const canLoadCommands = resolveCanLoadCommands({ serverId, agentId, isDraftContext });
+  const commandsQuery = useAutocompleteCommands({
+    serverId,
+    agentId,
+    enabled: load && canLoadCommands && canListCommands,
+    draftConfig: queryDraftConfig,
+  });
+  return { isDraftContext, queryDraftConfig, canListCommands, canLoadCommands, commandsQuery };
+}
+
 export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAutocompleteResult {
   const { t } = useTranslation();
   const {
@@ -725,11 +756,18 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     return () => clearTimeout(timer);
   }, [fileFilterQuery]);
 
-  const { isDraftContext, queryDraftConfig, canListCommands } = useMemo(
-    () => resolveDraftCommandContext(draft),
-    [draft],
-  );
-  const canLoadCommands = resolveCanLoadCommands({ serverId, agentId, isDraftContext });
+  const mode = resolveAutocompleteMode({
+    showFileAutocomplete,
+    showCommandAutocomplete,
+    showArgumentAutocomplete: activeSlashArgument !== null,
+  });
+  const { isDraftContext, queryDraftConfig, canListCommands, canLoadCommands, commandsQuery } =
+    useCommandCatalog({
+      serverId,
+      agentId,
+      draft,
+      load: mode === "command" || mode === "argument",
+    });
 
   const agentCwd = useSessionStore(
     (state) => state.sessions[serverId]?.agents?.get(agentId)?.cwd ?? "",
@@ -745,11 +783,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
 
-  const mode = resolveAutocompleteMode({
-    showFileAutocomplete,
-    showCommandAutocomplete,
-    showArgumentAutocomplete: activeSlashArgument !== null,
-  });
   const canShowAutocomplete = resolveAutocompleteIsVisible({
     mode,
     canLoadCommands,
@@ -757,12 +790,6 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     autocompleteCwd,
   });
 
-  const commandsQuery = useAutocompleteCommands({
-    serverId,
-    agentId,
-    enabled: (mode === "command" || mode === "argument") && canLoadCommands && canListCommands,
-    draftConfig: queryDraftConfig,
-  });
   const commandsState = resolveCommandsState({
     canListCommands,
     isLoading: commandsQuery.isLoading,
@@ -946,29 +973,31 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       }
 
       if (selectedIsCommand) {
+        const command = `/${selected.id}`;
         if (!current.slashCommand) {
-          setUserInput(`/${selected.id} `);
+          setUserInput(`${command} `);
           onAutocompleteApplied?.();
           return;
         }
 
-        const nextInput = applySlashCommandReplacement({
+        const next = insertPickedToken({
           text: current.text,
-          command: current.slashCommand,
-          commandName: selected.id,
+          range: current.slashCommand,
+          token: command,
         });
-        setUserInput(nextInput);
+        setUserInput(next.text, next.selection);
         onAutocompleteApplied?.();
         return;
       }
 
       if (!current.fileMention) return;
-      const nextInput = applyFileMentionReplacement({
+      const mention = formatFileMention(selected.entryPath);
+      const next = insertPickedToken({
         text: current.text,
-        mention: current.fileMention,
-        relativePath: selected.entryPath,
+        range: current.fileMention,
+        token: mention,
       });
-      setUserInput(nextInput);
+      setUserInput(next.text, next.selection);
       onAutocompleteApplied?.();
     },
     [
@@ -1028,7 +1057,78 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     options,
     selectedIndex,
     status,
+    triggerOffset: resolveTriggerOffset(activeFileMention, activeSlashCommand),
     onSelectOption,
     onKeyPress,
   };
+}
+
+// `/` at the start of the text or after whitespace, with a name begun after it.
+const COMMAND_CANDIDATE = /(?:^|\s)\/[^\s/"']/;
+
+const NO_PLUGIN_COMMANDS: readonly PluginClientSlashCommand[] = [];
+
+/** Whether `text` holds something that could be a command or skill once the list is known. */
+export function hasCommandCandidate(text: string): boolean {
+  return COMMAND_CANDIDATE.test(text);
+}
+
+export interface UsePromptTokenizerInput {
+  serverId: string;
+  agentId: string;
+  draft?: DraftCommandTarget;
+  pluginClientSlashCommands?: readonly PluginClientSlashCommand[];
+  listCommands: boolean;
+}
+
+/**
+ * The tokenizer that shows the agent's files, commands and skills as pills. It lists the agent's
+ * commands only while `listCommands` is set, such as while the prompt holds a `/` that could be a
+ * command, and changes identity only when the set of names changes.
+ */
+export function usePromptTokenizer(input: UsePromptTokenizerInput): PromptTokenizer {
+  const {
+    serverId,
+    agentId,
+    draft,
+    pluginClientSlashCommands = NO_PLUGIN_COMMANDS,
+    listCommands,
+  } = input;
+  const { isDraftContext, canListCommands, canLoadCommands, commandsQuery } = useCommandCatalog({
+    serverId,
+    agentId,
+    draft,
+    load: listCommands,
+  });
+  const supportsAgentFork = useHostFeature(serverId, "agentFork");
+  const hasCommands = canLoadCommands && canListCommands;
+  const commands = commandsQuery.commands;
+  const promptCommands = useMemo(
+    () =>
+      hasCommands
+        ? promptCommandsOf(
+            availableCommandsOf({
+              commands,
+              pluginCommands: pluginClientSlashCommands,
+              isDraftContext,
+              supportsAgentFork,
+            }),
+          )
+        : NO_PROMPT_COMMANDS,
+    [commands, hasCommands, isDraftContext, pluginClientSlashCommands, supportsAgentFork],
+  );
+  return useTokenizerFor(promptCommands);
+}
+
+/**
+ * One tokenizer per distinct command list. A new list can hold the same names, so it is compared by
+ * value: a new tokenizer makes the editor read its pills again.
+ */
+function useTokenizerFor(commands: PromptCommands): PromptTokenizer {
+  const key = JSON.stringify(commands);
+  const [built, setBuilt] = useState(() => ({ key, tokenizer: createPromptTokenizer(commands) }));
+  if (built.key === key) return built.tokenizer;
+  const next = { key, tokenizer: createPromptTokenizer(commands) };
+  setBuilt(next);
+  return next.tokenizer;
 }
