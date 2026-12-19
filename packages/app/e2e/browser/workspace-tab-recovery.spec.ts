@@ -376,6 +376,9 @@ test.describe("tab recovery reconciliation", () => {
     page,
   }) => {
     test.setTimeout(90_000);
+    // Fork: closing an agent tab asks "Archive …?" for every agent, not only running ones.
+    // Accept each prompt so the bursts exercise the same close/reopen path.
+    page.on("dialog", (dialog) => void dialog.accept());
     const workspace = await seedWorkspace({ repoPrefix: "tab-rapid-reconcile-" });
     try {
       const gate = await installDaemonWebSocketGate(page);

@@ -818,13 +818,17 @@ async function elementBox(element: Locator) {
   return box;
 }
 
-async function presentBrowsersAroundTrigger(page: Page, trigger: Locator) {
+async function presentBrowsersAroundTrigger(
+  page: Page,
+  trigger: Locator,
+  { after = 80 }: { after?: number } = {},
+) {
   await expect(trigger).toBeVisible();
   const bounds = await elementBox(trigger);
   // Keep the hover point exposed even for Turn stats, which aligns to the trigger's start.
   const center = bounds.x + bounds.width / 2;
   const left = Math.floor(center - 5);
-  const right = Math.ceil(center + 80);
+  const right = Math.ceil(center + after);
   await presentBrowserSurfaces(page, [
     { left: 0, right: left },
     { left: right, right: DESKTOP.width },
@@ -854,9 +858,11 @@ async function expectCardAboveBrowsers(card: Locator, gap: { left: number; right
 
 test("context details paint above two browser panes", async ({ page, agent }) => {
   await openAgentWithUsage(page, agent);
+  // Fork: the details card right-aligns to the ring, so the right pane starts just past its center.
   const gap = await presentBrowsersAroundTrigger(
     page,
     page.getByRole("img", { name: /^Context window/ }),
+    { after: 5 },
   );
   const details = await hoverContextWindowMeter(page);
   await expectCardAboveBrowsers(details, gap);

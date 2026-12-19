@@ -97,7 +97,8 @@ export const LazySettingsScreen = createLazySettingsScreen();
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    // Fork: a page background, so a background skin shows through it (docs/skins.md).
+    backgroundColor: theme.colors.canvas,
   },
   renderError: {
     flex: 1,

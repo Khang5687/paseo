@@ -80,7 +80,8 @@ type HostSection =
 
 export async function openSettingsSection(page: Page, section: SettingsSection): Promise<void> {
   const sidebar = page.getByTestId("settings-sidebar");
-  await expect(sidebar).toBeVisible();
+  // Settings is a lazy chunk; dev Metro builds it on the first visit, slowly beside a streaming turn.
+  await expect(sidebar).toBeVisible({ timeout: 30_000 });
 
   await sidebar.getByRole("button", { name: SECTION_LABELS[section], exact: true }).click();
   await expectAppRoute(page, buildSettingsSectionRoute(section));
