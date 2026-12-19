@@ -181,7 +181,7 @@ function planNotes({ sha, target }) {
   const subjects = lines(
     git("log", "--first-parent", "--format=%s", base ? `${base}..${sha}` : sha),
   );
-  let changes = parseChanges(subjects);
+  let changes = parseChanges(subjects.map((subject) => ({ subject })));
   let capped = 0;
   if (!base) {
     const prs = changes.filter((change) => change.pr !== null);

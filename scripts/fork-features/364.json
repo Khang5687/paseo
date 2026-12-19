@@ -1,0 +1,5 @@
+{
+  "pr": 364,
+  "title": "fix(scripts): one What's new line per upstream sync, no script-only PRs",
+  "tests": ["scripts/fork-updates-feed.test.mjs", "scripts/fork-ios-publish.test.mjs"]
+}
