@@ -14,13 +14,22 @@
 // What happens after fork-sync, by its exit code: 0 (level with upstream, or merged and pushed
 // green) nothing more; 3 (another fork-sync runs) skip; 1 (checks failed) or 2 (conflicts) send
 // ONE message to the Paseo manager (the unarchived agent labelled topic=paseo-manager), once
-// until the outcome changes. It never starts an agent: the manager resolves it or asks the owner.
+// until the outcome changes, but only on the Sunday-night run (03:00 Monday) or when upstream
+// has a stable release fork main lacks; other nights only log (syncNotifyDecision). It never
+// starts an agent: the manager resolves it or asks the owner.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { paseoCli, pickManager, syncManagerMessage, syncOutcome } from "./fork-build-lib.mjs";
+import {
+  newUpstreamRelease,
+  paseoCli,
+  pickManager,
+  syncManagerMessage,
+  syncNotifyDecision,
+  syncOutcome,
+} from "./fork-build-lib.mjs";
 
 const { values: args, positionals } = parseArgs({
   allowPositionals: true,
@@ -92,20 +101,22 @@ function run() {
   if (outcome.kind === "done" || outcome.kind === "skip") return 0;
   if (outcome.kind === "crash") return code;
 
+  // A dry run ignores the once-per-outcome file so it always shows what would be sent.
+  const told =
+    !args["dry-run"] && existsSync(notifiedPath) ? readFileSync(notifiedPath, "utf8").trim() : "";
+  const decision = syncNotifyDecision({ code, told, now: new Date(), newRelease: newRelease() });
+  log(decision.note);
+  if (!decision.send) return 0;
   const message = syncManagerMessage({
     code,
     why: outcome.note,
+    reason: decision.reason,
     reportPath,
     checkout: mainCheckout,
     worktree: syncWorktree,
   });
   if (args["dry-run"]) {
     log(`dry run: would send the Paseo manager:\n${message}`);
-    return 0;
-  }
-  const told = existsSync(notifiedPath) ? readFileSync(notifiedPath, "utf8").trim() : "";
-  if (told === String(code)) {
-    log("the Paseo manager already knows about this outcome; not sending again");
     return 0;
   }
   const cli = paseoCli();
@@ -126,6 +137,23 @@ function run() {
   if (sent.status !== 0) return 1;
   writeFileSync(notifiedPath, `${code}\n`);
   return 0;
+}
+
+/** The newest stable upstream release tag when pushed fork main is on an older version, else null. */
+function newRelease() {
+  const git = (...a) => spawnSync("git", a, { cwd: mainCheckout, encoding: "utf8" });
+  const listed = git("ls-remote", "--tags", "upstream");
+  const manifest = git("show", "origin/main:package.json");
+  if (listed.status !== 0 || manifest.status !== 0) {
+    log(
+      `could not read upstream tags or main's version; treating as no new release: ${listed.stderr}${manifest.stderr}`,
+    );
+    return null;
+  }
+  return newUpstreamRelease({
+    lsRemote: listed.stdout,
+    mainVersion: JSON.parse(manifest.stdout).version,
+  });
 }
 
 function findManager(cli, env) {
