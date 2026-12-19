@@ -9,6 +9,12 @@ const SHELL_FENCE_LANGUAGES: Record<string, true> = {
   console: true,
 };
 
+/** Whether a fence info string (`bash host=…`, `console`) tags a shell fence. */
+export function isShellFenceLanguage(language: string | null | undefined): boolean {
+  const fenceLanguage = language?.trim().split(/\s+/)[0]?.toLowerCase();
+  return fenceLanguage !== undefined && Object.hasOwn(SHELL_FENCE_LANGUAGES, fenceLanguage);
+}
+
 const CONSOLE_PROMPT = /^\s*\$ ?(.*)$/;
 const CONSOLE_CONTINUATION_PREFIX = /^\s*> ?/;
 const COMMENT_LINE = /^\s*#/;
@@ -24,7 +30,7 @@ export function shellFenceCommand(
 ): string | null {
   const fenceLanguage = language?.trim().split(/\s+/)[0]?.toLowerCase();
   if (!fenceLanguage) return untaggedShellCommand(code);
-  if (!Object.hasOwn(SHELL_FENCE_LANGUAGES, fenceLanguage)) return null;
+  if (!isShellFenceLanguage(fenceLanguage)) return null;
   const lines = code.replace(/\r\n?/g, "\n").split("\n");
   const commandLines = trimBlankLines(
     fenceLanguage === "console" ? consoleCommandLines(lines) : lines,
