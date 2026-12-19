@@ -35,6 +35,8 @@ zod-aot is exact-pinned because it is a young compiler. `packages/protocol/tests
 - plain `z.object()` schemas strip unknown keys to match Zod while `z.looseObject()` / `.passthrough()` keep them
 - the generated WebSocket envelope accepts a minimal valid message and rejects a corrupted one
 
+`packages/protocol/tests/validation/fork-fields.test.ts` (fork only) builds every daemon message from its schema with each optional field filled and fails when the generated validator returns anything other than what Zod returns. It also lists the fields the fork added to messages upstream owns, found by diffing the schemas against `upstream/main`, and fails when one is no longer declared or a reader drops it; the same goes for `payload.subscriptionId` on every message an owned subscription delivers. A key the schema does not declare is dropped without an error, so add a row when a fork PR adds a field to a shared message.
+
 ## Schema Purity
 
 Message schemas are structural declarations. Do not put `.transform()`, `.catch()`, or `.preprocess()` on WebSocket message schemas. If parsed data needs normalization, put it in an explicit consumer or post-validation pass.
