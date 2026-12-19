@@ -148,7 +148,7 @@ describe("useDictation kept failed dictation", () => {
 
     await dictate(hook, ["seg0", "seg1"]);
 
-    expect(hook.result.current.status).toBe("failed");
+    expect(hook.result.current.status).toEqual({ kind: "failed" });
     expect(client.starts.map((start) => start.agentId)).toEqual(["agent-1"]);
     await waitFor(() =>
       expect(backend.records.get(KEEP_KEY)).toEqual({
@@ -167,7 +167,7 @@ describe("useDictation kept failed dictation", () => {
 
     const hook = renderDictation(new FakeDictationClient());
 
-    await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+    await waitFor(() => expect(hook.result.current.status).toEqual({ kind: "failed" }));
     expect(hook.result.current.error).toBe("speech-to-text failed");
   });
 
@@ -176,13 +176,13 @@ describe("useDictation kept failed dictation", () => {
     const client = new FakeDictationClient();
     client.failure = "The mic sent only silence for 10 s.";
     const hook = renderDictation(client);
-    await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+    await waitFor(() => expect(hook.result.current.status).toEqual({ kind: "failed" }));
 
     await act(async () => {
       await hook.result.current.retryFailedDictation();
     });
 
-    expect(hook.result.current.status).toBe("failed");
+    expect(hook.result.current.status).toEqual({ kind: "failed" });
     expect(hook.result.current.error).toBe("The mic sent only silence for 10 s.");
     await waitFor(() =>
       expect(backend.records.get(KEEP_KEY)).toMatchObject({
@@ -198,14 +198,14 @@ describe("useDictation kept failed dictation", () => {
     client.transcript = "hello there";
     const onTranscript = vi.fn();
     const hook = renderDictation(client, onTranscript);
-    await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+    await waitFor(() => expect(hook.result.current.status).toEqual({ kind: "failed" }));
 
     await act(async () => {
       await hook.result.current.retryFailedDictation();
     });
 
     expect(onTranscript).toHaveBeenCalledWith("hello there", { requestId: expect.any(String) });
-    expect(hook.result.current.status).toBe("idle");
+    expect(hook.result.current.status).toEqual({ kind: "idle" });
     expect(client.starts.map((start) => start.agentId)).toEqual(["agent-1"]);
     expect(client.chunks.map((chunk) => [chunk.seq, chunk.audio])).toEqual([
       [0, "seg0"],
@@ -217,13 +217,13 @@ describe("useDictation kept failed dictation", () => {
   it("X discards the kept dictation and deletes the copy", async () => {
     await keepAFailedDictation(backend);
     const hook = renderDictation(new FakeDictationClient());
-    await waitFor(() => expect(hook.result.current.status).toBe("failed"));
+    await waitFor(() => expect(hook.result.current.status).toEqual({ kind: "failed" }));
 
     act(() => {
       hook.result.current.discardFailedDictation();
     });
 
-    expect(hook.result.current.status).toBe("idle");
+    expect(hook.result.current.status).toEqual({ kind: "idle" });
     await waitFor(() => expect(backend.records.size).toBe(0));
   });
 
@@ -238,7 +238,7 @@ describe("useDictation kept failed dictation", () => {
     });
 
     expect(microphone.start).not.toHaveBeenCalled();
-    expect(hook.result.current.status).toBe("failed");
+    expect(hook.result.current.status).toEqual({ kind: "failed" });
     expect(backend.records.get(KEEP_KEY)?.segments).toEqual(["seg0", "seg1"]);
   });
 
@@ -251,7 +251,7 @@ describe("useDictation kept failed dictation", () => {
     await dictate(hook, ["seg0"]);
 
     expect(onTranscript).toHaveBeenCalledWith("all good", { requestId: expect.any(String) });
-    expect(hook.result.current.status).toBe("idle");
+    expect(hook.result.current.status).toEqual({ kind: "idle" });
     expect(backend.writes).toBe(0);
     expect(backend.records.size).toBe(0);
   });

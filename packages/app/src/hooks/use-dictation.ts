@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { AudioCaptureStartError, type AudioCaptureStartFailure } from "@/audio";
 import { DictationStreamSender } from "@/dictation/dictation-stream-sender";
 import { deleteKeptDictation, keepDictation, loadKeptDictation } from "@/dictation/kept/store";
+import { completeDictation } from "@/dictation/result";
 import { useDictationAudioSource } from "@/hooks/use-dictation-audio-source";
 import { generateMessageId } from "@/types/stream";
 import { AttemptGuard } from "@/utils/attempt-guard";
@@ -33,6 +34,10 @@ function pcmSeconds(base64Segments: readonly string[]): number {
   return Math.round((base64Length * 3) / 4 / PCM_BYTES_PER_SECOND);
 }
 
+export function awaitsDictationDecision(status: DictationStatus) {
+  return status.kind === "failed" || status.kind === "empty";
+}
+
 export function useDictation(options: UseDictationOptions): UseDictationResult {
   const { t } = useTranslation();
   const {
@@ -55,7 +60,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
   const [error, setError] = useState<string | null>(null);
   const [startError, setStartError] = useState<AudioCaptureStartFailure | null>(null);
   const clearStartError = useCallback(() => setStartError(null), []);
-  const [status, setStatus] = useState<DictationStatus>("idle");
+  const [status, setStatus] = useState<DictationStatus>({ kind: "idle" });
   const latestPartialTranscriptRef = useRef("");
 
   const onTranscriptRef = useRef(onTranscript);
@@ -162,11 +167,15 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     [setError],
   );
 
-  const clearStreamingState = useCallback(() => {
-    senderRef.current?.clearAll();
+  const clearTranscriptState = useCallback(() => {
     latestPartialTranscriptRef.current = "";
     setPartialTranscript("");
   }, []);
+
+  const clearStreamingState = useCallback(() => {
+    senderRef.current?.clearAll();
+    clearTranscriptState();
+  }, [clearTranscriptState]);
 
   const startNewStream = useCallback(async (reason: string) => {
     await senderRef.current?.restartStream(reason);
@@ -232,20 +241,22 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     (text: string, requestId: string) => {
       setIsProcessing(false);
       isProcessingRef.current = false;
-      setDuration(0);
-      setStatus("idle");
-
-      const transcriptText =
-        text.trim().length > 0 ? text.trim() : latestPartialTranscriptRef.current.trim();
-      clearStreamingState();
-      dropFailedTake();
-
-      if (!transcriptText) {
+      const result = completeDictation({
+        finalText: text,
+        partialText: latestPartialTranscriptRef.current,
+        recording: senderRef.current!,
+      });
+      if (result.kind === "empty") {
+        setStatus(result);
         return;
       }
-      onTranscriptRef.current?.(transcriptText, { requestId });
+      setDuration(0);
+      setStatus({ kind: "idle" });
+      clearTranscriptState();
+      dropFailedTake();
+      onTranscriptRef.current?.(result.text, { requestId });
     },
-    [clearStreamingState, dropFailedTake],
+    [clearTranscriptState, dropFailedTake],
   );
 
   // Rewrites the copy on every failure, so a Retry that fails again stores its own reason.
@@ -283,11 +294,11 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
       const sender = senderRef.current;
       if (sender?.hasSegments()) {
-        setStatus("failed");
+        setStatus({ kind: "failed" });
         void keepFailedTake(sender.getSegments(), normalized.message);
         onPermanentFailureRef.current?.(normalized, { requestId: failureId });
       } else {
-        setStatus("idle");
+        setStatus({ kind: "idle" });
       }
 
       reportError(normalized, "Failed to complete dictation");
@@ -315,7 +326,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
           setDuration(pcmSeconds(kept.segments));
         }
         setError(kept.error);
-        setStatus("failed");
+        setStatus({ kind: "failed" });
       } catch (err) {
         console.error("[useDictation] Failed to load the kept dictation", err);
       } finally {
@@ -354,6 +365,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
 
   const startDictation = useCallback(async () => {
     if (
+      status.kind === "empty" ||
       actionGateRef.current.starting ||
       actionGateRef.current.confirming ||
       actionGateRef.current.cancelling
@@ -384,7 +396,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setPartialTranscript("");
     setDuration(0);
     setIsProcessing(false);
-    setStatus("recording");
+    setStatus({ kind: "recording" });
     clearStreamingState();
 
     let captureStarted = false;
@@ -404,7 +416,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       stopDurationTracking();
       isRecordingRef.current = false;
       setIsRecording(false);
-      setStatus("idle");
+      setStatus({ kind: "idle" });
       if (captureStarted) {
         reportError(err, "Failed to start dictation stream");
       } else {
@@ -415,6 +427,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       actionGateRef.current.starting = false;
     }
   }, [
+    status,
     audio,
     canStart,
     clearStreamingState,
@@ -458,9 +471,9 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       setIsProcessing(false);
       isProcessingRef.current = false;
       if (keepsFailedTake) {
-        setStatus("failed");
+        setStatus({ kind: "failed" });
       } else {
-        setStatus("idle");
+        setStatus({ kind: "idle" });
         clearStreamingState();
       }
       actionGateRef.current.cancelling = false;
@@ -491,7 +504,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       await audio.stop();
       attemptGuardRef.current.assertCurrent(attemptId);
 
-      setStatus("uploading");
+      setStatus({ kind: "uploading" });
       isRecordingRef.current = false;
       setIsRecording(false);
 
@@ -526,7 +539,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
       return;
     }
     setError(null);
-    setStatus("uploading");
+    setStatus({ kind: "uploading" });
     setIsProcessing(true);
     isProcessingRef.current = true;
 
@@ -556,7 +569,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setIsProcessing(false);
     isProcessingRef.current = false;
     setDuration(0);
-    setStatus("idle");
+    setStatus({ kind: "idle" });
     setError(null);
     clearStreamingState();
     dropFailedTake();
@@ -572,7 +585,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     setDuration(0);
     setError(null);
     setStartError(null);
-    setStatus("idle");
+    setStatus({ kind: "idle" });
     clearStreamingState();
     failedTakeRef.current = null;
   }, [clearStreamingState, stopDurationTracking]);
@@ -598,7 +611,7 @@ export function useDictation(options: UseDictationOptions): UseDictationResult {
     error,
     startError,
     clearStartError,
-    status: status === "recording" && audio.isPaused ? "paused" : status,
+    status: status.kind === "recording" && audio.isPaused ? { kind: "paused" } : status,
     startDictation,
     cancelDictation,
     confirmDictation,

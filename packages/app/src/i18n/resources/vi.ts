@@ -693,6 +693,10 @@ export const vi: TranslationResources = {
       insertAndSend: "Chèn bản ghi và gửi",
       failed: "Đọc chính tả thất bại: {{error}}",
       failedRetry: "Đọc chính tả thất bại. Chạm để thử lại.",
+      empty: {
+        noAudio: "Không ghi được âm thanh. Có ứng dụng khác đang dùng micro không?",
+        noTranscript: "Không nhận được bản ghi. Chạm thử lại để thử lần nữa.",
+      },
     },
     question: {
       responseFailed: "Không gửi được câu trả lời. Thử lại nhé.",
