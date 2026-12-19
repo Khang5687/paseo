@@ -4,7 +4,8 @@ import { z } from "zod";
 // file another tool fills (agent-home `usage store`), and answers what agents cost, their plan
 // limits, their runs, and how long they waited on the owner. Counts, names and dollars only; no chat
 // text. Gate every request on `server_info.features.usageStore`, which a daemon sends only while the
-// file exists. See docs/usage-page.md.
+// file exists. The daemon also adds the owner's taps to the store (`usage_store.record_taps`,
+// `features.usageTaps`). See docs/usage-page.md.
 
 /**
  * The app picks every range start in its own time zone: today, this week (Monday), this month, and
@@ -17,6 +18,101 @@ export const UsageStoreGetReportRequestSchema = z.object({
   weekStartMs: z.number(),
   monthStartMs: z.number(),
   dayStartsMs: z.array(z.number()).max(31),
+  /**
+   * The device's IANA time zone ("Asia/Ho_Chi_Minh"), for the Taps tab's time of day. Absent or
+   * unknown: UTC.
+   */
+  timeZone: z.string().max(64).optional(),
+});
+
+// Taps: which screens and buttons the owner uses, as fixed names and counts per hour. Never text,
+// ids or paths. The enums are the whole allow list: an element with a name this daemon does not
+// know is dropped from the list (docs/protocol-compatibility.md), so it is never stored.
+
+/** One per screen opened. */
+export const USAGE_TAP_SCREENS = [
+  "screen_chat",
+  "screen_new_chat",
+  "screen_needs_you",
+  "screen_sessions",
+  "screen_settings",
+  "screen_notes",
+  "screen_schedules",
+  "screen_open_project",
+  "screen_saved",
+  "screen_spend",
+  "screen_agent_usage",
+  "screen_plugin",
+  "screen_welcome",
+] as const;
+export type UsageTapScreen = (typeof USAGE_TAP_SCREENS)[number];
+
+/** A chat became the one on screen. */
+export const USAGE_TAP_CHAT_OPENED = "chat_opened";
+
+/** Buttons, each counted once per press wherever it is pressed. */
+export const USAGE_TAP_BUTTONS = [
+  "send",
+  "stop_agent",
+  "attach",
+  "voice_dictation_start",
+  "voice_mode_start",
+  "new_chat",
+  "archive_chat",
+  "permission_answer",
+  "questions_send",
+  "needs_you_answer",
+  "todo_done",
+  "command_run",
+  "terminal_open",
+  "side_question",
+] as const;
+
+export const USAGE_TAP_EVENTS = [
+  ...USAGE_TAP_SCREENS,
+  USAGE_TAP_CHAT_OPENED,
+  ...USAGE_TAP_BUTTONS,
+] as const;
+export const UsageTapEventSchema = z.enum(USAGE_TAP_EVENTS);
+export type UsageTapEvent = z.infer<typeof UsageTapEventSchema>;
+
+/** Electron is `desktop`; a browser is `web`. */
+export const UsageTapPlatformSchema = z.enum(["ios", "android", "web", "desktop"]);
+export type UsageTapPlatform = z.infer<typeof UsageTapPlatformSchema>;
+
+/** Phone-width window, tablet (touch, wider), or a wide window with a mouse. */
+export const UsageTapFormSchema = z.enum(["phone", "tablet", "wide"]);
+export type UsageTapForm = z.infer<typeof UsageTapFormSchema>;
+
+/** Taps of one name in one hour on one kind of device. */
+export const UsageTapCountSchema = z.object({
+  /** Start of the UTC hour the taps fell in. */
+  hourMs: z.number(),
+  event: UsageTapEventSchema,
+  platform: UsageTapPlatformSchema,
+  form: UsageTapFormSchema,
+  count: z.number().int().positive().max(100_000),
+});
+export type UsageTapCount = z.infer<typeof UsageTapCountSchema>;
+
+/**
+ * A batch of taps the app collected for a few seconds. Gate on `server_info.features.usageTaps`.
+ * The daemon adds them to the usage store's `taps` table; a host without the store drops them.
+ */
+export const UsageStoreRecordTapsRequestSchema = z.object({
+  type: z.literal("usage_store.record_taps.request"),
+  requestId: z.string(),
+  taps: z.array(UsageTapCountSchema).max(500),
+});
+
+export const UsageStoreRecordTapsResponseSchema = z.object({
+  type: z.literal("usage_store.record_taps.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** Taps kept for the store; 0 when the host has no store. */
+    accepted: z.number(),
+    error: z.string().nullable(),
+  }),
 });
 
 export const UsageStorePeriodSchema = z.enum(["today", "week", "month", "all"]);
@@ -97,6 +193,31 @@ export const UsageStoreWaitSchema = z.object({
 });
 export type UsageStoreWait = z.infer<typeof UsageStoreWaitSchema>;
 
+/** One tap name's count in a period. */
+export const UsageStoreTapTotalSchema = z.object({
+  event: z.string(),
+  count: z.number(),
+});
+export type UsageStoreTapTotal = z.infer<typeof UsageStoreTapTotalSchema>;
+
+export const UsageStoreTapPeriodSchema = z.object({
+  /** Screen names opened in the period, most first. */
+  screens: z.array(UsageStoreTapTotalSchema),
+  /** Every tap in the period by the device's hour of day, 24 entries from midnight. */
+  hours: z.array(z.number()),
+});
+export type UsageStoreTapPeriod = z.infer<typeof UsageStoreTapPeriodSchema>;
+
+export const UsageStoreTapsSchema = z.object({
+  today: UsageStoreTapPeriodSchema,
+  week: UsageStoreTapPeriodSchema,
+  month: UsageStoreTapPeriodSchema,
+  all: UsageStoreTapPeriodSchema,
+  /** Chats opened in each requested day, in the order of `dayStartsMs`. */
+  chatDays: z.array(z.object({ startMs: z.number(), chats: z.number() })),
+});
+export type UsageStoreTaps = z.infer<typeof UsageStoreTapsSchema>;
+
 export const UsageStoreSourceSchema = z.object({
   source: z.string(),
   host: z.string(),
@@ -130,6 +251,8 @@ export const UsageStoreReportSchema = z.object({
     longest: z.array(UsageStoreWaitSchema),
   }),
   sources: z.array(UsageStoreSourceSchema),
+  /** Sent by daemons with `features.usageTaps`. */
+  taps: UsageStoreTapsSchema.optional(),
 });
 export type UsageStoreReport = z.infer<typeof UsageStoreReportSchema>;
 

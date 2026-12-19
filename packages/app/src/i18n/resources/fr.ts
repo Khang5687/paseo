@@ -3736,6 +3736,7 @@ export const fr: TranslationResources = {
     tabs: {
       agents: "Agents",
       runs: "Exécutions",
+      taps: "Appuis",
     },
     periods: {
       today: "Aujourd’hui",
@@ -3779,6 +3780,32 @@ export const fr: TranslationResources = {
       longest: "Attentes les plus longues",
       open: "toujours ouverte",
       none: "Aucun agent ne vous a attendu ces jours-ci.",
+    },
+    taps: {
+      screensHeading: "Écrans les plus utilisés",
+      empty: "Aucun appui enregistré sur cette période.",
+      hoursHeading: "Heure de la journée",
+      tapCount: "Appuis : {{total}}",
+      chatsHeading: "Chats ouverts",
+      needsUpdate: "Mettez à jour Paseo sur {{host}} pour voir les appuis.",
+      off: "Enregistrer mes appuis est désactivé sur cet appareil.",
+      privacy:
+        "Seuls les noms d’écrans et de boutons avec leur nombre sont gardés, jamais ce que vous tapez. Désactivez-le dans Réglages, Enregistrer mes appuis.",
+      screens: {
+        chat: "Chat",
+        new_chat: "Nouveau chat",
+        needs_you: "Vous attend",
+        sessions: "Sessions",
+        settings: "Réglages",
+        notes: "Notes",
+        schedules: "Planifications",
+        open_project: "Ouvrir un projet",
+        saved: "Enregistré",
+        spend: "Dépenses",
+        agent_usage: "Usage des agents",
+        plugin: "Pages de plugins",
+        welcome: "Bienvenue",
+      },
     },
     noStore: "Aucun hôte connecté n’a le registre d’usage.",
     hostFailed: "Impossible de charger l’usage depuis {{host}}.",
@@ -4228,6 +4255,11 @@ export const fr: TranslationResources = {
       fileUploadLimit: {
         label: "Limite d'envoi de fichiers",
         description: "Le plus gros fichier que cet appareil envoie à un hôte",
+      },
+      recordTaps: {
+        label: "Enregistrer mes appuis",
+        description:
+          "Compte les écrans et boutons que vous utilisez sur cet appareil, pour Usage des agents. Noms et nombres seulement, jamais de texte.",
       },
       sendPhotosInBackground: {
         label: "Continuer l’envoi des photos en arrière-plan",

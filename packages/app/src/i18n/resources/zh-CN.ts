@@ -3618,6 +3618,7 @@ export const zhCN: TranslationResources = {
     tabs: {
       agents: "智能体",
       runs: "运行",
+      taps: "点按",
     },
     periods: {
       today: "今天",
@@ -3661,6 +3662,32 @@ export const zhCN: TranslationResources = {
       longest: "最长等待",
       open: "仍在等待",
       none: "这些天没有智能体等待你。",
+    },
+    taps: {
+      screensHeading: "最常用的界面",
+      empty: "这段时间没有点按记录。",
+      hoursHeading: "一天中的时段",
+      tapCount: "点按：{{total}}",
+      chatsHeading: "打开的对话",
+      needsUpdate: "请更新 {{host}} 上的 Paseo 以查看点按。",
+      off: "此设备已关闭“记录我的点按”。",
+      privacy:
+        "只保存界面和按钮的名称及次数，从不保存你输入的内容。可在设置的“记录我的点按”中关闭。",
+      screens: {
+        chat: "对话",
+        new_chat: "新对话",
+        needs_you: "等你处理",
+        sessions: "会话",
+        settings: "设置",
+        notes: "笔记",
+        schedules: "定时任务",
+        open_project: "打开项目",
+        saved: "已保存",
+        spend: "花费",
+        agent_usage: "智能体用量",
+        plugin: "插件页面",
+        welcome: "欢迎",
+      },
     },
     noStore: "没有已连接的主机提供用量存储。",
     hostFailed: "无法从 {{host}} 加载用量。",
@@ -4090,6 +4117,11 @@ export const zhCN: TranslationResources = {
       fileUploadLimit: {
         label: "文件上传上限",
         description: "此设备可发送到主机的最大文件",
+      },
+      recordTaps: {
+        label: "记录我的点按",
+        description:
+          "统计你在此设备上使用的界面和按钮，用于智能体用量页面。只记名称和次数，不记文字。",
       },
       sendPhotosInBackground: {
         label: "在后台继续发送照片",

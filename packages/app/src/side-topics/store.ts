@@ -6,6 +6,7 @@ import { useHostFeatureMap } from "@/runtime/host-features";
 import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
+import { recordTap } from "@/usage-store/taps";
 import { applySideTopicChange, topicsForAgent, type SideTopic } from "./model";
 
 export interface SideTopicsHostSnapshot {
@@ -86,6 +87,7 @@ class SideTopicsController {
     input: { agentId: string; topicId?: string; question: string },
   ): Promise<SideTopic> {
     const topic = await this.requireClient(serverId).askSideTopic(input);
+    recordTap("side_question");
     this.apply(serverId, topic);
     return topic;
   }

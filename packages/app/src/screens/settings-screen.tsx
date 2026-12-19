@@ -60,6 +60,7 @@ import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
 import { ChatSection } from "@/screens/settings/chat/chat-section";
 import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
 import { SendingSection } from "@/screens/settings/general/sending-section";
+import { RecordTapsRow } from "@/screens/settings/general/record-taps-row";
 import { FileUploadLimitRow } from "@/screens/settings/general/file-upload-limit-row";
 import {
   useAppSettings,
@@ -382,6 +383,7 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
         </SettingsRow>
         {isNative ? null : <ShowSetupAgainRow />}
         <FileUploadLimitRow />
+        <RecordTapsRow />
         <PluginExecutionBypassRow />
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>

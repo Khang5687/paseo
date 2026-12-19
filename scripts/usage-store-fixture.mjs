@@ -32,7 +32,31 @@ CREATE TABLE waits (
 CREATE TABLE sources (
   source TEXT NOT NULL, host TEXT NOT NULL, newest TEXT NOT NULL, collected TEXT NOT NULL,
   rows INTEGER NOT NULL, PRIMARY KEY (source, host));
+CREATE TABLE taps (
+  hour TEXT NOT NULL, event TEXT NOT NULL, platform TEXT NOT NULL, form TEXT NOT NULL,
+  count INTEGER NOT NULL, PRIMARY KEY (hour, event, platform, form));
 `;
+
+// The owner's taps: names from the protocol's list, weighted like a day of real use.
+const TAP_EVENTS = [
+  ["screen_chat", 8],
+  ["chat_opened", 6],
+  ["send", 7],
+  ["screen_needs_you", 2],
+  ["needs_you_answer", 1.5],
+  ["screen_settings", 0.6],
+  ["screen_agent_usage", 0.4],
+  ["screen_new_chat", 1],
+  ["new_chat", 0.8],
+  ["voice_mode_start", 0.5],
+  ["attach", 0.7],
+];
+
+const TAP_DEVICES = [
+  [["android", "phone"], 6],
+  [["desktop", "wide"], 3],
+  [["ios", "tablet"], 1],
+];
 
 const PROJECTS = [
   ["paseo", 10],
@@ -119,6 +143,8 @@ function main() {
   db.exec(SCHEMA);
   db.exec("PRAGMA user_version = 1");
   const random = generator(42);
+  // Its own sequence, so the other tables keep the numbers they had before taps.
+  const tapRandom = generator(7);
   const nowMs = args.now.getTime();
   const lastHourMs = Math.floor(nowMs / 3_600_000) * 3_600_000;
   const firstHourMs = lastHourMs - args.days * 24 * 3_600_000;
@@ -131,9 +157,12 @@ function main() {
   const insertWait = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
   const insertLimit = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?)`);
   const insertSource = db.prepare(`INSERT INTO sources VALUES (?,?,?,?,?)`);
+  const insertTap = db.prepare(`INSERT INTO taps VALUES (?,?,?,?,?)
+    ON CONFLICT DO UPDATE SET count = count + excluded.count`);
 
   db.exec("BEGIN");
   let spendRows = 0;
+  let tapRows = 0;
   let runId = 0;
   for (let hourMs = firstHourMs; hourMs <= lastHourMs; hourMs += 3_600_000) {
     const localHour = new Date(hourMs).getHours();
@@ -165,6 +194,16 @@ function main() {
         cost,
       );
       spendRows += 1;
+    }
+    // Taps: a handful an hour while awake, the last 30 days only.
+    if (hourMs > lastHourMs - 30 * 24 * 3_600_000) {
+      const tapsThisHour = Math.floor(tapRandom() * 8 * busy * busy);
+      for (let n = 0; n < tapsThisHour; n += 1) {
+        const [event] = pick(tapRandom, TAP_EVENTS);
+        const [[platform, form]] = pick(tapRandom, TAP_DEVICES);
+        insertTap.run(hourKey(hourMs), event, platform, form, 1);
+        tapRows += 1;
+      }
     }
     // Runs: about 50 a day, a few failed or cancelled.
     const runsThisHour = Math.floor(random() * 4 * busy);
@@ -248,7 +287,7 @@ function main() {
   db.exec("COMMIT");
   db.close();
   console.log(
-    `${args.out}: ${spendRows} spend rows over ${args.days} days, ${runId} runs, ${question - 100} questions`,
+    `${args.out}: ${spendRows} spend rows over ${args.days} days, ${runId} runs, ${question - 100} questions, ${tapRows} taps`,
   );
 }
 

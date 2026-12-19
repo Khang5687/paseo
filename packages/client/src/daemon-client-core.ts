@@ -56,7 +56,7 @@ import type { SessionEventSubscription, WSOutboundMessage } from "@getpaseo/prot
 import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
-import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
+import type { UsageStoreReport, UsageTapCount } from "@getpaseo/protocol/usage-store/schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -3506,6 +3506,8 @@ export class DaemonClientCore {
       weekStartMs: number;
       monthStartMs: number;
       dayStartsMs: number[];
+      /** IANA zone for the taps' time of day; hosts without `features.usageTaps` ignore it. */
+      timeZone?: string;
     },
     requestId?: string,
   ): Promise<UsageStoreReport | null> {
@@ -3516,6 +3518,20 @@ export class DaemonClientCore {
       });
     if (response.error) throw new Error(response.error);
     return response.report;
+  }
+
+  /**
+   * Adds a batch of the owner's taps to the host's usage store (docs/usage-page.md). Returns how
+   * many it kept; 0 when the host has no store. Needs `features.usageTaps`.
+   */
+  async recordUsageTaps(taps: UsageTapCount[], requestId?: string): Promise<number> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"usage_store.record_taps.response">({
+        requestId,
+        message: { type: "usage_store.record_taps.request", taps },
+      });
+    if (response.error) throw new Error(response.error);
+    return response.accepted;
   }
 
   /** Pauses a chat after its turn, or resumes it (docs/spend.md). Needs `features.spend`. */

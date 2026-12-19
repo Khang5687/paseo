@@ -107,6 +107,7 @@ import {
 } from "@/rich-text";
 import { renderPromptToken } from "@/composer/token-pill";
 import { composerLineHeight } from "@/composer/line-height";
+import { recordTap } from "@/usage-store/taps";
 import {
   resolveSendTooltipLabel,
   resolveSubmitAccessibilityHint,
@@ -1041,6 +1042,7 @@ function toggleRealtimeVoiceImpl(ctx: ToggleRealtimeVoiceContext): void {
     return;
   }
   ctx.exitFullscreen();
+  recordTap("voice_mode_start");
   void ctx.voice.startVoice(ctx.voiceServerId, ctx.voiceAgentId).catch((error) => {
     console.error("[MessageInput] Failed to start realtime voice", error);
     const message = extractErrorMessage(error);
@@ -1065,6 +1067,7 @@ async function startDictationIfAvailableImpl(ctx: StartDictationContext): Promis
   if (!ctx.canStartDictation()) {
     return;
   }
+  recordTap("voice_dictation_start");
   await ctx.startDictation();
 }
 

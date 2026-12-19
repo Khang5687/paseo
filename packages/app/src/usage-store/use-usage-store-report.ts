@@ -52,7 +52,9 @@ async function fetchUsageStoreReport(
   const client = getHostRuntimeStore().getClient(serverId);
   // The page shows this host as failed; the message itself is never shown.
   if (!client) throw new Error(`No connection to ${serverId}`);
-  return client.getUsageStoreReport(starts);
+  // The device's time zone turns the Taps tab's stored UTC hours into its own time of day.
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+  return client.getUsageStoreReport({ ...starts, timeZone });
 }
 
 export interface UsageStoreReportState {

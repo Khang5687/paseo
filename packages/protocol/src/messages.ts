@@ -278,6 +278,8 @@ import {
 import {
   UsageStoreGetReportRequestSchema,
   UsageStoreGetReportResponseSchema,
+  UsageStoreRecordTapsRequestSchema,
+  UsageStoreRecordTapsResponseSchema,
 } from "./usage-store/schemas.js";
 import {
   SpeechLocalModelsDeleteRequestSchema,
@@ -5501,6 +5503,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportRequestSchema,
   AgentPauseSetRequestSchema,
   UsageStoreGetReportRequestSchema,
+  UsageStoreRecordTapsRequestSchema,
   AgentHiddenSetRequestSchema,
   AgentOwnerDraftsTakeRequestSchema,
 ]);
@@ -6202,6 +6205,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(usageStore): fork. Daemon reads the usage store (usage_store.get_report) for the
         // Agent usage page. Sent only while the store file exists on the host.
         usageStore: z.boolean().optional(),
+        // COMPAT(usageTaps): fork. Daemon adds the owner's taps (fixed event names and counts) to
+        // the usage store (usage_store.record_taps) and reports them on the Agent usage page.
+        usageTaps: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -10761,6 +10767,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportResponseSchema,
   AgentPauseSetResponseSchema,
   UsageStoreGetReportResponseSchema,
+  UsageStoreRecordTapsResponseSchema,
   AgentHiddenSetResponseSchema,
   AgentOwnerDraftsTakeResponseSchema,
 ]);

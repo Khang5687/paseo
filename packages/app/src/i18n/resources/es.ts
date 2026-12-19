@@ -3709,6 +3709,7 @@ export const es: TranslationResources = {
     tabs: {
       agents: "Agentes",
       runs: "Ejecuciones",
+      taps: "Toques",
     },
     periods: {
       today: "Hoy",
@@ -3752,6 +3753,32 @@ export const es: TranslationResources = {
       longest: "Esperas más largas",
       open: "aún abierta",
       none: "Ningún agente te esperó en estos días.",
+    },
+    taps: {
+      screensHeading: "Pantallas más usadas",
+      empty: "No hay toques registrados en este periodo.",
+      hoursHeading: "Hora del día",
+      tapCount: "Toques: {{total}}",
+      chatsHeading: "Chats abiertos",
+      needsUpdate: "Actualiza Paseo en {{host}} para ver los toques.",
+      off: "Registrar mis toques está desactivado en este dispositivo.",
+      privacy:
+        "Solo se guardan nombres de pantallas y botones con su cuenta, nunca lo que escribes. Desactívalo en Ajustes, en Registrar mis toques.",
+      screens: {
+        chat: "Chat",
+        new_chat: "Nuevo chat",
+        needs_you: "Te necesita",
+        sessions: "Sesiones",
+        settings: "Ajustes",
+        notes: "Notas",
+        schedules: "Programaciones",
+        open_project: "Abrir proyecto",
+        saved: "Guardado",
+        spend: "Gasto",
+        agent_usage: "Uso de agentes",
+        plugin: "Páginas de plugins",
+        welcome: "Bienvenida",
+      },
     },
     noStore: "Ningún host conectado tiene el registro de uso.",
     hostFailed: "No se pudo cargar el uso desde {{host}}.",
@@ -4157,6 +4184,11 @@ export const es: TranslationResources = {
       fileUploadLimit: {
         label: "Límite de subida de archivos",
         description: "El archivo más grande que este dispositivo envía a un host",
+      },
+      recordTaps: {
+        label: "Registrar mis toques",
+        description:
+          "Cuenta qué pantallas y botones usas en este dispositivo, para Uso de agentes. Solo nombres y cuentas, nunca texto.",
       },
       sendPhotosInBackground: {
         label: "Seguir enviando fotos en segundo plano",

@@ -12,12 +12,14 @@ import type {
   UsageStoreRow,
   UsageStoreRunDay,
   UsageStoreSplit,
+  UsageStoreTaps,
 } from "@getpaseo/protocol/usage-store/schemas";
 import type { TFunction } from "i18next";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { useAppSettings } from "@/hooks/use-settings";
 import {
   barPercent,
   buildAccountCards,
@@ -26,6 +28,8 @@ import {
   formatTokenCount,
   newestCollected,
   summarizeRunDays,
+  summarizeTaps,
+  tapScreenKey,
   type UsageAccountCard,
   type UsageStoreTab,
 } from "./model";
@@ -41,11 +45,14 @@ const closedIcon = <ThemedChevronRight size={ICON_SIZE.md} uniProps={warningColo
 const PERIODS: readonly UsageStorePeriod[] = ["today", "week", "month", "all"];
 const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model", "account"];
 const CHART_HEIGHT = 120;
+const HOUR_CHART_HEIGHT = 72;
+const HOUR_TICKS = [0, 6, 12, 18] as const;
 
 /**
  * Agent usage (owner decisions Q857, Q859, Q875): what agents cost on every machine, split five
- * ways, with plan limits; and their runs, fails and the time they waited on the owner. Read from
- * the usage store on the host that has it. Counts, names and dollars only. See docs/usage-page.md.
+ * ways, with plan limits; their runs, fails and the time they waited on the owner; and the owner's
+ * own taps (Q858). Read from the usage store on the host that has it. Counts, names and dollars
+ * only. See docs/usage-page.md.
  */
 export function UsageStoreScreen(): ReactElement {
   const isFocused = useIsFocused();
@@ -61,6 +68,7 @@ function UsageStoreScreenContent(): ReactElement {
     () => [
       { value: "agents", label: t("usageStore.tabs.agents"), testID: "usage-store-tab-agents" },
       { value: "runs", label: t("usageStore.tabs.runs"), testID: "usage-store-tab-runs" },
+      { value: "taps", label: t("usageStore.tabs.taps"), testID: "usage-store-tab-taps" },
     ],
     [t],
   );
@@ -84,6 +92,9 @@ function UsageStoreScreenContent(): ReactElement {
         />
         {report && tab === "agents" ? <AgentsTab report={report} /> : null}
         {report && tab === "runs" ? <RunsTab report={report} /> : null}
+        {report && host && tab === "taps" ? (
+          <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
+        ) : null}
         {status ? (
           <Text style={styles.empty} testID="usage-store-status">
             {status}
@@ -134,15 +145,6 @@ function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
   const [period, setPeriod] = useState<UsageStorePeriod>("week");
   const [split, setSplit] = useState<UsageStoreSplit>("project");
   const breakdown = report.periods[period];
-  const periodOptions = useMemo<SegmentedControlOption<UsageStorePeriod>[]>(
-    () =>
-      PERIODS.map((value) => ({
-        value,
-        label: t(`usageStore.periods.${value}`),
-        testID: `usage-store-period-${value}`,
-      })),
-    [t],
-  );
   const splitOptions = useMemo<SegmentedControlOption<UsageStoreSplit>[]>(
     () =>
       SPLITS.map((value) => ({
@@ -162,13 +164,7 @@ function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
 
   return (
     <>
-      <SegmentedControl
-        options={periodOptions}
-        value={period}
-        onValueChange={setPeriod}
-        size="sm"
-        testID="usage-store-periods"
-      />
+      <PeriodPicker period={period} onChange={setPeriod} />
       <View style={styles.totalLine}>
         <Text style={styles.total} testID="usage-store-total">
           {formatDollars(breakdown.total.costUsd)}
@@ -440,6 +436,163 @@ function RunDayDetail({ day, onBack }: { day: UsageStoreRunDay; onBack: () => vo
   );
 }
 
+function PeriodPicker({
+  period,
+  onChange,
+}: {
+  period: UsageStorePeriod;
+  onChange: (period: UsageStorePeriod) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const options = useMemo<SegmentedControlOption<UsageStorePeriod>[]>(
+    () =>
+      PERIODS.map((value) => ({
+        value,
+        label: t(`usageStore.periods.${value}`),
+        testID: `usage-store-period-${value}`,
+      })),
+    [t],
+  );
+  return (
+    <SegmentedControl
+      options={options}
+      value={period}
+      onValueChange={onChange}
+      size="sm"
+      testID="usage-store-periods"
+    />
+  );
+}
+
+/** A daemon from before taps sends a report without them. */
+function TapsTabOrUpdate({
+  taps,
+  hostLabel,
+}: {
+  taps: UsageStoreTaps | undefined;
+  hostLabel: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  if (taps) return <TapsTab taps={taps} />;
+  return (
+    <Text style={styles.empty} testID="usage-store-taps-update">
+      {t("usageStore.taps.needsUpdate", { host: hostLabel })}
+    </Text>
+  );
+}
+
+/** Most used screens and time of day for the period; chats opened over the last seven days. */
+function TapsTab({ taps }: { taps: UsageStoreTaps }): ReactElement {
+  const { t, i18n } = useTranslation();
+  const { settings } = useAppSettings();
+  const [period, setPeriod] = useState<UsageStorePeriod>("week");
+  const summary = useMemo(() => summarizeTaps(taps, period), [taps, period]);
+
+  return (
+    <>
+      {settings.recordTaps ? null : (
+        <Text style={styles.muted} testID="usage-store-taps-off">
+          {t("usageStore.taps.off")}
+        </Text>
+      )}
+      <PeriodPicker period={period} onChange={setPeriod} />
+      <Text style={styles.sectionLabel}>{t("usageStore.taps.screensHeading")}</Text>
+      {summary.screens.length === 0 ? (
+        <Text style={styles.empty} testID="usage-store-taps-empty">
+          {t("usageStore.taps.empty")}
+        </Text>
+      ) : (
+        <View style={styles.rows}>
+          {summary.screens.map((screen) => (
+            <View
+              key={screen.event}
+              style={styles.row}
+              testID={`usage-store-screen-${screen.event}`}
+            >
+              <Text style={styles.name} numberOfLines={1}>
+                {t(`usageStore.taps.screens.${tapScreenKey(screen.event)}`, {
+                  defaultValue: tapScreenKey(screen.event),
+                })}
+              </Text>
+              <Bar percent={barPercent(screen.count, summary.maxScreen)} tone="limit" />
+              <Text style={styles.amount}>{screen.count.toLocaleString(i18n.language)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      <View style={styles.summaryLine}>
+        <Text style={styles.sectionLabel}>{t("usageStore.taps.hoursHeading")}</Text>
+        <Text style={styles.muted}>{t("usageStore.taps.tapCount", { total: summary.taps })}</Text>
+      </View>
+      <View style={styles.hourChart} testID="usage-store-taps-hours">
+        {summary.hours.map((count, hour) => (
+          <View
+            // oxlint-disable-next-line no-array-index-key -- the 24 hours are fixed slots
+            key={hour}
+            style={styles.hourColumn}
+            accessible
+            accessibilityLabel={`${hour}:00 ${count}`}
+          >
+            <View style={styles.hourTrack}>
+              <View
+                style={[styles.hourBar, { height: `${barPercent(count, summary.maxHour)}%` }]}
+              />
+            </View>
+          </View>
+        ))}
+      </View>
+      {/* One label per six hours, under the first of its six bars. */}
+      <View style={styles.hourAxis}>
+        {HOUR_TICKS.map((hour) => (
+          <Text key={hour} style={styles.hourLabel}>
+            {String(hour)}
+          </Text>
+        ))}
+      </View>
+
+      <View style={styles.summaryLine}>
+        <Text style={styles.sectionLabel}>{t("usageStore.taps.chatsHeading")}</Text>
+        <Text style={styles.muted}>
+          {t("usageStore.runs.lastDays", { count: taps.chatDays.length })}
+        </Text>
+      </View>
+      <View style={styles.chart} testID="usage-store-taps-chats">
+        {taps.chatDays.map((day, index) => {
+          const label = new Date(day.startMs).toLocaleDateString(i18n.language, {
+            weekday: "short",
+          });
+          return (
+            <View
+              key={day.startMs}
+              style={styles.column}
+              accessible
+              accessibilityLabel={`${label}: ${day.chats}`}
+              testID={`usage-store-chats-${index}`}
+            >
+              <Text style={styles.columnCount} numberOfLines={1}>
+                {day.chats}
+              </Text>
+              <View style={styles.columnTrack}>
+                <View
+                  style={[
+                    styles.columnBar,
+                    { height: `${barPercent(day.chats, summary.maxChats)}%` },
+                  ]}
+                />
+              </View>
+              <Text style={styles.columnLabel} numberOfLines={1}>
+                {label}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+      <Text style={styles.note}>{t("usageStore.taps.privacy")}</Text>
+    </>
+  );
+}
+
 function WaitList({ report }: { report: UsageStoreReport }): ReactElement {
   const { t } = useTranslation();
   const { longest } = report.waits;
@@ -689,5 +842,35 @@ const styles = StyleSheet.create((theme) => ({
   note: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
+  },
+  hourChart: {
+    flexDirection: "row",
+    alignItems: "flex-end",
+    gap: 2,
+  },
+  hourColumn: {
+    flex: 1,
+  },
+  hourAxis: {
+    flexDirection: "row",
+    marginTop: -theme.spacing[2],
+  },
+  hourTrack: {
+    width: "100%",
+    height: HOUR_CHART_HEIGHT,
+    justifyContent: "flex-end",
+    borderRadius: 2,
+    backgroundColor: theme.colors.surface1,
+  },
+  hourBar: {
+    width: "100%",
+    borderRadius: 2,
+    backgroundColor: theme.colors.accent,
+  },
+  hourLabel: {
+    flex: 1,
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    fontVariant: ["tabular-nums"],
   },
 }));

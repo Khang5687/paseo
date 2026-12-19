@@ -1,11 +1,14 @@
 import type {
   UsageStoreAmount,
   UsageStoreLimit,
+  UsageStorePeriod,
   UsageStoreReport,
   UsageStoreRunDay,
+  UsageStoreTapTotal,
+  UsageStoreTaps,
 } from "@getpaseo/protocol/usage-store/schemas";
 
-export type UsageStoreTab = "agents" | "runs";
+export type UsageStoreTab = "agents" | "runs" | "taps";
 
 /** The days the Runs tab shows: today and the six before it. */
 export const RUN_DAYS = 7;
@@ -140,6 +143,51 @@ export function summarizeRunDays(days: readonly UsageStoreRunDay[]): UsageRunsSu
     maxRuns = Math.max(maxRuns, day.runs);
   }
   return { runs, failed, maxRuns };
+}
+
+export interface UsageTapsSummary {
+  /** Screens opened in the period, most first. */
+  screens: readonly UsageStoreTapTotal[];
+  /** Every tap in the period by hour of day, midnight first. */
+  hours: readonly number[];
+  /** All taps in the period. */
+  taps: number;
+  /** Chats opened over the days shown, which do not follow the period. */
+  chats: number;
+  maxScreen: number;
+  maxHour: number;
+  maxChats: number;
+}
+
+/** What the Taps tab shows for one period. */
+export function summarizeTaps(taps: UsageStoreTaps, period: UsageStorePeriod): UsageTapsSummary {
+  const { screens, hours } = taps[period];
+  let total = 0;
+  let maxHour = 0;
+  for (const count of hours) {
+    total += count;
+    maxHour = Math.max(maxHour, count);
+  }
+  let chats = 0;
+  let maxChats = 0;
+  for (const day of taps.chatDays) {
+    chats += day.chats;
+    maxChats = Math.max(maxChats, day.chats);
+  }
+  return {
+    screens,
+    hours,
+    taps: total,
+    chats,
+    maxScreen: screens[0]?.count ?? 0,
+    maxHour,
+    maxChats,
+  };
+}
+
+/** The translation key of a screen's name: `screen_needs_you` → `needs_you`. */
+export function tapScreenKey(event: string): string {
+  return event.startsWith("screen_") ? event.slice("screen_".length) : event;
 }
 
 /** A bar's share of the biggest one, in percent; a bar that has anything shows at least a sliver. */

@@ -3,6 +3,7 @@ import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { USAGE_TAP_CHAT_OPENED } from "@getpaseo/protocol/usage-store/schemas";
 import type {
   UsageStoreAmount,
   UsageStoreBreakdown,
@@ -13,13 +14,17 @@ import type {
   UsageStoreRunDay,
   UsageStoreSource,
   UsageStoreSplit,
+  UsageStoreTapPeriod,
+  UsageStoreTaps,
   UsageStoreWait,
 } from "@getpaseo/protocol/usage-store/schemas";
+import { loadDatabaseSync } from "./sqlite.js";
 
 /**
  * Reads the usage store: one SQLite file agent-home's `usage store` fills every hour with what
- * agents cost, their plan limits, their runs and the owner's questions. Read-only; the daemon never
- * writes it. Its tables are the contract in docs/usage-page.md.
+ * agents cost, their plan limits, their runs and the owner's questions. Read-only here; the only
+ * table the daemon writes is `taps`, through `UsageTapWriter`. Its tables are the contract in
+ * docs/usage-page.md.
  */
 
 export function resolveUsageStorePath(injected: string | undefined): string {
@@ -37,22 +42,14 @@ export interface UsageStoreRange {
   /** Local midnights of the days the Runs tab shows, oldest first. */
   dayStartsMs: readonly number[];
   nowMs: number;
+  /** The device's IANA time zone for the taps' time of day; UTC when absent or unknown. */
+  timeZone?: string;
 }
 
 const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model", "account"];
 const LONGEST_WAITS = 10;
 
 type Row = Record<string, SQLInputValue>;
-
-function loadDatabaseSync(): typeof DatabaseSync {
-  // Loaded on use, not imported: Node 22 warns that the module is experimental when it loads.
-  const sqlite =
-    typeof process.getBuiltinModule === "function"
-      ? process.getBuiltinModule("node:sqlite")
-      : undefined;
-  if (!sqlite) throw new Error(`node:sqlite is unavailable in Node ${process.versions.node}`);
-  return sqlite.DatabaseSync;
-}
 
 /**
  * The bound a stored time is compared with. Stored hours read `2026-12-12T18:00Z`; an ISO bound
@@ -154,6 +151,29 @@ function mergeGroups(groups: Map<string, Row>, rows: readonly Row[]): void {
   }
 }
 
+/** The hour of day (0-23) in `timeZone` of a stored hour; UTC when the zone is unknown. */
+function hourOfDayIn(timeZone: string | undefined): (ms: number) => number {
+  let format: Intl.DateTimeFormat | null = null;
+  if (timeZone) {
+    try {
+      format = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", hourCycle: "h23" });
+    } catch {
+      // An unknown zone name throws RangeError: read the hours as UTC.
+    }
+  }
+  if (!format) return (ms) => new Date(ms).getUTCHours();
+  const local = format;
+  return (ms) => Number.parseInt(local.format(ms), 10) % 24;
+}
+
+/** Index of the last day that starts at or before `ms`, or -1 before the first. */
+function dayIndexOf(dayStartsMs: readonly number[], ms: number): number {
+  for (let i = dayStartsMs.length - 1; i >= 0; i -= 1) {
+    if (ms >= dayStartsMs[i]!) return i;
+  }
+  return -1;
+}
+
 /** The 1st of the UTC month after `ms`. */
 function nextUtcMonth(ms: number): number {
   const date = new Date(ms);
@@ -215,6 +235,7 @@ export class UsageStoreReader {
         runs: this.runs(db, tables, range.dayStartsMs),
         waits: this.waits(db, tables, range),
         sources: this.sources(db, tables),
+        taps: this.taps(db, tables, range),
       };
     } finally {
       db.close();
@@ -352,14 +373,7 @@ export class UsageStoreReader {
     for (const row of rows) {
       const startedMs = Date.parse(text(row.started));
       if (!Number.isFinite(startedMs)) continue;
-      let index = -1;
-      for (let i = days.length - 1; i >= 0; i -= 1) {
-        if (startedMs >= days[i]!.startMs) {
-          index = i;
-          break;
-        }
-      }
-      const day = days[index];
+      const day = days[dayIndexOf(dayStartsMs, startedMs)];
       if (!day) continue;
       const durationS = num(row.duration_s);
       day.runs += 1;
@@ -433,6 +447,72 @@ export class UsageStoreReader {
       oldestOpenS,
       longest: waits.slice(0, LONGEST_WAITS),
     };
+  }
+
+  /**
+   * The owner's taps: screens opened and every tap by hour of day for each period, and chats
+   * opened on each requested day. A store without the `taps` table reads as no taps.
+   */
+  private taps(db: DatabaseSync, tables: Set<string>, range: UsageStoreRange): UsageStoreTaps {
+    const emptyPeriod = (): UsageStoreTapPeriod => ({
+      screens: [],
+      hours: Array.from({ length: 24 }, () => 0),
+    });
+    const taps: UsageStoreTaps = {
+      today: emptyPeriod(),
+      week: emptyPeriod(),
+      month: emptyPeriod(),
+      all: emptyPeriod(),
+      chatDays: range.dayStartsMs.map((startMs) => ({ startMs, chats: 0 })),
+    };
+    if (!tables.has("taps")) return taps;
+    const bounds = {
+      today: isoBound(range.todayStartMs),
+      week: isoBound(range.weekStartMs),
+      month: isoBound(range.monthStartMs),
+    };
+    const sums = RECENT_PERIODS.map(
+      (period) => `SUM(CASE WHEN hour >= $${period} THEN count ELSE 0 END) AS ${period}`,
+    ).join(", ");
+    const screens = db
+      .prepare(
+        `SELECT event, ${sums}, SUM(count) AS "all" FROM taps
+        WHERE event LIKE 'screen\\_%' ESCAPE '\\' GROUP BY event`,
+      )
+      .all(bounds) as Row[];
+    for (const period of [...RECENT_PERIODS, "all"] as const) {
+      taps[period].screens = screens
+        .map((row) => ({ event: text(row.event), count: num(row[period]) }))
+        .filter((entry) => entry.count > 0)
+        .sort((a, b) => b.count - a.count || a.event.localeCompare(b.event));
+    }
+
+    const hourOfDay = hourOfDayIn(range.timeZone);
+    const firstDay = range.dayStartsMs[0];
+    const hours = db
+      .prepare(
+        `SELECT hour, SUM(count) AS count,
+          SUM(CASE WHEN event = $chat THEN count ELSE 0 END) AS chats
+        FROM taps GROUP BY hour`,
+      )
+      .all({ chat: USAGE_TAP_CHAT_OPENED }) as Row[];
+    for (const row of hours) {
+      const hour = text(row.hour);
+      const ms = Date.parse(hour);
+      if (!Number.isFinite(ms)) continue;
+      const count = num(row.count);
+      const local = hourOfDay(ms);
+      taps.all.hours[local]! += count;
+      for (const period of RECENT_PERIODS) {
+        if (hour >= bounds[period]) taps[period].hours[local]! += count;
+      }
+      const chats = num(row.chats);
+      if (chats > 0 && firstDay !== undefined && ms >= firstDay) {
+        const day = taps.chatDays[dayIndexOf(range.dayStartsMs, ms)];
+        if (day) day.chats += chats;
+      }
+    }
+    return taps;
   }
 
   private sources(db: DatabaseSync, tables: Set<string>): UsageStoreSource[] {

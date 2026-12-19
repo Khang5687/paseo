@@ -179,6 +179,11 @@ export interface AppSettings {
    * kept sending after the app leaves the screen (docs/send-in-background.md). Off: sent once.
    */
   sendPhotosInBackground: boolean;
+  /**
+   * Fork builds (docs/usage-page.md): count which screens and buttons this device uses, as fixed
+   * names, in the usage store the Agent usage page reads. Never any text.
+   */
+  recordTaps: boolean;
 }
 
 export type AppSettingsUpdate =
@@ -250,6 +255,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
   sendPhotosInBackground: true,
+  recordTaps: true,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -407,6 +413,7 @@ const StoredAppSettingsSchema = z
       .refine(isFileUploadLimitChoice)
       .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     sendPhotosInBackground: z.boolean().catch(true),
+    recordTaps: z.boolean().catch(true),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

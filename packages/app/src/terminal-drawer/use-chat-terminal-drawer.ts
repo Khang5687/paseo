@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { useSessionStore } from "@/stores/session-store";
+import { recordTap } from "@/usage-store/taps";
 import {
   buildChatDrawerKey,
   neighborDrawerTerminalId,
@@ -68,6 +69,7 @@ export function useChatTerminalDrawer(input: {
   }, [create, key, t, toast, updateChat]);
 
   const show = useCallback(() => {
+    recordTap("terminal_open");
     updateChat(key, { open: true, phoneSnap: "half" });
     requestFocus(key);
     if (chat.loaded && terminals.length === 0 && !chat.isCreating) void startTerminal();

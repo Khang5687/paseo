@@ -29,6 +29,9 @@ CREATE TABLE waits (
 CREATE TABLE sources (
   source TEXT NOT NULL, host TEXT NOT NULL, newest TEXT NOT NULL, collected TEXT NOT NULL,
   rows INTEGER NOT NULL, PRIMARY KEY (source, host));
+CREATE TABLE IF NOT EXISTS taps (
+  hour TEXT NOT NULL, event TEXT NOT NULL, platform TEXT NOT NULL, form TEXT NOT NULL,
+  count INTEGER NOT NULL, PRIMARY KEY (hour, event, platform, form));
 `;
 
 const HOUR = 3_600_000;
@@ -117,6 +120,17 @@ function addRun(
   );
 }
 
+function addTaps(
+  db: DatabaseSync,
+  atMs: number,
+  event: string,
+  count: number,
+  form = "phone",
+  platform = "android",
+): void {
+  db.prepare(`INSERT INTO taps VALUES (?,?,?,?,?)`).run(hour(atMs), event, platform, form, count);
+}
+
 async function read(range: UsageStoreRange = RANGE): Promise<UsageStoreReport> {
   const report = await new UsageStoreReader(file).report(range);
   if (!report) throw new Error("expected a report");
@@ -170,6 +184,47 @@ describe("UsageStoreReader", () => {
       oldestOpenS: null,
       longest: [],
     });
+    expect(report.taps?.all).toEqual({ screens: [], hours: Array(24).fill(0) });
+    expect(report.taps?.chatDays.map((day) => day.chats)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  test("taps: screens most opened first per period, every tap by local hour, chats per day", async () => {
+    writeStore((db) => {
+      // 01:00 local today (UTC+7) on a phone and a tablet: one row per form, summed.
+      addTaps(db, TODAY + HOUR, "screen_chat", 3);
+      addTaps(db, TODAY + HOUR, "screen_chat", 2, "tablet", "ios");
+      addTaps(db, TODAY + HOUR, "send", 4);
+      // 09:00 local yesterday.
+      addTaps(db, TODAY - 15 * HOUR, "screen_settings", 1);
+      addTaps(db, TODAY - 15 * HOUR, "chat_opened", 2);
+      // 23:00 local, twenty days ago: only in All.
+      addTaps(db, TODAY - 19 * DAY - HOUR, "screen_settings", 9);
+      addTaps(db, TODAY + 2 * HOUR, "chat_opened", 5);
+    });
+    const { taps } = await read({ ...RANGE, timeZone: "Asia/Ho_Chi_Minh" });
+    expect(taps?.today.screens).toEqual([{ event: "screen_chat", count: 5 }]);
+    expect(taps?.week.screens).toEqual([
+      { event: "screen_chat", count: 5 },
+      { event: "screen_settings", count: 1 },
+    ]);
+    expect(taps?.all.screens).toEqual([
+      { event: "screen_settings", count: 10 },
+      { event: "screen_chat", count: 5 },
+    ]);
+    expect(taps?.today.hours[1]).toBe(9);
+    expect(taps?.today.hours[2]).toBe(5);
+    expect(taps?.today.hours.reduce((sum, count) => sum + count, 0)).toBe(14);
+    expect(taps?.week.hours[9]).toBe(3);
+    expect(taps?.all.hours[23]).toBe(9);
+    expect(taps?.chatDays.map((day) => day.chats)).toEqual([0, 0, 0, 0, 0, 2, 5]);
+  });
+
+  test("taps: without a time zone, or with one it does not know, hours are UTC", async () => {
+    writeStore((db) => addTaps(db, TODAY + HOUR, "screen_chat", 1));
+    for (const timeZone of [undefined, "Not/AZone"]) {
+      const { taps } = await read({ ...RANGE, timeZone });
+      expect(taps?.today.hours[18]).toBe(1);
+    }
   });
 
   test("each period sums the hours that start inside it", async () => {

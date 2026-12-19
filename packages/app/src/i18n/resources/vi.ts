@@ -3674,6 +3674,7 @@ export const vi: TranslationResources = {
     tabs: {
       agents: "Agent",
       runs: "Lượt chạy",
+      taps: "Lượt chạm",
     },
     periods: {
       today: "Hôm nay",
@@ -3717,6 +3718,32 @@ export const vi: TranslationResources = {
       longest: "Chờ lâu nhất",
       open: "vẫn đang chờ",
       none: "Không agent nào chờ bạn trong những ngày này.",
+    },
+    taps: {
+      screensHeading: "Màn hình dùng nhiều nhất",
+      empty: "Chưa có lượt chạm nào trong khoảng này.",
+      hoursHeading: "Giờ trong ngày",
+      tapCount: "Lượt chạm: {{total}}",
+      chatsHeading: "Chat đã mở",
+      needsUpdate: "Cập nhật Paseo trên {{host}} để xem lượt chạm.",
+      off: "Ghi lượt chạm của tôi đang tắt trên thiết bị này.",
+      privacy:
+        "Chỉ lưu tên màn hình, tên nút và số lần, không bao giờ lưu nội dung bạn gõ. Tắt trong Cài đặt, mục Ghi lượt chạm của tôi.",
+      screens: {
+        chat: "Chat",
+        new_chat: "Chat mới",
+        needs_you: "Cần bạn",
+        sessions: "Phiên",
+        settings: "Cài đặt",
+        notes: "Ghi chú",
+        schedules: "Lịch chạy",
+        open_project: "Mở dự án",
+        saved: "Đã lưu",
+        spend: "Chi tiêu",
+        agent_usage: "Mức dùng agent",
+        plugin: "Trang plugin",
+        welcome: "Chào mừng",
+      },
     },
     noStore: "Chưa máy chủ nào đã kết nối có kho mức dùng.",
     hostFailed: "Không tải được mức dùng từ {{host}}.",
@@ -4158,6 +4185,11 @@ export const vi: TranslationResources = {
       fileUploadLimit: {
         label: "Giới hạn tải tệp lên",
         description: "Tệp lớn nhất mà thiết bị này gửi tới máy chủ",
+      },
+      recordTaps: {
+        label: "Ghi lượt chạm của tôi",
+        description:
+          "Đếm màn hình và nút bạn dùng trên thiết bị này, cho trang Mức dùng agent. Chỉ tên và số lần, không có chữ bạn gõ.",
       },
       sendPhotosInBackground: {
         label: "Tiếp tục gửi ảnh khi chạy nền",

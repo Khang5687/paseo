@@ -142,6 +142,7 @@ import {
 import { useNewWorkspaceForm } from "./new-workspace/form";
 import { ImportSessionButton } from "./new-workspace/import-session-button";
 import { useImportSession } from "@/hooks/use-import-session";
+import { recordTap } from "@/usage-store/taps";
 import {
   buildTerminalsQueryKey,
   type ListTerminalsPayload,
@@ -1499,7 +1500,10 @@ export function NewWorkspaceScreen({
   );
 
   const handleSubmitNewWorkspace = useCallback(
-    (payload: MessagePayload) => submitNewWorkspace(payload),
+    (payload: MessagePayload) => {
+      recordTap("new_chat");
+      return submitNewWorkspace(payload);
+    },
     [submitNewWorkspace],
   );
 
@@ -1515,6 +1519,7 @@ export function NewWorkspaceScreen({
   // left empty is archived by VoiceStartedChatsCleanup.
   const handleStartVoiceChat = useCallback(() => {
     if (!startVoice) return;
+    recordTap("voice_mode_start");
     void submitNewWorkspace(
       { text: "", attachments: [], cwd: workingDirectory ?? "" },
       (agent, outcome) =>

@@ -3791,6 +3791,7 @@ export const ar: TranslationResources = {
     tabs: {
       agents: "الوكلاء",
       runs: "التشغيلات",
+      taps: "النقرات",
     },
     periods: {
       today: "اليوم",
@@ -3842,6 +3843,32 @@ export const ar: TranslationResources = {
       longest: "أطول الانتظارات",
       open: "ما زال مفتوحًا",
       none: "لم ينتظرك أي وكيل في هذه الأيام.",
+    },
+    taps: {
+      screensHeading: "الشاشات الأكثر استخدامًا",
+      empty: "لم تُسجَّل نقرات في هذه الفترة.",
+      hoursHeading: "وقت اليوم",
+      tapCount: "النقرات: {{total}}",
+      chatsHeading: "المحادثات المفتوحة",
+      needsUpdate: "حدّث Paseo على {{host}} لرؤية النقرات.",
+      off: "تسجيل نقراتي متوقف على هذا الجهاز.",
+      privacy:
+        "تُحفظ أسماء الشاشات والأزرار مع أعدادها فقط، ولا يُحفظ أبدًا ما تكتبه. أوقفه من الإعدادات في «تسجيل نقراتي».",
+      screens: {
+        chat: "المحادثة",
+        new_chat: "محادثة جديدة",
+        needs_you: "بانتظارك",
+        sessions: "الجلسات",
+        settings: "الإعدادات",
+        notes: "الملاحظات",
+        schedules: "الجداول",
+        open_project: "فتح مشروع",
+        saved: "المحفوظ",
+        spend: "الإنفاق",
+        agent_usage: "استخدام الوكلاء",
+        plugin: "صفحات الإضافات",
+        welcome: "الترحيب",
+      },
     },
     noStore: "لا يملك أي مضيف متصل سجل الاستخدام.",
     hostFailed: "تعذر تحميل الاستخدام من {{host}}.",
@@ -4250,6 +4277,11 @@ export const ar: TranslationResources = {
       fileUploadLimit: {
         label: "حد رفع الملفات",
         description: "أكبر ملف يرسله هذا الجهاز إلى المضيف",
+      },
+      recordTaps: {
+        label: "تسجيل نقراتي",
+        description:
+          "احسب الشاشات والأزرار التي تستخدمها على هذا الجهاز لصفحة استخدام الوكلاء. أسماء وأعداد فقط، بلا أي نص.",
       },
       sendPhotosInBackground: {
         label: "متابعة إرسال الصور في الخلفية",

@@ -3672,6 +3672,7 @@ export const en = {
     tabs: {
       agents: "Agents",
       runs: "Runs",
+      taps: "Taps",
     },
     periods: {
       today: "Today",
@@ -3715,6 +3716,32 @@ export const en = {
       longest: "Longest waits",
       open: "still open",
       none: "No agent waited on you in these days.",
+    },
+    taps: {
+      screensHeading: "Most used screens",
+      empty: "No taps recorded in this period.",
+      hoursHeading: "Time of day",
+      tapCount: "Taps: {{total}}",
+      chatsHeading: "Chats opened",
+      needsUpdate: "Update Paseo on {{host}} to see taps.",
+      off: "Record my taps is off on this device.",
+      privacy:
+        "Only screen and button names with counts are stored, never what you type. Turn it off in Settings under Record my taps.",
+      screens: {
+        chat: "Chat",
+        new_chat: "New chat",
+        needs_you: "Needs you",
+        sessions: "Sessions",
+        settings: "Settings",
+        notes: "Notes",
+        schedules: "Schedules",
+        open_project: "Open project",
+        saved: "Saved",
+        spend: "Spend",
+        agent_usage: "Agent usage",
+        plugin: "Plugin pages",
+        welcome: "Welcome",
+      },
     },
     noStore: "No connected host has the usage store.",
     hostFailed: "Could not load usage from {{host}}.",
@@ -4247,6 +4274,11 @@ export const en = {
       fileUploadLimit: {
         label: "File upload limit",
         description: "The largest file this device sends to a host",
+      },
+      recordTaps: {
+        label: "Record my taps",
+        description:
+          "Count which screens and buttons you use on this device, for Agent usage. Names and counts only, never text.",
       },
       sendPhotosInBackground: {
         label: "Keep sending photos in the background",
