@@ -12,8 +12,11 @@ import {
   githubCheckOutcome,
   hashInputs,
   MIN_FREE_GB,
+  parseSyncBgArgs,
   pickManager,
   planBuilds,
+  syncBgMessage,
+  syncBusyReason,
   syncManagerMessage,
   syncOutcome,
 } from "./fork-build-lib.mjs";
@@ -147,6 +150,55 @@ test("fork-sync exit codes pick nobody, a skip, a message to the manager, or a c
   const input = { why: "w", reportPath: "/r.md", checkout: "/c", worktree: "/c-sync" };
   assert.match(syncManagerMessage({ ...input, code: 2 }), /fork-sync\.mjs --apply` from \/c/);
   assert.match(syncManagerMessage({ ...input, code: 1 }), /commits on top of it/);
+});
+
+test("fork-sync-bg needs --notify and passes every other argument to fork-sync", () => {
+  assert.deepEqual(parseSyncBgArgs(["--apply", "--notify", "abc", "--resume"]), {
+    notifyId: "abc",
+    workerDir: undefined,
+    syncArgs: ["--apply", "--resume"],
+  });
+  assert.deepEqual(parseSyncBgArgs(["--worker", "/w", "--notify", "abc"]), {
+    notifyId: "abc",
+    workerDir: "/w",
+    syncArgs: [],
+  });
+  assert.match(parseSyncBgArgs(["--apply"]).error, /--notify <agent-id> is required/);
+  assert.match(parseSyncBgArgs(["--notify", "--apply"]).error, /--notify needs a value/);
+  assert.match(parseSyncBgArgs(["--notify"]).error, /--notify needs a value/);
+});
+
+test("fork-sync-bg refuses while a sync holds the lock or a sync unit is active, not for a stale lock", () => {
+  const none = { lockHolder: null, holderAlive: false, units: "" };
+  assert.equal(syncBusyReason(none), null);
+  assert.equal(syncBusyReason({ ...none, lockHolder: 42, holderAlive: false }), null);
+  assert.match(syncBusyReason({ ...none, lockHolder: 42, holderAlive: true }), /pid 42/);
+  const unit = "paseo-fork-sync.service loaded active running";
+  assert.match(syncBusyReason({ ...none, units: `${unit}\n` }), /paseo-fork-sync\.service/);
+});
+
+test("the background sync message names the exit code, its meaning, the next step, report and log", () => {
+  const base = {
+    reportPath: "/home/k/.paseo-fork-sync/last-report.md",
+    logPath: "/logs/stderr.log",
+    checkout: "/c",
+    worktree: "/c-sync",
+  };
+  const message = (code, syncArgs) => syncBgMessage({ ...base, code, syncArgs });
+  for (const code of [0, 1, 2, 3, 137]) {
+    const text = message(code, ["--apply"]);
+    assert.match(text, new RegExp(`exit ${code}`));
+    assert.match(text, /Report: \/home\/k\/\.paseo-fork-sync\/last-report\.md/);
+    assert.match(text, /Log: \/logs\/stderr\.log/);
+    assert.match(text, /Command: node scripts\/fork-sync\.mjs --apply$/m);
+  }
+  assert.match(message(0, ["--apply"]), /green.*\n.*origin now has the merge/);
+  assert.match(message(0, []), /fork main was not changed/);
+  assert.match(message(1, ["--apply", "--resume"]), /checks failed.*\n.*commits on top of it/);
+  assert.match(message(2, ["--apply"]), /conflicts are left in \/c-sync/);
+  assert.match(message(2, ["--apply-if-green"]), /merge was aborted/);
+  assert.match(message(3, ["--apply"]), /another fork-sync is running.*Start it again/);
+  assert.match(message(137, []), /CRASHED \(exit 137\)/);
 });
 
 test("the nightly reaches an idle manager the daemon lists as closed, never an archived one", () => {
