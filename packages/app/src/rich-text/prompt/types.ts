@@ -11,7 +11,8 @@ export interface PromptSnapshot {
   selection: PromptSelection;
 }
 
-export type PromptTokenKind = "file" | "command" | "skill";
+/** `attachment` is an `[Image #N]` / `[File #N]` reference to an image or file in the tray. */
+export type PromptTokenKind = "file" | "command" | "skill" | "attachment";
 
 export interface PromptToken {
   kind: PromptTokenKind;
