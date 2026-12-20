@@ -1,0 +1,10 @@
+{
+  "pr": 373,
+  "title": "feat(app): project page, one page per sidebar project",
+  "tests": [
+    "packages/app/src/project-page/model.test.ts",
+    "packages/app/src/project-page/now.test.ts",
+    "packages/protocol/src/reply-sections.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/project-page.spec.ts"]
+}

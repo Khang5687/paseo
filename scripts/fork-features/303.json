@@ -2,7 +2,7 @@
   "pr": 303,
   "title": "feat(app): save a chat before archiving it",
   "tests": [
-    "packages/server/src/server/save-before-archive/open-work.test.ts",
+    "packages/protocol/src/reply-sections.test.ts",
     "packages/server/src/server/save-before-archive/service.test.ts",
     "packages/app/src/sidebar-selection/internal/archive-selected.test.ts"
   ],
