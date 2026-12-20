@@ -69,7 +69,7 @@ function ProjectPageContent({ viewKey }: { viewKey: string }): ReactElement {
 
   return (
     <View style={styles.container} testID="project-page-screen">
-      <ProjectPageHeader title={title} projectName={project?.projectName ?? null} />
+      <ProjectPageHeader title={title} />
       {project ? (
         <ProjectPageBody project={project} />
       ) : (
@@ -81,24 +81,10 @@ function ProjectPageContent({ viewKey }: { viewKey: string }): ReactElement {
   );
 }
 
-function ProjectPageHeader({
-  title,
-  projectName,
-}: {
-  title: string;
-  projectName: string | null;
-}): ReactElement {
-  const { t } = useTranslation();
+function ProjectPageHeader({ title }: { title: string }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   if (!isCompact) return <MenuHeader title={title} />;
-  return (
-    <CompactHeader
-      navigation="back"
-      title={projectName ?? title}
-      subtitle={projectName ? t("projectPage.subtitle") : undefined}
-      testID="project-page-header"
-    />
-  );
+  return <CompactHeader navigation="back" title={title} testID="project-page-header" />;
 }
 
 function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactElement {

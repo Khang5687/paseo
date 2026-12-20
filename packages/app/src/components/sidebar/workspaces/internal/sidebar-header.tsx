@@ -382,12 +382,13 @@ function GroupHeaderWithMenu({
     if (open) setIsHovered(false);
   }, []);
   const openProjectPage = useOpenProjectPage(menu.viewKey, onBeforeCreateNavigate);
-  // The name is its own pressable, so a hold on it must open the menu the row would have opened.
-  // Web opens that menu from the browser's contextmenu event, which reaches the row by itself.
-  const handleNameLongPress = useCallback(
-    () => handleContextMenuOpenChange(true),
-    [handleContextMenuOpenChange],
-  );
+  // The name is its own pressable and takes the touch, so a hold on it must open the menu the row
+  // would have opened. A right-click still reaches the row's contextmenu handler by itself. The
+  // finger lifts over the open sheet, so its release must not click the backdrop shut.
+  const handleNameLongPress = useCallback(() => {
+    swallowTouchRelease();
+    handleContextMenuOpenChange(true);
+  }, [handleContextMenuOpenChange]);
 
   const rowStyle = useMemo(
     () => [
@@ -436,7 +437,7 @@ function GroupHeaderWithMenu({
             isArchiving={isRemoving}
             onBeforeCreateNavigate={onBeforeCreateNavigate}
             onOpenPage={openProjectPage}
-            onNameLongPress={platformIsWeb ? undefined : handleNameLongPress}
+            onNameLongPress={handleNameLongPress}
             pageTestID={`sidebar-project-name-${menu.viewKey}`}
           />
         </ContextMenuTrigger>

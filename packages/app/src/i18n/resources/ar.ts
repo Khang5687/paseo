@@ -3296,7 +3296,6 @@ export const ar: TranslationResources = {
   projectPage: {
     title: "{{project}} · صفحة المشروع",
     titleMissing: "صفحة المشروع",
-    subtitle: "صفحة المشروع",
     loading: "جارٍ التحميل…",
     missing: "هذا المشروع ليس على أي مضيف متصل.",
     noManager: "لا يوجد مدير بعد",

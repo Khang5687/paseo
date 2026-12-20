@@ -3258,7 +3258,6 @@ export const ptBR: TranslationResources = {
   projectPage: {
     title: "{{project}} · página do projeto",
     titleMissing: "Página do projeto",
-    subtitle: "página do projeto",
     loading: "Carregando…",
     missing: "Este projeto não está em nenhum host conectado.",
     noManager: "Ainda sem gerente",

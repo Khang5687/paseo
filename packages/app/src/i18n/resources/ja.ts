@@ -3245,7 +3245,6 @@ export const ja: TranslationResources = {
   projectPage: {
     title: "{{project}} · プロジェクトページ",
     titleMissing: "プロジェクトページ",
-    subtitle: "プロジェクトページ",
     loading: "読み込み中…",
     missing: "このプロジェクトは接続中のホストにありません。",
     noManager: "マネージャーはまだいません",

@@ -3308,7 +3308,6 @@ export const fr: TranslationResources = {
   projectPage: {
     title: "{{project}} · page du projet",
     titleMissing: "Page du projet",
-    subtitle: "page du projet",
     loading: "Chargement…",
     missing: "Ce projet n'est sur aucun hôte connecté.",
     noManager: "Pas encore de gestionnaire",

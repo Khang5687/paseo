@@ -3304,7 +3304,6 @@ export const ru: TranslationResources = {
   projectPage: {
     title: "{{project}} · страница проекта",
     titleMissing: "Страница проекта",
-    subtitle: "страница проекта",
     loading: "Загрузка…",
     missing: "Этого проекта нет ни на одном подключённом хосте.",
     noManager: "Менеджера пока нет",

@@ -3246,7 +3246,6 @@ export const vi: TranslationResources = {
   projectPage: {
     title: "{{project}} · trang dự án",
     titleMissing: "Trang dự án",
-    subtitle: "trang dự án",
     loading: "Đang tải…",
     missing: "Dự án này không nằm trên máy chủ nào đang kết nối.",
     noManager: "Chưa có quản lý",

@@ -42,6 +42,11 @@ same for Now.
 
 ## Check route
 
+`packages/app/e2e/browser/project-page.spec.ts` runs steps 2, 3, 5 and the Open chat tap at phone
+width with a seeded
+manager, subagent and brief, by touch (`node scripts/fork-check.mjs --pr 373 --e2e --no-static`);
+its `project-page.png` lands in `packages/app/test-results/`. By hand:
+
 1. Start a dev daemon on a spare port and web Metro (see [development.md](development.md)).
 2. Open the web app at 390×844. Open the sidebar, tap the project name in its header row.
 3. You should see the header "<project> · project page" (a back arrow on phone width), then the

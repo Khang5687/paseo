@@ -3185,7 +3185,6 @@ export const zhCN: TranslationResources = {
   projectPage: {
     title: "{{project}} · 项目页面",
     titleMissing: "项目页面",
-    subtitle: "项目页面",
     loading: "加载中…",
     missing: "此项目不在任何已连接的主机上。",
     noManager: "还没有管理者",

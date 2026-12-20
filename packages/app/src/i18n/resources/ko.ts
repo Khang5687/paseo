@@ -3242,7 +3242,6 @@ export const ko: TranslationResources = {
   projectPage: {
     title: "{{project}} · 프로젝트 페이지",
     titleMissing: "프로젝트 페이지",
-    subtitle: "프로젝트 페이지",
     loading: "불러오는 중…",
     missing: "이 프로젝트는 연결된 호스트에 없습니다.",
     noManager: "아직 매니저가 없습니다",

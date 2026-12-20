@@ -3241,7 +3241,6 @@ export const en = {
   projectPage: {
     title: "{{project}} · project page",
     titleMissing: "Project page",
-    subtitle: "project page",
     loading: "Loading…",
     missing: "This project is not on a connected host.",
     noManager: "No manager",
