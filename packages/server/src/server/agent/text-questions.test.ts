@@ -163,6 +163,25 @@ describe("pushback on a named question", () => {
     expect(remaining("Q387 không")).toEqual(["Q380", "Q386"]);
   });
 
+  it("answers a label echoed with a title that has brackets of its own", () => {
+    const box = parseTextQuestions(
+      [
+        "❓ **Q531** - **Ship #365 (tap recording) in my next build?**: ok?",
+        "❓ **Q5** - **Title (x)**: which?",
+        "❓ **Q6** - **Pick**: a or b?",
+      ].join("\n"),
+      AT,
+    );
+    const left = (message: string) => answerTextQuestions(box, message).map((q) => q.id);
+    expect(left("Q531 (Ship #365 (tap recording) in my next build?) yes: Yes: A, ship it")).toEqual(
+      ["Q5", "Q6"],
+    );
+    expect(left("Q531 [Ship [tap] in my next build?] yes")).toEqual(["Q5", "Q6"]);
+    expect(left("Q5 (Title (x)) why?")).toEqual(["Q531", "Q5", "Q6"]);
+    expect(left("Q6 (b)")).toEqual(["Q531", "Q5"]);
+    expect(left("Q6 (Pick) a")).toEqual(["Q531", "Q5"]);
+  });
+
   it("keeps the question open on the owner's pushback", () => {
     const all = ["Q380", "Q386", "Q387"];
     expect(
