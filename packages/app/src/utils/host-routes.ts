@@ -424,6 +424,11 @@ export function buildNeedsYouRoute() {
   return "/needs-you" as const;
 }
 
+/** Fork: one sidebar project's page (docs/project-page.md), keyed by the project's view key. */
+export function buildProjectPageRoute(viewKey: string) {
+  return `/project?key=${encodeURIComponent(viewKey)}` as const;
+}
+
 export function buildSpendRoute() {
   return "/spend" as const;
 }

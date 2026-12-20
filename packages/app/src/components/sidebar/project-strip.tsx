@@ -66,6 +66,7 @@ import {
   type ProjectRailButtonProps,
   useHasPluginProjectRailItems,
 } from "@/plugins/project-rail-items";
+import { useOpenProjectPage } from "@/project-page/open";
 import { useProjectIcons } from "@/projects/icons";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
@@ -1104,6 +1105,7 @@ const ProjectChip = memo(function ProjectChip({
     () => showOnlyProject(project.viewKey),
     [project.viewKey, showOnlyProject],
   );
+  const openProjectPage = useOpenProjectPage(project.viewKey, closeSidebar);
 
   return (
     <ContextMenu>
@@ -1112,13 +1114,6 @@ const ProjectChip = memo(function ProjectChip({
         accessibilityLabel={statusLabel ? `${label}, ${statusLabel}` : label}
         aria-selected={selected}
         highlightStyle={styles.chipPressed}
-        enabled={
-          canChangeIcon ||
-          moves.length > 0 ||
-          menuPages.length > 0 ||
-          waiting ||
-          hasProjectStatusChats(statusCounts)
-        }
         onPress={handlePress}
         style={[styles.chip, selected ? styles.chipSelected : null]}
         testID={`sidebar-project-chip-item-${project.viewKey}`}
@@ -1145,6 +1140,13 @@ const ProjectChip = memo(function ProjectChip({
         pages={menuPages}
         testID={`sidebar-project-chip-menu-${project.viewKey}`}
       >
+        {/* Fork (owner q543): the hold menu's first row opens the project page. */}
+        <ContextMenuItem
+          onSelect={openProjectPage}
+          testID={`sidebar-project-chip-open-page-${project.viewKey}`}
+        >
+          {t("sidebar.project.actions.openPage")}
+        </ContextMenuItem>
         <ProjectStatusChatsMenuItems
           project={project}
           onOpen={closeSidebar}
