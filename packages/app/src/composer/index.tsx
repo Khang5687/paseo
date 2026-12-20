@@ -231,6 +231,7 @@ import {
   type ClientSlashCommand,
 } from "@/client-slash-commands";
 import { appendWorkspaceFileAttachment } from "@/attachments/workspace-file";
+import { recordTap } from "@/usage-store/taps";
 import {
   resolveWorkspaceFileDrop,
   type WorkspaceFileDragPayload,
@@ -474,6 +475,7 @@ function attemptStartRealtimeVoice(args: AttemptStartRealtimeVoiceArgs): void {
   if (!voice || !isConnected || !hasAgent) return;
   if (voice.isVoiceSwitching) return;
   if (voice.isVoiceModeForAgent(serverId, agentId)) return;
+  recordTap("voice_mode_start");
   void voice.startVoice(serverId, agentId).catch((error) => {
     console.error("[Composer] Failed to start voice mode", error);
     const message = resolveErrorMessage(error);
@@ -1421,6 +1423,7 @@ function ComposerContentImpl({
 
   const addImages = useCallback(
     (images: ImageAttachment[]) => {
+      recordTap("attach");
       appendAttachments(images.map((metadata) => ({ kind: "image" as const, metadata })));
     },
     [appendAttachments],
@@ -1428,6 +1431,7 @@ function ComposerContentImpl({
 
   const addFiles = useCallback(
     (files: UserComposerAttachment[]) => {
+      recordTap("attach");
       appendAttachments(files);
     },
     [appendAttachments],
@@ -1735,6 +1739,10 @@ function ComposerContentImpl({
         result,
         outgoingAttachments,
       });
+      // A parent-managed submit is a new chat or a launch; its parent counts it.
+      if ((result === "submitted" || result === "queued") && !onSubmitMessageRef.current) {
+        recordTap("send");
+      }
       if (
         (result === "submitted" || result === "queued") &&
         outgoingAttachments.some((attachment) => attachment.kind === "image")
@@ -1998,6 +2006,7 @@ function ComposerContentImpl({
       isConnected,
     });
     if (!cancellation) return;
+    recordTap("stop_agent");
     const requestId = getHostRuntimeStore().beginAgentCancellation(serverId, targetAgentId);
     void cancellation
       .catch((error) => {

@@ -238,6 +238,7 @@ import {
 } from "./agent/script-jobs/index.js";
 import { SpendTracker, type SpendWarningEvent } from "./spend/tracker.js";
 import { resolveUsageStorePath, UsageStoreReader } from "./usage-store/reader.js";
+import { UsageTapWriter } from "./usage-store/tap-writer.js";
 import {
   formatSpendWindow,
   formatUsd,
@@ -974,6 +975,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly checkoutDiffManager: CheckoutDiffManager;
   private readonly spendTracker: SpendTracker;
   private readonly usageStore: UsageStoreReader;
+  private readonly usageTaps: UsageTapWriter;
   private readonly github: ForgeService;
   private readonly workspaceGitService: WorkspaceGitService;
   private readonly workspaceAutoName: WorkspaceAutoName;
@@ -1441,7 +1443,9 @@ export class VoiceAssistantWebSocketServer {
     void this.scriptJobs.start().catch((err) => {
       this.logger.warn({ err }, "Failed to restore script jobs");
     });
-    this.usageStore = new UsageStoreReader(resolveUsageStorePath(wsConfig.usageStorePath));
+    const usageStorePath = resolveUsageStorePath(wsConfig.usageStorePath);
+    this.usageStore = new UsageStoreReader(usageStorePath);
+    this.usageTaps = new UsageTapWriter(usageStorePath);
     // The page appears or goes on every client when the store file does, without a reconnect.
     void this.usageStore
       .watch(() => this.broadcastServerInfoUpdate())
@@ -1930,6 +1934,7 @@ export class VoiceAssistantWebSocketServer {
     this.forkUpdates.stop();
     await this.scriptJobs.close();
     this.usageStore.close();
+    this.usageTaps.close();
     await this.spendTracker.close();
     await this.connectedHosts.close();
     this.unsubscribeSpeechReadiness?.();
@@ -2595,6 +2600,7 @@ export class VoiceAssistantWebSocketServer {
       spendTracker: this.spendTracker,
       isAgentFacing: options.isAgentFacing,
       usageStore: this.usageStore,
+      usageTaps: this.usageTaps,
       directorySync: this.directorySync,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,
@@ -3458,6 +3464,9 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(usageStore): fork-only, the Agent usage page (docs/usage-page.md). True only
         // while the store file exists, so hosts without it never show the page.
         usageStore: this.usageStore.available,
+        // COMPAT(usageTaps): fork-only, taps on the Agent usage page (docs/usage-page.md). The app
+        // sends taps only to the host whose store the page reads; without the store they drop.
+        usageTaps: true,
         // COMPAT(sidebarProjectOrder): added after v0.17.6, remove gate after 2027-12-01.
         sidebarProjectOrder: true,
         // COMPAT(sidebarWorkspaceOrder): added after v0.17.6, remove gate after 2027-12-01.

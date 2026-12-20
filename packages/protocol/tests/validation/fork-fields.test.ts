@@ -373,6 +373,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.spend",
       "features.hiddenChats",
       "features.usageStore",
+      "features.usageTaps",
       "features.questionHold",
       "features.questionAnswered",
       "features.questionClose",

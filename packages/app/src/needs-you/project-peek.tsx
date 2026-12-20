@@ -14,6 +14,7 @@ import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
+import { recordTap } from "@/usage-store/taps";
 import { chatLabel, type NeedsYouChat } from "./model";
 import { useNeedsYouChats } from "./use-needs-you";
 
@@ -179,6 +180,7 @@ function PeekQuestion({
     (answer: Omit<AgentQuestionAnswer, "updatedAt">, shown: string) => {
       const client = getHostRuntimeStore().getClient(chat.serverId);
       if (!client) return;
+      recordTap("needs_you_answer");
       setSending(true);
       onSending();
       const full: AgentQuestionAnswer = { ...answer, updatedAt: Date.now() };

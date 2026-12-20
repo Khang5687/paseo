@@ -31,6 +31,7 @@ import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { formatCompactTimeAgo } from "@/utils/time";
+import { recordTap } from "@/usage-store/taps";
 import { chatLabel, type HeldQuestionsChat, type NeedsYouChat } from "./model";
 import { OwnerTodosSection } from "./owner-todos";
 import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
@@ -232,6 +233,7 @@ function NeedsYouFooter({
   );
 
   const handleSend = useCallback(() => {
+    recordTap("needs_you_answer");
     setSending(true);
     void sendEveryChat({
       chats,

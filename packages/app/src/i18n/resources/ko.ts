@@ -3770,6 +3770,7 @@ export const ko: TranslationResources = {
     tabs: {
       agents: "에이전트",
       runs: "실행",
+      taps: "탭",
     },
     periods: {
       today: "오늘",
@@ -3813,6 +3814,32 @@ export const ko: TranslationResources = {
       longest: "가장 긴 대기",
       open: "아직 대기 중",
       none: "이 기간에 기다린 에이전트가 없습니다.",
+    },
+    taps: {
+      screensHeading: "가장 많이 쓴 화면",
+      empty: "이 기간에 기록된 탭이 없습니다.",
+      hoursHeading: "시간대",
+      tapCount: "탭: {{total}}",
+      chatsHeading: "연 채팅",
+      needsUpdate: "탭을 보려면 {{host}}의 Paseo를 업데이트하세요.",
+      off: "이 기기에서 내 탭 기록이 꺼져 있습니다.",
+      privacy:
+        "화면과 버튼 이름, 횟수만 저장하고 입력한 내용은 저장하지 않습니다. 설정의 내 탭 기록에서 끌 수 있습니다.",
+      screens: {
+        chat: "채팅",
+        new_chat: "새 채팅",
+        needs_you: "확인 필요",
+        sessions: "세션",
+        settings: "설정",
+        notes: "메모",
+        schedules: "일정",
+        open_project: "프로젝트 열기",
+        saved: "저장됨",
+        spend: "지출",
+        agent_usage: "에이전트 사용량",
+        plugin: "플러그인 페이지",
+        welcome: "환영",
+      },
     },
     noStore: "사용량 저장소가 있는 연결된 호스트가 없습니다.",
     hostFailed: "{{host}}에서 사용량을 불러오지 못했습니다.",
@@ -4269,6 +4296,11 @@ export const ko: TranslationResources = {
       fileUploadLimit: {
         label: "파일 업로드 한도",
         description: "이 기기가 호스트로 보낼 수 있는 가장 큰 파일",
+      },
+      recordTaps: {
+        label: "내 탭 기록",
+        description:
+          "이 기기에서 쓰는 화면과 버튼을 세어 에이전트 사용량에 보여 줍니다. 이름과 횟수만, 텍스트는 저장하지 않습니다.",
       },
       sendPhotosInBackground: {
         label: "백그라운드에서 사진 계속 보내기",

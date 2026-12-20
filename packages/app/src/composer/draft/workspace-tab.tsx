@@ -46,6 +46,8 @@ import type { WorkspaceRef } from "@/workspace/ref";
 import { openWorkspaceChanges } from "@/workspace-tabs/open-supporting-view";
 import { useSettings } from "@/hooks/use-settings";
 import { draftCreationKey } from "@/composer/draft/creation-key";
+import type { MessagePayload } from "@/composer/types";
+import { recordTap } from "@/usage-store/taps";
 
 interface AutoSubmitConfig {
   provider: string;
@@ -505,6 +507,14 @@ export function WorkspaceDraftComposer({
         onCreated(result);
       },
     });
+  // Only the owner's own submit counts as a new chat; an auto submit below calls the flow directly.
+  const handleSubmitNewChat = useCallback(
+    (payload: MessagePayload) => {
+      recordTap("new_chat");
+      return handleCreateFromInput(payload);
+    },
+    [handleCreateFromInput],
+  );
   const isReadyForPendingAutoSubmit = Boolean(
     pendingAutoSubmit &&
     draftInput.isHydrated &&
@@ -599,7 +609,7 @@ export function WorkspaceDraftComposer({
         serverId={serverId}
         workspaceId={workspaceId}
         isPaneFocused={isPaneFocused}
-        onSubmitMessage={handleCreateFromInput}
+        onSubmitMessage={handleSubmitNewChat}
         isSubmitLoading={isSubmitting}
         blurOnSubmit={true}
         textSource={draftInput.textSource}

@@ -3775,6 +3775,7 @@ export const ja: TranslationResources = {
     tabs: {
       agents: "エージェント",
       runs: "実行",
+      taps: "タップ",
     },
     periods: {
       today: "今日",
@@ -3818,6 +3819,32 @@ export const ja: TranslationResources = {
       longest: "最も長い待ち",
       open: "未回答",
       none: "この期間にあなたを待ったエージェントはいません。",
+    },
+    taps: {
+      screensHeading: "よく使う画面",
+      empty: "この期間のタップ記録はありません。",
+      hoursHeading: "時間帯",
+      tapCount: "タップ: {{total}}",
+      chatsHeading: "開いたチャット",
+      needsUpdate: "タップを見るには {{host}} の Paseo を更新してください。",
+      off: "このデバイスでは「タップを記録」がオフです。",
+      privacy:
+        "保存するのは画面とボタンの名前と回数だけで、入力した内容は保存しません。設定の「タップを記録」でオフにできます。",
+      screens: {
+        chat: "チャット",
+        new_chat: "新しいチャット",
+        needs_you: "あなた待ち",
+        sessions: "セッション",
+        settings: "設定",
+        notes: "メモ",
+        schedules: "スケジュール",
+        open_project: "プロジェクトを開く",
+        saved: "保存済み",
+        spend: "支出",
+        agent_usage: "エージェント使用量",
+        plugin: "プラグインのページ",
+        welcome: "ようこそ",
+      },
     },
     noStore: "使用量ストアを持つ接続済みホストがありません。",
     hostFailed: "{{host}} から使用量を読み込めませんでした。",
@@ -4230,6 +4257,11 @@ export const ja: TranslationResources = {
       fileUploadLimit: {
         label: "ファイルアップロードの上限",
         description: "このデバイスがホストに送れる最大のファイルサイズ",
+      },
+      recordTaps: {
+        label: "タップを記録",
+        description:
+          "このデバイスで使う画面とボタンを数えて、エージェント使用量に表示します。名前と回数だけで、文字は保存しません。",
       },
       sendPhotosInBackground: {
         label: "写真をバックグラウンドで送信し続ける",

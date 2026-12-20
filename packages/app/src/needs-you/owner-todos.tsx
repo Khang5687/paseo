@@ -18,6 +18,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
+import { recordTap } from "@/usage-store/taps";
 import { chatLabel, type OwnerTodoRow } from "./model";
 
 /**
@@ -73,6 +74,7 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
 
   const handleDone = useCallback(() => {
     if (!client) return;
+    recordTap("todo_done");
     setMarking(true);
     client
       .markAgentTodoDone({ agentId, todoId: row.todo.id })

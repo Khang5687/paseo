@@ -49,6 +49,7 @@ import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
 import { shortenPath } from "@/utils/shorten-path";
+import { recordTap } from "@/usage-store/taps";
 import {
   commandRisk,
   formatRunDuration,
@@ -252,6 +253,7 @@ function RunDraft({ runKey, place, command, client, onClose }: RunDraftProps) {
   const run = useCallback(() => {
     const edited = draft.trim();
     if (!client || edited === "") return;
+    recordTap("command_run");
     void startDraftRun({ client, place, key: runKey, command: edited });
   }, [client, draft, runKey, place]);
   const cancel = useCallback(() => {

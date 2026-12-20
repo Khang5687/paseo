@@ -204,6 +204,7 @@ import {
 } from "./hidden-chats/session-view.js";
 import type { SpendTracker } from "./spend/tracker.js";
 import type { UsageStoreReader } from "./usage-store/reader.js";
+import type { UsageTapWriter } from "./usage-store/tap-writer.js";
 import { UsageStoreSession } from "./usage-store/session.js";
 
 import {
@@ -701,6 +702,8 @@ export interface SessionOptions {
   isAgentFacing?: () => boolean;
   /** Fork-only: reads the usage store for the Agent usage page (docs/usage-page.md). */
   usageStore?: UsageStoreReader;
+  /** Fork-only: adds the owner's taps to the usage store (docs/usage-page.md). */
+  usageTaps?: UsageTapWriter;
   /** Shared by every session so one device's reorder reaches the others. */
   sidebarSync?: SidebarSyncStore;
   filesystem?: SessionFileSystem;
@@ -1043,11 +1046,15 @@ export class Session {
     );
   }
 
-  private createUsageStoreSession(reader: UsageStoreReader | undefined): UsageStoreSession | null {
-    if (!reader) return null;
+  private createUsageStoreSession(
+    reader: UsageStoreReader | undefined,
+    taps: UsageTapWriter | undefined,
+  ): UsageStoreSession | null {
+    if (!reader || !taps) return null;
     return new UsageStoreSession({
       emit: (msg, source) => this.emitForSource(msg, source),
       reader,
+      taps,
       logger: this.sessionLogger,
     });
   }
@@ -1302,6 +1309,7 @@ export class Session {
       scriptJobs,
       spendTracker,
       usageStore,
+      usageTaps,
       sidebarSync,
       filesystem,
       scheduleService,
@@ -1430,7 +1438,7 @@ export class Session {
       isAgentFacing: this.agentFacingView.isAgentFacing,
       logger: this.sessionLogger,
     });
-    this.usageStoreSession = this.createUsageStoreSession(usageStore);
+    this.usageStoreSession = this.createUsageStoreSession(usageStore, usageTaps);
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;

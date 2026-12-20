@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { UsageStoreLimit } from "@getpaseo/protocol/usage-store/schemas";
+import type { UsageStoreLimit, UsageStoreTaps } from "@getpaseo/protocol/usage-store/schemas";
 import {
   barPercent,
   buildAccountCards,
@@ -7,6 +7,8 @@ import {
   formatDuration,
   formatTokenCount,
   summarizeRunDays,
+  summarizeTaps,
+  tapScreenKey,
   usageStoreRangeStarts,
 } from "./model";
 
@@ -122,5 +124,51 @@ describe("runs", () => {
     expect(barPercent(1, 1000)).toBe(2);
     expect(barPercent(0, 100)).toBe(0);
     expect(barPercent(5, 0)).toBe(0);
+  });
+});
+
+describe("taps", () => {
+  const period = (screens: { event: string; count: number }[], hours: number[]) => ({
+    screens,
+    hours,
+  });
+  const hours = (pairs: Record<number, number>) =>
+    Array.from({ length: 24 }, (_, hour) => pairs[hour] ?? 0);
+  const taps: UsageStoreTaps = {
+    today: period([], hours({})),
+    week: period(
+      [
+        { event: "screen_chat", count: 12 },
+        { event: "screen_needs_you", count: 4 },
+      ],
+      hours({ 9: 10, 21: 6 }),
+    ),
+    month: period([], hours({})),
+    all: period([], hours({})),
+    chatDays: [0, 3, 1, 0, 0, 7, 2].map((chats, index) => ({ startMs: index, chats })),
+  };
+
+  it("shows the period's screens and hours, and chats over the days shown", () => {
+    expect(summarizeTaps(taps, "week")).toMatchObject({
+      taps: 16,
+      maxHour: 10,
+      maxScreen: 12,
+      chats: 13,
+      maxChats: 7,
+    });
+  });
+
+  it("an empty period still has the days' chats", () => {
+    expect(summarizeTaps(taps, "today")).toMatchObject({
+      screens: [],
+      taps: 0,
+      maxScreen: 0,
+      chats: 13,
+    });
+  });
+
+  it("turns a screen name into its translation key", () => {
+    expect(tapScreenKey("screen_needs_you")).toBe("needs_you");
+    expect(tapScreenKey("send")).toBe("send");
   });
 });

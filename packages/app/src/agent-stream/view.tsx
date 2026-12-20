@@ -146,6 +146,7 @@ import { findQuestionMessageId } from "@/questions/question-lines";
 import { jumpToQuestionMessage } from "@/questions/jump";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
 import { useInstalledPlugins } from "@/plugins/registry";
+import { recordTap } from "@/usage-store/taps";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
@@ -1952,6 +1953,7 @@ export function PermissionRequestCard({
   }, [permission.request.id, resetPermissionMutation]);
   const handleResponse = useCallback(
     (response: AgentPermissionResponse) => {
+      recordTap("permission_answer");
       respondToPermission({
         agentId: permission.agentId,
         requestId: permission.request.id,

@@ -40,6 +40,7 @@ import { projectIconPlaceholderLabelFromDisplayName } from "@/utils/project-disp
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { MessagePayload } from "@/composer/types";
+import { recordTap } from "@/usage-store/taps";
 
 function toProjectIconDataUri(icon: { mimeType: string; data: string } | null): string | null {
   if (!icon) {
@@ -318,6 +319,7 @@ export function WorkspaceSetupDialog() {
 
   const handleCreateChatAgent = useCallback(
     async ({ text, attachments, cwd, spoken }: MessagePayload) => {
+      recordTap("new_chat");
       try {
         setPendingAction("chat");
         setErrorMessage(null);

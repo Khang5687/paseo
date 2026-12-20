@@ -10,6 +10,7 @@ import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
+import { recordTap } from "@/usage-store/taps";
 import { buildAnswerMessage, isQuestionAnswered } from "./answer-message";
 import { CopyAnswersButton } from "./copy-answers-button";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
@@ -145,6 +146,7 @@ function OpenQuestionsPanel({
 
   const handleSend = useCallback(() => {
     if (!client) return;
+    recordTap("questions_send");
     setSending(true);
     sendQuestionAnswers({
       client,

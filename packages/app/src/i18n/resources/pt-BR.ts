@@ -3786,6 +3786,7 @@ export const ptBR: TranslationResources = {
     tabs: {
       agents: "Agentes",
       runs: "Execuções",
+      taps: "Toques",
     },
     periods: {
       today: "Hoje",
@@ -3829,6 +3830,32 @@ export const ptBR: TranslationResources = {
       longest: "Esperas mais longas",
       open: "ainda aberta",
       none: "Nenhum agente esperou por você nestes dias.",
+    },
+    taps: {
+      screensHeading: "Telas mais usadas",
+      empty: "Nenhum toque registrado neste período.",
+      hoursHeading: "Hora do dia",
+      tapCount: "Toques: {{total}}",
+      chatsHeading: "Chats abertos",
+      needsUpdate: "Atualize o Paseo em {{host}} para ver os toques.",
+      off: "Registrar meus toques está desligado neste dispositivo.",
+      privacy:
+        "Só nomes de telas e botões com contagens são guardados, nunca o que você digita. Desligue em Configurações, em Registrar meus toques.",
+      screens: {
+        chat: "Chat",
+        new_chat: "Novo chat",
+        needs_you: "Precisa de você",
+        sessions: "Sessões",
+        settings: "Configurações",
+        notes: "Notas",
+        schedules: "Agendamentos",
+        open_project: "Abrir projeto",
+        saved: "Salvos",
+        spend: "Gastos",
+        agent_usage: "Uso de agentes",
+        plugin: "Páginas de plugins",
+        welcome: "Boas-vindas",
+      },
     },
     noStore: "Nenhum host conectado tem o registro de uso.",
     hostFailed: "Não foi possível carregar o uso de {{host}}.",
@@ -4241,6 +4268,11 @@ export const ptBR: TranslationResources = {
       fileUploadLimit: {
         label: "Limite de envio de arquivos",
         description: "O maior arquivo que este dispositivo envia para um host",
+      },
+      recordTaps: {
+        label: "Registrar meus toques",
+        description:
+          "Conta quais telas e botões você usa neste dispositivo, para Uso de agentes. Só nomes e contagens, nunca texto.",
       },
       sendPhotosInBackground: {
         label: "Continuar enviando fotos em segundo plano",
