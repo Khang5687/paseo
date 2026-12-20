@@ -194,10 +194,13 @@ if (incoming === 0) {
       `- Upstream: NOT synced, the merge conflicts (report ${syncLog}). Building without it;` +
         " resolve with `node scripts/fork-sync.mjs --apply` later.",
     );
-  } else {
+  } else if (status === 3) {
     summary.push(
-      `- Stopped: fork-sync exited ${status}${status === 3 ? " (another fork-sync is running; rerun when it ends)" : ""}. Report ${syncLog}.`,
+      `- Upstream: NOT synced, another fork-sync is running or ../paseo-sync holds sync work in` +
+        ` progress (report ${syncLog}). Building without it.`,
     );
+  } else {
+    summary.push(`- Stopped: fork-sync exited ${status}. Report ${syncLog}.`);
     finish(1);
   }
 }

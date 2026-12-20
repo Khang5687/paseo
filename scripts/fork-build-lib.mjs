@@ -246,7 +246,12 @@ export function buildMessage({ result, exitCode, summary, notifyId, prs, logDir 
  */
 export function syncOutcome(code) {
   if (code === 0) return { kind: "done", note: "main is level with upstream or merged cleanly" };
-  if (code === 3) return { kind: "skip", note: "another fork-sync is running" };
+  if (code === 3) {
+    return {
+      kind: "skip",
+      note: "another fork-sync is running, or the sync worktree holds sync work in progress",
+    };
+  }
   if (code === 1) return { kind: "notify", note: "the checks failed on the merged tree" };
   if (code === 2) return { kind: "notify", note: "the merge conflicts" };
   return { kind: "crash", note: `fork-sync exited ${code}` };
@@ -406,7 +411,7 @@ export function syncBgMessage({ code, syncArgs, reportPath, logPath, checkout, w
     );
   } else if (code === 3) {
     lines.push(
-      `Fork sync did not run (exit 3): ${note}. Nothing changed. Start it again once that one ends: ${command}`,
+      `Fork sync did not run (exit 3): ${note}. Nothing changed. The report says which and how to go on; then start it again: ${command}`,
     );
   } else {
     lines.push(

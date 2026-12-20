@@ -275,7 +275,7 @@ test("the background sync message names the exit code, its meaning, the next ste
   assert.match(message(1, ["--apply", "--resume"]), /checks failed.*\n.*commits on top of it/);
   assert.match(message(2, ["--apply"]), /conflicts are left in \/c-sync/);
   assert.match(message(2, ["--apply-if-green"]), /merge was aborted/);
-  assert.match(message(3, ["--apply"]), /another fork-sync is running.*Start it again/);
+  assert.match(message(3, ["--apply"]), /another fork-sync is running.*start it again/);
   assert.match(message(137, []), /CRASHED \(exit 137\)/);
 });
 

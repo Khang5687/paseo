@@ -20,9 +20,16 @@
 //                      to the fork tooling itself before they reach main)
 //   --no-e2e           skip the Playwright specs
 //   --worktree <path>  sync worktree (default: ../paseo-sync next to the main checkout)
+//   --discard-local    reset the sync worktree even when it holds commits or changes made by
+//                      hand (see below)
+//
+// Before it resets the sync worktree, fork-sync looks for work it did not make there: commits on
+// neither the base nor upstream beyond the HEAD fork-sync itself last left (recorded in
+// ~/.paseo-fork-sync/own-head.json), and uncommitted changes to tracked files. It refuses with
+// exit 3 instead of wiping them; finish that work with --apply --resume, or pass --discard-local.
 //
 // Exit codes: 0 up to date, all checks pass, or (--no-check) merged cleanly; 1 checks fail;
-// 2 merge conflicts; 3 another fork-sync is running.
+// 2 merge conflicts; 3 another fork-sync is running, or the sync worktree holds hand-made work.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -48,6 +55,7 @@ const { values: args } = parseArgs({
     base: { type: "string", default: "origin/main" },
     "no-e2e": { type: "boolean", default: false },
     worktree: { type: "string" },
+    "discard-local": { type: "boolean", default: false },
   },
 });
 const apply = args.apply || args["apply-if-green"];
@@ -58,6 +66,9 @@ if (args["apply-if-green"] && (args.apply || args.resume)) {
 }
 if (args["no-check"] && (apply || args.resume)) {
   throw new Error("--no-check never pushes; drop --apply/--resume.");
+}
+if (args["discard-local"] && args.resume) {
+  throw new Error("--discard-local throws the sync worktree's work away; --resume finishes it.");
 }
 
 const progress = (message) => process.stderr.write(`[fork-sync] ${message}\n`);
@@ -109,7 +120,69 @@ try {
 }
 process.on("exit", () => unlinkSync(lockPath));
 
+// The HEAD fork-sync last left in the sync worktree: base, or a merge it made (checks failed,
+// --no-check, a resumed merge). The next run may reset that; anything beyond it was made by hand.
+const ownHeadPath = path.join(reportDir, "own-head.json");
+// Set once the worktree's state is this run's own (after the reset, or a resume the person asked
+// for), so a refusal never records someone else's HEAD as fork-sync's.
+let ownsWorktree = false;
+
+function readOwnHead() {
+  if (!existsSync(ownHeadPath)) return null;
+  const state = JSON.parse(readFileSync(ownHeadPath, "utf8"));
+  if (state.worktree !== worktree) return null;
+  // A sha that no longer exists (garbage-collected) proves nothing.
+  const known = git(["rev-parse", "--verify", "--quiet", `${state.head}^{commit}`], {
+    cwd: worktree,
+    allowFail: true,
+  });
+  return known.ok ? state.head : null;
+}
+
+// Work in the sync worktree that resetting it would lose and that fork-sync did not make.
+function handWork() {
+  const dirty = git(["status", "--porcelain", "--untracked-files=no"], { cwd: worktree }).out;
+  const tips = ["HEAD"];
+  if (
+    git(["rev-parse", "--verify", "--quiet", "refs/heads/fork-sync"], {
+      cwd: worktree,
+      allowFail: true,
+    }).ok
+  ) {
+    tips.push("refs/heads/fork-sync");
+  }
+  const own = readOwnHead();
+  const commits = git(
+    ["log", "--format=%h %s", ...tips, "--not", base, args.upstream, ...(own ? [own] : [])],
+    { cwd: worktree },
+  ).out;
+  return { dirty, commits };
+}
+
+function handWorkReport({ dirty, commits }) {
+  const lines = [
+    "## Sync work in progress",
+    "",
+    `${worktree} holds work fork-sync did not make, so it was not reset. Nothing changed.`,
+  ];
+  if (commits) {
+    lines.push("", "Commits on neither fork main nor upstream:", "");
+    for (const commit of commits.split("\n")) lines.push(`- ${commit}`);
+  }
+  if (dirty) lines.push("", "Uncommitted changes:", "", "```", dirty, "```");
+  lines.push(
+    "",
+    "Finish it: commit there, then run `node scripts/fork-sync.mjs --apply --resume`.",
+    "Throw it away: rerun with `--discard-local`.",
+  );
+  return lines.join("\n");
+}
+
 function finish(code, sections) {
+  if (ownsWorktree) {
+    const head = git(["rev-parse", "HEAD"], { cwd: worktree, allowFail: true });
+    if (head.ok) writeFileSync(ownHeadPath, `${JSON.stringify({ worktree, head: head.out })}\n`);
+  }
   const stamp = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const timing = `## Timing\n\n${timer.table()}`;
   const report = `# Fork sync ${stamp}\n\n${[...sections, timing].join("\n\n")}\n`;
@@ -148,6 +221,7 @@ if (args.resume) {
   ) {
     finish(2, [`${worktree} does not contain ${args.upstream}; nothing to resume.`]);
   }
+  ownsWorktree = true;
 } else {
   if (merging) {
     finish(2, [
@@ -155,9 +229,17 @@ if (args.resume) {
         " `node scripts/fork-sync.mjs --apply --resume`, or abort it there (`git merge --abort`).",
     ]);
   }
+  if (!args["discard-local"]) {
+    const { dirty, commits } = handWork();
+    if (dirty || commits) {
+      progress(`${worktree} holds work fork-sync did not make; leaving it alone.`);
+      finish(3, [handWorkReport({ dirty, commits })]);
+    }
+  }
   git(["checkout", "--quiet", "-B", "fork-sync", base], { cwd: worktree });
   git(["reset", "--quiet", "--hard", base], { cwd: worktree });
   git(["clean", "--quiet", "-fd"], { cwd: worktree });
+  ownsWorktree = true;
 }
 
 const incoming = Number(
