@@ -116,6 +116,11 @@ test("runs a shell fence from the hover control on desktop", async ({ page }) =>
 });
 
 test("runs an untagged one-liner by tap and reattaches after reload", async ({ page }) => {
+  // React Native Web logs this for a bare string inside a View; code blocks once had one.
+  const textNodeErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().includes("Unexpected text node")) textNodeErrors.push(message.text());
+  });
   const agent = await openSeededChat(page);
   try {
     const runButtons = page.getByTestId("code-block-run");
@@ -141,6 +146,7 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
     await commandField.fill('echo "hello from $(basename "$PWD")"');
     await expect.poll(async () => (await commandBox.boundingBox())?.height).toBe(oneLine?.height);
     await shot(page, "code-run-confirm-390");
+    expect(textNodeErrors).toEqual([]);
     await card.getByTestId("code-run-confirm").click();
 
     // The run stays open while you watch it finish; its status line folds and unfolds it.
