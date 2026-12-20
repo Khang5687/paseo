@@ -3247,6 +3247,7 @@ export const ko: TranslationResources = {
     heldReason: "보류 중: {{chat}} · {{count}} · {{reason}}",
     openChat: "채팅 열기",
     answerInChat: "답변 안에서 묻고 있습니다. 채팅을 열어 답하세요.",
+    commandsWaiting: "{{commands}} 실행을 기다립니다. 할 일에서 실행하세요.",
     summary: "{{total}}개 중 {{answered}}개 답변 · 건너뛴 질문은 남습니다",
     send_one: "답변 {{count}}개 보내기",
     send_other: "답변 {{count}}개 보내기",
@@ -3262,6 +3263,7 @@ export const ko: TranslationResources = {
       gone: "이미 없는 할 일입니다",
       doneFailed: "완료로 표시하지 못했습니다",
       runLabel: "{{command}} 실행",
+      ranFailed: "{{command}} 실행됨, 종료 코드 {{code}}",
     },
     peek: {
       sent: "✓ “{{answer}}” 보냄. 다시 작업 중입니다.",

@@ -1334,6 +1334,18 @@ export const AgentOwnerTodoSchema = z.object({
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
+  // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. The last run of one of
+  // its commands that did not end with exit 0 (a clean run ticks the to-do off instead).
+  lastRun: z
+    .object({
+      /** "C19". */
+      label: z.string(),
+      exitCode: z.number(),
+      /** The run's nonce, so a second report of the same run is ignored. */
+      runId: z.string(),
+      at: z.string(),
+    })
+    .optional(),
 });
 
 export type AgentOwnerTodo = z.infer<typeof AgentOwnerTodoSchema>;
@@ -4482,6 +4494,21 @@ export const AgentTodoDoneRequestSchema = z.object({
   todoId: z.string(),
 });
 
+// COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. A Run of a to-do's
+// command ended: exit 0 ticks the to-do off like Done; any other code stays on its row. Either way
+// the chat gets `ran C19, exit <n>`.
+export const AgentTodoRanRequestSchema = z.object({
+  type: z.literal("agent.todo.ran.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  todoId: z.string(),
+  /** "C19": the command of the to-do that ran. */
+  label: z.string(),
+  exitCode: z.number(),
+  /** Unique per run; the host ignores a second report of the same run. */
+  runId: z.string(),
+});
+
 // COMPAT(questionBoxDrafts): fork, gated on `features.questionBoxDrafts`.
 export const AgentPermissionDraftSetRequestSchema = z.object({
   type: z.literal("agent.permission.draft.set.request"),
@@ -5424,6 +5451,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetRequestSchema,
   AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
+  AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   FileExplorerRequestSchema,
   FileSubscribeRequestSchema,
@@ -6199,6 +6227,10 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(ownerTodos): fork. Daemon lists the owner's to-dos from each agent's reply
         // (ownerTodos on the agent) and ticks them off (agent.todo.done). Without it, no list.
         ownerTodos: z.boolean().optional(),
+        // COMPAT(ownerTodoCommands): fork. A to-do that names a C-number command makes its chat
+        // wait (needs_input) like an open question, and a Run reports its exit code
+        // (agent.todo.ran). Without it command to-dos stay quiet and Run reports nothing.
+        ownerTodoCommands: z.boolean().optional(),
         // COMPAT(saveBeforeArchive): fork. Archive asks "save it first?" when a chat still lists
         // open Left to do (workspace.archive.get_open_work / save_and_archive, `archiveSave` on
         // the workspace). Without it, archive asks as before.
@@ -7976,6 +8008,20 @@ export const AgentTodoDoneResponseSchema = z.object({
     todoId: z.string(),
     // False when the to-do is no longer listed.
     accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTodoRanResponseSchema = z.object({
+  type: z.literal("agent.todo.ran.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    todoId: z.string(),
+    // False when the to-do or its command is no longer listed, or this run was already reported.
+    accepted: z.boolean(),
+    // True when the run ticked the to-do off (exit 0).
+    ticked: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -10595,6 +10641,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetResponseSchema,
   AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
+  AgentTodoRanResponseSchema,
   AgentPermissionDraftSetResponseSchema,
   SendAgentMessageResponseMessageSchema,
   AgentProviderSwitchResponseMessageSchema,
@@ -11289,6 +11336,7 @@ export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttent
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
 export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
+export type AgentTodoRanRequest = z.infer<typeof AgentTodoRanRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;
 export type FileExplorerResponse = z.infer<typeof FileExplorerResponseSchema>;

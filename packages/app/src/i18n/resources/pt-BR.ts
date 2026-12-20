@@ -3263,6 +3263,7 @@ export const ptBR: TranslationResources = {
     heldReason: "Em espera: {{chat}} · {{count}} · {{reason}}",
     openChat: "Abrir chat",
     answerInChat: "A pergunta está na resposta. Abra o chat para responder.",
+    commandsWaiting: "Esperando você executar {{commands}}. Execute em Suas tarefas.",
     summary: "{{answered}} de {{total}} respondidas · as puladas continuam abertas",
     send_one: "Enviar {{count}} resposta",
     send_other: "Enviar {{count}} respostas",
@@ -3278,6 +3279,7 @@ export const ptBR: TranslationResources = {
       gone: "Essa tarefa já não está mais lá",
       doneFailed: "Não foi possível marcar como feita",
       runLabel: "Executar {{command}}",
+      ranFailed: "{{command}} executado, saída {{code}}",
     },
     peek: {
       sent: "✓ “{{answer}}” enviado. Voltou a trabalhar.",

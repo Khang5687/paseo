@@ -4,13 +4,12 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Check from "lucide-react-native/icons/check";
 import Play from "lucide-react-native/icons/play";
-import type { AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
 import { CodeRunCard } from "@/code-run/card";
-import { hashCode, shellFenceCommand } from "@/code-run/command";
+import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
 import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
 import { useCodeRunStore } from "@/code-run/store";
-import { parseFenceInfo, targetServerId, type FenceRunRequest } from "@/code-run/target";
+import { targetServerId } from "@/code-run/target";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -20,6 +19,7 @@ import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store"
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
 import { chatLabel, type OwnerTodoRow } from "./model";
+import { runnableCommands, type RunnableCommand } from "./todo-runs";
 
 /**
  * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
@@ -36,25 +36,6 @@ export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): 
       ))}
     </View>
   );
-}
-
-interface RunnableCommand {
-  command: AgentOwnerTodoCommand;
-  /** What the Run card starts, as the chat's Run button reads the same block. */
-  shell: string;
-  /** The block's `host=`/`cwd=`; none runs where the chat runs. */
-  request: FenceRunRequest;
-}
-
-/** The commands Run can start: a shell block, as the chat's Run button needs. Inline ones are shell. */
-function runnableCommands(
-  commands: readonly AgentOwnerTodoCommand[] | undefined,
-): RunnableCommand[] {
-  return (commands ?? []).flatMap((command) => {
-    const info = parseFenceInfo(command.info || "bash", null);
-    const shell = shellFenceCommand(info.language, command.code);
-    return shell === null ? [] : [{ command, shell, request: info.request }];
-  });
 }
 
 function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
@@ -125,6 +106,14 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
           <Text style={styles.itemChat} numberOfLines={1}>
             {chatLabel(row)}
           </Text>
+          {row.todo.lastRun ? (
+            <Text style={styles.itemFailed} testID={`needs-you-todo-failed-${row.todo.id}`}>
+              {t("needsYou.todos.ranFailed", {
+                command: row.todo.lastRun.label,
+                code: row.todo.lastRun.exitCode,
+              })}
+            </Text>
+          ) : null}
         </PressHighlight>
         <View style={styles.actions}>
           {commands.map(({ command }) => (
@@ -216,6 +205,7 @@ function TodoRunCard({
       runKey={runKey}
       target={target}
       openTerminal={scope.openTerminal}
+      chat={scope}
       command={entry.shell}
       onClose={onClose}
     />
@@ -257,6 +247,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   itemChat: {
     color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
+  itemFailed: {
+    color: theme.colors.destructive,
     fontSize: theme.fontSize.sm,
   },
   actions: {

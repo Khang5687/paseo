@@ -3313,6 +3313,7 @@ export const fr: TranslationResources = {
     heldReason: "En attente : {{chat}} · {{count}} · {{reason}}",
     openChat: "Ouvrir le chat",
     answerInChat: "La question est dans sa réponse. Ouvrez le chat pour répondre.",
+    commandsWaiting: "Attend que vous lanciez {{commands}}. Lancez-la dans Vos tâches.",
     summary: "{{answered}} sur {{total}} répondues · les autres restent ouvertes",
     send_one: "Envoyer {{count}} réponse",
     send_other: "Envoyer {{count}} réponses",
@@ -3328,6 +3329,7 @@ export const fr: TranslationResources = {
       gone: "Cette tâche n’est plus là",
       doneFailed: "Impossible de la marquer comme faite",
       runLabel: "Exécuter {{command}}",
+      ranFailed: "{{command}} exécutée, code {{code}}",
     },
     peek: {
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",

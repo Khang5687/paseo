@@ -3309,6 +3309,7 @@ export const ru: TranslationResources = {
     heldReason: "Отложено: {{chat}} · {{count}} · {{reason}}",
     openChat: "Открыть чат",
     answerInChat: "Вопрос в его ответе. Откройте чат, чтобы ответить.",
+    commandsWaiting: "Ждёт, когда вы запустите {{commands}}. Запустите в разделе «Ваши дела».",
     summary: "Отвечено {{answered}} из {{total}} · пропущенные остаются",
     send_one: "Отправить {{count}} ответ",
     send_other: "Отправить ответы: {{count}}",
@@ -3330,6 +3331,7 @@ export const ru: TranslationResources = {
       gone: "Этого дела уже нет",
       doneFailed: "Не удалось отметить как сделанное",
       runLabel: "Запустить {{command}}",
+      ranFailed: "{{command}} запущена, код выхода {{code}}",
     },
     peek: {
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",

@@ -330,6 +330,7 @@ interface AgentState {
   attentionReason?: AgentSnapshotPayload["attentionReason"];
   awaitingAnswer?: boolean;
   openQuestions?: AgentSnapshotPayload["openQuestions"];
+  ownerTodos?: AgentSnapshotPayload["ownerTodos"];
   backgroundWork?: AgentSnapshotPayload["backgroundWork"];
   waitingOn?: number;
   background?: boolean;
@@ -382,6 +383,7 @@ function createAgent(
     attentionTimestamp: null,
     ...(input.awaitingAnswer ? { awaitingAnswer: true } : {}),
     ...(input.openQuestions ? { openQuestions: input.openQuestions } : {}),
+    ...(input.ownerTodos ? { ownerTodos: input.ownerTodos } : {}),
     archivedAt: input.archivedAt ?? null,
   } satisfies AgentSnapshotPayload;
 }
@@ -807,6 +809,28 @@ describe("WorkspaceDirectory", () => {
       openQuestions: [question("Q742", true), question("Q800", false)],
     });
     await expect(mixed.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("a to-do with a command to run needs input like a question; a plain to-do does not", async () => {
+    const plain = { id: "t1", text: "pay the invoice", listedAt: NOW };
+    const command = {
+      id: "t2",
+      text: "run C35",
+      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      listedAt: NOW,
+    };
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain] });
+    await expect(quiet.workspaceStatus()).resolves.toBe("done");
+
+    const waiting = new WorkspaceStatus();
+    waiting.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain, command] });
+    await expect(waiting.workspaceStatus()).resolves.toBe("needs_input");
+
+    const working = new WorkspaceStatus();
+    working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
+    await expect(working.workspaceStatus()).resolves.toBe("running");
   });
 
   test("a running root outranks the question its previous reply asked", async () => {

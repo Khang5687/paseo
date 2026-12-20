@@ -3250,6 +3250,8 @@ export const ja: TranslationResources = {
     heldReason: "保留中: {{chat}} · {{count}} · {{reason}}",
     openChat: "チャットを開く",
     answerInChat: "返信の中で質問しています。チャットを開いて回答してください。",
+    commandsWaiting:
+      "{{commands}} の実行を待っています。「あなたのやること」から実行してください。",
     summary: "{{total}} 件中 {{answered}} 件回答済み · スキップしたものは残ります",
     send_one: "{{count}} 件の回答を送信",
     send_other: "{{count}} 件の回答を送信",
@@ -3265,6 +3267,7 @@ export const ja: TranslationResources = {
       gone: "そのやることはもうありません",
       doneFailed: "完了にできませんでした",
       runLabel: "{{command}} を実行",
+      ranFailed: "{{command}} を実行、終了コード {{code}}",
     },
     peek: {
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",

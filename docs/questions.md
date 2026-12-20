@@ -51,7 +51,7 @@ To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mi
 
 ## Status
 
-An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked. Held questions do not count: `openQuestionCount` comes from `countUnheldQuestions`, so an agent that only holds questions is not waiting on you.
+An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked. Held questions do not count: `openQuestionCount` comes from `countUnheldQuestions`, so an agent that only holds questions is not waiting on you. A to-do that names a command waits the same way ([docs/owner-todos.md](owner-todos.md)).
 
 ## Withdrawn questions
 

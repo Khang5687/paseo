@@ -154,6 +154,7 @@ function RunnableFence({
           runKey={runKey}
           target={target}
           openTerminal={scope.openTerminal}
+          chat={scope}
           command={command}
           onClose={closeDraft}
         />

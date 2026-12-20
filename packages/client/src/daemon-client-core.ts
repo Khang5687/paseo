@@ -3448,6 +3448,24 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
+  /**
+   * Reports that a Run of a to-do's command ended. Exit 0 ticks the to-do off; the host sends the
+   * chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.
+   */
+  async reportAgentTodoRun(
+    input: { agentId: string; todoId: string; label: string; exitCode: number; runId: string },
+    requestId?: string,
+  ): Promise<{ accepted: boolean; ticked: boolean }> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.ran.response">({
+      requestId,
+      message: { type: "agent.todo.ran.request", ...input },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return { accepted: response.accepted, ticked: response.ticked };
+  }
+
   /** Shows a long script as a job on the agent's chat. Needs `features.scriptJobs`. */
   async startScriptJob(
     input: { agentId: string; name: string; logPath: string; pid?: number },

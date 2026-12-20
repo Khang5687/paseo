@@ -125,7 +125,7 @@ import {
   setQuestionAnswer,
   type QuestionChatStep,
 } from "./text-questions.js";
-import { applyReplyTodos, markTodoDone } from "./owner-todos.js";
+import { applyReplyTodos, markTodoDone, recordTodoRun, type TodoRunResult } from "./owner-todos.js";
 import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
@@ -5471,34 +5471,56 @@ export class AgentManager {
    * back.
    */
   async markOwnerTodoDone(agentId: string, todoId: string): Promise<AgentOwnerTodo | null> {
+    const marked = await this.changeOwnerTodos(agentId, (todos, done) =>
+      markTodoDone(todos, done, todoId),
+    );
+    return marked?.todo ?? null;
+  }
+
+  /**
+   * A Run of one of a to-do's commands ended (`features.ownerTodoCommands`). Exit 0 ticks it off
+   * on every device, like Done; another code stays on the row. Null when the to-do or command is
+   * no longer listed, or this run was already reported.
+   */
+  async recordOwnerTodoRun(
+    agentId: string,
+    run: { todoId: string; label: string; exitCode: number; runId: string },
+  ): Promise<TodoRunResult | null> {
+    const at = new Date().toISOString();
+    return this.changeOwnerTodos(agentId, (todos, done) =>
+      recordTodoRun(todos, done, { ...run, at }),
+    );
+  }
+
+  /** Applies one change to an agent's to-dos, live or stored, and sends the new list everywhere. */
+  private async changeOwnerTodos<T extends { todos: AgentOwnerTodo[]; done?: string[] }>(
+    agentId: string,
+    change: (todos: AgentOwnerTodo[], done: string[]) => T | null,
+  ): Promise<T | null> {
     const liveAgent = this.agents.get(agentId);
     if (liveAgent) {
-      const marked = markTodoDone(
-        liveAgent.ownerTodos ?? [],
-        liveAgent.ownerTodosDone ?? [],
-        todoId,
-      );
-      if (!marked) return null;
-      liveAgent.ownerTodos = marked.todos.length > 0 ? marked.todos : undefined;
-      liveAgent.ownerTodosDone = marked.done;
+      const changed = change(liveAgent.ownerTodos ?? [], liveAgent.ownerTodosDone ?? []);
+      if (!changed) return null;
+      liveAgent.ownerTodos = changed.todos.length > 0 ? changed.todos : undefined;
+      if (changed.done) liveAgent.ownerTodosDone = changed.done;
       await this.persistSnapshot(liveAgent);
       this.emitState(liveAgent, { persist: false });
-      return marked.todo;
+      return changed;
     }
 
     const registry = this.requireRegistry();
     const record = await registry.get(agentId);
     if (!record || record.archivedAt) return null;
-    const marked = markTodoDone(record.ownerTodos ?? [], record.ownerTodosDone ?? [], todoId);
-    if (!marked) return null;
+    const changed = change(record.ownerTodos ?? [], record.ownerTodosDone ?? []);
+    if (!changed) return null;
     const nextRecord: StoredAgentRecord = {
       ...record,
-      ownerTodos: marked.todos.length > 0 ? marked.todos : undefined,
-      ownerTodosDone: marked.done,
+      ownerTodos: changed.todos.length > 0 ? changed.todos : undefined,
+      ...(changed.done ? { ownerTodosDone: changed.done } : {}),
     };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentState(nextRecord);
-    return marked.todo;
+    return changed;
   }
 
   /**

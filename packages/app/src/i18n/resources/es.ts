@@ -3287,6 +3287,7 @@ export const es: TranslationResources = {
     heldReason: "En espera: {{chat}} · {{count}} · {{reason}}",
     openChat: "Abrir chat",
     answerInChat: "Pregunta en su respuesta. Abre el chat para responder.",
+    commandsWaiting: "Espera que ejecutes {{commands}}. Ejecútalo en Tus pendientes.",
     summary: "{{answered}} de {{total}} respondidas · las omitidas siguen abiertas",
     send_one: "Enviar {{count}} respuesta",
     send_other: "Enviar {{count}} respuestas",
@@ -3302,6 +3303,7 @@ export const es: TranslationResources = {
       gone: "Ese pendiente ya no está",
       doneFailed: "No se pudo marcar como hecho",
       runLabel: "Ejecutar {{command}}",
+      ranFailed: "{{command}} se ejecutó, salida {{code}}",
     },
     peek: {
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",
