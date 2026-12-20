@@ -189,7 +189,28 @@ export interface AppSettings {
    * screen awake while the board is open. For an iPad that stays on the desk.
    */
   startInBoard: boolean;
+  /** Fork builds (docs/control-board.md): what the control board does by itself on this device. */
+  controlBoard: ControlBoardSettings;
 }
+
+export type ControlBoardVolume = "low" | "medium" | "high";
+
+export interface ControlBoardSettings {
+  /** The chime for a new ask and the key click's sound. */
+  sound: boolean;
+  /** A short tick (and a buzz where the device can) on every key. */
+  keyClick: boolean;
+  volume: ControlBoardVolume;
+  /** How long a new ask washes the board before it settles to a breathing edge. */
+  settleMs: 180_000 | 20_000;
+}
+
+export const DEFAULT_CONTROL_BOARD_SETTINGS: ControlBoardSettings = {
+  sound: true,
+  keyClick: true,
+  volume: "medium",
+  settleMs: 180_000,
+};
 
 export type AppSettingsUpdate =
   | Partial<AppSettings>
@@ -262,6 +283,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   sendPhotosInBackground: true,
   recordTaps: true,
   startInBoard: false,
+  controlBoard: DEFAULT_CONTROL_BOARD_SETTINGS,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -421,6 +443,16 @@ const StoredAppSettingsSchema = z
     sendPhotosInBackground: z.boolean().catch(true),
     recordTaps: z.boolean().catch(true),
     startInBoard: z.boolean().catch(false),
+    controlBoard: z
+      .object({
+        sound: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sound),
+        keyClick: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.keyClick),
+        volume: z.enum(["low", "medium", "high"]).catch(DEFAULT_CONTROL_BOARD_SETTINGS.volume),
+        settleMs: z
+          .union([z.literal(180_000), z.literal(20_000)])
+          .catch(DEFAULT_CONTROL_BOARD_SETTINGS.settleMs),
+      })
+      .catch(DEFAULT_CONTROL_BOARD_SETTINGS),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

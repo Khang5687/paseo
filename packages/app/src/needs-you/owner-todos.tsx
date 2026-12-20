@@ -67,28 +67,7 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
   }, [agentId, client, row.todo.id, t, toast]);
 
   // A Run card stays open under its row; one with a run already started opens by itself.
-  const scope = useMemo<CodeRunScope>(
-    () => ({
-      serverId,
-      agentId,
-      workspaceId,
-      cwd: row.cwd,
-      messageKey: `todo:${row.todo.id}`,
-      openTerminal: (input) => {
-        // A run in the chat's own workspace lives in its terminal drawer: open the chat on it.
-        if (revealChatDrawerTerminal({ ...input, agentId })) {
-          navigateToWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
-          return;
-        }
-        navigateToWorkspace({
-          serverId: input.serverId,
-          workspaceId: input.workspaceId,
-          target: { kind: "terminal", terminalId: input.terminalId },
-        });
-      },
-    }),
-    [agentId, row.cwd, row.todo.id, serverId, workspaceId],
-  );
+  const scope = useTodoRunScope(row);
 
   return (
     <View style={styles.item} testID={`needs-you-todo-${row.todo.id}`}>
@@ -183,7 +162,38 @@ function TodoRunButton({
   );
 }
 
-function TodoRunCard({
+/**
+ * Where a to-do's Run card runs and reports: the chat's own scope, so the run is the one the
+ * chat's Run button would start and its end is reported to the chat. The board uses it too.
+ */
+export function useTodoRunScope(row: OwnerTodoRow): CodeRunScope {
+  const { serverId, workspaceId, agentId, cwd } = row;
+  const todoId = row.todo.id;
+  return useMemo<CodeRunScope>(
+    () => ({
+      serverId,
+      agentId,
+      workspaceId,
+      cwd,
+      messageKey: `todo:${todoId}`,
+      openTerminal: (input) => {
+        // A run in the chat's own workspace lives in its terminal drawer: open the chat on it.
+        if (revealChatDrawerTerminal({ ...input, agentId })) {
+          navigateToWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
+          return;
+        }
+        navigateToWorkspace({
+          serverId: input.serverId,
+          workspaceId: input.workspaceId,
+          target: { kind: "terminal", terminalId: input.terminalId },
+        });
+      },
+    }),
+    [agentId, cwd, serverId, todoId, workspaceId],
+  );
+}
+
+export function TodoRunCard({
   scope,
   entry,
   open,

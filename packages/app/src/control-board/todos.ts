@@ -1,0 +1,37 @@
+import type { OwnerTodoRow } from "@/needs-you/model";
+import { runnableCommands, type RunnableCommand } from "@/needs-you/todo-runs";
+
+// The board's To do block (docs/control-board.md, docs/owner-todos.md): the owner's to-dos from
+// every chat, the ones with a command first. Run keys show only where the chat's host takes run
+// reports (`features.ownerTodoCommands`), so a clean run can tick the row off.
+
+export interface BoardTodo {
+  row: OwnerTodoRow;
+  /** What Run can start; empty when the item names none or its host cannot take run reports. */
+  commands: RunnableCommand[];
+  /** The last run that did not end with exit 0, as "C35 ran, exit 1" shows it. */
+  failed: { label: string; exitCode: number } | null;
+}
+
+export function buildBoardTodos(
+  rows: readonly OwnerTodoRow[],
+  hostRunsCommands: (serverId: string) => boolean,
+): BoardTodo[] {
+  const todos = rows.map((row) => ({
+    row,
+    commands: hostRunsCommands(row.serverId) ? runnableCommands(row.todo.commands) : [],
+    failed: row.todo.lastRun
+      ? { label: row.todo.lastRun.label, exitCode: row.todo.lastRun.exitCode }
+      : null,
+  }));
+  // Stable: each group keeps the order the rows came in, the one listed longest ago first.
+  return [
+    ...todos.filter((todo) => todo.commands.length > 0),
+    ...todos.filter((todo) => todo.commands.length === 0),
+  ];
+}
+
+/** The first line of a command, for the row's mono line. */
+export function commandPreview(code: string): string {
+  return code.split("\n").find((line) => line.trim().length > 0) ?? "";
+}

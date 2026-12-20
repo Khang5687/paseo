@@ -1,6 +1,7 @@
-import type { ReactElement, ReactNode } from "react";
+import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useIndicatorMotion } from "@/components/indicator-motion";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BOARD } from "./board-colors";
 
@@ -91,20 +92,38 @@ export function Readout({
   );
 }
 
-/** A count behind a lens: dark at zero, lit in its colour otherwise. */
+/** Lit half the time while `flashing`: a second a beat, two with reduce motion. */
+function useFlashDim(flashing: boolean): boolean {
+  const motion = useIndicatorMotion();
+  const [dim, setDim] = useState(false);
+  const period = motion === "resting" ? 1000 : 500;
+  useEffect(() => {
+    setDim(false);
+    if (!flashing) return;
+    const timer = setInterval(() => setDim((current) => !current), period);
+    return () => clearInterval(timer);
+  }, [flashing, period]);
+  return flashing && dim;
+}
+
+/** A count behind a lens: dark at zero, lit in its colour otherwise; it can flash. */
 export function Annunciator({
   count,
   label,
   tone,
+  flashing = false,
   testID,
 }: {
   count: number;
   label: string;
   tone: "ask" | "green";
+  /** Flashes the lit lens, as the Need you lamp does from a new ask until the board is touched. */
+  flashing?: boolean;
   testID?: string;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const lit = count > 0;
+  const dim = useFlashDim(flashing && lit);
   const toneText = tone === "ask" ? styles.litAskText : styles.litGreenText;
   const litText = lit ? toneText : null;
   return (
@@ -117,12 +136,14 @@ export function Annunciator({
       ]}
       testID={testID}
       accessibilityLabel={`${label}: ${count}`}
+      dataSet={flashing && lit ? FLASHING_DATASET : undefined}
     >
       <View
         style={[
           styles.lens,
           lit && tone === "ask" ? styles.lensAsk : null,
           lit && tone === "green" ? styles.lensGreen : null,
+          dim ? styles.lensDim : null,
         ]}
       >
         <Text
@@ -163,6 +184,7 @@ export function HostChip({ label, small = false }: { label: string; small?: bool
   );
 }
 
+const FLASHING_DATASET = { flashing: "true" };
 const SCREW = 7;
 const SCREW_INSET = 5;
 
@@ -272,6 +294,9 @@ const styles = StyleSheet.create((theme) => ({
   lensAsk: {
     backgroundColor: theme.colors.signature,
     boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
+  },
+  lensDim: {
+    opacity: 0.32,
   },
   lensGreen: {
     backgroundColor: BOARD.greenLens,
