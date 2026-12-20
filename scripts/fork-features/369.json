@@ -1,0 +1,5 @@
+{
+  "pr": 369,
+  "title": "fix(server): an answer whose question title has brackets inside closes the question",
+  "tests": ["packages/server/src/server/agent/text-questions.test.ts"]
+}
