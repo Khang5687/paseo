@@ -5,7 +5,7 @@ import ChevronsRight from "lucide-react-native/icons/chevrons-right";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import Inbox from "lucide-react-native/icons/inbox";
-import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
+import Joystick from "lucide-react-native/icons/joystick";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import {
   memo,
@@ -115,7 +115,7 @@ const ThemedChevronsLeft = withUnistyles(ChevronsLeft);
 const ThemedChevronsRight = withUnistyles(ChevronsRight);
 const ThemedGripVertical = withUnistyles(GripVertical);
 const ThemedInbox = withUnistyles(Inbox);
-const ThemedLayoutDashboard = withUnistyles(LayoutDashboard);
+const ThemedJoystick = withUnistyles(Joystick);
 const allIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 /** Hover state for the docs/hover.md pattern: the outer View listens, the inner press is separate. */
@@ -614,7 +614,7 @@ function RailBoardButton({ open }: { open: boolean }) {
           testID="sidebar-project-rail-board"
         >
           <View style={styles.railAllIcon}>
-            <ThemedLayoutDashboard size={16} uniProps={allIconMapping} />
+            <ThemedJoystick size={16} uniProps={allIconMapping} />
           </View>
           {open ? (
             <Text style={styles.railRowText} numberOfLines={1}>
@@ -748,7 +748,7 @@ function BoardChip() {
       style={styles.chip}
       testID="sidebar-project-chip-board"
     >
-      <ThemedLayoutDashboard size={14} uniProps={allIconMapping} />
+      <ThemedJoystick size={14} uniProps={allIconMapping} />
       <Text style={styles.chipText}>{t("board.title")}</Text>
     </PressHighlight>
   );

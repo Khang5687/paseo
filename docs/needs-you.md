@@ -33,7 +33,9 @@ for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks som
 The footer's Send goes to every chat at once. Each agent with at least one answered card gets one
 message with only its own answer lines, the same message the composer's questions bar sends
 (`sendQuestionAnswers` in `packages/app/src/questions/send-answers.ts`). Skipped cards stay open
-on the page and in the chat. A chat that fails keeps its answers and the others still go.
+on the page and in the chat. A chat that fails keeps its answers and the others still go. The send
+lives in `packages/app/src/needs-you/send-every-chat.ts`, shared with the
+[control board](control-board.md).
 
 Copy answers, left of Send, copies those lines without sending: each chat's lines under a header line with the chat's heading on the page (`project › chat`), in page order, a blank line between chats (`buildCopyAnswersText`). Questions stay open. Details in [docs/questions.md](questions.md#the-questions-bar).
 
