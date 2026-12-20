@@ -68,6 +68,7 @@ import {
   type CodeRunClient,
 } from "./runner";
 import { useCodeRunComposerInsert, type CodeRunScope } from "./scope";
+import { reportTodoRun } from "@/needs-you/todo-runs";
 import { targetServerId, type CodeRunTarget, type RunPlace } from "./target";
 import { resolveRunWorkspace, RunWorkspaceError, type RunWorkspaceClient } from "./workspace";
 import {
@@ -110,13 +111,22 @@ interface CodeRunCardProps {
   /** The host and folder the fence runs in; a tagged fence can name another host. */
   target: CodeRunTarget;
   openTerminal: CodeRunScope["openTerminal"];
+  /** The chat the command came from: a finished run of one of its to-dos' commands reports there. */
+  chat: Pick<CodeRunScope, "serverId" | "agentId">;
   command: string;
   /** Called after the card's run is forgotten, so the fence can fold the card away. */
   onClose: () => void;
 }
 
 /** Inline card under a shell fence: confirm the command, then follow and answer its run. */
-export function CodeRunCard({ runKey, target, openTerminal, command, onClose }: CodeRunCardProps) {
+export function CodeRunCard({
+  runKey,
+  target,
+  openTerminal,
+  chat,
+  command,
+  onClose,
+}: CodeRunCardProps) {
   const record = useCodeRunStore((state) => state.records[runKey]);
   const serverId = targetServerId(target);
   const client = useSessionStore((state) =>
@@ -128,6 +138,7 @@ export function CodeRunCard({ runKey, target, openTerminal, command, onClose }: 
       <RunSession
         runKey={runKey}
         serverId={serverId}
+        chat={chat}
         openTerminal={openTerminal}
         record={record}
         client={client}
@@ -325,6 +336,7 @@ interface RunSessionProps {
   runKey: string;
   /** The host the run's terminal lives on, which may not be the chat's. */
   serverId: string;
+  chat: Pick<CodeRunScope, "serverId" | "agentId">;
   openTerminal: CodeRunScope["openTerminal"];
   record: CodeRunRecord;
   client: CodeRunClient | null;
@@ -336,6 +348,7 @@ type CloseState = { kind: "idle" } | { kind: "closing" } | { kind: "failed" };
 function RunSession({
   runKey,
   serverId,
+  chat,
   openTerminal: openWorkspaceTerminal,
   record,
   client,
@@ -353,7 +366,7 @@ function RunSession({
   const lines = outputLines(live);
   const screen = live?.kind === "output" && live.screen === true;
   const secretInput = live?.kind === "output" ? live.secretInput : undefined;
-  useRunObservation({ runKey, serverId, record, client, enabled: !terminalClosed });
+  useRunObservation({ runKey, serverId, chat, record, client, enabled: !terminalClosed });
 
   const openTerminal = useCallback(() => {
     openWorkspaceTerminal({
@@ -758,18 +771,20 @@ function AnswerField({ prompt, onAnswer }: AnswerFieldProps) {
 function useRunObservation(input: {
   runKey: string;
   serverId: string;
+  chat: Pick<CodeRunScope, "serverId" | "agentId">;
   record: CodeRunRecord;
   client: CodeRunClient | null;
   enabled: boolean;
 }) {
-  const { runKey, serverId, record, client, enabled } = input;
+  const { runKey, serverId, chat, record, client, enabled } = input;
   const appVisible = useAppVisible();
   const panelActive = useRetainedPanelActive();
   const connected = useHostRuntimeIsConnected(serverId);
   const liveRestore = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.["terminal-restore-modes"] === true,
   );
-  const { terminalId, nonce, startedAt } = record;
+  const { terminalId, nonce, startedAt, command } = record;
+  const { serverId: chatServerId, agentId } = chat;
   const active = enabled && appVisible && panelActive && connected && client !== null;
   useEffect(() => {
     if (!active || !client) return;
@@ -778,9 +793,23 @@ function useRunObservation(input: {
       key: runKey,
       record: { terminalId, nonce, startedAt },
       liveRestore,
-      onFinish: signalFinish,
+      onFinish: (exitCode) => {
+        signalFinish(exitCode);
+        reportTodoRun({ serverId: chatServerId, agentId, command, exitCode, runId: nonce });
+      },
     });
-  }, [active, client, liveRestore, nonce, runKey, startedAt, terminalId]);
+  }, [
+    active,
+    agentId,
+    chatServerId,
+    client,
+    command,
+    liveRestore,
+    nonce,
+    runKey,
+    startedAt,
+    terminalId,
+  ]);
 }
 
 function signalFinish(exitCode: number) {

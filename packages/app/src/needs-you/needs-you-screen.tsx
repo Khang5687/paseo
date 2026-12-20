@@ -205,7 +205,14 @@ function NeedsYouChatSection({
       {chat.permissions.map((permission) => (
         <PermissionRequestCard key={permission.key} permission={permission} client={client} />
       ))}
-      {hasCards ? null : <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>}
+      {chat.waitingCommands.length > 0 ? (
+        <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>
+          {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+        </Text>
+      ) : null}
+      {hasCards || chat.waitingCommands.length > 0 ? null : (
+        <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>
+      )}
     </View>
   );
 }

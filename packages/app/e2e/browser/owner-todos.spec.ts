@@ -2,10 +2,11 @@ import type { Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
-// Your to-dos (owner decisions Q277, Q278): the owner's own items from the `Left to do` section of
-// every chat show on Needs you under the questions, with Run for the commands they name and Done.
-// Done ticks one off on every device and tells the chat "done: <item>". To-dos never add to the
-// purple count. See docs/owner-todos.md.
+// Your to-dos (owner decisions Q277, Q278, Q532, Q533): the owner's own items from the `Left to do`
+// section of every chat show on Needs you under the questions, with Run for the commands they name
+// and Done. An item that names a command waits like a question: it adds 1 to the purple count. A
+// Run that ends with exit 0 ticks it off on every device and tells the chat "ran C1, exit 0"; Done
+// ticks any item off and tells the chat "done: <item>". See docs/owner-todos.md.
 
 const TODO_REPLY = [
   "The demo page is ready.",
@@ -40,7 +41,7 @@ async function seedTodoChat(prefix: string) {
     repoPrefix: prefix,
     title: "Demo page",
     initialPrompt: "Build the demo page.",
-    featureValues: { mockAssistantResponses: [TODO_REPLY, ACK_REPLY] },
+    featureValues: { mockAssistantResponses: [TODO_REPLY, ACK_REPLY, ACK_REPLY] },
   });
   await workspace.client.waitForFinish(workspace.agentId, 30_000);
   const cleanup = async () => {
@@ -56,14 +57,15 @@ function todoRow(page: Page, text: string) {
   });
 }
 
-// Run on the item that names C1 opens the chat's Run card under the row; its Run starts it.
+// Run on the item that names C1 opens the chat's Run card under the row; its Run starts it. The
+// clean exit ticks the item off, so its row (and the card under it) goes away.
 async function runC1(page: Page, press: "tap" | "click") {
   const section = page.getByTestId("needs-you-todos");
   await section.getByTestId(/^needs-you-todo-run-t[0-9a-f]+-C1$/)[press]();
   const card = section.getByTestId("code-run-card");
   await card.getByTestId("code-run-confirm")[press]();
-  await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
-  await expect(card.getByTestId("code-run-output")).toContainText("hello-from-todos");
+  await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
+  await expect(section).not.toContainText("run C1 (prints a hello line)");
 }
 
 test.describe("phone width", () => {
@@ -79,10 +81,17 @@ test.describe("phone width", () => {
         timeout: 30_000,
       });
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-      // To-dos are not questions: nothing is counted.
-      await expect(page.getByTestId("sidebar-needs-you-count")).toHaveCount(0);
-      await page.getByTestId("sidebar-project-chip-needs-you").tap();
+      // The item that names C1 waits like a question; the two plain items add nothing.
+      const chip = page.getByTestId("sidebar-project-chip-needs-you");
+      await expect(chip.getByTestId("sidebar-needs-you-chip-count")).toHaveText("1", {
+        timeout: 30_000,
+      });
+      await chip.tap();
 
+      await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
+        "Waiting on you to run C1",
+        { timeout: 30_000 },
+      );
       const section = page.getByTestId("needs-you-todos");
       await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
       await expect(section).toContainText("answer Q277 from the demo page");
@@ -104,13 +113,16 @@ test.describe("phone width", () => {
         .getByTestId(/^needs-you-todo-done-/)
         .tap();
       await expect(page.getByText("Done on all your devices · chat told")).toBeVisible();
-      await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
+      await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
       await expect(section).not.toContainText("install the phone app by hand once");
       await page.screenshot({ path: test.info().outputPath("owner-todos-done-phone.png") });
 
-      // The chat got the line, and its next reply (no `Left to do`) did not bring the item back.
+      // The chat got both lines, and its next replies (no `Left to do`) did not bring them back.
       await workspace.client.waitForFinish(workspace.agentId, 30_000);
       await section.getByText("answer Q277 from the demo page").tap();
+      await expect(page.getByText("ran C1, exit 0", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
       await expect(
         page.getByText("done: install the phone app by hand once", { exact: true }),
       ).toBeVisible({ timeout: 30_000 });
@@ -127,22 +139,35 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
     await openAgentRoute(page, workspace);
     const rail = page.getByTestId("sidebar-project-rail-needs-you");
     await expect(rail).toBeVisible({ timeout: 30_000 });
-    await expect(rail.getByTestId("sidebar-needs-you-count")).toHaveCount(0);
+    // The item that names C1 waits like a question.
+    await expect(rail.getByTestId("sidebar-needs-you-count")).toHaveText("1", { timeout: 30_000 });
     await rail.click();
 
     const section = page.getByTestId("needs-you-todos");
     await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
+    await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
+      "Waiting on you to run C1",
+    );
     await page.screenshot({ path: test.info().outputPath("owner-todos-desktop.png") });
 
     await runC1(page, "click");
+    await expect(rail.getByTestId("sidebar-needs-you-count")).toHaveCount(0, { timeout: 30_000 });
     await page.screenshot({ path: test.info().outputPath("owner-todos-ran-desktop.png") });
 
     await todoRow(page, "answer Q277 from the demo page")
       .getByTestId(/^needs-you-todo-done-/)
       .click();
-    await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
+    await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
     await expect(section).not.toContainText("answer Q277 from the demo page");
     await page.screenshot({ path: test.info().outputPath("owner-todos-done-desktop.png") });
+
+    // The chat got the run's line.
+    await workspace.client.waitForFinish(workspace.agentId, 30_000);
+    await section.getByText("install the phone app by hand once").click();
+    await expect(page.getByText("ran C1, exit 0", { exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await page.screenshot({ path: test.info().outputPath("owner-todos-chat-desktop.png") });
   } finally {
     await cleanup();
   }

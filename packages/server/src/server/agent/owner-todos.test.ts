@@ -5,6 +5,7 @@ import {
   markTodoDone,
   parseOwnerTodoTexts,
   parseReplyCommands,
+  recordTodoRun,
 } from "./owner-todos.js";
 
 const REPLY = [
@@ -157,5 +158,63 @@ describe("applyReplyTodos", () => {
 
   it("refuses to tick off an item that is not listed", async () => {
     expect(markTodoDone((await apply(REPLY)) ?? [], [], "t000000000000")).toBeNull();
+  });
+});
+
+describe("recordTodoRun", () => {
+  const RUN_REPLY = [
+    "C35: deletes the leftover folder",
+    "```bash",
+    "rm -rf ~/tmp/old",
+    "```",
+    "",
+    "Left to do:",
+    "- **You:**",
+    "  - run C35",
+    "  - pay the invoice",
+  ].join("\n");
+
+  it("ticks the to-do off on exit 0, like Done, so a later reply does not bring it back", async () => {
+    const todos = (await apply(RUN_REPLY)) ?? [];
+    const result = recordTodoRun(todos, [], {
+      todoId: todos[0].id,
+      label: "C35",
+      exitCode: 0,
+      runId: "run-1",
+      at: LATER,
+    });
+    expect(result?.kind).toBe("ticked");
+    expect(result?.todos.map((todo) => todo.text)).toEqual(["pay the invoice"]);
+    const done = result?.kind === "ticked" ? result.done : [];
+    const next = await apply(RUN_REPLY, { previous: result?.todos, done });
+    expect(next?.map((todo) => todo.text)).toEqual(["pay the invoice"]);
+  });
+
+  it("keeps the to-do with its exit code on a failed run, through the next reply", async () => {
+    const todos = (await apply(RUN_REPLY)) ?? [];
+    const run = { todoId: todos[0].id, label: "c35", exitCode: 2, runId: "run-1", at: LATER };
+    const result = recordTodoRun(todos, [], run);
+    expect(result?.kind).toBe("failed");
+    expect(result?.todos.map((todo) => todo.text)).toEqual(["run C35", "pay the invoice"]);
+    expect(result?.todos[0].lastRun).toEqual({
+      label: "C35",
+      exitCode: 2,
+      runId: "run-1",
+      at: LATER,
+    });
+    // A second device reporting the same run changes nothing.
+    expect(recordTodoRun(result?.todos ?? [], [], run)).toBeNull();
+    const next = await apply(RUN_REPLY, { previous: result?.todos });
+    expect(next?.[0].lastRun?.exitCode).toBe(2);
+    // A rerun that succeeds still ticks it off.
+    const rerun = recordTodoRun(next ?? [], [], { ...run, exitCode: 0, runId: "run-2" });
+    expect(rerun?.kind).toBe("ticked");
+  });
+
+  it("ignores a run of a command the to-do does not name, or a to-do no longer listed", async () => {
+    const todos = (await apply(RUN_REPLY)) ?? [];
+    const run = { todoId: todos[1].id, label: "C35", exitCode: 0, runId: "run-1", at: LATER };
+    expect(recordTodoRun(todos, [], run)).toBeNull();
+    expect(recordTodoRun(todos, [], { ...run, todoId: "t000000000000" })).toBeNull();
   });
 });

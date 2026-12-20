@@ -4532,6 +4532,8 @@ export class Session {
         return this.handleAgentQuestionCloseRequest(msg);
       case "agent.todo.done.request":
         return this.handleAgentTodoDoneRequest(msg);
+      case "agent.todo.ran.request":
+        return this.handleAgentTodoRanRequest(msg);
       case "agent.permission.draft.set.request":
         return this.handleAgentPermissionDraftSetRequest(msg);
       default:
@@ -12797,21 +12799,61 @@ export class Session {
         respond(agentId, false, null);
         return;
       }
-      const text = `done: ${todo.text}`;
-      await this.prepareAgentMessage(agentId, text);
-      const receipt = await this.agentMessages.enqueue({
-        recipientId: agentId,
-        text,
-        activeTurnBehavior: "queue",
-        clearPendingPermissions: false,
-      });
-      void receipt.dispatched.catch((error) => {
-        this.handleAgentRunError(agentId, error, "Failed to send to-do done message");
-      });
+      await this.queueTodoMessage(agentId, `done: ${todo.text}`);
       respond(agentId, true, null);
     } catch (error) {
       respond(agentId, false, error instanceof Error ? error.message : String(error));
     }
+  }
+
+  /**
+   * A Run of a to-do's command ended. Exit 0 ticks the to-do off like Done; another code stays on
+   * its row. Either way the chat hears `ran C19, exit <n>`, once per run.
+   */
+  private async handleAgentTodoRanRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.ran.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, accepted: boolean, ticked: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.todo.ran.response",
+        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, ticked, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    try {
+      const result = await this.agentManager.recordOwnerTodoRun(agentId, {
+        todoId: msg.todoId,
+        label: msg.label,
+        exitCode: msg.exitCode,
+        runId: msg.runId,
+      });
+      if (!result) {
+        respond(agentId, false, false, null);
+        return;
+      }
+      await this.queueTodoMessage(agentId, `ran ${msg.label.toUpperCase()}, exit ${msg.exitCode}`);
+      respond(agentId, true, result.kind === "ticked", null);
+    } catch (error) {
+      respond(agentId, false, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** Tells the chat what the owner did with a to-do, after any turn in progress. */
+  private async queueTodoMessage(agentId: string, text: string): Promise<void> {
+    await this.prepareAgentMessage(agentId, text);
+    const receipt = await this.agentMessages.enqueue({
+      recipientId: agentId,
+      text,
+      activeTurnBehavior: "queue",
+      clearPendingPermissions: false,
+    });
+    void receipt.dispatched.catch((error) => {
+      this.handleAgentRunError(agentId, error, "Failed to send to-do message");
+    });
   }
 
   private async handleAgentPermissionDraftSetRequest(

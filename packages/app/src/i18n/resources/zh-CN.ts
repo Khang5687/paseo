@@ -3190,6 +3190,7 @@ export const zhCN: TranslationResources = {
     heldReason: "已搁置：{{chat}} · {{count}} · {{reason}}",
     openChat: "打开对话",
     answerInChat: "问题在它的回复里。打开对话来回答。",
+    commandsWaiting: "等你运行 {{commands}}。在你的待办里运行。",
     summary: "已回答 {{answered}}/{{total}} · 跳过的问题保留",
     send_one: "发送 {{count}} 个回答",
     send_other: "发送 {{count}} 个回答",
@@ -3205,6 +3206,7 @@ export const zhCN: TranslationResources = {
       gone: "这条待办已不在了",
       doneFailed: "无法标记为完成",
       runLabel: "运行 {{command}}",
+      ranFailed: "已运行 {{command}}，退出码 {{code}}",
     },
     peek: {
       sent: "✓ 已发送“{{answer}}”。它已重新开始工作。",

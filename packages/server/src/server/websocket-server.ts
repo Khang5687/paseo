@@ -3439,6 +3439,8 @@ export class VoiceAssistantWebSocketServer {
         questionClose: true,
         // COMPAT(ownerTodos): fork, the owner's to-dos from agent replies, ticked off with Done.
         ownerTodos: true,
+        // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.
+        ownerTodoCommands: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
         // COMPAT(sideTopics): fork-only, "By the way" side topics (docs/by-the-way.md).

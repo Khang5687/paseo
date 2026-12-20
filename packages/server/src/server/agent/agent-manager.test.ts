@@ -8757,6 +8757,12 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
     "run C19",
   ]);
 
+  // A failed Run of its command keeps the to-do, with the exit code, on every device.
+  const failedRun = { todoId: command!.id, label: "C19", exitCode: 1, runId: "run-1" };
+  expect((await manager.recordOwnerTodoRun(snapshot.id, failedRun))?.kind).toBe("failed");
+  expect(await manager.recordOwnerTodoRun(snapshot.id, failedRun)).toBeNull();
+  expect((await storage.get(snapshot.id))?.ownerTodos?.[0]?.lastRun?.exitCode).toBe(1);
+
   // The next reply still lists the paid invoice; it stays ticked off. The command it no longer
   // repeats keeps its block from the earlier reply.
   replies.push(
@@ -8769,13 +8775,21 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
     "rm -rf ~/tmp/old",
   );
 
+  // A clean rerun ticks it off like Done.
+  const cleanRun = { ...failedRun, exitCode: 0, runId: "run-2" };
+  expect((await manager.recordOwnerTodoRun(snapshot.id, cleanRun))?.kind).toBe("ticked");
+  expect(todoTexts()).toEqual(["test voice"]);
+
   // The newest reply replaces the list.
   replies.push("Left to do: nothing left.");
   await send("ok");
   await manager.flush();
   expect(todoTexts()).toEqual([]);
   expect((await storage.get(snapshot.id))?.ownerTodos).toBeUndefined();
-  expect((await storage.get(snapshot.id))?.ownerTodosDone).toEqual(["pay the maddisons invoice"]);
+  expect((await storage.get(snapshot.id))?.ownerTodosDone).toEqual([
+    "pay the maddisons invoice",
+    "run c19",
+  ]);
 });
 
 test("a reply's ✖️ lines withdraw its own open questions on every surface", async () => {

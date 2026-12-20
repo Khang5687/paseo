@@ -5,9 +5,17 @@ the end of every chat, on every host. It sits under the questions and above the 
 lines. Each row has the item, the chat it came from (`project › chat`), a Run button for each
 command the item names, and Done.
 
-To-dos never make a chat wait. They do not add to the purple count and never set `needs_input`;
-the count shows only on the section header ("Your to-dos · 3"). The section is hidden when it is
-empty.
+A to-do that names a C-number command (it has a Run button) waits on you like an open ❓ question:
+its chat's dot turns to `needs_input` (purple by default) and it adds to the purple count until a
+Run ends with exit 0 or you tap Done. A to-do with no command never makes a chat wait; it shows
+only in the section header's number ("Your to-dos · 3"). The section is hidden when it is empty.
+
+The host decides the wait, in the same place it counts open questions: `deriveAgentStateBucket`
+takes `waitingCommandCount` (`countWaitingCommandTodos` in
+`packages/protocol/src/owner-todo-commands.ts`), and `workspace-directory.ts` feeds it from each
+chat's `ownerTodos`. The sidebar dot, the purple count, Needs you and the rail peek all read the
+status that produces, so they never disagree. Like questions, a running turn shows as running, and
+a hidden (`background`) chat never waits.
 
 ## What counts as a to-do
 
@@ -48,10 +56,33 @@ Done calls `agent.todo.done.request` on the chat's host. The daemon drops the it
 list, remembers its words as done, and queues the user message `done: <item text>` in the chat, so
 the agent knows. Every device gets the new list through the agent snapshot, so the row goes away
 everywhere. A later reply that still lists the same words (case and punctuation ignored) does not
-bring it back. The chat remembers the last 200 done items.
+bring it back. The chat remembers the last 200 done items. Done is how you tick off a command you
+ran somewhere else.
 
-The app gates the whole section on `server_info.features.ownerTodos`; a host without it lists
-nothing.
+## A Run ticks it off
+
+When a Run card sees its command end, the app that watched it calls `agent.todo.ran.request` on
+the chat's host with the to-do, the C-number, the exit code and the run's nonce
+(`packages/app/src/needs-you/todo-runs.ts`). It counts from the to-do row's Run and from the chat's
+own Run button on the same block: the app matches the shell text the card ran against the to-do's
+commands. A command you edited in the card before running matches nothing.
+
+- Exit 0 takes the Done path: the item leaves the list on every device and stays done. The chat
+  gets `ran C19, exit 0`.
+- Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
+  time); the row shows "C19 ran, exit 1" in red. The chat gets `ran C19, exit 1`. A rerun that ends
+  with 0 ticks it off.
+- The host ignores a second report with the same nonce, so two devices watching one run send the
+  chat one line.
+
+The exit code comes from the Run card, which reads the status line the run prints into its
+terminal. The device that started the run reports it, whichever host the command ran on; a run
+whose card is never on screen again before the terminal closes is not reported, and you tick it off
+with Done.
+
+The app gates the whole section on `server_info.features.ownerTodos`, and the command wait, the
+`lastRun` line and the run report on `features.ownerTodoCommands`. A host without the second keeps
+command to-dos quiet, as before.
 
 ## Check it again
 
@@ -60,9 +91,13 @@ nothing.
 2. Start a chat whose reply ends with a `Left to do` section holding a `You` bullet and a `C1:`
    line with a bash block. `packages/app/e2e/browser/owner-todos.spec.ts` seeds one through the mock
    provider.
-3. Open Needs you by tapping the button above **All** (or the first chip at phone width).
-   You should see "Your to-dos · N", one row per item, Run on the item that names `C1`.
-4. Tap Run, then Run in the card: it shows the exit code. Tap Done: the toast says "Done on all
-   your devices · chat told", the row goes, and the chat shows the user line `done: <item>`.
+3. The purple count on the button above **All** (or the first chip at phone width) shows 1: the
+   item that names `C1`. Plain items add nothing.
+4. Open Needs you by tapping that button. The chat is listed with "Waiting on you to run C1", and
+   "Your to-dos · N" has one row per item, Run on the item that names `C1`.
+5. Tap Run, then Run in the card. On exit 0 the row goes, the count drops, and the chat shows the
+   user line `ran C1, exit 0`. A command that exits non-zero keeps its row with "C1 ran, exit N".
+6. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
+   and the chat shows `done: <item>`.
 
 The spec runs at desktop width and at 390×844. Screenshots land in `test-results/`.

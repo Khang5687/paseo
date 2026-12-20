@@ -21,6 +21,7 @@ import {
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
+import { countWaitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { projectSnoozeField } from "./project-snooze.js";
 import { expandUserPath, isSameOrDescendantPath } from "./path-utils.js";
@@ -823,6 +824,7 @@ export class WorkspaceDirectory {
         attentionReason: agent.attentionReason ?? null,
         awaitingAnswer: agent.awaitingAnswer,
         openQuestionCount: countUnheldQuestions(agent.openQuestions),
+        waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
         backgroundWork: agent.backgroundWork,
         waitingOn: agent.waitingOn,
       });
@@ -967,6 +969,7 @@ export class WorkspaceDirectory {
           attentionReason: agent.attentionReason ?? null,
           awaitingAnswer: agent.awaitingAnswer,
           openQuestionCount: countUnheldQuestions(agent.openQuestions),
+          waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
           backgroundWork: agent.backgroundWork,
           waitingOn: agent.waitingOn,
         });
@@ -978,11 +981,17 @@ export class WorkspaceDirectory {
         if (agent.attentionTimestamp) {
           return agent.attentionTimestamp;
         }
-        // A read chat still waits on its open questions since the newest was asked. Held ones
-        // do not wait on the user.
-        const lastAsked = agent.openQuestions?.findLast(
-          (question) => !isQuestionHeld(question),
-        )?.askedAt;
+        // A read chat still waits on its open questions since the newest was asked, and on its
+        // command to-dos since the newest was listed. Held questions do not wait on the user.
+        const lastAsked = [
+          agent.openQuestions?.findLast((question) => !isQuestionHeld(question))?.askedAt,
+          ...(agent.ownerTodos ?? [])
+            .filter((todo) => (todo.commands?.length ?? 0) > 0)
+            .map((todo) => todo.listedAt),
+        ]
+          .filter((value): value is string => typeof value === "string")
+          .sort()
+          .at(-1);
         if (winningBucket === "needs_input" && lastAsked) {
           return lastAsked;
         }

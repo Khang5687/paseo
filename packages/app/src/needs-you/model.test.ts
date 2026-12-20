@@ -63,6 +63,7 @@ function session(input: {
     pendingPermissions: new Map(
       (input.permissions ?? []).map((permission) => [permission.key, permission]),
     ),
+    serverInfo: null,
   };
 }
 
@@ -241,8 +242,39 @@ describe("Needs you", () => {
       ["t-late", "Bible", "Chat bible", "/agents/a1"],
       ["t-late2", "Bible", "Chat bible", "/agents/a1"],
     ]);
-    // To-dos never make a chat wait or add to the purple count.
+    // To-dos with no command never make a chat wait or add to the purple count.
     expect(listNeedsYouChats(sessions)).toEqual([]);
     expect(countNeedsYouChats(sessions)).toBe(0);
+  });
+
+  test("a chat waiting on a command to-do names the command; an old host names none", () => {
+    const runC35: AgentOwnerTodo = {
+      id: "t-run",
+      text: "run C35",
+      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      listedAt: "2026-01-01T00:00:00Z",
+    };
+    const pay: AgentOwnerTodo = { id: "t-pay", text: "pay", listedAt: "2026-01-01T00:00:00Z" };
+    function host(features: { ownerTodos?: boolean; ownerTodoCommands?: boolean }) {
+      const agents = new Map<string, Agent>([
+        ["a1", { id: "a1", ownerTodos: [pay, runC35] } as Agent],
+      ]);
+      return {
+        // The host sets needs_input for the command to-do; the app reads that status.
+        workspaces: new Map([["w", workspace("w", "needs_input", "2026-01-01T00:00:00Z")]]),
+        workspaceAgentActivity: new Map(),
+        threadAgents: new Map([["w", { agentIds: ["a1"], children: [] }]]),
+        agents,
+        pendingPermissions: new Map(),
+        serverInfo: { serverId: "s", hostname: null, version: null, features },
+      } satisfies NeedsYouSessionInput;
+    }
+
+    const sessions = { omen: host({ ownerTodos: true, ownerTodoCommands: true }) };
+    expect(listNeedsYouChats(sessions).map((chat) => chat.waitingCommands)).toEqual([["C35"]]);
+    expect(countNeedsYouChats(sessions)).toBe(1);
+    expect(
+      listNeedsYouChats({ old: host({ ownerTodos: true }) }).map((chat) => chat.waitingCommands),
+    ).toEqual([[]]);
   });
 });

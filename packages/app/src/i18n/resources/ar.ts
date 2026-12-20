@@ -3301,6 +3301,7 @@ export const ar: TranslationResources = {
     heldReason: "مؤجل: {{chat}} · {{count}} · {{reason}}",
     openChat: "فتح المحادثة",
     answerInChat: "السؤال في رده. افتح المحادثة للإجابة.",
+    commandsWaiting: "ينتظرك لتشغيل {{commands}}. شغّله من مهامك.",
     summary: "تمت الإجابة عن {{answered}} من {{total}} · تبقى الأسئلة المتخطاة",
     send_one: "إرسال {{count}} إجابة",
     send_other: "إرسال {{count}} إجابات",
@@ -3328,6 +3329,7 @@ export const ar: TranslationResources = {
       gone: "هذه المهمة لم تعد موجودة",
       doneFailed: "تعذّر تعليمها كمنجزة",
       runLabel: "تشغيل {{command}}",
+      ranFailed: "تم تشغيل {{command}}، رمز الخروج {{code}}",
     },
     peek: {
       sent: "✓ أُرسل “{{answer}}”. عاد إلى العمل.",

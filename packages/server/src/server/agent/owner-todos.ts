@@ -229,11 +229,16 @@ export async function applyReplyTodos(input: {
     if (done.has(key)) continue;
     const id = `t${createHash("sha1").update(key).digest("hex").slice(0, 12)}`;
     const commands = mentionedLabels(text).flatMap((label) => known.get(label) ?? []);
+    const lastRun = previous.get(id)?.lastRun;
     todos.push({
       id,
       text,
       ...(commands.length > 0 ? { commands } : {}),
       listedAt: previous.get(id)?.listedAt ?? input.now,
+      // A failed run stays on the row while the item still names that command.
+      ...(lastRun && commands.some((command) => command.label === lastRun.label)
+        ? { lastRun }
+        : {}),
     });
   }
   return todos.slice(0, MAX_TODOS);
@@ -255,5 +260,38 @@ export function markTodoDone(
     todo,
     todos: todos.filter((entry) => entry.id !== todoIdToMark),
     done: [...done.filter((entry) => entry !== key), key].slice(-MAX_DONE),
+  };
+}
+
+export type TodoRunResult =
+  | { kind: "ticked"; todo: AgentOwnerTodo; todos: AgentOwnerTodo[]; done: string[] }
+  | { kind: "failed"; todo: AgentOwnerTodo; todos: AgentOwnerTodo[] };
+
+/**
+ * A Run of one of a to-do's commands ended. Exit 0 ticks the to-do off, the same as Done; any
+ * other code stays on the row as `lastRun`. Null when the to-do or that command is no longer
+ * listed, or when this run was already reported (two devices watching the same run).
+ */
+export function recordTodoRun(
+  todos: readonly AgentOwnerTodo[],
+  done: readonly string[],
+  run: { todoId: string; label: string; exitCode: number; runId: string; at: string },
+): TodoRunResult | null {
+  const todo = todos.find((entry) => entry.id === run.todoId);
+  const label = run.label.toUpperCase();
+  if (!todo?.commands?.some((command) => command.label === label)) return null;
+  if (todo.lastRun?.runId === run.runId) return null;
+  if (run.exitCode === 0) {
+    const marked = markTodoDone(todos, done, todo.id);
+    return marked ? { kind: "ticked", ...marked } : null;
+  }
+  const failed: AgentOwnerTodo = {
+    ...todo,
+    lastRun: { label, exitCode: run.exitCode, runId: run.runId, at: run.at },
+  };
+  return {
+    kind: "failed",
+    todo: failed,
+    todos: todos.map((entry) => (entry.id === todo.id ? failed : entry)),
   };
 }

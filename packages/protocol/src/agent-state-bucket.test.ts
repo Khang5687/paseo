@@ -7,6 +7,7 @@ import {
   isAgentRunning,
   isAgentTurnRunning,
 } from "./agent-state-bucket.js";
+import { countWaitingCommandTodos } from "./owner-todo-commands.js";
 
 describe("deriveAgentStateBucket", () => {
   it("shows idle agents with background work as waiting while preserving attention precedence", () => {
@@ -171,6 +172,20 @@ describe("deriveAgentStateBucket", () => {
     expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 2 })).toBe("needs_input");
     expect(deriveAgentStateBucket({ status: "running", openQuestionCount: 2 })).toBe("running");
     expect(deriveAgentStateBucket({ status: "idle", openQuestionCount: 0 })).toBe("done");
+  });
+
+  it("keeps a settled agent with a command to-do in needs_input, like an open question", () => {
+    expect(deriveAgentStateBucket({ status: "idle", waitingCommandCount: 1 })).toBe("needs_input");
+    expect(deriveAgentStateBucket({ status: "running", waitingCommandCount: 1 })).toBe("running");
+    expect(
+      countWaitingCommandTodos([
+        { commands: [{ label: "C35" }] },
+        { commands: [] },
+        {},
+        { commands: [{ label: "C1" }, { label: "C2" }] },
+      ]),
+    ).toBe(2);
+    expect(countWaitingCommandTodos(undefined)).toBe(0);
   });
 
   it("keeps a settled agent that asks the user in needs_input while its background jobs run", () => {

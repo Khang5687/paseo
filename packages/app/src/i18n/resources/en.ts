@@ -3246,6 +3246,7 @@ export const en = {
     heldReason: "On hold: {{chat}} · {{count}} · {{reason}}",
     openChat: "Open chat",
     answerInChat: "It asks in its reply. Open the chat to answer.",
+    commandsWaiting: "Waiting on you to run {{commands}}. Run it under Your to-dos.",
     summary: "{{answered}} of {{total}} answered · skipped ones stay",
     send_one: "Send {{count}} answer",
     send_other: "Send {{count}} answers",
@@ -3261,6 +3262,7 @@ export const en = {
       gone: "That to-do is already gone",
       doneFailed: "Could not mark it done",
       runLabel: "Run {{command}}",
+      ranFailed: "{{command}} ran, exit {{code}}",
     },
     peek: {
       sent: "✓ Sent “{{answer}}”. It is working again.",

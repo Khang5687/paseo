@@ -8,7 +8,12 @@ import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
 /** The parts of a host's session Needs you reads. */
 export type NeedsYouSessionInput = Pick<
   SessionState,
-  "workspaces" | "workspaceAgentActivity" | "threadAgents" | "agents" | "pendingPermissions"
+  | "workspaces"
+  | "workspaceAgentActivity"
+  | "threadAgents"
+  | "agents"
+  | "pendingPermissions"
+  | "serverInfo"
 >;
 
 /** One agent's open ❓ questions inside a waiting chat, without the ones it holds. */
@@ -31,6 +36,11 @@ export interface NeedsYouChat {
   waitingSince: number | null;
   questionGroups: NeedsYouQuestionGroup[];
   permissions: PendingPermission[];
+  /**
+   * The C-numbers its to-dos wait on you to run (`features.ownerTodoCommands`), in list order.
+   * They are run from "Your to-dos", not from a card here.
+   */
+  waitingCommands: string[];
 }
 
 /** A chat whose agent holds questions for later: one gray line at the bottom of Needs you. */
@@ -74,7 +84,9 @@ export interface OwnerTodoRow {
 
 /**
  * Every to-do the owner has in any chat, on every host (owner decision Q277), the one listed
- * longest ago first. To-dos are not questions: they never make a chat wait or add to the count.
+ * longest ago first. A to-do that names a C-number command makes its chat wait like a question
+ * (Q532, on hosts with `features.ownerTodoCommands`; the host sets the chat's status); one with no
+ * command never does.
  */
 export function listOwnerTodos(
   sessions: Readonly<Record<string, OwnerTodoSessionInput>>,
@@ -132,8 +144,9 @@ export function countNeedsYouChats(
 /**
  * Every chat waiting on the owner, on every host, the one that waited longest first (owner
  * decision Q91). A chat waits when its sidebar row is `needs_input`: a pending permission or
- * question box, open ❓ questions, or a reply that ends in a question. Each entry carries the
- * cards it can be answered with; a chat with none is answered in the chat itself.
+ * question box, open ❓ questions, a to-do with a command to run (Q532), or a reply that ends in a
+ * question. Each entry carries the cards it can be answered with; a chat with none is answered in
+ * the chat itself.
  */
 export function listNeedsYouChats(
   sessions: Readonly<Record<string, NeedsYouSessionInput>>,
@@ -161,6 +174,17 @@ export function listNeedsYouChats(
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
+        waitingCommands: hostSupportsFeature(session.serverInfo, "ownerTodoCommands")
+          ? [
+              ...new Set(
+                agentIds.flatMap((agentId) =>
+                  (session.agents.get(agentId)?.ownerTodos ?? []).flatMap((todo) =>
+                    (todo.commands ?? []).map((command) => command.label),
+                  ),
+                ),
+              ),
+            ]
+          : [],
       });
     }
   }

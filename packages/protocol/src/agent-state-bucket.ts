@@ -21,6 +21,11 @@ export interface AgentStateBucketInput {
    * chat, so a settled agent stays waiting on the user until answered.
    */
   openQuestionCount?: number;
+  /**
+   * The owner's to-dos that name a C-number command (`countWaitingCommandTodos`). They wait on
+   * the user like open questions until a Run ends with exit 0 or the user ticks them off.
+   */
+  waitingCommandCount?: number;
   waitingOn?: number | null;
 }
 
@@ -100,7 +105,7 @@ export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceS
   if (input.requiresAttention && input.awaitingAnswer) {
     return "needs_input";
   }
-  if ((input.openQuestionCount ?? 0) > 0) {
+  if ((input.openQuestionCount ?? 0) > 0 || (input.waitingCommandCount ?? 0) > 0) {
     return "needs_input";
   }
   if (isWaitingOnAnything(input)) {

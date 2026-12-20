@@ -3251,6 +3251,7 @@ export const vi: TranslationResources = {
     heldReason: "Tạm hoãn: {{chat}} · {{count}} · {{reason}}",
     openChat: "Mở chat",
     answerInChat: "Câu hỏi nằm trong phản hồi. Mở chat để trả lời.",
+    commandsWaiting: "Đang chờ bạn chạy {{commands}}. Chạy ở mục Việc cần làm.",
     summary: "Đã trả lời {{answered}}/{{total}} · câu bỏ qua vẫn giữ lại",
     send_one: "Gửi {{count}} câu trả lời",
     send_other: "Gửi {{count}} câu trả lời",
@@ -3266,6 +3267,7 @@ export const vi: TranslationResources = {
       gone: "Việc này đã không còn",
       doneFailed: "Không đánh dấu xong được",
       runLabel: "Chạy {{command}}",
+      ranFailed: "Đã chạy {{command}}, mã thoát {{code}}",
     },
     peek: {
       sent: "✓ Đã gửi “{{answer}}”. Agent đang làm tiếp.",
