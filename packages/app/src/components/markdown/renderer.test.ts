@@ -754,6 +754,24 @@ it("extracts runnable shell fences only when the message can run them", async ()
   ]);
 });
 
+it("keeps a shell fence that holds only a script path runnable", async () => {
+  const { splitNativeFences } = await import("./fence/segments");
+  const { isRunnableShellFence } = await import("@/code-run/fence");
+  const source =
+    "C36: saves your key\n```bash host=srv_35EKhrgh8qqs\n/home/k/jobs/keys-and-restart.sh\n```";
+  const shown = prepareMarkdownSource(source, "/home/k/project").render();
+  expect(splitNativeFences(shown, isRunnableShellFence)).toEqual([
+    { kind: "markdown", id: "0", source: "C36: saves your key\n" },
+    {
+      kind: "shell",
+      id: "1",
+      source: "/home/k/jobs/keys-and-restart.sh",
+      language: "bash",
+      meta: "host=srv_35EKhrgh8qqs",
+    },
+  ]);
+});
+
 it("extracts an untagged fence only when it reads as a command", async () => {
   const { splitNativeFences } = await import("./fence/segments");
   const { isRunnableShellFence } = await import("@/code-run/fence");

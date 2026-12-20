@@ -262,19 +262,80 @@ export function pickManager(agents) {
 }
 
 /**
+ * The newest stable upstream release tag (`v<major>.<minor>.<patch>`, no `-nightly`/`-beta`/`-rc`
+ * suffix) in `git ls-remote --tags upstream` output when it is newer than `mainVersion`, fork
+ * main's root package.json version; else null. Upstream tags a release on its release branch,
+ * not on main, so commit ancestry never says main has it; its reconcile PR brings the version to
+ * main, so the version does.
+ */
+export function newUpstreamRelease({ lsRemote, mainVersion }) {
+  // A prerelease main version (0.23.0-beta.1) is below its own stable tag.
+  const parts = (version) => {
+    const [core, pre] = version.replace(/^v/, "").split("-");
+    return [...core.split(".").map(Number), pre ? 0 : 1];
+  };
+  const compare = (a, b) => {
+    const [x, y] = [parts(a), parts(b)];
+    return x[0] - y[0] || x[1] - y[1] || x[2] - y[2] || x[3] - y[3];
+  };
+  const tags = lsRemote
+    .split("\n")
+    .map((line) => /\srefs\/tags\/(v\d+\.\d+\.\d+)(\^\{\})?$/.exec(line.trim())?.[1])
+    .filter(Boolean);
+  const newest = tags.sort(compare).at(-1);
+  return newest && compare(newest, mainVersion) > 0 ? newest : null;
+}
+
+/** Whether `now` falls on a Monday in Asia/Bangkok, the day of the Sunday-night 03:00 sync. */
+function isBangkokMonday(now) {
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Bangkok", weekday: "short" });
+  return day.format(now) === "Mon";
+}
+
+/**
+ * Whether a failed nightly sync (exit 1 or 2) messages the Paseo manager. Upstream is pulled in
+ * once a week: only the Sunday-night run (03:00 Monday, Asia/Bangkok) or a stable upstream
+ * release fork main lacks (`newRelease`, a tag or null) wakes the manager, since its resolver is
+ * paid model work; other nights only log. `told` is the exit code the manager last heard about:
+ * the same outcome is never sent twice. Returns `{ send, note, reason? }`; `reason` feeds
+ * syncManagerMessage.
+ */
+export function syncNotifyDecision({ code, told, now, newRelease }) {
+  if (told === String(code)) {
+    return {
+      send: false,
+      note: "the Paseo manager already knows about this outcome; not sending again",
+    };
+  }
+  if (newRelease)
+    return {
+      send: true,
+      note: `upstream released ${newRelease}`,
+      reason: { kind: "release", tag: newRelease },
+    };
+  if (isBangkokMonday(now))
+    return { send: true, note: "the weekly sync", reason: { kind: "weekly" } };
+  return { send: false, note: "clashes; waiting for the weekly sync on Sunday night" };
+}
+
+/**
  * The one message the nightly sync sends the Paseo manager. The timer never starts an agent
  * itself: a top-level agent per night became a new sidebar chat the owner never asked for, and
  * resolvers made product calls (which queue to keep) that are the owner's.
  */
-export function syncManagerMessage({ code, why, reportPath, checkout, worktree }) {
+export function syncManagerMessage({ code, why, reason, reportPath, checkout, worktree }) {
+  const cause =
+    reason.kind === "release"
+      ? `Upstream released ${reason.tag}, so this comes before the weekly sync on Sunday night.`
+      : "This is the weekly upstream sync (Sunday night).";
   return [
-    `The nightly upstream sync did not finish green: ${why} (fork-sync exit ${code}).`,
+    `${cause} It did not finish green: ${why} (fork-sync exit ${code}).`,
     `Report: ${reportPath}`,
     "",
     code === 2
       ? `Conflicts: the run aborted its merge. To resolve, redo it with \`node scripts/fork-sync.mjs --apply\` from ${checkout} (it leaves the conflicts in ${worktree}), resolve, commit, then \`node scripts/fork-sync.mjs --apply --resume\`.`
       : `Checks failed: the merge is committed in ${worktree}. Fix what upstream broke as commits on top of it, then \`node scripts/fork-sync.mjs --apply --resume\` from ${checkout}.`,
-    `Per CLAUDE.md "Syncing with upstream": resolve it yourself or with a subagent in your own workspace, and ask the owner when a conflict needs a product call. This message comes once until the outcome changes.`,
+    `Per CLAUDE.md "Syncing with upstream": resolve it now, yourself or with a subagent in your own workspace, and ask the owner when a conflict needs a product call. This message comes once until the outcome changes; other nights only log.`,
   ].join("\n");
 }
 

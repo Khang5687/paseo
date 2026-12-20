@@ -157,6 +157,12 @@ describe("files the agent names open from the reply", () => {
   it.each<[string, string]>([
     ["shell commands", "`/usr/bin/env python3 script.py` `~/bin/tool --flag x.ts` `cd ~/a && ls`"],
     ["a fence of commands", "```bash\ncat src/app.ts\n```"],
+    ["a script path in a bash fence", "```bash\n/home/k/jobs/keys-and-restart.sh\n```"],
+    [
+      "a script path in a bash fence with a host",
+      "```bash host=srv_35EKhrgh8qqs\n/home/k/jobs/keys-and-restart.sh\n```",
+    ],
+    ["a path in a console fence", "```console\n$ src/run.sh\n```"],
     ["a fence that mixes paths and notes", "```\nsrc/app.ts # entry\n```"],
     ["a fence of quoted paths", '```json\n"src/app.ts"\n```'],
     ["an unfinished fence", "```\ndocs/report.pdf"],
@@ -165,5 +171,13 @@ describe("files the agent names open from the reply", () => {
     ["capitalised words that name files only in code", "Read the README and NOTICE."],
   ])("leaves %s as text", async (_name, markdown) => {
     expect(await fileMentions(markdown)).toEqual([]);
+  });
+
+  it.each([
+    "```bash\n/home/k/jobs/keys-and-restart.sh\n```",
+    "```bash host=srv_35EKhrgh8qqs cwd=~/x\n/home/k/jobs/a.sh\n~/jobs/b.sh\n```",
+    "~~~sh\nscripts/build.sh\n~~~",
+  ])("keeps the shell fence %j a code block", (markdown) => {
+    expect(prepareMarkdownSource(markdown, ROOT).render()).toBe(markdown);
   });
 });

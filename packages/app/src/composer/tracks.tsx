@@ -175,7 +175,13 @@ export interface ComposerTrackPillProps {
 }
 
 /**
- * Size of the panel, not the pill: the pill is as wide as its label, the panel is not. The
+ * The widest a pill gets. A long label (a held question's reason) ends in "…" instead of filling
+ * the row and pushing the next pill out of view; the panel shows the full text.
+ */
+const PILL_MAX_WIDTH = { compact: 200, wide: 320 } as const;
+
+/**
+ * Size of the panel, not the pill: the pill is capped at `PILL_MAX_WIDTH`, the panel is not. The
  * ceiling is generous because the rows carry real content — a subagent's task description, a
  * task's active form — and there is nothing above the composer competing for the space. The
  * surface still shrinks to its content and clamps to the viewport.
@@ -268,14 +274,19 @@ function ComposerTrackPillTrigger({
   // attribute is set by hand — the same workaround header toggles use.
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
+  const isCompact = useIsCompactFormFactor();
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
+      isCompact ? styles.pillCompact : styles.pillWide,
       (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
-    [pillBody],
+    [pillBody, isCompact],
   );
-  const labelStyle = useMemo(() => [pillStyles.label, open && pillStyles.labelActive], [open]);
+  const labelStyle = useMemo(
+    () => [pillStyles.label, styles.segmentLabel, open && pillStyles.labelActive],
+    [open],
+  );
 
   return (
     <MenuTrigger
@@ -622,6 +633,10 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
       gap: theme.spacing[2],
     },
+    pillCompact: { maxWidth: PILL_MAX_WIDTH.compact },
+    pillWide: { maxWidth: PILL_MAX_WIDTH.wide },
+    // The label gives up width before the mark and progress bar do, so it is what ends in "…".
+    segmentLabel: { flexShrink: 1 },
     // Trims the ring's halo so the circle you can see is the box, like the dot's box is the dot.
     ringMark: {
       margin: -STATUS_RING_HALO_INSET,

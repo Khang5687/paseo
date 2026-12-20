@@ -15,7 +15,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export const FEED_VERSION = 1;
 // Older records are dropped; a device further behind still sees the newest build, with the
@@ -60,21 +62,85 @@ export function shippedTo(files) {
   return { phone: under(PHONE_PATHS), mac: under(MAC_PATHS) };
 }
 
+const UPSTREAM_MERGE = /^Merge .*upstream\/main/;
+
+/** The one What's new line for every upstream merge in a build. */
+export function upstreamTitle({ count, version }) {
+  const what = count === null ? "changes" : `${count} change${count === 1 ? "" : "s"}`;
+  return `Original Paseo makers: ${what}${version ? `, version ${version}` : ""}`;
+}
+
 /**
  * The changes on fork main's first-parent line, newest first: one per merged PR
- * (`Merge #N: <title>`) and one per upstream sync. Fix-up commits are not changes of their own.
+ * (`Merge #N: <title>`), and one line for all upstream merges together, where the newest one sits.
+ * `commits` are `{ subject, files? }`; a PR whose merge changed only `files` that reach neither app
+ * (shippedTo) is left out, and one without `files` is kept. `upstream` is `{ count, version }` for
+ * upstreamTitle. Fix-up commits are not changes of their own.
  */
-export function parseChanges(subjects) {
+export function parseChanges(commits, upstream = { count: null, version: null }) {
   const changes = [];
-  for (const subject of subjects) {
+  let upstreamListed = false;
+  for (const { subject, files } of commits) {
     const pr = /^Merge #(\d+): (.+)$/.exec(subject);
     if (pr) {
-      changes.push({ pr: Number(pr[1]), title: pr[2].trim() });
-    } else if (/^Merge .*upstream\/main/.test(subject)) {
-      changes.push({ pr: null, title: "Upstream Paseo update" });
+      const shipped = files ? shippedTo(files) : { phone: true };
+      if (shipped.phone || shipped.mac) changes.push({ pr: Number(pr[1]), title: pr[2].trim() });
+    } else if (UPSTREAM_MERGE.test(subject) && !upstreamListed) {
+      upstreamListed = true;
+      changes.push({ pr: null, title: upstreamTitle(upstream) });
     }
   }
   return changes;
+}
+
+const STABLE_VERSION = /^\d+\.\d+\.\d+$/;
+
+/**
+ * The What's new changes on main's first-parent line from `base` (exclusive; the last 20 commits
+ * without one, or when `base` is not behind `sha`) to `sha`. The upstream line counts the
+ * upstream commits these merges brought in: non-merge commits reachable from their upstream
+ * parents and not from `base` (without a base, not from the main the oldest merge landed on). It
+ * names the root package.json version when that moved to a new stable `x.y.z`: upstream tags a
+ * release on its release branch, outside upstream/main, and its reconcile PR brings the version
+ * to main.
+ */
+export function readChanges({ root, base, sha }) {
+  const has = (commit) =>
+    spawnSync("git", ["merge-base", "--is-ancestor", commit, sha], { cwd: root }).status === 0;
+  const range = base && has(base) ? [`${base}..${sha}`] : ["--max-count=20", sha];
+  const commits = lines(
+    git(root, ["log", "--first-parent", "--format=%H%x09%P%x09%s", ...range]),
+  ).map((line) => {
+    const [hash, parents, ...subject] = line.split("\t");
+    return { hash, parents: parents.split(" "), subject: subject.join("\t") };
+  });
+  for (const commit of commits) {
+    if (/^Merge #\d+: /.test(commit.subject) && commit.parents.length > 1) {
+      commit.files = lines(git(root, ["diff", "--name-only", commit.parents[0], commit.hash]));
+    }
+  }
+  const merges = commits.filter((commit) => UPSTREAM_MERGE.test(commit.subject));
+  if (merges.length === 0) return parseChanges(commits);
+  const before = range[0].includes("..") ? base : merges.at(-1).parents[0];
+  const count = Number(
+    git(root, [
+      "rev-list",
+      "--count",
+      "--no-merges",
+      ...merges.flatMap((merge) => merge.parents.slice(1)),
+      `^${before}`,
+    ]),
+  );
+  const versionAt = (commit) => {
+    const manifest = spawnSync("git", ["show", `${commit}:package.json`], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    return manifest.status === 0 ? (JSON.parse(manifest.stdout).version ?? null) : null;
+  };
+  const version = versionAt(sha);
+  const isNew = version && STABLE_VERSION.test(version) && version !== versionAt(before);
+  return parseChanges(commits, { count, version: isNew ? version : null });
 }
 
 function git(root, args) {
@@ -129,11 +195,10 @@ export function planRecord({ root, feed }) {
   const last = feed.builds[0] ?? null;
   const phoneFiles = changedSince(feed.builds.find((build) => build.phone) ?? null);
   const macFiles = changedSince(feed.builds.find((build) => build.mac) ?? null);
-  const range = last && has(last.sha) ? [`${last.sha}..${sha}`] : ["--max-count=20", sha];
   return {
     sha,
     sameAsLast: last?.sha === sha,
-    changes: parseChanges(lines(git(root, ["log", "--first-parent", "--format=%s", ...range]))),
+    changes: last?.sha === sha ? [] : readChanges({ root, base: last?.sha, sha }),
     phone: phoneFiles === null ? true : shippedTo(phoneFiles).phone,
     mac: macFiles === null ? true : shippedTo(macFiles).mac,
   };
@@ -222,4 +287,33 @@ export function publicFeed(feed, { macAssets, keep = PUBLIC_FEED_KEEP }) {
 /** The feed path fork-build writes and the daemon reads by default. */
 export function defaultFeedPath(home) {
   return path.join(home, ".paseo-fork-build", "updates.json");
+}
+
+/**
+ * Rewrites every record's `changes` from git with today's rules, each against the record before
+ * it, so builds published before a What's new change read the same as new ones. Returns how many
+ * records changed.
+ */
+export function recomputeChanges({ root, feedPath }) {
+  const feed = readFeed(feedPath);
+  let changed = 0;
+  feed.builds = feed.builds.map((build, index) => {
+    const changes = readChanges({ root, base: feed.builds[index + 1]?.sha, sha: build.sha });
+    if (JSON.stringify(changes) === JSON.stringify(build.changes)) return build;
+    changed += 1;
+    return { ...build, changes };
+  });
+  if (changed > 0) writeFeed(feedPath, feed);
+  return changed;
+}
+
+// node scripts/fork-updates-feed.mjs recompute [feed]: recomputeChanges on the build host's feed.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [command, feedPath = defaultFeedPath(os.homedir())] = process.argv.slice(2);
+  if (command !== "recompute") {
+    process.stderr.write("usage: node scripts/fork-updates-feed.mjs recompute [feed]\n");
+    process.exit(2);
+  }
+  const changed = recomputeChanges({ root: path.resolve(import.meta.dirname, ".."), feedPath });
+  process.stdout.write(`${changed} record(s) rewritten in ${feedPath}\n`);
 }

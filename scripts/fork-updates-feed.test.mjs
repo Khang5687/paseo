@@ -8,7 +8,9 @@ import {
   parseChanges,
   publicFeed,
   publishBuild,
+  readChanges,
   readFeed,
+  recomputeChanges,
   shippedTo,
 } from "./fork-updates-feed.mjs";
 
@@ -33,10 +35,40 @@ function mainRepo(t) {
     git("checkout", "--quiet", "main");
     git("merge", "--quiet", "--no-ff", `pr-${pr}`, "-m", `Merge #${pr}: ${title}`);
   };
+  // Upstream's own line: `count` commits on the `upstream` branch (the last one may set the root
+  // package.json version), then merged the way fork-sync does.
+  let upstreamCommits = 0;
+  const sync = (count, version) => {
+    git("checkout", "--quiet", "upstream");
+    for (let index = 0; index < count; index += 1) {
+      upstreamCommits += 1;
+      const file = path.join(root, "packages/server/src/upstream.ts");
+      writeFileSync(file, `${upstreamCommits}\n`);
+      if (version && index === count - 1) {
+        writeFileSync(path.join(root, "package.json"), JSON.stringify({ version }));
+      }
+      git("add", ".");
+      git("commit", "--quiet", "-m", `upstream ${index}`);
+    }
+    git("checkout", "--quiet", "main");
+    git(
+      "merge",
+      "--quiet",
+      "--no-ff",
+      "upstream",
+      "-m",
+      "Merge remote-tracking branch 'upstream/main'",
+    );
+  };
+  const head = () => git("rev-parse", "HEAD").trim();
   writeFileSync(path.join(root, "README.md"), "fork\n");
+  mkdirSync(path.join(root, "packages/server/src"), { recursive: true });
+  writeFileSync(path.join(root, "packages/server/src/upstream.ts"), "0\n");
+  writeFileSync(path.join(root, "package.json"), JSON.stringify({ version: "0.21.6" }));
   git("add", ".");
   git("commit", "--quiet", "-m", "start");
-  return { root, merge };
+  git("branch", "upstream");
+  return { root, merge, sync, head };
 }
 
 test("only files an app ships reach it; tests, scripts and docs reach neither", () => {
@@ -55,17 +87,91 @@ test("only files an app ships reach it; tests, scripts and docs reach neither", 
   assert.deepEqual(shippedTo(["packages/app/src/app/_layout.tsx"]), { phone: true, mac: true });
 });
 
-test("changes are the merged PRs and upstream syncs, not fix-up commits", () => {
+test("changes are the merged PRs and one line for upstream, not fix-up commits", () => {
   assert.deepEqual(
-    parseChanges([
-      "Merge #244: fork-check runs e2e beside the unit tests",
-      "fix typo",
-      "Merge remote-tracking branch 'upstream/main'",
-    ]),
+    parseChanges(
+      [
+        { subject: "Merge remote-tracking branch 'upstream/main' into sync" },
+        { subject: "Merge #244: fork-check runs e2e beside the unit tests" },
+        { subject: "fix typo" },
+        { subject: "Merge remote-tracking branch 'upstream/main'" },
+      ],
+      { count: 1, version: null },
+    ),
     [
+      { pr: null, title: "Original Paseo makers: 1 change" },
       { pr: 244, title: "fork-check runs e2e beside the unit tests" },
-      { pr: null, title: "Upstream Paseo update" },
     ],
+  );
+});
+
+test("several upstream merges in one build are one line counting the commits they brought in", (t) => {
+  const { root, merge, sync, head } = mainRepo(t);
+  merge(1, "Composer keeps drafts", { "packages/app/src/composer.tsx": "a" });
+  const base = head();
+  sync(3);
+  merge(358, "fork-sync runs in the background", { "scripts/fork-sync-bg.mjs": "x" });
+  sync(2);
+  merge(359, "Remote daemon pin", { "scripts/fork-remote-daemon.sh": "x", "docs/a.md": "x" });
+  merge(360, "Update card", { "packages/app/src/update-card.tsx": "x" });
+  assert.deepEqual(readChanges({ root, base, sha: head() }), [
+    { pr: 360, title: "Update card" },
+    { pr: null, title: "Original Paseo makers: 5 changes" },
+  ]);
+});
+
+test("the upstream line names a new stable version, never a prerelease or an old one", (t) => {
+  const { root, sync, head } = mainRepo(t);
+  const start = head();
+  sync(2, "0.22.0-beta.1");
+  const beta = head();
+  assert.deepEqual(readChanges({ root, base: start, sha: beta }), [
+    { pr: null, title: "Original Paseo makers: 2 changes" },
+  ]);
+  sync(4, "0.22.0");
+  const stable = head();
+  assert.deepEqual(readChanges({ root, base: beta, sha: stable }), [
+    { pr: null, title: "Original Paseo makers: 4 changes, version 0.22.0" },
+  ]);
+  sync(1);
+  assert.deepEqual(readChanges({ root, base: stable, sha: head() }), [
+    { pr: null, title: "Original Paseo makers: 1 change" },
+  ]);
+  // Without a base (the first record) the count stops at the main the oldest merge landed on.
+  assert.deepEqual(readChanges({ root, base: undefined, sha: head() }), [
+    { pr: null, title: "Original Paseo makers: 7 changes, version 0.22.0" },
+  ]);
+});
+
+test("old feed records are recomputed with one upstream line and no script-only PRs", async (t) => {
+  const { root, merge, sync, head } = mainRepo(t);
+  const feedPath = path.join(root, "..", `${path.basename(root)}-old-updates.json`);
+  t.after(() => rmSync(feedPath, { force: true }));
+  merge(1, "One", { "packages/app/src/one.tsx": "a" });
+  const first = head();
+  sync(2);
+  sync(1);
+  merge(358, "Script only", { "scripts/x.mjs": "x" });
+  const second = head();
+  const old = (sha, changes) => ({ id: sha, sha, builtAt: "", changes, phone: null, mac: null });
+  writeFileSync(
+    feedPath,
+    JSON.stringify({
+      version: 1,
+      builds: [
+        old(second, [
+          { pr: 358, title: "Script only" },
+          { pr: null, title: "Upstream Paseo update" },
+          { pr: null, title: "Upstream Paseo update" },
+        ]),
+        old(first, [{ pr: 1, title: "One" }]),
+      ],
+    }),
+  );
+  assert.equal(recomputeChanges({ root, feedPath }), 1);
+  assert.deepEqual(
+    readFeed(feedPath).builds.map((build) => build.changes),
+    [[{ pr: null, title: "Original Paseo makers: 3 changes" }], [{ pr: 1, title: "One" }]],
   );
 });
 
@@ -106,10 +212,7 @@ test("a build that changed only tests or scripts publishes no app", async (t) =>
   assert.equal(testOnly.phone, null);
   assert.equal(testOnly.mac, null);
   assert.equal(existsSync(copy("b2")), false);
-  assert.deepEqual(
-    testOnly.changes.map((change) => change.pr),
-    [244, 243],
-  );
+  assert.deepEqual(testOnly.changes, []);
 
   merge(245, "Update card", { "packages/app/src/update-card.tsx": "x" });
   const appChange = await publishBuild({

@@ -1,5 +1,6 @@
 import { pluginOverviewUrl } from "@getpaseo/protocol/plugin-overview";
 import { classifyAssistantFileLink } from "@/assistant-file-links";
+import { isShellFenceLanguage } from "@/code-run/command";
 import {
   ASSISTANT_EXTENSIONLESS_FILE_NAMES,
   ASSISTANT_FILE_EXTENSIONS,
@@ -414,9 +415,15 @@ export function prepareMarkdownSource(
   }
   // A fence that holds nothing but file paths is a list of files, not code. It renders as
   // inline code, one path per line, so each path gets the link and its menu. HTTPS-only Markdown
-  // names no files, so its fences stay code.
-  function rewritePathFence(start: number, end: number, value: string) {
-    if (httpsOnly) return;
+  // names no files, so its fences stay code. A shell fence holding a script path is a command
+  // to run, so it stays code with its Run control.
+  function rewritePathFence(
+    start: number,
+    end: number,
+    value: string,
+    lang: string | null | undefined,
+  ) {
+    if (httpsOnly || isShellFenceLanguage(lang)) return;
     const raw = source.slice(start, end);
     const marker = /^(`{3,}|~{3,})/.exec(raw)?.[1];
     // Inside a quote every fence line carries the `>` markers.
@@ -514,7 +521,7 @@ export function prepareMarkdownSource(
       const start = position.start.offset;
       const end = position.end.offset;
       if (node.type === "code") {
-        rewritePathFence(start, end, node.value);
+        rewritePathFence(start, end, node.value, node.lang);
         return;
       }
       if (node.type === "paragraph") splitStandaloneImages(node, start, end);

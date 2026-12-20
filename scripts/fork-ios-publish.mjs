@@ -32,7 +32,7 @@ import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { runGh } from "./fork-mac-publish.mjs";
 import { REPO } from "./fork-release-lib.mjs";
-import { parseChanges, sha256File, shippedTo } from "./fork-updates-feed.mjs";
+import { readChanges, sha256File, shippedTo } from "./fork-updates-feed.mjs";
 
 export const IOS_RELEASE_TAG = "ios-updates";
 export const IOS_SOURCE_NAME = "paseo-ios-source.json";
@@ -208,9 +208,7 @@ export function planIos({ root, previous, sha, force = false }) {
 
 /** The changes on main's first-parent line since the published build (the last 20 without one). */
 export function changesSince({ root, previous, sha }) {
-  const base = previous?.paseoFork?.sha;
-  const range = base && isAncestor(root, base, sha) ? [`${base}..${sha}`] : ["--max-count=20", sha];
-  return parseChanges(lines(git(root, ["log", "--first-parent", "--format=%s", ...range])));
+  return readChanges({ root, base: previous?.paseoFork?.sha, sha });
 }
 
 function releaseAssets(gh) {
