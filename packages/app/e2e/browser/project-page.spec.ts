@@ -4,6 +4,7 @@ import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
+import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
@@ -23,6 +24,9 @@ const MANAGER_REPLY = [
 
 /** A held touch, as a finger does it: touch start, wait, touch end. */
 async function longPress(page: Page, target: Locator): Promise<void> {
+  // The phone sidebar slides in: a hold that starts mid-slide moves under the finger and cancels.
+  // A trial tap waits until the target is visible and has stopped moving, and taps nothing.
+  await target.tap({ trial: true });
   const box = await target.boundingBox();
   if (!box) throw new Error("long-press target must be laid out");
   const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -74,6 +78,22 @@ test("tapping a project name opens its page with the manager, Now, subagents and
 
     await gotoAppShell(page);
     await openMobileAgentSidebar(page);
+
+    // The chevron after the name still folds the project in place; only the name opens the page.
+    const chevron = page.locator(
+      `[data-testid="sidebar-project-chevron-${projectEquivalenceViewKey(project.projectKey)}"]:visible`,
+    );
+    const workspaceRow = page.locator(
+      `[data-testid="sidebar-workspace-row-${getServerId()}:${project.workspaceId}"]:visible`,
+    );
+    await expect(workspaceRow).toHaveCount(1, { timeout: 30_000 });
+    await chevron.tap();
+    await expect(workspaceRow).toHaveCount(0);
+    await expect(page.getByTestId("project-page-screen")).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath("project-folded.png") });
+    await chevron.tap();
+    await expect(workspaceRow).toHaveCount(1);
+
     const name = page
       .locator('[data-testid^="sidebar-project-name-"]:visible')
       .filter({ hasText: project.projectDisplayName });

@@ -6,6 +6,7 @@ import { getServerId } from "../support/helpers/server-id";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { selectSidebarStatusGrouping } from "../support/helpers/sidebar";
 import { scrollLiveList } from "../support/helpers/sidebar-archived";
+import { toggleProjectGroup } from "../support/helpers/sidebar-sections";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 async function rowTestIds(rows: Locator) {
@@ -258,7 +259,6 @@ function compactProjectRows(page: Page, seed: CompactProject["seed"]) {
   return {
     rows: list.locator('[data-testid^="sidebar-workspace-row-"]'),
     group: list.locator(".."),
-    project: page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seed.projectKey)}`),
   };
 }
 
@@ -278,7 +278,7 @@ async function expectRevealSurvivesSortingAndCollapse(
   page: Page,
   { seed, ids, agent }: CompactProject,
 ) {
-  const { rows, group, project } = compactProjectRows(page, seed);
+  const { rows, group } = compactProjectRows(page, seed);
   const retainedRows = await rows.elementHandles();
   await revealWorkspaces(group, "Show 5 more");
   await expectWorkspaceOrder(rows, ids);
@@ -287,9 +287,9 @@ async function expectRevealSurvivesSortingAndCollapse(
       await rows.nth(index).evaluate((current, previous) => current === previous, retained),
     ).toBe(true);
   }
-  await project.click();
+  await toggleProjectGroup(page, seed.projectKey);
   await expect(rows).toHaveCount(0);
-  await project.click();
+  await toggleProjectGroup(page, seed.projectKey);
   await expectWorkspaceOrder(rows, ids);
   await seed.client.sendAgentMessage(agent.id, "expanded overflow");
   await seed.client.waitForFinish(agent.id, 15_000);
