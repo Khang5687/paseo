@@ -121,15 +121,43 @@ export function wordsByLabel(message: string): Map<string, string> {
   return words;
 }
 
+const CLOSING_BRACKET: Record<string, string> = { "(": ")", "[": "]" };
+
+// Length of the (…) or […] group that opens the text, brackets of the same kind nested inside it
+// included: the questions box sends "Q5 (Ship #365 (tap recording) now?) yes". A group whose
+// nesting never closes on its line ends at its first closing bracket.
+function bracketGroupLength(text: string): number {
+  const open = text[0];
+  const close = CLOSING_BRACKET[open];
+  if (!close) return 0;
+  let depth = 0;
+  let firstClose = 0;
+  for (let index = 0; index < text.length && text[index] !== "\n"; index += 1) {
+    if (text[index] === open) depth += 1;
+    else if (text[index] === close) {
+      depth -= 1;
+      if (depth === 0) return index + 1;
+      if (firstClose === 0) firstClose = index + 1;
+    }
+  }
+  return firstClose;
+}
+
 // Drops the (title), [title] or **title** group the owner echoes after the label. A group that is
 // itself an answer, "Q5 (b)", is kept without its brackets.
 function stripTitle(said: string): string {
   let text = foldQuotes(said).replace(LEADING_PUNCTUATION, "");
-  const group = /^(?:\(([^)\n]*)\)|\[([^\]\n]*)\]|\*\*([^*\n]*)\*\*)/.exec(text);
-  if (group) {
-    const inner = (group[1] ?? group[2] ?? group[3]).trim();
+  let length = bracketGroupLength(text);
+  let inner = text.slice(1, length - 1);
+  if (length === 0) {
+    const bold = /^\*\*([^*\n]*)\*\*/.exec(text);
+    length = bold?.[0].length ?? 0;
+    inner = bold?.[1] ?? "";
+  }
+  if (length > 0) {
+    inner = inner.trim();
     const kept = ANSWER.test(inner) && !PUSHBACK.test(inner) ? inner : "";
-    text = `${kept} ${text.slice(group[0].length)}`.replace(LEADING_PUNCTUATION, "");
+    text = `${kept} ${text.slice(length)}`.replace(LEADING_PUNCTUATION, "");
   }
   return text.trim();
 }
