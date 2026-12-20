@@ -32,6 +32,7 @@ export const PROTECTED_ROOT_SCREENS = [
   "schedules",
   "notes",
   "needs-you",
+  "board",
   "spend",
   "saved/index",
   "saved/file",

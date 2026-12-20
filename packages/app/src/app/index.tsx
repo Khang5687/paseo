@@ -13,6 +13,7 @@ import {
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
+import { useAppSettings } from "@/hooks/use-settings";
 
 const isDesktop = shouldUseDesktopDaemon();
 
@@ -22,6 +23,7 @@ export default function Index() {
   const anyOnlineHostServerId = useEarliestOnlineHostServerId();
   const hosts = useHosts();
   const hostRegistryStatus = useHostRegistryStatus();
+  const { settings, isLoading: isSettingsLoading } = useAppSettings();
   const workspaceSelection = useLastWorkspaceSelection();
   const isWorkspaceSelectionLoaded = useIsLastWorkspaceSelectionHydrated();
   const workspaceSelectionServerId = workspaceSelection?.serverId ?? null;
@@ -46,6 +48,7 @@ export default function Index() {
     isWorkspaceSelectionLoaded,
     isWaitingForHost: bootstrapState.isWaitingForHost,
     isWaitingForSetup: bootstrapState.isWaitingForSetup,
+    startInBoard: isSettingsLoading ? null : settings.startInBoard,
   });
 
   const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;

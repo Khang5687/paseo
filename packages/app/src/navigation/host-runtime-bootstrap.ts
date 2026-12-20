@@ -7,6 +7,7 @@ import type {
 } from "@/runtime/daemon-start-service";
 import type { Href } from "expo-router";
 import {
+  buildBoardRoute,
   buildHostRootRoute,
   buildHostWorkspaceRoute,
   buildNewWorkspaceRoute,
@@ -113,6 +114,8 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   isWorkspaceSelectionLoaded: boolean;
   /** Setup may still open over the empty home; see `useIsSetupDecisionPending`. */
   isWaitingForSetup: boolean;
+  /** This device's "Start in board mode" (docs/control-board.md); null while settings load. */
+  startInBoard: boolean | null;
 }
 
 export interface ResolveHostStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -178,8 +181,14 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     return { kind: "render" };
   }
 
-  if (!input.isWorkspaceSelectionLoaded) {
+  if (!input.isWorkspaceSelectionLoaded || input.startInBoard === null) {
     return { kind: "splash" };
+  }
+
+  // The board is an app-wide route like Needs you, not a host leaf, so it may open straight
+  // from the root. It needs a host to read from; without one, startup goes on as usual.
+  if (input.startInBoard && input.hosts.length > 0) {
+    return { kind: "redirect", href: buildBoardRoute() };
   }
 
   if (

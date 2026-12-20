@@ -424,6 +424,10 @@ export function buildNeedsYouRoute() {
   return "/needs-you" as const;
 }
 
+export function buildBoardRoute() {
+  return "/board" as const;
+}
+
 export function buildSpendRoute() {
   return "/spend" as const;
 }

@@ -1,4 +1,8 @@
-import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
+import type {
+  AgentOpenQuestion,
+  AgentOwnerTodo,
+  AgentQuestionAnswer,
+} from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import type { SessionState } from "@/stores/session-store";
@@ -53,6 +57,18 @@ export interface HeldQuestionsChat {
   count: number;
   /** The newest hold's reason; empty when the agent gave none. */
   reason: string;
+}
+
+/** The answer a card shows for one question; see `useAnswerFor`. */
+export type AnswerFor = (
+  serverId: string,
+  agentId: string,
+  question: AgentOpenQuestion,
+) => AgentQuestionAnswer | undefined;
+
+/** Names one question across hosts and agents: `serverId:agentId:questionId`. */
+export function questionKey(serverId: string, agentId: string, questionId: string): string {
+  return `${serverId}:${agentId}:${questionId}`;
 }
 
 /** "Project › chat"; a chat in no project shows its title alone. */

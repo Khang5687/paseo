@@ -5,6 +5,7 @@ import ChevronsRight from "lucide-react-native/icons/chevrons-right";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import Inbox from "lucide-react-native/icons/inbox";
+import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import {
   memo,
@@ -83,7 +84,7 @@ import {
   formatProjectNameWithHint,
   projectIconPlaceholderLabelFromDisplayName,
 } from "@/utils/project-display-name";
-import { buildNeedsYouRoute } from "@/utils/host-routes";
+import { buildBoardRoute, buildNeedsYouRoute } from "@/utils/host-routes";
 import { isWeb } from "@/constants/platform";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
@@ -114,6 +115,7 @@ const ThemedChevronsLeft = withUnistyles(ChevronsLeft);
 const ThemedChevronsRight = withUnistyles(ChevronsRight);
 const ThemedGripVertical = withUnistyles(GripVertical);
 const ThemedInbox = withUnistyles(Inbox);
+const ThemedLayoutDashboard = withUnistyles(LayoutDashboard);
 const allIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 /** Hover state for the docs/hover.md pattern: the outer View listens, the inner press is separate. */
@@ -265,6 +267,7 @@ function SidebarProjectRail() {
         testID="sidebar-project-rail"
       >
         <RailOpenToggle open={open} />
+        <RailBoardButton open={open} />
         <RailNeedsYouButton open={open} />
         <RailAllButton selected={model.allSelected} onPress={clearProjectFilters} open={open} />
         <View style={styles.railDivider} />
@@ -578,6 +581,52 @@ function useOpenNeedsYou(beforeOpen?: () => void) {
   return { selected, open };
 }
 
+/** Opens the full-screen control board (docs/control-board.md); it has no sidebar of its own. */
+function useOpenBoard(beforeOpen?: () => void) {
+  return useCallback(() => {
+    beforeOpen?.();
+    router.push(buildBoardRoute() as Href);
+  }, [beforeOpen]);
+}
+
+/** Board, above Needs you: the control board for the iPad and the phone. No count; it opens full screen. */
+function RailBoardButton({ open }: { open: boolean }) {
+  const { t } = useTranslation();
+  const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
+  const openBoard = useOpenBoard();
+  const label = t("board.title");
+  return (
+    <View
+      style={[styles.railItem, open ? styles.railItemOpen : null]}
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+    >
+      <RailTooltip show={!open} label={label}>
+        <PressHighlight
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          highlightStyle={styles.railButtonPressed}
+          onPress={openBoard}
+          style={[
+            open ? styles.railRow : styles.railButton,
+            hovered ? styles.railButtonHovered : null,
+          ]}
+          testID="sidebar-project-rail-board"
+        >
+          <View style={styles.railAllIcon}>
+            <ThemedLayoutDashboard size={16} uniProps={allIconMapping} />
+          </View>
+          {open ? (
+            <Text style={styles.railRowText} numberOfLines={1}>
+              {label}
+            </Text>
+          ) : null}
+        </PressHighlight>
+      </RailTooltip>
+    </View>
+  );
+}
+
 /**
  * Needs you, above All (owner decisions Q91, Q98): every chat waiting on you, on one page. The
  * purple number counts those chats plus what plugins add, such as late tasks.
@@ -685,7 +734,27 @@ function RailIconButton({
   );
 }
 
-/** The phone's Needs you: the first chip in the row, before All. Opening it closes the sidebar. */
+/** The phone's Board: the first chip in the row. Opening it closes the sidebar. */
+function BoardChip() {
+  const { t } = useTranslation();
+  const closeSidebar = usePanelStore((state) => state.showMobileAgent);
+  const openBoard = useOpenBoard(closeSidebar);
+  return (
+    <PressHighlight
+      accessibilityRole="button"
+      accessibilityLabel={t("board.title")}
+      highlightStyle={styles.chipPressed}
+      onPress={openBoard}
+      style={styles.chip}
+      testID="sidebar-project-chip-board"
+    >
+      <ThemedLayoutDashboard size={14} uniProps={allIconMapping} />
+      <Text style={styles.chipText}>{t("board.title")}</Text>
+    </PressHighlight>
+  );
+}
+
+/** The phone's Needs you: after Board, before All. Opening it closes the sidebar. */
 function NeedsYouChip() {
   const { t } = useTranslation();
   const count = useNeedsYouCount();
@@ -989,6 +1058,8 @@ export function SidebarProjectChipRow() {
     }
   }
   const [topRow, bottomRow] = dealIntoTwoRows(chips);
+  // Board leads the top row outside the deal, so Needs you, All and the projects keep their places.
+  topRow.unshift(<BoardChip key="board" />);
 
   return (
     <>
