@@ -1,0 +1,5 @@
+{
+  "pr": 370,
+  "title": "fix(app): drop stray text node after the code block copy button",
+  "tests": ["packages/app/src/components/highlighted-code-block.browser.test.tsx"]
+}
