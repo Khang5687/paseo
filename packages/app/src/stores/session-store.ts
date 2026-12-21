@@ -44,6 +44,7 @@ import type {
   ProjectPlacementPayload,
   AgentOpenQuestion,
   AgentOwnerTodo,
+  AgentTodoRunResult,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -126,6 +127,8 @@ export interface Agent {
   openQuestions?: AgentOpenQuestion[];
   /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
   ownerTodos?: AgentOwnerTodo[];
+  /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */
+  runResults?: AgentTodoRunResult[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
   /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */

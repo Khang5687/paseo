@@ -80,8 +80,8 @@ commands. A command you edited in the card before running matches nothing.
 - Exit 0 takes the Done path: the item leaves the list on every device and stays done.
 - Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
   time); the row shows "C19 ran, exit 1" in red. A rerun that ends with 0 ticks it off.
-- The host ignores a second report with the same nonce, so two devices watching one run send the
-  chat one message.
+- The host ignores a second report with the same nonce, so two devices watching one run leave one
+  result.
 
 The exit code comes from the Run card, which reads the status line the run prints into its
 terminal. The device that started the run reports it, whichever host the command ran on; a run
@@ -94,9 +94,22 @@ command to-dos quiet, as before.
 
 ## What the chat gets
 
-`ran C19, exit 0`, then the end of the output in a fence, then `full log on <host>: <path>`
-(owner decision Q585), so the agent sees what happened without you pasting it. The agent's
-context is why it is the end and not the whole output.
+Nothing when the run ends (owner decisions Q606, Q607): a message then would start a turn you did
+not ask for. The result waits in the composer as a chip, `C19 · exit 0 · output ▸`, red when the
+exit code is not 0, and goes with your next message from any device.
+
+- The results live on the chat's host as the agent snapshot's `runResults`, like `ownerTodos`:
+  persisted, and the same on every device. The newest 20 wait; older ones drop.
+- Sending a message takes them all (`takeRunResults` in `agent-manager.ts`) and appends each one
+  after your words. A send that fails puts them back. A message from another agent takes none.
+- ✕ calls `agent.run_result.drop.request`, which removes the chip on every device.
+- Tapping a chip opens the output, the exit code and the log's place, as the agent will get them.
+- When the full labels do not fit the composer's line, every chip shortens to `C19 · exit 0`.
+- You need to type something to send: the chips go with a message, never alone.
+
+Each result reads `ran C19, exit 0`, then the end of the output in a fence, then
+`full log on <host>: <path>` (owner decision Q585), so the agent sees what happened without you
+pasting it. The agent's context is why it is the end and not the whole output.
 
 - The tail is the last 30 lines the Run card read, ANSI and control codes removed, at most 4 KB,
   cut from the front so the end stays whole. The chat's host trims and cleans it
@@ -108,11 +121,13 @@ context is why it is the end and not the whole output.
   `.log` because agents' secret guard blocks `~/.paseo` except `*.log` files. Each host keeps the
   newest 50 logs. A host without the feature gives no log line; the tail still goes.
 - Typed input is not echoed, so a password you typed is in neither the tail nor the log.
-- A run that printed nothing sends the short line alone.
-- In the timeline the output starts folded to `ran C19, exit 0 · 30 lines`; a tap opens it. The
-  app recognises the message by its exact shape (`parseTodoRunMessage` in
-  `packages/protocol/src/owner-todo-commands.ts`). An older app shows it as plain text, and an older
-  host ignores the new field and sends the short line.
+- A run that printed nothing gives the short line alone.
+- In the sent bubble each result starts folded to `C19 · exit 0 · 30 lines` under your words; a tap
+  opens it. The app finds the results at the end of the message by their exact shape
+  (`splitTodoRunResults` in `packages/protocol/src/owner-todo-commands.ts`).
+- The app shows chips only on a host with `features.runResultChips`. An older host sends each
+  result as its own message when the run ends, which the bubble folds the same way. An older app
+  on a new host shows no chips, and its next message still carries them.
 
 ## Check it again
 
@@ -127,11 +142,15 @@ context is why it is the end and not the whole output.
    row with Run and Done.
 4. Open Needs you by tapping that button. The chat is listed with "Waiting on you to run C1", and
    "Your to-dos · N" has one row per item, Run on the item that names `C1`.
-5. Tap Run, then Run in the card. On exit 0 the row goes, the count drops, and the chat shows the
-   folded line `ran C1, exit 0 · 1 line`. Tap it: the output and "Full log on <host>: <path>"
-   show, and that file exists under `/tmp/paseo-todos-home/command-runs/`. A command that exits
-   non-zero keeps its row with "C1 ran, exit N".
-6. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
+5. Tap Run, then Run in the card. On exit 0 the row goes and the count drops. The chat gets no
+   message; its composer shows the chip `C1 · exit 0 · output ▸`, on every device. Tap the chip:
+   the output, `[exit 0]` and "Full log on <host>: <path>" show, and that file exists under
+   `/tmp/paseo-todos-home/command-runs/`. A command that exits non-zero keeps its row with
+   "C1 ran, exit N" and gives a red chip.
+6. Type a message and send it. The chip goes, and the sent bubble shows your words and the folded
+   line `C1 · exit 0 · 1 line`. Run again and tap ✕ on the chip instead: it goes on every device and
+   the next message carries nothing.
+7. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
    and the chat shows `done: <item>`.
 
 The spec runs at desktop width and at 390×844. Screenshots land in `test-results/`.

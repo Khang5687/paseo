@@ -1350,6 +1350,25 @@ export const AgentOwnerTodoSchema = z.object({
 
 export type AgentOwnerTodo = z.infer<typeof AgentOwnerTodoSchema>;
 
+/**
+ * A finished Run of a to-do's command that waits in the chat's composer as a chip (owner decisions
+ * Q606, Q607). The host keeps it on the chat and adds it to the owner's next message.
+ */
+export const AgentTodoRunResultSchema = z.object({
+  /** The run's nonce. */
+  id: z.string(),
+  /** "C19". */
+  label: z.string(),
+  exitCode: z.number(),
+  /** The end of the output, cleaned and trimmed by the host. */
+  lines: z.array(z.string()),
+  /** The full log, on the host that ran the command. */
+  log: z.object({ path: z.string(), host: z.string() }).optional(),
+  at: z.string(),
+});
+
+export type AgentTodoRunResult = z.infer<typeof AgentTodoRunResultSchema>;
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1407,6 +1426,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
   // `Left to do` section of the agent's newest reply that has one. Absent when none.
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
+  // COMPAT(runResultChips): fork, gated on `features.runResultChips`. Finished to-do Runs that
+  // wait for the owner's next message, oldest first. Absent when none.
+  runResults: z.array(AgentTodoRunResultSchema).optional(),
   // COMPAT(todoProgress): fork. Completed and total items of the agent's newest to-do list
   // (its latest `todo` timeline item), for "3 of 7 steps". Absent when it has none.
   todoProgress: z
@@ -4519,6 +4541,16 @@ export const AgentTodoRanRequestSchema = z.object({
     .optional(),
 });
 
+// COMPAT(runResultChips): fork, gated on `features.runResultChips`. Drops one waiting run result
+// (its chip's ✕) on every device.
+export const AgentRunResultDropRequestSchema = z.object({
+  type: z.literal("agent.run_result.drop.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  /** The run's nonce (`AgentTodoRunResult.id`). */
+  runId: z.string(),
+});
+
 // COMPAT(questionBoxDrafts): fork, gated on `features.questionBoxDrafts`.
 export const AgentPermissionDraftSetRequestSchema = z.object({
   type: z.literal("agent.permission.draft.set.request"),
@@ -5472,6 +5504,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetRequestSchema,
   AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
+  AgentRunResultDropRequestSchema,
   AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
   FileExplorerRequestSchema,
@@ -6253,6 +6286,10 @@ export const ServerInfoStatusPayloadSchema = z
         // wait (needs_input) like an open question, and a Run reports its exit code
         // (agent.todo.ran). Without it command to-dos stay quiet and Run reports nothing.
         ownerTodoCommands: z.boolean().optional(),
+        // COMPAT(runResultChips): fork. A to-do Run's result waits on the chat (`runResults`) and
+        // goes with the owner's next message instead of being sent at once; agent.run_result.drop
+        // drops one. Without it the host sends `ran C19, exit <n>` when the run ends.
+        runResultChips: z.boolean().optional(),
         // COMPAT(commandRunLogs): fork. The host saves a Run's full output to a `.log` file
         // (terminal.run_log.save). Without it a to-do run reports its tail with no log path.
         commandRunLogs: z.boolean().optional(),
@@ -8047,6 +8084,18 @@ export const AgentTodoRanResponseSchema = z.object({
     accepted: z.boolean(),
     // True when the run ticked the to-do off (exit 0).
     ticked: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentRunResultDropResponseSchema = z.object({
+  type: z.literal("agent.run_result.drop.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    runId: z.string(),
+    // False when the result no longer waits (sent or dropped already).
+    dropped: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -10678,6 +10727,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetResponseSchema,
   AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
+  AgentRunResultDropResponseSchema,
   AgentTodoRanResponseSchema,
   AgentPermissionDraftSetResponseSchema,
   SendAgentMessageResponseMessageSchema,
