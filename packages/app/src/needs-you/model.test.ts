@@ -4,9 +4,11 @@ import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import {
   countNeedsYouChats,
+  listChatWaitingCommandTodos,
   listHeldQuestionChats,
   listNeedsYouChats,
   listOwnerTodos,
+  waitingCommandLabels,
   type NeedsYouSessionInput,
   type OwnerTodoSessionInput,
 } from "./model";
@@ -276,5 +278,49 @@ describe("Needs you", () => {
     expect(
       listNeedsYouChats({ old: host({ ownerTodos: true }) }).map((chat) => chat.waitingCommands),
     ).toEqual([[]]);
+  });
+
+  test("the chat's waiting line shows only to-dos with a command, each C-number once", () => {
+    const runBoth: AgentOwnerTodo = {
+      id: "t-both",
+      text: "run C35 then C36",
+      commands: [
+        { label: "C35", code: "echo a", info: "bash" },
+        { label: "C36", code: "echo b", info: "bash" },
+      ],
+      listedAt: "2026-01-01T00:00:00Z",
+    };
+    const runAgain: AgentOwnerTodo = {
+      id: "t-again",
+      text: "run C35 again on the Mac",
+      commands: [{ label: "C35", code: "echo a", info: "bash" }],
+      listedAt: "2026-01-01T00:00:00Z",
+    };
+    const pay: AgentOwnerTodo = { id: "t-pay", text: "pay", listedAt: "2026-01-01T00:00:00Z" };
+    const base = {
+      serverId: "omen",
+      workspaceId: "w",
+      agentId: "a1",
+      hostWaitsOnCommands: true,
+      workspace: workspace("w", "needs_input", null),
+      agent: { cwd: "/agents/a1", ownerTodos: [pay, runBoth, runAgain] },
+    };
+
+    const rows = listChatWaitingCommandTodos(base);
+    expect(rows.map((row) => [row.todo.id, row.cwd])).toEqual([
+      ["t-both", "/agents/a1"],
+      ["t-again", "/agents/a1"],
+    ]);
+    expect(waitingCommandLabels(rows)).toEqual(["C35", "C36"]);
+    // A chat with plain to-dos only never waits, so it shows no line.
+    expect(listChatWaitingCommandTodos({ ...base, agent: { ownerTodos: [pay] } })).toEqual([]);
+    // A host without command waits, and a hidden chat, show none either.
+    expect(listChatWaitingCommandTodos({ ...base, hostWaitsOnCommands: false })).toEqual([]);
+    expect(
+      listChatWaitingCommandTodos({
+        ...base,
+        workspace: workspace("w", "done", null, { background: true }),
+      }),
+    ).toEqual([]);
   });
 });

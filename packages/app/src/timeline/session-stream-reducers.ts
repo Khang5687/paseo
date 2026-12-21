@@ -1,6 +1,8 @@
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
+import { getSendingClientMessageIds } from "@/composer/submission/model";
+import { findLiveSendCopyNotes, warnSendCopyNotes } from "@/timeline/send-copy-diagnostics";
 import {
   advanceTimelinePosition,
   type AssistantMessageItem,
@@ -20,6 +22,7 @@ import {
   normalizeChunk,
   replaceWithCanonicalStream,
   reduceStreamUpdate,
+  settleCoveredLocalCopy,
   streamTimelineItemIdentity,
   upsertUserMessageAcrossStream,
 } from "@/types/stream";
@@ -231,6 +234,7 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds?: readonly string[];
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -596,6 +600,7 @@ function applyTimelineReplacePath(args: {
   currentTail: StreamItem[];
   currentHead: StreamItem[];
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds: readonly string[] | undefined;
   preserveContinuity: boolean;
   toHydratedEvents: (
     units: TimelineUnit[],
@@ -608,6 +613,7 @@ function applyTimelineReplacePath(args: {
     currentTail,
     currentHead,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
     preserveContinuity,
     toHydratedEvents,
   } = args;
@@ -619,6 +625,7 @@ function applyTimelineReplacePath(args: {
     previousTail: currentTail,
     previousHead: currentHead,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
     preserveContinuity,
     canonicalCoverage: {
       epoch: payload.epoch,
@@ -1205,6 +1212,55 @@ function deriveCanonicalAcknowledgements(params: {
   return [...acknowledged];
 }
 
+/**
+ * A page with nothing new keeps the rows as they are, but still settles local copies of sends
+ * whose host rows it holds: the cursor already covers those rows, so no later page brings them.
+ */
+function applyTimelineDiscardPath(params: {
+  timelineUnits: TimelineUnit[];
+  epoch: string;
+  currentTail: StreamItem[];
+  currentHead: StreamItem[];
+  currentCursor: TimelineCursor | undefined;
+  sendingClientMessageIds: readonly string[];
+}): TimelinePathResult & { commit: ProcessTimelineResponseOutput["commit"] } {
+  const { timelineUnits, epoch, currentTail, currentHead, sendingClientMessageIds } = params;
+  let tail = currentTail;
+  let head = currentHead;
+  const acknowledged = new Set(
+    deriveCanonicalAcknowledgements({
+      units: timelineUnits,
+      epoch,
+      currentTail,
+      currentHead,
+    }).filter((clientMessageId) => sendingClientMessageIds.includes(clientMessageId)),
+  );
+  for (const unit of timelineUnits) {
+    const settled = settleCoveredLocalCopy({
+      tail,
+      head,
+      event: unit.event,
+      timestamp: unit.timestamp,
+      timelineCursor: { epoch, seq: unit.seqEnd, anchorSeq: unit.seq },
+    });
+    if (settled.settledClientMessageId === null) continue;
+    tail = settled.tail;
+    head = settled.head;
+    acknowledged.add(settled.settledClientMessageId);
+  }
+  return {
+    // Settled copies are new rows to commit; otherwise the page changes nothing.
+    commit: tail === currentTail && head === currentHead ? "discard" : "apply",
+    tail,
+    head,
+    cursor: params.currentCursor,
+    cursorChanged: false,
+    older: "unchanged",
+    sideEffects: [],
+    acknowledgedClientMessageIds: [...acknowledged],
+  };
+}
+
 function selectEntriesOwnedByTimelinePage(
   payload: ProcessTimelineResponseInput["payload"],
 ): TimelineResponseEntry[] {
@@ -1459,6 +1515,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1543,22 +1600,17 @@ export function processTimelineResponse(
     bootstrapReplace: replace,
   });
   const discard = resumeTailPolicy.kind === "discard";
+  let commit: ProcessTimelineResponseOutput["commit"] = "apply";
   let timelineResult: TimelinePathResult;
   if (discard) {
-    timelineResult = {
-      tail: currentTail,
-      head: currentHead,
-      cursor: currentCursor,
-      cursorChanged: false,
-      older: "unchanged",
-      sideEffects: [],
-      acknowledgedClientMessageIds: deriveCanonicalAcknowledgements({
-        units: timelineUnits,
-        epoch: payload.epoch,
-        currentTail,
-        currentHead,
-      }).filter((clientMessageId) => sendingClientMessageIds.includes(clientMessageId)),
-    };
+    ({ commit, ...timelineResult } = applyTimelineDiscardPath({
+      timelineUnits,
+      epoch: payload.epoch,
+      currentTail,
+      currentHead,
+      currentCursor,
+      sendingClientMessageIds,
+    }));
   } else if (payload.mergeWindow === true) {
     timelineResult = mergeTimelineWindow({
       timelineUnits,
@@ -1579,6 +1631,7 @@ export function processTimelineResponse(
       currentTail,
       currentHead,
       sendingClientMessageIds,
+      hostConfirmedClientMessageIds,
       preserveContinuity: shouldPreserveReplacementContinuity({
         isResumeReplacement,
         resumePolicy: resumeTailPolicy,
@@ -1635,8 +1688,6 @@ export function processTimelineResponse(
     timelineResponseComplete;
 
   const initResolution: "resolve" | "reject" | null = shouldResolveDeferredInit ? "resolve" : null;
-  const commit = discard ? "discard" : "apply";
-
   return {
     commit,
     tail: nextTail,
@@ -2167,6 +2218,37 @@ export function deriveAgentStreamTurnLiveness(
   return transitions;
 }
 
+/** Runs before the commit, so the store still holds the submissions and cursor the events met. */
+function noteUnmatchedLiveSendRows(
+  serverId: string,
+  agentId: string,
+  events: readonly AgentStreamReducerEvent[],
+  acknowledgedClientMessageIds: readonly string[],
+): void {
+  const hasOwnSendRow = events.some(
+    ({ event }) =>
+      event.type === "timeline" &&
+      event.item.type === "user_message" &&
+      event.item.clientMessageId !== undefined,
+  );
+  if (!hasOwnSendRow) return;
+  const session = useSessionStore.getState().sessions[serverId];
+  const sendingClientMessageIds = getSendingClientMessageIds(
+    session?.messageSubmissions.get(agentId),
+  );
+  if (sendingClientMessageIds.length === 0) return;
+  const timeline = selectAgentTimelineState(session, agentId);
+  warnSendCopyNotes(
+    findLiveSendCopyNotes({
+      agentId,
+      events,
+      sendingClientMessageIds,
+      acknowledgedClientMessageIds,
+      previousCursor: timeline.status === "synced" ? (timeline.range ?? undefined) : undefined,
+    }),
+  );
+}
+
 export interface CreateSessionAgentStreamReducerQueueInput {
   serverId: string;
   setAgentStreamState: (serverId: string, agentId: string, state: StreamStatePatch) => void;
@@ -2249,6 +2331,7 @@ export function createSessionAgentStreamReducerQueue(
         if (event.type !== "rewind" || seq === undefined || epoch === undefined) continue;
         useSessionStore.getState().recordAgentTimelineRewind(serverId, agentId, { epoch, seq });
       }
+      noteUnmatchedLiveSendRows(serverId, agentId, events, result.acknowledgedClientMessageIds);
       const deliveredQueueMessageIds = extractDeliveredQueueMessageIds(events);
       if (
         result.changedTail ||

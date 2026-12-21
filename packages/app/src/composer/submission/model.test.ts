@@ -3,6 +3,7 @@ import {
   acceptMessageSubmission,
   beginMessageSubmission,
   getActiveMessageSubmissions,
+  getHostConfirmedClientMessageIds,
   getSendingClientMessageIds,
   hasActiveMessageSubmission,
   observeMessageSubmissionCanonical,
@@ -51,6 +52,8 @@ describe("message submission transactions", () => {
     expect(getActiveMessageSubmissions(accepted).map((item) => item.clientMessageId)).toEqual([
       "client-1",
     ]);
+    expect(getHostConfirmedClientMessageIds(accepted)).toEqual(["client-1"]);
+    expect(getHostConfirmedClientMessageIds(sending)).toEqual([]);
     expect(observeMessageSubmissionCanonical(accepted, ["client-1"])).toEqual([]);
   });
 

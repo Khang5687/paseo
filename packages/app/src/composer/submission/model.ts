@@ -25,6 +25,15 @@ export function hasActiveMessageSubmission(
   );
 }
 
+/** Sends the host accepted whose canonical row this client has not seen yet. */
+export function getHostConfirmedClientMessageIds(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+): string[] {
+  return (submissions ?? [])
+    .filter((submission) => submission.rpcSettled && !submission.providerAcknowledged)
+    .map((submission) => submission.clientMessageId);
+}
+
 export function getSendingClientMessageIds(
   submissions: readonly MessageSubmissionRecord[] | null | undefined,
 ): string[] {

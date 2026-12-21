@@ -79,7 +79,7 @@ To check it again: `npx vitest run src/server/agent/text-questions.test.ts` and 
 
 ## The questions bar
 
-A chat with open questions shows a pill in the composer track, "2 open questions · Q100 · Q104" (`packages/app/src/questions/questions-track.tsx`). Tapping it opens every card in one panel: a popover on wide screens, a sheet on the phone, like every track pill. A card has "Go with pick", a field for your own answer, and a paperclip for up to 100 files. An answered card folds to one green line with Change.
+A chat with open questions shows a pill in the composer track, "2 open questions · Q100 · Q104" (`packages/app/src/questions/questions-track.tsx`). Tapping it opens every card in one panel: a popover on wide screens, a sheet on the phone, like every track pill. A card has "Go with pick", a field for your own answer, and a paperclip for up to 100 files. An answered card folds to one green line with Change. Change on a pick takes the pick back: the card opens with nothing lit and is unanswered again, on every device, so Send and Copy answers skip it. Tapping a lit "Go with pick" does the same. Change on typed words keeps them, to be edited. Files stay either way (`togglePick`, `answerAfterChange` in `packages/app/src/questions/answer-message.ts`).
 
 Send writes one message with one line per answered card, in the order the agent asked them, and leaves the skipped cards open:
 

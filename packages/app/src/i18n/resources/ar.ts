@@ -3420,6 +3420,8 @@ export const ar: TranslationResources = {
       doneFailed: "تعذّر تعليمها كمنجزة",
       runLabel: "تشغيل {{command}}",
       ranFailed: "تم تشغيل {{command}}، رمز الخروج {{code}}",
+      waitingPill: "بانتظارك: {{commands}}",
+      waitingTitle: "بانتظارك",
     },
     peek: {
       sent: "✓ أُرسل “{{answer}}”. عاد إلى العمل.",

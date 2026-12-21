@@ -1,0 +1,8 @@
+{
+  "pr": 376,
+  "title": "fix(app): drop the local copy of a host-accepted send on tail replacement",
+  "tests": [
+    "packages/app/src/timeline/session-stream-reducers.test.ts",
+    "packages/app/src/composer/submission/model.test.ts"
+  ]
+}
