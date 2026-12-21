@@ -15,12 +15,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { AnswerFileList, AttachFilesButton } from "./answer-files";
-import {
-  answerAfterChange,
-  isQuestionAnswered,
-  resolveAnswer,
-  togglePick,
-} from "./answer-message";
+import { answerAfterChange, isQuestionAnswered, resolveAnswer, togglePick } from "./answer-message";
 import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
 
 const ThemedCheck = withUnistyles(Check);

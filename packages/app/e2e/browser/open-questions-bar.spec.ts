@@ -100,6 +100,78 @@ test.describe("phone width", () => {
   });
 });
 
+test.describe("phone width, taking an answer back", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("Change takes a pick back on every device; typed words stay", async ({ page }) => {
+    const workspace = await seedQuestions("open-questions-change-");
+    const other = await page.context().newPage();
+    const summary = page.getByTestId("open-questions-summary");
+    try {
+      await primeAdditionalPage(other);
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("open-questions-pill");
+      await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
+      await pill.tap();
+
+      await page.getByTestId("open-question-Q100-pick").tap();
+      await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
+      await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
+      await page.screenshot({ path: test.info().outputPath("change-before-phone.png") });
+
+      await page.getByTestId("open-question-Q100-change").tap();
+      await expect(page.getByTestId("open-question-Q100")).toBeVisible();
+      await expect(summary).toHaveText("0 of 3 answered · 3 stay open");
+      await expect(page.getByTestId("open-questions-copy")).toBeDisabled();
+      await page.screenshot({ path: test.info().outputPath("change-after-phone.png") });
+
+      // The cleared answer reaches the host, so another device does not show the old pick.
+      await workspace.client.waitForAgentUpsert(
+        workspace.agentId,
+        (snapshot) => {
+          const answer = (
+            snapshot as Pick<AgentSnapshotPayload, "openQuestions">
+          ).openQuestions?.find((question) => question.id === "Q100")?.answer;
+          return answer?.pick === false && answer.text === "";
+        },
+        30_000,
+      );
+      await openAgentRoute(other, workspace);
+      await other.getByTestId("open-questions-pill").click();
+      await expect(other.getByTestId("open-question-Q100")).toBeVisible();
+      await expect(other.getByTestId("open-questions-summary")).toHaveText(
+        "0 of 3 answered · 3 stay open",
+      );
+
+      // A pick made on this device lights "Go with pick" in the other device's open card; tapping
+      // the lit button there takes the pick back and the card stays open.
+      await page.getByTestId("open-question-Q101-pick").tap();
+      await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
+      await expect(other.getByTestId("open-questions-summary")).toHaveText(
+        "1 of 3 answered · 2 stay open",
+        { timeout: 30_000 },
+      );
+      await other.getByTestId("open-question-Q101-pick").click();
+      await expect(other.getByTestId("open-question-Q101")).toBeVisible();
+      await expect(other.getByTestId("open-questions-summary")).toHaveText(
+        "0 of 3 answered · 3 stay open",
+      );
+      await expect(summary).toHaveText("0 of 3 answered · 3 stay open", { timeout: 30_000 });
+
+      // Typed words stay on Change, ready to edit.
+      const field = page.getByTestId("open-question-Q104-text");
+      await field.fill("round chips first");
+      await field.press("Enter");
+      await page.getByTestId("open-question-Q104-change").tap();
+      await expect(page.getByTestId("open-question-Q104-text")).toHaveValue("round chips first");
+      await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
+    } finally {
+      await other.close();
+      await workspace.cleanup();
+    }
+  });
+});
+
 test("Copy answers copies what Send would send and leaves every question open", async ({
   page,
 }) => {
