@@ -13,7 +13,7 @@ cheap reader for the chats the check cannot clear.
 ## When it asks
 
 The host reads the newest reply of each top chat in the workspace
-(`packages/server/src/server/save-before-archive/open-work.ts`). The rule is the one the
+(`packages/protocol/src/reply-sections.ts`, shared with the project page's "Now"). The rule is the one the
 agent-home archive guard uses (`~/git/agent-home/hooks/archive-guard/lib.ts`); keep the two the
 same.
 

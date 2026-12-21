@@ -1,4 +1,7 @@
 /**
+ * Sections of an agent's reply, read with plain expressions (no model). The host's save before
+ * archive check and the app's project page share them, so both read a reply the same way.
+ *
  * Does a chat's reply still list open work? The same test agent-home's archive guard runs before an
  * agent archives a chat (hooks/_adapters/open-work.json), so the app's "save it first?" and the
  * agent-side guard agree. Keep the expressions below equal to that file.
@@ -57,4 +60,29 @@ export function retireBlock(text: string): { sure: boolean; sureLine: string | n
   const sure = /^[ \t>*_-]*Sure:[ \t*_]*(.*)$/im.exec(text);
   const sureLine = sure ? sure[1].replace(/[*_]+/g, "").trim() : null;
   return { sure: sureLine !== null && /^yes\b/i.test(sureLine), sureLine };
+}
+
+const GOAL = /^[ \t>*_-]*goal[*_]*[ \t]*:[*_]*[ \t]*(.*)$/gim;
+
+function stripBold(text: string): string {
+  return text
+    .replace(/\*\*|__/g, "")
+    .replace(/[*_\s]+$/, "")
+    .trim();
+}
+
+/**
+ * What a reply says about where its chat stands: its last `Goal:` line and the items of its last
+ * `Left to do` section (the `openWork` rule), bold marks removed. Null when the reply has neither,
+ * so a caller can look further back for the reply that does.
+ */
+export function replyNow(text: string): { goal: string | null; left: string[] } | null {
+  let goal: string | null = null;
+  for (const match of text.matchAll(GOAL)) {
+    const cleaned = stripBold(match[1] ?? "");
+    if (cleaned) goal = cleaned;
+  }
+  const hasLeft = text.match(START) !== null;
+  if (goal === null && !hasLeft) return null;
+  return { goal, left: openWork(text).map(stripBold).filter(Boolean) };
 }

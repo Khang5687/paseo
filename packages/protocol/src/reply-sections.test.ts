@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { openWork, retireBlock } from "./open-work.js";
+import { openWork, replyNow, retireBlock } from "./reply-sections.js";
 
 // The same cases as agent-home's archive guard (hooks/archive-guard/hook.test.ts), so both read a
 // reply the same way.
@@ -48,6 +48,39 @@ describe("openWork", () => {
       "You:** install the Mac app (C4)",
       "Me:** rerun the check after #312 merges",
     ]);
+  });
+});
+
+describe("replyNow", () => {
+  test("reads the last Goal line and every Left to do item without bold marks", () => {
+    const reply = [
+      "Done: no, because the build runs.",
+      "",
+      "**Goal:** ship the project page.",
+      "",
+      "Left to do:",
+      "- **You:** install the Mac app (C4)",
+      "- **Me:** rerun the check after #312 merges",
+      "",
+      "Parked: icon work",
+    ].join("\n");
+    expect(replyNow(reply)).toEqual({
+      goal: "ship the project page.",
+      left: ["You: install the Mac app (C4)", "Me: rerun the check after #312 merges"],
+    });
+  });
+
+  test("a reply with neither section says nothing, one with Nothing left says no items", () => {
+    expect(replyNow("Noted for the full report.")).toBeNull();
+    expect(replyNow("Goal: ship it.\n\nLeft to do: Nothing left.")).toEqual({
+      goal: "ship it.",
+      left: [],
+    });
+    expect(replyNow("Left to do\n- a")).toEqual({ goal: null, left: ["a"] });
+  });
+
+  test("the last Goal line wins", () => {
+    expect(replyNow("Goal: old\n\nmore\n\nGoal: new")?.goal).toBe("new");
   });
 });
 

@@ -924,6 +924,7 @@ function AppShell() {
       pathname === "/schedules" ||
       pathname === "/notes" ||
       pathname === "/needs-you" ||
+      pathname === "/project" ||
       pathname === "/spend" ||
       pathname === "/agent-usage" ||
       pathname === "/saved" ||
