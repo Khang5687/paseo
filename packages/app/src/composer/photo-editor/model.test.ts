@@ -3,29 +3,41 @@ import {
   EMPTY_EDIT,
   OUTPUT_MAX_PIXELS,
   OUTPUT_MAX_SIDE,
+  MAX_ZOOM,
+  NO_ZOOM,
   amendEdit,
   applyMatrix,
+  clampZoom,
+  closeUpRect,
   commitEdit,
   dragCropCorner,
   editedFileName,
   fitViewport,
   hitCrop,
+  hitPin,
   hitText,
   imageToShownMatrix,
   isEdited,
   keptRect,
   moveCrop,
+  nextMarkNumber,
   normalizeCrop,
+  numberedListText,
   pinchTextSize,
+  pinchZoom,
   planOutput,
+  pressureWidth,
   rotateEdit,
   shownSize,
   startHistory,
   toScreen,
   toShown,
   undoEdit,
+  zoomViewport,
+  type CloseUpMark,
   type Mark,
   type PhotoEdit,
+  type PinMark,
   type Point,
   type Rotation,
   type TextMark,
@@ -239,5 +251,177 @@ describe("editedFileName", () => {
     expect(editedFileName("IMG_0001.HEIC", "image/jpeg")).toBe("IMG_0001-edited.jpg");
     expect(editedFileName("shot.png", "image/png")).toBe("shot-edited.png");
     expect(editedFileName(null, "image/jpeg")).toBe("photo-edited.jpg");
+  });
+});
+
+function pin(number: number, at: Point, note = ""): PinMark {
+  return { kind: "pin", color: "#f00", number, at, radius: 10, note };
+}
+
+function closeUp(number: number, points: Point[]): CloseUpMark {
+  return { kind: "closeup", color: "#facc15", number, width: 4, points, radius: 10 };
+}
+
+describe("pin numbers", () => {
+  it("starts at the photo's first number and counts past every pin and close-up", () => {
+    expect(nextMarkNumber([], 1)).toBe(1);
+    // A second edit of the same photo goes on from where the first stopped.
+    expect(nextMarkNumber([], 4)).toBe(4);
+    const marks: Mark[] = [
+      pin(1, { x: 0, y: 0 }),
+      closeUp(2, [{ x: 5, y: 5 }]),
+      text({ x: 1, y: 1 }),
+    ];
+    expect(nextMarkNumber(marks, 1)).toBe(3);
+  });
+
+  it("gives an undone pin's number to the next pin", () => {
+    let history = commitEdit(startHistory(), { ...EMPTY_EDIT, marks: [pin(1, { x: 0, y: 0 })] });
+    const two = [...history.present.marks, pin(2, { x: 9, y: 9 })];
+    history = commitEdit(history, { ...history.present, marks: two });
+    history = undoEdit(history);
+    expect(nextMarkNumber(history.present.marks, 1)).toBe(2);
+  });
+
+  it("finds the topmost pin under a fingertip, with some slack round the circle", () => {
+    const marks: Mark[] = [pin(1, { x: 50, y: 50 }), pin(2, { x: 56, y: 50 })];
+    expect(hitPin(marks, { x: 52, y: 50 })).toBe(1);
+    expect(hitPin(marks, { x: 36, y: 50 })).toBe(0);
+    expect(hitPin(marks, { x: 100, y: 100 })).toBe(-1);
+  });
+
+  it("keeps pins and close-up loops on their pixels when the photo turns", () => {
+    const pixels: Point[] = [
+      { x: 10, y: 20 },
+      { x: 390, y: 5 },
+    ];
+    let edit: PhotoEdit = { ...EMPTY_EDIT, marks: [pin(1, pixels[0]), closeUp(2, pixels)] };
+    for (const rotation of [90, 180, 270] as Rotation[]) {
+      edit = rotateEdit(edit, IMAGE);
+      const drawnAt = pixels.map((pixel) =>
+        applyMatrix(imageToShownMatrix(IMAGE, rotation), pixel),
+      );
+      const [turnedPin, turnedLoop] = edit.marks as [PinMark, CloseUpMark];
+      expect(turnedPin.at).toEqual(drawnAt[0]);
+      expect(turnedLoop.points).toEqual(drawnAt);
+    }
+  });
+});
+
+describe("numberedListText", () => {
+  it("lists every pin and close-up in number order, empty notes as a bare number", () => {
+    const marks: Mark[] = [
+      pin(3, { x: 0, y: 0 }, "  Remove "),
+      closeUp(2, [{ x: 1, y: 1 }]),
+      text({ x: 5, y: 5 }, "not listed"),
+      pin(1, { x: 2, y: 2 }),
+    ];
+    const list = numberedListText({
+      marks,
+      closeUpLine: (number) => `Close-up of ${number} (attached)`,
+    });
+    expect(list).toBe("1:\n2: Close-up of 2 (attached)\n3: Remove");
+  });
+
+  it("is empty for a photo with no pins or close-ups", () => {
+    const list = numberedListText({ marks: [text({ x: 5, y: 5 })], closeUpLine: String });
+    expect(list).toBe("");
+  });
+});
+
+describe("closeUpRect", () => {
+  const loop: Point[] = [
+    { x: 100, y: 100 },
+    { x: 140, y: 120 },
+    { x: 120, y: 110 },
+  ];
+
+  it("frames the loop with room round it on whole shown pixels", () => {
+    expect(closeUpRect(loop, { x: 0, y: 0, width: 400, height: 300 })).toEqual({
+      x: 92,
+      y: 92,
+      width: 56,
+      height: 36,
+    });
+  });
+
+  it("stays inside the crop and gives nothing for a loop outside it", () => {
+    const nearCorner = [
+      { x: 2.5, y: 3 },
+      { x: 50, y: 40.2 },
+    ];
+    expect(closeUpRect(nearCorner, { x: 0, y: 0, width: 400, height: 300 })).toEqual({
+      x: 0,
+      y: 0,
+      width: 58,
+      height: 49,
+    });
+    const crop = { x: 200, y: 150, width: 100, height: 100 };
+    expect(closeUpRect(loop, crop)).toBeNull();
+  });
+
+  it("frames the same photo pixels after the photo turns", () => {
+    const edit = rotateEdit({ ...EMPTY_EDIT, marks: [closeUp(1, loop)] }, IMAGE);
+    const [turned] = edit.marks as [CloseUpMark];
+    const rect = closeUpRect(turned.points, keptRect(edit, IMAGE));
+    // The unturned frame {92, 92, 56 x 36} turned a quarter clockwise in the 400 x 300 photo.
+    expect(rect).toEqual({ x: 172, y: 92, width: 36, height: 56 });
+  });
+});
+
+describe("pencil zoom", () => {
+  const area = { width: 400, height: 600 };
+  const base = fitViewport({
+    area,
+    shown: IMAGE,
+    crop: null,
+    cropping: false,
+    padding: 0,
+  });
+
+  it("maps screen and photo points both ways at any zoom", () => {
+    const zoomed = zoomViewport(base, { scale: 2.5, offset: { x: -130, y: -40 } });
+    const point = { x: 123, y: 45 };
+    const back = toShown(toScreen(point, zoomed), zoomed);
+    expect(back.x).toBeCloseTo(point.x);
+    expect(back.y).toBeCloseTo(point.y);
+  });
+
+  it("keeps the photo point under the fingers while they spread and slide", () => {
+    const start = { scale: 1.5, offset: { x: -50, y: -20 } };
+    const startFocal = { x: 180, y: 300 };
+    const under = toShown(startFocal, zoomViewport(base, start));
+    const focal = { x: 210, y: 280 };
+    const next = pinchZoom({ start, startFocal, focal, pinchScale: 2 });
+    expect(next.scale).toBe(3);
+    const after = toShown(focal, zoomViewport(base, next));
+    expect(after.x).toBeCloseTo(under.x);
+    expect(after.y).toBeCloseTo(under.y);
+  });
+
+  it("never zooms out past the fitted photo or in past the limit", () => {
+    const startFocal = { x: 100, y: 100 };
+    const out = pinchZoom({ start: NO_ZOOM, startFocal, focal: startFocal, pinchScale: 0.4 });
+    expect(clampZoom(out, base, area)).toEqual(NO_ZOOM);
+    const far = pinchZoom({ start: NO_ZOOM, startFocal, focal: startFocal, pinchScale: 50 });
+    expect(far.scale).toBe(MAX_ZOOM);
+  });
+
+  it("keeps the canvas middle over the photo when a pan throws it away", () => {
+    const thrown = clampZoom({ scale: 2, offset: { x: 5000, y: -5000 } }, base, area);
+    const middle = toShown({ x: area.width / 2, y: area.height / 2 }, zoomViewport(base, thrown));
+    expect(middle.x).toBeCloseTo(0);
+    expect(middle.y).toBeCloseTo(IMAGE.height);
+  });
+});
+
+describe("pressureWidth", () => {
+  it("draws a light touch thinner and a firm press thicker, within limits", () => {
+    const light = pressureWidth(4, 0.05);
+    const firm = pressureWidth(4, 1);
+    expect(light).toBeLessThan(4);
+    expect(firm).toBeGreaterThan(4);
+    expect(pressureWidth(4, 0)).toBeCloseTo(1.2);
+    expect(pressureWidth(4, 3)).toBeCloseTo(8.8);
   });
 });

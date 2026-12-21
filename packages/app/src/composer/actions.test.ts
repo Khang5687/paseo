@@ -45,6 +45,7 @@ import {
   openComposerAttachment,
   pickAndPersistImages,
   removeComposerAttachmentAtIndex,
+  appendNoteList,
   replaceComposerImage,
   toggleForgeAttachment,
   toggleForgeAttachmentFromPicker,
@@ -1521,6 +1522,24 @@ describe("removeComposerAttachmentAtIndex", () => {
   });
 });
 
+describe("appendNoteList", () => {
+  it("puts the list on its own paragraph after the draft text", () => {
+    expect(appendNoteList("Fix these  \n", { list: "1: Bigger\n2:", heading: null })).toBe(
+      "Fix these\n\n1: Bigger\n2:",
+    );
+  });
+
+  it("names the photo when the draft has several", () => {
+    expect(appendNoteList("", { list: "1: Remove", heading: "Photo 2" })).toBe(
+      "Photo 2\n1: Remove",
+    );
+  });
+
+  it("leaves the draft alone when the photo has no pins", () => {
+    expect(appendNoteList("Hello", { list: "", heading: "Photo 1" })).toBe("Hello");
+  });
+});
+
 describe("replaceComposerImage", () => {
   it("swaps the edited photo into the original's place and leaves the others alone", () => {
     const first = imageWithId("img-first");
@@ -1534,7 +1553,12 @@ describe("replaceComposerImage", () => {
       { kind: "image", metadata: last },
     ] satisfies UserComposerAttachment[];
 
-    const next = replaceComposerImage(attachments, original.id, edited);
+    const next = replaceComposerImage({
+      attachments,
+      originalId: original.id,
+      edited,
+      closeUps: [],
+    });
 
     expect(next).toEqual([
       { kind: "image", metadata: first },
@@ -1544,13 +1568,44 @@ describe("replaceComposerImage", () => {
     ]);
   });
 
+  it("adds close-ups at the end so earlier Image #n tokens keep their pictures", () => {
+    const original = imageWithId("img-original");
+    const last = imageWithId("img-last");
+    const edited = imageWithId("img-edited");
+    const closeUp1 = imageWithId("img-close-1");
+    const closeUp2 = imageWithId("img-close-2");
+    const attachments = [
+      { kind: "image", metadata: original },
+      { kind: "image", metadata: last },
+    ] satisfies UserComposerAttachment[];
+
+    const next = replaceComposerImage({
+      attachments,
+      originalId: original.id,
+      edited,
+      closeUps: [closeUp1, closeUp2],
+    });
+
+    expect(next).toEqual([
+      { kind: "image", metadata: edited },
+      { kind: "image", metadata: last },
+      { kind: "image", metadata: closeUp1 },
+      { kind: "image", metadata: closeUp2 },
+    ]);
+  });
+
   it("changes nothing when the original photo has left the draft", () => {
     const kept = imageWithId("img-kept");
     const attachments = [{ kind: "image", metadata: kept }] satisfies UserComposerAttachment[];
 
-    expect(replaceComposerImage(attachments, "img-gone", imageWithId("img-edited"))).toEqual(
-      attachments,
-    );
+    expect(
+      replaceComposerImage({
+        attachments,
+        originalId: "img-gone",
+        edited: imageWithId("img-edited"),
+        closeUps: [imageWithId("img-close")],
+      }),
+    ).toEqual(attachments);
   });
 });
 

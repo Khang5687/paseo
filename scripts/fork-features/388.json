@@ -1,0 +1,8 @@
+{
+  "pr": 388,
+  "title": "feat(app): pins, stamps, close-ups and Apple Pencil in the photo editor",
+  "tests": [
+    "packages/app/src/composer/photo-editor/model.test.ts",
+    "packages/app/src/composer/actions.test.ts"
+  ]
+}
