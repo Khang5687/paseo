@@ -15,6 +15,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePaneContext } from "@/panels/pane-context";
 import { useSettings } from "@/hooks/use-settings";
 import { PluginComposerPillItems, PluginComposerPills } from "@/plugins";
+import { WaitingCommandsTrack } from "@/needs-you/waiting-commands-track";
 import { OpenQuestionsTrack } from "@/questions/questions-track";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
 import { selectAgentTurnPresentation, useSessionStore } from "@/stores/session-store";
@@ -191,6 +192,7 @@ export const AgentTracks = memo(function AgentTracks({
   return (
     <ComposerTrackBar trackViewportRef={trackViewportRef}>
       <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+      <WaitingCommandsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
       <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics} />
       <BackgroundWorkTrack
         model={backgroundModel}
