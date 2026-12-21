@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
@@ -133,6 +133,21 @@ test.describe("phone width", () => {
   });
 });
 
+// The panel fades and slides in; the screenshot waits until it sits still at full opacity.
+async function waitForPanelSettled(panel: Locator, press: "tap" | "click") {
+  await panel.getByTestId(/^chat-todo-done-/)[press]({ trial: true });
+  await expect
+    .poll(() =>
+      panel.evaluate((element) => {
+        for (let node: Element | null = element; node; node = node.parentElement) {
+          if (Number(getComputedStyle(node).opacity) < 1) return false;
+        }
+        return true;
+      }),
+    )
+    .toBe(true);
+}
+
 // The chat itself says why its dot is purple (owner decision Q577): "Waiting on you: C1" beside
 // the questions bar, with the same Run and Done as the to-do row on Needs you. Plain to-dos stay
 // off it, since they never make the chat wait.
@@ -153,6 +168,7 @@ test.describe("waiting on you line in the chat", () => {
         await expect(panel).toContainText("run C1 (prints a hello line)");
         await expect(panel).not.toContainText("install the phone app by hand once");
         await expect(panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/)).toHaveText("Run");
+        await waitForPanelSettled(panel, "tap");
         await page.screenshot({ path: test.info().outputPath("waiting-line-panel-phone.png") });
 
         await panel.getByTestId(/^chat-todo-done-/).tap();
@@ -176,6 +192,7 @@ test.describe("waiting on you line in the chat", () => {
       await pill.click();
       const panel = page.getByTestId("waiting-commands-panel");
       await expect(panel).toContainText("run C1 (prints a hello line)");
+      await waitForPanelSettled(panel, "click");
       await page.screenshot({ path: test.info().outputPath("waiting-line-desktop.png") });
 
       await panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/).click();
