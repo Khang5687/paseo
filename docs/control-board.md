@@ -220,8 +220,8 @@ host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 
 ## Ways in
 
-The Board key on the desktop project rail, above Needs you, and the Board chip that leads the
-phone's chip rows. Taps on the page record as `screen_board`.
+The Board key on the desktop project rail, above Needs you, and the Board chip at the left of the
+phone's chip rows, as high as both lines. Taps on the page record as `screen_board`.
 
 ## Check route
 
