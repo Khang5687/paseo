@@ -41,6 +41,11 @@ export interface SidebarStatusWorkspacePlacement extends SidebarWorkspacePlaceme
   waitingOn: number;
   /** The workspace's active heartbeats, from the descriptor. 0 from an older daemon. */
   heartbeatCount: number;
+  /**
+   * `statusBucket` is needs_input only because C-number commands wait on you: the dot takes the
+   * command colour. False from an older daemon.
+   */
+  commandsOnly?: boolean;
 }
 
 export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
@@ -183,6 +188,7 @@ export function createSidebarWorkspaceEntry(input: {
     statusEnteredAt: effectiveStatus.enteredAt,
     waitingOn: input.workspace.waitingOn ?? 0,
     heartbeatCount: input.workspace.heartbeatCount ?? 0,
+    commandsOnly: effectiveStatus.status === "needs_input" && input.workspace.commandsOnly === true,
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
@@ -270,6 +276,8 @@ interface ProjectWorkspaceStatus {
   status: SidebarStateBucket;
   /** Running, but its turn is blocked on a job. */
   waiting: boolean;
+  /** Asks you only for C-number commands. */
+  commandsOnly: boolean;
   activity: WorkspaceAgentActivity | undefined;
 }
 
@@ -289,6 +297,7 @@ function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWork
       workspace,
       status: effective.status,
       waiting: effective.status === "running" && blockedOnJob,
+      commandsOnly: effective.status === "needs_input" && workspace.commandsOnly === true,
       activity,
     });
   });
@@ -341,6 +350,8 @@ export interface ProjectStatusSummary {
   bucket: SidebarStateBucket;
   /** Working, and every working workspace waits on a background job: an hourglass, not a ring. */
   waiting: boolean;
+  /** Asks you, and every workspace that asks wants only commands run: the command colour. */
+  commandsOnly: boolean;
 }
 
 /**
@@ -351,15 +362,20 @@ export function deriveProjectStatus(input: ProjectStatusInput): ProjectStatusSum
   const statuses = collectProjectWorkspaceStatuses(input);
   const bucket = aggregateSidebarStateBuckets(statuses.map((entry) => entry.status));
   const working = statuses.filter((entry) => entry.status === "running");
+  const asking = statuses.filter((entry) => entry.status === "needs_input");
   return {
     bucket,
     waiting: bucket === "running" && working.every((entry) => entry.waiting),
+    commandsOnly: bucket === "needs_input" && asking.every((entry) => entry.commandsOnly),
   };
 }
 
 /** How many of a project's workspaces sit in each status that gets a dot on the project strip. */
 export interface ProjectStatusCounts {
+  /** Asks you a question or a permission. */
   needsInput: number;
+  /** Asks you only to run C-number commands. */
+  command: number;
   failed: number;
   /** Finished and not opened yet. */
   attention: number;
@@ -371,6 +387,7 @@ export interface ProjectStatusCounts {
 
 const PROJECT_STATUS_COUNT_KEYS = [
   "needsInput",
+  "command",
   "failed",
   "attention",
   "running",
@@ -397,7 +414,7 @@ export type ProjectStatusKind = keyof ProjectStatusCounts;
 function projectStatusKind(entry: ProjectWorkspaceStatus): ProjectStatusKind | null {
   switch (entry.status) {
     case "needs_input":
-      return "needsInput";
+      return entry.commandsOnly ? "command" : "needsInput";
     case "failed":
       return "failed";
     case "attention":
@@ -414,6 +431,7 @@ function projectStatusKind(entry: ProjectWorkspaceStatus): ProjectStatusKind | n
 export function countProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectStatusCounts {
   const counts: ProjectStatusCounts = {
     needsInput: 0,
+    command: 0,
     failed: 0,
     attention: 0,
     running: 0,
@@ -451,8 +469,8 @@ export interface ProjectStatusChatsInput extends ProjectStatusInput {
 }
 
 /**
- * The chats behind a project's status dots, in dot order: asking you, failed, done, working,
- * waiting. Built from the same pass as `countProjectWorkspaceStatuses`, so the list and the dots
+ * The chats behind a project's status dots, in dot order: asking you, commands waiting, failed,
+ * done, working, waiting. Built from the same pass as `countProjectWorkspaceStatuses`, so the list and the dots
  * never disagree.
  */
 export function listProjectStatusChats(input: ProjectStatusChatsInput): ProjectStatusChat[] {

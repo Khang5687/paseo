@@ -9,6 +9,7 @@ import type {
   KillTerminalRequest,
   ListTerminalsRequest,
   RenameTerminalRequest,
+  SaveTerminalRunLogRequest,
   SetTerminalOwnerRequest,
   SessionInboundMessage,
   SessionOutboundMessage,
@@ -25,6 +26,8 @@ import {
   encodeTerminalStreamFrame,
   type TerminalStreamFrame,
 } from "@getpaseo/protocol/binary-frames/index";
+import { hostname } from "node:os";
+import { extractRunOutput, saveRunLog } from "./run-log.js";
 import { TerminalOutputCoalescer } from "./terminal-output-coalescer.js";
 import {
   MAX_CLIENT_BUFFERED_BYTES,
@@ -103,6 +106,8 @@ export interface TerminalSessionControllerOptions {
   // Bytes queued on the client transport but not yet sent, or null when the
   // transport exposes no backpressure signal (e.g. the multiplexed relay socket).
   getClientBufferedAmount?: (source: object) => number | null;
+  /** Where Run logs go (`terminal.run_log.save`); null turns the request down. */
+  runLogDir?: string | null;
 }
 
 interface TerminalWorkspaceRef {
@@ -126,7 +131,8 @@ type TerminalDispatchableMessage =
   | KillTerminalRequest
   | CaptureTerminalRequest
   | RenameTerminalRequest
-  | SetTerminalOwnerRequest;
+  | SetTerminalOwnerRequest
+  | SaveTerminalRunLogRequest;
 
 const TERMINAL_MESSAGE_TYPES: ReadonlySet<TerminalDispatchableMessage["type"]> = new Set([
   "subscribe_terminals_request",
@@ -140,6 +146,7 @@ const TERMINAL_MESSAGE_TYPES: ReadonlySet<TerminalDispatchableMessage["type"]> =
   "capture_terminal_request",
   "terminal.rename.request",
   "terminal.owner.set.request",
+  "terminal.run_log.save.request",
 ]);
 
 export class TerminalSessionController {
@@ -244,6 +251,8 @@ export class TerminalSessionController {
         return this.handleRenameTerminalRequest(msg);
       case "terminal.owner.set.request":
         return this.handleSetTerminalOwnerRequest(msg);
+      case "terminal.run_log.save.request":
+        return this.handleSaveTerminalRunLogRequest(msg);
       default:
         return undefined;
     }
@@ -689,6 +698,43 @@ export class TerminalSessionController {
       workspaceRefs.find((workspace) => this.isSamePath(workspace.cwd, ownerRoot))?.workspaceId ??
       null
     );
+  }
+
+  /** Saves one Run's whole output to a `.log` file on this host, for the agent to read. */
+  private async handleSaveTerminalRunLogRequest(msg: SaveTerminalRunLogRequest): Promise<void> {
+    const respond = (path: string | null, error: string | null): void => {
+      this.emit({
+        type: "terminal.run_log.save.response",
+        payload: { requestId: msg.requestId, path, host: hostname(), error },
+      });
+    };
+    const dir = this.options.runLogDir;
+    if (!this.terminalManager || !dir) {
+      respond(null, "Run logs are not available");
+      return;
+    }
+    if (!this.terminalManager.getTerminal(msg.terminalId)) {
+      respond(null, "Terminal not found");
+      return;
+    }
+    try {
+      const capture = await this.terminalManager.captureTerminal(msg.terminalId, {
+        stripAnsi: true,
+      });
+      const path = await saveRunLog({
+        dir,
+        name: msg.name,
+        nonce: msg.nonce,
+        lines: extractRunOutput(capture.lines, msg.nonce),
+      });
+      respond(path, null);
+    } catch (error) {
+      this.sessionLogger.warn(
+        { err: error, terminalId: msg.terminalId },
+        "Failed to save terminal run log",
+      );
+      respond(null, error instanceof Error ? error.message : String(error));
+    }
   }
 
   private async handleRenameTerminalRequest(msg: RenameTerminalRequest): Promise<void> {

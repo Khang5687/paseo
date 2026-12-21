@@ -62,7 +62,8 @@ describe("project status dots", () => {
     attention: number,
     running: number,
     waiting = 0,
-  ) => ({ needsInput, failed, attention, running, waiting });
+    command = 0,
+  ) => ({ needsInput, command, failed, attention, running, waiting });
 
   it("gives each chat a dot, asking first, then failed, done, working, waiting", () => {
     expect(listProjectStatusDots(counts(1, 0, 1, 1, 1))).toEqual({
@@ -79,6 +80,13 @@ describe("project status dots", () => {
     expect(listProjectStatusDots(counts(1, 1, 1, 3))).toEqual({
       dots: ["needs_input", "failed", "attention"],
       more: true,
+    });
+  });
+
+  it("puts chats that wait only on commands right after the ones that ask", () => {
+    expect(listProjectStatusDots(counts(1, 1, 0, 0, 0, 1))).toEqual({
+      dots: ["needs_input", "needs_command", "failed"],
+      more: false,
     });
   });
 

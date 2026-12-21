@@ -619,7 +619,8 @@ const styles = StyleSheet.create((theme) => ({
     width: 16,
     height: 16,
   },
-  // Same red as the Scripts row's unhealthy ▶, so the dot and the row it leads to agree.
+  // The Failed row of Dot colours, like every other status dot: something here stopped with an
+  // error (an unhealthy script).
   attentionDot: {
     position: "absolute",
     top: -1,
@@ -627,6 +628,6 @@ const styles = StyleSheet.create((theme) => ({
     width: ATTENTION_DOT_SIZE,
     height: ATTENTION_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.palette.red[500],
+    backgroundColor: theme.colors.statusDotDanger,
   },
 }));

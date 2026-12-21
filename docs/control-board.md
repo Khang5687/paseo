@@ -70,7 +70,7 @@ why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read.
   device, counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent
   as a plain message (`board-send.ts`). Needs you does not see these replies.
 - **Open** goes to the chat. Viewing a chat reads it, as anywhere in the app, so it leaves READY;
-  the Board key brings you back with READY still open.
+  the Board button brings you back with READY still open.
 
 ## Catch-up line
 
@@ -228,7 +228,7 @@ of the web entry chunk.
 
 `BoardScreen` unmounts the board when you leave it, so its place lives in an in-memory store
 (`place-store.ts`): the chat in focus, the open list (`view`), what SEND hid, each list's scroll
-place, which READY rows are open, and replies. Coming back by the Board key or the browser's Back
+place, which READY rows are open, and replies. Coming back by the Board button or the browser's Back
 reads it again. The project page and New chat open on top of the board, so their Back is
 `router.back`. Half answers live in the shared answer store, not here. A reload or app restart
 starts the board fresh.
@@ -271,9 +271,10 @@ host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 The Board button in the sidebar's bottom bar, on every screen size (owner Q579): the 4th icon in
 the phone's pill (Search, Settings, More, Board) and the last icon of the desktop footer, after
 Settings. The footer keeps Board inline at any width; the other icons share the slots left and
-move behind the caret first. The desktop project rail also has a Board key above Needs you. All of
-them open the board through `useOpenBoard` (`packages/app/src/control-board/open.ts`), which marks
-the press for the scene's entry time. Taps on the page record as `screen_board`.
+move behind the caret first. Board shows once per screen: the desktop project rail has no Board
+key (owner Q583). Both buttons open the board through `useOpenBoard`
+(`packages/app/src/control-board/open.ts`), which marks the press for the scene's entry time. Taps
+on the page record as `screen_board`.
 
 ## Check route
 

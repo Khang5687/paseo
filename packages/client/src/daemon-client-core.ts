@@ -3453,7 +3453,15 @@ export class DaemonClientCore {
    * chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.
    */
   async reportAgentTodoRun(
-    input: { agentId: string; todoId: string; label: string; exitCode: number; runId: string },
+    input: {
+      agentId: string;
+      todoId: string;
+      label: string;
+      exitCode: number;
+      runId: string;
+      /** The end of the output and the full log's place. Older hosts ignore it. */
+      output?: { lines: string[]; log?: { path: string; host: string } };
+    },
     requestId?: string,
   ): Promise<{ accepted: boolean; ticked: boolean }> {
     const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.ran.response">({
@@ -10229,6 +10237,24 @@ export class DaemonClientCore {
       },
       responseType: "terminal.rename.response",
     });
+  }
+
+  /**
+   * Saves one Run's whole output (the lines its `nonce` marks) to a `.log` file on this host.
+   * Needs `features.commandRunLogs`.
+   */
+  async saveTerminalRunLog(input: {
+    terminalId: string;
+    nonce: string;
+    name: string;
+  }): Promise<{ path: string; host: string }> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"terminal.run_log.save.response">({
+        message: { type: "terminal.run_log.save.request", ...input },
+      });
+    if (response.error || response.path === null)
+      throw new Error(response.error ?? "Run log not saved");
+    return { path: response.path, host: response.host };
   }
 
   async setTerminalOwner(input: SetTerminalOwnerInput): Promise<SetTerminalOwnerResult> {

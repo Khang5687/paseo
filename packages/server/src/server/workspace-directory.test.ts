@@ -236,6 +236,14 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
+  async commandsOnly(): Promise<boolean | undefined> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-commands-only",
+    });
+    return entries.entries[0]?.commandsOnly;
+  }
+
   async runningSubagentCounts(): Promise<Record<string, number | undefined>> {
     const entries = await this.directory.listFetchEntries({
       type: "fetch_workspaces_request",
@@ -831,6 +839,51 @@ describe("WorkspaceDirectory", () => {
     const working = new WorkspaceStatus();
     working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
     await expect(working.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("marks a workspace that waits only on commands, so its dot takes the command colour", async () => {
+    const command = {
+      id: "t2",
+      text: "run C35",
+      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      listedAt: NOW,
+    };
+    const openQuestion = {
+      id: "Q800",
+      label: "Q800",
+      title: "Ship it?",
+      body: "",
+      pick: null,
+      askedAt: NOW,
+    };
+
+    const commands = new WorkspaceStatus();
+    commands.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [command] });
+    await expect(commands.workspaceStatus()).resolves.toBe("needs_input");
+    await expect(commands.commandsOnly()).resolves.toBe(true);
+
+    const asking = new WorkspaceStatus();
+    asking.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [command],
+      openQuestions: [openQuestion],
+    });
+    await expect(asking.workspaceStatus()).resolves.toBe("needs_input");
+    await expect(asking.commandsOnly()).resolves.toBeUndefined();
+
+    const permission = new WorkspaceStatus();
+    permission.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [command],
+      pendingPermissionCount: 1,
+    });
+    await expect(permission.commandsOnly()).resolves.toBeUndefined();
+
+    const working = new WorkspaceStatus();
+    working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
+    await expect(working.commandsOnly()).resolves.toBeUndefined();
   });
 
   test("a running root outranks the question its previous reply asked", async () => {

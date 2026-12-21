@@ -3,6 +3,7 @@ import { ActivityIndicator, View, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import Hourglass from "lucide-react-native/icons/hourglass";
 import PencilLine from "lucide-react-native/icons/pencil-line";
 import { archivedMarkStyles, archivedRowRecedes } from "@/components/archived-mark";
@@ -52,6 +53,7 @@ const projectIconProps = densityIconProps("md", () => ({}));
 
 const ThemedActivityIndicator = withUnistyles(ActivityIndicator);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
 const ThemedPencilLine = withUnistyles(PencilLine);
 const ThemedHourglass = withUnistyles(Hourglass);
 
@@ -62,8 +64,12 @@ const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
 });
+const needsCommandColorMapping = (theme: Theme) => ({
+  color: theme.colors.surface0,
+  fill: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
+});
 const waitingColorMapping = (theme: Theme) => ({
-  color: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
+  color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
 });
 
 /**
@@ -78,6 +84,7 @@ export function ProjectLeadingVisual({
   backdrop,
   isArchiving = false,
   waiting = false,
+  commandsOnly = false,
 }: {
   displayName: string;
   iconDataUri: string | null;
@@ -89,6 +96,8 @@ export function ProjectLeadingVisual({
   isArchiving?: boolean;
   /** The working chats all wait on a background job: an hourglass in place of the ring. */
   waiting?: boolean;
+  /** Every chat that asks you wants only commands run: the command glyph and colour. */
+  commandsOnly?: boolean;
 }) {
   if (isArchiving) {
     return (
@@ -106,6 +115,7 @@ export function ProjectLeadingVisual({
       statusBucket={statusBucket}
       backdrop={backdrop}
       waiting={waiting}
+      commandsOnly={commandsOnly}
     />
   );
 }
@@ -124,6 +134,7 @@ export function ProjectStatusIndicator({
   loading = false,
   hasUnsentDraft = false,
   waiting = false,
+  commandsOnly = false,
   archived = false,
   testID,
 }: {
@@ -138,6 +149,8 @@ export function ProjectStatusIndicator({
   hasUnsentDraft?: boolean;
   /** The working chat is blocked on a background job: an hourglass in place of the ring. */
   waiting?: boolean;
+  /** It asks you only to run commands: the command glyph and colour in place of the alert. */
+  commandsOnly?: boolean;
   /** An archived workspace has no status: no badge, and the icon recedes with the row. */
   archived?: boolean;
   testID?: string;
@@ -156,6 +169,7 @@ export function ProjectStatusIndicator({
         statusBucket={badgeBucket}
         backdrop={backdrop}
         waiting={waiting && !loading}
+        commandsOnly={commandsOnly && !loading}
       />
     );
   } else if (hasUnsentDraft) {
@@ -191,11 +205,13 @@ function ProjectStatusBadge({
   statusBucket,
   backdrop,
   waiting,
+  commandsOnly,
 }: {
   content: ProjectStatusBadgeContent;
   statusBucket: SidebarStateBucket;
   backdrop: SidebarSurfaceBackdrop;
   waiting: boolean;
+  commandsOnly: boolean;
 }) {
   const { t } = useTranslation();
   const isRunning = content.kind === "dot" && content.bucket === "running";
@@ -238,13 +254,28 @@ function ProjectStatusBadge({
       style={[styles.statusBadge, getStatusBadgeBackdropStyle(backdrop)]}
       testID="project-status-badge"
     >
-      {content.kind === "alert" ? (
-        <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputColorMapping} />
-      ) : (
-        <ProjectStatusDot bucket={content.bucket} />
-      )}
+      <ProjectStatusBadgeMark content={content} commandsOnly={commandsOnly} />
     </View>
   );
+}
+
+function ProjectStatusBadgeMark({
+  content,
+  commandsOnly,
+}: {
+  content: ProjectStatusBadgeContent;
+  commandsOnly: boolean;
+}) {
+  if (content.kind !== "alert") return <ProjectStatusDot bucket={content.bucket} />;
+  if (commandsOnly) {
+    return (
+      <ThemedCircleChevronRight
+        size={STATUS_INDICATOR_ALERT_SIZE}
+        uniProps={needsCommandColorMapping}
+      />
+    );
+  }
+  return <ThemedCircleAlert size={STATUS_INDICATOR_ALERT_SIZE} uniProps={needsInputColorMapping} />;
 }
 
 function ProjectDraftBadge({ backdrop }: { backdrop: SidebarSurfaceBackdrop }) {
@@ -300,7 +331,8 @@ function ProjectIcon({
 
 function getStatusDotColorStyle(bucket: ProjectStatusBadgeDotBucket): ViewStyle {
   if (bucket === "failed") return styles.statusDotFailed;
-  if (bucket === "running" || bucket === "waiting") return styles.statusDotRunning;
+  if (bucket === "running") return styles.statusDotRunning;
+  if (bucket === "waiting") return styles.statusDotWaiting;
   return styles.statusDotAttention;
 }
 
@@ -364,6 +396,7 @@ const styles = StyleSheet.create((theme) => {
     statusBadgeOnSidebarSelected: { backgroundColor: theme.colors.surfaceSidebarSelected },
     statusBadgeOnSurface2: { backgroundColor: theme.colors.surface2 },
     statusDotRunning: statusDot("running"),
+    statusDotWaiting: statusDot("waiting"),
     statusDotFailed: statusDot("failed"),
     statusDotAttention: statusDot("attention"),
   };

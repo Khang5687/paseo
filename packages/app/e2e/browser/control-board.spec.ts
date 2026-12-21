@@ -140,7 +140,7 @@ const TODO_REPLY = [
   "- **Me:** start the build.",
 ].join("\n");
 
-/** A chat that waits on nothing, so the sidebar has a second project and its Board key. */
+/** A chat that waits on nothing. */
 function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   return seedMockAgentWorkspace({
     repoPrefix: `${prefix}idle-`,
@@ -153,7 +153,7 @@ function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
 async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
   await openAgentRoute(page, from);
   await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
-  await page.getByTestId("sidebar-project-rail-board").click();
+  await boardButton(page).click();
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -202,7 +202,7 @@ async function sceneFlow(page: Page, tap: boolean, shot: string) {
     await page.getByRole("button", { name: "Open menu", exact: true }).tap();
     await boardButton(page).tap();
   } else {
-    // The way back in on the desk: the Board button at the footer's end (the rail key opened it first).
+    // The way back in on the desk: the Board button at the footer's end.
     await boardButton(page).click();
   }
   await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
@@ -468,7 +468,7 @@ test.describe("iPad landscape", () => {
       await expect(
         page.getByTestId("user-message").filter({ hasText: "Finish Build.", visible: true }),
       ).toBeVisible({ timeout: 30_000 });
-      await page.getByTestId("sidebar-project-rail-board").click();
+      await boardButton(page).click();
       await expect(page.getByTestId("board-ready-view")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId(`board-ready-${build.workspaceId}`)).toHaveCount(0, {
         timeout: 30_000,
@@ -523,9 +523,7 @@ test.describe("iPad landscape", () => {
   }) => {
     test.setTimeout(180_000);
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    // Two projects, so the rail shows its Board key.
     const chat = await seedIdleChat("board-scene-wide-");
-    const other = await seedIdleChat("board-scene-wide-other-");
     try {
       await openBoard(page, chat);
       await page.getByTestId("board-settings-key").click();
@@ -560,16 +558,18 @@ test.describe("iPad landscape", () => {
       await sceneFlow(page, false, "board-wide");
     } finally {
       await chat.cleanup();
-      await other.cleanup();
     }
   });
 
-  test("the rail's Board key opens the board and one SEND answers two chats", async ({ page }) => {
+  test("the footer's Board button opens the board and one SEND answers two chats", async ({
+    page,
+  }) => {
     const seeded = await seedTwoWaitingChats("board-desktop-");
     try {
       await openAgentRoute(page, seeded.alpha);
       await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
-      await page.getByTestId("sidebar-project-rail-board").click();
+      await expect(page.getByTestId("sidebar-project-rail-board")).toHaveCount(0);
+      await boardButton(page).click();
       await answerAndSend(page, seeded, false, "board-wide");
       await expectOwnAnswersOnly(page, seeded);
     } finally {

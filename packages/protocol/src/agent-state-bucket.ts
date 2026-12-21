@@ -117,6 +117,21 @@ export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceS
   return "done";
 }
 
+/**
+ * The agent waits on the user (`needs_input`) only because of C-number command to-dos: no
+ * permission, unread question or open question. Its dot takes the command colour instead of the
+ * asks-you one; it still counts as waiting on the user everywhere else.
+ */
+export function isAgentWaitingOnlyOnCommands(input: AgentStateBucketInput): boolean {
+  if (deriveAgentStateBucket(input) !== "needs_input") return false;
+  return (
+    (input.pendingPermissionCount ?? 0) === 0 &&
+    input.attentionReason !== "permission" &&
+    !(input.requiresAttention && input.awaitingAnswer) &&
+    (input.openQuestionCount ?? 0) === 0
+  );
+}
+
 export function getWorkspaceStateBucketPriority(bucket: WorkspaceStateBucket): number {
   return WORKSPACE_STATE_BUCKET_PRIORITY[bucket];
 }

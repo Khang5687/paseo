@@ -6,23 +6,25 @@ lines. Each row has the item, the chat it came from (`project › chat`), a Run 
 command the item names, and Done.
 
 A to-do that names a C-number command (it has a Run button) waits on you like an open ❓ question:
-its chat's dot turns to `needs_input` (purple by default) and it adds to the purple count until a
-Run ends with exit 0 or you tap Done. A to-do with no command never makes a chat wait; it shows
+its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0 or you
+tap Done. Its dot takes the command colour (teal by default), not the question purple, when
+commands are all it waits on: the host marks the workspace `commandsOnly` (see the Dot colours
+part of [design.md](design.md)). A to-do with no command never makes a chat wait; it shows
 only in the section header's number ("Your to-dos · 3"). The section is hidden when it is empty.
 
 The host decides the wait, in the same place it counts open questions: `deriveAgentStateBucket`
 takes `waitingCommandCount` (`countWaitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), and `workspace-directory.ts` feeds it from each
-chat's `ownerTodos`. The sidebar dot, the purple count, Needs you and the rail peek all read the
+chat's `ownerTodos`. The sidebar dot, the Needs you count, Needs you and the rail peek all read the
 status that produces, so they never disagree. Like questions, a running turn shows as running, and
 a hidden (`background`) chat never waits.
 
 ## In the chat
 
 A chat with a waiting command to-do says so above its composer, next to the questions bar:
-"Waiting on you: C35" (several: "C35 · C36"), with the purple `needs_input` mark. Tapping it opens
+"Waiting on you: C35" (several: "C35 · C36"), with the command-colour mark. Tapping it opens
 the same rows as Your to-dos, without the chat name: Run for each command and Done, acting the same
-way. When the last one is ticked off, the line goes with the purple dot. Plain to-dos never make a
+way. When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a
 chat wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
 The line reads the same rule the host uses for the wait (`waitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), so the line and the dot never disagree.
@@ -77,13 +79,11 @@ the chat's host with the to-do, the C-number, the exit code and the run's nonce
 own Run button on the same block: the app matches the shell text the card ran against the to-do's
 commands. A command you edited in the card before running matches nothing.
 
-- Exit 0 takes the Done path: the item leaves the list on every device and stays done. The chat
-  gets `ran C19, exit 0`.
+- Exit 0 takes the Done path: the item leaves the list on every device and stays done.
 - Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
-  time); the row shows "C19 ran, exit 1" in red. The chat gets `ran C19, exit 1`. A rerun that ends
-  with 0 ticks it off.
+  time); the row shows "C19 ran, exit 1" in red. A rerun that ends with 0 ticks it off.
 - The host ignores a second report with the same nonce, so two devices watching one run send the
-  chat one line.
+  chat one message.
 
 The exit code comes from the Run card, which reads the status line the run prints into its
 terminal. The device that started the run reports it, whichever host the command ran on; a run
@@ -93,6 +93,28 @@ with Done.
 The app gates the whole section on `server_info.features.ownerTodos`, and the command wait, the
 `lastRun` line and the run report on `features.ownerTodoCommands`. A host without the second keeps
 command to-dos quiet, as before.
+
+## What the chat gets
+
+`ran C19, exit 0`, then the end of the output in a fence, then `full log on <host>: <path>`
+(owner decision Q585), so the agent sees what happened without you pasting it. The agent's
+context is why it is the end and not the whole output.
+
+- The tail is the last 30 lines the Run card read, ANSI and control codes removed, at most 4 KB,
+  cut from the front so the end stays whole. The chat's host trims and cleans it
+  (`packages/server/src/server/todo-run-message.ts`), so a client cannot flood the chat.
+- The full output goes to `$PASEO_HOME/command-runs/<C-number>-<nonce>.log` on the host the command
+  ran on, which with a `host=` block is not the chat's host. Before reporting, the app asks that
+  host for it (`terminal.run_log.save.request`, `features.commandRunLogs`); the host captures the
+  run's terminal and writes the lines between the run's start and exit lines. The name ends in
+  `.log` because agents' secret guard blocks `~/.paseo` except `*.log` files. Each host keeps the
+  newest 50 logs. A host without the feature gives no log line; the tail still goes.
+- Typed input is not echoed, so a password you typed is in neither the tail nor the log.
+- A run that printed nothing sends the short line alone.
+- In the timeline the output starts folded to `ran C19, exit 0 · 30 lines`; a tap opens it. The
+  app recognises the message by its exact shape (`parseTodoRunMessage` in
+  `packages/protocol/src/owner-todo-commands.ts`). An older app shows it as plain text, and an older
+  host ignores the new field and sends the short line.
 
 ## Check it again
 
@@ -108,7 +130,9 @@ command to-dos quiet, as before.
 4. Open Needs you by tapping that button. The chat is listed with "Waiting on you to run C1", and
    "Your to-dos · N" has one row per item, Run on the item that names `C1`.
 5. Tap Run, then Run in the card. On exit 0 the row goes, the count drops, and the chat shows the
-   user line `ran C1, exit 0`. A command that exits non-zero keeps its row with "C1 ran, exit N".
+   folded line `ran C1, exit 0 · 1 line`. Tap it: the output and "Full log on <host>: <path>"
+   show, and that file exists under `/tmp/paseo-todos-home/command-runs/`. A command that exits
+   non-zero keeps its row with "C1 ran, exit N".
 6. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
    and the chat shows `done: <item>`.
 

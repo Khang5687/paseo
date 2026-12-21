@@ -30,16 +30,13 @@ import {
   type ContentWidthPreset,
   type SidebarShortcutsStyle,
 } from "@/hooks/use-settings";
-import {
-  DEFAULT_MONO_FONT_STACK,
-  DEFAULT_UI_FONT_STACK,
-  type SignatureColorName,
-} from "@/styles/theme";
+import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
 import { BackgroundSection } from "./background/background-section";
+import { DotColorsSection } from "./dot-colors-section";
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.
@@ -229,37 +226,6 @@ function SidebarShortcutsRow({
   );
 }
 
-function SignatureColorRow({
-  value,
-  onChange,
-}: {
-  value: SignatureColorName;
-  onChange: (value: SignatureColorName) => void;
-}) {
-  const { t } = useTranslation();
-  const options = useMemo(
-    () => [
-      { value: "purple" as const, label: t("settings.appearance.highlight.purple") },
-      { value: "orange" as const, label: t("settings.appearance.highlight.orange") },
-    ],
-    [t],
-  );
-
-  return (
-    <SettingsRow
-      label={t("settings.appearance.highlight.color")}
-      hint={t("settings.appearance.highlight.colorHint")}
-    >
-      <SegmentedControl<SignatureColorName>
-        testID="signature-color-options"
-        value={value}
-        onValueChange={onChange}
-        options={options}
-      />
-    </SettingsRow>
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Syntax highlight theme picker (commits immediately)
 // ---------------------------------------------------------------------------
@@ -372,13 +338,6 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
-  const handleSignatureColorChange = useCallback(
-    (signatureColor: SignatureColorName) => {
-      void updateSettings({ signatureColor });
-    },
-    [updateSettings],
-  );
-
   const commitUiFontFamily = useCallback(
     (value: string) => {
       const sanitized = sanitizeFontFamily(value);
@@ -481,14 +440,7 @@ export function AppearanceSection() {
           <ThemePicker />
         </View>
       </SettingsSection>
-      <SettingsSection title={t("settings.appearance.highlight.title")}>
-        <SettingsCard>
-          <SignatureColorRow
-            value={settings.signatureColor}
-            onChange={handleSignatureColorChange}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      <DotColorsSection />
       <BackgroundSection />
       <SettingsSection title={t("settings.appearance.fonts.title")}>
         <SettingsCard>

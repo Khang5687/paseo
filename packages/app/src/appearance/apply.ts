@@ -2,8 +2,8 @@ import { UnistylesRuntime } from "react-native-unistyles";
 import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight/themes";
 import {
   DEFAULT_UI_FONT_STACK,
-  SIGNATURE_COLORS,
-  type SignatureColorName,
+  DOT_COLOR_SWATCHES,
+  type DotColors,
   DEFAULT_MONO_FONT_STACK,
   FONT_SIZE,
   REGISTERED_THEMES,
@@ -22,7 +22,21 @@ export interface AppearanceInput {
   codeFontSize: number; // already clamped
   contentMaxWidth: number | undefined; // undefined fills the available width
   syntaxTheme: SyntaxThemeId;
-  signatureColor: SignatureColorName;
+  dotColors: DotColors;
+}
+
+/** The dot tokens the Dot colours setting paints, for one scheme (see `DOT_COLOR_KINDS`). */
+export function resolveDotColorTokens(dotColors: DotColors, scheme: "light" | "dark") {
+  const pick = (kind: keyof DotColors): string => DOT_COLOR_SWATCHES[dotColors[kind]][scheme];
+  return {
+    signature: pick("asksYou"),
+    statusDotCommand: pick("command"),
+    statusDotRunning: pick("working"),
+    statusDotWaiting: pick("waiting"),
+    statusDotSuccess: pick("done"),
+    statusDotDanger: pick("failed"),
+    statusDotNewChat: pick("newChat"),
+  };
 }
 
 /**
@@ -95,7 +109,7 @@ export function applyAppearance(input: AppearanceInput): void {
           contentMaxWidth,
           colors: {
             ...t.colors,
-            signature: SIGNATURE_COLORS[input.signatureColor],
+            ...resolveDotColorTokens(input.dotColors, "light"),
             syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
           },
         };
@@ -108,7 +122,7 @@ export function applyAppearance(input: AppearanceInput): void {
         contentMaxWidth,
         colors: {
           ...t.colors,
-          signature: SIGNATURE_COLORS[input.signatureColor],
+          ...resolveDotColorTokens(input.dotColors, "dark"),
           syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
         },
       };

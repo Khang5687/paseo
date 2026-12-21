@@ -5,7 +5,6 @@ import ChevronsRight from "lucide-react-native/icons/chevrons-right";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
 import Inbox from "lucide-react-native/icons/inbox";
-import Joystick from "lucide-react-native/icons/joystick";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import {
   memo,
@@ -86,7 +85,6 @@ import {
   projectIconPlaceholderLabelFromDisplayName,
 } from "@/utils/project-display-name";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
-import { useOpenBoard } from "@/control-board/open";
 import { isWeb } from "@/constants/platform";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
@@ -117,7 +115,6 @@ const ThemedChevronsLeft = withUnistyles(ChevronsLeft);
 const ThemedChevronsRight = withUnistyles(ChevronsRight);
 const ThemedGripVertical = withUnistyles(GripVertical);
 const ThemedInbox = withUnistyles(Inbox);
-const ThemedJoystick = withUnistyles(Joystick);
 const allIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 /** Hover state for the docs/hover.md pattern: the outer View listens, the inner press is separate. */
@@ -269,7 +266,6 @@ function SidebarProjectRail() {
         testID="sidebar-project-rail"
       >
         <RailOpenToggle open={open} />
-        <RailBoardButton open={open} />
         <RailNeedsYouButton open={open} />
         <RailAllButton selected={model.allSelected} onPress={clearProjectFilters} open={open} />
         <View style={styles.railDivider} />
@@ -571,44 +567,6 @@ function needsYouBadgeText(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
-/** Board, above Needs you: the control board for the iPad and the desk. No count; it opens full screen. */
-function RailBoardButton({ open }: { open: boolean }) {
-  const { t } = useTranslation();
-  const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
-  const openBoard = useOpenBoard();
-  const label = t("board.title");
-  return (
-    <View
-      style={[styles.railItem, open ? styles.railItemOpen : null]}
-      onPointerEnter={onPointerEnter}
-      onPointerLeave={onPointerLeave}
-    >
-      <RailTooltip show={!open} label={label}>
-        <PressHighlight
-          accessibilityRole="button"
-          accessibilityLabel={label}
-          highlightStyle={styles.railButtonPressed}
-          onPress={openBoard}
-          style={[
-            open ? styles.railRow : styles.railButton,
-            hovered ? styles.railButtonHovered : null,
-          ]}
-          testID="sidebar-project-rail-board"
-        >
-          <View style={styles.railAllIcon}>
-            <ThemedJoystick size={16} uniProps={allIconMapping} />
-          </View>
-          {open ? (
-            <Text style={styles.railRowText} numberOfLines={1}>
-              {label}
-            </Text>
-          ) : null}
-        </PressHighlight>
-      </RailTooltip>
-    </View>
-  );
-}
-
 function useOpenNeedsYou(beforeOpen?: () => void) {
   const pathname = usePathname();
   const selected = pathname === buildNeedsYouRoute();
@@ -812,7 +770,7 @@ const RailProjectButton = memo(function RailProjectButton({
             <RailPeek
               project={project}
               hasChats={hasProjectStatusChats(statusCounts)}
-              waiting={statusCounts.needsInput > 0}
+              waiting={statusCounts.needsInput + statusCounts.command > 0}
               open={open}
               label={label}
               subtext={statusLabel}
@@ -1137,7 +1095,7 @@ const ProjectChip = memo(function ProjectChip({
   const statusLabel = useProjectStatusLabel(statusCounts);
   // A peek that is sending or showing "Sent" stays up after the project stops waiting.
   const [peekHeld, setPeekHeld] = useState(false);
-  const waiting = statusCounts.needsInput > 0 || peekHeld;
+  const waiting = statusCounts.needsInput + statusCounts.command > 0 || peekHeld;
   const shortcutNumber = projectStripShortcutNumber(index);
   const moves = listProjectStripMoves({ projectKeys, viewKey: project.viewKey });
   const menuPages = useProjectSnoozeMenuPages(project);
