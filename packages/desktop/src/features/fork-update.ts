@@ -188,7 +188,8 @@ export function forkSmokeCommand(app: string): { command: string; args: string[]
 
 /**
  * Runs the launchers `scripts/fork-update.sh` writes into `$PASEO_HOME/fork-daemon` on the Mac.
- * `update` runs `fork-update.sh --install` from the owner's checkout: it quits this window,
+ * `update` runs `fork-update.sh --install` from the install checkout (`~/git/paseo-install`, never
+ * the owner's checkout; docs/fork-updates.md "The install checkout"): it quits this window,
  * replaces the app and opens it again, so a run that succeeds never reports back; one that stops
  * early leaves this process alive and shows why. `prefetch` runs `fork-update.sh --prefetch`,
  * which leaves a smoke-tested copy for `update` to install in seconds.
