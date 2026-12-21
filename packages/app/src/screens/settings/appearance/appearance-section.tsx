@@ -28,8 +28,10 @@ import {
   useAppSettings,
   type AppSettings,
   type ContentWidthPreset,
+  type SidebarShortcutsStyle,
 } from "@/hooks/use-settings";
 import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
@@ -192,6 +194,38 @@ function ContentWidthRow({
   );
 }
 
+/** Fork (owner Q588): the wide sidebar's shortcuts as one row of icons or a row each. */
+function SidebarShortcutsRow({
+  value,
+  onChange,
+}: {
+  value: SidebarShortcutsStyle;
+  onChange: (value: SidebarShortcutsStyle) => void;
+}) {
+  const { t } = useTranslation();
+  const options = useMemo(
+    () => [
+      { value: "list" as const, label: t("settings.appearance.layout.sidebarShortcutsList") },
+      { value: "icons" as const, label: t("settings.appearance.layout.sidebarShortcutsIcons") },
+    ],
+    [t],
+  );
+
+  return (
+    <SettingsRow
+      label={t("settings.appearance.layout.sidebarShortcuts")}
+      hint={t("settings.appearance.layout.sidebarShortcutsHint")}
+    >
+      <SegmentedControl<SidebarShortcutsStyle>
+        testID="sidebar-shortcuts-options"
+        value={value}
+        onValueChange={onChange}
+        options={options}
+      />
+    </SettingsRow>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Syntax highlight theme picker (commits immediately)
 // ---------------------------------------------------------------------------
@@ -262,6 +296,7 @@ export function AppearanceSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
   const showInterfaceFontFamilyRow = !isNative;
+  const isCompact = useIsCompactFormFactor();
   const uiFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_UI_FONT_STACK);
   const monoFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_MONO_FONT_STACK);
 
@@ -285,6 +320,13 @@ export function AppearanceSection() {
   const handleContentWidthChange = useCallback(
     (contentWidth: ContentWidthPreset) => {
       void updateSettings({ contentWidth });
+    },
+    [updateSettings],
+  );
+
+  const handleSidebarShortcutsChange = useCallback(
+    (sidebarShortcutsStyle: SidebarShortcutsStyle) => {
+      void updateSettings({ sidebarShortcutsStyle });
     },
     [updateSettings],
   );
@@ -453,6 +495,13 @@ export function AppearanceSection() {
       <SettingsSection title={t("settings.appearance.layout.title")}>
         <SettingsCard>
           <ContentWidthRow value={settings.contentWidth} onChange={handleContentWidthChange} />
+          {/* The phone keeps its own icon row; this row is for wide screens only. */}
+          {isCompact ? null : (
+            <SidebarShortcutsRow
+              value={settings.sidebarShortcutsStyle}
+              onChange={handleSidebarShortcutsChange}
+            />
+          )}
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>

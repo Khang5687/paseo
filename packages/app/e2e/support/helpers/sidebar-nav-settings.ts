@@ -82,6 +82,24 @@ export async function seedSidebarFooterPreferences(
   );
 }
 
+/**
+ * Seeds the wide shortcuts' style once (fork: icons by default); a reload keeps whatever the app
+ * wrote since. Specs that check full rows (order, trailing controls, scrolling) seed "list".
+ */
+export async function seedSidebarShortcutsStyle(
+  page: Page,
+  style: "icons" | "list",
+): Promise<void> {
+  await page.addInitScript(
+    ({ key, sidebarShortcutsStyle }) => {
+      const settings = JSON.parse(localStorage.getItem(key) ?? "{}");
+      if (settings.sidebarShortcutsStyle) return;
+      localStorage.setItem(key, JSON.stringify({ ...settings, sidebarShortcutsStyle }));
+    },
+    { key: APP_SETTINGS_KEY, sidebarShortcutsStyle: style },
+  );
+}
+
 export async function openSidebarNavSettings(page: Page): Promise<void> {
   await openSettings(page);
   await openSettingsSection(page, "sidebar");

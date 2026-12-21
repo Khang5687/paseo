@@ -1713,6 +1713,9 @@ export const ko: TranslationResources = {
       title: "표시할 버튼",
       done: "완료",
       more: "더보기",
+      showAsIcons: "아이콘으로 보기",
+      showAsList: "목록으로 보기",
+      choose: "바로가기 선택",
     },
     view: {
       failed: "사이드바 보기를 불러오지 못했습니다.",
@@ -4918,6 +4921,10 @@ export const ko: TranslationResources = {
         contentWidthWide: "넓게",
         contentWidthFull: "전체",
         contentWidthCustom: "사용자 지정 너비 · {{width}} px",
+        sidebarShortcuts: "사이드바 바로가기",
+        sidebarShortcutsHint: "채팅 위의 메모, 지출, 플러그인 항목",
+        sidebarShortcutsList: "목록",
+        sidebarShortcutsIcons: "아이콘",
       },
       syntax: {
         title: "구문",

@@ -1739,6 +1739,9 @@ export const ru: TranslationResources = {
       title: "Показывать кнопки",
       done: "Готово",
       more: "Ещё",
+      showAsIcons: "Показать значками",
+      showAsList: "Показать списком",
+      choose: "Выбрать ярлыки",
     },
     view: {
       failed: "Не удалось загрузить вид боковой панели.",
@@ -5039,6 +5042,10 @@ export const ru: TranslationResources = {
         contentWidthWide: "Широкий",
         contentWidthFull: "На всю ширину",
         contentWidthCustom: "Своя ширина · {{width}} пкс",
+        sidebarShortcuts: "Ярлыки боковой панели",
+        sidebarShortcutsHint: "Заметки, расходы и пункты плагинов над чатами",
+        sidebarShortcutsList: "Список",
+        sidebarShortcutsIcons: "Значки",
       },
       syntax: {
         title: "Синтаксис",

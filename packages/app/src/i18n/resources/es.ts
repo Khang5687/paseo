@@ -1744,6 +1744,9 @@ export const es: TranslationResources = {
       title: "Botones visibles",
       done: "Listo",
       more: "Más",
+      showAsIcons: "Mostrar como iconos",
+      showAsList: "Mostrar como lista",
+      choose: "Elegir accesos",
     },
     view: {
       failed: "No se pudo cargar la vista de la barra lateral.",
@@ -4923,6 +4926,10 @@ export const es: TranslationResources = {
         contentWidthWide: "Ancho",
         contentWidthFull: "Completo",
         contentWidthCustom: "Ancho personalizado · {{width}} px",
+        sidebarShortcuts: "Accesos de la barra lateral",
+        sidebarShortcutsHint: "Notas, Gasto y elementos de plugins sobre tus chats",
+        sidebarShortcutsList: "Lista",
+        sidebarShortcutsIcons: "Iconos",
       },
       syntax: {
         title: "Sintaxis",

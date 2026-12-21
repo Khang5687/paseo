@@ -141,6 +141,11 @@ export interface AppSettings {
   sidebarNavItems: SidebarNavPreference[];
   /** Sidebar footer items in display order; empty means the default order, all visible. */
   sidebarFooterItems: SidebarNavPreference[];
+  /**
+   * Fork: how the wide sidebar draws its shortcuts (Notes, Spend, plugin items): one row of icons
+   * or a full row each. The phone keeps its own icon row and More sheet whatever this says.
+   */
+  sidebarShortcutsStyle: SidebarShortcutsStyle;
   /** How usage reads and which windows the sidebar summary shows. */
   usage: UsagePreferences;
   autoExpandReasoning: boolean;
@@ -193,6 +198,8 @@ export interface AppSettings {
   /** Fork builds (docs/control-board.md): what the control board does by itself on this device. */
   controlBoard: ControlBoardSettings;
 }
+
+export type SidebarShortcutsStyle = "icons" | "list";
 
 export type ControlBoardVolume = "low" | "medium" | "high";
 
@@ -268,6 +275,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   sidebarPluginRowBadgeItems: {},
   sidebarNavItems: [],
   sidebarFooterItems: [],
+  sidebarShortcutsStyle: "icons",
   usage: DEFAULT_USAGE_PREFERENCES,
   autoExpandReasoning: false,
   chatDisplay: "collapseTurns",
@@ -409,6 +417,7 @@ const StoredAppSettingsSchema = z
     sidebarPluginRowBadgeItems: z.record(z.string(), z.boolean()).catch({}),
     sidebarNavItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
     sidebarFooterItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
+    sidebarShortcutsStyle: z.enum(["icons", "list"]).catch("icons"),
     usage: UsagePreferencesSchema,
     autoExpandReasoning: z.boolean().catch(false),
     chatDisplay: z.enum(["full", "collapseToolCalls", "collapseTurns"]).optional().catch("full"),

@@ -1737,6 +1737,9 @@ export const ar: TranslationResources = {
       title: "الأزرار المعروضة",
       done: "تم",
       more: "المزيد",
+      showAsIcons: "عرض كأيقونات",
+      showAsList: "عرض كقائمة",
+      choose: "اختيار الاختصارات",
     },
     view: {
       failed: "تعذر تحميل عرض الشريط الجانبي.",
@@ -5044,6 +5047,10 @@ export const ar: TranslationResources = {
         contentWidthWide: "عريض",
         contentWidthFull: "كامل",
         contentWidthCustom: "عرض مخصص · {{width}} بكسل",
+        sidebarShortcuts: "اختصارات الشريط الجانبي",
+        sidebarShortcutsHint: "الملاحظات والإنفاق وعناصر الإضافات فوق محادثاتك",
+        sidebarShortcutsList: "قائمة",
+        sidebarShortcutsIcons: "أيقونات",
       },
       syntax: {
         title: "بناء الجملة",

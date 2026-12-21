@@ -1716,6 +1716,9 @@ export const en = {
       title: "Buttons to show",
       done: "Done",
       more: "More",
+      showAsIcons: "Show as icons",
+      showAsList: "Show as list",
+      choose: "Choose shortcuts",
     },
     view: {
       failed: "Sidebar view failed to load.",
@@ -4999,6 +5002,10 @@ export const en = {
         contentWidthWide: "Wide",
         contentWidthFull: "Full",
         contentWidthCustom: "Custom width · {{width}} px",
+        sidebarShortcuts: "Sidebar shortcuts",
+        sidebarShortcutsHint: "Notes, Spend and plugin items above your chats",
+        sidebarShortcutsList: "List",
+        sidebarShortcutsIcons: "Icons",
       },
       syntax: {
         title: "Syntax",
