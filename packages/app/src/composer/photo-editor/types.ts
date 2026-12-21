@@ -1,14 +1,17 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
+import type { NumberedEntry } from "./model";
 
 /** What Done hands back to the composer. */
 export interface PhotoEditResult {
   /** The edited photo, already stored; it takes the original's place in the draft. */
   photo: AttachmentMetadata;
-  /** One full-resolution crop per close-up loop, in number order; they go right after the photo. */
+  /** One full-resolution crop per close-up loop, in number order; they go after the photos. */
   closeUps: AttachmentMetadata[];
-  /** "1: note" lines for the pins and close-ups, for the message; empty without any. */
-  noteList: string;
+  /** The pins and close-ups in number order, for the message's "1: note" list. */
+  numbered: NumberedEntry[];
+  /** Something was drawn on the photo, not only cropped or turned. */
+  marked: boolean;
   /** The number the next pin on this photo gets if it is edited again. */
   nextNumber: number;
 }

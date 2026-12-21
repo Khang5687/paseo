@@ -62,7 +62,7 @@ import {
   moveCrop,
   nextMarkNumber,
   normalizeCrop,
-  numberedListText,
+  numberedEntries,
   pinchTextSize,
   pinchZoom,
   pressureWidth,
@@ -848,14 +848,15 @@ function PhotoEditorScreen({
             stored.push(savedCloseUp);
             closeUps.push(savedCloseUp);
           }
-          const noteList = numberedListText({
+          const numbered = numberedEntries({
             marks: finalEdit.marks,
             closeUpLine: (number) => t("composer.photoEditor.closeUpLine", { number }),
           });
           onSaved({
             photo: savedPhoto,
             closeUps,
-            noteList,
+            numbered,
+            marked: finalEdit.marks.length > 0,
             nextNumber: nextMarkNumber(finalEdit.marks, firstNumber),
           });
         } catch (error) {

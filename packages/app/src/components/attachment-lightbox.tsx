@@ -1,6 +1,13 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { Modal } from "@/components/ui/modal";
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { Pressable, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -12,6 +19,7 @@ import {
   useAttachmentPreviewUrl,
 } from "@/attachments/use-attachment-preview-url";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { Button } from "@/components/ui/button";
 import { isWeb } from "@/constants/platform";
 import { SPACING } from "@/styles/theme";
 import { WindowChromeRootRegion } from "@/utils/desktop-window";
@@ -24,14 +32,23 @@ export type ImageLightboxSource =
   | { type: "attachment"; metadata: AttachmentMetadata }
   | { type: "uri"; uri: string; contentSize?: ViewportSize };
 
+/** A labelled button under the picture, for the one thing to do with it (Mark up). */
+export interface LightboxBottomAction {
+  label: string;
+  icon: ComponentType<{ color: string; size: number }>;
+  onPress: () => void;
+  testID?: string;
+}
+
 interface AttachmentLightboxProps {
   source: ImageLightboxSource | null;
   onClose: () => void;
+  bottomAction?: LightboxBottomAction;
 }
 
 const LIGHTBOX_FIT = { padding: SPACING[4], maxWidth: 960, maxHeight: 640 };
 
-export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps) {
+export function AttachmentLightbox({ source, onClose, bottomAction }: AttachmentLightboxProps) {
   const { t } = useTranslation();
   const metadata = source?.type === "attachment" ? source.metadata : null;
   const attachmentPreview = useAttachmentPreviewUrl(metadata);
@@ -107,7 +124,7 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
                 onPress={onClose}
                 style={styles.backdrop}
               />
-              <LightboxImageArea>
+              <LightboxImageArea bottomAction={!failed && url ? bottomAction : undefined}>
                 {failed ? (
                   <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
                 ) : null}
@@ -133,7 +150,13 @@ export function AttachmentLightbox({ source, onClose }: AttachmentLightboxProps)
   );
 }
 
-function LightboxImageArea({ children }: { children: ReactNode }) {
+function LightboxImageArea({
+  children,
+  bottomAction,
+}: {
+  children: ReactNode;
+  bottomAction: LightboxBottomAction | undefined;
+}) {
   const insets = useSafeAreaInsets();
   const style = useMemo(
     () => [
@@ -152,6 +175,18 @@ function LightboxImageArea({ children }: { children: ReactNode }) {
       <View pointerEvents="box-none" style={styles.imageArea}>
         {children}
       </View>
+      {bottomAction ? (
+        <View pointerEvents="box-none" style={styles.footer}>
+          <Button
+            variant="default"
+            leftIcon={bottomAction.icon}
+            onPress={bottomAction.onPress}
+            testID={bottomAction.testID}
+          >
+            {bottomAction.label}
+          </Button>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -181,6 +216,10 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
+  },
+  footer: {
+    alignItems: "center",
+    paddingVertical: SPACING[3],
   },
   imageViewport: {
     flex: 1,

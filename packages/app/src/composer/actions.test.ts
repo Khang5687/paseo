@@ -47,6 +47,7 @@ import {
   removeComposerAttachmentAtIndex,
   appendNoteList,
   replaceComposerImage,
+  appendMarkedPhoto,
   toggleForgeAttachment,
   toggleForgeAttachmentFromPicker,
   type MessageSubmissionWriter,
@@ -1606,6 +1607,27 @@ describe("replaceComposerImage", () => {
         closeUps: [imageWithId("img-close")],
       }),
     ).toEqual(attachments);
+  });
+});
+
+describe("appendMarkedPhoto", () => {
+  it("adds an agent's marked picture after what the draft holds, close-ups after it", () => {
+    const kept = imageWithId("img-kept");
+    const marked = imageWithId("img-marked");
+    const closeUp = imageWithId("img-close");
+    const attachments = [
+      { kind: "image", metadata: kept },
+      { kind: "github_issue", item: issueItem },
+    ] satisfies UserComposerAttachment[];
+
+    const next = appendMarkedPhoto({ attachments, photo: marked, closeUps: [closeUp] });
+
+    expect(next.photoIndex).toBe(2);
+    expect(next.attachments).toEqual([
+      ...attachments,
+      { kind: "image", metadata: marked },
+      { kind: "image", metadata: closeUp },
+    ]);
   });
 });
 

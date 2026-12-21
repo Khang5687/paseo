@@ -122,6 +122,9 @@ import {
 } from "@/composer/actions";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
+import { numberedListText } from "@/composer/photo-editor/model";
+import { carryPinNumber, firstPinNumber } from "@/composer/photo-editor/pin-numbers";
+import { rememberMarkedPhoto } from "@/markup/store";
 import { offersVoiceMode } from "@/composer/voice-mode-offer";
 import {
   inlineRefLabels,
@@ -1144,8 +1147,6 @@ function ComposerContentImpl({
   const [githubSearchQuery, setGithubSearchQuery] = useState("");
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
   const [editingPhoto, setEditingPhoto] = useState<AttachmentMetadata | null>(null);
-  /** Per edited photo, the next pin number, so a second edit does not restart at 1. */
-  const nextPinNumbersRef = useRef(new Map<string, number>());
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const pluginAttachments = usePluginAttachmentPicker({
@@ -2371,7 +2372,7 @@ function ComposerContentImpl({
     return t("composer.photoEditor.title", { number: label?.replace(/^\S+ #/, "") ?? "" });
   }, [attachments, editingPhoto, t]);
   const handlePhotoEditSaved = useCallback(
-    ({ photo, closeUps, noteList, nextNumber }: PhotoEditResult) => {
+    ({ photo, closeUps, numbered, marked, nextNumber }: PhotoEditResult) => {
       const original = editingPhoto;
       setEditingPhoto(null);
       if (!original) return;
@@ -2385,12 +2386,14 @@ function ComposerContentImpl({
       });
       setSelectedAttachments((prev) => replaceComposerImage({ attachments: prev, ...replace }));
       void deleteAttachments([original]);
-      const pinNumbers = nextPinNumbersRef.current;
-      pinNumbers.delete(original.id);
-      pinNumbers.set(photo.id, nextNumber);
-      if (!noteList) return;
+      carryPinNumber({ from: original.id, to: photo.id, next: nextNumber });
+      rememberMarkedPhoto({ from: original.id, photo, numbered, marked });
+      if (numbered.length === 0) return;
       const heading = imageCount > 1 ? editingPhotoTitle : null;
-      const draft = appendNoteList(textSource.getSnapshot(), { list: noteList, heading });
+      const draft = appendNoteList(textSource.getSnapshot(), {
+        list: numberedListText(numbered),
+        heading,
+      });
       replaceUserInput(draft, undefined, { undoable: true });
     },
     [editingPhoto, editingPhotoTitle, replaceUserInput, setSelectedAttachments, textSource],
@@ -2728,7 +2731,7 @@ function ComposerContentImpl({
         <PhotoEditor
           metadata={editingPhoto}
           title={editingPhotoTitle}
-          firstNumber={(editingPhoto && nextPinNumbersRef.current.get(editingPhoto.id)) ?? 1}
+          firstNumber={editingPhoto ? firstPinNumber(editingPhoto.id) : 1}
           dictation={photoEditDictation}
           onCancel={handlePhotoEditCancel}
           onSaved={handlePhotoEditSaved}
