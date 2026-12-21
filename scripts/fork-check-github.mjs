@@ -80,31 +80,10 @@ export async function startGithubCheck({ root, repo, sha, stamp, log, findAttemp
   }
   log(`dispatched ${GITHUB_CHECK_WORKFLOW} for ${stamp} on ${branch}`);
 
-  for (let attempt = 0; attempt < findAttempts && handle.runId === null; attempt += 1) {
-    await sleep(5_000);
-    const list = gh([
-      "run",
-      "list",
-      "--repo",
-      repo,
-      "--workflow",
-      GITHUB_CHECK_WORKFLOW,
-      "--event",
-      "workflow_dispatch",
-      "--limit",
-      "10",
-      "--json",
-      "databaseId,createdAt,displayTitle,url",
-    ]);
-    if (!list.ok) continue;
-    const found = JSON.parse(list.out).find(
-      (run) =>
-        run.displayTitle.includes(stamp) && Date.parse(run.createdAt) >= dispatchedAt - 60_000,
-    );
-    if (found) {
-      handle.runId = found.databaseId;
-      handle.runUrl = found.url;
-    }
+  const found = await findCheckRun({ repo, stamp, dispatchedAt, attempts: findAttempts, log });
+  if (found) {
+    handle.runId = found.databaseId;
+    handle.runUrl = found.url;
   }
   if (handle.runId === null) {
     handle.cleanup();
@@ -112,6 +91,53 @@ export async function startGithubCheck({ root, repo, sha, stamp, log, findAttemp
   }
   log(`GitHub check run: ${handle.runUrl}`);
   return { kind: "started", handle };
+}
+
+/**
+ * Finds the run the dispatch made: its title carries `stamp` (the workflow's `run-name`). Polls
+ * `attempts` times for a run created since the dispatch, logging each failed list call. Before
+ * giving up it looks once more by title alone, with no event or time filter, so a run GitHub did
+ * make is never reported as missing. Returns the run (`databaseId`, `url`) or null.
+ */
+export async function findCheckRun({
+  repo,
+  stamp,
+  dispatchedAt,
+  attempts,
+  log,
+  runGh = gh,
+  waitMs = 5_000,
+}) {
+  const list = (extraArgs, limit) => {
+    const result = runGh([
+      "run",
+      "list",
+      "--repo",
+      repo,
+      "--workflow",
+      GITHUB_CHECK_WORKFLOW,
+      ...extraArgs,
+      "--limit",
+      String(limit),
+      "--json",
+      "databaseId,createdAt,displayTitle,url",
+    ]);
+    if (result.ok) return JSON.parse(result.out);
+    log(`gh run list failed: ${result.err.trim().split("\n")[0] || "no error output"}`);
+    return [];
+  };
+  const hasStamp = (run) => run.displayTitle.includes(stamp);
+
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    await sleep(waitMs);
+    const found = list(["--event", "workflow_dispatch"], 10).find(
+      (run) => hasStamp(run) && Date.parse(run.createdAt) >= dispatchedAt - 60_000,
+    );
+    if (found) return found;
+  }
+  const late = list([], 30).find(hasStamp);
+  if (late) log(`found the run for ${stamp} only on the last lookup by title`);
+  return late ?? null;
 }
 
 function readResults(dir) {

@@ -4,10 +4,9 @@ import { gotoAppShell } from "../support/helpers/app";
 import { openCommandCenter } from "../support/helpers/command-center";
 import { openWorkspaceFromCommandCenter } from "../support/helpers/command-center-workspace-actions";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
-import { projectEquivalenceViewKey } from "../support/helpers/project-view-key";
 import { getServerId } from "../support/helpers/server-id";
 import { expectWorkspaceAbsentFromSidebar } from "../support/helpers/sidebar";
-import { expectOpenRowShownOnce } from "../support/helpers/sidebar-sections";
+import { expectOpenRowShownOnce, toggleProjectGroup } from "../support/helpers/sidebar-sections";
 
 async function isWorkspaceListed(seeded: SeededWorkspace): Promise<boolean> {
   const result = await seeded.client.fetchWorkspaces();
@@ -90,10 +89,7 @@ test.describe("Command center archive for a non-Git workspace", () => {
         `sidebar-workspace-row-${getServerId()}:${seeded.workspaceId}`,
       );
       await expect(workspaceRow).toBeVisible({ timeout: 30_000 });
-      await page
-        .getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seeded.projectKey)}`)
-        .first()
-        .click();
+      await toggleProjectGroup(page, seeded.projectKey);
       // A folded project keeps the open workspace's row in view.
       await expectOpenRowShownOnce(page, seeded.workspaceId);
 

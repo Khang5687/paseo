@@ -1,6 +1,6 @@
 import type { Logger } from "pino";
 import type { WorkspaceArchiveSave, WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
-import { openWork, retireBlock } from "./open-work.js";
+import { openWork, retireBlock } from "@getpaseo/protocol/reply-sections";
 import {
   MAX_FALLBACKS,
   blockFor,
