@@ -737,7 +737,12 @@ function RailIconButton({
   );
 }
 
-/** The phone's Board: the first chip in the row. Opening it closes the sidebar. */
+/**
+ * The phone's Board: the first chip, as high as both lines, at their left. It shifts both lines
+ * equally, so they stay balanced: in the top line alone it made that line a chip longer than the
+ * bottom one, too long for "More" and the first chip it opens, on different lines, to show
+ * together. Opening it closes the sidebar.
+ */
 function BoardChip() {
   const { t } = useTranslation();
   const closeSidebar = usePanelStore((state) => state.showMobileAgent);
@@ -748,7 +753,7 @@ function BoardChip() {
       accessibilityLabel={t("board.title")}
       highlightStyle={styles.chipPressed}
       onPress={openBoard}
-      style={styles.chip}
+      style={[styles.chip, styles.chipTall]}
       testID="sidebar-project-chip-board"
     >
       <ThemedJoystick size={14} uniProps={allIconMapping} />
@@ -984,8 +989,13 @@ export function SidebarProjectChipRow() {
   // quiet chip mounts only on opening, so its layout is the moment to scroll.
   const moreXRef = useRef(0);
   const rowWidthRef = useRef(0);
+  // How far the lines start past the content's left inset: the Board chip and the gap after it.
+  const linesLeadRef = useRef(0);
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
     rowWidthRef.current = event.nativeEvent.layout.width;
+  }, []);
+  const handleLinesLayout = useCallback((event: LayoutChangeEvent) => {
+    linesLeadRef.current = event.nativeEvent.layout.x - CHIP_ROW_INSET;
   }, []);
   const revealRef = useRef(false);
   const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
@@ -998,11 +1008,12 @@ export function SidebarProjectChipRow() {
   const handleFirstQuietLayout = useCallback((event: LayoutChangeEvent) => {
     if (!revealRef.current) return;
     revealRef.current = false;
-    // x values are measured inside their rows, which start at the content's left inset, so a row
-    // x is the scroll offset that puts that chip at the inset.
+    // x values are measured inside their rows, which start the lines' lead past the content's
+    // left inset, so lead plus a row x is the scroll offset that puts that chip at the inset.
+    const lead = linesLeadRef.current;
     const { x, width } = event.nativeEvent.layout;
-    const quietRightFits = x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
-    const offset = Math.max(Math.min(moreXRef.current, x), quietRightFits);
+    const quietRightFits = lead + x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
+    const offset = Math.max(lead + Math.min(moreXRef.current, x), quietRightFits);
     chipScrollRef.current?.scrollTo({ x: offset, animated: true });
   }, []);
 
@@ -1061,8 +1072,6 @@ export function SidebarProjectChipRow() {
     }
   }
   const [topRow, bottomRow] = dealIntoTwoRows(chips);
-  // Board leads the top row outside the deal, so Needs you, All and the projects keep their places.
-  topRow.unshift(<BoardChip key="board" />);
 
   return (
     <>
@@ -1080,14 +1089,18 @@ export function SidebarProjectChipRow() {
           onLayout={handleRowLayout}
           testID="sidebar-project-chip-scroll"
         >
-          <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
-            {topRow}
-          </View>
-          {bottomRow.length > 0 ? (
-            <View style={styles.chipLine} testID="sidebar-project-chip-line-bottom">
-              {bottomRow}
+          {/* Board stays outside the deal, so Needs you, All and the projects keep their places. */}
+          <BoardChip />
+          <View style={styles.chipLines} onLayout={handleLinesLayout}>
+            <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
+              {topRow}
             </View>
-          ) : null}
+            {bottomRow.length > 0 ? (
+              <View style={styles.chipLine} testID="sidebar-project-chip-line-bottom">
+                {bottomRow}
+              </View>
+            ) : null}
+          </View>
         </ScrollView>
       </View>
       <ReorderProjectsSheet
@@ -1489,10 +1502,14 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipRowContent: {
-    flexDirection: "column",
+    flexDirection: "row",
     gap: theme.spacing[2],
     paddingHorizontal: CHIP_ROW_INSET,
     paddingVertical: theme.spacing[2],
+  },
+  chipLines: {
+    flexDirection: "column",
+    gap: theme.spacing[2],
   },
   chipLine: {
     flexDirection: "row",
@@ -1517,6 +1534,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   chipPressed: {
     backgroundColor: theme.colors.surface2,
+  },
+  // The Board chip: as high as both lines, its icon over its name.
+  chipTall: {
+    height: "auto",
+    alignSelf: "stretch",
+    flexDirection: "column",
+    justifyContent: "center",
+    gap: theme.spacing[1],
+    borderRadius: theme.borderRadius["2xl"],
   },
   chipOpen: {
     backgroundColor: theme.colors.surfaceSidebarHover,
