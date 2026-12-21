@@ -99,11 +99,12 @@ function queryButton(container: HTMLElement, testID: string): HTMLElement {
 }
 
 describe("PhoneFloatingControls capsule buttons", () => {
-  it("renders Search, Settings, and More as 40×40 circles with uniform 3px concentric inset", () => {
+  it("renders Search, Settings, More and Board as 40×40 circles with uniform 3px concentric inset", () => {
     const container = mountControls();
     const search = queryButton(container, "sidebar-search");
     const settings = queryButton(container, "sidebar-settings");
     const more = queryButton(container, "sidebar-more");
+    const board = queryButton(container, "sidebar-board");
     const capsule = search.parentElement;
     if (!(capsule instanceof HTMLElement)) {
       throw new Error("Expected capsule wrapper element");
@@ -111,6 +112,8 @@ describe("PhoneFloatingControls capsule buttons", () => {
 
     expect(settings.parentElement).toBe(capsule);
     expect(more.parentElement).toBe(capsule);
+    expect(board.parentElement).toBe(capsule);
+    expect(board.getAttribute("aria-label")).toBe("Board");
 
     const capsuleRect = capsule.getBoundingClientRect();
     const capsuleStyle = getComputedStyle(capsule);
@@ -129,7 +132,7 @@ describe("PhoneFloatingControls capsule buttons", () => {
     const innerRight = capsuleRect.right - borderRight;
     expect(Math.round(innerBottom - innerTop)).toBe(FLOATING_CONTROL_CONTENT_SIZE);
 
-    const buttons = [search, settings, more];
+    const buttons = [search, settings, more, board];
     const rects = buttons.map((button) => button.getBoundingClientRect());
 
     for (const [index, button] of buttons.entries()) {
@@ -145,9 +148,10 @@ describe("PhoneFloatingControls capsule buttons", () => {
     }
 
     expect(rects[0]!.left - innerLeft).toBeCloseTo(FLOATING_CAPSULE_END_INSET, 2);
-    expect(innerRight - rects[2]!.right).toBeCloseTo(FLOATING_CAPSULE_END_INSET, 2);
+    expect(innerRight - rects[3]!.right).toBeCloseTo(FLOATING_CAPSULE_END_INSET, 2);
     expect(rects[1]!.left).toBeCloseTo(rects[0]!.right, 2);
     expect(rects[2]!.left).toBeCloseTo(rects[1]!.right, 2);
+    expect(rects[3]!.left).toBeCloseTo(rects[2]!.right, 2);
 
     expect(iconButtonChromeHitSlop("floating")).toEqual(FLOATING_CAPSULE_BUTTON_HIT_SLOP);
     expect(FLOATING_CAPSULE_BUTTON_HIT_SLOP).toEqual({ top: 3, bottom: 3 });
@@ -155,7 +159,7 @@ describe("PhoneFloatingControls capsule buttons", () => {
 
   it("keeps circular 40×40 bounds while pressed highlight is active", async () => {
     const container = mountControls();
-    for (const testID of ["sidebar-search", "sidebar-settings", "sidebar-more"]) {
+    for (const testID of ["sidebar-search", "sidebar-settings", "sidebar-more", "sidebar-board"]) {
       const button = queryButton(container, testID);
       const restBg = getComputedStyle(button).backgroundColor;
       fireEvent.mouseDown(button, { button: 0 });

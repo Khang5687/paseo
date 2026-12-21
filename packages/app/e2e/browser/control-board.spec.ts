@@ -157,12 +157,17 @@ async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 }
 
+/** The Board button in the sidebar's bottom bar: the phone's pill or the desktop footer. */
+function boardButton(page: Page): Locator {
+  return page.locator('[data-testid="sidebar-board"]:visible');
+}
+
 async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<void> {
   await openAgentRoute(page, from);
   // The menu button works once the chat has loaded; a tap during the spinner is lost.
   await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
   await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-  await page.getByTestId("sidebar-project-chip-board").tap();
+  await boardButton(page).tap();
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -195,9 +200,10 @@ async function sceneFlow(page: Page, tap: boolean, shot: string) {
   await page.waitForTimeout(2_000);
   if (tap) {
     await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-    await page.getByTestId("sidebar-project-chip-board").tap();
+    await boardButton(page).tap();
   } else {
-    await page.getByTestId("sidebar-project-rail-board").click();
+    // The way back in on the desk: the Board button at the footer's end (the rail key opened it first).
+    await boardButton(page).click();
   }
   await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
   await expect(page.getByTestId("board-scene-entry")).toContainText(/warm \d+ ms \(1\)/);
@@ -648,17 +654,23 @@ test.describe("phone width", () => {
     }
   });
 
-  test("the Board chip opens the board and one SEND answers two chats", async ({ page }) => {
+  test("the Board button in the bottom pill opens the board and one SEND answers two chats", async ({
+    page,
+  }) => {
     const seeded = await seedTwoWaitingChats("board-phone-");
     try {
       await openAgentRoute(page, seeded.alpha);
       // The menu button works once the chat has loaded; a tap during the spinner is lost.
       await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-      const chip = page.getByTestId("sidebar-project-chip-board");
-      await expect(chip).toBeVisible();
-      await page.screenshot({ path: test.info().outputPath("board-chip.png") });
-      await chip.tap();
+      const button = boardButton(page);
+      await expect(button).toHaveAccessibleName("Board");
+      // The chip row is back to its two even lines: no Board there.
+      await expect(
+        page.getByTestId("sidebar-project-chip-row").getByText("Board", { exact: true }),
+      ).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath("board-pill.png") });
+      await button.tap();
       await answerAndSend(page, seeded, true, "board-phone");
       await page.getByTestId("board-back").tap();
       await expect(page.getByTestId("board-screen")).toHaveCount(0);
