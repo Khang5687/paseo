@@ -32,6 +32,11 @@ const EXPECTED_COPY = [
   "Q104 (Sidebar order) round chips first",
 ].join("\n");
 
+function hostAnswer(snapshot: unknown, questionId: string) {
+  const asked = (snapshot as Pick<AgentSnapshotPayload, "openQuestions">).openQuestions;
+  return asked?.find((question) => question.id === questionId)?.answer;
+}
+
 function readClipboard(page: Page): Promise<string> {
   return page.evaluate(() => navigator.clipboard.readText());
 }
@@ -129,9 +134,7 @@ test.describe("phone width, taking an answer back", () => {
       await workspace.client.waitForAgentUpsert(
         workspace.agentId,
         (snapshot) => {
-          const answer = (
-            snapshot as Pick<AgentSnapshotPayload, "openQuestions">
-          ).openQuestions?.find((question) => question.id === "Q100")?.answer;
+          const answer = hostAnswer(snapshot, "Q100");
           return answer?.pick === false && answer.text === "";
         },
         30_000,
