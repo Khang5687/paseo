@@ -131,8 +131,8 @@ export function observeCodeRun(input: {
   key: string;
   record: Pick<CodeRunRecord, "terminalId" | "nonce" | "startedAt">;
   liveRestore: boolean;
-  /** Called once when this observation sees the run end. */
-  onFinish: (exitCode: number) => void;
+  /** Called once when this observation sees the run end, with the output it last read. */
+  onFinish: (exitCode: number, lines: readonly string[]) => void;
 }): () => void {
   const { client, key, record, liveRestore, onFinish } = input;
   const settleAt = record.startedAt + SCREEN_SETTLE_MS;
@@ -208,7 +208,7 @@ export function observeCodeRun(input: {
           durationSeconds: output.durationSeconds,
         });
         dispose();
-        if (known === null) onFinish(output.exitCode);
+        if (known === null) onFinish(output.exitCode, output.lines);
       }
     } finally {
       capturing = false;
