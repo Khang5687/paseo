@@ -86,6 +86,7 @@ import {
   type BoardScriptJob,
 } from "./script-jobs";
 import { BoardSettingsPanel } from "./settings-panel";
+import { SceneReadout, SceneSlot } from "./scene/scene-slot";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
 import { useBoardKeepAwake, useNow } from "./use-now";
@@ -334,6 +335,15 @@ function BoardContent(): ReactElement {
   }, [hosts, lastSelection?.serverId]);
 
   const phone = mode === "phone";
+  // The scene test (docs/control-board.md, "Scene (test)"): its window sits at the top of the big area.
+  const sceneSlot = boardSettings.scene ? (
+    <SceneSlot
+      covered={settingsOpen}
+      layout={`${mode} ${Math.round(viewport.width)}x${Math.round(viewport.height)}`}
+      style={phone ? styles.scenePhone : styles.sceneWide}
+    />
+  ) : null;
+  const sceneReadout = boardSettings.scene ? <SceneReadout /> : null;
   const big = (
     <BigArea
       mode={mode}
@@ -444,12 +454,14 @@ function BoardContent(): ReactElement {
           {settingsKey}
           <ClockReadout style={styles.topClock} />
         </View>
+        {sceneSlot}
         <KeptScrollView
           area={PHONE_SCROLL}
           scrollRef={scrollRef}
           style={styles.flex}
           contentContainerStyle={[styles.phoneContent, { paddingBottom: 96 + insets.bottom }]}
         >
+          {sceneReadout}
           {big}
           {counts}
           {hasStrip ? (
@@ -496,7 +508,11 @@ function BoardContent(): ReactElement {
           onStartShouldSetResponderCapture={handleTouchCapture}
         >
           <WashLayer on={washing} />
-          <View style={styles.flex}>{big}</View>
+          <View style={[styles.flex, styles.sceneColumn]}>
+            {sceneSlot}
+            {sceneReadout}
+            {big}
+          </View>
           {counts}
           {todoBlock}
           <View style={styles.tallRail}>
@@ -514,7 +530,11 @@ function BoardContent(): ReactElement {
         >
           <WashLayer on={washing} />
           <View style={styles.wideRow}>
-            <View style={styles.wideMain}>{big}</View>
+            <View style={[styles.wideMain, styles.sceneColumn]}>
+              {sceneSlot}
+              {sceneReadout}
+              {big}
+            </View>
             <View style={styles.wideRail}>
               {counts}
               {todoBlock}
@@ -1455,6 +1475,18 @@ const styles = StyleSheet.create((theme) => ({
   wideMain: {
     flex: 2,
     minWidth: 0,
+  },
+  sceneColumn: {
+    gap: 8,
+  },
+  sceneWide: {
+    flex: 0.8,
+    minHeight: 120,
+  },
+  scenePhone: {
+    height: 176,
+    marginTop: 8,
+    marginHorizontal: 10,
   },
   wideRail: {
     flex: 1,

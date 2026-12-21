@@ -166,6 +166,54 @@ async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<v
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 }
 
+/**
+ * The scene test (docs/control-board.md, "Scene (test)"): the switch puts the shop on the board,
+ * the first visit is cold, a second visit after leaving is warm, the readout fills and copies as
+ * one line, and the switch takes it all away again.
+ */
+async function sceneFlow(page: Page, tap: boolean, shot: string) {
+  const toggleScene = async () => {
+    await press(page.getByTestId("board-settings-key"), tap);
+    await press(page.getByTestId("board-settings-scene"), tap);
+    await press(page.getByTestId("board-settings-close"), tap);
+  };
+  await toggleScene();
+  await expect(page.getByTestId("board-scene")).toBeVisible();
+  await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
+  // Entries stay in memory for the app's life: count them, whatever came before.
+  await expect(page.getByTestId("board-scene-entry")).toContainText(/cold \d+ ms \(\d+\)/);
+  // The screen's rate needs 10 frames a second; software WebGL on a test runner may draw fewer.
+  await expect(page.getByTestId("board-scene-now")).toContainText(/Now [\d.]+ fps/, {
+    timeout: 10_000,
+  });
+  await expect(page.getByTestId("board-scene-readout")).not.toContainText("no WebGL2");
+
+  // Away and back: the page stayed loaded, so the board opens on it warm.
+  await press(page.getByTestId("board-back"), tap);
+  await expect(page.getByTestId("board-screen")).toHaveCount(0);
+  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(2_000);
+  if (tap) {
+    await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+    await page.getByTestId("sidebar-project-chip-board").tap();
+  } else {
+    await page.getByTestId("sidebar-project-rail-board").click();
+  }
+  await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
+  await expect(page.getByTestId("board-scene-entry")).toContainText(/warm \d+ ms \(1\)/);
+  await page.screenshot({ path: test.info().outputPath(`${shot}-scene.png`) });
+
+  await press(page.getByTestId("board-scene-copy"), tap);
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toMatch(/^Paseo scene test \| device: .* \| entry warm: median \d+ ms/);
+
+  await toggleScene();
+  await expect(page.getByTestId("board-scene")).toHaveCount(0);
+  await expect(page.getByTestId("board-scene-view")).toHaveCount(0);
+  await expect(page.getByTestId("board-scene-readout")).toHaveCount(0);
+}
+
 /** A waiting chat with ❓ questions, settled before the next one so the queue order is fixed. */
 async function seedAsking(
   prefix: string,
@@ -463,6 +511,53 @@ test.describe("iPad landscape", () => {
     }
   });
 
+  test("the scene test opens cold, then warm, runs 20 s and copies its numbers", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(180_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // Two projects, so the rail shows its Board key.
+    const chat = await seedIdleChat("board-scene-wide-");
+    const other = await seedIdleChat("board-scene-wide-other-");
+    try {
+      await openBoard(page, chat);
+      await page.getByTestId("board-settings-key").click();
+      await page.getByTestId("board-settings-scene").click();
+      await page.getByTestId("board-settings-close").click();
+      await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
+      // A pan with the mouse reads the touch delay; the 20 s run fills the run line.
+      const frame = page.getByTestId("board-scene-view");
+      const box = await frame.boundingBox();
+      if (!box) throw new Error("The scene has no box");
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      for (let step = 1; step <= 12; step++) {
+        await page.mouse.move(box.x + box.width / 2 + step * 8, box.y + box.height / 2);
+      }
+      await page.mouse.up();
+      await expect(page.getByTestId("board-scene-now")).toContainText(/touch 95% [\d.]+ ms/, {
+        timeout: 10_000,
+      });
+      await page
+        .frameLocator('[data-testid="board-scene-frame"]')
+        .getByRole("button", { name: "Test 20 s" })
+        .click();
+      await expect(page.getByTestId("board-scene-run")).toContainText(/20 s run: [\d.]+ fps/, {
+        timeout: 45_000,
+      });
+      // Off again, so the flow below starts from the switch.
+      await page.getByTestId("board-settings-key").click();
+      await page.getByTestId("board-settings-scene").click();
+      await page.getByTestId("board-settings-close").click();
+      await expect(page.getByTestId("board-scene-view")).toHaveCount(0);
+      await sceneFlow(page, false, "board-wide");
+    } finally {
+      await chat.cleanup();
+      await other.cleanup();
+    }
+  });
+
   test("the rail's Board key opens the board and one SEND answers two chats", async ({ page }) => {
     const seeded = await seedTwoWaitingChats("board-desktop-");
     try {
@@ -533,6 +628,23 @@ test.describe("phone width", () => {
       await expect(big.getByTestId("board-question-Q801-answered")).toContainText("half typed");
     } finally {
       for (const chat of seeded.toReversed()) await chat.cleanup();
+    }
+  });
+
+  test("the scene test opens cold, then warm, and copies its numbers by tapping", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(120_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const chat = await seedIdleChat("board-scene-phone-");
+    const other = await seedIdleChat("board-scene-phone-other-");
+    try {
+      await openBoardOnPhone(page, chat);
+      await sceneFlow(page, true, "board-phone");
+    } finally {
+      await chat.cleanup();
+      await other.cleanup();
     }
   });
 

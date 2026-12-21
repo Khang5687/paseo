@@ -203,6 +203,10 @@ export interface ControlBoardSettings {
   volume: ControlBoardVolume;
   /** How long a new ask washes the board before it settles to a breathing edge. */
   settleMs: 180_000 | 20_000;
+  /** The scene test (docs/control-board.md, "Scene (test)"): a three.js shop in a web view on the board. */
+  scene: boolean;
+  /** Keep the scene's page loaded and drawn off the board, so the board opens on it at once. */
+  sceneWarm: boolean;
 }
 
 export const DEFAULT_CONTROL_BOARD_SETTINGS: ControlBoardSettings = {
@@ -210,6 +214,8 @@ export const DEFAULT_CONTROL_BOARD_SETTINGS: ControlBoardSettings = {
   keyClick: true,
   volume: "medium",
   settleMs: 180_000,
+  scene: false,
+  sceneWarm: true,
 };
 
 export type AppSettingsUpdate =
@@ -451,6 +457,8 @@ const StoredAppSettingsSchema = z
         settleMs: z
           .union([z.literal(180_000), z.literal(20_000)])
           .catch(DEFAULT_CONTROL_BOARD_SETTINGS.settleMs),
+        scene: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.scene),
+        sceneWarm: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sceneWarm),
       })
       .catch(DEFAULT_CONTROL_BOARD_SETTINGS),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.

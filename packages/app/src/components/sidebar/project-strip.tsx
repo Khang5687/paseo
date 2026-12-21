@@ -86,6 +86,7 @@ import {
   projectIconPlaceholderLabelFromDisplayName,
 } from "@/utils/project-display-name";
 import { buildBoardRoute, buildNeedsYouRoute } from "@/utils/host-routes";
+import { markBoardPress } from "@/control-board/scene/scene-store";
 import { isWeb } from "@/constants/platform";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
@@ -585,6 +586,7 @@ function useOpenNeedsYou(beforeOpen?: () => void) {
 /** Opens the full-screen control board (docs/control-board.md); it has no sidebar of its own. */
 function useOpenBoard(beforeOpen?: () => void) {
   return useCallback(() => {
+    markBoardPress();
     beforeOpen?.();
     router.push(buildBoardRoute() as Href);
   }, [beforeOpen]);

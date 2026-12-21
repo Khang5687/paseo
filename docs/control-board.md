@@ -172,9 +172,57 @@ The Settings key opens a panel. Saved per device in app settings (`controlBoard`
 | Key click    | on, off           | on      |
 | Volume       | low, medium, high | medium  |
 | Settle after | 3 min, 20 s       | 3 min   |
+| Scene (test) | on, off           | off     |
+| Keep it warm | on, off           | on      |
 
 Sound off silences the chime and the click; Key click off drops the click and the haptic tick.
-Play sounds the chime at the chosen volume even with Sound off.
+Play sounds the chime at the chosen volume even with Sound off. Keep it warm shows only while the
+scene is on.
+
+## Scene (test)
+
+A test, behind the Scene switch: the model-compare page's three.js shop drawn in a web view at
+the top of the big area, with its numbers under it. It answers one question: can a web view on
+the board be on screen, live, within 100 ms of the Board press when warm and 500 ms when cold,
+with touch to motion under 50 ms at the 95th percentile (`.agents/briefs/control-board-scene-in-app.md`
+in the main checkout). Not in it: the street, chats in the scene, sound.
+
+**Where the web view lives.** `control-board/scene/scene-host.tsx`, mounted once in
+`app/_layout.tsx` right after the workspace chrome. The board unmounts whenever another screen
+sits on it, and a native view cannot move between React trees, so a page inside the board would
+load again on every visit. The host keeps the one page and places it over the board's scene
+window (`SceneSlot`, measured with `measureInWindow`, through `scene-store.ts`). It paints above
+the board and below every later root host (sheets, menus, the command center), so the board hides
+it while its own settings panel is open, and the host hides it while the compact sidebar or
+explorer is open. While hidden it stays mounted at opacity 0 and gets `visible: false`: the page
+stops its animation frames and draws nothing.
+
+**Warm and cold.** Keep it warm on: the host mounts the page 1.5 s after it starts (so it never
+slows the first screen), the page builds the shop and draws one frame with `gl.finish()` outside
+the animation frames (a hidden Android view is not drawn, so its frames do not run), and waits.
+Keep it warm off: the page loads when the board shows and goes when it leaves. Until the page has
+drawn, the board shows the shipped still (`assets/images/control-board-scene-still.jpg`).
+
+**What can kill it.** iOS (`onContentProcessDidTerminate`) and Android (`onRenderProcessGone`)
+may kill a hidden page; the host mounts a new one and counts a page restart. The GPU may drop the
+canvas (`webglcontextlost`); the page makes the shop again on a new canvas and counts a GPU
+rebuild. A device with no WebGL2 says so in the readout.
+
+**The numbers.** Entry: the Board press (`markBoardPress` in the sidebar's Board key; else the
+moment the scene showed) to the page's first live frame arriving in the app, split warm and cold,
+median and count. fps, the screen's rate (the gap between every animation-frame callback, drawn or
+not) and touch to motion (a pointer move's event time to the end of the frame that first draws it)
+are measured inside the page only: they leave out the compositor and the screen. The 20 s run is
+the page's Test 20 s key: a fixed camera path with a storm in the middle. Copy puts every number,
+the device and the layout on one line. Numbers stay in memory for the app's life.
+
+**The page.** `scene/runtime/`: `shop.js` and `art.js` are copied from
+`agent-home/demos/paseo/model-compare/three/src/` (the demo's beacon stays out), `entry.ts` is the
+bridge and the HUD (quality, no cap, Test 20 s). `three` is a dev dependency bundled by esbuild
+into the committed `runtime/html.gen.ts` (about 600 KB, 160 KB gzipped). After any change in
+`runtime/` or `stats.ts`, run `npm run build:scene-runtime --workspace=@getpaseo/app`. On web and
+the desktop app the page is a sandboxed `srcdoc` iframe loaded through `import()`, so it stays out
+of the web entry chunk.
 
 ## Keeping your place
 
@@ -233,7 +281,10 @@ phone's chip rows, as high as both lines. Taps on the page record as `screen_boa
   count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
   and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
   when the big Run key shows), and the startup cases in
-  `navigation/host-runtime-bootstrap.test.ts`.
+  `navigation/host-runtime-bootstrap.test.ts`. The scene test: `scene/stats.test.ts` (fps, 1 % low,
+  the screen's rate under a cap, touch p95), `scene/host-model.test.ts` (warm and cold entries, the
+  press window, a page that dies mid-entry, the still until the first frame), `scene/readout.test.ts`
+  (the copied line).
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the chip, by tapping; it takes a pick in one chat, types
   words in the other, sends once, then checks each chat got only its own lines. Two more cases at
@@ -244,5 +295,12 @@ phone's chip rows, as high as both lines. Taps on the page record as `screen_boa
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
   opens READY, Mark read removes the row, a project opens, its project page's Back returns to
   the same chat with the typed answer.
+- Scene, e2e: two cases in the same spec. At 1180×820: switch on, the page goes live, a mouse pan
+  fills the touch number, Test 20 s fills the run line, then off and the shared flow. At 390×844 by
+  tapping, the shared flow: switch on, live and cold, Back to the chat and Board again, live and
+  warm, Copy gives the one line, switch off removes the web view.
+- Scene, on a device: Settings → Scene (test) on, Close. Wait for Live. Back, wait 2 s, Board
+  again: the entry line gains a warm number. Pan the shop with a finger; press Test 20 s and wait.
+  Press Copy and paste the line to the agent. Repeat with Keep it warm off for cold numbers.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.
