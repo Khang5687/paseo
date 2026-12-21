@@ -38,8 +38,20 @@ export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): 
   );
 }
 
-function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
+/**
+ * One to-do with its Run buttons and Done. On Needs you the text opens its chat and names it; in
+ * the chat's own "Waiting on you" panel (`inChat`) the chat is already open, so it shows the text
+ * alone.
+ */
+export function OwnerTodoRowView({
+  row,
+  inChat = false,
+}: {
+  row: OwnerTodoRow;
+  inChat?: boolean;
+}): ReactElement {
   const { t } = useTranslation();
+  const ids = inChat ? "chat-todo" : "needs-you-todo";
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
   const client = useHostRuntimeClient(row.serverId);
@@ -69,36 +81,48 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
   // A Run card stays open under its row; one with a run already started opens by itself.
   const scope = useTodoRunScope(row);
 
+  const body = (
+    <>
+      <Text style={styles.itemText} numberOfLines={isCompact ? 2 : 3}>
+        {row.todo.text}
+      </Text>
+      {inChat ? null : (
+        <Text style={styles.itemChat} numberOfLines={1}>
+          {chatLabel(row)}
+        </Text>
+      )}
+      {row.todo.lastRun ? (
+        <Text style={styles.itemFailed} testID={`${ids}-failed-${row.todo.id}`}>
+          {t("needsYou.todos.ranFailed", {
+            command: row.todo.lastRun.label,
+            code: row.todo.lastRun.exitCode,
+          })}
+        </Text>
+      ) : null}
+    </>
+  );
+
   return (
-    <View style={styles.item} testID={`needs-you-todo-${row.todo.id}`}>
+    <View style={styles.item} testID={`${ids}-${row.todo.id}`}>
       <View style={styles.row}>
-        <PressHighlight
-          accessibilityRole="button"
-          onPress={handleOpen}
-          style={styles.text}
-          highlightStyle={styles.textPressed}
-          testID={`needs-you-todo-open-${row.todo.id}`}
-        >
-          <Text style={styles.itemText} numberOfLines={isCompact ? 2 : 3}>
-            {row.todo.text}
-          </Text>
-          <Text style={styles.itemChat} numberOfLines={1}>
-            {chatLabel(row)}
-          </Text>
-          {row.todo.lastRun ? (
-            <Text style={styles.itemFailed} testID={`needs-you-todo-failed-${row.todo.id}`}>
-              {t("needsYou.todos.ranFailed", {
-                command: row.todo.lastRun.label,
-                code: row.todo.lastRun.exitCode,
-              })}
-            </Text>
-          ) : null}
-        </PressHighlight>
+        {inChat ? (
+          <View style={styles.text}>{body}</View>
+        ) : (
+          <PressHighlight
+            accessibilityRole="button"
+            onPress={handleOpen}
+            style={styles.text}
+            highlightStyle={styles.textPressed}
+            testID={`${ids}-open-${row.todo.id}`}
+          >
+            {body}
+          </PressHighlight>
+        )}
         <View style={styles.actions}>
           {commands.map(({ command }) => (
             <TodoRunButton
               key={command.label}
-              todoId={row.todo.id}
+              testID={`${ids}-run-${row.todo.id}-${command.label}`}
               label={command.label}
               alone={commands.length === 1}
               running={running === command.label}
@@ -112,7 +136,7 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
             loading={marking}
             disabled={!client}
             onPress={handleDone}
-            testID={`needs-you-todo-done-${row.todo.id}`}
+            testID={`${ids}-done-${row.todo.id}`}
           >
             {t("needsYou.todos.done")}
           </Button>
@@ -132,13 +156,13 @@ function OwnerTodoRowView({ row }: { row: OwnerTodoRow }): ReactElement {
 }
 
 function TodoRunButton({
-  todoId,
+  testID,
   label,
   alone,
   running,
   onRun,
 }: {
-  todoId: string;
+  testID: string;
   label: string;
   /** The item names one command: the button reads "Run"; with several, each reads its label. */
   alone: boolean;
@@ -155,7 +179,7 @@ function TodoRunButton({
       disabled={running}
       onPress={handlePress}
       accessibilityLabel={t("needsYou.todos.runLabel", { command: label })}
-      testID={`needs-you-todo-run-${todoId}-${label}`}
+      testID={testID}
     >
       {alone ? t("codeRun.run") : label}
     </Button>

@@ -15,7 +15,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import { AnswerFileList, AttachFilesButton } from "./answer-files";
-import { isQuestionAnswered, resolveAnswer } from "./answer-message";
+import { answerAfterChange, isQuestionAnswered, resolveAnswer, togglePick } from "./answer-message";
 import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
 
 const ThemedCheck = withUnistyles(Check);
@@ -90,10 +90,12 @@ export function QuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
+  // A lit pick tapped again is taken back and the card stays open.
   const handleGoWithPick = useCallback(() => {
-    save({ pick: true, text: "", files });
-    setEditing(false);
-  }, [files, save]);
+    const next = togglePick(answer);
+    save(next);
+    setEditing(!next.pick);
+  }, [answer, save]);
   const handleChangeText = useCallback(
     (text: string) => {
       typedRef.current = text;
@@ -105,7 +107,12 @@ export function QuestionCard({
   const handleSubmitText = useCallback(() => {
     if (answered) setEditing(false);
   }, [answered]);
-  const handleChange = useCallback(() => setEditing(true), []);
+  // Change takes a pick back (the card opens fresh); typed words stay to be edited.
+  const handleChange = useCallback(() => {
+    const next = answerAfterChange(answer);
+    if (next) save(next);
+    setEditing(true);
+  }, [answer, save]);
   const handleFiles = useCallback(
     (nextFiles: AgentQuestionAnswerFile[]) =>
       save({ pick: answer?.pick ?? false, text: answer?.text ?? "", files: nextFiles }),

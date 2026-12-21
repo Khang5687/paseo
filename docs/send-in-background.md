@@ -53,4 +53,6 @@ Android emulator or phone, fork APK, paired with a dev daemon (`PASEO_NODE_ENV=d
 
 The 5-minute offline limit is covered by the unit tests, not by this route.
 
+A sent message whose local copy meets the host's row the wrong way logs a `[send-copy]` warning (ids, seqs, epoch and load path, no text): on the phone read it with `adb logcat | grep send-copy`, on web in the browser console. `live_row_unmatched` means the live row for the send matched no local copy, `host_row_missed_live` that a history page settled a copy whose row the cursor had already passed, `dropped_without_host_row` that a page dropped the copy because the host's row lies outside it (`packages/app/src/timeline/send-copy-diagnostics.ts`).
+
 Unit tests: `packages/app/src/composer/outbox/deliver.test.ts` (resume after a drop, no double send, offline limit, real failures), the to-send list cases in `packages/app/src/composer/actions.test.ts`, and the socket hold in `packages/app/src/runtime/host-runtime.test.ts`.

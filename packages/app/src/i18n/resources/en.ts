@@ -3357,6 +3357,8 @@ export const en = {
       doneFailed: "Could not mark it done",
       runLabel: "Run {{command}}",
       ranFailed: "{{command}} ran, exit {{code}}",
+      waitingPill: "Waiting on you: {{commands}}",
+      waitingTitle: "Waiting on you",
     },
     peek: {
       sent: "✓ Sent “{{answer}}”. It is working again.",

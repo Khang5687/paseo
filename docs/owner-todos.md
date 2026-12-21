@@ -17,6 +17,16 @@ chat's `ownerTodos`. The sidebar dot, the purple count, Needs you and the rail p
 status that produces, so they never disagree. Like questions, a running turn shows as running, and
 a hidden (`background`) chat never waits.
 
+## In the chat
+
+A chat with a waiting command to-do says so above its composer, next to the questions bar:
+"Waiting on you: C35" (several: "C35 · C36"), with the purple `needs_input` mark. Tapping it opens
+the same rows as Your to-dos, without the chat name: Run for each command and Done, acting the same
+way. When the last one is ticked off, the line goes with the purple dot. Plain to-dos never make a
+chat wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
+The line reads the same rule the host uses for the wait (`waitingCommandTodos` in
+`packages/protocol/src/owner-todo-commands.ts`), so the line and the dot never disagree.
+
 ## What counts as a to-do
 
 The daemon reads the `Left to do` section at the end of a chat's turn-ending reply
@@ -93,6 +103,8 @@ command to-dos quiet, as before.
    provider.
 3. The purple count on the button above **All** (or the first chip at phone width) shows 1: the
    item that names `C1`. Plain items add nothing.
+   In the chat, the pill above the composer reads "Waiting on you: C1"; tapping it shows the C1
+   row with Run and Done.
 4. Open Needs you by tapping that button. The chat is listed with "Waiting on you to run C1", and
    "Your to-dos · N" has one row per item, Run on the item that names `C1`.
 5. Tap Run, then Run in the card. On exit 0 the row goes, the count drops, and the chat shows the

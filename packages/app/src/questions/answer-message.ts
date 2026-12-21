@@ -11,6 +11,25 @@ export function isQuestionAnswered(answer: AgentQuestionAnswer | undefined): boo
   return Boolean(answer && (answer.pick || answer.text.trim().length > 0));
 }
 
+type AnswerDraft = Omit<AgentQuestionAnswer, "updatedAt">;
+
+/**
+ * "Go with pick" toggles: tapping it while the pick is lit takes the pick back. Either way typed
+ * words go, since a card answers with the pick or with words, never both. Files stay.
+ */
+export function togglePick(answer: AgentQuestionAnswer | undefined): AnswerDraft {
+  return { pick: !answer?.pick, text: "", files: answer?.files ?? [] };
+}
+
+/**
+ * What "Change" on a folded card saves. A pick is taken back, so the card opens with nothing
+ * lit and nothing is sent for it; typed words stay, to be edited. Null: nothing to save.
+ */
+export function answerAfterChange(answer: AgentQuestionAnswer | undefined): AnswerDraft | null {
+  if (!answer?.pick) return null;
+  return togglePick(answer);
+}
+
 /**
  * The line that answers one question. It names the label and title so the agent cannot mix up
  * which question it answers, and a pick carries the pick's own words, because "yes" alone means
