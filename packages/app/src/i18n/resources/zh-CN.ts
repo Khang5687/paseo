@@ -1668,6 +1668,9 @@ export const zhCN: TranslationResources = {
       title: "显示的按钮",
       done: "完成",
       more: "更多",
+      showAsIcons: "以图标显示",
+      showAsList: "以列表显示",
+      choose: "选择快捷方式",
     },
     view: {
       failed: "无法加载侧边栏视图。",
@@ -4780,6 +4783,10 @@ export const zhCN: TranslationResources = {
         contentWidthWide: "宽版",
         contentWidthFull: "全宽",
         contentWidthCustom: "自定义宽度 · {{width}} px",
+        sidebarShortcuts: "侧边栏快捷方式",
+        sidebarShortcutsHint: "聊天上方的笔记、花费和插件项",
+        sidebarShortcutsList: "列表",
+        sidebarShortcutsIcons: "图标",
       },
       syntax: {
         title: "语法",

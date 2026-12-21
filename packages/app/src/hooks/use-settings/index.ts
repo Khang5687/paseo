@@ -51,6 +51,7 @@ import {
   type SendShortcut,
   type ServiceUrlBehavior,
   type Settings,
+  type SidebarShortcutsStyle,
   type SidebarWorkspaceTrailing,
   type SettingsDeps,
   type WorkspaceTitleSource,
@@ -100,6 +101,7 @@ export type {
   ServiceUrlBehavior,
   Settings,
   SettingsDeps,
+  SidebarShortcutsStyle,
   SidebarWorkspaceTrailing,
   WorkspaceTitleSource,
 };

@@ -1680,6 +1680,9 @@ export const vi: TranslationResources = {
       title: "Nút hiển thị",
       done: "Xong",
       more: "Thêm",
+      showAsIcons: "Hiện dạng biểu tượng",
+      showAsList: "Hiện dạng danh sách",
+      choose: "Chọn lối tắt",
     },
     view: {
       failed: "Không tải được chế độ xem thanh bên.",
@@ -4862,6 +4865,10 @@ export const vi: TranslationResources = {
         contentWidthWide: "Rộng",
         contentWidthFull: "Toàn màn hình",
         contentWidthCustom: "Độ rộng tùy chỉnh · {{width}} px",
+        sidebarShortcuts: "Lối tắt thanh bên",
+        sidebarShortcutsHint: "Ghi chú, Chi tiêu và mục plugin phía trên các cuộc trò chuyện",
+        sidebarShortcutsList: "Danh sách",
+        sidebarShortcutsIcons: "Biểu tượng",
       },
       syntax: {
         title: "Cú pháp",

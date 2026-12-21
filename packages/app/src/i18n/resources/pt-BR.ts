@@ -1708,6 +1708,9 @@ export const ptBR: TranslationResources = {
       title: "Botões visíveis",
       done: "Concluído",
       more: "Mais",
+      showAsIcons: "Mostrar como ícones",
+      showAsList: "Mostrar como lista",
+      choose: "Escolher atalhos",
     },
     view: {
       failed: "Não foi possível carregar a visualização da barra lateral.",
@@ -4848,6 +4851,10 @@ export const ptBR: TranslationResources = {
         contentWidthWide: "Largo",
         contentWidthFull: "Total",
         contentWidthCustom: "Largura personalizada · {{width}} px",
+        sidebarShortcuts: "Atalhos da barra lateral",
+        sidebarShortcutsHint: "Notas, Gastos e itens de plugins acima dos seus chats",
+        sidebarShortcutsList: "Lista",
+        sidebarShortcutsIcons: "Ícones",
       },
       syntax: {
         title: "Sintaxe",

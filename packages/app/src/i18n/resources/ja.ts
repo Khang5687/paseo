@@ -1696,6 +1696,9 @@ export const ja: TranslationResources = {
       title: "表示するボタン",
       done: "完了",
       more: "その他",
+      showAsIcons: "アイコンで表示",
+      showAsList: "リストで表示",
+      choose: "ショートカットを選ぶ",
     },
     view: {
       failed: "サイドバーのビューを読み込めませんでした。",
@@ -4831,6 +4834,10 @@ export const ja: TranslationResources = {
         contentWidthWide: "ワイド",
         contentWidthFull: "全幅",
         contentWidthCustom: "カスタム幅 · {{width}} px",
+        sidebarShortcuts: "サイドバーのショートカット",
+        sidebarShortcutsHint: "チャットの上にあるメモ、支出、プラグイン項目",
+        sidebarShortcutsList: "リスト",
+        sidebarShortcutsIcons: "アイコン",
       },
       syntax: {
         title: "構文ハイライト",

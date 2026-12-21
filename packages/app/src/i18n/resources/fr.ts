@@ -1713,6 +1713,9 @@ export const fr: TranslationResources = {
       title: "Boutons affichés",
       done: "Terminé",
       more: "Plus",
+      showAsIcons: "Afficher en icônes",
+      showAsList: "Afficher en liste",
+      choose: "Choisir les raccourcis",
     },
     view: {
       failed: "Impossible de charger la vue de la barre latérale.",
@@ -4955,6 +4958,10 @@ export const fr: TranslationResources = {
         contentWidthWide: "Large",
         contentWidthFull: "Pleine largeur",
         contentWidthCustom: "Largeur personnalisée · {{width}} px",
+        sidebarShortcuts: "Raccourcis de la barre latérale",
+        sidebarShortcutsHint: "Notes, Dépenses et éléments des plugins au-dessus de vos chats",
+        sidebarShortcutsList: "Liste",
+        sidebarShortcutsIcons: "Icônes",
       },
       syntax: {
         title: "Syntaxe",

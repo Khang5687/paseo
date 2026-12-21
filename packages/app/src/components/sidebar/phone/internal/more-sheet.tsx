@@ -42,7 +42,7 @@ import {
   buildSchedulesRoute,
   buildSpendRoute,
 } from "@/utils/host-routes";
-import { openPhoneButtonsSheet } from "./buttons-sheet";
+import { openSidebarNavButtonsSheet } from "@/components/sidebar/nav-buttons-sheet";
 
 /** What the More sheet's rows do. The sidebar owns these. */
 export interface PhoneMoreActions {
@@ -262,7 +262,7 @@ export function PhoneMoreSheet({
         <DropdownMenuItem
           testID="sidebar-nav-buttons-open"
           leading={buttonsLeading}
-          onSelect={openPhoneButtonsSheet}
+          onSelect={openSidebarNavButtonsSheet}
         >
           {t("sidebar.navButtons.title")}
         </DropdownMenuItem>
