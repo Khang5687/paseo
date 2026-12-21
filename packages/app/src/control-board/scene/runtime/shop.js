@@ -154,7 +154,8 @@ export function createShop(canvas, hooks) {
     },
     mul: (a, k) => [a[0] * k, a[1] * k, a[2] * k],
   };
-  // s: { t: rect name, world: tile by metres, uv:[u0,v0,u1,v1], ch, an, a1, a2, a3, piv, cut, inside, fg }
+  // s: { t: rect name, world: tile by metres, uv:[u0,v0,u1,v1], ch, an, a1, a2, a3, piv, cut, inside, shade }
+  // shade: drawn as a near-black shape, unlit and out of the fog (the dark front edge)
   function quad(B, o, u, v, s) {
     const r = R[s.t];
     if (!r) throw new Error("no art " + s.t);
@@ -178,7 +179,7 @@ export function createShop(canvas, hooks) {
       uv = [uv[0] - fu + 1, uv[1] - fv + 1, uv[2] - fu + 1, uv[3] - fv + 1];
     }
     const flags =
-      (s.cut ? 1 : 0) + (s.inside ? 2 : 0) + (s.fg ? 4 : 0) + (s.world || s.tile ? 8 : 0);
+      (s.cut ? 1 : 0) + (s.inside ? 2 : 0) + (s.shade ? 4 : 0) + (s.world || s.tile ? 8 : 0);
     const corners = [o, V.add(o, u), V.add(V.add(o, u), v), V.add(o, v)],
       cuv = [
         [uv[0], uv[1]],
@@ -264,8 +265,7 @@ export function createShop(canvas, hooks) {
   }
 
   /* ---------- the model ---------- */
-  const W = Builder(),
-    FG = Builder();
+  const W = Builder();
   const conc = { t: "conc", world: true },
     side = { t: "concSide", world: true },
     nb = { t: "nbWall", world: true },
@@ -725,22 +725,29 @@ export function createShop(canvas, hooks) {
       box(W, c[0] - 0.005, c[1] - 0.08, c[2] - 0.005, c[0] + 0.005, c[1], c[2] + 0.005, blk);
     }
   }
-  /* ---------- close foreground (moves with the camera, blurred by depth) ---------- */
-  // a balcony ledge the camera stands behind: the rail's posts stand on it and it runs off the bottom edge
-  quad(FG, [-3.2, -7, 0.02], [7.2, 0, 0], [0, 5.95, 0], { t: "white", fg: true });
-  quad(FG, [-2.6, -1.1, 0], [3.4, 0, 0], [0, 1.4, 0], {
-    t: "fgRail",
-    cut: true,
-    fg: true,
-    world: false,
-  });
-  quad(FG, [-2.9, -1.3, 0.05], [1.9, 0, 0], [0, 1.9, 0], { t: "fgPlant", cut: true, fg: true });
-  quad(FG, [1.6, -1.3, -0.1], [1.4, 0, 0], [0, 1.2, 0], {
-    t: "fgPlant",
-    cut: true,
-    fg: true,
-    uv: [1, 0, 0, 1],
-  });
+  /* ---------- the near pavement: the dark front edge of the wide view ---------- */
+  // Everything here stands on the near pavement (y PAVE_Y, z > 7), which the wide view shows as a thin band
+  // along its bottom edge: each base sits on that band. Pots and the post stand left and right of the shop, so
+  // nothing covers it. They are shade shapes, so they read as a dark edge against the lit road and haze.
+  {
+    const sh = { t: "darkMetal", shade: true },
+      plant = { t: "potPlant", cut: true, shade: true };
+    const pot = (x0, x1, z0, z1, h, leaf) => {
+      box(W, x0, PAVE_Y, z0, x1, PAVE_Y + h, z1, { pz: sh, px: sh, nx: sh, py: sh });
+      // the plant grows out of the soil: its quad's bottom row sits on the pot's top
+      const cx = (x0 + x1) / 2,
+        cz = (z0 + z1) / 2,
+        y = PAVE_Y + h - 0.04;
+      quad(W, [cx - leaf / 2, y, cz], [leaf, 0, 0], [0, leaf, 0], plant);
+      quad(W, [cx, y, cz + leaf / 2], [0, 0, -leaf], [0, leaf, 0], { ...plant, uv: [1, 0, 0, 1] });
+    };
+    pot(-5.2, -4.4, 9.2, 9.75, 0.55, 2.0);
+    pot(-4.15, -3.6, 9.45, 9.9, 0.4, 1.2);
+    pot(5.7, 6.5, 9.3, 9.85, 0.55, 1.7);
+    // a no-parking post: pole on the pavement, plate near its top
+    box(W, -7.66, PAVE_Y, 9.4, -7.52, 2.9, 9.54, sh);
+    box(W, -7.9, 2.2, 9.54, -7.28, 2.8, 9.58, { pz: sh, py: sh, ny: sh });
+  }
 
   function toGeo(B) {
     const g = new THREE.BufferGeometry();
@@ -908,8 +915,6 @@ void main(){
   });
   const mainMesh = new THREE.Mesh(toGeo(W), mainMat);
   mainMesh.frustumCulled = false;
-  const fgMesh = new THREE.Mesh(toGeo(FG), mainMat);
-  fgMesh.frustumCulled = false;
 
   /* ---------- the street surface: pavement and wet road, puddles that mirror ---------- */
   const groundMat = new THREE.ShaderMaterial({
@@ -1299,7 +1304,7 @@ void main(){
   splashMesh.renderOrder = 6;
 
   const scene = new THREE.Scene();
-  scene.add(sky, ground, mainMesh, fgMesh, glassMesh, glowMesh, rainMesh, splashMesh);
+  scene.add(sky, ground, mainMesh, glassMesh, glowMesh, rainMesh, splashMesh);
   const camera = new THREE.PerspectiveCamera(38, 1, 0.3, 400);
   const mirCam = new THREE.PerspectiveCamera(38, 1, 0.3, 400);
 
@@ -1536,8 +1541,7 @@ void main(){
   /* ---------- camera: target, distance, pitch ---------- */
   const view = { x: 0, y: 7.2, d: 30, p: 0.04 };
   let wide = null,
-    userMoved = false,
-    fgOn = true;
+    userMoved = false;
   function wideView() {
     const a = DW / DH,
       tv = Math.tan((camera.fov * Math.PI) / 360);
@@ -1560,29 +1564,6 @@ void main(){
     mirCam.position.set(camera.position.x, -camera.position.y, camera.position.z);
     mirCam.lookAt(v.x, -v.y, 0);
     mirCam.updateMatrixWorld();
-    // The close foreground (ledge, rail, plants) rides with the camera: the camera stands on a balcony across
-    // the street. It sits on the bottom edge, in the left part of the frame, smaller in a tall frame so the
-    // shop stays clear. It shows only at the wide stand-off; zoomed in or moved up, the camera has left the
-    // balcony, so the ledge slides down out of the frame.
-    const fwd = new THREE.Vector3();
-    camera.getWorldDirection(fwd);
-    const dd = 3.2,
-      tv = Math.tan((camera.fov * Math.PI) / 360) * dd,
-      a = DW / DH;
-    const k = tv * 0.2 * Math.min(1, a / 0.6);
-    const w0 = wide || v,
-      ss = THREE.MathUtils.smoothstep;
-    const show = ss(v.d / w0.d, 0.62, 0.85) * (1 - ss(Math.abs(v.y - w0.y), 1.0, 2.6));
-    fgOn = show > 0.01;
-    fgMesh.visible = fgOn;
-    fgMesh.quaternion.copy(camera.quaternion);
-    fgMesh.scale.setScalar(k);
-    fgMesh.position.copy(camera.position).addScaledVector(fwd, dd);
-    const rgt = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion),
-      upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camera.quaternion);
-    // the rail's foot (local y -1.1) sits on the ledge top, a little above the bottom edge so the ledge shows
-    const foot = -tv * (a < 1 ? 0.86 : 0.82) - (1 - show) * 0.6 * tv;
-    fgMesh.position.addScaledVector(upv, foot + 1.1 * k).addScaledVector(rgt, -tv * a + 2.6 * k);
   }
   const clampView = () => {
     view.x = Math.max(-14, Math.min(14, view.x));
@@ -1893,7 +1874,7 @@ void main(){
     if (Q.mirror && RT.mir) {
       U.uMatFog.value = 1;
       ground.visible = false;
-      rainMesh.visible = splashMesh.visible = fgMesh.visible = false;
+      rainMesh.visible = splashMesh.visible = false;
       const sv = skyMat.uniforms.uInvVP.value.clone();
       skyMat.uniforms.uInvVP.value
         .copy(mirCam.projectionMatrix)
@@ -1906,7 +1887,6 @@ void main(){
       U.uCamPos.value.copy(camera.position);
       ground.visible = true;
       rainMesh.visible = splashMesh.visible = true;
-      fgMesh.visible = fgOn;
       groundMat.uniforms.tMir.value = RT.mir.texture;
       groundMat.uniforms.uMirVP.value
         .copy(mirCam.projectionMatrix)

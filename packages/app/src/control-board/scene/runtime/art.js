@@ -728,19 +728,8 @@ export function buildArt() {
     });
   }
   {
-    // close foreground: railing and a plant, shapes only (lit by nothing, blurred by depth)
-    const r = alloc("fgRail", 48, 20),
-      d = P(r);
-    d.clear();
-    d.f(0, 0, 48, 2, "#0c0d10");
-    d.f(0, 9, 48, 1, "#0c0d10");
-    for (let x = 1; x < 48; x += 4) d.f(x, 2, 1, 18, "#0c0d10");
-    for (let x = 0; x < 48; x += 12) {
-      d.f(x + 3, 3, 4, 4, "rgba(0,0,0,0)");
-      d.p(x + 4, 4, "#0c0d10");
-      d.p(x + 6, 6, "#0c0d10");
-    }
-    const rp = alloc("fgPlant", 48, 48),
+    // the plant in a pot on the near pavement: dark leaves fanning up from the bottom row (the soil)
+    const rp = alloc("potPlant", 48, 48),
       dp = P(rp),
       q = rng(121);
     dp.clear();
