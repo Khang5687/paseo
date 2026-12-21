@@ -45,7 +45,8 @@ function selectAgentsWithRunningJobs(
       }
     }
   }
-  return keys.toSorted().join("\n");
+  // Hermes has no `toSorted`.
+  return keys.sort().join("\n");
 }
 
 /** Lists one agent's background work while it has a running script job; draws nothing. */
@@ -93,11 +94,12 @@ export function useRunningScriptJobs(): { jobs: BoardScriptJob[]; readers: React
   }, []);
   const jobs = useMemo(
     () =>
+      // Hermes has no `toSorted`; flatMap already made a new array.
       [...byAgent.entries()]
         .flatMap(([agentKey, items]) =>
           items.map((item) => ({ key: `${agentKey}\u0000${item.id}`, item })),
         )
-        .toSorted((a, b) => Date.parse(a.item.startedAt) - Date.parse(b.item.startedAt)),
+        .sort((a, b) => Date.parse(a.item.startedAt) - Date.parse(b.item.startedAt)),
     [byAgent],
   );
   const readers = (
