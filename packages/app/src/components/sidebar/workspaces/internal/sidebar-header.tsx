@@ -11,6 +11,7 @@ import CircleCheck from "lucide-react-native/icons/circle-check";
 import CircleX from "lucide-react-native/icons/circle-x";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import ImageIcon from "lucide-react-native/icons/image";
+import LayoutDashboard from "lucide-react-native/icons/layout-dashboard";
 import Settings from "lucide-react-native/icons/settings";
 import Trash2 from "lucide-react-native/icons/trash";
 import type { DraggableListDragHandleProps } from "@/components/draggable-list.types";
@@ -66,6 +67,7 @@ import {
 } from "@/components/project-change-icon-sheet";
 import { useLocalDaemonServerId } from "@/hooks/use-is-local-daemon";
 import { useRemoveProject } from "@/projects/use-remove-project";
+import { useOpenProjectPage } from "@/project-page/open";
 import { ProjectSpendMuteItem } from "@/spend/project-spend-mute-item";
 import { densityIconBox, densityIconProps } from "@/styles/density";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
@@ -83,6 +85,7 @@ const ThemedExternalLink = withUnistyles(ExternalLink);
 const ThemedImageIcon = withUnistyles(ImageIcon);
 const ThemedTrash2 = withUnistyles(Trash2);
 const ThemedSettings = withUnistyles(Settings);
+const ThemedLayoutDashboard = withUnistyles(LayoutDashboard);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedWaitingRingIcon = withUnistyles(WaitingRingIcon);
@@ -118,6 +121,9 @@ const waitingGroupIconProps = densityIconProps("sm", (theme) => ({
 
 const trash2LeadingIcon = <ThemedTrash2 size={14} uniProps={foregroundMutedColorMapping} />;
 const settingsLeadingIcon = <ThemedSettings size={14} uniProps={foregroundMutedColorMapping} />;
+const projectPageLeadingIcon = (
+  <ThemedLayoutDashboard size={14} uniProps={foregroundMutedColorMapping} />
+);
 const changeIconLeadingIcon = <ThemedImageIcon size={14} uniProps={foregroundMutedColorMapping} />;
 const openInNewWindowLeadingIcon = (
   <ThemedExternalLink size={14} uniProps={foregroundMutedColorMapping} />
@@ -375,6 +381,14 @@ function GroupHeaderWithMenu({
     setContextMenuOpen(open);
     if (open) setIsHovered(false);
   }, []);
+  const openProjectPage = useOpenProjectPage(menu.viewKey, onBeforeCreateNavigate);
+  // The name is its own pressable and takes the touch, so a hold on it must open the menu the row
+  // would have opened. A right-click still reaches the row's contextmenu handler by itself. The
+  // finger lifts over the open sheet, so its release must not click the backdrop shut.
+  const handleNameLongPress = useCallback(() => {
+    swallowTouchRelease();
+    handleContextMenuOpenChange(true);
+  }, [handleContextMenuOpenChange]);
 
   const rowStyle = useMemo(
     () => [
@@ -422,6 +436,9 @@ function GroupHeaderWithMenu({
             backdrop={backdrop}
             isArchiving={isRemoving}
             onBeforeCreateNavigate={onBeforeCreateNavigate}
+            onOpenPage={openProjectPage}
+            onNameLongPress={handleNameLongPress}
+            pageTestID={`sidebar-project-name-${menu.viewKey}`}
           />
         </ContextMenuTrigger>
         {grip}
@@ -436,6 +453,7 @@ function GroupHeaderWithMenu({
           project={menu}
           settingsTarget={settingsTarget}
           projectPath={projectPath}
+          onOpenPage={openProjectPage}
           onRemoveProject={removeProject}
           removeProjectStatus={isRemoving ? "pending" : "idle"}
         />
@@ -551,12 +569,19 @@ function GroupHeaderBody({
   backdrop,
   isArchiving,
   onBeforeCreateNavigate,
+  onOpenPage,
+  onNameLongPress,
+  pageTestID,
 }: {
   header: Header;
   isHovered: boolean;
   backdrop: SidebarSurfaceBackdrop;
   isArchiving: boolean;
   onBeforeCreateNavigate?: () => void;
+  /** Fork (owner q543): a project's name opens its page; the rest of the row still folds. */
+  onOpenPage?: () => void;
+  onNameLongPress?: () => void;
+  pageTestID?: string;
 }) {
   const { t } = useTranslation();
   const revealsWithoutHover = useRevealsWithoutHover();
@@ -595,12 +620,21 @@ function GroupHeaderBody({
           />
         ) : null}
         <View style={styles.titleGroup}>
-          <Text style={sidebarGroupStyles.name} numberOfLines={1}>
-            {header.title}
-            {header.titleHint ? (
-              <Text style={styles.titleHint}>{` · ${header.titleHint}`}</Text>
-            ) : null}
-          </Text>
+          {onOpenPage ? (
+            <PressHighlight
+              accessibilityRole="link"
+              accessibilityLabel={t("sidebar.project.actions.openPage")}
+              onPress={onOpenPage}
+              onLongPress={onNameLongPress}
+              style={styles.titleLink}
+              highlightStyle={styles.titleLinkPressed}
+              testID={pageTestID}
+            >
+              <GroupHeaderTitle header={header} />
+            </PressHighlight>
+          ) : (
+            <GroupHeaderTitle header={header} />
+          )}
           {showInlineChevron ? (
             <SidebarInlineChevron
               collapsed={header.collapsed}
@@ -623,6 +657,15 @@ function GroupHeaderBody({
         </View>
       ) : null}
     </>
+  );
+}
+
+function GroupHeaderTitle({ header }: { header: Header }) {
+  return (
+    <Text style={sidebarGroupStyles.name} numberOfLines={1}>
+      {header.title}
+      {header.titleHint ? <Text style={styles.titleHint}>{` · ${header.titleHint}`}</Text> : null}
+    </Text>
   );
 }
 
@@ -686,12 +729,14 @@ function ProjectMenuItems({
   project,
   settingsTarget,
   projectPath,
+  onOpenPage,
   onRemoveProject,
   removeProjectStatus,
 }: {
   project: ProjectHeaderMenu;
   settingsTarget: { serverId: string; projectId: string } | null;
   projectPath: string;
+  onOpenPage: () => void;
   onRemoveProject: () => void;
   removeProjectStatus: "idle" | "pending" | "success";
 }) {
@@ -719,6 +764,13 @@ function ProjectMenuItems({
 
   return (
     <>
+      <ContextMenuItem
+        testID={`sidebar-project-menu-open-page-${projectViewKey}`}
+        leading={projectPageLeadingIcon}
+        onSelect={onOpenPage}
+      >
+        {t("sidebar.project.actions.openPage")}
+      </ContextMenuItem>
       {settingsTarget ? (
         <ContextMenuItem
           testID={`sidebar-project-menu-open-settings-${projectViewKey}`}
@@ -822,6 +874,14 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     flex: 1,
     minWidth: 0,
+  },
+  titleLink: {
+    flexShrink: 1,
+    minWidth: 0,
+    borderRadius: theme.borderRadius.sm,
+  },
+  titleLinkPressed: {
+    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   leadingVisualSlot: {
     position: "relative",
