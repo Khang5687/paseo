@@ -223,7 +223,7 @@ const CAPSULE_PITCH = 40;
 
 async function expectFingerSizedFloatingControls(page: Page): Promise<void> {
   const buttons = phoneFloatingControls(page).getByRole("button");
-  await expect(buttons).toHaveCount(4);
+  await expect(buttons).toHaveCount(5);
   // One frame's boxes: the drawer can still be sliding between separate reads.
   const boxes = await buttons.evaluateAll((elements) =>
     elements.map((element) => {
@@ -231,9 +231,15 @@ async function expectFingerSizedFloatingControls(page: Page): Promise<void> {
       return { name: element.getAttribute("aria-label"), x, width, height };
     }),
   );
-  expect(boxes.map((box) => box.name)).toEqual(["Search", "Settings", "More", "New workspace"]);
-  const capsule = boxes.slice(0, 3);
-  const newWorkspace = boxes[3]!;
+  expect(boxes.map((box) => box.name)).toEqual([
+    "Search",
+    "Settings",
+    "More",
+    "Board",
+    "New workspace",
+  ]);
+  const capsule = boxes.slice(0, 4);
+  const newWorkspace = boxes[4]!;
   // Layout can report a 40pt/44pt box as 39.99999/43.99999, so compare at a hundredth of a point.
   for (const box of capsule) {
     expect(Math.abs(box.width - CAPSULE_PITCH)).toBeLessThan(0.01);

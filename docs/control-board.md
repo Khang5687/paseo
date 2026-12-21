@@ -208,7 +208,7 @@ may kill a hidden page; the host mounts a new one and counts a page restart. The
 canvas (`webglcontextlost`); the page makes the shop again on a new canvas and counts a GPU
 rebuild. A device with no WebGL2 says so in the readout.
 
-**The numbers.** Entry: the Board press (`markBoardPress` in the sidebar's Board key; else the
+**The numbers.** Entry: the Board press (`markBoardPress` in `useOpenBoard`; else the
 moment the scene showed) to the page's first live frame arriving in the app, split warm and cold,
 median and count. fps, the screen's rate (the gap between every animation-frame callback, drawn or
 not) and touch to motion (a pointer move's event time to the end of the frame that first draws it)
@@ -268,8 +268,12 @@ host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 
 ## Ways in
 
-The Board key on the desktop project rail, above Needs you, and the Board chip at the left of the
-phone's chip rows, as high as both lines. Taps on the page record as `screen_board`.
+The Board button in the sidebar's bottom bar, on every screen size (owner Q579): the 4th icon in
+the phone's pill (Search, Settings, More, Board) and the last icon of the desktop footer, after
+Settings. The footer keeps Board inline at any width; the other icons share the slots left and
+move behind the caret first. The desktop project rail also has a Board key above Needs you. All of
+them open the board through `useOpenBoard` (`packages/app/src/control-board/open.ts`), which marks
+the press for the scene's entry time. Taps on the page record as `screen_board`.
 
 ## Check route
 
@@ -286,7 +290,8 @@ phone's chip rows, as high as both lines. Taps on the page record as `screen_boa
   press window, a page that dies mid-entry, the still until the first frame), `scene/readout.test.ts`
   (the copied line).
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
-  the board from the rail, at 390×844 from the chip, by tapping; it takes a pick in one chat, types
+  the board from the rail, at 390×844 from the pill's Board button, by tapping; the scene case
+  comes back in by the footer's Board button on the desk. It takes a pick in one chat, types
   words in the other, sends once, then checks each chat got only its own lines. Two more cases at
   1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to wait while
   the board is open washes it and flashes Need you, and a click ends it. The round case at

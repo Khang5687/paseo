@@ -85,8 +85,8 @@ import {
   formatProjectNameWithHint,
   projectIconPlaceholderLabelFromDisplayName,
 } from "@/utils/project-display-name";
-import { buildBoardRoute, buildNeedsYouRoute } from "@/utils/host-routes";
-import { markBoardPress } from "@/control-board/scene/scene-store";
+import { buildNeedsYouRoute } from "@/utils/host-routes";
+import { useOpenBoard } from "@/control-board/open";
 import { isWeb } from "@/constants/platform";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import {
@@ -571,28 +571,7 @@ function needsYouBadgeText(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
-function useOpenNeedsYou(beforeOpen?: () => void) {
-  const pathname = usePathname();
-  const selected = pathname === buildNeedsYouRoute();
-  const open = useCallback(() => {
-    beforeOpen?.();
-    // Typed routes come from Metro's generated router.d.ts; a copy older than this route would
-    // reject the literal, so cast like the other route builders' callers.
-    router.push(buildNeedsYouRoute() as Href);
-  }, [beforeOpen]);
-  return { selected, open };
-}
-
-/** Opens the full-screen control board (docs/control-board.md); it has no sidebar of its own. */
-function useOpenBoard(beforeOpen?: () => void) {
-  return useCallback(() => {
-    markBoardPress();
-    beforeOpen?.();
-    router.push(buildBoardRoute() as Href);
-  }, [beforeOpen]);
-}
-
-/** Board, above Needs you: the control board for the iPad and the phone. No count; it opens full screen. */
+/** Board, above Needs you: the control board for the iPad and the desk. No count; it opens full screen. */
 function RailBoardButton({ open }: { open: boolean }) {
   const { t } = useTranslation();
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
@@ -628,6 +607,18 @@ function RailBoardButton({ open }: { open: boolean }) {
       </RailTooltip>
     </View>
   );
+}
+
+function useOpenNeedsYou(beforeOpen?: () => void) {
+  const pathname = usePathname();
+  const selected = pathname === buildNeedsYouRoute();
+  const open = useCallback(() => {
+    beforeOpen?.();
+    // Typed routes come from Metro's generated router.d.ts; a copy older than this route would
+    // reject the literal, so cast like the other route builders' callers.
+    router.push(buildNeedsYouRoute() as Href);
+  }, [beforeOpen]);
+  return { selected, open };
 }
 
 /**
@@ -737,32 +728,7 @@ function RailIconButton({
   );
 }
 
-/**
- * The phone's Board: the first chip, as high as both lines, at their left. It shifts both lines
- * equally, so they stay balanced: in the top line alone it made that line a chip longer than the
- * bottom one, too long for "More" and the first chip it opens, on different lines, to show
- * together. Opening it closes the sidebar.
- */
-function BoardChip() {
-  const { t } = useTranslation();
-  const closeSidebar = usePanelStore((state) => state.showMobileAgent);
-  const openBoard = useOpenBoard(closeSidebar);
-  return (
-    <PressHighlight
-      accessibilityRole="button"
-      accessibilityLabel={t("board.title")}
-      highlightStyle={styles.chipPressed}
-      onPress={openBoard}
-      style={[styles.chip, styles.chipTall]}
-      testID="sidebar-project-chip-board"
-    >
-      <ThemedJoystick size={14} uniProps={allIconMapping} />
-      <Text style={styles.chipText}>{t("board.title")}</Text>
-    </PressHighlight>
-  );
-}
-
-/** The phone's Needs you: after Board, before All. Opening it closes the sidebar. */
+/** The phone's Needs you: the first chip in the row, before All. Opening it closes the sidebar. */
 function NeedsYouChip() {
   const { t } = useTranslation();
   const count = useNeedsYouCount();
@@ -989,13 +955,8 @@ export function SidebarProjectChipRow() {
   // quiet chip mounts only on opening, so its layout is the moment to scroll.
   const moreXRef = useRef(0);
   const rowWidthRef = useRef(0);
-  // How far the lines start past the content's left inset: the Board chip and the gap after it.
-  const linesLeadRef = useRef(0);
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
     rowWidthRef.current = event.nativeEvent.layout.width;
-  }, []);
-  const handleLinesLayout = useCallback((event: LayoutChangeEvent) => {
-    linesLeadRef.current = event.nativeEvent.layout.x - CHIP_ROW_INSET;
   }, []);
   const revealRef = useRef(false);
   const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
@@ -1008,12 +969,11 @@ export function SidebarProjectChipRow() {
   const handleFirstQuietLayout = useCallback((event: LayoutChangeEvent) => {
     if (!revealRef.current) return;
     revealRef.current = false;
-    // x values are measured inside their rows, which start the lines' lead past the content's
-    // left inset, so lead plus a row x is the scroll offset that puts that chip at the inset.
-    const lead = linesLeadRef.current;
+    // x values are measured inside their rows, which start at the content's left inset, so a row
+    // x is the scroll offset that puts that chip at the inset.
     const { x, width } = event.nativeEvent.layout;
-    const quietRightFits = lead + x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
-    const offset = Math.max(lead + Math.min(moreXRef.current, x), quietRightFits);
+    const quietRightFits = x + width + 2 * CHIP_ROW_INSET - rowWidthRef.current;
+    const offset = Math.max(Math.min(moreXRef.current, x), quietRightFits);
     chipScrollRef.current?.scrollTo({ x: offset, animated: true });
   }, []);
 
@@ -1089,18 +1049,14 @@ export function SidebarProjectChipRow() {
           onLayout={handleRowLayout}
           testID="sidebar-project-chip-scroll"
         >
-          {/* Board stays outside the deal, so Needs you, All and the projects keep their places. */}
-          <BoardChip />
-          <View style={styles.chipLines} onLayout={handleLinesLayout}>
-            <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
-              {topRow}
-            </View>
-            {bottomRow.length > 0 ? (
-              <View style={styles.chipLine} testID="sidebar-project-chip-line-bottom">
-                {bottomRow}
-              </View>
-            ) : null}
+          <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
+            {topRow}
           </View>
+          {bottomRow.length > 0 ? (
+            <View style={styles.chipLine} testID="sidebar-project-chip-line-bottom">
+              {bottomRow}
+            </View>
+          ) : null}
         </ScrollView>
       </View>
       <ReorderProjectsSheet
@@ -1502,14 +1458,10 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipRowContent: {
-    flexDirection: "row",
+    flexDirection: "column",
     gap: theme.spacing[2],
     paddingHorizontal: CHIP_ROW_INSET,
     paddingVertical: theme.spacing[2],
-  },
-  chipLines: {
-    flexDirection: "column",
-    gap: theme.spacing[2],
   },
   chipLine: {
     flexDirection: "row",
@@ -1534,15 +1486,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   chipPressed: {
     backgroundColor: theme.colors.surface2,
-  },
-  // The Board chip: as high as both lines, its icon over its name.
-  chipTall: {
-    height: "auto",
-    alignSelf: "stretch",
-    flexDirection: "column",
-    justifyContent: "center",
-    gap: theme.spacing[1],
-    borderRadius: theme.borderRadius["2xl"],
   },
   chipOpen: {
     backgroundColor: theme.colors.surfaceSidebarHover,

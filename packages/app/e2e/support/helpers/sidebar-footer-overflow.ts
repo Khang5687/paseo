@@ -10,6 +10,7 @@ const FOOTER_LINE_TEST_IDS = [
   "sidebar-help",
   "sidebar-footer-overflow",
   "sidebar-settings",
+  "sidebar-board",
 ];
 
 // Browser layout boxes include floating-point rounding, even for whole-pixel styles.

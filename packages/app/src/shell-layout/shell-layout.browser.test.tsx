@@ -356,11 +356,13 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     });
 
     // At 200px wide on touch (44px controls, 1px right border -> 199px), Frame 1 immediately
-    // renders add-project, hosts, overflow trigger, and settings without waiting for onLayout.
+    // renders add-project, overflow trigger, settings and Board without waiting for onLayout.
+    // Board keeps its slot at the end, so Hosts is the first to move behind the caret.
     expect(container.querySelector('[data-testid="sidebar-add-project"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="sidebar-hosts-trigger"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-footer-overflow"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-settings"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-board"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-hosts-trigger"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-usage-icon"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-help"]')).toBeNull();
   });
@@ -485,10 +487,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const host = "exact-fit-host";
     const plugin = "exact-fit-footer";
     const queryClient = new QueryClient();
-    // 241px sidebar = 240px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 8 slots:
-    // 6 core actions + 2 plugin footer icons fit inline without an overflow button.
+    // 269px sidebar = 268px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 9 slots:
+    // Board, 6 core actions + 2 plugin footer icons fit inline without an overflow button.
     const exactIntent = makeIntent({
-      leadingPreferredWidth: 241,
+      leadingPreferredWidth: 269,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {

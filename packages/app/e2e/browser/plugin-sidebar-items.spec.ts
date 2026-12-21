@@ -59,18 +59,18 @@ async function qaScreenshot(page: Page, name: string, area?: Locator) {
   else await page.screenshot({ path: file });
 }
 
-/** Footer rows sit above the fixed bottom line, spanning it from Add project to Settings. */
+/** Footer rows sit above the fixed bottom line, spanning it from Add project to Board, its last icon. */
 async function expectFooterRow(page: Page, row: Locator) {
   // Polled: on compact the drawer is still sliding in when the row first shows.
   await expect
     .poll(async () => {
       const addProject = (await visibleTestId(page, "sidebar-add-project").boundingBox())!;
-      const settings = (await visibleTestId(page, "sidebar-settings").boundingBox())!;
+      const board = (await visibleTestId(page, "sidebar-board").boundingBox())!;
       const box = (await row.boundingBox())!;
       return {
         aboveBottomLine: box.y + box.height <= addProject.y,
         alignedLeft: Math.abs(box.x - addProject.x) < 1,
-        alignedRight: Math.abs(box.x + box.width - (settings.x + settings.width)) < 1,
+        alignedRight: Math.abs(box.x + box.width - (board.x + board.width)) < 1,
       };
     })
     .toEqual({ aboveBottomLine: true, alignedLeft: true, alignedRight: true });

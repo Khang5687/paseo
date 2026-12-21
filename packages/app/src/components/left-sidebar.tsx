@@ -4,6 +4,7 @@ import { useAddHost } from "@/hosts/add-host";
 import type { LucideIcon } from "lucide-react-native";
 import Archive from "lucide-react-native/icons/archive";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
+import Joystick from "lucide-react-native/icons/joystick";
 import GitBranch from "lucide-react-native/icons/git-branch";
 import Server from "lucide-react-native/icons/server";
 import Settings from "lucide-react-native/icons/settings";
@@ -24,6 +25,7 @@ import { useSharedValue } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { WINDOW_NO_DRAG_DATASET } from "@/components/desktop/titlebar-drag-region";
+import { useOpenBoard } from "@/control-board/open";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WindowSidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { resolveDesktopSidebarWidth } from "@/components/desktop-sidebar-layout";
@@ -793,8 +795,11 @@ export function SidebarFooter({
       item.kind === "plugin" && isPluginSidebarFooterIcon(item.group),
   );
   const iconKeys = iconItems.map((item) => item.key);
+  const openBoard = useOpenBoard(onBeforeNavigate);
+  const { t } = useTranslation();
+  // Board always keeps its place at the line's end (owner Q579), so the others share one slot less.
   const layout = resolveSidebarFooterLayout({
-    rowWidth: geometry.footerRowWidth,
+    rowWidth: geometry.footerRowWidth - geometry.footerControlSize,
     controlSize: geometry.footerControlSize,
     rowPadding: FOOTER_ROW_PADDING,
     actions: sidebarFooterActions({
@@ -817,8 +822,8 @@ export function SidebarFooter({
   const isInline = (action: SidebarFooterAction) => inline.includes(action);
 
   // One line of icons: Add project, Usage (unless the Usage item above opens it), Hosts,
-  // Schedules, Archived, then Help and Settings at the end. Actions that don't fit move behind
-  // a caret before Settings.
+  // Schedules, Archived, then Help, Settings and Board at the end. Actions that don't fit move
+  // behind a caret before Settings; Board never does.
   return (
     <UsageSidebarRoot>
       <View style={styles.footerContainer} testID="sidebar-footer">
@@ -901,6 +906,14 @@ export function SidebarFooter({
               label={labels.settings}
               icon={Settings}
               shortcutKeys={settingsKeys}
+            />
+          ) : null}
+          {geometry.footerRowWidth > 0 ? (
+            <FooterIconButton
+              onPress={openBoard}
+              testID="sidebar-board"
+              label={t("board.title")}
+              icon={Joystick}
             />
           ) : null}
         </View>
