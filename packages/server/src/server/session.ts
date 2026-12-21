@@ -1,5 +1,6 @@
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
+import { todoRunMessageText } from "./todo-run-message.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
 import { DiffSession } from "./diff/index.js";
 import pLimit from "p-limit";
@@ -1835,6 +1836,7 @@ export class Session {
       subscribeTerminalMetadata: (listener) =>
         this.scriptRuntimeStore?.subscribe(listener) ?? (() => {}),
       getClientBufferedAmount: (source) => this.getTransportBufferedAmount(source),
+      runLogDir: join(this.paseoHome, "command-runs"),
     });
     this.agentDirectory = new AgentDirectory({
       manager: this.agentManager,
@@ -12816,7 +12818,7 @@ export class Session {
 
   /**
    * A Run of a to-do's command ended. Exit 0 ticks the to-do off like Done; another code stays on
-   * its row. Either way the chat hears `ran C19, exit <n>`, once per run.
+   * its row. Either way the chat hears `ran C19, exit <n>` with the end of the output, once per run.
    */
   private async handleAgentTodoRanRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.ran.request" }>,
@@ -12843,7 +12845,7 @@ export class Session {
         respond(agentId, false, false, null);
         return;
       }
-      await this.queueTodoMessage(agentId, `ran ${msg.label.toUpperCase()}, exit ${msg.exitCode}`);
+      await this.queueTodoMessage(agentId, todoRunMessageText(msg));
       respond(agentId, true, result.kind === "ticked", null);
     } catch (error) {
       respond(agentId, false, false, error instanceof Error ? error.message : String(error));

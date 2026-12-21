@@ -3447,6 +3447,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodos: true,
         // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.
         ownerTodoCommands: true,
+        // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.
+        commandRunLogs: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
         ...(this.notesService ? { notes: true } : {}),
         // COMPAT(sideTopics): fork-only, "By the way" side topics (docs/by-the-way.md).

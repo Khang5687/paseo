@@ -795,9 +795,16 @@ function useRunObservation(input: {
       key: runKey,
       record: { terminalId, nonce, startedAt },
       liveRestore,
-      onFinish: (exitCode) => {
+      onFinish: (exitCode, lines) => {
         signalFinish(exitCode);
-        reportTodoRun({ serverId: chatServerId, agentId, command, exitCode, runId: nonce });
+        reportTodoRun({
+          serverId: chatServerId,
+          agentId,
+          command,
+          exitCode,
+          runId: nonce,
+          run: { serverId, terminalId, lines },
+        });
       },
     });
   }, [
@@ -809,6 +816,7 @@ function useRunObservation(input: {
     liveRestore,
     nonce,
     runKey,
+    serverId,
     startedAt,
     terminalId,
   ]);

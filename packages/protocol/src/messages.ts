@@ -4507,6 +4507,16 @@ export const AgentTodoRanRequestSchema = z.object({
   exitCode: z.number(),
   /** Unique per run; the host ignores a second report of the same run. */
   runId: z.string(),
+  // COMPAT(commandRunOutput): fork, optional. The end of the run's output and where its full log
+  // lives. The host trims and cleans `lines` itself; an older host drops the field and sends the
+  // short line.
+  output: z
+    .object({
+      lines: z.array(z.string()),
+      /** The full log, on the host that ran the command (`terminal.run_log.save`). */
+      log: z.object({ path: z.string(), host: z.string() }).optional(),
+    })
+    .optional(),
 });
 
 // COMPAT(questionBoxDrafts): fork, gated on `features.questionBoxDrafts`.
@@ -4848,6 +4858,17 @@ export const RenameTerminalRequestSchema = z.object({
   type: z.literal("terminal.rename.request"),
   terminalId: z.string(),
   title: z.string(),
+  requestId: z.string(),
+});
+
+// COMPAT(commandRunLogs): fork, gated on `features.commandRunLogs`. Writes one Run's output
+// (between its start and exit lines, `nonce` marks them) to a `.log` file on this host.
+export const SaveTerminalRunLogRequestSchema = z.object({
+  type: z.literal("terminal.run_log.save.request"),
+  terminalId: z.string(),
+  nonce: z.string(),
+  /** File name prefix, like the to-do's "C19"; the host keeps only safe characters. */
+  name: z.string(),
   requestId: z.string(),
 });
 
@@ -5478,6 +5499,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CreateTerminalRequestSchema,
   RenameTerminalRequestSchema,
   SetTerminalOwnerRequestSchema,
+  SaveTerminalRunLogRequestSchema,
   StartWorkspaceScriptRequestSchema,
   WorkspaceScriptListRequestSchema,
   WorkspaceScriptStartRequestSchema,
@@ -6231,6 +6253,9 @@ export const ServerInfoStatusPayloadSchema = z
         // wait (needs_input) like an open question, and a Run reports its exit code
         // (agent.todo.ran). Without it command to-dos stay quiet and Run reports nothing.
         ownerTodoCommands: z.boolean().optional(),
+        // COMPAT(commandRunLogs): fork. The host saves a Run's full output to a `.log` file
+        // (terminal.run_log.save). Without it a to-do run reports its tail with no log path.
+        commandRunLogs: z.boolean().optional(),
         // COMPAT(saveBeforeArchive): fork. Archive asks "save it first?" when a chat still lists
         // open Left to do (workspace.archive.get_open_work / save_and_archive, `archiveSave` on
         // the workspace). Without it, archive asks as before.
@@ -9967,6 +9992,18 @@ export const RenameTerminalResponseSchema = z.object({
   }),
 });
 
+export const SaveTerminalRunLogResponseSchema = z.object({
+  type: z.literal("terminal.run_log.save.response"),
+  payload: z.object({
+    requestId: z.string(),
+    /** Absolute path of the log file; null when nothing was written. */
+    path: z.string().nullable(),
+    /** This host's name, so a reader on another host knows where the file is. */
+    host: z.string(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const SetTerminalOwnerResponseSchema = z.object({
   type: z.literal("terminal.owner.set.response"),
   payload: z.object({
@@ -10774,6 +10811,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CreateTerminalResponseSchema,
   RenameTerminalResponseSchema,
   SetTerminalOwnerResponseSchema,
+  SaveTerminalRunLogResponseSchema,
   SubscribeTerminalResponseSchema,
   KillTerminalResponseSchema,
   CaptureTerminalResponseSchema,
@@ -11407,6 +11445,8 @@ export type RenameTerminalRequest = z.infer<typeof RenameTerminalRequestSchema>;
 export type RenameTerminalResponse = z.infer<typeof RenameTerminalResponseSchema>;
 export type SetTerminalOwnerRequest = z.infer<typeof SetTerminalOwnerRequestSchema>;
 export type SetTerminalOwnerResponse = z.infer<typeof SetTerminalOwnerResponseSchema>;
+export type SaveTerminalRunLogRequest = z.infer<typeof SaveTerminalRunLogRequestSchema>;
+export type SaveTerminalRunLogResponse = z.infer<typeof SaveTerminalRunLogResponseSchema>;
 export type StartWorkspaceScriptRequest = z.infer<typeof StartWorkspaceScriptRequestSchema>;
 export type StartWorkspaceScriptResponse = z.infer<
   typeof StartWorkspaceScriptResponseMessageSchema
