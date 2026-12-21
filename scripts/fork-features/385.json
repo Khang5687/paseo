@@ -1,5 +1,6 @@
 {
   "pr": 385,
   "title": "fix(app): drop Array.toSorted, which Hermes lacks",
-  "untested": "The crash is Hermes-only (iOS and Android); vitest runs on Node, which has toSorted. Checked by opening the board on the iPad after a build."
+  "untested": "The crash is Hermes-only (iOS and Android); vitest runs on Node, which has toSorted. Checked by opening the board on the iPad after a build.",
+  "tests": []
 }
