@@ -399,6 +399,34 @@ const baseStreamInput: ProcessAgentStreamEventInput = {
   timestamp: new Date(2000),
 };
 
+// An unchanged resume tail (window max equals the cursor) that holds the host row of a send whose
+// local copy the live row never matched. It is the last page that will ever hold that row.
+const coveredCopyTailInput: ProcessTimelineResponseInput = {
+  ...baseTimelineInput,
+  currentCursor: { epoch: "epoch-1", startSeq: 1, endSeq: 40 },
+  sendingClientMessageIds: ["client-photos"],
+  payload: {
+    ...baseTimelineInput.payload,
+    direction: "tail",
+    window: { minSeq: 1, maxSeq: 40, nextSeq: 41 },
+    startCursor: { seq: 5 },
+    endCursor: { seq: 40 },
+    entries: [
+      {
+        ...makeTimelineEntry(5, "five photos", "user_message"),
+        item: {
+          type: "user_message",
+          text: "five photos",
+          messageId: "client-photos",
+          clientMessageId: "client-photos",
+        },
+        turnId: "turn-photos",
+      },
+      makeTimelineEntry(6, "reply", "assistant_message", 40),
+    ],
+  },
+};
+
 // ---------------------------------------------------------------------------
 // processTimelineResponse
 // ---------------------------------------------------------------------------
@@ -458,6 +486,51 @@ describe("processTimelineResponse", () => {
     expect(result.cursorChanged).toBe(false);
     expect(result.acknowledgedClientMessageIds).toEqual([]);
     expect(result.sideEffects).toEqual([{ type: "flush_pending_updates" }]);
+  });
+
+  it("settles a covered local copy in place on an unchanged resume tail", () => {
+    const reply = makeAssistantItem("reply", "reply");
+    const copy = makeSubmittedUserMessage("five photos", "client-photos");
+
+    const result = processTimelineResponse({
+      ...coveredCopyTailInput,
+      currentTail: [reply, copy],
+    });
+
+    expect(result.commit).toBe("apply");
+    expect(result.cursorChanged).toBe(false);
+    const ids = result.tail.map((item) => item.id);
+    expect(ids).toEqual(["reply", "client-photos"]);
+    const settled = result.tail[1];
+    expect(settled?.kind === "user_message" && settled.timelineCursor).toEqual({
+      epoch: "epoch-1",
+      seq: 5,
+      anchorSeq: 5,
+    });
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
+  });
+
+  it("drops a covered local copy on an unchanged resume tail when the host row is already held", () => {
+    const hostRow = createUserMessage({
+      id: "host-row",
+      clientMessageId: "client-photos",
+      messageId: "client-photos",
+      text: "five photos",
+      timestamp: new Date(1005),
+      timelineCursor: { epoch: "epoch-1", seq: 5, anchorSeq: 5 },
+    });
+    const reply = makeAssistantItem("reply", "reply");
+    const copy = makeSubmittedUserMessage("five photos", "client-photos");
+
+    const result = processTimelineResponse({
+      ...coveredCopyTailInput,
+      currentTail: [hostRow, reply, copy],
+    });
+
+    expect(result.commit).toBe("apply");
+    const ids = result.tail.map((item) => item.id);
+    expect(ids).toEqual(["host-row", "reply"]);
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
   });
 
   it("atomically replaces history when a resume tail leaves a middle gap", () => {
