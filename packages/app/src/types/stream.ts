@@ -508,6 +508,11 @@ export interface CanonicalStreamReplacementInput {
   previousTail: StreamItem[];
   previousHead: StreamItem[];
   sendingClientMessageIds: readonly string[];
+  /**
+   * Sends the host accepted whose canonical row has not been seen. Their local copies are dropped
+   * when the replacement does not hold them: the host's row lives in history outside the page.
+   */
+  hostConfirmedClientMessageIds?: readonly string[];
   preserveContinuity: boolean;
   canonicalCoverage: { epoch: string; endSeq: number | null };
 }
@@ -773,6 +778,7 @@ export function replaceWithCanonicalStream(
   input: CanonicalStreamReplacementInput,
 ): CanonicalStreamReplacementResult {
   const sendingClientMessageIds = new Set(input.sendingClientMessageIds);
+  const hostConfirmedClientMessageIds = new Set(input.hostConfirmedClientMessageIds);
   const pendingSwitchesByClientId = collectPendingProviderSwitches(
     input.previousTail,
     input.previousHead,
@@ -817,8 +823,20 @@ export function replaceWithCanonicalStream(
     nextTail.push(item);
   }
 
+  // A local copy of a send the host already has, with no canonical row in this replacement, would
+  // otherwise be carried below every later turn and keep its submission open forever.
+  const isHostConfirmedLocalCopy = (item: StreamItem): boolean => {
+    if (item.kind !== "user_message" || item.clientMessageId === undefined) return false;
+    if (!hostConfirmedClientMessageIds.has(item.clientMessageId)) return false;
+    if (!isUnreconciledLocalUserMessage(item)) return false;
+    acknowledgedClientMessageIds.add(item.clientMessageId);
+    return true;
+  };
+  nextHead = nextHead.filter((item) => !isHostConfirmedLocalCopy(item));
+
   const retainedTailMessages: UserMessageItem[] = [];
   for (const local of unmatchedTailMessages) {
+    if (isHostConfirmedLocalCopy(local)) continue;
     const preserveLocal = input.preserveContinuity
       ? isUnreconciledLocalUserMessage(local)
       : local.clientMessageId !== undefined && sendingClientMessageIds.has(local.clientMessageId);

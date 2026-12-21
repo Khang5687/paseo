@@ -674,6 +674,43 @@ describe("processTimelineResponse", () => {
     expect(result.sideEffects.some((e) => e.type === "flush_pending_updates")).toBe(true);
   });
 
+  it("drops the local copy of a host-accepted send when a later tail page replaces it", () => {
+    // The send landed earlier in history; this reset page holds only a later turn. Keeping the
+    // local copy would draw it under that turn's reply and leave its submission open forever.
+    const earlier = createUserMessage({
+      clientMessageId: "earlier-client",
+      messageId: "earlier-client",
+      text: "earlier",
+      timestamp: new Date(900),
+      timelineCursor: { epoch: "epoch-1", seq: 10, anchorSeq: 10 },
+    });
+    const photos = makeSubmittedUserMessage("five photos", "client-photos");
+    const queuedLocally = makeSubmittedUserMessage("still sending", "client-sending");
+
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentTail: [earlier, photos, queuedLocally],
+      currentHead: [],
+      currentCursor: { epoch: "epoch-1", startSeq: 10, endSeq: 10 },
+      sendingClientMessageIds: ["client-photos", "client-sending"],
+      hostConfirmedClientMessageIds: ["client-photos"],
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        reset: true,
+        window: { minSeq: 1, maxSeq: 400, nextSeq: 401 },
+        startCursor: { seq: 300 },
+        endCursor: { seq: 400 },
+        hasOlder: true,
+        entries: [makeTimelineEntry(300, "later turn reply", "assistant_message", 400)],
+      },
+    });
+
+    const userRows = result.tail.filter((item) => item.kind === "user_message");
+    expect(userRows.map((item) => item.clientMessageId)).toEqual(["client-sending"]);
+    expect(result.acknowledgedClientMessageIds).toEqual(["client-photos"]);
+  });
+
   it("keeps a live assistant and submitted head prompt in one lane during replacement", () => {
     const submitted = makeSubmittedUserMessage("New prompt", "client-new-prompt");
     const liveAssistant = {
