@@ -1,0 +1,10 @@
+{
+  "pr": 384,
+  "title": "feat(app): send the end of a to-do Run's output with ran Cn",
+  "tests": [
+    "packages/server/src/server/todo-run-message.test.ts",
+    "packages/server/src/terminal/run-log.test.ts",
+    "packages/protocol/src/owner-todo-commands.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/owner-todos.spec.ts"]
+}
