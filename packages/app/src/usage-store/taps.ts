@@ -130,6 +130,7 @@ const SCREENS_BY_SEGMENT = new Map<string, UsageTapScreen>([
   ["agent", "screen_chat"],
   ["new", "screen_new_chat"],
   ["needs-you", "screen_needs_you"],
+  ["board", "screen_board"],
   ["sessions", "screen_sessions"],
   ["settings", "screen_settings"],
   ["notes", "screen_notes"],

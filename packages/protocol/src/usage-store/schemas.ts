@@ -44,6 +44,9 @@ export const USAGE_TAP_SCREENS = [
   "screen_agent_usage",
   "screen_plugin",
   "screen_welcome",
+  // Fork: the control board (docs/control-board.md). An older daemon drops this element from
+  // the batch and keeps the rest.
+  "screen_board",
 ] as const;
 export type UsageTapScreen = (typeof USAGE_TAP_SCREENS)[number];
 

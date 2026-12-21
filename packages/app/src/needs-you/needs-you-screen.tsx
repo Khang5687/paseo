@@ -1,73 +1,25 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, type ReactElement } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import type {
-  ActiveTurnBehavior,
-  AgentOpenQuestion,
-  AgentQuestionAnswer,
-} from "@getpaseo/protocol/messages";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { Button } from "@/components/ui/button";
-import { resolveSendNowBehavior } from "@/composer/input/state";
-import { useToast } from "@/contexts/toast-context";
-import { useAppSettings } from "@/hooks/use-settings";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
-import {
-  buildAnswerMessage,
-  buildCopyAnswersText,
-  isQuestionAnswered,
-  resolveAnswer,
-} from "@/questions/answer-message";
-import { questionAnswerScopeKey, useQuestionAnswerStore } from "@/questions/answer-store";
+import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
 import { CopyAnswersButton } from "@/questions/copy-answers-button";
 import { QuestionCard } from "@/questions/question-card";
-import { sendQuestionAnswers } from "@/questions/send-answers";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { formatCompactTimeAgo } from "@/utils/time";
-import { recordTap } from "@/usage-store/taps";
-import { chatLabel, type HeldQuestionsChat, type NeedsYouChat } from "./model";
+import { chatLabel, type AnswerFor, type HeldQuestionsChat, type NeedsYouChat } from "./model";
 import { OwnerTodosSection } from "./owner-todos";
+import { countAnswers, useAnswerFor, useSendEveryChat } from "./send-every-chat";
 import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
-
-type AnswerFor = (
-  serverId: string,
-  agentId: string,
-  question: AgentOpenQuestion,
-) => AgentQuestionAnswer | undefined;
-
-/** The answer a card shows: this device's newer half answer, else the host's. */
-function useAnswerFor(): AnswerFor {
-  const local = useQuestionAnswerStore((state) => state.answers);
-  return useCallback(
-    (serverId, agentId, question) =>
-      resolveAnswer(
-        local[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
-        question.answer,
-      ),
-    [local],
-  );
-}
-
-function countAnswers(chats: readonly NeedsYouChat[], answerFor: AnswerFor) {
-  let total = 0;
-  let answered = 0;
-  for (const chat of chats) {
-    for (const group of chat.questionGroups) {
-      for (const question of group.questions) {
-        total += 1;
-        if (isQuestionAnswered(answerFor(chat.serverId, group.agentId, question))) answered += 1;
-      }
-    }
-  }
-  return { total, answered };
-}
 
 /**
  * Needs you (owner decisions Q91, Q98, Q107): every chat waiting on the owner, the longest
@@ -230,27 +182,14 @@ function NeedsYouFooter({
   answered: number;
 }): ReactElement {
   const { t } = useTranslation();
-  const toast = useToast();
-  const { settings } = useAppSettings();
-  const [sending, setSending] = useState(false);
+  const { sending, send } = useSendEveryChat(answerFor);
   const insets = useSafeAreaInsets();
   const footerStyle = useMemo(
     () => [styles.footer, { paddingBottom: Math.max(insets.bottom, 12) }],
     [insets.bottom],
   );
 
-  const handleSend = useCallback(() => {
-    recordTap("needs_you_answer");
-    setSending(true);
-    void sendEveryChat({
-      chats,
-      answerFor,
-      activeTurnBehavior: resolveSendNowBehavior(settings),
-      onFailed: (chat) => toast.error(t("needsYou.sendFailed", { title: chat.title })),
-    })
-      .then((sent) => (sent > 0 ? toast.show(t("needsYou.sent", { count: sent })) : null))
-      .finally(() => setSending(false));
-  }, [answerFor, chats, settings, t, toast]);
+  const handleSend = useCallback(() => void send(chats), [chats, send]);
 
   const getCopyText = useCallback(() => copyAnswersText(chats, answerFor), [answerFor, chats]);
 
@@ -297,44 +236,6 @@ function copyAnswersText(chats: readonly NeedsYouChat[], answerFor: AnswerFor): 
       ),
     })),
   );
-}
-
-/**
- * One message per agent with answered cards, each carrying only that agent's answers. A chat
- * that fails keeps its answers and the others still go. Resolves how many chats got a message.
- */
-async function sendEveryChat(input: {
-  chats: readonly NeedsYouChat[];
-  answerFor: AnswerFor;
-  activeTurnBehavior: ActiveTurnBehavior;
-  onFailed: (chat: NeedsYouChat) => void;
-}): Promise<number> {
-  const runtime = getHostRuntimeStore();
-  const results = await Promise.all(
-    input.chats.map(async (chat) => {
-      const client = runtime.getClient(chat.serverId);
-      if (!client) return false;
-      try {
-        const sent = await Promise.all(
-          chat.questionGroups.map((group) =>
-            sendQuestionAnswers({
-              client,
-              serverId: chat.serverId,
-              agentId: group.agentId,
-              questions: group.questions,
-              answerFor: (question) => input.answerFor(chat.serverId, group.agentId, question),
-              activeTurnBehavior: input.activeTurnBehavior,
-            }),
-          ),
-        );
-        return sent.some(Boolean);
-      } catch {
-        input.onFailed(chat);
-        return false;
-      }
-    }),
-  );
-  return results.filter(Boolean).length;
 }
 
 const styles = StyleSheet.create((theme) => ({

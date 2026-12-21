@@ -1,0 +1,358 @@
+import type { ReactElement, ReactNode } from "react";
+import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { BOARD } from "./board-colors";
+
+// The board's hardware (docs/control-board.md): metal panels with a screw in each corner,
+// engraved labels, lamps, lit readout windows and annunciator lenses.
+
+export type LampTone = "ask" | "green" | "white";
+
+export function Lamp({
+  on,
+  tone = "ask",
+  small = false,
+}: {
+  on: boolean;
+  tone?: LampTone;
+  small?: boolean;
+}): ReactElement {
+  return (
+    <View
+      style={[
+        styles.lamp,
+        small ? styles.lampSmall : null,
+        on && tone === "ask" ? styles.lampAsk : null,
+        on && tone === "green" ? styles.lampGreen : null,
+        on && tone === "white" ? styles.lampWhite : null,
+      ]}
+    />
+  );
+}
+
+export function Panel({
+  children,
+  style,
+  testID,
+}: {
+  children: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  testID?: string;
+}): ReactElement {
+  return (
+    <View style={[styles.panel, style]} testID={testID}>
+      <View style={[styles.screw, styles.screwTopLeft]} />
+      <View style={[styles.screw, styles.screwTopRight]} />
+      <View style={[styles.screw, styles.screwBottomLeft]} />
+      <View style={[styles.screw, styles.screwBottomRight]} />
+      {children}
+    </View>
+  );
+}
+
+export function Engraved({
+  children,
+  style,
+}: {
+  children: ReactNode;
+  style?: StyleProp<TextStyle>;
+}): ReactElement {
+  return (
+    <Text style={[styles.engraved, style]} numberOfLines={1}>
+      {children}
+    </Text>
+  );
+}
+
+/** A lit number in a recessed window: wait timers, the clock. */
+export function Readout({
+  children,
+  tone = "ask",
+  textStyle,
+  style,
+  testID,
+}: {
+  children: ReactNode;
+  tone?: "ask" | "green";
+  textStyle?: StyleProp<TextStyle>;
+  style?: StyleProp<ViewStyle>;
+  testID?: string;
+}): ReactElement {
+  return (
+    <View style={[styles.window, style]}>
+      <Text
+        style={[styles.lcd, tone === "green" ? styles.lcdGreen : null, textStyle]}
+        testID={testID}
+      >
+        {children}
+      </Text>
+    </View>
+  );
+}
+
+/** A count behind a lens: dark at zero, lit in its colour otherwise. */
+export function Annunciator({
+  count,
+  label,
+  tone,
+  testID,
+}: {
+  count: number;
+  label: string;
+  tone: "ask" | "green";
+  testID?: string;
+}): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  const lit = count > 0;
+  const toneText = tone === "ask" ? styles.litAskText : styles.litGreenText;
+  const litText = lit ? toneText : null;
+  return (
+    <View
+      style={[
+        styles.annunciator,
+        isCompact ? styles.annunciatorCompact : null,
+        lit && tone === "ask" ? styles.annunciatorAskHalo : null,
+        lit && tone === "green" ? styles.annunciatorGreenHalo : null,
+      ]}
+      testID={testID}
+      accessibilityLabel={`${label}: ${count}`}
+    >
+      <View
+        style={[
+          styles.lens,
+          lit && tone === "ask" ? styles.lensAsk : null,
+          lit && tone === "green" ? styles.lensGreen : null,
+        ]}
+      >
+        <Text
+          style={[
+            styles.annunciatorCount,
+            isCompact ? styles.annunciatorCountCompact : null,
+            litText,
+          ]}
+        >
+          {count}
+        </Text>
+        <View style={[styles.annunciatorFoot, isCompact ? styles.annunciatorFootCompact : null]}>
+          <Text
+            style={[
+              styles.annunciatorLabel,
+              isCompact ? styles.annunciatorLabelCompact : null,
+              litText,
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/** The host a chat runs on, as a small chip. */
+export function HostChip({ label, small = false }: { label: string; small?: boolean }) {
+  return (
+    <View style={[styles.chip, small ? styles.chipSmall : null]}>
+      <View style={styles.chipIcon} />
+      <Text style={[styles.chipText, small ? styles.chipTextSmall : null]} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+const SCREW = 7;
+const SCREW_INSET = 5;
+
+const styles = StyleSheet.create((theme) => ({
+  lamp: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: BOARD.lampOff,
+    boxShadow: `inset 0 0 0 1px ${BOARD.lampOffRim}, 0 1px 0 rgba(255,255,255,0.08)`,
+  },
+  lampSmall: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  lampAsk: {
+    backgroundColor: theme.colors.signature,
+    boxShadow: `0 0 5px 1px ${theme.colors.signature}, 0 0 12px ${theme.colors.signature}99`,
+  },
+  lampGreen: {
+    backgroundColor: BOARD.green,
+    boxShadow: `0 0 5px 1px ${BOARD.green}, 0 0 12px rgba(52,211,153,0.6)`,
+  },
+  lampWhite: {
+    backgroundColor: "#ffffff",
+    boxShadow: "0 0 5px 1px #ffffff, 0 0 12px rgba(255,255,255,0.7)",
+  },
+  panel: {
+    backgroundColor: BOARD.panelFace,
+    borderWidth: 1,
+    borderColor: BOARD.panelBorder,
+    borderRadius: 14,
+    boxShadow: BOARD.panelShadow,
+  },
+  screw: {
+    position: "absolute",
+    width: SCREW,
+    height: SCREW,
+    borderRadius: SCREW / 2,
+    backgroundColor: BOARD.screw,
+    borderWidth: 1,
+    borderColor: BOARD.screwRim,
+    boxShadow: "inset 0 0 0 1px #8a8b93",
+  },
+  screwTopLeft: { top: SCREW_INSET, left: SCREW_INSET },
+  screwTopRight: { top: SCREW_INSET, right: SCREW_INSET },
+  screwBottomLeft: { bottom: SCREW_INSET, left: SCREW_INSET },
+  screwBottomRight: { bottom: SCREW_INSET, right: SCREW_INSET },
+  engraved: {
+    color: BOARD.engraved,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+    textTransform: "uppercase",
+    textShadowColor: "rgba(0,0,0,0.85)",
+    textShadowOffset: { width: 0, height: -1 },
+    textShadowRadius: 0,
+  },
+  window: {
+    backgroundColor: BOARD.window,
+    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    boxShadow: BOARD.windowShadow,
+    alignSelf: "flex-start",
+  },
+  lcd: {
+    color: BOARD.lcd,
+    fontFamily: theme.fontFamily.mono,
+    fontVariant: ["tabular-nums"],
+    fontSize: 15,
+    textShadowColor: BOARD.lcdGlow,
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 7,
+  },
+  lcdGreen: {
+    color: BOARD.lcdGreen,
+    textShadowColor: BOARD.lcdGreenGlow,
+  },
+  annunciator: {
+    flex: 1,
+    height: 72,
+    borderRadius: 9,
+    padding: 4,
+    backgroundColor: BOARD.annunciatorCase,
+    boxShadow:
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
+  },
+  annunciatorCompact: {
+    height: 58,
+  },
+  annunciatorAskHalo: {
+    boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
+  },
+  annunciatorGreenHalo: {
+    boxShadow:
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(52,211,153,0.22)",
+  },
+  lens: {
+    flex: 1,
+    borderRadius: 5,
+    overflow: "hidden",
+    backgroundColor: BOARD.annunciatorLens,
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -8px 14px rgba(0,0,0,0.35)",
+  },
+  lensAsk: {
+    backgroundColor: theme.colors.signature,
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
+  },
+  lensGreen: {
+    backgroundColor: BOARD.greenLens,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
+  },
+  annunciatorCount: {
+    flex: 1,
+    textAlign: "center",
+    textAlignVertical: "center",
+    paddingTop: 8,
+    fontFamily: theme.fontFamily.mono,
+    fontVariant: ["tabular-nums"],
+    fontSize: 28,
+    fontWeight: "600",
+    color: BOARD.annunciatorDark,
+  },
+  annunciatorCountCompact: {
+    fontSize: 21,
+    paddingTop: 6,
+  },
+  annunciatorFoot: {
+    height: 21,
+    alignItems: "center",
+    justifyContent: "center",
+    borderTopWidth: 1,
+    borderTopColor: "rgba(0,0,0,0.3)",
+  },
+  annunciatorFootCompact: {
+    height: 18,
+  },
+  annunciatorLabel: {
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 1.4,
+    textTransform: "uppercase",
+    color: BOARD.annunciatorLabelDark,
+  },
+  annunciatorLabelCompact: {
+    fontSize: 9,
+    letterSpacing: 1,
+  },
+  litAskText: {
+    color: "#f6f2ff",
+    textShadowColor: "rgba(225,212,255,0.95)",
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 10,
+  },
+  litGreenText: {
+    color: BOARD.greenLensText,
+    textShadowColor: "rgba(160,255,214,0.85)",
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 10,
+  },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    height: 22,
+    paddingHorizontal: 9,
+    borderRadius: 11,
+    backgroundColor: BOARD.chip,
+    boxShadow: `inset 0 0 0 1px ${BOARD.chipRim}`,
+    flexShrink: 0,
+  },
+  chipSmall: {
+    height: 18,
+    paddingHorizontal: 7,
+  },
+  chipIcon: {
+    width: 8,
+    height: 6,
+    borderWidth: 1.5,
+    borderColor: "#9a9aa4",
+    borderRadius: 2,
+    marginRight: 6,
+  },
+  chipText: {
+    color: BOARD.chipText,
+    fontSize: 12,
+    fontWeight: "600",
+  },
+  chipTextSmall: {
+    fontSize: 10.5,
+  },
+}));

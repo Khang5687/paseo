@@ -191,6 +191,7 @@ describe("resolveStartupRoute", () => {
     isWorkspaceSelectionLoaded: true,
     isWaitingForHost: true,
     isWaitingForSetup: false,
+    startInBoard: false,
   };
   const baseHostInput = {
     route: { kind: "host" as const, serverId: "server-saved" },
@@ -217,6 +218,38 @@ describe("resolveStartupRoute", () => {
         isWorkspaceSelectionLoaded: false,
       }),
     ).toEqual({ kind: "splash" });
+  });
+
+  it("opens the board when this device starts in board mode and has a host", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        hosts: [{ serverId: "server-1" }],
+        workspaceSelection: { serverId: "server-1", workspaceId: "workspace-a" },
+        workspaceSelectionStatus: "exists",
+        startInBoard: true,
+      }),
+    ).toEqual({ kind: "redirect", href: "/board" });
+  });
+
+  it("waits for settings before choosing between the board and the last chat", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        hosts: [{ serverId: "server-1" }],
+        startInBoard: null,
+      }),
+    ).toEqual({ kind: "splash" });
+  });
+
+  it("skips the board while no host is saved", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        isWaitingForHost: false,
+        startInBoard: true,
+      }),
+    ).toEqual({ kind: "redirect", href: "/welcome" });
   });
 
   it("keeps startup on the splash while the host registry is loading", () => {

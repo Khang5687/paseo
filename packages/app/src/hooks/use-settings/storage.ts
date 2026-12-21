@@ -184,6 +184,11 @@ export interface AppSettings {
    * names, in the usage store the Agent usage page reads. Never any text.
    */
   recordTaps: boolean;
+  /**
+   * Fork builds (docs/control-board.md): this device opens on the control board and keeps its
+   * screen awake while the board is open. For an iPad that stays on the desk.
+   */
+  startInBoard: boolean;
 }
 
 export type AppSettingsUpdate =
@@ -256,6 +261,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
   sendPhotosInBackground: true,
   recordTaps: true,
+  startInBoard: false,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -414,6 +420,7 @@ const StoredAppSettingsSchema = z
       .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
     sendPhotosInBackground: z.boolean().catch(true),
     recordTaps: z.boolean().catch(true),
+    startInBoard: z.boolean().catch(false),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

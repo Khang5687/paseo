@@ -916,6 +916,8 @@ function AppShell() {
     routeServerId !== null && hosts.some((host) => host.serverId === routeServerId);
   const isCompactSettingsRoute =
     isCompactLayout && hosts.length > 0 && isSettingsPathname(pathname);
+  // `/board` is left out on purpose: the control board is full screen, with no sidebar, and
+  // touch first, so the chrome's keyboard shortcuts stay off there (docs/control-board.md).
   const shouldShowAppChrome =
     storeReady &&
     (pathname === "/new" ||
