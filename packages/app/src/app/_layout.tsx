@@ -129,6 +129,7 @@ import { loadDesktopSettings } from "@/desktop/settings/desktop-settings";
 import { RosettaCalloutSource } from "@/desktop/updates/rosetta-callout-source";
 import { UpdateCalloutSource } from "@/desktop/updates/update-callout-source";
 import { ForkUpdateHost } from "@/fork-updates/fork-update-host";
+import { ControlBoardSceneHost } from "@/control-board/scene/scene-host";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
@@ -555,6 +556,8 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     <View style={layoutStyles.surfaceFill}>
       <SkinBackdrop />
       {workspaceChrome}
+      {/* Above the board, below every sheet and menu; outside the remounts below, so its page stays warm. */}
+      <ControlBoardSceneHost />
       <AddHostFlowHost />
       <HostRefusalSheetHost />
       <WorkspaceArchiveShortcutHandler />

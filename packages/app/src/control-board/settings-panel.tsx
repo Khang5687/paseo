@@ -157,6 +157,8 @@ export function BoardSettingsPanel({
   );
   const handleSound = useCallback((sound: boolean) => update({ sound }), [update]);
   const handleKeyClick = useCallback((keyClick: boolean) => update({ keyClick }), [update]);
+  const handleScene = useCallback((scene: boolean) => update({ scene }), [update]);
+  const handleSceneWarm = useCallback((sceneWarm: boolean) => update({ sceneWarm }), [update]);
   const handlePlay = useCallback(() => playBoardSound("chime", { force: true }), []);
   return (
     <View style={styles.overlay} testID="board-settings">
@@ -211,6 +213,22 @@ export function BoardSettingsPanel({
           onChange={handleSettle}
           testID="board-settings-settle"
         />
+        <ToggleSwitch
+          label={t("board.scene")}
+          hint={t("board.sceneHint")}
+          on={board.scene}
+          onChange={handleScene}
+          testID="board-settings-scene"
+        />
+        {board.scene ? (
+          <ToggleSwitch
+            label={t("board.sceneWarm")}
+            hint={t("board.sceneWarmHint")}
+            on={board.sceneWarm}
+            onChange={handleSceneWarm}
+            testID="board-settings-scene-warm"
+          />
+        ) : null}
       </Panel>
     </View>
   );
