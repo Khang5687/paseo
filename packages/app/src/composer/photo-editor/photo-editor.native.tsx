@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { ActivityIndicator, Text, View, type LayoutChangeEvent } from "react-native";
-import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import { ActivityIndicator, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
+import { Gesture, GestureDetector, PointerType } from "react-native-gesture-handler";
 import {
   Canvas,
   ClipOp,
@@ -21,34 +21,51 @@ import PencilIcon from "lucide-react-native/icons/pencil";
 import MoveUpRightIcon from "lucide-react-native/icons/move-up-right";
 import SquareIcon from "lucide-react-native/icons/square";
 import TypeIcon from "lucide-react-native/icons/type";
+import MapPinIcon from "lucide-react-native/icons/map-pin";
+import StampIcon from "lucide-react-native/icons/stamp";
+import ScanSearchIcon from "lucide-react-native/icons/scan-search";
 import Undo2Icon from "lucide-react-native/icons/undo-2";
 import RotateCwIcon from "lucide-react-native/icons/rotate-cw";
 import type { AttachmentMetadata } from "@/attachments/types";
-import { persistAttachmentFromBytes } from "@/attachments/service";
+import { deleteAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { pathToFileUri } from "@/attachments/utils";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { Modal } from "@/components/ui/modal";
 import { WindowSafeArea } from "@/window-layout";
 import {
+  CLOSEUP_MIN_SCREEN_SIDE,
   CROP_MIN_SCREEN_SIDE,
   DEFAULT_DRAW_COLOR,
-  DEFAULT_TEXT_COLOR,
+  NO_ZOOM,
   PHOTO_EDITOR_COLORS,
+  PIN_SCREEN_RADIUS,
+  STAMP_WORDS,
   STROKE_SCREEN_WIDTH,
   TEXT_SCREEN_SIZE,
   amendEdit,
+  boundsOf,
+  clampZoom,
+  closeUpFileName,
+  closeUpRect,
   commitEdit,
+  defaultToolColor,
   dragCropCorner,
   editedFileName,
   fitViewport,
   fullRect,
   hitCrop,
+  hitPin,
   hitText,
   isEdited,
+  keptRect,
   moveCrop,
+  nextMarkNumber,
   normalizeCrop,
+  numberedListText,
   pinchTextSize,
+  pinchZoom,
+  pressureWidth,
   rectFromPoints,
   replaceMark,
   rotateEdit,
@@ -58,18 +75,30 @@ import {
   toShown,
   undoEdit,
   viewportMatrix,
+  zoomViewport,
   type CropTarget,
   type EditHistory,
   type Mark,
   type PhotoEdit,
   type PhotoEditorTool,
+  type PinMark,
   type Point,
   type Rect,
   type Size,
+  type StampWord,
   type TextMark,
   type Viewport,
+  type ViewZoom,
 } from "./model";
-import { measureTextWidthPerSize, paintPhoto, renderEditedPhoto } from "./paint.native";
+import {
+  measureTextWidthPerSize,
+  paintPhoto,
+  renderCloseUp,
+  renderEditedPhoto,
+} from "./paint.native";
+import { PencilDoubleTap } from "./pencil-double-tap";
+import { PinLayer, type NoteDraft } from "./pin-layer.native";
+import { usePointDictation } from "./point-dictation";
 import type { PhotoEditorProps } from "./types";
 
 export const photoEditorAvailable = true;
@@ -84,7 +113,9 @@ const CROP_CANVAS_PADDING = 44;
 const CROP_HANDLE_REACH = 36;
 const CROP_HANDLE_LENGTH = 18;
 const CROP_EDGE_COLOR = "rgba(0,0,0,0.55)";
-const TOOLS: PhotoEditorTool[] = ["crop", "pen", "arrow", "box", "text"];
+const TOOLS: PhotoEditorTool[] = ["crop", "pen", "arrow", "box", "text", "pin", "stamp", "closeup"];
+/** Hold the Pencil (or a finger, before the Pencil drew) this long and still to talk. */
+const HOLD_TO_TALK_MS = 500;
 
 /** Full-screen editor for one draft photo. Closed when `metadata` is null. */
 export function PhotoEditor(props: PhotoEditorProps): ReactElement | null {
@@ -129,11 +160,75 @@ interface TextDraft {
 type DragState =
   | { kind: "draw"; markIndex: number; start: Point }
   | { kind: "crop"; target: CropTarget; startCrop: Rect; start: Point }
-  | { kind: "text"; markIndex: number; startCenter: Point; start: Point };
+  | { kind: "text"; markIndex: number; startCenter: Point; start: Point }
+  | { kind: "move"; startZoom: ViewZoom; start: Point };
+
+type PinchState =
+  | { kind: "text"; markIndex: number; startSize: number }
+  | { kind: "zoom"; start: ViewZoom; focal: Point };
+
+/** Which touch a gesture came from: the Apple Pencil (with its pressure) or a finger. */
+interface Pointer {
+  stylus: boolean;
+  /** 0 to 1; null for a finger. */
+  pressure: number | null;
+}
+
+function pointerOf(event: {
+  pointerType: PointerType;
+  stylusData?: { pressure: number } | undefined;
+}): Pointer {
+  const stylus = event.pointerType === PointerType.STYLUS;
+  return { stylus, pressure: stylus && event.stylusData ? event.stylusData.pressure : null };
+}
+
+/** A drawn mark after the pointer reached `at`; null when the move adds nothing. */
+function extendDrawnMark(input: {
+  mark: Mark;
+  at: Point;
+  /** Where the drag began, in shown pixels. */
+  start: Point;
+  viewScale: number;
+  pressure: number | null;
+}): Mark | null {
+  const { mark, at } = input;
+  switch (mark.kind) {
+    case "pen":
+    case "closeup": {
+      const last = mark.points.at(-1);
+      // Skip points closer than a screen point to the last one: they add nothing visible.
+      if (last && Math.hypot(at.x - last.x, at.y - last.y) * input.viewScale < 1) return null;
+      const next = { ...mark, points: [...mark.points, at] };
+      if (next.kind === "pen" && next.widths) {
+        const width =
+          input.pressure === null ? next.width : pressureWidth(next.width, input.pressure);
+        next.widths = [...next.widths, width];
+      }
+      return next;
+    }
+    case "arrow":
+      return { ...mark, to: at };
+    case "box":
+      return { ...mark, rect: rectFromPoints(input.start, at) };
+    default:
+      return null;
+  }
+}
+
+function isInside(point: Point, rect: Rect): boolean {
+  return (
+    point.x >= rect.x &&
+    point.x <= rect.x + rect.width &&
+    point.y >= rect.y &&
+    point.y <= rect.y + rect.height
+  );
+}
 
 function PhotoEditorScreen({
   metadata,
   title,
+  firstNumber,
+  dictation,
   onCancel,
   onSaved,
   onSaveFailed,
@@ -150,6 +245,9 @@ function PhotoEditorScreen({
   const [color, setColor] = useState<string>(DEFAULT_DRAW_COLOR);
   const [selectedText, setSelectedText] = useState<number | null>(null);
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null);
+  const [noteDraft, setNoteDraft] = useState<NoteDraft | null>(null);
+  const [stampWord, setStampWord] = useState<StampWord | null>(null);
+  const [zoom, setZoom] = useState<ViewZoom>(NO_ZOOM);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [saving, setSaving] = useState(false);
   const [area, setArea] = useState<Size | null>(null);
@@ -160,7 +258,8 @@ function PhotoEditorScreen({
     () => (imageSize ? shownSize(imageSize, edit.rotation) : null),
     [edit.rotation, imageSize],
   );
-  const viewport = useMemo<Viewport | null>(
+  /** Where the photo fits unzoomed; fingers zoom from here once the Pencil drew. */
+  const baseViewport = useMemo<Viewport | null>(
     () =>
       area && shown
         ? fitViewport({
@@ -173,16 +272,57 @@ function PhotoEditorScreen({
         : null,
     [area, shown, edit.crop, cropping],
   );
+  const viewport = useMemo<Viewport | null>(
+    () => (baseViewport && !cropping ? zoomViewport(baseViewport, zoom) : baseViewport),
+    [baseViewport, cropping, zoom],
+  );
   const colorLabels = useMemo(
     () => COLOR_KEYS.map((key) => t(`composer.photoEditor.colors.${key}`)),
     [t],
   );
 
   // Gesture callbacks are built once; they read the latest render through this ref.
-  const live = useRef({ history, tool, color, viewport, shown, selectedText });
-  live.current = { history, tool, color, viewport, shown, selectedText };
+  const live = useRef({
+    history,
+    tool,
+    color,
+    viewport,
+    baseViewport,
+    area,
+    shown,
+    selectedText,
+    zoom,
+    stampWord,
+    firstNumber,
+    noteDraft,
+  });
+  live.current = {
+    history,
+    tool,
+    color,
+    viewport,
+    baseViewport,
+    area,
+    shown,
+    selectedText,
+    zoom,
+    stampWord,
+    firstNumber,
+    noteDraft,
+  };
   const drag = useRef<DragState | null>(null);
-  const pinch = useRef<{ markIndex: number; startSize: number } | null>(null);
+  const pinch = useRef<PinchState | null>(null);
+  /**
+   * Set by the first Apple Pencil touch: from then on the Pencil marks and fingers only move and
+   * zoom the photo, as in Notes. A phone, or an iPad used by finger alone, never sets it.
+   */
+  const pencilDrew = useRef(false);
+
+  /** False for a finger once the Pencil drew: that touch moves the photo instead of marking. */
+  const marksWith = useCallback((pointer: Pointer) => {
+    if (pointer.stylus) pencilDrew.current = true;
+    return pointer.stylus || !pencilDrew.current;
+  }, []);
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
@@ -194,53 +334,82 @@ function PhotoEditorScreen({
   // ---------------------------------------------------------------------------------------------
   // Drags: draw, move the crop, move a note
 
-  const beginDrag = useCallback((start: Point) => {
-    const {
-      history: h,
-      tool: currentTool,
-      color: currentColor,
-      viewport: vp,
-      shown: s,
-    } = live.current;
-    if (!vp || !s || pinch.current) return;
-    const present = h.present;
-    if (currentTool === "crop") {
-      const crop = present.crop ?? fullRect(s);
-      const target = hitCrop({ screen: start, crop, viewport: vp, reach: CROP_HANDLE_REACH });
-      if (!target) return;
-      drag.current = { kind: "crop", target, startCrop: crop, start };
-      setHistory(commitEdit(h, present));
-      return;
-    }
-    const at = toShown(start, vp);
-    if (currentTool === "text") {
-      const index = hitText(present.marks, at);
-      const mark = present.marks[index];
-      if (mark?.kind !== "text") return;
-      drag.current = { kind: "text", markIndex: index, startCenter: mark.center, start };
-      setSelectedText(index);
-      setHistory(commitEdit(h, present));
-      return;
-    }
-    const width = STROKE_SCREEN_WIDTH / vp.scale;
-    let mark: Mark;
-    if (currentTool === "pen") {
-      mark = { kind: "pen", color: currentColor, width, points: [at] };
-    } else if (currentTool === "arrow") {
-      mark = { kind: "arrow", color: currentColor, width, from: at, to: at };
-    } else if (currentTool === "box") {
-      mark = { kind: "box", color: currentColor, width, rect: rectFromPoints(at, at) };
-    } else {
-      return;
-    }
-    drag.current = { kind: "draw", markIndex: present.marks.length, start };
-    setHistory(commitEdit(h, { ...present, marks: [...present.marks, mark] }));
-  }, []);
+  const beginDrag = useCallback(
+    (start: Point, pointer: Pointer) => {
+      const {
+        history: h,
+        tool: currentTool,
+        color: currentColor,
+        viewport: vp,
+        shown: s,
+        zoom: currentZoom,
+        firstNumber: first,
+      } = live.current;
+      if (!vp || !s || pinch.current) return;
+      const present = h.present;
+      if (!marksWith(pointer) && currentTool !== "crop") {
+        drag.current = { kind: "move", startZoom: currentZoom, start };
+        return;
+      }
+      if (currentTool === "crop") {
+        const crop = present.crop ?? fullRect(s);
+        const target = hitCrop({ screen: start, crop, viewport: vp, reach: CROP_HANDLE_REACH });
+        if (!target) return;
+        drag.current = { kind: "crop", target, startCrop: crop, start };
+        setHistory(commitEdit(h, present));
+        return;
+      }
+      const at = toShown(start, vp);
+      if (currentTool === "text") {
+        const index = hitText(present.marks, at);
+        const mark = present.marks[index];
+        if (mark?.kind !== "text") return;
+        drag.current = { kind: "text", markIndex: index, startCenter: mark.center, start };
+        setSelectedText(index);
+        setHistory(commitEdit(h, present));
+        return;
+      }
+      const width = STROKE_SCREEN_WIDTH / vp.scale;
+      let mark: Mark;
+      if (currentTool === "pen") {
+        mark = { kind: "pen", color: currentColor, width, points: [at] };
+        if (pointer.pressure !== null) mark.widths = [pressureWidth(width, pointer.pressure)];
+      } else if (currentTool === "arrow") {
+        mark = { kind: "arrow", color: currentColor, width, from: at, to: at };
+      } else if (currentTool === "box") {
+        mark = { kind: "box", color: currentColor, width, rect: rectFromPoints(at, at) };
+      } else if (currentTool === "closeup") {
+        mark = {
+          kind: "closeup",
+          color: currentColor,
+          number: nextMarkNumber(present.marks, first),
+          width,
+          points: [at],
+          radius: PIN_SCREEN_RADIUS / vp.scale,
+        };
+      } else {
+        return;
+      }
+      drag.current = { kind: "draw", markIndex: present.marks.length, start };
+      setHistory(commitEdit(h, { ...present, marks: [...present.marks, mark] }));
+    },
+    [marksWith],
+  );
 
-  const updateDrag = useCallback((point: Point) => {
+  const updateDrag = useCallback((point: Point, pointer: Pointer) => {
     const current = drag.current;
-    const { history: h, viewport: vp, shown: s } = live.current;
+    const { history: h, viewport: vp, shown: s, baseViewport: base, area: a } = live.current;
     if (!current || !vp || !s || pinch.current) return;
+    if (current.kind === "move") {
+      if (!base || !a) return;
+      const { startZoom } = current;
+      const offset = {
+        x: startZoom.offset.x + point.x - current.start.x,
+        y: startZoom.offset.y + point.y - current.start.y,
+      };
+      setZoom(clampZoom({ scale: startZoom.scale, offset }, base, a));
+      return;
+    }
     const present = h.present;
     const delta = {
       x: (point.x - current.start.x) / vp.scale,
@@ -268,28 +437,33 @@ function PhotoEditorScreen({
       setHistory(amendEdit(h, replaceMark(present, current.markIndex, { ...mark, center })));
       return;
     }
-    const at = toShown(point, vp);
-    let next: Mark;
-    if (mark.kind === "pen") {
-      const last = mark.points.at(-1);
-      // Skip points closer than a screen point to the last one: they add nothing visible.
-      if (last && Math.hypot(at.x - last.x, at.y - last.y) * vp.scale < 1) return;
-      next = { ...mark, points: [...mark.points, at] };
-    } else if (mark.kind === "arrow") {
-      next = { ...mark, to: at };
-    } else if (mark.kind === "box") {
-      next = { ...mark, rect: rectFromPoints(toShown(current.start, vp), at) };
-    } else {
-      return;
-    }
-    setHistory(amendEdit(h, replaceMark(present, current.markIndex, next)));
+    const next = extendDrawnMark({
+      mark,
+      at: toShown(point, vp),
+      start: toShown(current.start, vp),
+      viewScale: vp.scale,
+      pressure: pointer.pressure,
+    });
+    if (next) setHistory(amendEdit(h, replaceMark(present, current.markIndex, next)));
   }, []);
 
   const endDrag = useCallback(() => {
-    if (!drag.current) return;
+    const current = drag.current;
+    if (!current) return;
     drag.current = null;
-    // A grab that moved nothing leaves no undo step.
-    setHistory((h) => (h.present === h.past.at(-1) ? undoEdit(h) : h));
+    if (current.kind === "move") return;
+    const scale = live.current.viewport?.scale ?? 1;
+    setHistory((h) => {
+      // A grab that moved nothing leaves no undo step.
+      if (h.present === h.past.at(-1)) return undoEdit(h);
+      const mark = current.kind === "draw" ? h.present.marks[current.markIndex] : null;
+      if (mark?.kind !== "closeup") return h;
+      // A loop too small to frame anything was a slip of the hand.
+      const bounds = boundsOf(mark.points);
+      const tiny =
+        !bounds || Math.max(bounds.width, bounds.height) * scale < CLOSEUP_MIN_SCREEN_SIDE;
+      return tiny ? undoEdit(h) : h;
+    });
   }, []);
 
   // ---------------------------------------------------------------------------------------------
@@ -311,11 +485,114 @@ function PhotoEditorScreen({
     setTextDraft({ index: null, at, value: "" });
   }, []);
 
-  const handleTap = useCallback(
-    (screen: Point) => {
-      if (live.current.tool === "text") openTextDraft(screen);
+  // ---------------------------------------------------------------------------------------------
+  // Pins and stamps
+
+  /** Drops the next numbered pin at `at` and returns its index; null outside the photo. */
+  const dropPin = useCallback((at: Point, note: string): number | null => {
+    const { history: h, viewport: vp, color: currentColor, firstNumber: first } = live.current;
+    if (!vp || !isInside(at, vp.view)) return null;
+    const present = h.present;
+    const pin: PinMark = {
+      kind: "pin",
+      color: currentColor,
+      number: nextMarkNumber(present.marks, first),
+      at,
+      radius: PIN_SCREEN_RADIUS / vp.scale,
+      note,
+    };
+    setHistory(commitEdit(h, { ...present, marks: [...present.marks, pin] }));
+    return present.marks.length;
+  }, []);
+
+  const handlePinTap = useCallback(
+    (at: Point) => {
+      const marks = live.current.history.present.marks;
+      const index = hitPin(marks, at);
+      const existing = marks[index];
+      if (existing?.kind === "pin") {
+        setNoteDraft({ index, value: existing.note, fresh: false });
+        return;
+      }
+      const dropped = dropPin(at, "");
+      if (dropped !== null) setNoteDraft({ index: dropped, value: "", fresh: true });
     },
-    [openTextDraft],
+    [dropPin],
+  );
+
+  const handleStampTap = useCallback(
+    (at: Point) => {
+      const word = live.current.stampWord;
+      if (!word) return;
+      if (dropPin(at, t(`composer.photoEditor.stamps.${word}`)) !== null) setStampWord(null);
+    },
+    [dropPin, t],
+  );
+
+  const handleNoteChange = useCallback((value: string) => {
+    setNoteDraft((draft) => (draft ? { ...draft, value } : draft));
+  }, []);
+
+  /** Saves the open note box; with `index`, only when that pin's box is the open one. */
+  const finishNoteDraft = useCallback((index?: number) => {
+    const draft = live.current.noteDraft;
+    // A box that lost focus after the next pin's box opened has nothing left to save.
+    if (!draft || (index !== undefined && draft.index !== index)) return;
+    live.current.noteDraft = null;
+    setNoteDraft((current) => (current?.index === draft.index ? null : current));
+    const note = draft.value.trim();
+    setHistory((h) => {
+      const mark = h.present.marks[draft.index];
+      if (mark?.kind !== "pin" || mark.note === note) return h;
+      const next = replaceMark(h.present, draft.index, { ...mark, note });
+      // A new pin and its first note are one undo step.
+      return draft.fresh ? amendEdit(h, next) : commitEdit(h, next);
+    });
+  }, []);
+
+  const handleTap = useCallback(
+    (screen: Point, pointer: Pointer) => {
+      // A tap away from an open note box saves it, as the keyboard stays up otherwise.
+      finishNoteDraft();
+      const { tool: currentTool, viewport: vp } = live.current;
+      if (!vp || !marksWith(pointer)) return;
+      if (currentTool === "text") openTextDraft(screen);
+      if (currentTool === "pin") handlePinTap(toShown(screen, vp));
+      if (currentTool === "stamp") handleStampTap(toShown(screen, vp));
+    },
+    [finishNoteDraft, handlePinTap, handleStampTap, marksWith, openTextDraft],
+  );
+
+  // ---------------------------------------------------------------------------------------------
+  // Talk while you point: hold still, a pin drops and the mic listens until you lift
+
+  const setPinNote = useCallback((index: number, words: string) => {
+    setHistory((h) => {
+      const mark = h.present.marks[index];
+      if (mark?.kind !== "pin") return h;
+      const note = mark.note ? `${mark.note} ${words}` : words;
+      return amendEdit(h, replaceMark(h.present, index, { ...mark, note }));
+    });
+  }, []);
+
+  const openEmptyNote = useCallback((index: number) => {
+    setNoteDraft({ index, value: "", fresh: true });
+  }, []);
+
+  const talk = usePointDictation({ dictation, onWords: setPinNote, onFailed: openEmptyNote });
+  const { start: startTalking, stop: stopTalking } = talk;
+
+  const handleHold = useCallback(
+    (screen: Point, pointer: Pointer) => {
+      const { tool: currentTool, viewport: vp } = live.current;
+      if (!vp || currentTool === "crop" || !marksWith(pointer)) return;
+      const index = dropPin(toShown(screen, vp), "");
+      if (index === null) return;
+      void (async () => {
+        if (!(await startTalking(index))) openEmptyNote(index);
+      })();
+    },
+    [dropPin, marksWith, openEmptyNote, startTalking],
   );
 
   const finishTextDraft = useCallback(() => {
@@ -362,10 +639,22 @@ function PhotoEditorScreen({
   // Pinch: resize a note
 
   const beginPinch = useCallback((focal: Point) => {
-    const { history: h, viewport: vp, selectedText: selected } = live.current;
-    if (!vp) return;
+    const {
+      history: h,
+      viewport: vp,
+      selectedText: selected,
+      tool: currentTool,
+      zoom: currentZoom,
+    } = live.current;
+    if (!vp || currentTool === "crop") return;
     const marks = h.present.marks;
     const under = hitText(marks, toShown(focal, vp));
+    // Once the Pencil drew, two fingers zoom the photo unless they pinch a note in the Text tool.
+    if (pencilDrew.current && !(currentTool === "text" && under >= 0)) {
+      drag.current = null;
+      pinch.current = { kind: "zoom", start: currentZoom, focal };
+      return;
+    }
     const lastText = marks.findLastIndex((mark) => mark.kind === "text");
     const index = under >= 0 ? under : (selected ?? lastText);
     const mark = marks[index];
@@ -373,15 +662,26 @@ function PhotoEditorScreen({
     // A second finger turns a note's move into a resize; the move's step is reused.
     const fromDrag = drag.current?.kind === "text";
     drag.current = null;
-    pinch.current = { markIndex: index, startSize: mark.size };
+    pinch.current = { kind: "text", markIndex: index, startSize: mark.size };
     setSelectedText(index);
     if (!fromDrag) setHistory(commitEdit(h, h.present));
   }, []);
 
-  const updatePinch = useCallback((scale: number) => {
+  const updatePinch = useCallback((scale: number, focal: Point) => {
     const current = pinch.current;
-    const { history: h, viewport: vp } = live.current;
+    const { history: h, viewport: vp, baseViewport: base, area: a } = live.current;
     if (!current || !vp) return;
+    if (current.kind === "zoom") {
+      if (!base || !a) return;
+      const next = pinchZoom({
+        start: current.start,
+        startFocal: current.focal,
+        focal,
+        pinchScale: scale,
+      });
+      setZoom(clampZoom(next, base, a));
+      return;
+    }
     const mark = h.present.marks[current.markIndex];
     if (mark?.kind !== "text") return;
     const size = pinchTextSize(current.startSize, scale, vp.scale);
@@ -389,8 +689,10 @@ function PhotoEditorScreen({
   }, []);
 
   const endPinch = useCallback(() => {
-    if (!pinch.current) return;
+    const current = pinch.current;
+    if (!current) return;
     pinch.current = null;
+    if (current.kind === "zoom") return;
     setHistory((h) => (h.present === h.past.at(-1) ? undoEdit(h) : h));
   }, []);
 
@@ -400,23 +702,43 @@ function PhotoEditorScreen({
       .minDistance(4)
       // The pan starts after the finger moved a few points; step back to where it touched down.
       .onStart((event) =>
-        beginDrag({ x: event.x - event.translationX, y: event.y - event.translationY }),
+        beginDrag(
+          { x: event.x - event.translationX, y: event.y - event.translationY },
+          pointerOf(event),
+        ),
       )
-      .onUpdate((event) => updateDrag({ x: event.x, y: event.y }))
+      .onUpdate((event) => updateDrag({ x: event.x, y: event.y }, pointerOf(event)))
       .onFinalize(endDrag);
     const tap = Gesture.Tap()
       .runOnJS(true)
       .maxDistance(10)
+      .maxDuration(HOLD_TO_TALK_MS - 50)
       .onEnd((event, success) => {
-        if (success) handleTap({ x: event.x, y: event.y });
+        if (success) handleTap({ x: event.x, y: event.y }, pointerOf(event));
       });
+    const hold = Gesture.LongPress()
+      .runOnJS(true)
+      .minDuration(HOLD_TO_TALK_MS)
+      .maxDistance(10)
+      .onStart((event) => handleHold({ x: event.x, y: event.y }, pointerOf(event)))
+      .onFinalize(stopTalking);
     const resize = Gesture.Pinch()
       .runOnJS(true)
       .onStart((event) => beginPinch({ x: event.focalX, y: event.focalY }))
-      .onUpdate((event) => updatePinch(event.scale))
+      .onUpdate((event) => updatePinch(event.scale, { x: event.focalX, y: event.focalY }))
       .onFinalize(endPinch);
-    return Gesture.Simultaneous(Gesture.Race(pan, tap), resize);
-  }, [beginDrag, beginPinch, endDrag, endPinch, handleTap, updateDrag, updatePinch]);
+    return Gesture.Simultaneous(Gesture.Race(pan, hold, tap), resize);
+  }, [
+    beginDrag,
+    beginPinch,
+    endDrag,
+    endPinch,
+    handleHold,
+    handleTap,
+    stopTalking,
+    updateDrag,
+    updatePinch,
+  ]);
 
   // ---------------------------------------------------------------------------------------------
   // Toolbar actions
@@ -430,18 +752,16 @@ function PhotoEditorScreen({
         );
       }
       setTool(next);
-      if (next === "text") {
-        setColor(DEFAULT_TEXT_COLOR);
-        openTextDraft(null);
-      } else if (tool === "text") {
-        setColor(DEFAULT_DRAW_COLOR);
-      }
+      setStampWord(null);
+      if (defaultToolColor(next) !== defaultToolColor(tool)) setColor(defaultToolColor(next));
+      if (next === "text") openTextDraft(null);
     },
     [openTextDraft, shown, tool],
   );
 
   const handleRotate = useCallback(() => {
     if (!imageSize) return;
+    setZoom(NO_ZOOM);
     setHistory((h) => commitEdit(h, rotateEdit(h.present, imageSize)));
   }, [imageSize]);
 
@@ -461,6 +781,7 @@ function PhotoEditorScreen({
   const handleUndo = useCallback(() => {
     setHistory(undoEdit);
     setSelectedText(null);
+    setNoteDraft(null);
   }, []);
 
   const handleCancel = useCallback(() => {
@@ -469,12 +790,16 @@ function PhotoEditorScreen({
       setTextDraft(null);
       return;
     }
+    if (noteDraft) {
+      finishNoteDraft(noteDraft.index);
+      return;
+    }
     if (isEdited(history.present)) {
       setConfirmingDiscard(true);
       return;
     }
     onCancel();
-  }, [history.present, onCancel, saving, textDraft]);
+  }, [finishNoteDraft, history.present, noteDraft, onCancel, saving, textDraft]);
 
   const handleDone = useCallback(() => {
     if (!image || saving) return;
@@ -489,26 +814,70 @@ function PhotoEditorScreen({
     // Let the spinner draw before the render holds the JS thread.
     requestAnimationFrame(() => {
       void (async () => {
+        const stored: AttachmentMetadata[] = [];
         try {
           const rendered = renderEditedPhoto({
             image,
             edit: finalEdit,
             sourceMimeType: metadata.mimeType,
           });
-          const saved = await persistAttachmentFromBytes({
+          const savedPhoto = await persistAttachmentFromBytes({
             bytes: rendered.bytes,
             mimeType: rendered.mimeType,
             fileName: editedFileName(metadata.fileName, rendered.mimeType),
           });
-          onSaved(saved);
+          stored.push(savedPhoto);
+          const kept = keptRect(finalEdit, { width: image.width(), height: image.height() });
+          const closeUps: AttachmentMetadata[] = [];
+          for (const mark of finalEdit.marks) {
+            if (mark.kind !== "closeup") continue;
+            const region = closeUpRect(mark.points, kept);
+            if (!region) continue;
+            const closeUp = renderCloseUp({
+              image,
+              edit: finalEdit,
+              region,
+              sourceMimeType: metadata.mimeType,
+            });
+            const label = t("composer.photoEditor.closeUpLabel", { number: mark.number });
+            const savedCloseUp = await persistAttachmentFromBytes({
+              bytes: closeUp.bytes,
+              mimeType: closeUp.mimeType,
+              fileName: closeUpFileName(label, closeUp.mimeType),
+            });
+            stored.push(savedCloseUp);
+            closeUps.push(savedCloseUp);
+          }
+          const noteList = numberedListText({
+            marks: finalEdit.marks,
+            closeUpLine: (number) => t("composer.photoEditor.closeUpLine", { number }),
+          });
+          onSaved({
+            photo: savedPhoto,
+            closeUps,
+            noteList,
+            nextNumber: nextMarkNumber(finalEdit.marks, firstNumber),
+          });
         } catch (error) {
           console.error("[photo-editor] Could not save the edited photo", error);
+          void deleteAttachments(stored);
           setSaving(false);
           onSaveFailed(t("composer.photoEditor.saveFailed"));
         }
       })();
     });
-  }, [history.present, image, metadata, onCancel, onSaveFailed, onSaved, saving, shown, t]);
+  }, [
+    firstNumber,
+    history.present,
+    image,
+    metadata,
+    onCancel,
+    onSaveFailed,
+    onSaved,
+    saving,
+    shown,
+    t,
+  ]);
 
   const keepEditing = useCallback(() => setConfirmingDiscard(false), []);
 
@@ -535,6 +904,10 @@ function PhotoEditorScreen({
     [insets.bottom, insets.top],
   );
   const canUndo = history.past.length > 0 && !saving;
+  const notePlaceholder = useCallback(
+    (number: number) => t("composer.photoEditor.pinNotePlaceholder", { number }),
+    [t],
+  );
 
   return (
     <Modal animationType="fade" statusBarTranslucent visible onRequestClose={handleCancel}>
@@ -561,7 +934,7 @@ function PhotoEditorScreen({
                 size="sm"
                 onPress={handleDone}
                 loading={saving}
-                disabled={!image}
+                disabled={!image || talk.listening !== null}
                 testID="photo-editor-done"
               >
                 {t("composer.photoEditor.done")}
@@ -601,22 +974,44 @@ function PhotoEditorScreen({
                   />
                 </View>
               ) : null}
+              {viewport && area && !cropping ? (
+                <PinLayer
+                  marks={edit.marks}
+                  viewport={viewport}
+                  area={area}
+                  noteDraft={noteDraft}
+                  listening={talk.listening}
+                  volume={talk.volume}
+                  listeningLabel={t("composer.photoEditor.listening")}
+                  notePlaceholder={notePlaceholder}
+                  onNoteChange={handleNoteChange}
+                  onNoteDone={finishNoteDraft}
+                />
+              ) : null}
             </View>
           </GestureDetector>
+          <PencilDoubleTap onDoubleTap={handleUndo} />
 
           <View style={styles.optionRow}>
             <ToolOptions
               tool={tool}
               color={color}
+              stampWord={stampWord}
               onRotate={handleRotate}
               onColor={handleColor}
+              onStampWord={setStampWord}
               hint={t("composer.photoEditor.pickTool")}
               rotateLabel={t("composer.photoEditor.rotate")}
               colorLabels={colorLabels}
             />
           </View>
 
-          <View style={styles.toolRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.toolRow}
+            contentContainerStyle={styles.toolRowContent}
+          >
             {TOOLS.map((item) => (
               <ToolButton
                 key={item}
@@ -626,7 +1021,7 @@ function PhotoEditorScreen({
                 onSelect={selectTool}
               />
             ))}
-          </View>
+          </ScrollView>
 
           {confirmingDiscard ? (
             <View style={styles.confirmLayer}>
@@ -729,6 +1124,9 @@ const TOOL_ICONS = {
   arrow: MoveUpRightIcon,
   box: SquareIcon,
   text: TypeIcon,
+  pin: MapPinIcon,
+  stamp: StampIcon,
+  closeup: ScanSearchIcon,
 } as const;
 
 function ToolButton({
@@ -763,21 +1161,43 @@ function ToolButton({
 function ToolOptions({
   tool,
   color,
+  stampWord,
   onRotate,
   onColor,
+  onStampWord,
   hint,
   rotateLabel,
   colorLabels,
 }: {
   tool: PhotoEditorTool | null;
   color: string;
+  stampWord: StampWord | null;
   onRotate: () => void;
   onColor: (color: string) => void;
+  onStampWord: (word: StampWord) => void;
   hint: string;
   rotateLabel: string;
   colorLabels: string[];
 }): ReactElement {
   if (tool === null) return <Text style={styles.hint}>{hint}</Text>;
+  if (tool === "stamp") {
+    return (
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.stamps}
+      >
+        {STAMP_WORDS.map((word) => (
+          <StampButton
+            key={word}
+            word={word}
+            selected={word === stampWord}
+            onSelect={onStampWord}
+          />
+        ))}
+      </ScrollView>
+    );
+  }
   if (tool === "crop") {
     return (
       <Button
@@ -805,6 +1225,30 @@ function ToolOptions({
         />
       ))}
     </View>
+  );
+}
+
+function StampButton({
+  word,
+  selected,
+  onSelect,
+}: {
+  word: StampWord;
+  selected: boolean;
+  onSelect: (word: StampWord) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handlePress = useCallback(() => onSelect(word), [onSelect, word]);
+  return (
+    <Button
+      variant={selected ? "default" : "secondary"}
+      size="sm"
+      onPress={handlePress}
+      accessibilityState={selected ? SELECTED : UNSELECTED}
+      testID={`photo-editor-stamp-${word}`}
+    >
+      {t(`composer.photoEditor.stamps.${word}`)}
+    </Button>
   );
 }
 
@@ -921,7 +1365,17 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 3,
     borderColor: theme.colors.foreground,
   },
+  stamps: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
+  },
   toolRow: {
+    flexGrow: 0,
+  },
+  toolRowContent: {
+    flexGrow: 1,
     flexDirection: "row",
     justifyContent: "space-around",
     paddingHorizontal: theme.spacing[2],

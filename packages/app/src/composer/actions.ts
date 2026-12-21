@@ -192,20 +192,45 @@ export function removeComposerAttachmentAtIndex<T extends ComposerAttachment>(in
 }
 
 /**
- * Puts an edited photo in the place of the draft photo it was made from. Nothing else moves, so
- * the inline `Image #n` tokens, which count attachments by position, keep pointing at the same
- * pictures.
+ * Puts an edited photo in the place of the draft photo it was made from, and its close-ups at the
+ * end. Nothing else moves, so the inline `Image #n` tokens, which count attachments by position,
+ * keep pointing at the same pictures.
  */
-export function replaceComposerImage(
-  attachments: UserComposerAttachment[],
-  originalId: string,
-  edited: AttachmentMetadata,
-): UserComposerAttachment[] {
-  return attachments.map((attachment) =>
-    attachment.kind === "image" && attachment.metadata.id === originalId
-      ? { kind: "image", metadata: edited }
-      : attachment,
+export interface ReplaceComposerImageInput {
+  attachments: UserComposerAttachment[];
+  originalId: string;
+  edited: AttachmentMetadata;
+  closeUps: AttachmentMetadata[];
+}
+
+export function replaceComposerImage(input: ReplaceComposerImageInput): UserComposerAttachment[] {
+  const index = input.attachments.findIndex(
+    (attachment) => attachment.kind === "image" && attachment.metadata.id === input.originalId,
   );
+  // The photo left the draft while it was being edited: nothing to put back.
+  if (index < 0) return input.attachments;
+  const replaced = input.attachments.with(index, { kind: "image", metadata: input.edited });
+  const added: UserComposerAttachment[] = input.closeUps.map((metadata) => ({
+    kind: "image",
+    metadata,
+  }));
+  return [...replaced, ...added];
+}
+
+/**
+ * Adds a photo's numbered note list to the draft on a new paragraph. With `heading` (the photo's
+ * name, when the draft has several) the list says which photo its numbers belong to.
+ */
+export interface NoteListBlock {
+  list: string;
+  heading: string | null;
+}
+
+export function appendNoteList(draft: string, input: NoteListBlock): string {
+  if (!input.list) return draft;
+  const block = input.heading ? `${input.heading}\n${input.list}` : input.list;
+  const body = draft.trimEnd();
+  return body ? `${body}\n\n${block}` : block;
 }
 
 export interface CancelComposerAgentInput {
