@@ -2524,6 +2524,8 @@ export const en = {
       createNew: "Create new invite",
       createFailed: "Could not create the invite",
       noLink: "The host's address changed while the invite was created. Try again.",
+      noAccount:
+        "This device is not paired with an account on this host, so it cannot create invites. On the host, run {{command}}, then open the link on this device.",
     },
     access: {
       title: "Access",

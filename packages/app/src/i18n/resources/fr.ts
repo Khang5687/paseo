@@ -2568,6 +2568,8 @@ export const fr: TranslationResources = {
       createNew: "Créer une nouvelle invitation",
       createFailed: "Impossible de créer l'invitation",
       noLink: "L'adresse de l'hôte a changé pendant la création de l'invitation. Réessayez.",
+      noAccount:
+        "Cet appareil n'est associé à aucun compte sur cet hôte, il ne peut donc pas créer d'invitations. Sur l'hôte, exécutez {{command}}, puis ouvrez le lien sur cet appareil.",
     },
     access: {
       title: "Accès",

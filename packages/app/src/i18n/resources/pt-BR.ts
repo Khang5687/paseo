@@ -2534,6 +2534,8 @@ export const ptBR: TranslationResources = {
       createNew: "Criar novo convite",
       createFailed: "Não foi possível criar o convite",
       noLink: "O endereço do host mudou enquanto o convite era criado. Tente novamente.",
+      noAccount:
+        "Este dispositivo não está pareado com uma conta neste host, então não pode criar convites. No host, execute {{command}} e abra o link neste dispositivo.",
     },
     access: {
       title: "Acesso",

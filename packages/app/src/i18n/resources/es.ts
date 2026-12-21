@@ -2552,6 +2552,8 @@ export const es: TranslationResources = {
       createNew: "Crear invitación nueva",
       createFailed: "No se pudo crear la invitación",
       noLink: "La dirección del host cambió mientras se creaba la invitación. Inténtalo de nuevo.",
+      noAccount:
+        "Este dispositivo no está vinculado a una cuenta en este host, así que no puede crear invitaciones. En el host, ejecuta {{command}} y abre el enlace en este dispositivo.",
     },
     access: {
       title: "Acceso",
