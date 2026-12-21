@@ -471,9 +471,13 @@ acknowledged by the provider, and no other local row, crosses that destructive b
 reset without an existing epoch is destructive because the client has no continuity anchor.
 
 Tail rows are positioned history, so an unmatched local presentation is appended after the
-canonical replacement rather than ordered by timestamps from different machines. The head is a
-live overlay: cursorless items stay there during continuity replacement until canonical positions
-arrive, while a destructive replacement retains only active submission transactions.
+canonical replacement rather than ordered by timestamps from different machines. A local copy of
+a send the host already accepted is the exception: its host row lives in older history, so the
+replacement drops the copy instead of carrying it under later turns. A page with nothing new past
+the cursor is otherwise discarded, but it still settles a local copy whose host row it holds,
+because no later page will bring that row again. The head is a live overlay: cursorless items
+stay there during continuity replacement until canonical positions arrive, while a destructive
+replacement retains only active submission transactions.
 
 Canonical replacement owns both timeline lanes. A matching local row keeps its presentation ID and
 payload while taking the canonical row's ordered position. If a live assistant head is the

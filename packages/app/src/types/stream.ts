@@ -227,6 +227,71 @@ export function isUnreconciledLocalUserMessage(message: UserMessageItem): boolea
   );
 }
 
+/** The client's own copy of one of these sends, still waiting for the host's row. */
+function isLocalCopyOf(
+  item: StreamItem,
+  clientMessageIds: ReadonlySet<string>,
+): item is UserMessageItem & { clientMessageId: string } {
+  return (
+    item.kind === "user_message" &&
+    item.clientMessageId !== undefined &&
+    clientMessageIds.has(item.clientMessageId) &&
+    isUnreconciledLocalUserMessage(item)
+  );
+}
+
+/**
+ * Settles the local copy of a send whose host row a page holds at a seq the client already
+ * covers, so no later page will bring that row again. No row moves: the copy takes the host's
+ * identity in place, or goes when the stream already holds the host's row.
+ */
+export function settleCoveredLocalCopy(params: {
+  tail: StreamItem[];
+  head: StreamItem[];
+  event: AgentStreamEventPayload;
+  timestamp: Date;
+  timelineCursor: TimelinePosition;
+}): { tail: StreamItem[]; head: StreamItem[]; settledClientMessageId: string | null } {
+  const { tail, head, event } = params;
+  const unchanged = { tail, head, settledClientMessageId: null };
+  if (event.type !== "timeline" || event.item.type !== "user_message") return unchanged;
+  const clientMessageId = event.item.clientMessageId;
+  if (!clientMessageId) return unchanged;
+  const ids = new Set([clientMessageId]);
+  const isCopy = (item: StreamItem) => isLocalCopyOf(item, ids);
+  if (!tail.some(isCopy) && !head.some(isCopy)) return unchanged;
+
+  const isHostRow = (item: StreamItem) =>
+    item.kind === "user_message" &&
+    item.clientMessageId === clientMessageId &&
+    !isUnreconciledLocalUserMessage(item);
+  if (tail.some(isHostRow) || head.some(isHostRow)) {
+    const keep = (item: StreamItem) => !isCopy(item);
+    return {
+      tail: tail.filter(keep),
+      head: head.filter(keep),
+      settledClientMessageId: clientMessageId,
+    };
+  }
+  const { canonical } = buildCanonicalUserMessage({
+    tail,
+    head,
+    item: event.item,
+    turnId: event.turnId,
+    timestamp: params.timestamp,
+    timelineCursor: params.timelineCursor,
+    attachmentFiles: event.item.attachmentFiles,
+  });
+  const settled = upsertUserMessageAcrossStream({
+    tail,
+    head,
+    message: canonical,
+    insert: "none",
+    presentation: "existing",
+  });
+  return { tail: settled.tail, head: settled.head, settledClientMessageId: clientMessageId };
+}
+
 export function appendSubmittedUserMessage(input: {
   tail: StreamItem[];
   head: StreamItem[];
@@ -888,9 +953,7 @@ export function replaceWithCanonicalStream(
   // A local copy of a send the host already has, with no canonical row in this replacement, would
   // otherwise be carried below every later turn and keep its submission open forever.
   const isHostConfirmedLocalCopy = (item: StreamItem): boolean => {
-    if (item.kind !== "user_message" || item.clientMessageId === undefined) return false;
-    if (!hostConfirmedClientMessageIds.has(item.clientMessageId)) return false;
-    if (!isUnreconciledLocalUserMessage(item)) return false;
+    if (!isLocalCopyOf(item, hostConfirmedClientMessageIds)) return false;
     acknowledgedClientMessageIds.add(item.clientMessageId);
     return true;
   };
