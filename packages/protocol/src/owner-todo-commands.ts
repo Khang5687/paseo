@@ -4,8 +4,15 @@
  * and adds to the purple count (`features.ownerTodoCommands`). A to-do with no command stays
  * quiet. A Run that ends with exit 0 ticks it off.
  */
+export function waitingCommandTodos<T extends { commands?: readonly unknown[] }>(
+  todos: readonly T[] | null | undefined,
+): T[] {
+  return (todos ?? []).filter((todo) => (todo.commands?.length ?? 0) > 0);
+}
+
+/** How many of a chat's to-dos wait on the owner: the host's `needs_input` input. */
 export function countWaitingCommandTodos(
   todos: readonly { commands?: readonly unknown[] }[] | null | undefined,
 ): number {
-  return (todos ?? []).filter((todo) => (todo.commands?.length ?? 0) > 0).length;
+  return waitingCommandTodos(todos).length;
 }

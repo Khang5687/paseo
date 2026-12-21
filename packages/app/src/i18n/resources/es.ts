@@ -3338,6 +3338,8 @@ export const es: TranslationResources = {
       doneFailed: "No se pudo marcar como hecho",
       runLabel: "Ejecutar {{command}}",
       ranFailed: "{{command}} se ejecutó, salida {{code}}",
+      waitingPill: "Esperando por ti: {{commands}}",
+      waitingTitle: "Esperando por ti",
     },
     peek: {
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",

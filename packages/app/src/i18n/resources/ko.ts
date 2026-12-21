@@ -3298,6 +3298,8 @@ export const ko: TranslationResources = {
       doneFailed: "완료로 표시하지 못했습니다",
       runLabel: "{{command}} 실행",
       ranFailed: "{{command}} 실행됨, 종료 코드 {{code}}",
+      waitingPill: "내 차례: {{commands}}",
+      waitingTitle: "내 차례",
     },
     peek: {
       sent: "✓ “{{answer}}” 보냄. 다시 작업 중입니다.",

@@ -133,6 +133,63 @@ test.describe("phone width", () => {
   });
 });
 
+// The chat itself says why its dot is purple (owner decision Q577): "Waiting on you: C1" beside
+// the questions bar, with the same Run and Done as the to-do row on Needs you. Plain to-dos stay
+// off it, since they never make the chat wait.
+test.describe("waiting on you line in the chat", () => {
+  test.describe("phone width", () => {
+    test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+    test("shows the command to-do and Done removes it", async ({ page }) => {
+      const { workspace, cleanup } = await seedTodoChat("waiting-line-phone-");
+      try {
+        await openAgentRoute(page, workspace);
+        const pill = page.getByTestId("waiting-commands-pill");
+        await expect(pill).toContainText("Waiting on you: C1", { timeout: 30_000 });
+        await page.screenshot({ path: test.info().outputPath("waiting-line-phone.png") });
+        await pill.tap();
+
+        const panel = page.getByTestId("waiting-commands-panel");
+        await expect(panel).toContainText("run C1 (prints a hello line)");
+        await expect(panel).not.toContainText("install the phone app by hand once");
+        await expect(panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/)).toHaveText("Run");
+        await page.screenshot({ path: test.info().outputPath("waiting-line-panel-phone.png") });
+
+        await panel.getByTestId(/^chat-todo-done-/).tap();
+        await expect(page.getByText("Done on all your devices · chat told")).toBeVisible();
+        await expect(pill).toHaveCount(0, { timeout: 30_000 });
+        await expect(
+          page.getByText("done: run C1 (prints a hello line)", { exact: true }),
+        ).toBeVisible({ timeout: 30_000 });
+      } finally {
+        await cleanup();
+      }
+    });
+  });
+
+  test("desktop runs the command from the line and a clean run removes it", async ({ page }) => {
+    const { workspace, cleanup } = await seedTodoChat("waiting-line-desktop-");
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("waiting-commands-pill");
+      await expect(pill).toContainText("Waiting on you: C1", { timeout: 30_000 });
+      await pill.click();
+      const panel = page.getByTestId("waiting-commands-panel");
+      await expect(panel).toContainText("run C1 (prints a hello line)");
+      await page.screenshot({ path: test.info().outputPath("waiting-line-desktop.png") });
+
+      await panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/).click();
+      await panel.getByTestId("code-run-card").getByTestId("code-run-confirm").click();
+      await expect(pill).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByText("ran C1, exit 0", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 test("desktop lists to-dos under the questions and Done removes the row", async ({ page }) => {
   const { workspace, cleanup } = await seedTodoChat("owner-todos-desktop-");
   try {
