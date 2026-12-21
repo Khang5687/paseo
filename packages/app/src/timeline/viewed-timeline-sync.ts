@@ -15,7 +15,10 @@ import {
 } from "@/stores/session-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AgentSnapshotPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
-import { getSendingClientMessageIds } from "@/composer/submission/model";
+import {
+  getHostConfirmedClientMessageIds,
+  getSendingClientMessageIds,
+} from "@/composer/submission/model";
 import {
   getInitDeferred,
   getInitKey,
@@ -373,6 +376,9 @@ function applyAuthoritativeTimelineResponse(input: {
     hasActiveInitDeferred: Boolean(activeInitDeferred),
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
     sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
+    hostConfirmedClientMessageIds: getHostConfirmedClientMessageIds(
+      session?.messageSubmissions.get(agentId),
+    ),
   });
 
   if (result.error) {

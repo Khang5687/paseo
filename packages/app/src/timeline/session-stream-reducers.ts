@@ -231,6 +231,7 @@ export interface ProcessTimelineResponseInput {
   hasActiveInitDeferred: boolean;
   initRequestDirection: InitRequestDirection;
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds?: readonly string[];
 }
 
 export interface ProcessTimelineResponseOutput {
@@ -596,6 +597,7 @@ function applyTimelineReplacePath(args: {
   currentTail: StreamItem[];
   currentHead: StreamItem[];
   sendingClientMessageIds: readonly string[];
+  hostConfirmedClientMessageIds: readonly string[] | undefined;
   preserveContinuity: boolean;
   toHydratedEvents: (
     units: TimelineUnit[],
@@ -608,6 +610,7 @@ function applyTimelineReplacePath(args: {
     currentTail,
     currentHead,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
     preserveContinuity,
     toHydratedEvents,
   } = args;
@@ -619,6 +622,7 @@ function applyTimelineReplacePath(args: {
     previousTail: currentTail,
     previousHead: currentHead,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
     preserveContinuity,
     canonicalCoverage: {
       epoch: payload.epoch,
@@ -1459,6 +1463,7 @@ export function processTimelineResponse(
     hasActiveInitDeferred,
     initRequestDirection,
     sendingClientMessageIds,
+    hostConfirmedClientMessageIds,
   } = input;
 
   // ------------------------------------------------------------------
@@ -1579,6 +1584,7 @@ export function processTimelineResponse(
       currentTail,
       currentHead,
       sendingClientMessageIds,
+      hostConfirmedClientMessageIds,
       preserveContinuity: shouldPreserveReplacementContinuity({
         isResumeReplacement,
         resumePolicy: resumeTailPolicy,
