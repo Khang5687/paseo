@@ -13,8 +13,9 @@ const EMPTY_TODOS: readonly AgentOwnerTodo[] = [];
 
 /**
  * "Waiting on you: C35" beside the questions bar (owner decision Q577): the chat's to-dos that
- * name a command, the ones that turn its dot purple. Its panel holds the same rows as "Your
- * to-dos" on Needs you, with Run and Done; a clean Run or Done takes the row away on every device.
+ * name a command, the ones that turn its dot the command colour. Its panel holds the same rows as
+ * "Your to-dos" on Needs you, with Run and Done; a clean Run or Done takes the row away on every
+ * device.
  * See docs/owner-todos.md.
  */
 export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
@@ -60,7 +61,7 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
   const text = t("needsYou.todos.waitingPill", { commands: labels });
   return (
     <ComposerTrackPill
-      segments={[{ bucket: "needs_input", text }]}
+      segments={[{ bucket: "needs_command", text }]}
       panelTitle={t("needsYou.todos.waitingTitle")}
       panelStatus={labels}
       testID="waiting-commands-pill"

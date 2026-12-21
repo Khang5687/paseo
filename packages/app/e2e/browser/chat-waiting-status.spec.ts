@@ -97,7 +97,7 @@ test.describe("Chat asking color", () => {
   test.describe("phone", () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-    test("Highlight color Orange turns the asking row and pill orange, picked by tapping", async ({
+    test("Dot colours Asks you Orange turns the asking row and pill orange, picked by tapping", async ({
       page,
     }) => {
       const { workspace } = await seedChat("chat-waiting-orange-", {
@@ -106,12 +106,10 @@ test.describe("Chat asking color", () => {
       });
       try {
         await page.goto("/settings/appearance");
-        await page
-          .getByTestId("signature-color-options")
-          .getByText("Orange", { exact: true })
-          .tap();
-        await expectSavedSettings(page, '"signatureColor":"orange"');
-        await shot(page, "phone-settings-highlight-orange.png");
+        await page.getByTestId("dot-color-toggle-asksYou").tap();
+        await page.getByTestId("dot-color-swatch-asksYou-orange").tap();
+        await expectSavedSettings(page, '"asksYou":"orange"');
+        await shot(page, "phone-settings-dot-colours-orange.png");
 
         await gotoAppShell(page);
         await page.getByRole("button", { name: "Open menu", exact: true }).tap();

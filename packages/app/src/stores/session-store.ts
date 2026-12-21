@@ -171,6 +171,8 @@ export interface WorkspaceDescriptor {
   waitingOn?: number;
   /** The active heartbeats on the workspace's agents. Absent from older daemons. */
   heartbeatCount?: number;
+  /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
+  commandsOnly?: boolean;
   archivingAt: string | null;
   /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
   archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
@@ -253,6 +255,7 @@ export function normalizeWorkspaceDescriptor(
     runningSubagentCount: payload.runningSubagentCount,
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
+    commandsOnly: payload.commandsOnly,
     archivingAt: payload.archivingAt ?? null,
     ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
