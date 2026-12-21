@@ -1,0 +1,5 @@
+{
+  "pr": 381,
+  "title": "fix(scripts): run the Mac install from its own checkout",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}
