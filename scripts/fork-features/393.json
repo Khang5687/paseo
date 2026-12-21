@@ -1,0 +1,11 @@
+{
+  "pr": 393,
+  "title": "feat(app): mark up agent pictures, Show me, pin checklist, before and after",
+  "tests": [
+    "packages/app/src/markup/checklist.test.ts",
+    "packages/app/src/markup/store.test.ts",
+    "packages/app/src/markup/session.test.ts",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/photo-editor/model.test.ts"
+  ]
+}
