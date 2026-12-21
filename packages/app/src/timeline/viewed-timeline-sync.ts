@@ -15,7 +15,11 @@ import {
 } from "@/stores/session-store";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AgentSnapshotPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
-import { getSendingClientMessageIds } from "@/composer/submission/model";
+import {
+  getHostConfirmedClientMessageIds,
+  getSendingClientMessageIds,
+} from "@/composer/submission/model";
+import { findTimelineSendCopyNotes, warnSendCopyNotes } from "@/timeline/send-copy-diagnostics";
 import {
   getInitDeferred,
   getInitKey,
@@ -363,6 +367,8 @@ function applyAuthoritativeTimelineResponse(input: {
   const activeInitDeferred = getInitDeferred(initKey);
   const currentCursor =
     timeline.status === "synced" ? (timeline.range ?? undefined) : input.cachedCursor;
+  const submissions = session?.messageSubmissions.get(agentId);
+  const sendingClientMessageIds = getSendingClientMessageIds(submissions);
   const result = processTimelineResponse({
     openTurnId: streamingTurnId(session, agentId),
     payload,
@@ -372,7 +378,8 @@ function applyAuthoritativeTimelineResponse(input: {
     isInitializing: session?.initializingAgents.get(agentId) === true,
     hasActiveInitDeferred: Boolean(activeInitDeferred),
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
-    sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
+    sendingClientMessageIds,
+    hostConfirmedClientMessageIds: getHostConfirmedClientMessageIds(submissions),
   });
 
   if (result.error) {
@@ -380,6 +387,17 @@ function applyAuthoritativeTimelineResponse(input: {
     if (result.initResolution === "reject") rejectInitDeferred(initKey, new Error(result.error));
     return false;
   }
+  warnSendCopyNotes(
+    findTimelineSendCopyNotes({
+      agentId,
+      path: payload.reset ? `${payload.direction}-reset` : payload.direction,
+      sendingClientMessageIds,
+      acknowledgedClientMessageIds: result.acknowledgedClientMessageIds,
+      tail: result.tail,
+      head: result.head,
+      previousCursor: currentCursor,
+    }),
+  );
 
   const synchronized = isTimelineResumeSnapshotAuthoritative({
     direction: payload.direction,

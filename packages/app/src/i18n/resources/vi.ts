@@ -3407,6 +3407,8 @@ export const vi: TranslationResources = {
       doneFailed: "Không đánh dấu xong được",
       runLabel: "Chạy {{command}}",
       ranFailed: "Đã chạy {{command}}, mã thoát {{code}}",
+      waitingPill: "Đang chờ bạn: {{commands}}",
+      waitingTitle: "Đang chờ bạn",
     },
     peek: {
       sent: "✓ Đã gửi “{{answer}}”. Agent đang làm tiếp.",

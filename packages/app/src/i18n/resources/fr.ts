@@ -3470,6 +3470,8 @@ export const fr: TranslationResources = {
       doneFailed: "Impossible de la marquer comme faite",
       runLabel: "Exécuter {{command}}",
       ranFailed: "{{command}} exécutée, code {{code}}",
+      waitingPill: "En attente de vous : {{commands}}",
+      waitingTitle: "En attente de vous",
     },
     peek: {
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",

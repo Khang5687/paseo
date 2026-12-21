@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
-import { buildAnswerMessage, buildCopyAnswersText, resolveAnswer } from "./answer-message";
+import {
+  answerAfterChange,
+  buildAnswerMessage,
+  buildCopyAnswersText,
+  isQuestionAnswered,
+  resolveAnswer,
+  togglePick,
+} from "./answer-message";
 
 function question(
   id: string,
@@ -87,6 +94,42 @@ describe("buildCopyAnswersText", () => {
   it("is null while nothing is answered", () => {
     expect(buildCopyAnswersText([{ title: "Alpha chat", messages: [null] }])).toBeNull();
     expect(buildCopyAnswersText([])).toBeNull();
+  });
+});
+
+describe("taking an answer back", () => {
+  const file = { id: "u1", fileName: "order.png", mimeType: "image/png", size: 3, path: "/u1" };
+  const picked: AgentQuestionAnswer = { pick: true, text: "", files: [file], updatedAt: 1 };
+
+  it("Change on a pick takes it back: unanswered, nothing sent, files kept", () => {
+    const cleared = answerAfterChange(picked);
+    expect(cleared).toEqual({ pick: false, text: "", files: [file] });
+    const answer = { ...togglePick(picked), updatedAt: 2 };
+    expect(isQuestionAnswered(answer)).toBe(false);
+    expect(buildAnswerMessage(questions, () => answer)).toBeNull();
+  });
+
+  it("a lit pick tapped again is taken back; an unlit one is picked", () => {
+    expect(isQuestionAnswered({ ...togglePick(picked), updatedAt: 2 })).toBe(false);
+    expect(togglePick({ pick: false, text: "round", updatedAt: 1 })).toEqual({
+      pick: true,
+      text: "",
+      files: [],
+    });
+    expect(togglePick(undefined).pick).toBe(true);
+  });
+
+  it("Change on typed words saves nothing, so the words stay to be edited", () => {
+    expect(answerAfterChange({ pick: false, text: "round", updatedAt: 1 })).toBeNull();
+    expect(answerAfterChange(undefined)).toBeNull();
+  });
+
+  it("a cleared answer is not brought back by the host's older pick, and reaches other devices", () => {
+    const cleared = { ...togglePick(picked), updatedAt: 2 };
+    // This device cleared after the host saved the pick.
+    expect(isQuestionAnswered(resolveAnswer(cleared, picked))).toBe(false);
+    // Another device still holds the old pick; the host now has the clear.
+    expect(isQuestionAnswered(resolveAnswer(picked, cleared))).toBe(false);
   });
 });
 
