@@ -2519,6 +2519,8 @@ export const ko: TranslationResources = {
       createNew: "새 초대 만들기",
       createFailed: "초대를 만들 수 없습니다",
       noLink: "초대를 만드는 동안 호스트 주소가 변경되었습니다. 다시 시도하세요.",
+      noAccount:
+        "이 기기는 이 호스트의 계정과 페어링되지 않아 초대를 만들 수 없습니다. 호스트에서 {{command}}을(를) 실행한 다음 이 기기에서 링크를 여세요.",
     },
     access: {
       title: "접근",

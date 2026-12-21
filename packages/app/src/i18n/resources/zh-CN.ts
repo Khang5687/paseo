@@ -2484,6 +2484,8 @@ export const zhCN: TranslationResources = {
       createNew: "创建新邀请",
       createFailed: "无法创建邀请",
       noLink: "创建邀请时主机地址已变化。请重试。",
+      noAccount:
+        "此设备未与该主机上的账户配对，因此无法创建邀请。请在主机上运行 {{command}}，然后在此设备上打开链接。",
     },
     access: {
       title: "访问",

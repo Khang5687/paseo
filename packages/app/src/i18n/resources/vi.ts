@@ -2514,6 +2514,8 @@ export const vi: TranslationResources = {
       createNew: "Tạo lời mời mới",
       createFailed: "Không tạo được lời mời",
       noLink: "Địa chỉ máy chủ đã đổi trong lúc tạo lời mời. Hãy thử lại.",
+      noAccount:
+        "Thiết bị này chưa được ghép với tài khoản nào trên máy chủ này nên không thể tạo lời mời. Trên máy chủ, chạy {{command}}, rồi mở liên kết trên thiết bị này.",
     },
     access: {
       title: "Truy cập",

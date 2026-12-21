@@ -2516,6 +2516,8 @@ export const ja: TranslationResources = {
       createNew: "新しい招待を作成",
       createFailed: "招待を作成できませんでした",
       noLink: "招待の作成中にホストのアドレスが変わりました。もう一度お試しください。",
+      noAccount:
+        "このデバイスはこのホストのアカウントとペアリングされていないため、招待を作成できません。ホストで {{command}} を実行し、このデバイスでリンクを開いてください。",
     },
     access: {
       title: "アクセス",
