@@ -121,8 +121,110 @@ async function expectOwnAnswersOnly(page: Page, { alpha, beta }: Seeded) {
   await expect(betaSent).not.toContainText("Q400");
 }
 
+// A chat whose `Left to do` names one command for the owner (docs/owner-todos.md).
+const TODO_REPLY = [
+  "The demo page is ready.",
+  "",
+  "C1: prints a hello line",
+  "```bash",
+  "echo hello-from-board",
+  "```",
+  "",
+  "Done: no, because one step is yours.",
+  "",
+  "Left to do:",
+  "- **You:** run C1 (prints a hello line);",
+  "- **You:** install the phone app by hand once;",
+  "- **Me:** start the build.",
+].join("\n");
+
+/** A chat that waits on nothing, so the sidebar has a second project and its Board key. */
+function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
+  return seedMockAgentWorkspace({
+    repoPrefix: `${prefix}idle-`,
+    title: "Idle chat",
+    initialPrompt: "Hello.",
+    featureValues: { mockAssistantResponses: ["Hi."] },
+  });
+}
+
+async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
+  await openAgentRoute(page, from);
+  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("sidebar-project-rail-board").click();
+  await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
+}
+
 test.describe("iPad landscape", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
+
+  test("a to-do with a command runs from the board and ticks off", async ({ page }) => {
+    const idle = await seedIdleChat("board-todo-");
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "board-todo-chat-",
+      title: "Demo page",
+      initialPrompt: "Build the demo page.",
+      featureValues: { mockAssistantResponses: [TODO_REPLY, "Noted.", "Noted."] },
+    });
+    try {
+      await chat.client.waitForFinish(chat.agentId, 30_000);
+      await openBoard(page, idle);
+      const todos = page.getByTestId("board-todos");
+      await expect(todos).toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
+      // The row with a command comes first and shows it.
+      await expect(todos.locator('[data-testid^="board-todo-row-"]').first()).toContainText(
+        "echo hello-from-board",
+      );
+
+      await todos.getByTestId(/^board-todo-run-.+-C1$/).click();
+      const runView = page.getByTestId(/^board-todo-run-view-/);
+      await expect(runView).toBeVisible();
+      await runView.getByTestId("code-run-confirm").click();
+
+      // Exit 0 ticks it off: the row goes and the big area returns to the board.
+      await expect(todos).not.toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
+      await expect(runView).toHaveCount(0);
+      await expect(todos).toContainText("install the phone app by hand once");
+    } finally {
+      await chat.cleanup();
+      await idle.cleanup();
+    }
+  });
+
+  test("a chat that starts to wait washes the board in the asking colour", async ({ page }) => {
+    const idle = await seedIdleChat("board-ask-");
+    const other = await seedIdleChat("board-ask-other-");
+    await idle.client.waitForFinish(idle.agentId, 30_000);
+    await other.client.waitForFinish(other.agentId, 30_000);
+    let asking: MockAgentWorkspace | null = null;
+    try {
+      await openBoard(page, idle);
+      await expect(page.getByTestId("board-wash")).toHaveCount(0);
+
+      asking = await seedMockAgentWorkspace({
+        repoPrefix: "board-ask-chat-",
+        title: "Asking chat",
+        initialPrompt: "Plan it.",
+        featureValues: {
+          mockAssistantResponses: [
+            questionsReply([{ label: "Q600", title: "New ask", pick: "yes" }]),
+          ],
+        },
+      });
+      await expect(page.getByTestId("board-wash")).toBeVisible({ timeout: 30_000 });
+      await expect(
+        page.locator('[data-testid="board-count-need-you"][data-flashing="true"]'),
+      ).toBeAttached();
+
+      // A touch anywhere ends it at once.
+      await page.getByTestId("board-big").click({ position: { x: 20, y: 20 } });
+      await expect(page.getByTestId("board-wash")).toHaveCount(0);
+    } finally {
+      await asking?.cleanup();
+      await other.cleanup();
+      await idle.cleanup();
+    }
+  });
 
   test("the rail's Board key opens the board and one SEND answers two chats", async ({ page }) => {
     const seeded = await seedTwoWaitingChats("board-desktop-");

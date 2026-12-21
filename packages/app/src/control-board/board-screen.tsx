@@ -1,19 +1,42 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import {
+  ScrollView,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import type { TFunction } from "i18next";
 import { useIsFocused } from "expo-router/react-navigation";
 import { router, type Href } from "expo-router";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PermissionRequestCard } from "@/agent-stream/view";
+import { useRegisterAppShellToastChrome } from "@/components/toast-host";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import {
+  compactHeaderInnerHeight,
+  HEADER_INNER_HEIGHT,
+  HEADER_TOP_PADDING_MOBILE,
+  useIsCompactFormFactor,
+} from "@/constants/layout";
 import { useAppSettings } from "@/hooks/use-settings";
 import { chatLabel, type AnswerFor, type NeedsYouChat } from "@/needs-you/model";
 import { useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
-import { useNeedsYouChats } from "@/needs-you/use-needs-you";
+import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
+import { hostSupportsFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import {
@@ -21,8 +44,12 @@ import {
   useLastWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
-import { buildHostRootRoute } from "@/utils/host-routes";
+import { buildHostRootRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
+import { AlertEdge, useBoardAlert, WashLayer } from "./alert-view";
 import { BOARD } from "./board-colors";
+import { releaseBoardAudio, setBoardFeedbackSettings } from "./feedback";
+import { SegmentGauge, useBoardGauges } from "./gauge";
+import type { BoardGauge } from "./gauges";
 import { HoldKey, Key } from "./keycap";
 import {
   buildBoardQueue,
@@ -38,6 +65,10 @@ import {
 } from "./model";
 import { Annunciator, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
 import { BoardQuestionCard } from "./question-card";
+import { ScriptJobReadout, useRunningScriptJobs, type BoardScriptJob } from "./script-jobs";
+import { BoardSettingsPanel } from "./settings-panel";
+import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
+import { buildBoardTodos, type BoardTodo } from "./todos";
 import { useBoardKeepAwake, useNow } from "./use-now";
 
 // The control board (docs/control-board.md): a full-screen cockpit for the iPad and the phone.
@@ -70,22 +101,65 @@ function resolveBoardMode(isCompact: boolean, width: number, height: number): Bo
   return height > width ? "tall" : "wide";
 }
 
+function todoBlockStyle(mode: BoardMode): StyleProp<ViewStyle> {
+  if (mode === "wide") return styles.railBlockWide;
+  if (mode === "tall") return styles.todosTall;
+  return null;
+}
+
 function railBlockStyle(mode: BoardMode): StyleProp<ViewStyle> {
   if (mode === "wide") return styles.railBlockWide;
   if (mode === "tall") return styles.railBlockTall;
   return null;
 }
 
+/** Lists the hosts whose chats take to-do run reports, as one string so a store change of anything
+ *  else does not re-render the board. */
+function selectHostsRunningTodoCommands(state: ReturnType<typeof useSessionStore.getState>) {
+  return Object.entries(state.sessions)
+    .filter(([, session]) => hostSupportsFeature(session?.serverInfo, "ownerTodoCommands"))
+    .map(([serverId]) => serverId)
+    .join("\n");
+}
+
+/**
+ * Keeps app toasts clear of the wait timer and SEND (docs/control-board.md). Toasts sit at the top
+ * of the screen; with a chat in the big area they drop to just under its head, where the timer
+ * is. SEND sits at the bottom, out of their way on every layout.
+ */
+function useBoardToastClearance(headBottom: number | null, insetTop: number): void {
+  const isCompact = useIsCompactFormFactor();
+  const { fontScale } = useViewportSnapshot();
+  const toastTop =
+    insetTop +
+    (isCompact
+      ? HEADER_TOP_PADDING_MOBILE + compactHeaderInnerHeight(fontScale)
+      : HEADER_INNER_HEIGHT);
+  const chrome = useMemo(
+    () => ({
+      topExtra: headBottom === null ? 0 : Math.max(1, Math.ceil(headBottom - toastTop)),
+      left: 0,
+      right: 0,
+    }),
+    [headBottom, toastTop],
+  );
+  useRegisterAppShellToastChrome(headBottom !== null, chrome);
+}
+
 function BoardContent(): ReactElement {
   const { t } = useTranslation();
   const { settings } = useAppSettings();
+  const boardSettings = settings.controlBoard;
   useBoardKeepAwake(settings.startInBoard);
+  useEffect(() => setBoardFeedbackSettings(boardSettings), [boardSettings]);
+  useEffect(() => releaseBoardAudio, []);
   const viewport = useViewportSnapshot();
   const isCompact = useIsCompactFormFactor();
   const mode = resolveBoardMode(isCompact, viewport.width, viewport.height);
   const insets = viewport.safeArea;
 
   const waiting = useNeedsYouChats();
+  const { alert, flashing, onTouch } = useBoardAlert(waiting, boardSettings.settleMs);
   const [sent, setSent] = useState<ReadonlySet<string>>(NO_SENT);
   // A sent question leaves the set once the host closes it, so the set never grows.
   useEffect(() => {
@@ -104,6 +178,60 @@ function BoardContent(): ReactElement {
   const hostLabels = useHostLabels();
   const hosts = useHosts();
   const lastSelection = useLastWorkspaceSelection();
+  const { gauges, readers: gaugeReaders } = useBoardGauges(mode === "phone" ? 2 : 4);
+  const { jobs, readers: jobReaders } = useRunningScriptJobs();
+
+  const ownerTodos = useOwnerTodos();
+  const runningHostsKey = useSessionStore(selectHostsRunningTodoCommands);
+  const todos = useMemo(() => {
+    const runningHosts = new Set(runningHostsKey.split("\n"));
+    return buildBoardTodos(ownerTodos, (serverId) => runningHosts.has(serverId));
+  }, [ownerTodos, runningHostsKey]);
+  const [todoFocus, setTodoFocus] = useState<TodoRunFocus | null>(null);
+  const focusedTodo = todoFocus
+    ? (todos.find(
+        (todo) =>
+          todo.row.key === todoFocus.key &&
+          todo.commands.some((entry) => entry.command.label === todoFocus.label),
+      ) ?? null)
+    : null;
+  // A to-do a clean run ticked off leaves the list: the big area goes back to the round.
+  useEffect(() => {
+    if (todoFocus && !focusedTodo) setTodoFocus(null);
+  }, [focusedTodo, todoFocus]);
+  const scrollRef = useRef<ScrollView>(null);
+  const scrollY = useRef(0);
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollY.current = event.nativeEvent.contentOffset.y;
+  }, []);
+  const handleRunTodo = useCallback((focus: TodoRunFocus) => {
+    setTodoFocus(focus);
+    // On the phone the big area is at the top of the scroll.
+    scrollRef.current?.scrollTo({ y: 0, animated: true });
+  }, []);
+  const handleCloseTodo = useCallback(() => setTodoFocus(null), []);
+  const todoRun = useMemo(
+    () => (focusedTodo && todoFocus ? { todo: focusedTodo, label: todoFocus.label } : null),
+    [focusedTodo, todoFocus],
+  );
+
+  const [headBottom, setHeadBottom] = useState<number | null>(null);
+  // Measured in the window: add the scroll, so the toast clears the head where it sits unscrolled.
+  const handleHeadBottom = useCallback(
+    (bottom: number | null) => setHeadBottom(bottom === null ? null : bottom + scrollY.current),
+    [],
+  );
+  useBoardToastClearance(headBottom, insets.top);
+
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+  const handleNewChat = useCallback(() => router.push(buildNewWorkspaceRoute()), []);
+  // A touch anywhere ends the alert; the board never claims the touch.
+  const handleTouchCapture = useCallback(() => {
+    onTouch();
+    return false;
+  }, [onTouch]);
 
   const sendAndHide = useCallback(async () => {
     const result = await send(chats);
@@ -125,6 +253,7 @@ function BoardContent(): ReactElement {
     if (serverId) router.replace(buildHostRootRoute(serverId) as Href);
   }, [hosts, lastSelection?.serverId]);
 
+  const phone = mode === "phone";
   const big = (
     <BigArea
       mode={mode}
@@ -134,9 +263,25 @@ function BoardContent(): ReactElement {
       answerFor={answerFor}
       hostLabels={hostLabels}
       onNextChat={handleNextChat}
+      onHeadBottom={handleHeadBottom}
+      gauges={gauges}
+      jobs={jobs}
+      todoRun={todoRun}
+      onCloseTodo={handleCloseTodo}
     />
   );
-  const counts = <CountsPanel needYou={chats.length} working={working.length} />;
+  const counts = (
+    <CountsPanel needYou={chats.length} working={working.length} flashing={flashing} />
+  );
+  const todoBlock = (
+    <TodoBlock
+      todos={todos}
+      hostLabels={hostLabels}
+      onRun={handleRunTodo}
+      scrolls={!phone}
+      style={todoBlockStyle(mode)}
+    />
+  );
   const nextUp = (
     <NextUpBlock
       chats={queue.nextUp}
@@ -144,7 +289,7 @@ function BoardContent(): ReactElement {
       hostLabels={hostLabels}
       onFocus={setFocusKey}
       style={railBlockStyle(mode)}
-      scrolls={mode !== "phone"}
+      scrolls={!phone}
     />
   );
   const running = (
@@ -152,7 +297,7 @@ function BoardContent(): ReactElement {
       chats={working}
       hostLabels={hostLabels}
       style={railBlockStyle(mode)}
-      scrolls={mode !== "phone"}
+      scrolls={!phone}
     />
   );
   const sendKey = (
@@ -161,29 +306,78 @@ function BoardContent(): ReactElement {
       chats={ready.chats}
       sending={sending}
       onPress={handleSend}
-      style={mode === "phone" ? styles.sendPhone : null}
+      style={phone ? styles.sendPhone : null}
     />
   );
+  const newChatKey = (
+    <Key label={t("board.newChat")} onPress={handleNewChat} testID="board-new-chat" />
+  );
+  const settingsKey = (
+    <Key
+      label={t("board.settings")}
+      small
+      tone="dark"
+      onPress={openSettings}
+      testID="board-settings-key"
+    />
+  );
+  const gaugeViews = gauges.map((gauge) => <SegmentGauge key={gauge.key} gauge={gauge} />);
+  const overlays = (
+    <>
+      {gaugeReaders}
+      {jobReaders}
+      {alert.phase === "edge" ? <AlertEdge phone={phone} /> : null}
+      {settingsOpen ? (
+        <BoardSettingsPanel phone={phone} bottomInset={insets.bottom} onClose={closeSettings} />
+      ) : null}
+    </>
+  );
+  const washing = alert.phase === "wash";
+  // Idle, the big area shows the limits and the script sized up under the clock, so the strip
+  // leaves them out.
+  const bigIdle = !todoRun && !queue.focus;
 
-  if (mode === "phone") {
+  if (phone) {
+    const hasStrip = !bigIdle && (gauges.length > 0 || jobs.length > 0);
     return (
-      <View style={styles.root} testID="board-screen">
+      <View
+        style={styles.root}
+        testID="board-screen"
+        onStartShouldSetResponderCapture={handleTouchCapture}
+      >
+        <WashLayer on={washing} />
         <View style={[styles.topBar, { paddingTop: 6 + insets.top }]}>
+          <WashLayer on={washing} testID={null} />
           <Key label={t("board.back")} small onPress={handleBack} testID="board-back" />
           <Text style={styles.topTitle}>{t("board.title")}</Text>
+          {settingsKey}
           <ClockReadout style={styles.topClock} />
         </View>
         <ScrollView
+          ref={scrollRef}
           style={styles.flex}
           contentContainerStyle={[styles.phoneContent, { paddingBottom: 96 + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
+          onScroll={handleScroll}
+          scrollEventThrottle={32}
         >
           {big}
           {counts}
+          {hasStrip ? (
+            <Panel style={styles.stripPhone} testID="board-strip">
+              {gaugeViews}
+              <ScriptJobReadout jobs={jobs} />
+            </Panel>
+          ) : null}
+          {todoBlock}
           {nextUp}
           {running}
         </ScrollView>
-        <Panel style={[styles.bottomBar, { paddingBottom: 8 + insets.bottom }]}>{sendKey}</Panel>
+        <Panel style={[styles.bottomBar, { paddingBottom: 8 + insets.bottom }]}>
+          {newChatKey}
+          {sendKey}
+        </Panel>
+        {overlays}
       </View>
     );
   }
@@ -195,42 +389,124 @@ function BoardContent(): ReactElement {
     paddingRight: 14 + insets.right,
   };
   const strip = (
-    <Panel style={styles.strip}>
-      <Key label={t("board.back")} onPress={handleBack} testID="board-back" />
-      <Engraved>{t("board.title")}</Engraved>
-      <ClockReadout />
-      {/* Room for the plan-limit gauges and the build readout (later parts). */}
-      <View style={styles.flex} />
+    <BoardStrip
+      tall={mode === "tall"}
+      gauges={bigIdle ? NO_GAUGES : gauges}
+      jobs={bigIdle ? NO_JOBS : jobs}
+      onBack={handleBack}
+    >
+      {settingsKey}
+      {newChatKey}
       {sendKey}
-    </Panel>
+    </BoardStrip>
   );
 
   if (mode === "tall") {
     return (
-      <View style={[styles.root, styles.boardGap, padding]} testID="board-screen">
+      <View
+        style={[styles.root, styles.boardGap, padding]}
+        testID="board-screen"
+        onStartShouldSetResponderCapture={handleTouchCapture}
+      >
+        <WashLayer on={washing} />
         <View style={styles.flex}>{big}</View>
         {counts}
+        {todoBlock}
         <View style={styles.tallRail}>
           {nextUp}
           {running}
         </View>
         {strip}
+        {overlays}
       </View>
     );
   }
 
   return (
-    <View style={[styles.root, styles.boardGap, padding]} testID="board-screen">
+    <View
+      style={[styles.root, styles.boardGap, padding]}
+      testID="board-screen"
+      onStartShouldSetResponderCapture={handleTouchCapture}
+    >
+      <WashLayer on={washing} />
       <View style={styles.wideRow}>
         <View style={styles.wideMain}>{big}</View>
         <View style={styles.wideRail}>
           {counts}
+          {todoBlock}
           {nextUp}
           {running}
         </View>
       </View>
       {strip}
+      {overlays}
     </View>
+  );
+}
+
+const NO_GAUGES: readonly BoardGauge[] = [];
+const NO_JOBS: readonly BoardScriptJob[] = [];
+
+/**
+ * The tablet strip. Wide: one row. Tall has no room for that: the keys (children) share Back's
+ * row and the gauges and script take a row under it.
+ */
+function BoardStrip({
+  tall,
+  gauges,
+  jobs,
+  onBack,
+  children,
+}: {
+  tall: boolean;
+  gauges: readonly BoardGauge[];
+  jobs: readonly BoardScriptJob[];
+  onBack: () => void;
+  children: ReactNode;
+}): ReactElement {
+  const { t } = useTranslation();
+  const hasInfo = gauges.length > 0 || jobs.length > 0;
+  // The gauges two by two, then the running script, which shrinks to the room left.
+  const info = hasInfo ? (
+    <View style={[styles.stripInfo, tall ? null : styles.flex]}>
+      {gauges.length > 0 ? (
+        <View style={styles.stripGauges}>
+          {gauges.map((gauge) => (
+            <SegmentGauge key={gauge.key} gauge={gauge} />
+          ))}
+        </View>
+      ) : null}
+      <ScriptJobReadout jobs={jobs} />
+    </View>
+  ) : null;
+  const head = (
+    <>
+      <Key label={t("board.back")} onPress={onBack} testID="board-back" />
+      <View style={styles.stripTitle}>
+        <Engraved>{t("board.title")}</Engraved>
+        <ClockReadout />
+      </View>
+    </>
+  );
+  const keys = <View style={styles.stripKeys}>{children}</View>;
+  if (tall) {
+    return (
+      <Panel style={[styles.strip, styles.stripTall]} testID="board-strip">
+        <View style={styles.stripRow}>
+          {head}
+          <View style={styles.flex} />
+          {keys}
+        </View>
+        {info}
+      </Panel>
+    );
+  }
+  return (
+    <Panel style={styles.strip} testID="board-strip">
+      {head}
+      {info ?? <View style={styles.flex} />}
+      {keys}
+    </Panel>
   );
 }
 
@@ -314,6 +590,11 @@ function BigArea({
   answerFor,
   hostLabels,
   onNextChat,
+  onHeadBottom,
+  gauges,
+  jobs,
+  todoRun,
+  onCloseTodo,
 }: {
   mode: BoardMode;
   chats: readonly NeedsYouChat[];
@@ -322,28 +603,55 @@ function BigArea({
   answerFor: AnswerFor;
   hostLabels: ReadonlyMap<string, string>;
   onNextChat: () => void;
+  onHeadBottom: (bottom: number | null) => void;
+  gauges: readonly BoardGauge[];
+  jobs: readonly BoardScriptJob[];
+  /** A to-do's run the owner opened: it takes the big area until it ends or he closes it. */
+  todoRun: { todo: BoardTodo; label: string } | null;
+  onCloseTodo: () => void;
 }): ReactElement {
   const phone = mode === "phone";
+  let content: ReactElement;
+  if (todoRun)
+    content = (
+      <TodoRunView
+        todo={todoRun.todo}
+        label={todoRun.label}
+        hostLabel={hostLabels.get(todoRun.todo.row.serverId) ?? todoRun.todo.row.serverId}
+        phone={phone}
+        onClose={onCloseTodo}
+      />
+    );
+  else if (focus)
+    content = (
+      <RoundView
+        phone={phone}
+        chat={focus}
+        chats={chats}
+        otherCount={otherCount}
+        answerFor={answerFor}
+        hostLabel={hostLabels.get(focus.serverId) ?? focus.serverId}
+        onNextChat={onNextChat}
+        onHeadBottom={onHeadBottom}
+      />
+    );
+  else content = <IdleView phone={phone} gauges={gauges} jobs={jobs} />;
   return (
     <Panel style={[styles.big, phone ? styles.bigPhone : styles.flex]} testID="board-big">
-      {focus ? (
-        <RoundView
-          phone={phone}
-          chat={focus}
-          chats={chats}
-          otherCount={otherCount}
-          answerFor={answerFor}
-          hostLabel={hostLabels.get(focus.serverId) ?? focus.serverId}
-          onNextChat={onNextChat}
-        />
-      ) : (
-        <IdleView phone={phone} />
-      )}
+      {content}
     </Panel>
   );
 }
 
-function IdleView({ phone }: { phone: boolean }): ReactElement {
+function IdleView({
+  phone,
+  gauges,
+  jobs,
+}: {
+  phone: boolean;
+  gauges: readonly BoardGauge[];
+  jobs: readonly BoardScriptJob[];
+}): ReactElement {
   const { t, i18n } = useTranslation();
   const now = useNow();
   const date = new Date(now);
@@ -366,6 +674,18 @@ function IdleView({ phone }: { phone: boolean }): ReactElement {
           </Text>
         </View>
       </View>
+      {gauges.length > 0 ? (
+        <View style={styles.idleGauges} testID="board-idle-limits">
+          {gauges.map((gauge) => (
+            <SegmentGauge key={gauge.key} gauge={gauge} large={!phone} />
+          ))}
+        </View>
+      ) : null}
+      {jobs.length > 0 ? (
+        <View style={styles.idleScript}>
+          <ScriptJobReadout jobs={jobs} large={!phone} />
+        </View>
+      ) : null}
       <View style={styles.idleNote}>
         <Lamp on={false} />
         <Text style={[styles.idleText, phone ? styles.idleTextPhone : null]}>
@@ -384,6 +704,7 @@ function RoundView({
   answerFor,
   hostLabel,
   onNextChat,
+  onHeadBottom,
 }: {
   phone: boolean;
   chat: NeedsYouChat;
@@ -392,9 +713,15 @@ function RoundView({
   answerFor: AnswerFor;
   hostLabel: string;
   onNextChat: () => void;
+  onHeadBottom: (bottom: number | null) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const questions = useMemo(() => listBoardQuestions(chat), [chat]);
+  const headRef = useRef<View>(null);
+  const handleHeadLayout = useCallback(() => {
+    headRef.current?.measureInWindow((_x, y, _width, height) => onHeadBottom(y + height));
+  }, [onHeadBottom]);
+  useEffect(() => () => onHeadBottom(null), [onHeadBottom]);
   const answeredCount = questions.filter((entry) =>
     isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
   ).length;
@@ -414,7 +741,11 @@ function RoundView({
 
   return (
     <View style={phone ? null : styles.flex} testID={`board-chat-${chat.workspaceId}`}>
-      <View style={[styles.head, phone ? styles.headPhone : null]}>
+      <View
+        ref={headRef}
+        onLayout={handleHeadLayout}
+        style={[styles.head, phone ? styles.headPhone : null]}
+      >
         <View style={styles.headText}>
           <View style={styles.crumb}>
             <Text style={[styles.crumbText, phone ? styles.crumbTextPhone : null]}>
@@ -624,7 +955,15 @@ function QuestionLamps({
   );
 }
 
-function CountsPanel({ needYou, working }: { needYou: number; working: number }): ReactElement {
+function CountsPanel({
+  needYou,
+  working,
+  flashing,
+}: {
+  needYou: number;
+  working: number;
+  flashing: boolean;
+}): ReactElement {
   const { t } = useTranslation();
   return (
     <Panel style={styles.counts}>
@@ -632,6 +971,7 @@ function CountsPanel({ needYou, working }: { needYou: number; working: number })
         count={needYou}
         label={t("board.needYou")}
         tone="ask"
+        flashing={flashing}
         testID="board-count-need-you"
       />
       <Annunciator
@@ -847,6 +1187,9 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
     maxHeight: 280,
   },
+  todosTall: {
+    maxHeight: 220,
+  },
   topBar: {
     flexDirection: "row",
     alignItems: "center",
@@ -878,6 +1221,7 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     bottom: 0,
     flexDirection: "row",
+    gap: 10,
     paddingTop: 10,
     paddingHorizontal: 12,
     borderBottomLeftRadius: 0,
@@ -891,6 +1235,48 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: 6,
     paddingLeft: 12,
     paddingRight: 10,
+  },
+  stripTall: {
+    flexDirection: "column",
+    alignItems: "stretch",
+    gap: 10,
+  },
+  stripRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+  },
+  stripTitle: {
+    gap: 4,
+    alignItems: "flex-start",
+  },
+  stripInfo: {
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 16,
+  },
+  stripGauges: {
+    width: 2 * 158 + 12,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 12,
+    rowGap: 4,
+  },
+  stripKeys: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  stripPhone: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: 14,
+    rowGap: 10,
+    paddingTop: 10,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
   },
   send: {
     minWidth: 184,
@@ -1096,6 +1482,16 @@ const styles = StyleSheet.create((theme) => ({
   idleDateText: {
     color: BOARD.muted,
     fontSize: 15,
+  },
+  idleGauges: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    columnGap: 28,
+    rowGap: 14,
+    paddingLeft: 6,
+  },
+  idleScript: {
+    paddingLeft: 6,
   },
   idleNote: {
     flexDirection: "row",

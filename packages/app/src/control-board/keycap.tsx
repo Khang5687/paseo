@@ -15,6 +15,7 @@ import Svg, { Circle, Defs, Line, Pattern, Rect } from "react-native-svg";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { BOARD } from "./board-colors";
+import { boardKeyPress } from "./feedback";
 import { Lamp } from "./parts";
 
 // Keycaps (docs/control-board.md): a raised cap with a printed legend and a lamp. The cap sits on
@@ -23,9 +24,7 @@ import { Lamp } from "./parts";
 
 type KeyTone = "plain" | "lit" | "dark" | "ok";
 
-function tick(): void {
-  if (supportsTouchHaptics) void Haptics.selectionAsync().catch(() => {});
-}
+const tick = boardKeyPress;
 
 export function Key({
   label,
