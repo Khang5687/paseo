@@ -7,6 +7,19 @@ same answer store, so the two pages always agree.
 
 Code: `packages/app/src/control-board/`. The route is `packages/app/src/app/board.tsx`.
 
+The board keeps four promises; every part below follows them:
+
+1. **One selection.** A chat picked anywhere on the board (Next up, a project, the review, a
+   catch-up count) is the one in focus everywhere on it. Nothing moves your pick by itself: a chat
+   arriving or leaving never takes focus from the one you picked while it still waits.
+2. **One truth.** The board reads the host's state, never its own copy. An answer set on the Mac,
+   a chat read in another app, a to-do run elsewhere: the board changes with it.
+3. **One way back.** Back from a chat, a log, the project page or New chat returns to the same
+   round: the same chat in focus, the same list open, the same scroll place, your half-typed
+   answers and replies. See [Keeping your place](#keeping-your-place).
+4. **Works without graphics.** Lamps, LCD windows and keycaps are drawn with views and borders;
+   no images, no 3D, nothing that needs a GPU.
+
 ## What is on it
 
 - **Big area.** The chat in focus: its crumb, host, question lamps, how long it has waited, its
@@ -14,16 +27,74 @@ Code: `packages/app/src/control-board/`. The route is `packages/app/src/app/boar
   Then one card per open ❓ question: the agent's pick on a lit Take pick key, or your own words
   and Set. An answered card folds to one green line with Change.
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
-  never answers everything), and Next chat.
-- **Rail.** Two counts (Need you, Working), To do, Next up (tap a row to focus that chat) and
-  Running now. On a tall iPad To do spans the width above Next up and Running now.
+  never answers everything), and Next chat. Once every waiting chat is answered, Next chat reads
+  "All answered", goes dark, and the footer says SEND is ready.
+- **Rail.** The [catch-up line](#catch-up-line), three counts (Need you, READY, Working), To do,
+  Next up (tap a row to focus that chat) and Running now. On a tall iPad To do spans the width
+  above Next up and Running now.
 - **Strip.** Back, the clock, the plan-limit gauges two by two, the running script, then Settings,
-  New chat and SEND. A tall iPad has no room for one row: the keys share Back's row and the gauges
-  and script take a row under it. A phone puts Back, Settings and the clock in a top bar, the
-  gauges and script in a panel under the counts, and New chat with SEND in the bottom bar.
+  New chat, SEND's legend and SEND. A tall iPad has no room for one row: the keys share Back's row
+  and the gauges and script take a row under it. A phone puts Back, Settings and the clock in a
+  top bar, the gauges and script in a panel under the counts, and New chat, the legend and SEND in
+  the bottom bar.
+- **Lists in the big area.** The review, READY, a project, a to-do's Run card and a script's log
+  open in the big area in place of the round, each with a Close key that returns to it. The rail
+  and SEND stay where they are.
 
 With nothing waiting the big area shows a large clock, the date, the gauges and the running script
-sized up, and "Nothing needs you"; the strip leaves the gauges and script out then.
+sized up, and the catch-up line; the strip leaves the gauges and script out then.
+
+## Answer review
+
+SEND's legend is an LCD window left of SEND: "N answers" over "N projects". It counts every set
+answer on the board plus every reply waiting to go (`countReadyToSend` in `model.ts`); projects
+count by name. Tapping it opens the review in the big area, grouped by chat in queue order, each
+answer with Change (focuses that chat, card open) and Take out (`review.ts`, `takeOutAnswer`).
+Take out saves an empty answer instead of deleting this device's copy, so a host's older copy of
+the same answer can not come back. SEND sends for every chat whatever the review shows; after a
+SEND from the review the big area goes back to the round.
+
+## READY
+
+The third count, with an amber lamp: chats that finished and are unread (workspace status
+`attention`) or failed (`failed`), from every host (`ready.ts`). Background and archiving
+workspaces stay out. The list puts failed chats first, then the oldest. A row: the chat, its
+project, its host, how long ago, and the last reply's first lines (tap for the whole reply) or
+why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read.
+
+- **Looking never clears.** Opening the list or a reply changes nothing on the host. Only Mark read
+  does: `clearAgentAttention` for every unread agent in the chat (the chat's own agent when none
+  is loaded), and the chat leaves READY on every device. A chat read elsewhere, in the app or on
+  the Mac, leaves the list the same way.
+- **Reply goes with SEND.** Reply opens a field under the row. What you type is kept on this
+  device, counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent
+  as a plain message (`board-send.ts`). Needs you does not see these replies.
+- **Open** goes to the chat. Viewing a chat reads it, as anywhere in the app, so it leaves READY;
+  the Board key brings you back with READY still open.
+
+## Catch-up line
+
+"6 waiting · 4 finished · 1 failed" (`catch-up.ts`), at the head of the rail and large in the
+idle view. A part at zero is left out; all zero reads "Nothing needs you". Each number is a key:
+waiting opens the round, finished opens READY with only finished chats, failed READY with only
+failed ones. The READY count opens all of them.
+
+## Act where the wait is
+
+A chat in focus that waits only on commands (no question, no permission) shows each command as a
+big Run key under its crumb (`bigRunCommands` in `todos.ts`). Run opens the same Run card as To do;
+a command whose last run failed shows Run again. The running script on the strip is a key: it
+opens the script's log in the big area (progress, start time, summary, log path and the last
+output). A script that ends while open says so instead of closing. No Stop key here either.
+
+## Projects
+
+The project name in the crumb and on rail rows is a key that opens the project in the big area:
+its chats in four groups (need you, working, finished, failed), New chat in that project, and
+Project page. A chat is in a project by its host's project id (`projects.ts`), the same grouping
+the sidebar uses; a `project=` label never counts, and a chat with no project id has no key.
+Tapping a chat that needs you focuses it; a working chat opens it; finished and failed rows are
+READY rows.
 
 ## Plan limits
 
@@ -105,10 +176,19 @@ The Settings key opens a panel. Saved per device in app settings (`controlBoard`
 Sound off silences the chime and the click; Key click off drops the click and the haptic tick.
 Play sounds the chime at the chosen volume even with Sound off.
 
+## Keeping your place
+
+`BoardScreen` unmounts the board when you leave it, so its place lives in an in-memory store
+(`place-store.ts`): the chat in focus, the open list (`view`), what SEND hid, each list's scroll
+place, which READY rows are open, and replies. Coming back by the Board key or the browser's Back
+reads it again. The project page and New chat open on top of the board, so their Back is
+`router.back`. Half answers live in the shared answer store, not here. A reload or app restart
+starts the board fresh.
+
 ## Rules
 
-- **Focus.** The oldest waiting chat is in focus unless you picked one in Next up. Next chat walks
-  the list and wraps.
+- **Focus.** The oldest waiting chat is in focus unless you picked one. Next chat walks the chats
+  that still have an unanswered card and wraps; fully answered chats are skipped.
 - **SEND hides what it sent.** A sent question leaves the board at once, before the host closes it,
   so a chat whose questions were all sent drops out and a skipped card stays. The hidden set prunes
   itself when the host closes the question. Send itself is Needs you's
@@ -145,15 +225,24 @@ phone's chip rows. Taps on the page record as `screen_board`.
 
 ## Check route
 
-- Unit, in `packages/app/src/control-board/`: `model.test.ts` (queue order, Next chat, SEND count,
-  what SEND hides, All picks, working chats, timers), `alert.test.ts` (which waits count as a new
-  ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking and merging
-  windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run), and the
-  startup cases in `navigation/host-runtime-bootstrap.test.ts`.
+- Unit, in `packages/app/src/control-board/`: `model.test.ts` (queue order, Next chat skipping
+  answered chats, SEND's answers and projects, what SEND hides, All picks, working chats, timers),
+  `review.test.ts` (what the review lists, Take out), `ready.test.ts` (which chats are READY, their
+  order, looking never clears, Mark read does), `catch-up.test.ts` (the line for each mix of
+  counts), `projects.test.ts` (membership by host and project id), `alert.test.ts` (which waits
+  count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
+  and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
+  when the big Run key shows), and the startup cases in
+  `navigation/host-runtime-bootstrap.test.ts`.
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the chip, by tapping; it takes a pick in one chat, types
   words in the other, sends once, then checks each chat got only its own lines. Two more cases at
   1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to wait while
-  the board is open washes it and flashes Need you, and a click ends it.
+  the board is open washes it and flashes Need you, and a click ends it. The round case at
+  1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
+  and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a
+  project and its project page and back, one SEND. At 390×844 by tapping: the finished count
+  opens READY, Mark read removes the row, a project opens, its project page's Back returns to
+  the same chat with the typed answer.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.

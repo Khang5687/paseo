@@ -8,10 +8,12 @@ import {
 } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import {
+  allChatsAnswered,
   buildBoardQueue,
   countReadyToSend,
   formatElapsed,
   hideSentQuestions,
+  isChatFullyAnswered,
   listPicksToTake,
   listWorkingChats,
   nextChatKey,
@@ -115,15 +117,55 @@ describe("control board", () => {
 
   test("NEXT CHAT walks the queue and wraps to the oldest", () => {
     const chats = waitingChats();
-    expect(nextChatKey(chats, "omen:alpha")).toBe("mac:beta");
-    expect(nextChatKey(chats, "omen:gamma")).toBe("omen:alpha");
-    expect(nextChatKey(chats, null)).toBe("omen:alpha");
-    expect(nextChatKey([], null)).toBeNull();
+    const none = answers({});
+    expect(nextChatKey(chats, "omen:alpha", none)).toBe("mac:beta");
+    expect(nextChatKey(chats, "omen:gamma", none)).toBe("omen:alpha");
+    expect(nextChatKey(chats, null, none)).toBe("omen:alpha");
+    expect(nextChatKey([], null, none)).toBeNull();
   });
 
-  test("SEND counts answered cards across every chat, and the chats they sit in", () => {
+  test("NEXT CHAT skips chats with every question answered, and stops when none is left", () => {
     const chats = waitingChats();
-    expect(countReadyToSend(chats, answers({}))).toEqual({ answers: 0, chats: 0 });
+    // beta fully answered; alpha only half.
+    const someDone = answers({
+      "mac:b1:Q3": { pick: true, text: "" },
+      "mac:b1:Q4": { pick: false, text: "grid" },
+      "omen:a1:Q1": { pick: true, text: "" },
+    });
+    expect(nextChatKey(chats, "omen:alpha", someDone)).toBe("omen:gamma");
+    expect(nextChatKey(chats, "omen:gamma", someDone)).toBe("omen:alpha");
+    expect(allChatsAnswered(chats, someDone)).toBe(false);
+
+    const allDone = answers({
+      "mac:b1:Q3": { pick: true, text: "" },
+      "mac:b1:Q4": { pick: true, text: "" },
+      "omen:a1:Q1": { pick: true, text: "" },
+      "omen:a1:Q2": { pick: true, text: "" },
+      "omen:a2:Q9": { pick: false, text: "mine" },
+      "omen:g1:Q5": { pick: true, text: "" },
+    });
+    expect(nextChatKey(chats, "omen:alpha", allDone)).toBeNull();
+    expect(allChatsAnswered(chats, allDone)).toBe(true);
+    expect(allChatsAnswered([], allDone)).toBe(false);
+  });
+
+  test("a chat that also waits on a permission or a command is never fully answered", () => {
+    const [alpha] = waitingChats();
+    if (!alpha) throw new Error("no alpha");
+    const allAlpha = answers({
+      "omen:a1:Q1": { pick: true, text: "" },
+      "omen:a1:Q2": { pick: true, text: "" },
+      "omen:a2:Q9": { pick: false, text: "mine" },
+    });
+    expect(isChatFullyAnswered(alpha, allAlpha)).toBe(true);
+    expect(isChatFullyAnswered({ ...alpha, waitingCommands: ["C1"] }, allAlpha)).toBe(false);
+    // A chat that asks only in its reply has nothing to answer on the board.
+    expect(isChatFullyAnswered({ ...alpha, questionGroups: [] }, allAlpha)).toBe(false);
+  });
+
+  test("SEND counts answered cards and replies, the chats they go to and their projects", () => {
+    const chats = waitingChats();
+    expect(countReadyToSend(chats, answers({}))).toEqual({ answers: 0, chats: 0, projects: 0 });
     const answerFor = answers({
       "omen:a1:Q1": { pick: true, text: "" },
       "omen:a2:Q9": { pick: false, text: "my own words" },
@@ -131,7 +173,17 @@ describe("control board", () => {
       // Blank words are not an answer.
       "omen:g1:Q5": { pick: false, text: "   " },
     });
-    expect(countReadyToSend(chats, answerFor)).toEqual({ answers: 3, chats: 2 });
+    // alpha and beta are both in the project "Repo".
+    expect(countReadyToSend(chats, answerFor)).toEqual({ answers: 3, chats: 2, projects: 1 });
+    const replies = [
+      { key: "omen:done", projectName: "Site" },
+      { key: "mac:loose", projectName: null },
+    ];
+    expect(countReadyToSend(chats, answerFor, replies)).toEqual({
+      answers: 5,
+      chats: 4,
+      projects: 3,
+    });
   });
 
   test("after SEND a chat with skipped cards stays, showing only those; a fully sent one leaves", () => {

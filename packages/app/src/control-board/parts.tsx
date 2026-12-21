@@ -2,13 +2,14 @@ import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useIndicatorMotion } from "@/components/indicator-motion";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BOARD } from "./board-colors";
 
 // The board's hardware (docs/control-board.md): metal panels with a screw in each corner,
 // engraved labels, lamps, lit readout windows and annunciator lenses.
 
-export type LampTone = "ask" | "green" | "white";
+export type LampTone = "ask" | "green" | "white" | "amber" | "red";
 
 export function Lamp({
   on,
@@ -27,6 +28,8 @@ export function Lamp({
         on && tone === "ask" ? styles.lampAsk : null,
         on && tone === "green" ? styles.lampGreen : null,
         on && tone === "white" ? styles.lampWhite : null,
+        on && tone === "amber" ? styles.lampAmber : null,
+        on && tone === "red" ? styles.lampRed : null,
       ]}
     />
   );
@@ -106,68 +109,101 @@ function useFlashDim(flashing: boolean): boolean {
   return flashing && dim;
 }
 
+type AnnunciatorTone = "ask" | "green" | "amber";
+
+const LIT_TEXT = {
+  ask: "litAskText",
+  green: "litGreenText",
+  amber: "litAmberText",
+} as const;
+
+const HALO = {
+  ask: "annunciatorAskHalo",
+  green: "annunciatorGreenHalo",
+  amber: "annunciatorAmberHalo",
+} as const;
+
+const LENS = {
+  ask: "lensAsk",
+  green: "lensGreen",
+  amber: "lensAmber",
+} as const;
+
 /** A count behind a lens: dark at zero, lit in its colour otherwise; it can flash. */
 export function Annunciator({
   count,
   label,
   tone,
   flashing = false,
+  onPress,
   testID,
 }: {
   count: number;
   label: string;
-  tone: "ask" | "green";
+  tone: AnnunciatorTone;
   /** Flashes the lit lens, as the Need you lamp does from a new ask until the board is touched. */
   flashing?: boolean;
+  /** Makes the lamp a key that opens its list. */
+  onPress?: () => void;
   testID?: string;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const lit = count > 0;
   const dim = useFlashDim(flashing && lit);
-  const toneText = tone === "ask" ? styles.litAskText : styles.litGreenText;
-  const litText = lit ? toneText : null;
+  const litText = lit ? styles[LIT_TEXT[tone]] : null;
+  const caseStyle = [
+    styles.annunciator,
+    isCompact ? styles.annunciatorCompact : null,
+    lit ? styles[HALO[tone]] : null,
+  ];
+  const lens = (
+    <View style={[styles.lens, lit ? styles[LENS[tone]] : null, dim ? styles.lensDim : null]}>
+      <Text
+        style={[
+          styles.annunciatorCount,
+          isCompact ? styles.annunciatorCountCompact : null,
+          litText,
+        ]}
+      >
+        {count}
+      </Text>
+      <View style={[styles.annunciatorFoot, isCompact ? styles.annunciatorFootCompact : null]}>
+        <Text
+          style={[
+            styles.annunciatorLabel,
+            isCompact ? styles.annunciatorLabelCompact : null,
+            litText,
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+  if (onPress) {
+    return (
+      <PressHighlight
+        onPress={onPress}
+        accessibilityRole="button"
+        accessibilityLabel={`${label}: ${count}`}
+        style={caseStyle}
+        highlightStyle={styles.annunciatorPressed}
+        testID={testID}
+        dataSet={flashing && lit ? FLASHING_DATASET : undefined}
+      >
+        {lens}
+      </PressHighlight>
+    );
+  }
   return (
     <View
-      style={[
-        styles.annunciator,
-        isCompact ? styles.annunciatorCompact : null,
-        lit && tone === "ask" ? styles.annunciatorAskHalo : null,
-        lit && tone === "green" ? styles.annunciatorGreenHalo : null,
-      ]}
+      style={caseStyle}
       testID={testID}
       accessibilityLabel={`${label}: ${count}`}
       dataSet={flashing && lit ? FLASHING_DATASET : undefined}
     >
-      <View
-        style={[
-          styles.lens,
-          lit && tone === "ask" ? styles.lensAsk : null,
-          lit && tone === "green" ? styles.lensGreen : null,
-          dim ? styles.lensDim : null,
-        ]}
-      >
-        <Text
-          style={[
-            styles.annunciatorCount,
-            isCompact ? styles.annunciatorCountCompact : null,
-            litText,
-          ]}
-        >
-          {count}
-        </Text>
-        <View style={[styles.annunciatorFoot, isCompact ? styles.annunciatorFootCompact : null]}>
-          <Text
-            style={[
-              styles.annunciatorLabel,
-              isCompact ? styles.annunciatorLabelCompact : null,
-              litText,
-            ]}
-            numberOfLines={1}
-          >
-            {label}
-          </Text>
-        </View>
-      </View>
+      {lens}
     </View>
   );
 }
@@ -212,6 +248,14 @@ const styles = StyleSheet.create((theme) => ({
   lampWhite: {
     backgroundColor: "#ffffff",
     boxShadow: "0 0 5px 1px #ffffff, 0 0 12px rgba(255,255,255,0.7)",
+  },
+  lampAmber: {
+    backgroundColor: BOARD.amber,
+    boxShadow: `0 0 5px 1px ${BOARD.amber}, 0 0 12px rgba(251,191,36,0.6)`,
+  },
+  lampRed: {
+    backgroundColor: BOARD.red,
+    boxShadow: `0 0 5px 1px ${BOARD.red}, 0 0 12px rgba(248,113,113,0.6)`,
   },
   panel: {
     backgroundColor: BOARD.panelFace,
@@ -284,6 +328,13 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(52,211,153,0.22)",
   },
+  annunciatorAmberHalo: {
+    boxShadow:
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(251,191,36,0.22)",
+  },
+  annunciatorPressed: {
+    transform: [{ translateY: 2 }],
+  },
   lens: {
     flex: 1,
     borderRadius: 5,
@@ -301,6 +352,10 @@ const styles = StyleSheet.create((theme) => ({
   lensGreen: {
     backgroundColor: BOARD.greenLens,
     boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
+  },
+  lensAmber: {
+    backgroundColor: BOARD.amberLens,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.amberLensEdge}`,
   },
   annunciatorCount: {
     flex: 1,
@@ -347,6 +402,12 @@ const styles = StyleSheet.create((theme) => ({
   litGreenText: {
     color: BOARD.greenLensText,
     textShadowColor: "rgba(160,255,214,0.85)",
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 10,
+  },
+  litAmberText: {
+    color: BOARD.amberLensText,
+    textShadowColor: "rgba(255,236,170,0.85)",
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 10,
   },

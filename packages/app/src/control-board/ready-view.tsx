@@ -1,0 +1,425 @@
+import { useCallback, useMemo, type ReactElement } from "react";
+import { Text, View } from "react-native";
+import { ScopedTheme, StyleSheet } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
+import { FormTextInput } from "@/components/ui/form-field";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import { useToast } from "@/contexts/toast-context";
+import { useFetchQuery } from "@/data/query";
+import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { useSessionStore } from "@/stores/session-store";
+import { BOARD } from "./board-colors";
+import { Key } from "./keycap";
+import { formatElapsed } from "./model";
+import { HostChip, Lamp, Readout } from "./parts";
+import {
+  saveBoardReply,
+  setReadyExpanded,
+  setReplying,
+  useBoardPlace,
+  type ReadyFilter,
+} from "./place-store";
+import { createReadyActions, lastReplyText, listReadyChats, type ReadyChat } from "./ready";
+import { useNow } from "./use-now";
+import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
+
+// The READY list in the big area (docs/control-board.md): failed chats first, then finished ones,
+// oldest first. Each row shows the last reply (or why it failed) and has Reply, Open and Mark read.
+// Opening a row's whole reply clears nothing; only Mark read does.
+
+const REPLY_TIMELINE_ROWS = 40;
+const COLLAPSED_LINES = 3;
+
+export function useReadyChats(): ReadyChat[] {
+  const sessions = useSessionStore((state) => state.sessions);
+  return useMemo(() => listReadyChats(sessions), [sessions]);
+}
+
+export function filterReady(chats: readonly ReadyChat[], filter: ReadyFilter): ReadyChat[] {
+  if (filter === "all") return [...chats];
+  return chats.filter((chat) => chat.kind === filter);
+}
+
+function clearAttention(serverId: string, agentIds: string[]): Promise<void> {
+  const client = getHostRuntimeStore().getClient(serverId);
+  return client ? client.clearAgentAttention(agentIds) : Promise.resolve();
+}
+
+function useLastReply(chat: ReadyChat) {
+  const client = useHostRuntimeClient(chat.serverId);
+  const agentId = chat.replyAgentId ?? "";
+  return useFetchQuery<string | null>({
+    queryKey: ["board-last-reply", chat.serverId, agentId, chat.since],
+    queryFn: async () => {
+      if (!client) return null;
+      const page = await client.fetchAgentTimeline(agentId, {
+        direction: "tail",
+        limit: REPLY_TIMELINE_ROWS,
+        projection: "projected",
+      });
+      return lastReplyText(page.entries);
+    },
+    enabled: Boolean(client && chat.replyAgentId && chat.kind === "finished"),
+    dataShape: "value",
+    staleTimeMs: 60_000,
+  });
+}
+
+export function ReadyView({
+  chats,
+  filter,
+  hostLabels,
+  phone,
+  onClose,
+}: {
+  chats: readonly ReadyChat[];
+  filter: ReadyFilter;
+  hostLabels: ReadonlyMap<string, string>;
+  phone: boolean;
+  onClose: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const shown = useMemo(() => filterReady(chats, filter), [chats, filter]);
+  const rows =
+    shown.length > 0 ? (
+      shown.map((chat) => (
+        <ReadyRow
+          key={chat.key}
+          chat={chat}
+          hostLabel={hostLabels.get(chat.serverId) ?? chat.serverId}
+        />
+      ))
+    ) : (
+      <Text style={styles.none}>{t("board.readyNone")}</Text>
+    );
+  return (
+    <View style={phone ? styles.viewPhone : styles.view} testID="board-ready-view">
+      <BigViewHead title={t("board.ready")} count={shown.length} onClose={onClose} />
+      {phone ? (
+        <View style={styles.rows}>{rows}</View>
+      ) : (
+        <KeptScrollView
+          area={`ready:${filter}`}
+          style={styles.scroll}
+          contentContainerStyle={styles.rows}
+        >
+          {rows}
+        </KeptScrollView>
+      )}
+    </View>
+  );
+}
+
+function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
+  const { t } = useTranslation();
+  const expanded = useBoardPlace((state) => state.expanded.has(chat.key));
+  const reply = useLastReply(chat);
+  const handleToggle = useCallback(
+    () => setReadyExpanded(chat.key, !expanded),
+    [chat.key, expanded],
+  );
+  if (chat.kind === "failed") {
+    return (
+      <Text style={styles.error} testID={`board-ready-error-${chat.workspaceId}`}>
+        {chat.error ?? t("board.failedNoReason")}
+      </Text>
+    );
+  }
+  const text = reply.data ?? null;
+  if (!text) {
+    return (
+      <Text style={styles.muted}>
+        {reply.isLoading ? t("board.loadingReply") : t("board.noReply")}
+      </Text>
+    );
+  }
+  return (
+    <PressHighlight
+      onPress={handleToggle}
+      accessibilityRole="button"
+      accessibilityState={expanded ? EXPANDED : COLLAPSED}
+      accessibilityLabel={expanded ? t("board.showLess") : t("board.showMore")}
+      testID={`board-ready-reply-${chat.workspaceId}`}
+      style={styles.replyBox}
+      highlightStyle={styles.replyBoxPressed}
+    >
+      <Text
+        style={styles.replyText}
+        numberOfLines={expanded ? undefined : COLLAPSED_LINES}
+        testID={`board-ready-text-${chat.workspaceId}`}
+      >
+        {text}
+      </Text>
+      <Text style={styles.more}>{expanded ? t("board.showLess") : t("board.showMore")}</Text>
+    </PressHighlight>
+  );
+}
+
+const EXPANDED = { expanded: true };
+const COLLAPSED = { expanded: false };
+
+function ReplyBox({ chat }: { chat: ReadyChat }): ReactElement | null {
+  const { t } = useTranslation();
+  const text = useBoardPlace((state) => state.replies[chat.key]?.text ?? "");
+  const agentId = chat.replyAgentId;
+  const handleChange = useCallback(
+    (value: string) => {
+      if (!agentId) return;
+      saveBoardReply({
+        key: chat.key,
+        serverId: chat.serverId,
+        workspaceId: chat.workspaceId,
+        agentId,
+        projectName: chat.projectName,
+        title: chat.title,
+        text: value,
+      });
+    },
+    [agentId, chat.key, chat.projectName, chat.serverId, chat.title, chat.workspaceId],
+  );
+  if (!agentId) return null;
+  return (
+    <View style={styles.replyField}>
+      <ScopedTheme name="dark">
+        <FormTextInput
+          resetKey={chat.key}
+          initialValue={text}
+          onChangeText={handleChange}
+          placeholder={t("board.replyPlaceholder")}
+          multiline
+          size="md"
+          frameStyle={styles.field}
+          inputStyle={styles.fieldText}
+          accessibilityLabel={t("board.replyTo", { title: chat.title })}
+          testID={`board-ready-reply-text-${chat.workspaceId}`}
+        />
+      </ScopedTheme>
+      <Text style={styles.muted}>
+        {text.trim() ? t("board.replyGoesWithSend") : t("board.replyHint")}
+      </Text>
+    </View>
+  );
+}
+
+export function ReadyRow({
+  chat,
+  hostLabel,
+}: {
+  chat: ReadyChat;
+  hostLabel: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const now = useNow();
+  const replying = useBoardPlace((state) => state.replying.has(chat.key));
+  const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
+  const actions = useMemo(
+    () =>
+      createReadyActions({
+        clearAttention: (serverId, agentIds) => {
+          clearAttention(serverId, agentIds).catch(() => toast.error(t("board.markReadFailed")));
+        },
+        setExpanded: setReadyExpanded,
+      }),
+    [t, toast],
+  );
+  const handleMarkRead = useCallback(() => actions.markRead(chat), [actions, chat]);
+  const handleOpen = useCallback(
+    () => navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId }),
+    [chat.serverId, chat.workspaceId],
+  );
+  const handleReply = useCallback(() => setReplying(chat.key, !replying), [chat.key, replying]);
+  const failed = chat.kind === "failed";
+  return (
+    <View
+      style={[styles.row, failed ? styles.rowFailed : null]}
+      testID={`board-ready-${chat.workspaceId}`}
+    >
+      <View style={styles.rowHead}>
+        <View style={[styles.kindLamp, failed ? styles.kindLampFailed : null]}>
+          <Lamp on tone={failed ? "red" : "green"} small />
+          <Text style={[styles.kind, failed ? styles.kindFailed : null]}>
+            {failed ? t("board.failed") : t("board.finished")}
+          </Text>
+        </View>
+        <Text style={styles.title} numberOfLines={2}>
+          {chat.title}
+        </Text>
+        {chat.since === null ? null : (
+          <Readout tone={failed ? "ask" : "green"} textStyle={styles.ago}>
+            {formatElapsed(now - chat.since)}
+          </Readout>
+        )}
+      </View>
+      <View style={styles.rowSub}>
+        <ProjectLink
+          serverId={chat.serverId}
+          projectId={chat.projectId}
+          name={chat.projectName}
+          textStyle={styles.projectText}
+          testID={`board-ready-project-${chat.workspaceId}`}
+        />
+        <HostChip label={hostLabel} small />
+      </View>
+      <ReadyBody chat={chat} />
+      {replying ? <ReplyBox chat={chat} /> : null}
+      <View style={styles.keys}>
+        <Key
+          label={t("board.reply")}
+          small
+          lamp={hasReply ? "on" : "off"}
+          onPress={handleReply}
+          testID={`board-ready-reply-key-${chat.workspaceId}`}
+        />
+        <Key
+          label={t("board.open")}
+          small
+          onPress={handleOpen}
+          testID={`board-ready-open-${chat.workspaceId}`}
+        />
+        <Key
+          label={t("board.markRead")}
+          small
+          onPress={handleMarkRead}
+          testID={`board-ready-mark-read-${chat.workspaceId}`}
+        />
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create((theme) => ({
+  view: {
+    flex: 1,
+    minHeight: 0,
+    gap: 12,
+  },
+  viewPhone: {
+    gap: 12,
+  },
+  scroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  rows: {
+    gap: 10,
+    paddingBottom: 8,
+  },
+  none: {
+    color: BOARD.muted,
+    fontSize: 15,
+    paddingHorizontal: 6,
+  },
+  row: {
+    gap: 8,
+    paddingTop: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: BOARD.cardBorder,
+    backgroundColor: BOARD.card,
+  },
+  rowFailed: {
+    borderColor: "#5b2323",
+  },
+  rowHead: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  kindLamp: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 8,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "#0f241b",
+  },
+  kindLampFailed: {
+    backgroundColor: "#3a1414",
+  },
+  kind: {
+    color: BOARD.greenText,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+    textTransform: "uppercase",
+  },
+  kindFailed: {
+    color: "#fecaca",
+  },
+  title: {
+    flex: 1,
+    minWidth: 0,
+    color: BOARD.cardTitle,
+    fontSize: 16,
+    fontWeight: "600",
+  },
+  ago: {
+    fontSize: 13,
+  },
+  rowSub: {
+    flexDirection: "row",
+    alignItems: "center",
+    flexWrap: "wrap",
+    columnGap: 10,
+  },
+  projectText: {
+    fontSize: 13.5,
+  },
+  error: {
+    color: BOARD.red,
+    fontSize: 15,
+    lineHeight: 21,
+    fontFamily: theme.fontFamily.mono,
+  },
+  muted: {
+    color: BOARD.muted,
+    fontSize: 13,
+  },
+  replyBox: {
+    gap: 4,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginHorizontal: -10,
+    borderRadius: 8,
+    minHeight: 44,
+  },
+  replyBoxPressed: {
+    backgroundColor: "rgba(255,255,255,0.04)",
+  },
+  replyText: {
+    color: BOARD.cardBody,
+    fontSize: 15,
+    lineHeight: 21,
+  },
+  more: {
+    color: BOARD.tagText,
+    fontSize: 12.5,
+    fontWeight: "700",
+  },
+  replyField: {
+    gap: 6,
+  },
+  field: {
+    minHeight: 88,
+    borderWidth: 1,
+    borderColor: BOARD.fieldBorder,
+    borderRadius: 10,
+    backgroundColor: BOARD.field,
+    boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
+  },
+  fieldText: {
+    color: BOARD.text,
+    fontSize: 16,
+  },
+  keys: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 10,
+    paddingTop: 2,
+  },
+}));
