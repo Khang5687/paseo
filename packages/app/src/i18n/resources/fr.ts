@@ -3286,6 +3286,11 @@ export const fr: TranslationResources = {
     pinDone: "{{number}} fait",
     pinNeedsYou: "{{number}} a besoin de vous",
     pinOpen: "{{number}} en attente de l'agent",
+    padTitle: "Annoter · pour {{title}}",
+    blankPage: "Page blanche",
+    sendToAgent: "Envoyer à l'agent",
+    sent: "Envoyé à {{title}}",
+    sendFailed: "Impossible d'envoyer l'image annotée à {{title}}.",
   },
   sendTo: {
     menuItem: "Envoyer vers…",

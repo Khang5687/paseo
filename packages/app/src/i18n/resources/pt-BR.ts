@@ -3236,6 +3236,11 @@ export const ptBR: TranslationResources = {
     pinDone: "{{number}} feito",
     pinNeedsYou: "{{number}} precisa de você",
     pinOpen: "{{number}} aguardando o agente",
+    padTitle: "Marcar · para {{title}}",
+    blankPage: "Página em branco",
+    sendToAgent: "Enviar ao agente",
+    sent: "Enviado para {{title}}",
+    sendFailed: "Não foi possível enviar a imagem marcada para {{title}}.",
   },
   sendTo: {
     menuItem: "Enviar para…",

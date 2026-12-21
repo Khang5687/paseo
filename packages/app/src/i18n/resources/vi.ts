@@ -3223,6 +3223,11 @@ export const vi: TranslationResources = {
     pinDone: "{{number}} xong",
     pinNeedsYou: "{{number}} cần bạn",
     pinOpen: "{{number}} đang chờ agent",
+    padTitle: "Đánh dấu · gửi {{title}}",
+    blankPage: "Trang trắng",
+    sendToAgent: "Gửi cho agent",
+    sent: "Đã gửi tới {{title}}",
+    sendFailed: "Không gửi được ảnh đã đánh dấu tới {{title}}.",
   },
   sendTo: {
     menuItem: "Gửi tới…",

@@ -1,15 +1,47 @@
 import type { TFunction } from "i18next";
+import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import { agentComposer } from "@/composer/agent-composer";
-import { appendMarkedPhoto, appendNoteList } from "@/composer/actions";
+import {
+  appendMarkedPhoto,
+  appendNoteList,
+  dispatchComposerAgentMessage,
+} from "@/composer/actions";
 import { inlineRefLabels } from "@/composer/attachments/inline-refs";
 import { numberedListText } from "@/composer/photo-editor/model";
 import type { PhotoEditResult } from "@/composer/photo-editor/types";
+import { createMessageSubmissionWriter } from "@/composer/submission/writer";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useDraftStore } from "@/stores/draft-store";
 
 interface Chat {
   serverId: string;
   agentId: string;
+}
+
+/**
+ * Sends a picture marked on the control board's pad straight to the agent: the picture, its
+ * close-ups and the "1: note" list. Sending records it like a composer send, so the checklist and
+ * before and after work for it too.
+ */
+export async function sendMarkedPicture(
+  chat: Chat,
+  result: PhotoEditResult,
+  activeTurnBehavior: ActiveTurnBehavior,
+): Promise<void> {
+  const client = getHostRuntimeStore().getClient(chat.serverId);
+  if (!client) throw new Error("The host is not connected");
+  await dispatchComposerAgentMessage({
+    client,
+    agentId: chat.agentId,
+    text: numberedListText(result.numbered),
+    attachments: [result.photo, ...result.closeUps].map((metadata) => ({
+      kind: "image" as const,
+      metadata,
+    })),
+    submission: createMessageSubmissionWriter(chat.serverId),
+    activeTurnBehavior,
+  });
 }
 
 /**

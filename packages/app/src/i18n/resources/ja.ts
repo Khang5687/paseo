@@ -3222,6 +3222,11 @@ export const ja: TranslationResources = {
     pinDone: "{{number}} 完了",
     pinNeedsYou: "{{number}} 要対応",
     pinOpen: "{{number}} エージェント待ち",
+    padTitle: "マークアップ · 送信先 {{title}}",
+    blankPage: "白紙",
+    sendToAgent: "エージェントに送信",
+    sent: "{{title}} に送信しました",
+    sendFailed: "マークした画像を {{title}} に送信できませんでした。",
   },
   sendTo: {
     menuItem: "送信先…",

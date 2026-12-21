@@ -3219,6 +3219,11 @@ export const en = {
     pinDone: "{{number}} done",
     pinNeedsYou: "{{number}} needs you",
     pinOpen: "{{number}} waiting for the agent",
+    padTitle: "Mark up · to {{title}}",
+    blankPage: "Blank page",
+    sendToAgent: "Send to agent",
+    sent: "Sent to {{title}}",
+    sendFailed: "Couldn't send the marked picture to {{title}}.",
   },
   sendTo: {
     menuItem: "Send to…",

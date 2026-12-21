@@ -16,6 +16,12 @@ export interface PhotoEditResult {
   nextNumber: number;
 }
 
+export interface PhotoEditorAction {
+  label: string;
+  onPress: () => void;
+  testID: string;
+}
+
 /** The chat's voice typing, for talk-while-you-point. */
 export interface PhotoEditorDictation {
   client: DaemonClient | null;
@@ -30,6 +36,16 @@ export interface PhotoEditorProps {
   metadata: AttachmentMetadata | null;
   /** Heading over the photo, such as "Photo 2". */
   title: string;
+  /**
+   * "modal" (the default) covers the app. "inline" fills its parent, as the control board's pad
+   * does in the board's big area.
+   */
+  presentation?: "modal" | "inline";
+  /** The Cancel and Done keys' words, where they do something else, such as Close and Send. */
+  cancelLabel?: string;
+  doneLabel?: string;
+  /** One more key in the top bar, before Undo, such as the board pad's Blank page. */
+  extraAction?: PhotoEditorAction;
   /** The first pin number: numbers an earlier edit already drew on this photo are skipped. */
   firstNumber: number;
   dictation: PhotoEditorDictation;

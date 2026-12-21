@@ -3163,6 +3163,11 @@ export const zhCN: TranslationResources = {
     pinDone: "{{number}} 已完成",
     pinNeedsYou: "{{number}} 需要你",
     pinOpen: "{{number}} 等待代理",
+    padTitle: "标注 · 发给 {{title}}",
+    blankPage: "空白页",
+    sendToAgent: "发送给智能体",
+    sent: "已发送到 {{title}}",
+    sendFailed: "无法将标注的图片发送到 {{title}}。",
   },
   sendTo: {
     menuItem: "发送到…",

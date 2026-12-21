@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import type { NeedsYouSessionInput } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import { createReadyActions, lastReplyText, listReadyChats, type ReadyChat } from "./ready";
+import {
+  createReadyActions,
+  lastReplyText,
+  listReadyChats,
+  replyHasPicture,
+  type ReadyChat,
+} from "./ready";
 
 function workspace(
   id: string,
@@ -170,5 +176,13 @@ describe("READY", () => {
       ]),
     ).toBe("Done: yes\nAll green.");
     expect(lastReplyText([{ item: { type: "tool_call" } }])).toBeNull();
+  });
+
+  it("lights Mark up only for a reply that shows a picture", () => {
+    expect(replyHasPicture("Done.\n\n![login page](/tmp/shot.png)")).toBe(true);
+    expect(replyHasPicture("Here: ![shot](https://example.com/a.png)")).toBe(true);
+    // A link to a picture and a picture in code are not shown, so there is nothing to mark.
+    expect(replyHasPicture("See [the shot](/tmp/shot.png).")).toBe(false);
+    expect(replyHasPicture("```md\n![shot](/tmp/shot.png)\n```")).toBe(false);
   });
 });

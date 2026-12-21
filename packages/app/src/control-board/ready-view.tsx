@@ -20,6 +20,7 @@ import {
   useBoardPlace,
   type ReadyFilter,
 } from "./place-store";
+import { ReadyPictureKey } from "./markup-pad";
 import { createReadyActions, lastReplyText, listReadyChats, type ReadyChat } from "./ready";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
@@ -214,6 +215,7 @@ export function ReadyRow({
   const now = useNow();
   const replying = useBoardPlace((state) => state.replying.has(chat.key));
   const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
+  const lastReply = useLastReply(chat);
   const actions = useMemo(
     () =>
       createReadyActions({
@@ -284,6 +286,7 @@ export function ReadyRow({
           onPress={handleMarkRead}
           testID={`board-ready-mark-read-${chat.workspaceId}`}
         />
+        <ReadyPictureKey chat={chat} reply={lastReply.data ?? null} />
       </View>
     </View>
   );

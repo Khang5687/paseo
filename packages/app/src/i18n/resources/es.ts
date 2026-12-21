@@ -3260,6 +3260,11 @@ export const es: TranslationResources = {
     pinDone: "{{number}} hecho",
     pinNeedsYou: "{{number}} te necesita",
     pinOpen: "{{number}} esperando al agente",
+    padTitle: "Marcar · para {{title}}",
+    blankPage: "Página en blanco",
+    sendToAgent: "Enviar al agente",
+    sent: "Enviado a {{title}}",
+    sendFailed: "No se pudo enviar la imagen marcada a {{title}}.",
   },
   sendTo: {
     menuItem: "Enviar a…",
