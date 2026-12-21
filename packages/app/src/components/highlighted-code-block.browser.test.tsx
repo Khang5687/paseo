@@ -31,6 +31,41 @@ afterEach(() => {
 
 const INHERITED_STYLE = { color: "#111111", fontFamily: "monospace", fontSize: 12 };
 const TEXT_STYLE = { backgroundColor: "#f4f4f5", padding: 12, borderRadius: 8 };
+const RUN_CONTROL = { onPress: () => {}, available: true };
+
+function isTextNodeError(args: unknown[]): boolean {
+  return args.some((arg) => String(arg).includes("Unexpected text node"));
+}
+
+describe("HighlightedCodeBlock layout children", () => {
+  it("renders no bare text node inside its container View, with or without a run control", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      act(() =>
+        root.render(
+          <ToastProvider>
+            <HighlightedCodeBlock
+              code="echo plain"
+              language="bash"
+              inheritedStyles={INHERITED_STYLE}
+              textStyle={TEXT_STYLE}
+            />
+            <HighlightedCodeBlock
+              code="echo runnable"
+              language="bash"
+              inheritedStyles={INHERITED_STYLE}
+              textStyle={TEXT_STYLE}
+              run={RUN_CONTROL}
+            />
+          </ToastProvider>,
+        ),
+      );
+      expect(errorSpy.mock.calls.filter(isTextNodeError)).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});
 
 describe("HighlightedCodeBlock lazy engine", () => {
   it("renders plain code before the real engine resolves, re-renders only highlighted blocks once, and highlights subsequent blocks synchronously", async () => {

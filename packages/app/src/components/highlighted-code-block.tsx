@@ -149,7 +149,7 @@ export const HighlightedCodeBlock = React.memo(function HighlightedCodeBlock({
         onCopy={copyCode}
         visible={controlsVisible}
         label={t("message.actions.copyCode")}
-      />{" "}
+      />
     </View>
   );
 });
