@@ -5,12 +5,27 @@ import { openAgentRoute } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 
-// Everything that asks you is the signature color: palette purple by default, orange when
-// Settings > Appearance > Highlight color says so.
+// Everything that asks you is the Asks you dot colour: purple by default, orange when
+// Settings > Appearance > Dot colours says so. A chat that waits only on a command you run
+// is the Command waiting colour instead: teal by default (owner Q604).
 
 // theme.colors.palette.purple[500] and palette.orange[600].
 const ASKING_PURPLE = "rgb(168, 85, 247)";
 const ASKING_ORANGE = "rgb(234, 88, 12)";
+// Default teal: #0d9488 on a light scheme, #2dd4bf on a dark one.
+const COMMAND_TEAL = /^rgb\((13, 148, 136|45, 212, 191)\)$/;
+
+const COMMAND_REPLY = [
+  "The build is ready.",
+  "",
+  "C1: prints a hello line",
+  "```bash",
+  "echo hello-from-dots",
+  "```",
+  "",
+  "Left to do:",
+  "- **You:** run C1 (prints a hello line).",
+].join("\n");
 
 const QUESTION_REPLY = [
   "One thing before I build.",
@@ -88,6 +103,24 @@ test.describe("Chat asking color", () => {
         const mark = page.getByTestId("open-questions-pill-segment-0").locator("div").first();
         await expect(mark).toHaveCSS("background-color", ASKING_PURPLE);
         await shot(page, "desktop-footer-asking.png", pill);
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+
+    test("a chat that waits only on a command is teal, not the asking purple", async ({ page }) => {
+      const { workspace } = await seedChat("chat-waiting-command-", {
+        prompt: "Build it.",
+        responses: [COMMAND_REPLY],
+      });
+      try {
+        await gotoAppShell(page);
+        const row = workspaceRow(page, workspace);
+        const mark = row.getByTestId("workspace-status-indicator-needs_command");
+        await expect(mark).toBeVisible({ timeout: 30_000 });
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL);
+        await expect(row.getByTestId("workspace-status-indicator-needs_input")).toHaveCount(0);
+        await shot(page, "desktop-sidebar-command-teal.png", row);
       } finally {
         await workspace.cleanup();
       }
