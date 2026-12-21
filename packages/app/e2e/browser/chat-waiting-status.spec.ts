@@ -13,7 +13,8 @@ import { getServerId } from "../support/helpers/server-id";
 const ASKING_PURPLE = "rgb(168, 85, 247)";
 const ASKING_ORANGE = "rgb(234, 88, 12)";
 // Default teal: #0d9488 on a light scheme, #2dd4bf on a dark one.
-const COMMAND_TEAL = /^rgb\((13, 148, 136|45, 212, 191)\)$/;
+const COMMAND_TEAL_LIGHT = "rgb(13, 148, 136)";
+const COMMAND_TEAL_DARK = "rgb(45, 212, 191)";
 
 const COMMAND_REPLY = [
   "The build is ready.",
@@ -118,9 +119,14 @@ test.describe("Chat asking color", () => {
         const row = workspaceRow(page, workspace);
         const mark = row.getByTestId("workspace-status-indicator-needs_command");
         await expect(mark).toBeVisible({ timeout: 30_000 });
-        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL);
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL_LIGHT);
         await expect(row.getByTestId("workspace-status-indicator-needs_input")).toHaveCount(0);
-        await shot(page, "desktop-sidebar-command-teal.png", row);
+        await shot(page, "desktop-sidebar-command-teal.png");
+
+        // The System theme follows the OS; on a dark scheme the swatch takes its dark value.
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL_DARK);
+        await shot(page, "desktop-sidebar-command-teal-dark.png");
       } finally {
         await workspace.cleanup();
       }
@@ -140,9 +146,13 @@ test.describe("Chat asking color", () => {
       try {
         await page.goto("/settings/appearance");
         await page.getByTestId("dot-color-toggle-asksYou").tap();
+        await expect(page.getByTestId("dot-color-swatches-asksYou")).toBeVisible();
+        await shot(page, "phone-settings-dot-colours-open.png");
         await page.getByTestId("dot-color-swatch-asksYou-orange").tap();
         await expectSavedSettings(page, '"asksYou":"orange"');
-        await shot(page, "phone-settings-dot-colours-orange.png");
+        await page.emulateMedia({ colorScheme: "dark" });
+        await shot(page, "phone-settings-dot-colours-orange-dark.png");
+        await page.emulateMedia({ colorScheme: "light" });
 
         await gotoAppShell(page);
         await page.getByRole("button", { name: "Open menu", exact: true }).tap();
