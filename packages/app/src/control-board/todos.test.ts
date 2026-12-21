@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
-import type { OwnerTodoRow } from "@/needs-you/model";
-import { buildBoardTodos, commandPreview } from "./todos";
+import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
+import { bigRunCommands, buildBoardTodos, commandPreview } from "./todos";
 
 function row(todo: Partial<AgentOwnerTodo> & { id: string }, serverId = "host-a"): OwnerTodoRow {
   return {
@@ -65,6 +65,71 @@ describe("buildBoardTodos", () => {
       allHosts,
     );
     expect(todo?.commands).toEqual([]);
+  });
+});
+
+describe("bigRunCommands", () => {
+  const todos = buildBoardTodos(
+    [
+      row({
+        id: "build",
+        commands: [
+          { label: "C1", code: "npm run build", info: "bash" },
+          { label: "C2", code: "exit 1", info: "bash" },
+        ],
+        lastRun: { label: "C2", exitCode: 1, runId: "run-1", at: "2026-01-01T00:01:00.000Z" },
+      }),
+      row({ id: "other", commands: [{ label: "C9", code: "ls", info: "bash" }] }),
+    ],
+    allHosts,
+  );
+  function chat(overrides: Partial<NeedsYouChat> = {}): NeedsYouChat {
+    return {
+      key: "host-a:ws-build",
+      serverId: "host-a",
+      workspaceId: "ws-build",
+      projectId: "paseo",
+      projectName: "paseo",
+      title: "Chat",
+      waitingSince: 0,
+      questionGroups: [],
+      permissions: [],
+      waitingCommands: ["C1", "C2"],
+      ...overrides,
+    };
+  }
+
+  it("shows the chat's own commands big when it waits only on them, a failed one as run again", () => {
+    expect(bigRunCommands(chat(), todos).map((run) => [run.label, run.failed])).toEqual([
+      ["C1", false],
+      ["C2", true],
+    ]);
+  });
+
+  it("shows nothing big while the chat also asks a question or a permission, or waits on no command", () => {
+    const question = {
+      id: "Q1",
+      label: "Q1",
+      title: "Which?",
+      body: "",
+      pick: null,
+      askedAt: "2026-01-01",
+    };
+    expect(
+      bigRunCommands(
+        chat({ questionGroups: [{ agentId: "agent-build", questions: [question] }] }),
+        todos,
+      ),
+    ).toEqual([]);
+    expect(
+      bigRunCommands(
+        chat({ permissions: [{ key: "p" } as NeedsYouChat["permissions"][number]] }),
+        todos,
+      ),
+    ).toEqual([]);
+    expect(bigRunCommands(chat({ waitingCommands: [] }), todos)).toEqual([]);
+    // Another chat's to-do never shows here.
+    expect(bigRunCommands(chat({ workspaceId: "ws-elsewhere" }), todos)).toEqual([]);
   });
 });
 

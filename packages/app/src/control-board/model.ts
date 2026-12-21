@@ -30,6 +30,7 @@ export interface WorkingChat {
   key: string;
   serverId: string;
   workspaceId: string;
+  projectId: string | null;
   projectName: string | null;
   title: string;
   /** When it started running, in ms; null when the host did not say. */
@@ -84,23 +85,68 @@ export function buildBoardQueue(
   return { focus, nextUp: chats.filter((chat) => chat !== focus) };
 }
 
-/** The chat NEXT CHAT moves to: the next one in the queue, back to the oldest after the last. */
+/**
+ * A chat the owner is done with until SEND: every open card holds an answer, and no permission
+ * box or command waits on him. A chat that asks only in its reply has no card to answer here, so
+ * it is never done.
+ */
+export function isChatFullyAnswered(chat: NeedsYouChat, answerFor: AnswerFor): boolean {
+  if (chat.permissions.length > 0 || chat.waitingCommands.length > 0) return false;
+  const questions = listBoardQuestions(chat);
+  return (
+    questions.length > 0 &&
+    questions.every((entry) =>
+      isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
+    )
+  );
+}
+
+/**
+ * The chat NEXT CHAT moves to: the next one in the queue that still needs the owner, back to the
+ * oldest after the last. Null when no other chat needs him.
+ */
 export function nextChatKey(
   chats: readonly NeedsYouChat[],
   focusKey: string | null,
+  answerFor: AnswerFor,
 ): string | null {
-  if (chats.length === 0) return null;
-  const index = chats.findIndex((chat) => chat.key === focusKey);
-  return chats[(index + 1) % chats.length]?.key ?? null;
+  const count = chats.length;
+  const start = chats.findIndex((chat) => chat.key === focusKey);
+  for (let step = 1; step <= count; step += 1) {
+    const chat = chats[(((start + step) % count) + count) % count];
+    if (!chat || chat.key === focusKey) continue;
+    if (!isChatFullyAnswered(chat, answerFor)) return chat.key;
+  }
+  return null;
 }
 
-/** What the SEND key's legend counts: answered cards, and the chats they sit in. */
+/** Every waiting chat holds all its answers: the board says so and SEND is the one key left. */
+export function allChatsAnswered(chats: readonly NeedsYouChat[], answerFor: AnswerFor): boolean {
+  return chats.length > 0 && chats.every((chat) => isChatFullyAnswered(chat, answerFor));
+}
+
+/** A reply that waits for SEND, as SEND counts it. */
+export interface ReplyToSend {
+  key: string;
+  projectName: string | null;
+}
+
+/**
+ * What SEND's legend counts: answered cards and replies, the chats they go to and the projects
+ * those chats are in. A chat in no project counts as a project of its own.
+ */
 export function countReadyToSend(
   chats: readonly NeedsYouChat[],
   answerFor: AnswerFor,
-): { answers: number; chats: number } {
+  replies: readonly ReplyToSend[] = [],
+): { answers: number; chats: number; projects: number } {
   let answers = 0;
-  let readyChats = 0;
+  const readyChats = new Set<string>();
+  const projects = new Set<string>();
+  const add = (key: string, projectName: string | null) => {
+    readyChats.add(key);
+    projects.add(projectName ? `project:${projectName}` : `chat:${key}`);
+  };
   for (const chat of chats) {
     let inChat = 0;
     for (const group of chat.questionGroups) {
@@ -109,9 +155,13 @@ export function countReadyToSend(
       }
     }
     answers += inChat;
-    if (inChat > 0) readyChats += 1;
+    if (inChat > 0) add(chat.key, chat.projectName);
   }
-  return { answers, chats: readyChats };
+  for (const reply of replies) {
+    answers += 1;
+    add(reply.key, reply.projectName);
+  }
+  return { answers, chats: readyChats.size, projects: projects.size };
 }
 
 /**
@@ -169,6 +219,7 @@ export function listWorkingChats(
         key: `${serverId}:${workspaceId}`,
         serverId,
         workspaceId,
+        projectId: workspace.projectId ?? null,
         projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
         runningSince: effective.enteredAt?.getTime() ?? null,

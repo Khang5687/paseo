@@ -8,6 +8,8 @@ import {
 } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useTranslation } from "react-i18next";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { createHostBackgroundWorkModel } from "@/background-work";
 import {
   isScriptJobItem,
@@ -19,9 +21,11 @@ import { BOARD } from "./board-colors";
 import { formatElapsed } from "./model";
 import { Lamp } from "./parts";
 import { useNow } from "./use-now";
+import { BigViewHead, KeptScrollView } from "./view-parts";
 
 // The running long script on the strip (docs/control-board.md, docs/script-jobs.md): any running
-// script job on any host, as a lit readout with its title, elapsed time and bar. No Stop key.
+// script job on any host, as a lit readout with its title, elapsed time and bar. It is a key that
+// opens the job's log in the big area. No Stop key.
 
 export interface BoardScriptJob {
   key: string;
@@ -115,17 +119,32 @@ export function useRunningScriptJobs(): { jobs: BoardScriptJob[]; readers: React
 export function ScriptJobReadout({
   jobs,
   large = false,
+  onOpen,
 }: {
   jobs: readonly BoardScriptJob[];
   large?: boolean;
+  /** Opens the first job's log in the big area. */
+  onOpen: (key: string) => void;
 }): ReactElement | null {
+  const { t } = useTranslation();
   const now = useNow();
   const first = jobs[0];
+  const firstKey = first?.key ?? null;
+  const handlePress = useCallback(() => {
+    if (firstKey) onOpen(firstKey);
+  }, [firstKey, onOpen]);
   if (!first) return null;
   const progress = scriptJobProgress(first.item, now);
   const elapsed = formatElapsed(now - Date.parse(first.item.startedAt));
   return (
-    <View style={[styles.readout, large ? styles.readoutLarge : null]} testID="board-script-job">
+    <PressHighlight
+      onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={t("board.openLog", { title: first.item.description ?? "" })}
+      style={[styles.readout, large ? styles.readoutLarge : null]}
+      highlightStyle={styles.readoutPressed}
+      testID="board-script-job"
+    >
       <Lamp on tone="green" />
       <View style={styles.text}>
         <View style={styles.titleRow}>
@@ -157,6 +176,78 @@ export function ScriptJobReadout({
       <View style={[styles.window, large ? styles.windowLarge : null]}>
         <Text style={[styles.elapsed, large ? styles.elapsedLarge : null]}>{elapsed}</Text>
       </View>
+      <Text style={[styles.chevron, large ? styles.chevronLarge : null]}>›</Text>
+    </PressHighlight>
+  );
+}
+
+const NO_LINES: readonly string[] = [];
+
+/** The big area while a script job's log is open: its progress, result, log file and last lines. */
+export function ScriptLogView({
+  job,
+  phone,
+  onClose,
+}: {
+  job: BoardScriptJob;
+  phone: boolean;
+  onClose: () => void;
+}): ReactElement {
+  const { t, i18n } = useTranslation();
+  const now = useNow();
+  const { item } = job;
+  const progress = scriptJobProgress(item, now);
+  const lines = item.outputTail ?? NO_LINES;
+  const startedAt = new Date(item.startedAt);
+  const log = lines.length ? (
+    <Text style={styles.logText} selectable testID="board-script-log-lines">
+      {lines.join("\n")}
+    </Text>
+  ) : (
+    <Text style={styles.label}>{t("message.scriptJobs.noLog")}</Text>
+  );
+  return (
+    <View style={phone ? styles.logViewPhone : styles.logView} testID="board-script-log">
+      <BigViewHead title={t("board.scriptLog")} onClose={onClose} />
+      <View style={styles.logHead}>
+        <Text style={styles.titleLarge} numberOfLines={2}>
+          {item.description ?? ""}
+        </Text>
+        <View style={styles.barRow}>
+          {progress.fraction === null ? null : (
+            <View style={[styles.track, styles.trackLarge]}>
+              <View
+                style={[
+                  styles.fill,
+                  progress.slow ? styles.fillSlow : null,
+                  { width: `${Math.round(progress.fraction * 100)}%` },
+                ]}
+              />
+            </View>
+          )}
+          <Text style={styles.labelLarge}>{progress.label}</Text>
+          <View style={styles.window}>
+            <Text style={styles.elapsed}>{formatElapsed(now - startedAt.getTime())}</Text>
+          </View>
+        </View>
+        <Text style={styles.label}>
+          {`${t("message.backgroundWork.detailsStarted")} ${startedAt.toLocaleTimeString(
+            i18n.language,
+            { hour: "2-digit", minute: "2-digit" },
+          )}`}
+        </Text>
+        {item.job.summary ? <Text style={styles.summary}>{item.job.summary}</Text> : null}
+        <Text style={styles.logPath} selectable numberOfLines={2}>
+          {item.job.logPath}
+        </Text>
+      </View>
+      {phone ? (
+        <View style={styles.logWindow}>{log}</View>
+      ) : (
+        <KeptScrollView area={`script:${job.key}`} style={[styles.logWindow, styles.logScroll]}>
+          {log}
+        </KeptScrollView>
+      )}
     </View>
   );
 }
@@ -167,7 +258,59 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 8,
     minWidth: 0,
+    minHeight: 44,
     flexShrink: 1,
+    paddingHorizontal: 6,
+    marginHorizontal: -6,
+    borderRadius: 8,
+  },
+  readoutPressed: {
+    backgroundColor: "rgba(255,255,255,0.06)",
+  },
+  chevron: {
+    color: BOARD.muted,
+    fontSize: 20,
+    fontWeight: "500",
+  },
+  chevronLarge: {
+    fontSize: 28,
+  },
+  logView: {
+    flex: 1,
+    minHeight: 0,
+    gap: 14,
+  },
+  logViewPhone: {
+    gap: 12,
+  },
+  logHead: {
+    gap: 8,
+    paddingHorizontal: 6,
+  },
+  summary: {
+    color: BOARD.text,
+    fontSize: 15,
+  },
+  logPath: {
+    color: BOARD.muted,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: 12,
+  },
+  logWindow: {
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: BOARD.window,
+    boxShadow: BOARD.windowShadow,
+  },
+  logScroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  logText: {
+    color: BOARD.lcdGreen,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: 12.5,
+    lineHeight: 18,
   },
   readoutLarge: {
     gap: 14,

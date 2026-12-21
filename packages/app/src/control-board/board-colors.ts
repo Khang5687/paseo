@@ -71,4 +71,7 @@ export const BOARD = {
   greenLens: "#1d9a6f",
   greenLensEdge: "#0b4231",
   greenLensText: "#e8fff5",
+  amberLens: "#b7791f",
+  amberLensEdge: "#5a3a08",
+  amberLensText: "#fff8e1",
 } as const;

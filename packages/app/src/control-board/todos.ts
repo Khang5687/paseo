@@ -1,4 +1,4 @@
-import type { OwnerTodoRow } from "@/needs-you/model";
+import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
 import { runnableCommands, type RunnableCommand } from "@/needs-you/todo-runs";
 
 // The board's To do block (docs/control-board.md, docs/owner-todos.md): the owner's to-dos from
@@ -29,6 +29,34 @@ export function buildBoardTodos(
     ...todos.filter((todo) => todo.commands.length > 0),
     ...todos.filter((todo) => todo.commands.length === 0),
   ];
+}
+
+/** A command the big area offers as one big Run key. */
+export interface BigRun {
+  todo: BoardTodo;
+  label: string;
+  /** Its last run failed: the key reads Run again. */
+  failed: boolean;
+}
+
+/**
+ * The Run keys a focused chat shows big: only when the chat waits on a command and nothing else
+ * (no card, no permission box), and only for commands this board can run.
+ */
+export function bigRunCommands(chat: NeedsYouChat, todos: readonly BoardTodo[]): BigRun[] {
+  if (chat.waitingCommands.length === 0 || chat.permissions.length > 0) return [];
+  if (chat.questionGroups.some((group) => group.questions.length > 0)) return [];
+  return todos
+    .filter(
+      (todo) => todo.row.serverId === chat.serverId && todo.row.workspaceId === chat.workspaceId,
+    )
+    .flatMap((todo) =>
+      todo.commands.map((entry) => ({
+        todo,
+        label: entry.command.label,
+        failed: todo.failed?.label === entry.command.label,
+      })),
+    );
 }
 
 /** The first line of a command, for the row's mono line. */

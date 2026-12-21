@@ -91,7 +91,9 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean, 
   );
 
   const send = page.getByTestId("board-send");
-  await expect(send).toContainText("2 · 2 chats");
+  const legend = page.getByTestId("board-send-review");
+  await expect(legend).toContainText("2 answers");
+  await expect(legend).toContainText("2 projects");
   await page.screenshot({ path: test.info().outputPath(`${shot}-ready.png`) });
   await press(send, tap);
 
@@ -104,7 +106,7 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean, 
   await expect(alphaAfter.getByTestId("board-question-Q401")).toBeVisible();
   await expect(alphaAfter.getByTestId("board-question-Q400")).toHaveCount(0);
   await expect(alphaAfter.getByTestId("board-question-Q400-answered")).toHaveCount(0);
-  await expect(send).not.toContainText("·");
+  await expect(legend).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath(`${shot}-after.png`) });
 }
 
@@ -153,6 +155,67 @@ async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
   await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
   await page.getByTestId("sidebar-project-rail-board").click();
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
+}
+
+async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<void> {
+  await openAgentRoute(page, from);
+  // The menu button works once the chat has loaded; a tap during the spinner is lost.
+  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+  await page.getByTestId("sidebar-project-chip-board").tap();
+  await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
+}
+
+/** A waiting chat with ❓ questions, settled before the next one so the queue order is fixed. */
+async function seedAsking(
+  prefix: string,
+  title: string,
+  cards: { label: string; title: string; pick: string }[],
+): Promise<MockAgentWorkspace> {
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: prefix,
+    title,
+    initialPrompt: `Plan ${title}.`,
+    featureValues: { mockAssistantResponses: [questionsReply(cards), "Thanks."] },
+  });
+  await chat.client.waitForFinish(chat.agentId, 30_000);
+  return chat;
+}
+
+const FINISHED_REPLY = [
+  "Done: yes",
+  "",
+  "The report is written to docs/report.md.",
+  "Every check passed: typecheck, lint, the unit tests.",
+  "The shots are in the briefs folder.",
+  "The last line only shows when the reply is open.",
+].join("\n");
+
+async function seedFinished(prefix: string, title: string, reply: string) {
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: prefix,
+    title,
+    initialPrompt: `Finish ${title}.`,
+    featureValues: { mockAssistantResponses: [reply, "Noted."] },
+  });
+  await chat.client.waitForFinish(chat.agentId, 30_000);
+  return chat;
+}
+
+function seedFailed(prefix: string): Promise<MockAgentWorkspace> {
+  return seedMockAgentWorkspace({
+    repoPrefix: prefix,
+    title: "Broken chat",
+    initialPrompt: "Emit a synthetic turn failure.",
+  });
+}
+
+async function takeEveryPick(page: Page, chat: MockAgentWorkspace, labels: string[]) {
+  const big = page.getByTestId(`board-chat-${chat.workspaceId}`);
+  for (const label of labels) {
+    await big.getByTestId(`board-question-${label}-pick`).click();
+    await expect(big.getByTestId(`board-question-${label}-answered`)).toBeVisible();
+  }
 }
 
 test.describe("iPad landscape", () => {
@@ -226,6 +289,180 @@ test.describe("iPad landscape", () => {
     }
   });
 
+  test("the owner's round: ten answers, one command, two results, one project", async ({
+    page,
+  }) => {
+    test.setTimeout(300_000);
+    const seeded: MockAgentWorkspace[] = [];
+    try {
+      const one = await seedAsking("board-loop-one-", "Site copy", [
+        { label: "Q701", title: "Hero line", pick: "short" },
+        { label: "Q702", title: "Colors", pick: "blue" },
+        { label: "Q703", title: "Fonts", pick: "serif" },
+        { label: "Q704", title: "Footer", pick: "plain" },
+      ]);
+      seeded.push(one);
+      const two = await seedAsking("board-loop-two-", "App menu", [
+        { label: "Q711", title: "Order", pick: "by use" },
+        { label: "Q712", title: "Icons", pick: "outline" },
+        { label: "Q713", title: "Labels", pick: "short" },
+      ]);
+      seeded.push(two);
+      const three = await seedAsking("board-loop-three-", "Docs", [
+        { label: "Q721", title: "Tone", pick: "plain" },
+        { label: "Q722", title: "Length", pick: "short" },
+        { label: "Q723", title: "Pictures", pick: "yes" },
+      ]);
+      seeded.push(three);
+      const command = await seedMockAgentWorkspace({
+        repoPrefix: "board-loop-cmd-",
+        title: "Demo page",
+        initialPrompt: "Build the demo page.",
+        featureValues: { mockAssistantResponses: [TODO_REPLY, "Noted.", "Noted."] },
+      });
+      seeded.push(command);
+      await command.client.waitForFinish(command.agentId, 30_000);
+      const report = await seedFinished("board-loop-report-", "Report", FINISHED_REPLY);
+      seeded.push(report);
+      const build = await seedFinished("board-loop-build-", "Build", "Done: yes\n\nBuilt.");
+      seeded.push(build);
+      const broken = await seedFailed("board-loop-broken-");
+      seeded.push(broken);
+
+      await openBoard(page, one);
+      const catchUp = page.getByTestId("board-catch-up").first();
+      // The line reads as one sentence; each count is its own key.
+      await expect(catchUp).toHaveAttribute("aria-label", "4 waiting · 2 finished · 1 failed", {
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("board-count-ready")).toContainText("3");
+
+      // Ten questions across three chats; Next chat walks only chats with something open.
+      await expect(page.getByTestId(`board-chat-${one.workspaceId}`)).toBeVisible();
+      await takeEveryPick(page, one, ["Q701", "Q702", "Q703", "Q704"]);
+      await page.getByTestId("board-next-chat").click();
+      await expect(page.getByTestId(`board-chat-${two.workspaceId}`)).toBeVisible();
+      await takeEveryPick(page, two, ["Q711", "Q713"]);
+      const twoBig = page.getByTestId(`board-chat-${two.workspaceId}`);
+      await twoBig.getByTestId("board-question-Q712-text").fill("filled, not outline");
+      await twoBig.getByTestId("board-question-Q712-set").click();
+      await page.getByTestId("board-next-chat").click();
+      await expect(page.getByTestId(`board-chat-${three.workspaceId}`)).toBeVisible();
+      await takeEveryPick(page, three, ["Q721", "Q722", "Q723"]);
+      const legend = page.getByTestId("board-send-review");
+      await expect(legend).toContainText("10 answers");
+      await expect(legend).toContainText("3 projects");
+
+      // The last chat waits only on a command: its Run key is big, and it runs in the big area.
+      await page.getByTestId("board-next-chat").click();
+      await expect(page.getByTestId(`board-chat-${command.workspaceId}`)).toBeVisible();
+      await page.getByTestId("board-big-run-C1").click();
+      const runView = page.getByTestId(/^board-todo-run-view-/);
+      await expect(runView).toBeVisible();
+      await runView.getByTestId("code-run-confirm").click();
+      await expect(runView).toHaveCount(0, { timeout: 30_000 });
+
+      // With the command gone, every waiting chat is answered: the board says so.
+      await expect(page.getByTestId("board-all-answered")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId("board-next-chat")).toBeDisabled();
+
+      // Read every answer once more: take one out, change it back from its card.
+      await legend.click();
+      const review = page.getByTestId("board-review");
+      await expect(review).toBeVisible();
+      await expect(review.getByTestId(`board-review-chat-${one.workspaceId}`)).toBeVisible();
+      await expect(review.getByTestId(`board-review-chat-${two.workspaceId}`)).toBeVisible();
+      await expect(review.getByTestId(`board-review-chat-${three.workspaceId}`)).toBeVisible();
+      await expect(review.getByTestId("board-review-Q712")).toContainText("filled, not outline");
+      await review.getByTestId("board-review-Q704-take-out").click();
+      await expect(review.getByTestId("board-review-Q704")).toHaveCount(0);
+      await expect(legend).toContainText("9 answers");
+      await review.getByTestId("board-review-Q703-change").click();
+      const oneBig = page.getByTestId(`board-chat-${one.workspaceId}`);
+      await expect(oneBig).toBeVisible();
+      await oneBig.getByTestId("board-question-Q704-pick").click();
+      await expect(legend).toContainText("10 answers");
+
+      // READY: the failed chat first, then the finished ones.
+      await page.getByTestId("board-count-ready").click();
+      const ready = page.getByTestId("board-ready-view");
+      await expect(ready).toBeVisible();
+      await expect(ready.getByTestId(`board-ready-error-${broken.workspaceId}`)).toContainText(
+        "Requested mock provider failure",
+      );
+      await expect(ready.locator('[data-testid^="board-ready-open-"]').first()).toHaveAttribute(
+        "data-testid",
+        `board-ready-open-${broken.workspaceId}`,
+      );
+      // Reading a reply, opened in full, clears nothing.
+      const reportText = ready.getByTestId(`board-ready-text-${report.workspaceId}`);
+      await expect(reportText).toContainText("The report is written", { timeout: 30_000 });
+      await ready.getByTestId(`board-ready-reply-${report.workspaceId}`).click();
+      await expect(reportText).toContainText("The last line only shows when the reply is open.");
+      await expect(ready.getByTestId(`board-ready-${report.workspaceId}`)).toBeVisible();
+      // Reply to one: it goes with SEND.
+      await ready.getByTestId(`board-ready-reply-key-${report.workspaceId}`).click();
+      await ready
+        .getByTestId(`board-ready-reply-text-${report.workspaceId}`)
+        .fill("Thanks, ship the report.");
+      await expect(legend).toContainText("11 answers");
+      await expect(legend).toContainText("4 projects");
+
+      // The other result is read in its chat; the board comes back with READY still open.
+      await ready.getByTestId(`board-ready-open-${build.workspaceId}`).click();
+      await expect(page.getByTestId("board-screen")).toHaveCount(0);
+      await expect(
+        page.getByTestId("user-message").filter({ hasText: "Finish Build.", visible: true }),
+      ).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId("sidebar-project-rail-board").click();
+      await expect(page.getByTestId("board-ready-view")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByTestId(`board-ready-${build.workspaceId}`)).toHaveCount(0, {
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId(`board-ready-reply-text-${report.workspaceId}`)).toHaveValue(
+        "Thanks, ship the report.",
+      );
+
+      // Look into one project, then its project page; Back keeps the board where it was.
+      await page.getByTestId("board-view-close").click();
+      await expect(oneBig).toBeVisible();
+      await page.getByTestId("board-crumb-project").click();
+      const project = page.getByTestId("board-project");
+      await expect(project).toBeVisible();
+      await expect(project.getByTestId(`board-project-chat-${one.workspaceId}`)).toBeVisible();
+      await expect(project.getByTestId(`board-project-chat-${two.workspaceId}`)).toHaveCount(0);
+      await project.getByTestId("board-project-page").click();
+      await expect(page.getByTestId("project-page-screen")).toBeVisible({ timeout: 30_000 });
+      await page.goBack();
+      await expect(page.getByTestId("board-project")).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId("board-view-close").click();
+      await expect(oneBig).toBeVisible();
+      await expect(oneBig.getByTestId("board-question-Q704-answered")).toBeVisible();
+
+      // One SEND: ten answers to three chats and the reply to the report.
+      await page.getByTestId("board-send").click();
+      for (const chat of [one, two, three]) {
+        await expect(page.getByTestId(`board-chat-${chat.workspaceId}`)).toHaveCount(0, {
+          timeout: 30_000,
+        });
+        await expect(page.getByTestId(`board-next-${chat.workspaceId}`)).toHaveCount(0);
+      }
+      await expect(legend).toHaveCount(0);
+
+      await openAgentRoute(page, report);
+      await expect(
+        page.getByTestId("user-message").filter({ hasText: "Thanks, ship the report." }),
+      ).toBeVisible({ timeout: 30_000 });
+      await openAgentRoute(page, two);
+      await expect(page.getByTestId("user-message").filter({ hasText: "Q712" })).toContainText(
+        "filled, not outline",
+        { timeout: 30_000 },
+      );
+    } finally {
+      for (const chat of seeded.toReversed()) await chat.cleanup();
+    }
+  });
+
   test("the rail's Board key opens the board and one SEND answers two chats", async ({ page }) => {
     const seeded = await seedTwoWaitingChats("board-desktop-");
     try {
@@ -243,6 +480,61 @@ test.describe("iPad landscape", () => {
 
 test.describe("phone width", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("the catch-up count opens READY, Mark read clears a row, Back keeps the chat", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const seeded: MockAgentWorkspace[] = [];
+    try {
+      const asking = await seedAsking("board-pho-ask-", "Asking", [
+        { label: "Q801", title: "Width", pick: "full" },
+      ]);
+      seeded.push(asking);
+      const done = await seedFinished("board-pho-done-", "Done chat", "Done: yes\n\nAll set.");
+      seeded.push(done);
+      const broken = await seedFailed("board-pho-broken-");
+      seeded.push(broken);
+
+      await openBoardOnPhone(page, asking);
+      const big = page.getByTestId(`board-chat-${asking.workspaceId}`);
+      await expect(big).toBeVisible({ timeout: 30_000 });
+      const catchUp = page.getByTestId("board-catch-up").first();
+      await expect(catchUp).toHaveAttribute("aria-label", "1 waiting · 1 finished · 1 failed", {
+        timeout: 30_000,
+      });
+      // A half-typed answer survives every trip away.
+      await big.getByTestId("board-question-Q801-text").fill("half typed");
+
+      await catchUp.getByTestId("board-catch-up-finished").tap();
+      const ready = page.getByTestId("board-ready-view");
+      await expect(ready).toBeVisible();
+      // The finished list holds only the finished chat.
+      await expect(ready.getByTestId(`board-ready-${broken.workspaceId}`)).toHaveCount(0);
+      const row = ready.getByTestId(`board-ready-${done.workspaceId}`);
+      await expect(row).toBeVisible();
+      await ready.getByTestId(`board-ready-mark-read-${done.workspaceId}`).tap();
+      await expect(row).toHaveCount(0, { timeout: 30_000 });
+      await expect(catchUp).toHaveAttribute("aria-label", "1 waiting · 1 failed");
+
+      await page.getByTestId("board-view-close").tap();
+      await expect(big).toBeVisible();
+      await big.getByTestId("board-crumb-project").tap();
+      const project = page.getByTestId("board-project");
+      await expect(project).toBeVisible();
+      await expect(project.getByTestId(`board-project-chat-${asking.workspaceId}`)).toBeVisible();
+      await project.getByTestId("board-project-page").tap();
+      await expect(page.getByTestId("project-page-screen")).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId("header-back-button").tap();
+      await expect(page.getByTestId("board-project")).toBeVisible({ timeout: 30_000 });
+      await page.getByTestId("board-view-close").tap();
+      await expect(big).toBeVisible();
+      // Typed words are kept as the answer: the card folds to them.
+      await expect(big.getByTestId("board-question-Q801-answered")).toContainText("half typed");
+    } finally {
+      for (const chat of seeded.toReversed()) await chat.cleanup();
+    }
+  });
 
   test("the Board chip opens the board and one SEND answers two chats", async ({ page }) => {
     const seeded = await seedTwoWaitingChats("board-phone-");

@@ -1,0 +1,122 @@
+import { create } from "zustand";
+
+// Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
+// renders nothing while another screen sits on top of it, so everything it must keep across a
+// chat, a log, the project page or New chat lives here instead of in component state: the chat in
+// focus, what the big area shows, the scroll places, what a SEND just sent and the replies waiting
+// for SEND. Half answers live in the shared answer store already. Kept in memory only: a fresh
+// start of the app opens the board on the oldest waiting chat.
+
+/** What the big area shows. */
+export type BoardView =
+  | { kind: "round" }
+  | { kind: "review" }
+  | { kind: "ready"; filter: ReadyFilter }
+  | { kind: "project"; viewKey: string }
+  | { kind: "todo"; key: string; label: string }
+  | { kind: "script"; key: string };
+
+export type ReadyFilter = "all" | "failed" | "finished";
+
+/** A reply typed on a READY row; it goes out with the next SEND. */
+export interface BoardReply {
+  /** The chat's key, `serverId:workspaceId`. */
+  key: string;
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+  projectName: string | null;
+  title: string;
+  text: string;
+}
+
+interface BoardPlaceState {
+  focusKey: string | null;
+  view: BoardView;
+  /** Questions the last SEND answered, hidden until the host closes them. */
+  sent: ReadonlySet<string>;
+  /** Scroll offsets by scroll area ("phone", "ready", "project:<viewKey>", ...). */
+  scroll: Record<string, number>;
+  /** READY rows opened to their whole last reply, and rows with the reply box open. */
+  expanded: ReadonlySet<string>;
+  replying: ReadonlySet<string>;
+  replies: Record<string, BoardReply>;
+}
+
+const ROUND: BoardView = { kind: "round" };
+
+function initialPlace(): BoardPlaceState {
+  return {
+    focusKey: null,
+    view: ROUND,
+    sent: new Set(),
+    scroll: {},
+    expanded: new Set(),
+    replying: new Set(),
+    replies: {},
+  };
+}
+
+export const useBoardPlace = create<BoardPlaceState>(initialPlace);
+
+export function resetBoardPlace(): void {
+  useBoardPlace.setState(initialPlace());
+}
+
+export function setBoardView(view: BoardView): void {
+  useBoardPlace.setState({ view });
+}
+
+export function showRound(): void {
+  useBoardPlace.setState({ view: ROUND });
+}
+
+/** Brings a waiting chat into the big area. */
+export function focusBoardChat(key: string | null): void {
+  useBoardPlace.setState({ focusKey: key, view: ROUND });
+}
+
+export function setBoardSent(sent: ReadonlySet<string>): void {
+  useBoardPlace.setState({ sent });
+}
+
+export function rememberBoardScroll(area: string, y: number): void {
+  const { scroll } = useBoardPlace.getState();
+  if (scroll[area] === y) return;
+  useBoardPlace.setState({ scroll: { ...scroll, [area]: y } });
+}
+
+function toggled(set: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<string> {
+  if (set.has(key) === on) return set;
+  const next = new Set(set);
+  if (on) next.add(key);
+  else next.delete(key);
+  return next;
+}
+
+export function setReadyExpanded(key: string, on: boolean): void {
+  useBoardPlace.setState((state) => ({ expanded: toggled(state.expanded, key, on) }));
+}
+
+export function setReplying(key: string, on: boolean): void {
+  useBoardPlace.setState((state) => ({ replying: toggled(state.replying, key, on) }));
+}
+
+/** Saves a reply's words; blank words take the reply out. */
+export function saveBoardReply(reply: BoardReply): void {
+  useBoardPlace.setState((state) => {
+    const replies = { ...state.replies };
+    if (reply.text.trim().length > 0) replies[reply.key] = reply;
+    else delete replies[reply.key];
+    return { replies };
+  });
+}
+
+export function takeOutBoardReply(key: string): void {
+  useBoardPlace.setState((state) => {
+    if (!state.replies[key]) return state;
+    const replies = { ...state.replies };
+    delete replies[key];
+    return { replies };
+  });
+}
