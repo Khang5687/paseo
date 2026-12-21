@@ -3367,6 +3367,8 @@ export const zhCN: TranslationResources = {
       doneFailed: "无法标记为完成",
       runLabel: "运行 {{command}}",
       ranFailed: "已运行 {{command}}，退出码 {{code}}",
+      waitingPill: "等你处理：{{commands}}",
+      waitingTitle: "等你处理",
     },
     peek: {
       sent: "✓ 已发送“{{answer}}”。它已重新开始工作。",

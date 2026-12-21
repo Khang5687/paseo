@@ -3440,6 +3440,8 @@ export const ptBR: TranslationResources = {
       doneFailed: "Não foi possível marcar como feita",
       runLabel: "Executar {{command}}",
       ranFailed: "{{command}} executado, saída {{code}}",
+      waitingPill: "Esperando por você: {{commands}}",
+      waitingTitle: "Esperando por você",
     },
     peek: {
       sent: "✓ “{{answer}}” enviado. Voltou a trabalhar.",

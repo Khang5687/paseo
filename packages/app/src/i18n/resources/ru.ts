@@ -3510,6 +3510,8 @@ export const ru: TranslationResources = {
       doneFailed: "Не удалось отметить как сделанное",
       runLabel: "Запустить {{command}}",
       ranFailed: "{{command}} запущена, код выхода {{code}}",
+      waitingPill: "Ждёт вас: {{commands}}",
+      waitingTitle: "Ждёт вас",
     },
     peek: {
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",

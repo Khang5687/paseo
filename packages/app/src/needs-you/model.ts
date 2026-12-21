@@ -3,9 +3,10 @@ import type {
   AgentOwnerTodo,
   AgentQuestionAnswer,
 } from "@getpaseo/protocol/messages";
+import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import type { SessionState } from "@/stores/session-store";
+import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
 
@@ -115,22 +116,63 @@ export function listOwnerTodos(
       for (const agentId of session.threadAgents.get(workspaceId)?.agentIds ?? []) {
         const agent = session.agents.get(agentId);
         for (const todo of agent?.ownerTodos ?? []) {
-          rows.push({
-            key: `${serverId}:${agentId}:${todo.id}`,
-            serverId,
-            workspaceId,
-            agentId,
-            projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
-            title: workspace.title ?? workspace.name,
-            cwd: agent?.cwd ?? workspace.workspaceDirectory,
-            todo,
-          });
+          rows.push(toOwnerTodoRow({ serverId, workspaceId, agentId, workspace, agent, todo }));
         }
       }
     }
   }
   // Stable: one reply's items keep the order the agent wrote them in.
   return rows.sort((a, b) => a.todo.listedAt.localeCompare(b.todo.listedAt));
+}
+
+/**
+ * The to-dos one chat waits on you to run (owner decision Q577): the ones that name a command, by
+ * the same rule the host uses to turn the chat's dot purple. Shown on the chat's "Waiting on you"
+ * line; plain to-dos never make a chat wait, so they stay on Needs you only.
+ */
+export function listChatWaitingCommandTodos(input: {
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+  /** The host has `features.ownerTodoCommands`; without it command to-dos never wait. */
+  hostWaitsOnCommands: boolean;
+  workspace: WorkspaceDescriptor | undefined;
+  agent: { cwd?: string; ownerTodos?: readonly AgentOwnerTodo[] } | undefined;
+}): OwnerTodoRow[] {
+  const { serverId, workspaceId, agentId, workspace, agent } = input;
+  if (!input.hostWaitsOnCommands) return [];
+  if (!workspace || workspace.background || workspace.archivingAt) return [];
+  return waitingCommandTodos(agent?.ownerTodos).map((todo) =>
+    toOwnerTodoRow({ serverId, workspaceId, agentId, workspace, agent, todo }),
+  );
+}
+
+function toOwnerTodoRow(input: {
+  serverId: string;
+  workspaceId: string;
+  agentId: string;
+  workspace: WorkspaceDescriptor;
+  agent: { cwd?: string } | undefined;
+  todo: AgentOwnerTodo;
+}): OwnerTodoRow {
+  const { serverId, workspaceId, agentId, workspace, agent, todo } = input;
+  return {
+    key: `${serverId}:${agentId}:${todo.id}`,
+    serverId,
+    workspaceId,
+    agentId,
+    projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
+    title: workspace.title ?? workspace.name,
+    cwd: agent?.cwd ?? workspace.workspaceDirectory,
+    todo,
+  };
+}
+
+/** The C-numbers the rows name, in list order, each once: "C35", "C36". */
+export function waitingCommandLabels(rows: readonly OwnerTodoRow[]): string[] {
+  return [
+    ...new Set(rows.flatMap((row) => (row.todo.commands ?? []).map((command) => command.label))),
+  ];
 }
 
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
@@ -194,7 +236,7 @@ export function listNeedsYouChats(
           ? [
               ...new Set(
                 agentIds.flatMap((agentId) =>
-                  (session.agents.get(agentId)?.ownerTodos ?? []).flatMap((todo) =>
+                  waitingCommandTodos(session.agents.get(agentId)?.ownerTodos).flatMap((todo) =>
                     (todo.commands ?? []).map((command) => command.label),
                   ),
                 ),

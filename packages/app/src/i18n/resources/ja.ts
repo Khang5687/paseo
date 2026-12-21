@@ -3428,6 +3428,8 @@ export const ja: TranslationResources = {
       doneFailed: "完了にできませんでした",
       runLabel: "{{command}} を実行",
       ranFailed: "{{command}} を実行、終了コード {{code}}",
+      waitingPill: "あなた待ち: {{commands}}",
+      waitingTitle: "あなた待ち",
     },
     peek: {
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",
