@@ -6687,6 +6687,10 @@ export const WorkspaceDescriptorPayloadSchema = z
     // archiving it, or after that save failed. Absent from older daemons and when idle.
     archiveSave: WorkspaceArchiveSaveSchema.nullable().optional(),
     status: WorkspaceStateBucketSchema,
+    // COMPAT(commandsOnly): fork. True when `status` is needs_input only because C-number command
+    // to-dos wait on the user (no question, permission or prompt): the dot takes the command
+    // colour. Absent from older daemons and otherwise, which reads as a question.
+    commandsOnly: z.boolean().optional(),
     /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
     waitingOn: z.number().int().nonnegative().optional(),
     /**

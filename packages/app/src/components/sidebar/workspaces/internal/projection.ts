@@ -135,7 +135,11 @@ function areMarksEqual(a: Mark | null, b: Mark | null): boolean {
   if (!a || !b || a.kind !== b.kind) return false;
   if (a.kind === "icon" && b.kind === "icon") {
     return (
-      a.viewKey === b.viewKey && a.uri === b.uri && a.status === b.status && a.waiting === b.waiting
+      a.viewKey === b.viewKey &&
+      a.uri === b.uri &&
+      a.status === b.status &&
+      a.waiting === b.waiting &&
+      a.commandsOnly === b.commandsOnly
     );
   }
   if (a.kind === "bucket" && b.kind === "bucket") {
@@ -654,10 +658,12 @@ function resolveWorkspacesSectionLayout({
 function aggregateCollapsedProjectStatus(
   workspaces: readonly SidebarWorkspacePlacement[],
   entriesByKey: ReadonlyMap<string, SidebarWorkspaceEntry>,
-): { status: SidebarStateBucket; waiting: boolean } {
+): { status: SidebarStateBucket; waiting: boolean; commandsOnly: boolean } {
   const buckets: SidebarStateBucket[] = [];
   let runningCount = 0;
   let waitingCount = 0;
+  let askingCount = 0;
+  let commandCount = 0;
   for (const placement of workspaces) {
     const entry = entriesByKey.get(placement.workspaceKey);
     if (entry) {
@@ -666,13 +672,19 @@ function aggregateCollapsedProjectStatus(
         runningCount += 1;
         if (entry.waitingOnJob !== null) waitingCount += 1;
       }
+      if (entry.statusBucket === "needs_input") {
+        askingCount += 1;
+        if (entry.commandsOnly) commandCount += 1;
+      }
     }
   }
   const status = aggregateSidebarStateBuckets(buckets);
-  // Fork: a project whose every running chat only waits on a job shows the hourglass.
+  // Fork: a project whose every running chat only waits on a job shows the hourglass, and one
+  // whose every asking chat wants only commands run shows the command colour.
   return {
     status,
     waiting: status === "running" && runningCount > 0 && waitingCount === runningCount,
+    commandsOnly: status === "needs_input" && askingCount > 0 && commandCount === askingCount,
   };
 }
 
@@ -1284,6 +1296,7 @@ function buildProjectModeBody(args: {
           uri: projectIconForViewKey(input.icons, project.viewKey),
           status: aggregateStatus?.status ?? null,
           waiting: aggregateStatus?.waiting ?? false,
+          commandsOnly: aggregateStatus?.commandsOnly ?? false,
         },
         fold: { kind: "project", viewKey: project.viewKey },
         collapsed,

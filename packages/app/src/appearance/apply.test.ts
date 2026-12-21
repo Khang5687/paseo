@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { darkHighlightColors, resolveSyntaxColors } from "@getpaseo/highlight/themes";
 import {
+  DEFAULT_DOT_COLORS,
   DEFAULT_UI_FONT_STACK,
+  DOT_COLOR_SWATCHES,
   REGISTERED_THEMES,
-  SIGNATURE_COLORS,
   type Theme,
 } from "@/styles/theme";
 import { applyAppearance, type AppearanceInput } from "./apply";
@@ -43,7 +44,13 @@ interface FakeTheme {
   };
   lineHeight: { diff: number };
   contentMaxWidth: Theme["contentMaxWidth"];
-  colors: { foreground: string; signature: string; syntax: Record<string, string> };
+  colors: {
+    foreground: string;
+    signature: string;
+    statusDotCommand?: string;
+    statusDotWaiting?: string;
+    syntax: Record<string, string>;
+  };
 }
 
 function makeFakeTheme(): FakeTheme {
@@ -76,7 +83,7 @@ function makeInput(overrides: Partial<AppearanceInput> = {}): AppearanceInput {
     codeFontSize: 12,
     contentMaxWidth: 820,
     syntaxTheme: "one",
-    signatureColor: "purple",
+    dotColors: DEFAULT_DOT_COLORS,
     ...overrides,
   };
 }
@@ -199,14 +206,25 @@ describe("applyAppearance", () => {
   });
 
   it.each([
-    ["purple", SIGNATURE_COLORS.purple],
-    ["orange", SIGNATURE_COLORS.orange],
+    ["purple", DOT_COLOR_SWATCHES.purple.dark],
+    ["orange", DOT_COLOR_SWATCHES.orange.dark],
   ] as const)("paints colors.signature %s on every registered theme", (name, color) => {
-    applyAppearance(makeInput({ signatureColor: name }));
+    applyAppearance(makeInput({ dotColors: { ...DEFAULT_DOT_COLORS, asksYou: name } }));
 
     for (let call = 0; call < ALL_THEME_KEYS.length; call++) {
       expect(runCapturedUpdater(call).colors.signature).toBe(color);
     }
+  });
+
+  it("paints each Dot colours row into its own token, apart from Asks you", () => {
+    applyAppearance(
+      makeInput({ dotColors: { ...DEFAULT_DOT_COLORS, command: "pink", waiting: "amber" } }),
+    );
+
+    const { colors } = runCapturedUpdater();
+    expect(colors.signature).toBe(DOT_COLOR_SWATCHES.purple.dark);
+    expect(colors.statusDotCommand).toBe(DOT_COLOR_SWATCHES.pink.dark);
+    expect(colors.statusDotWaiting).toBe(DOT_COLOR_SWATCHES.amber.dark);
   });
 
   it("swaps colors.syntax to the resolved palette for the named theme", () => {

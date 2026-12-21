@@ -6,23 +6,25 @@ lines. Each row has the item, the chat it came from (`project › chat`), a Run 
 command the item names, and Done.
 
 A to-do that names a C-number command (it has a Run button) waits on you like an open ❓ question:
-its chat's dot turns to `needs_input` (purple by default) and it adds to the purple count until a
-Run ends with exit 0 or you tap Done. A to-do with no command never makes a chat wait; it shows
+its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0 or you
+tap Done. Its dot takes the command colour (teal by default), not the question purple, when
+commands are all it waits on: the host marks the workspace `commandsOnly` (see the Dot colours
+part of [design.md](design.md)). A to-do with no command never makes a chat wait; it shows
 only in the section header's number ("Your to-dos · 3"). The section is hidden when it is empty.
 
 The host decides the wait, in the same place it counts open questions: `deriveAgentStateBucket`
 takes `waitingCommandCount` (`countWaitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), and `workspace-directory.ts` feeds it from each
-chat's `ownerTodos`. The sidebar dot, the purple count, Needs you and the rail peek all read the
+chat's `ownerTodos`. The sidebar dot, the Needs you count, Needs you and the rail peek all read the
 status that produces, so they never disagree. Like questions, a running turn shows as running, and
 a hidden (`background`) chat never waits.
 
 ## In the chat
 
 A chat with a waiting command to-do says so above its composer, next to the questions bar:
-"Waiting on you: C35" (several: "C35 · C36"), with the purple `needs_input` mark. Tapping it opens
+"Waiting on you: C35" (several: "C35 · C36"), with the command-colour mark. Tapping it opens
 the same rows as Your to-dos, without the chat name: Run for each command and Done, acting the same
-way. When the last one is ticked off, the line goes with the purple dot. Plain to-dos never make a
+way. When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a
 chat wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
 The line reads the same rule the host uses for the wait (`waitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), so the line and the dot never disagree.
