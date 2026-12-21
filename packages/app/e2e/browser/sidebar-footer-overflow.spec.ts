@@ -41,13 +41,15 @@ const ALL_INLINE = [
   "sidebar-archived",
   "sidebar-help",
   "sidebar-settings",
+  "sidebar-board",
 ];
-// Seven 44pt buttons and the row's padding need 324pt; 200pt holds three and the caret.
+// Seven 44pt buttons, Board and the row's padding need 368pt; 200pt holds Board, two others and
+// the caret. Board keeps its place, so Hosts moves behind the caret first.
 const NARROW_TOUCH_LINE = [
   "sidebar-add-project",
-  "sidebar-hosts-trigger",
   "sidebar-footer-overflow",
   "sidebar-settings",
+  "sidebar-board",
 ];
 
 test.describe("Sidebar footer on a touch screen", () => {
@@ -66,6 +68,7 @@ test.describe("Sidebar footer on a touch screen", () => {
       await openFooterOverflow(page);
       await expectFooterOverflowActions(page, [
         "Usage",
+        "Hosts",
         "Schedules",
         "Archived",
         "Help and support",
@@ -96,8 +99,8 @@ test.describe("Sidebar footer on a touch screen", () => {
     });
   });
 
-  test("a wide-enough sidebar keeps all seven actions inline", async ({ page }) => {
-    await seedDockedSidebarWidth(page, 326);
+  test("a wide-enough sidebar keeps all seven actions and Board inline", async ({ page }) => {
+    await seedDockedSidebarWidth(page, 370);
     await gotoAppShell(page);
     await expectFooterLine(page, { testIDs: ALL_INLINE, controlSize: TOUCH_CONTROL });
   });

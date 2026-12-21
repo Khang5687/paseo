@@ -1,0 +1,12 @@
+{
+  "pr": 382,
+  "title": "Control board: Board button in the sidebar's bottom bar",
+  "tests": [
+    "packages/app/src/components/sidebar/phone/internal/floating-controls.browser.test.tsx",
+    "packages/app/src/shell-layout/shell-layout.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/sidebar-quiet-fold.spec.ts"
+  ]
+}
