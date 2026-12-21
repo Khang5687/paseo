@@ -120,6 +120,7 @@ export function toStoredAgentRecord(
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
+    ...projectRunResults(agent.runResults),
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
     ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
@@ -191,6 +192,7 @@ export function toAgentPayload(
     ...projectHiddenChat(agent),
     ...projectOpenQuestions(agent.openQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
+    ...projectRunResults(agent.runResults),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
     ...visibilityFlags(agent),
     ...projectSessionMetrics(agent.sessionMetrics),
@@ -384,6 +386,7 @@ export function buildStoredAgentPayload(
     ...projectHiddenChat(record),
     ...projectOpenQuestions(record.openQuestions),
     ...projectOwnerTodos(record.ownerTodos),
+    ...projectRunResults(record.runResults),
     metadata: record.metadata,
     ...(typeof record.lastError === "string" ? { lastError: record.lastError } : {}),
     ...projectSessionMetrics(record.sessionMetrics),
@@ -421,6 +424,12 @@ function projectOwnerTodos(
   todos: AgentSnapshotPayload["ownerTodos"],
 ): Pick<AgentSnapshotPayload, "ownerTodos"> {
   return todos?.length ? { ownerTodos: todos } : {};
+}
+
+function projectRunResults(
+  results: AgentSnapshotPayload["runResults"],
+): Pick<AgentSnapshotPayload, "runResults"> {
+  return results?.length ? { runResults: results } : {};
 }
 
 export function toAgentListItemPayload(agent: AgentSnapshotPayload): AgentListItemPayload {

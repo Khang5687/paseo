@@ -29,8 +29,12 @@ export function AttachmentChip({
 }) {
   const { onRemove } = entry;
   const handleOpen = useCallback(() => onOpen(entry), [onOpen, entry]);
+  const danger = entry.tone === "danger";
   return (
-    <View style={styles.chip} testID={hidden ? undefined : entry.testID}>
+    <View
+      style={danger ? styles.dangerChip : styles.chip}
+      testID={hidden ? undefined : entry.testID}
+    >
       <PressHighlight
         style={onRemove ? styles.body : styles.bodyReadOnly}
         highlightStyle={styles.pressed}
@@ -40,7 +44,11 @@ export function AttachmentChip({
         accessibilityLabel={hidden ? undefined : entry.openLabel}
       >
         <AttachmentLeadView lead={entry.lead} size={CHIP_LEAD_SIZE} radius={3} />
-        <Text style={styles.title} numberOfLines={1} ellipsizeMode="middle">
+        <Text
+          style={danger ? styles.dangerTitle : styles.title}
+          numberOfLines={1}
+          ellipsizeMode="middle"
+        >
           {entry.title}
         </Text>
         {/* One line, so a type with spaces ("#1 · TXT") cannot wrap and make the chips measure
@@ -71,8 +79,8 @@ export function AttachmentChip({
 const ThemedX = withUnistyles(X);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
-const styles = StyleSheet.create((theme) => ({
-  chip: {
+const styles = StyleSheet.create((theme) => {
+  const chip = {
     flexShrink: 1,
     minWidth: 0,
     maxWidth: CHIP_MAX_WIDTH,
@@ -83,43 +91,49 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: theme.borderWidth[1],
     borderColor: theme.colors.borderAccent,
     backgroundColor: theme.colors.surface1,
-  },
-  body: {
-    flexShrink: 1,
-    minWidth: 0,
-    height: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1.5],
-    paddingLeft: theme.spacing[2],
-  },
-  bodyReadOnly: {
-    flexShrink: 1,
-    minWidth: 0,
-    height: "100%",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1.5],
-    paddingHorizontal: theme.spacing[2],
-  },
-  pressed: { backgroundColor: theme.colors.surface2 },
-  title: {
+  } as const;
+  const title = {
     flexShrink: 1,
     minWidth: 0,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-  },
-  type: {
-    flexShrink: 0,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  remove: {
-    width: 26,
-    height: 26,
-    marginLeft: -theme.spacing[1],
-    borderRadius: theme.borderRadius.base,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-}));
+  } as const;
+  return {
+    chip,
+    dangerChip: { ...chip, borderColor: theme.colors.statusDanger },
+    title,
+    dangerTitle: { ...title, color: theme.colors.statusDanger },
+    body: {
+      flexShrink: 1,
+      minWidth: 0,
+      height: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1.5],
+      paddingLeft: theme.spacing[2],
+    },
+    bodyReadOnly: {
+      flexShrink: 1,
+      minWidth: 0,
+      height: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[1.5],
+      paddingHorizontal: theme.spacing[2],
+    },
+    pressed: { backgroundColor: theme.colors.surface2 },
+    type: {
+      flexShrink: 0,
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+    },
+    remove: {
+      width: 26,
+      height: 26,
+      marginLeft: -theme.spacing[1],
+      borderRadius: theme.borderRadius.base,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+  };
+});
