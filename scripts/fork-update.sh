@@ -25,12 +25,15 @@
 #                                        when it is that build, else fetch it and smoke it first)
 #   scripts/fork-update.sh --prefetch    fetch, check and smoke the build host's newest build of
 #                                        fork main and keep it as the ready copy for --install;
-#                                        never changes the checkout. The Paseo window runs it in
+#                                        never changes the owner's checkout. The window runs it in
 #                                        the background, on the charger only
 #   scripts/fork-update.sh --fetch-only  fetch, check and smoke the build host's newest build;
-#                                        never installs and never changes the checkout
+#                                        never installs and never changes the owner's checkout
 #   scripts/fork-update.sh --restart-now switch the Mac daemon to the installed build now, without
 #                                        waiting; interrupted agents resume through restart recovery
+#
+# --install, --prefetch, --fetch-only and the default mode with a build host run from the install
+# checkout (~/git/paseo-install, see update_install_checkout below), never the owner's checkout.
 #
 # The smoke launch runs from the download (fork-smoke/ beside Paseo.app in the tarball, packed by
 # scripts/fork-mac-smoke.mjs) with the new app's own Electron as Node, so fetching builds nothing
@@ -67,27 +70,46 @@ if [[ "$(uname -s)" == "Linux" && "${1:-}" != "--build-only" ]]; then
   exit 2
 fi
 
-# The Paseo window runs $PASEO_HOME/fork-daemon/prefetch in the background when the feed has a
-# newer Mac build and the Mac is on the charger, and $PASEO_HOME/fork-daemon/update when the owner
-# taps Restart (docs/fork-updates.md). Both come back to this checkout with this run's PATH, since
-# an app opened from the Dock has a bare one. They are two files, not one taking a flag: an update
-# launcher an older script wrote ignores flags and would install.
-if [[ "$(uname -s)" == "Darwin" ]]; then
-  updater_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon"
-  mkdir -p "$updater_dir"
-  for launcher in update:--install prefetch:--prefetch; do
-    name="${launcher%%:*}" flag="${launcher#*:}"
-    {
-      echo '#!/usr/bin/env bash'
-      echo "# Written by $PWD/scripts/fork-update.sh. The Paseo window runs it."
-      printf 'export PATH=%q\n' "$PATH"
-      printf 'cd %q || exit 1\n' "$PWD"
-      echo "exec scripts/fork-update.sh $flag"
-    } >"$updater_dir/.$name.partial"
-    chmod +x "$updater_dir/.$name.partial"
-    mv "$updater_dir/.$name.partial" "$updater_dir/$name"
-  done
-fi
+# The modes that take the build host's build (--install, --prefetch, --fetch-only, and the default
+# mode with a build host) and --restart-now run from the install checkout, a worktree of this repo
+# beside the main checkout, detached at origin/main and used by nothing else. The install needs a
+# checkout only for its scripts (fork-daemon.sh), so the owner's checkout is never read for them:
+# a main checkout left off main, dirty or locked by a cut-off merge blocked every install.
+# PASEO_FORK_INSTALL_CHECKOUT overrides the path. Modes that build on the Mac keep this checkout.
+common_dir="$(cd "$(git rev-parse --git-common-dir)" && pwd -P)"
+main_checkout="$(dirname "$common_dir")"
+install_checkout="${PASEO_FORK_INSTALL_CHECKOUT:-$(dirname "$main_checkout")/paseo-install}"
+
+# Creates the install checkout when missing, then forces it to origin/main: nothing else uses it,
+# so local changes there are never work. Called with the update lock held, so no other run is in
+# it, and an index.lock no process has open is what a run cut off mid-git left behind.
+update_install_checkout() {
+  git fetch --quiet origin
+  if [[ ! -e $install_checkout ]]; then
+    git worktree prune
+    git worktree add --quiet --detach "$install_checkout" origin/main
+  fi
+  local own_common
+  own_common="$(cd "$install_checkout" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P || true)"
+  if [[ $own_common != "$common_dir" ]]; then
+    echo "$install_checkout is not a worktree of $main_checkout; move it away and run again." >&2
+    return 1
+  fi
+  local index_lock
+  index_lock="$(git -C "$install_checkout" rev-parse --path-format=absolute --git-path index.lock)"
+  if [[ -e $index_lock ]]; then
+    if lsof -t "$index_lock" >/dev/null 2>&1; then
+      echo "A git process holds $index_lock; let it finish." >&2
+      return 1
+    fi
+    echo "Removing a stale $index_lock." >&2
+    rm -f "$index_lock"
+  fi
+  # Nothing in the install path needs node_modules or a build here (fork-daemon.sh copies only
+  # scripts), so untracked and ignored files go too.
+  git -C "$install_checkout" checkout --quiet --force --detach origin/main
+  git -C "$install_checkout" clean -ffdxq
+}
 
 build_host=""
 if [[ -f $BUILD_HOST_FILE ]]; then
@@ -107,7 +129,14 @@ case "${1:-}" in
   --install) sync=0 build=0 ;;
   --prefetch) sync=0 build=0 install=0 fetch=1 prefetch=1 ;;
   --fetch-only) sync=0 build=0 install=0 fetch=1 ;;
-  --restart-now) exec scripts/fork-daemon.sh swap --now ;;
+  --restart-now)
+    # The daemon release was staged from the install checkout; switch it with the same script.
+    # It is not updated here: an install may be resetting it, and this takes no lock.
+    if [[ -x $install_checkout/scripts/fork-daemon.sh ]]; then
+      exec "$install_checkout/scripts/fork-daemon.sh" swap --now
+    fi
+    exec scripts/fork-daemon.sh swap --now
+    ;;
   *) echo "usage: $0 [--no-sync | --build-only | --install | --prefetch | --fetch-only | --restart-now]" >&2; exit 2 ;;
 esac
 
@@ -131,6 +160,8 @@ if [[ $fetch == 1 || $install == 1 ]]; then
   until mkdir "$lock_dir" 2>/dev/null; do
     holder="$(cat "$lock_dir/pid" 2>/dev/null || true)"
     holder_mode="$(cat "$lock_dir/mode" 2>/dev/null || true)"
+    # This run took the lock before it re-ran itself from the install checkout (exec keeps the pid).
+    [[ $holder == "$$" ]] && break
     if [[ -z $holder ]] || ! kill -0 "$holder" 2>/dev/null; then
       rm -rf "$lock_dir"
       continue
@@ -147,6 +178,42 @@ if [[ $fetch == 1 || $install == 1 ]]; then
   echo $$ >"$lock_dir/pid"
   echo "${1:-}" >"$lock_dir/mode"
   trap 'rm -rf "$lock_dir"; if [[ $remove_fetch == 1 ]]; then rm -rf "$fetch_dir"; fi' EXIT
+fi
+
+# Moves the install checkout to origin/main, then runs this script again from there, so the newest
+# fork-update.sh always does the install, whichever checkout started it. Inside a function: bash
+# parses it whole before running it, so the reset cannot change the lines it is still reading.
+# PASEO_FORK_UPDATE_REEXEC holds this pid, so a run started by another run updates again.
+run_from_install_checkout() {
+  update_install_checkout
+  cd "$install_checkout"
+  PASEO_FORK_UPDATE_REEXEC=$$ exec scripts/fork-update.sh "$@"
+}
+if [[ $fetch == 1 && ${PASEO_FORK_UPDATE_REEXEC:-} != "$$" ]]; then
+  run_from_install_checkout "$@"
+fi
+
+# The Paseo window runs $PASEO_HOME/fork-daemon/prefetch in the background when the feed has a
+# newer Mac build and the Mac is on the charger, and $PASEO_HOME/fork-daemon/update when the owner
+# taps Restart (docs/fork-updates.md). Both run fork-update.sh from the install checkout (the main
+# checkout until a fetch made it) with this run's PATH, since an app opened from the Dock has a bare
+# one. They are two files, not one taking a flag: an update launcher an older script wrote ignores
+# flags and would install.
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  updater_dir="${PASEO_HOME:-$HOME/.paseo}/fork-daemon"
+  mkdir -p "$updater_dir"
+  for launcher in update:--install prefetch:--prefetch; do
+    name="${launcher%%:*}" flag="${launcher#*:}"
+    {
+      echo '#!/usr/bin/env bash'
+      echo "# Written by $PWD/scripts/fork-update.sh. The Paseo window runs it."
+      printf 'export PATH=%q\n' "$PATH"
+      printf 'cd %q 2>/dev/null || cd %q || exit 1\n' "$install_checkout" "$main_checkout"
+      echo "exec scripts/fork-update.sh $flag"
+    } >"$updater_dir/.$name.partial"
+    chmod +x "$updater_dir/.$name.partial"
+    mv "$updater_dir/.$name.partial" "$updater_dir/$name"
+  done
 fi
 
 if [[ $sync == 1 ]]; then
@@ -266,17 +333,6 @@ pick_build() {
   short="${sha:0:9}"
 }
 
-# Moves the checkout to fork main before an install, as the default mode's sync always did: the
-# install runs the checkout's scripts (fork-daemon.sh). It builds nothing: the smoke launch runs
-# from the download.
-update_checkout() {
-  if [[ "$(git branch --show-current)" != "main" || -n "$(git status --porcelain)" ]]; then
-    echo "Check out fork main with a clean tree first; the install runs its scripts." >&2
-    return 1
-  fi
-  git merge --ff-only --quiet origin/main
-}
-
 # --prefetch runs while the owner works: the transfer and checks run at macOS background priority
 # (efficiency cores, throttled disk). The smoke launch does not: it starts a whole app under a
 # 60 s deadline, which throttled disk reads could miss.
@@ -363,7 +419,6 @@ if [[ $fetch == 1 ]]; then
     exit 0
   fi
   if [[ $install == 1 ]] && ready_matches; then
-    update_checkout
     built_app="$prefetch_dir/Paseo.app"
     build_label="$short"
     used_ready=1
@@ -372,7 +427,6 @@ if [[ $fetch == 1 ]]; then
     # Keep a fetched app only for --fetch-only; an install copies it in and deletes it, and any
     # ready copy is of an older build.
     if [[ $install == 1 ]]; then
-      update_checkout
       remove_fetch=1
       rm -rf "$prefetch_dir"
     fi
