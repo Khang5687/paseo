@@ -8659,6 +8659,12 @@ test("open questions from replies stay through reading and close when a message 
   ).toBe(false);
   expect((await storage.get(snapshot.id))?.openQuestions?.[0]?.answer).toEqual(halfAnswer);
   expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q9", halfAnswer)).toBe(false);
+  // Taking an answer back (Change) is a newer, empty answer: kept, and the question stays open.
+  const cleared = { pick: false, text: "", updatedAt: 3_000 };
+  expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q1", cleared)).toBe(true);
+  expect(await manager.setOpenQuestionAnswer(snapshot.id, "Q1", halfAnswer)).toBe(false);
+  expect((await storage.get(snapshot.id))?.openQuestions?.[0]?.answer).toEqual(cleared);
+  expect(openIds()).toEqual(["Q1", "Q2"]);
 
   replies.push("Noted.");
   await send("Q1 (Storage) yes: SQLite in one file");
