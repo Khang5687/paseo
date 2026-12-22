@@ -1,0 +1,14 @@
+{
+  "pr": 407,
+  "title": "feat(app): add a Comfort switch for long hours at the screen",
+  "tests": [
+    "packages/app/src/appearance/comfort/comfort.browser.test.tsx",
+    "packages/app/src/appearance/warm-tint/warm-tint.test.ts",
+    "packages/app/src/appearance/apply.test.ts",
+    "packages/app/src/components/ui/touch-slop.browser.test.tsx",
+    "packages/app/src/components/ui/control-geometry.test.ts",
+    "packages/app/src/composer/input/toolbar-rails.test.ts",
+    "packages/app/src/hooks/use-settings/storage.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/composer-control-density.spec.ts"]
+}

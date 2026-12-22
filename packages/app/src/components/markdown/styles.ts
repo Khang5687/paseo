@@ -19,7 +19,7 @@ export function createMarkdownStyles(
   const paragraph = {
     fontSize,
     fontFamily: theme.fontFamily.ui,
-    lineHeight: Math.round(fontSize * 1.4),
+    lineHeight: Math.round(fontSize * theme.contentLineRatio),
     color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
     ...block,
   };

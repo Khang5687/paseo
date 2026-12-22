@@ -1,7 +1,7 @@
 import {
   TOOLBAR_CONTROL_GAPS,
-  TOOLBAR_DISC_SIZES,
   TOOLBAR_LABEL_PADDING,
+  toolbarDiscSizes,
   toolbarGlyphsFor,
   type ControlSizing,
   type ToolbarGlyphs,
@@ -60,9 +60,12 @@ export interface ComposerToolbarGeometry {
 }
 
 /** The toolbar's measurements under a control sizing; see `resolveControlSizing`. */
-export function composerToolbarGeometry(sizing: ControlSizing): ComposerToolbarGeometry {
+export function composerToolbarGeometry(
+  sizing: ControlSizing,
+  biggerButtons: boolean,
+): ComposerToolbarGeometry {
   return {
-    controlSize: TOOLBAR_DISC_SIZES[sizing],
+    controlSize: toolbarDiscSizes(biggerButtons)[sizing],
     glyphs: toolbarGlyphsFor(sizing),
     controlGap: TOOLBAR_CONTROL_GAPS[sizing],
     iconLabelGap: 4,

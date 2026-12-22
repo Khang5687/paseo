@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Modal as NativeModal,
   Platform,
@@ -8,6 +8,7 @@ import {
   type ModalProps as NativeModalProps,
 } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { ModalWarmTint } from "@/appearance/warm-tint/layer";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
 import { isNative } from "@/constants/platform";
 import { OverlayRootProvider } from "@/lib/overlay-root";
@@ -28,14 +29,30 @@ type ModalProps = Omit<NativeModalProps, "onRequestClose"> & {
 function noClose() {}
 
 export function Modal({ children, ...props }: ModalProps) {
-  const { visible = true, onRequestClose, style } = props;
+  const { visible = true, onRequestClose, onShow, style } = props;
   useDismissibleOverlay(visible && onRequestClose !== undefined, onRequestClose ?? noClose);
   const windowFrame = useAndroidWindowFrame();
   const containerStyle = useMemo(() => [windowFrame, style], [windowFrame, style]);
+  const tintShownRef = useRef<(() => void) | null>(null);
+  const handleShow = useCallback<NonNullable<NativeModalProps["onShow"]>>(
+    (event) => {
+      tintShownRef.current?.();
+      onShow?.(event);
+    },
+    [onShow],
+  );
   return (
-    <NativeModal supportedOrientations={orientations} {...props} style={containerStyle}>
+    <NativeModal
+      supportedOrientations={orientations}
+      {...props}
+      onShow={handleShow}
+      style={containerStyle}
+    >
       {isNative ? (
-        <GestureHandlerRootView style={styles.gestureRoot}>{children}</GestureHandlerRootView>
+        <GestureHandlerRootView style={styles.gestureRoot}>
+          {children}
+          <ModalWarmTint shownRef={tintShownRef} />
+        </GestureHandlerRootView>
       ) : (
         <WebModalBody>{children}</WebModalBody>
       )}

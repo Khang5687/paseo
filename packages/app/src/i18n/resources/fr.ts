@@ -5043,6 +5043,24 @@ export const fr: TranslationResources = {
         teal: "Sarcelle",
         blue: "Bleu",
       },
+      comfort: {
+        title: "Confort",
+        enabled: "Pour les longues heures",
+        enabledHint: "Plus doux pour vos yeux et vos doigts",
+        biggerButtons: "Boutons plus grands",
+        biggerButtonsHint:
+          "Sur un écran tactile, les petits boutons réagissent sur une zone de 44 px",
+        lineSpace: "Plus d'espace entre les lignes",
+        lineSpaceHint: "Les lignes du chat sont plus espacées",
+        softerDark: "Sombre plus doux",
+        softerDarkHint:
+          "Texte crème sur gris foncé. En sombre seulement ; votre thème est conservé",
+        warmTint: "Teinte chaude le soir",
+        warmTintHint:
+          "De 19:00 à 07:00. Laissez désactivé si votre appareil utilise déjà Night Shift",
+        lessMotion: "Moins de mouvement",
+        lessMotionHint: "Les points d'activité restent immobiles",
+      },
       layout: {
         title: "Mise en page",
         contentWidth: "Largeur du contenu",

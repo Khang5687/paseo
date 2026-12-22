@@ -5080,6 +5080,22 @@ export const ru: TranslationResources = {
         teal: "Бирюзовый",
         blue: "Синий",
       },
+      comfort: {
+        title: "Комфорт",
+        enabled: "Для долгой работы",
+        enabledHint: "Легче для глаз и пальцев",
+        biggerButtons: "Крупные кнопки",
+        biggerButtonsHint: "На сенсорном экране маленькие кнопки реагируют в зоне 44 px",
+        lineSpace: "Больше расстояние между строками",
+        lineSpaceHint: "Строки в чате стоят дальше друг от друга",
+        softerDark: "Мягкая тёмная тема",
+        softerDarkHint:
+          "Кремовый текст на тёмно-сером. Только в тёмном режиме; ваша тема сохранится",
+        warmTint: "Тёплые цвета после заката",
+        warmTintHint: "С 19:00 до 07:00. Не включайте, если на устройстве уже работает Night Shift",
+        lessMotion: "Меньше движения",
+        lessMotionHint: "Точки работы не двигаются",
+      },
       layout: {
         title: "Макет",
         contentWidth: "Ширина содержимого",

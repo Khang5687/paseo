@@ -41,6 +41,8 @@ export function appearanceStyleBoundaryKey(theme: Theme): string {
     theme.colors.statusDotNewChat,
     theme.fontSize.code,
     theme.lineHeight.diff,
+    theme.contentLineRatio,
+    theme.biggerButtons,
     theme.colors.foreground,
     theme.colors.foregroundMuted,
     theme.colors.mutedForeground,

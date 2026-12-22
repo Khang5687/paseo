@@ -4,7 +4,6 @@ import { StyleSheet as RNStyleSheet, Text, View } from "react-native";
 import Animated, {
   cancelAnimation,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -14,6 +13,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { STATUS_RING_STROKE } from "@/components/status-ring/geometry";
 import { isNative } from "@/constants/platform";
 import type { ProjectStatusCounts } from "@/hooks/sidebar-workspaces-view-model";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import type { Theme } from "@/styles/theme";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { listProjectStatusDots, type ProjectStatusDot } from "./project-strip-model";

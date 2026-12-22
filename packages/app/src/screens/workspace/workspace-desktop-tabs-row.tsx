@@ -137,7 +137,7 @@ const TAB_CLOSE_BUTTON_RESERVED_WIDTH = 0;
 const TAB_TRAILING_WIDTH = 48;
 const TAB_CLOSE_SIZE = 18;
 const TAB_CLOSE_INSET = 4;
-const TAB_CLOSE_TOUCH_WIDTH = 36;
+const TAB_CLOSE_TOUCH_WIDTH = { normal: 36, bigger: TOUCH_TARGET };
 const TAB_LABEL_LAYOUT_ALLOWANCE = 4;
 const AGENT_TOOLTIP_TITLE_MAX_LENGTH = 80;
 
@@ -147,12 +147,15 @@ const AGENT_TOOLTIP_TITLE_MAX_LENGTH = 80;
  */
 function tabCloseSlop(tabWidth: number): TouchSlop {
   const vertical = (TOUCH_TARGET - TAB_CLOSE_SIZE) / 2;
-  const width = Math.min(TAB_CLOSE_TOUCH_WIDTH, tabWidth / 2);
-  return {
+  const edgesFor = (touchWidth: number) => ({
     top: vertical,
     bottom: vertical,
-    left: width - TAB_CLOSE_SIZE - TAB_CLOSE_INSET,
+    left: Math.min(touchWidth, tabWidth / 2) - TAB_CLOSE_SIZE - TAB_CLOSE_INSET,
     right: TAB_CLOSE_INSET,
+  });
+  return {
+    ...edgesFor(TAB_CLOSE_TOUCH_WIDTH.normal),
+    bigger: edgesFor(TAB_CLOSE_TOUCH_WIDTH.bigger),
   };
 }
 

@@ -23,7 +23,3 @@ export function usePrefersMoreContrast(): boolean {
 export function useForcedColors(): boolean {
   return useMediaQuery("(forced-colors: active)");
 }
-
-export function useReduceMotion(): boolean {
-  return useMediaQuery("(prefers-reduced-motion: reduce)");
-}
