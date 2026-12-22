@@ -1,0 +1,10 @@
+{
+  "pr": 414,
+  "title": "fix(app): keep typed words and name failed sends on the board's chat side",
+  "tests": [
+    "packages/app/src/control-board/closed-question.test.ts",
+    "packages/app/src/control-board/question-bar.test.ts",
+    "packages/app/src/needs-you/send-every-chat.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}
