@@ -43,7 +43,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AppState, type StyleProp, View, type ViewStyle } from "react-native";
+import { AppState, View } from "react-native";
 import { GestureDetector, GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -437,7 +437,7 @@ function AppShellLayoutProvider({
   const { inSidebar: leadingUsageItemShown } = useUsageInSidebar();
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
 
-  const intent = useMemo<ShellIntent>(
+  const regionsIntent = useMemo<ShellIntent>(
     () => ({
       chromeEnabled,
       focusMode: isWorkspaceFocusModeEnabled,
@@ -470,9 +470,9 @@ function AppShellLayoutProvider({
       mobilePanelTarget,
     ],
   );
+  const intent = useChangedFileShellIntent(regionsIntent, isWorkspaceRoute);
 
-  const shellIntent = useChangedFileShellIntent(intent, isWorkspaceRoute);
-  return <ShellLayoutProvider intent={shellIntent}>{children}</ShellLayoutProvider>;
+  return <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>;
 }
 
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
@@ -539,12 +539,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     themedSidebarChrome = <AppearanceStyleBoundary>{sidebarChrome}</AppearanceStyleBoundary>;
   }
   const workspaceChrome = (
-    <WorkspaceChromeRow
-      presentation={sidebarPresentation}
-      keyboardShortcutsEnabled={keyboardShortcutsEnabled}
-      compact={isCompactLayout}
-      style={rowStyle}
-    >
+    <WindowLayoutSurface compact={isCompactLayout} style={rowStyle}>
       <RegionSlot geometry={layout.leading} testID="leading-region-slot">
         <WindowChromeRegion corners={sidebarCorners}>{themedSidebarChrome}</WindowChromeRegion>
       </RegionSlot>
@@ -558,7 +553,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
           <WorkspaceSwitchDeck>{children}</WorkspaceSwitchDeck>
         </WindowChromeRegion>
       </WorkspaceExplorerOpenGesture>
-    </WorkspaceChromeRow>
+    </WindowLayoutSurface>
   );
 
   // Native panel gesture hosts outlive appearance keys, like native navigators.
@@ -637,6 +632,8 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         presentation: sidebarPresentation,
         pathname,
       })}
+      sidebarPresentation={sidebarPresentation}
+      keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     >
       <SheetHostScope enabled={isCompactLayout}>{surface}</SheetHostScope>
     </AppContainerLifetime>
@@ -646,15 +643,24 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 function AppContainerLifetime({
   children,
   sidebarGesturesEnabled,
+  sidebarPresentation,
+  keyboardShortcutsEnabled,
 }: {
   children: ReactNode;
   sidebarGesturesEnabled: boolean;
+  sidebarPresentation: LeftSidebarPresentation;
+  keyboardShortcutsEnabled: boolean;
 }) {
   return (
     <ComposerEditingSessionsProvider>
       <CommandCenterProvider>
         <MobileGestureWrapper chromeEnabled={sidebarGesturesEnabled}>
-          {children}
+          <WorkspaceSidebarModel
+            presentation={sidebarPresentation}
+            keyboardShortcutsEnabled={keyboardShortcutsEnabled}
+          >
+            {children}
+          </WorkspaceSidebarModel>
         </MobileGestureWrapper>
       </CommandCenterProvider>
     </ComposerEditingSessionsProvider>
@@ -671,20 +677,16 @@ function useSidebarActive(presentation: LeftSidebarPresentation): boolean {
 }
 
 /**
- * The sidebar and the workspace beside it. Both read the sidebar's projects and chats: the rail
- * that stands in for a folded chat list sits at the edge of the workspace.
+ * The sidebar's projects and chats, for the sidebar and the workspace beside it: the rail that
+ * stands in for a folded chat list sits at the edge of the workspace.
  */
-function WorkspaceChromeRow({
+function WorkspaceSidebarModel({
   presentation,
   keyboardShortcutsEnabled,
-  compact,
-  style,
   children,
 }: {
   presentation: LeftSidebarPresentation;
   keyboardShortcutsEnabled: boolean;
-  compact: boolean;
-  style: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
   const sidebarActive = useSidebarActive(presentation);
@@ -695,9 +697,7 @@ function WorkspaceChromeRow({
       active={sidebarActive || folded}
       keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
     >
-      <WindowLayoutSurface compact={compact} style={style}>
-        {children}
-      </WindowLayoutSurface>
+      {children}
     </SidebarModelProvider>
   );
 }
