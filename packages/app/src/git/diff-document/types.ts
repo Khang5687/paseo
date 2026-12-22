@@ -10,6 +10,8 @@ export interface DiffScrollState {
 
 interface DiffDocumentBaseProps {
   files: ParsedDiffFile[];
+  /** For a surface that names its one file in a header of its own. */
+  hideFileHeaders?: boolean;
   /** Scrollable space kept below the last line so a floating control never traps content. */
   contentInsetBottom?: number;
   /** Preserves vertical and per-file horizontal scroll offsets across panel unmount/remount cycles. */
@@ -192,6 +194,7 @@ export interface TextMeasurer {
 
 export interface BuildDiffDocumentModelInput {
   files: readonly ParsedDiffFile[];
+  hideFileHeaders?: boolean;
   collapsedFilePaths: ReadonlySet<string>;
   layout: "unified" | "split";
   wrapLines: boolean;

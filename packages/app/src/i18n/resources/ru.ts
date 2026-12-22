@@ -1468,6 +1468,12 @@ export const ru: TranslationResources = {
           title: "Перейти к файлу",
         },
         binaryFile: "Бинарный файл",
+        fileReader: {
+          position: "{{current}} из {{total}}",
+          previous: "Предыдущий изменённый файл",
+          next: "Следующий изменённый файл",
+          close: "Закрыть файл",
+        },
         tooLarge: "Дифф слишком велик для отображения",
         previewTooLargeTitle: "Этот дифф слишком велик для предварительного просмотра",
         previewTooLargeDescription: "Сузьте диапазон сравнения, чтобы просмотреть дифф здесь",

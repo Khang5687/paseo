@@ -155,6 +155,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     const reuseFrom = canReuse ? previous?.models : undefined;
     const next = buildDiffDocumentModel({
       files: viewport.width > 0 ? props.files : [],
+      hideFileHeaders: props.hideFileHeaders,
       collapsedFilePaths: props.collapsedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
@@ -186,6 +187,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
+    props.hideFileHeaders,
     props.palette,
     reviewActions,
     t,
@@ -334,7 +336,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
           paints={paints}
           horizontalOffsets={horizontalOffsets}
         />
-        {interactionFiles.map((file) => (
+        {(props.hideFileHeaders ? [] : interactionFiles).map((file) => (
           <NativeCanvasFileHeader
             key={`${file.path}:header`}
             file={file}

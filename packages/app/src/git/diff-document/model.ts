@@ -64,12 +64,13 @@ export function buildDiffDocumentModel(input: BuildDiffDocumentModelInput): Diff
   const files: DiffFileSection[] = [];
   const reusableModels = indexReusableModels(input.reuseFrom);
   const currentReviewGeometryKey = reviewGeometryKey(input.reviewActions);
+  const headerHeight = input.hideFileHeaders ? 0 : FILE_HEADER_HEIGHT;
   let documentTop = 0;
 
   for (const [fileIndex, file] of input.files.entries()) {
     const fileTop = documentTop;
     const isCollapsed = input.collapsedFilePaths.has(file.path);
-    documentTop += FILE_HEADER_HEIGHT;
+    documentTop += headerHeight;
     const bodyTop = documentTop;
     const rowStart = rows.length;
     const gutterWidth = lineNumberGutterWidth(maximumLineNumber(file), input.typography.size);
@@ -116,7 +117,7 @@ export function buildDiffDocumentModel(input: BuildDiffDocumentModelInput): Diff
       fileIndex,
       path: file.path,
       top: fileTop,
-      headerHeight: FILE_HEADER_HEIGHT,
+      headerHeight,
       bodyTop,
       bodyHeight: documentTop - bodyTop,
       bottom: documentTop,

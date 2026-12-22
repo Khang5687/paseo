@@ -8,6 +8,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
   },
 }));
 
+import { selectChangedFileBeside, useChangedFileReaderStore } from "@/changed-file-reader/store";
 import { DEFAULT_APP_SETTINGS } from "@/hooks/use-settings";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
 import {
@@ -66,6 +67,45 @@ describe("openPreferredWorkspacePreview", () => {
       kind: "file",
       path: "src/open.ts",
     });
+  });
+});
+
+describe("a file tapped in Changes", () => {
+  function tapChangedFile() {
+    const store = useWorkspaceLayoutStore.getState();
+    store.openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "file", path: "src/open.ts" },
+      intent: "reveal",
+    });
+    openPreferredWorkspacePreview({
+      workspaceKey: WORKSPACE_KEY,
+      explorerSidebarPaneId: "explorer",
+      lastMainPaneId: "main",
+      target: { kind: "working_diff", focusPath: "src/changed.ts", focusRequestId: 1 },
+      source: "diffs",
+      preferences: DEFAULT_APP_SETTINGS.openInSidePane,
+    });
+    const { root } = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
+    const chatPaneTabIds = findPaneById(root, "main")?.tabIds ?? [];
+    return {
+      beside: selectChangedFileBeside(useChangedFileReaderStore.getState(), WORKSPACE_KEY),
+      tabKinds: collectAllTabs(root)
+        .filter((tab) => chatPaneTabIds.includes(tab.tabId))
+        .map((tab) => tab.target.kind),
+    };
+  }
+
+  afterEach(() => useChangedFileReaderStore.setState({ available: false, pathByWorkspace: {} }));
+
+  it("opens beside the chat and takes no tab where there is room", () => {
+    useChangedFileReaderStore.setState({ available: true, pathByWorkspace: {} });
+    expect(tapChangedFile()).toEqual({ beside: "src/changed.ts", tabKinds: ["file"] });
+  });
+
+  it("opens as a tab everywhere else", () => {
+    useChangedFileReaderStore.setState({ available: false, pathByWorkspace: {} });
+    expect(tapChangedFile()).toEqual({ beside: null, tabKinds: ["file", "working_diff"] });
   });
 });
 

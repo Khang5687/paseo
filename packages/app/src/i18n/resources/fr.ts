@@ -1466,6 +1466,12 @@ export const fr: TranslationResources = {
           title: "Aller au fichier",
         },
         binaryFile: "Fichier binaire",
+        fileReader: {
+          position: "{{current}} sur {{total}}",
+          previous: "Fichier modifié précédent",
+          next: "Fichier modifié suivant",
+          close: "Fermer le fichier",
+        },
         tooLarge: "Diff trop volumineux pour être affiché",
         previewTooLargeTitle: "Ce diff est trop volumineux pour être prévisualisé",
         previewTooLargeDescription: "Réduisez la comparaison pour le prévisualiser ici",

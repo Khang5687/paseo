@@ -1,3 +1,4 @@
+import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
 import type { DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
@@ -177,6 +178,12 @@ function useDiscardChangesAction({
   return discardSupported && diffMode === "uncommitted" ? handleDiscardPath : undefined;
 }
 
+/** The way through the changed files, for the "file" presentation. */
+interface ChangesFileReader {
+  onSelectPath: (path: string) => void;
+  onClose: () => void;
+}
+
 interface ChangesSurfaceProps {
   workspace: WorkspaceRef;
   cwd: string;
@@ -188,6 +195,7 @@ interface ChangesSurfaceProps {
   onOpenToSide?: (path: string) => void;
   onSelectDiffFile?: (path: string) => void;
   onAddToChat?: (path: string) => void;
+  fileReader?: ChangesFileReader;
   state?: ChangesState;
   onStateChange?: (state: ChangesState) => void;
 }
@@ -353,7 +361,13 @@ export function DiffModeMenu({
   );
 }
 
-type ChangesPresentation = "combined" | "tree" | "diff";
+/** "file" shows the one file at `focusPath`, under a header that steps to the next. */
+type ChangesPresentation = "combined" | "tree" | "diff" | "file";
+
+/** Neither draws the changed files' tree or the commits: the Changes strip has them. */
+function isDiffOnly(presentation: ChangesPresentation): boolean {
+  return presentation === "diff" || presentation === "file";
+}
 
 interface ChangesToolbarRefreshAction {
   isRefreshing: boolean;
@@ -450,7 +464,7 @@ function buildChangesToolbarMode(input: {
     onToggleHideWhitespace: input.onToggleHideWhitespace,
     onToggleWrapLines: input.onToggleWrapLines,
   };
-  if (input.presentation === "diff") {
+  if (isDiffOnly(input.presentation)) {
     return { kind: "diff", options, refresh };
   }
   return {
@@ -1395,7 +1409,7 @@ function ChangesBody({
       />
     );
   }
-  if (presentation === "diff") return children;
+  if (isDiffOnly(presentation)) return children;
   return (
     <ChangesTreeRail
       shown={desktopTreeVisible && !isMobile && files.length > 0}
@@ -1427,7 +1441,7 @@ function ChangesCommits({
   onCommitPress: (sha: string) => void;
   onCollapsedChange: (collapsed: boolean) => void;
 }) {
-  if (presentation === "diff") return null;
+  if (isDiffOnly(presentation)) return null;
   return (
     <CommitsSection
       serverId={serverId}
@@ -1508,8 +1522,11 @@ function useDiffDocumentFocusState(input: {
   } | null>(null);
   const [consumedFocusKey, setConsumedFocusKey] = useState<string | null>(null);
   const externalFocusRequest = useMemo(
-    () => (focusPath ? { path: focusPath, revision: focusRequestId ?? 0 } : null),
-    [focusPath, focusRequestId],
+    () =>
+      focusPath && presentation !== "file"
+        ? { path: focusPath, revision: focusRequestId ?? 0 }
+        : null,
+    [focusPath, focusRequestId, presentation],
   );
   const documentFocusRequest =
     localFocusRequest &&
@@ -1539,6 +1556,43 @@ function useDiffDocumentFocusState(input: {
     handleSelectTreeFile,
     onFocusConsumed: setConsumedFocusKey,
   };
+}
+
+/** The file the "file" presentation shows alone, and the files its document gets. */
+function useDocumentFiles(input: {
+  presentation: ChangesPresentation;
+  focusPath?: string;
+  files: ParsedDiffFile[];
+}): { files: ParsedDiffFile[]; onlyPath: string | undefined } {
+  const { files } = input;
+  const onlyPath = input.presentation === "file" ? input.focusPath : undefined;
+  return useMemo(
+    () => ({
+      files: onlyPath === undefined ? files : files.filter((file) => file.path === onlyPath),
+      onlyPath,
+    }),
+    [files, onlyPath],
+  );
+}
+
+function ChangesNotices({
+  forgeSetupMessage,
+  prErrorMessage,
+}: {
+  forgeSetupMessage: string | null;
+  prErrorMessage: string | null;
+}) {
+  return (
+    <>
+      {forgeSetupMessage ? (
+        <View style={styles.forgeSetupCallout} testID="forge-setup-callout">
+          <Text style={styles.forgeSetupCalloutText}>{forgeSetupMessage}</Text>
+        </View>
+      ) : null}
+
+      {prErrorMessage ? <Text style={styles.actionErrorText}>{prErrorMessage}</Text> : null}
+    </>
+  );
 }
 
 function useChangesWorkingMode({
@@ -1677,6 +1731,7 @@ export function ChangesSurface({
   onOpenToSide,
   onSelectDiffFile,
   onAddToChat,
+  fileReader,
   state: changesState,
   onStateChange,
 }: ChangesSurfaceProps) {
@@ -1765,7 +1820,7 @@ export function ChangesSurface({
     selectUncommitted: handleSelectUncommitted,
     selectBase: handleSelectBase,
     selectAll: handleSelectAll,
-    files,
+    files: changedFiles,
     treeFiles,
     diffPayloadError,
     diffTooLarge,
@@ -1780,6 +1835,7 @@ export function ChangesSurface({
     ignoreWhitespace: preferences.hideWhitespace,
     enabled: isActive,
   });
+  const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
   usePublishWorkingDiffAttachment({
     serverId,
     workspaceId,
@@ -1843,7 +1899,7 @@ export function ChangesSurface({
     onSelectDiffFile,
   });
   const diffScrollStateRef = useDiffScrollStateRef(
-    `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}`,
+    `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}:${onlyPath ?? ""}`,
   );
   const workingMode = useChangesWorkingMode({
     workspace,
@@ -1926,7 +1982,9 @@ export function ChangesSurface({
         notRepositoryLabel={t("workspace.git.diff.notRepository")}
       >
         <DiffDocument
+          key={onlyPath}
           files={files}
+          hideFileHeaders={onlyPath !== undefined}
           scrollStateRef={diffScrollStateRef}
           contentInsetBottom={floatingActionsClearance(
             [jumpToFileInset, reviewFeedback.clearance],
@@ -2057,6 +2115,29 @@ export function ChangesSurface({
     ],
   );
 
+  const top =
+    fileReader && onlyPath !== undefined ? (
+      <ChangedFileReaderHeader
+        path={onlyPath}
+        files={treeFiles}
+        mode={workingMode}
+        onSelectPath={fileReader.onSelectPath}
+        onClose={fileReader.onClose}
+      />
+    ) : (
+      <>
+        {isGit ? (
+          <ChangesHeader
+            compact={isMobile}
+            repository={changesHeaderModel.repository}
+            comparison={changesHeaderModel.comparison}
+            sidebarSurface={presentation === "tree"}
+          />
+        ) : null}
+        <ChangesNotices forgeSetupMessage={forgeSetupMessage} prErrorMessage={prErrorMessage} />
+      </>
+    );
+
   return (
     <View
       {...{
@@ -2064,22 +2145,7 @@ export function ChangesSurface({
       }}
       style={styles.container}
     >
-      {isGit ? (
-        <ChangesHeader
-          compact={isMobile}
-          repository={changesHeaderModel.repository}
-          comparison={changesHeaderModel.comparison}
-          sidebarSurface={presentation === "tree"}
-        />
-      ) : null}
-
-      {forgeSetupMessage ? (
-        <View style={styles.forgeSetupCallout} testID="forge-setup-callout">
-          <Text style={styles.forgeSetupCalloutText}>{forgeSetupMessage}</Text>
-        </View>
-      ) : null}
-
-      {prErrorMessage ? <Text style={styles.actionErrorText}>{prErrorMessage}</Text> : null}
+      {top}
 
       <View style={styles.diffContainer}>
         {bodyContent}

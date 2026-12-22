@@ -314,6 +314,13 @@ describe("diff document model", () => {
     expect(collapsed.height).toBeLessThan(expanded.height);
   });
 
+  it("starts at the first line when the surface names the file itself", () => {
+    const withHeader = buildDiffDocumentModel(input({ files: [file("a.ts")] }));
+    const bare = buildDiffDocumentModel(input({ files: [file("a.ts")], hideFileHeaders: true }));
+    expect(bare.files[0]).toMatchObject({ headerHeight: 0, bodyTop: 0 });
+    expect(bare.height).toBe(withHeader.height - (withHeader.files[0]?.headerHeight ?? 0));
+  });
+
   it("reuses unchanged file measurements when collapse state changes", () => {
     const files = [file("a.ts"), file("b.ts")];
     let measurementCount = 0;

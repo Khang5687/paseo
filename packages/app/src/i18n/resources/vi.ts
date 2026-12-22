@@ -1433,6 +1433,12 @@ export const vi: TranslationResources = {
           title: "Đi tới tệp",
         },
         binaryFile: "Tệp nhị phân",
+        fileReader: {
+          position: "{{current}} / {{total}}",
+          previous: "Tệp thay đổi trước",
+          next: "Tệp thay đổi tiếp theo",
+          close: "Đóng tệp",
+        },
         tooLarge: "Diff quá lớn để hiển thị",
         previewTooLargeTitle: "Diff này quá lớn để xem trước",
         previewTooLargeDescription: "Thu hẹp phạm vi so sánh để xem trước tại đây",

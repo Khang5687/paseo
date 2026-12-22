@@ -1424,6 +1424,12 @@ export const zhCN: TranslationResources = {
           title: "跳转到文件",
         },
         binaryFile: "二进制文件",
+        fileReader: {
+          position: "{{current}} / {{total}}",
+          previous: "上一个更改的文件",
+          next: "下一个更改的文件",
+          close: "关闭文件",
+        },
         tooLarge: "差异过大，无法显示",
         previewTooLargeTitle: "此差异过大，无法预览",
         previewTooLargeDescription: "缩小比较范围即可在此预览",

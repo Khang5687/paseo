@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import invariant from "tiny-invariant";
+import { useChangedFileReaderStore } from "@/changed-file-reader/store";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PaneContentToolbar } from "@/components/ui/pane-content-toolbar";
@@ -86,6 +87,7 @@ export function ChangesPanel() {
   );
   const isTree = target.kind === "changes_tree";
   const isCompact = useIsCompactFormFactor();
+  const readsBeside = useChangedFileReaderStore((state) => state.available);
 
   const handleOpenFile = useCallback(
     (path: string) => openPreferredTarget({ kind: "file", path }, isTree ? "diffs" : "diffFiles"),
@@ -115,6 +117,7 @@ export function ChangesPanel() {
     inlineDiff: preferences.inlineDiff,
     isCompact,
     isNative,
+    readsBeside,
   });
   const testID = isTree ? "changes-tree-panel" : "working-diff-panel";
   const profileId = isTree ? `ChangesTreePanel:${tabId}` : `WorkingDiffPanel:${tabId}`;

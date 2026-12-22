@@ -1452,6 +1452,12 @@ export const ja: TranslationResources = {
           title: "ファイルへ移動",
         },
         binaryFile: "バイナリファイル",
+        fileReader: {
+          position: "{{current}} / {{total}}",
+          previous: "前の変更ファイル",
+          next: "次の変更ファイル",
+          close: "ファイルを閉じる",
+        },
         tooLarge: "差分が大きすぎて表示できません",
         previewTooLargeTitle: "この差分は大きすぎるためプレビューできません",
         previewTooLargeDescription: "比較範囲を狭めると、ここでプレビューできます",

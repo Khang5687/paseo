@@ -7,15 +7,18 @@ import GripVertical from "lucide-react-native/icons/grip-vertical";
 import Inbox from "lucide-react-native/icons/inbox";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
 import {
+  createContext,
   memo,
   type ReactElement,
   type ReactNode,
   useCallback,
+  useContext,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { router, usePathname, type Href } from "expo-router";
 import {
   type LayoutChangeEvent,
@@ -94,11 +97,12 @@ import {
   moveProjectStripEntry,
   type ProjectStripMove,
   projectStripShortcutNumber,
+  PROJECT_RAIL_WIDTH,
   shouldShowProjectStrip,
 } from "./project-strip-model";
 import { ProjectStatusChatsCard, ProjectStatusChatsMenuItems } from "./project-status-chats";
 
-const RAIL_WIDTH = 52;
+const RAIL_WIDTH = PROJECT_RAIL_WIDTH;
 /** The open rail: room for a project name beside its icon, over the sidebar's own column. */
 const RAIL_OPEN_WIDTH = 220;
 const RAIL_ICON_SIZE = 28;
@@ -197,13 +201,38 @@ export function SidebarProjectRailLayout({
   );
 }
 
+/** Set on the rail that stands alone: how it brings back the chat list its buttons act on. */
+const UnfoldChatListContext = createContext<(() => void) | null>(null);
+
+/** The rail alone, at the workspace's left edge while a file beside the chat folds the chat list. */
+export function FoldedProjectRail() {
+  const insets = useSafeAreaInsets();
+  const unfoldChatList = usePanelStore((state) => state.openDesktopAgentList);
+  const style = useMemo(
+    () => [styles.foldedRail, { paddingTop: insets.top, paddingBottom: insets.bottom }],
+    [insets.bottom, insets.top],
+  );
+  return (
+    <UnfoldChatListContext value={unfoldChatList}>
+      <View style={style} testID="folded-project-rail">
+        <SidebarProjectRail />
+      </View>
+    </UnfoldChatListContext>
+  );
+}
+
 function SidebarProjectRail() {
+  const unfoldChatList = useContext(UnfoldChatListContext);
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
-  const open = useSidebarRailOpenStore((state) => state.open);
+  const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
+  const handleShowAll = useCallback(() => {
+    clearProjectFilters();
+    unfoldChatList?.();
+  }, [clearProjectFilters, unfoldChatList]);
 
   const handleDragEnd = useCallback((reordered: SidebarProjectEntry[]) => {
     saveProjectStripOrder(reordered.map((project) => project.viewKey));
@@ -253,7 +282,15 @@ function SidebarProjectRail() {
     [model, open, showNumbers],
   );
 
-  if (!model) return null;
+  if (!model) {
+    if (!unfoldChatList) return null;
+    return (
+      <View style={styles.rail} testID="sidebar-project-rail">
+        <RailOpenToggle open={false} />
+        <RailNeedsYouButton open={false} />
+      </View>
+    );
+  }
 
   return (
     <>
@@ -267,7 +304,7 @@ function SidebarProjectRail() {
       >
         <RailOpenToggle open={open} />
         <RailNeedsYouButton open={open} />
-        <RailAllButton selected={model.allSelected} onPress={clearProjectFilters} open={open} />
+        <RailAllButton selected={model.allSelected} onPress={handleShowAll} open={open} />
         <View style={styles.railDivider} />
         <View style={styles.railListArea}>
           <DraggableList
@@ -390,12 +427,21 @@ function RailOpenToggle({ open }: { open: boolean }) {
   return <RailOpenToggleButton key={open ? "open" : "closed"} open={open} />;
 }
 
-function RailOpenToggleButton({ open }: { open: boolean }) {
+function useRailToggleLabel(open: boolean, folded: boolean): string {
   const { t } = useTranslation();
+  if (folded) return t("shell.menu.open");
+  return open ? t("sidebar.projectStrip.collapseRail") : t("sidebar.projectStrip.openRail");
+}
+
+function RailOpenToggleButton({ open }: { open: boolean }) {
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
   const setOpen = useSidebarRailOpenStore((state) => state.setOpen);
-  const handlePress = useCallback(() => setOpen(!open), [open, setOpen]);
-  const label = open ? t("sidebar.projectStrip.collapseRail") : t("sidebar.projectStrip.openRail");
+  const unfoldChatList = useContext(UnfoldChatListContext);
+  const handlePress = useCallback(() => {
+    if (unfoldChatList) unfoldChatList();
+    else setOpen(!open);
+  }, [open, setOpen, unfoldChatList]);
+  const label = useRailToggleLabel(open, unfoldChatList !== null);
   return (
     <View
       style={[styles.railItem, open ? styles.railItemOpen : null]}
@@ -746,13 +792,18 @@ const RailProjectButton = memo(function RailProjectButton({
   const rememberedChat = useSidebarLastChatStore((state) => state.byProject[project.viewKey]);
   const moves = listProjectEndMoves({ projectKeys, viewKey: project.viewKey });
   const menuPages = useProjectSnoozeMenuPages(project);
+  const unfoldChatList = useContext(UnfoldChatListContext);
   // The rail sits beside the open chat, so a click goes back to where you were in that project.
   const handlePress = useCallback(() => {
+    unfoldChatList?.();
     showOnlyProject(project.viewKey);
     const lastChat = resolveProjectLastChat(project, rememberedChat);
     if (lastChat) navigateToWorkspace(lastChat);
-  }, [project, rememberedChat, showOnlyProject]);
-  const handleReorder = useCallback(() => setRailOpen(true), [setRailOpen]);
+  }, [project, rememberedChat, showOnlyProject, unfoldChatList]);
+  const handleReorder = useCallback(() => {
+    unfoldChatList?.();
+    setRailOpen(true);
+  }, [setRailOpen, unfoldChatList]);
 
   return (
     <View
@@ -1229,6 +1280,11 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: theme.spacing[2],
     borderRightWidth: 1,
     borderRightColor: theme.colors.border,
+  },
+  foldedRail: {
+    flexShrink: 0,
+    flexDirection: "row",
+    backgroundColor: theme.colors.canvasSidebar,
   },
   railSpacer: {
     width: RAIL_WIDTH,

@@ -1,4 +1,5 @@
 import { revealWorkspaceTab } from "./navigation";
+import { useChangedFileReaderStore } from "@/changed-file-reader/store";
 import type { OpenInSidePanePreferences } from "@/hooks/use-settings";
 import {
   collectAllPanes,
@@ -124,10 +125,21 @@ export function openWorkspaceTargetAtLocation(
   );
 }
 
+/** On a wide touch screen a file tapped in Changes opens beside the chat, and takes no tab. */
+function openChangedFileBeside(input: OpenPreferredWorkspacePreviewInput): boolean {
+  const { target, source, workspaceKey } = input;
+  if (source !== "diffs" || target.kind !== "working_diff" || !target.focusPath) return false;
+  const reader = useChangedFileReaderStore.getState();
+  if (!reader.available) return false;
+  reader.open(workspaceKey, target.focusPath);
+  return true;
+}
+
 /** Opens a tree selection while reusing an unmodified preview in its destination pane. */
 export function openPreferredWorkspacePreview(
   input: OpenPreferredWorkspacePreviewInput,
 ): string | null {
+  if (openChangedFileBeside(input)) return null;
   const store = useWorkspaceLayoutStore.getState();
   const layout = store.layoutByWorkspace[input.workspaceKey];
   if (!layout) return null;
