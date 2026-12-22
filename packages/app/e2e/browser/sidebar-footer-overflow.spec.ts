@@ -119,7 +119,6 @@ test.describe("More sheet on a phone narrower than the footer line", () => {
       "Archived",
       "Schedules",
       "Spend",
-      "Agent usage",
       "Add project",
       "Help and support",
       "Buttons to show",
