@@ -431,8 +431,10 @@ function startBuilds({ pushed }) {
   const apk = () =>
     build("android", "node", ["scripts/fork-android-apk.mjs", "--out", stagedApk], { env: id });
   const jobs = [desktop];
-  if (buildPlan.android === "parallel") jobs.push(apk());
-  if (buildPlan.android === "after-desktop") jobs.push(desktop.then(apk));
+  let android = null;
+  if (buildPlan.android === "parallel") android = apk();
+  if (buildPlan.android === "after-desktop") android = desktop.then(apk);
+  if (android) jobs.push(android);
   // An unpushed commit exists only here, so only this machine's daemon can be built from it.
   for (const host of pushed ? hosts : hosts.filter((name) => name === "local")) {
     const head = pushed ? [] : ["--head"];
@@ -454,7 +456,38 @@ function startBuilds({ pushed }) {
       return result;
     });
   }
+  if (pushed) {
+    kept = true;
+  } else {
+    // Uploading takes a minute, so each app goes up while GitHub checks. No feed names it until the
+    // publish step, and a red check deletes it again.
+    const plan = planRecord({ root, feed: readFeed(defaultFeedPath(os.homedir())) });
+    if (plan.mac && !args["no-mac-publish"]) {
+      upload(desktop, MAC_RELEASE_TAG, macAssetName(stamp), macApp);
+    }
+    if (android && plan.phone && !args["no-android-publish"]) {
+      upload(android, ANDROID_RELEASE_TAG, androidAssetName(stamp), stagedApk);
+    }
+    if (iphone) {
+      upload(iphone, IOS_RELEASE_TAG, iosAssetName(stamp), path.join(iphoneDir, "Paseo.ipa"));
+    }
+  }
   return { pushed, results: Promise.all(jobs), iphone };
+}
+
+/** Release files under way: name to `{ tag, done }`, `done` being whether GitHub has it. */
+const uploads = new Map();
+function upload(job, tag, name, file) {
+  const done = job.then(async ({ ok }) => {
+    if (!ok || stopped) return false;
+    // gh names an asset after its file, so the app gets its public name through a symlink.
+    const link = path.join(logDir, "upload", name);
+    mkdirSync(path.dirname(link), { recursive: true });
+    symlinkSync(file, link);
+    const sendArgs = ["release", "upload", tag, link, "--repo", REPO, "--clobber"];
+    return (await build(`upload to ${tag}`, "gh", sendArgs)).ok;
+  });
+  uploads.set(name, { tag, done });
 }
 
 let builds = staged && {
@@ -462,33 +495,30 @@ let builds = staged && {
   results: Promise.resolve(staged.results),
   iphone: staged.iphone && Promise.resolve(staged.iphone),
 };
-/** Stops builds of a commit that will not be pushed and deletes what they made. */
+/** Whether what the builds made is wanted: main has the commit, or a later "build it" may. */
+let kept = false;
+/** Stops builds of a commit that will not be pushed. What they made goes on exit. */
 async function discardBuilds() {
   if (builds === null) return;
   stopBuilds();
   await Promise.all([builds.results, builds.iphone]);
-  deleteApps();
-  if (staged?.iosRun) cancelIosRun(staged.id);
-  if (staged) deleteAssets(staged.assets);
 }
-function deleteApps() {
+// A red check, a refused push, or fork-stage.mjs stopping a build made ahead: only logs stay.
+process.on("exit", () => {
+  if (kept || builds === null) return;
   for (const file of [macApp, macApp.replace(/tgz$/, "json"), stagedApk, iphoneDir]) {
     rmSync(file, { recursive: true, force: true });
   }
-}
-// fork-stage.mjs stops a build made ahead whenever the ready PRs change; it leaves its logs only.
-if (args.stage) {
-  process.on("exit", () => {
-    if (readJson(STAGE_FILE)?.id === stamp) return;
-    deleteApps();
-    if (iosAhead) cancelIosRun(stamp);
-  });
-}
+  if (staged?.iosRun || iosAhead) cancelIosRun(made.id);
+  const sent = [...uploads].map(([name, { tag }]) => ({ tag, name }));
+  deleteAssets([...sent, ...(staged?.assets ?? [])]);
+});
 
 async function pushMain() {
   const push = timer.run("push", () =>
     git(["push", "--quiet", "origin", "main"], { allowFail: true }),
   );
+  kept = push.ok;
   if (push.ok) return;
   await discardBuilds();
   summary.push(`- Stopped: push to origin main refused (main moved?): ${push.err}`);
@@ -496,8 +526,8 @@ async function pushMain() {
 }
 
 /**
- * The end of --stage: uploads the big files, which no feed names yet, and writes the record a later
- * "build it" takes. Returns the exit code; anything short of a whole build is thrown away.
+ * The end of --stage: writes the record a later "build it" takes. Returns the exit code; anything
+ * short of a whole build is thrown away.
  */
 async function saveStage({ commit, report }) {
   const results = await builds.results;
@@ -509,24 +539,12 @@ async function saveStage({ commit, report }) {
     summary.push(`- Not kept: ${failed.map(({ name, logPath }) => `${name} (${logPath})`)}.`);
     return 1;
   }
-  const plan = planRecord({ root, feed: readFeed(defaultFeedPath(os.homedir())) });
+  // An upload that failed is left out, so the publish step makes it again.
+  const assets = [];
+  for (const [name, { tag, done }] of uploads) if (await done) assets.push({ tag, name });
+  if (iosAhead) assets.push({ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp) });
   const ipa = path.join(iphoneDir, "Paseo.ipa");
-  const wanted = [];
-  if (plan.mac) wanted.push({ tag: MAC_RELEASE_TAG, name: macAssetName(stamp), file: macApp });
-  if (plan.phone) {
-    wanted.push({ tag: ANDROID_RELEASE_TAG, name: androidAssetName(stamp), file: stagedApk });
-  }
-  if (iphone.ok) wanted.push({ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp), file: ipa });
-  // gh names an asset after its file, so each gets its public name through a symlink.
-  const links = path.join(logDir, "upload");
-  mkdirSync(links);
-  const uploads = await Promise.all(
-    wanted.map(({ tag, name, file }) => {
-      symlinkSync(file, path.join(links, name));
-      const upload = ["release", "upload", tag, path.join(links, name), "--repo", REPO];
-      return build(`upload to ${tag}`, "gh", [...upload, "--clobber"]);
-    }),
-  );
+  kept = true;
   writeJson(STAGE_FILE, {
     key,
     id: stamp,
@@ -539,11 +557,7 @@ async function saveStage({ commit, report }) {
     iphone,
     iosRun: iosAhead,
     files: [macApp, macApp.replace(/tgz$/, "json"), stagedApk, ...(iphone.ok ? [ipa] : [])],
-    // An upload that failed is made again by the publish step.
-    assets: [
-      ...wanted.filter((_, index) => uploads[index].ok),
-      ...(iosAhead ? [{ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp) }] : []),
-    ].map(({ tag, name }) => ({ tag, name })),
+    assets,
   });
   summary.push("- Built ahead: ready for `build it` with exactly these PRs.");
   return 0;
@@ -728,8 +742,10 @@ if (built("android")) {
 // 7 and 8 upload at the same time. A failure is one summary line and never fails the build.
 /** Runs one publish script and returns `{ ok, why }`, `why` being its last line. */
 async function publish(name, commandArgs, asset) {
-  const uploaded = staged?.assets.some((sent) => sent.name === asset) ? ["--uploaded"] : [];
-  const result = await build(name, "node", [...commandArgs, ...uploaded]);
+  const sent = staged
+    ? staged.assets.some((one) => one.name === asset)
+    : await uploads.get(asset)?.done;
+  const result = await build(name, "node", [...commandArgs, ...(sent ? ["--uploaded"] : [])]);
   const lastLine = readFileSync(result.logPath, "utf8").trim().split("\n").pop();
   return { ok: result.ok, why: `${lastLine}; see ${result.logPath}` };
 }
