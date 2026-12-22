@@ -27,6 +27,10 @@ on:
         required: false
         default: ""
         type: string
+      export:
+        required: false
+        default: ""
+        type: string
       test:
         description: "app test files to run on the commit instead of the timing"
         required: false
@@ -105,6 +109,7 @@ jobs:
       - run: bash /tmp/lab/build.sh
         env:
           VARIANTS: ${{ inputs.sha }}
+          EXPORT: ${{ inputs.export }}
       - run: bash /tmp/lab/run.sh
         env:
           VARIANTS: ${{ inputs.sha }}
