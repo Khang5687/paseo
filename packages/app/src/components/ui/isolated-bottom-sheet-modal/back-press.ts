@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { BackHandler, Platform } from "react-native";
 import type { BackPressSource } from "./visibility-tracker";
 
@@ -14,3 +15,19 @@ export const systemBackPress: BackPressSource = {
     return () => subscription.remove();
   },
 };
+
+/**
+ * Takes Android's Back while mounted and `active`, for a view that covers part of a screen without
+ * a modal. Of several, the one that became active last gets the press.
+ */
+export function useAndroidBackPress(active: boolean, onBack: () => void): void {
+  const onBackRef = useRef(onBack);
+  onBackRef.current = onBack;
+  useEffect(() => {
+    if (!active) return undefined;
+    return systemBackPress.subscribe(() => {
+      onBackRef.current();
+      return true;
+    });
+  }, [active]);
+}
