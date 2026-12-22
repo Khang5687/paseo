@@ -133,7 +133,10 @@ const app = bundleName.slice(0, -"main.jsbundle".length);
 const info = JSON.parse(
   execFileSync(
     "python3",
-    ["-c", "import json, plistlib, sys; json.dump(plistlib.load(sys.stdin.buffer), sys.stdout)"],
+    [
+      "-c",
+      "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
+    ],
     { input: readEntry(shell, `${app}Info.plist`), encoding: "utf8" },
   ),
 );

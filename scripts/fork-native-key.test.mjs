@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
@@ -11,6 +11,7 @@ describe("isNativeInput", () => {
     "packages/app/src/native/NativeThing.ts",
     "packages/app/index.ts",
     "packages/app/babel.config.js",
+    "packages/app/assets/images/editor-apps/zed.png",
     "packages/protocol/src/messages.ts",
     "packages/server/src/server/index.ts",
     "packages/desktop/native/mac/helper.swift",
@@ -50,6 +51,17 @@ describe("isNativeInput", () => {
     "a-new-file",
   ])("%s needs a full build", (file) => {
     expect(isNativeInput(file)).toBe(true);
+  });
+
+  test("every image the app config names needs a full build", () => {
+    const app = path.join(import.meta.dirname, "..", "packages", "app");
+    const config = readFileSync(path.join(app, "app.config.js"), "utf8");
+    const images = [...config.matchAll(/"\.\/(assets\/[^"]+)"/g)].map((match) => match[1]);
+    expect(images).toContain("assets/images/icon.png");
+    for (const image of images) {
+      const file = statSync(path.join(app, image)).isDirectory() ? `${image}/icon.json` : image;
+      expect(isNativeInput(`packages/app/${file}`), file).toBe(true);
+    }
   });
 });
 

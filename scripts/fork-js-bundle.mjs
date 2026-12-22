@@ -48,22 +48,29 @@ export function bundleApp({ root, platform, out, env, timer, log }) {
   const app = path.join(root, "packages/app");
   const resolve = createRequire(path.join(app, "package.json")).resolve;
   const assets = path.join(out, "assets");
-  const script = path.join(out, `${platform}.js`);
-  const bundle = path.join(out, `${platform}.hbc`);
+  // The names Gradle and Xcode use: the map's name ends up in the script, and the script's hash in
+  // the bytecode, so with these the result equals a full build's byte for byte.
+  const android = platform === "android";
+  const script = path.join(out, android ? "index.android.bundle" : "main.jsbundle");
+  const bundle = `${script}.hbc`;
   rmSync(out, { recursive: true, force: true });
   mkdirSync(assets, { recursive: true });
 
-  const run = (name, command, args, cwd = app) =>
+  const run = (name, command, args, extraEnv = {}) =>
     timer.run(name, () => {
       log(`${command} ${args.join(" ")}`);
-      const childEnv = { ...env, NODE_ENV: "production", TMPDIR: metroTmpDir(root) };
-      const done = spawnSync(command, args, { cwd, env: childEnv, stdio: ["ignore", 2, 2] });
+      const childEnv = {
+        ...env,
+        NODE_ENV: "production",
+        TMPDIR: metroTmpDir(root),
+        ...extraEnv,
+      };
+      const done = spawnSync(command, args, { cwd: app, env: childEnv, stdio: ["ignore", 2, 2] });
       if (done.status !== 0) throw new Error(`${name} failed (exit ${done.status})`);
     });
 
   // The arguments of BundleHermesCTask.kt and react-native-xcode.sh, without --reset-cache. Only
   // Gradle asks for source maps, and asking changes the bytecode, so only Android does here.
-  const android = platform === "android";
   run(`bundle ${platform}`, "npx", [
     "expo",
     "export:embed",
@@ -77,7 +84,7 @@ export function bundleApp({ root, platform, out, env, timer, log }) {
     script,
     "--assets-dest",
     assets,
-    ...(android ? ["--sourcemap-output", `${script}.map`] : []),
+    ...(android ? ["--sourcemap-output", `${script}.packager.map`] : []),
     "--minify",
     "false",
   ]);
@@ -85,16 +92,26 @@ export function bundleApp({ root, platform, out, env, timer, log }) {
     createRequire(resolve("react-native/package.json")).resolve("hermes-compiler/package.json"),
   );
   const host = process.platform === "darwin" ? "osx-bin" : "linux64-bin";
-  run(`hermes ${platform}`, path.join(hermes, "hermesc", host, "hermesc"), [
-    "-w",
-    "-emit-binary",
-    "-max-diagnostic-width=80",
-    "-O",
-    ...(android ? ["-output-source-map"] : []),
-    "-out",
-    bundle,
-    script,
-  ]);
+  // One thread for over a minute, the longest step of a JavaScript-only build. Letting malloc keep
+  // its memory saves about an eighth of it; the output is the same.
+  const keepMemory = ["top_pad=268435456", "trim_threshold=4294967296", "mmap_threshold=4294967296"]
+    .map((setting) => `glibc.malloc.${setting}`)
+    .join(":");
+  run(
+    `hermes ${platform}`,
+    path.join(hermes, "hermesc", host, "hermesc"),
+    [
+      "-w",
+      "-emit-binary",
+      "-max-diagnostic-width=80",
+      "-O",
+      ...(android ? ["-output-source-map"] : []),
+      "-out",
+      bundle,
+      script,
+    ],
+    { GLIBC_TUNABLES: keepMemory },
+  );
   run(`app.config ${platform}`, "node", [
     path.join(path.dirname(resolve("expo-constants/package.json")), "scripts/getAppConfig.js"),
     app,

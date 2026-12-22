@@ -20,6 +20,8 @@ const NOT_NATIVE_FOLDERS = [
   "fastlane/",
   "nix/",
   "packages/app/.eas/",
+  // The bundle step copies the images JavaScript loads. The Android build compares those by itself.
+  "packages/app/assets/",
   "packages/app/e2e/",
   "packages/app/gpui/",
   "packages/app/maestro/",
@@ -70,9 +72,16 @@ const NOT_NATIVE_FILES = new Set([
   "tsconfig.json",
   "vitest.config.ts",
 ]);
-// Files inside those folders that do shape the native app.
+// Files inside those folders that do shape the native app. The images are the ones app.config.js
+// names (icons, splash); fork-native-key.test.mjs fails when it names another.
 const NATIVE_FILES = new Set([
   ".github/workflows/fork-ios-ipa.yml",
+  "packages/app/assets/images/android-icon-foreground.png",
+  "packages/app/assets/images/android-icon-monochrome.png",
+  "packages/app/assets/images/favicon.png",
+  "packages/app/assets/images/icon.png",
+  "packages/app/assets/images/notification-icon.png",
+  "packages/app/assets/images/splash-icon.png",
   "scripts/fork-android-apk.mjs",
   "scripts/fork-android-r8.mjs",
   "scripts/postinstall-patches.mjs",
@@ -84,6 +93,8 @@ const NATIVE_LIBRARIES = [
   "packages/expo-two-way-audio/",
   "packages/react-native-enriched-markdown/",
 ];
+// The iOS app icon, a folder.
+const IOS_ICON = "packages/app/assets/images/Paseo.icon/";
 const TEST_OR_DOC = /(\.(test|spec)\.[cm]?[jt]sx?|\.md)$/;
 // Native code outside a native library is a surprise, so it counts wherever it sits. The desktop
 // app's own Mac files are the exception: they are in no phone app.
@@ -96,7 +107,7 @@ const CODEGEN_SPEC = /(^|\/)(Native[^/]+|[^/]+NativeComponent)\.[jt]sx?$/;
 
 /** Whether a change to `file` (a path from the repo root) can change the compiled phone app. */
 export function isNativeInput(file) {
-  if (NATIVE_FILES.has(file)) return true;
+  if (NATIVE_FILES.has(file) || file.startsWith(IOS_ICON)) return true;
   if (TEST_OR_DOC.test(file) || NOT_NATIVE_FILES.has(file)) return false;
   if (NATIVE_LIBRARIES.some((folder) => file.startsWith(folder))) {
     return CODEGEN_SPEC.test(file) || !/(\.tsx?|\/lib\/.+\.js(\.map)?)$/.test(file);

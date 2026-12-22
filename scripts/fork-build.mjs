@@ -294,8 +294,6 @@ for (const pr of prs) {
   merged.push(`#${pr} ${info.title}`);
   last = `#${pr}`;
 }
-if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
-for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
 // 5. The builds, defined here because they start during the check when GitHub runs it.
 const buildPlan = planBuilds({ freeGb: freeGb(), android: !args["no-android"] });
@@ -398,6 +396,8 @@ async function discardBuilds() {
     rmSync(file, { recursive: true, force: true });
   }
 }
+if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
+for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
 // 4. One check, then push. The e2e check runs on GitHub Actions (fork-check.yml, 8 shards) while
 // fork-prepare runs here for the builds in step 5; any reason it cannot run there falls back to the
