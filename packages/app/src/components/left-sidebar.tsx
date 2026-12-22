@@ -250,11 +250,11 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 
   const isDocked = leading.placement === "dock";
   const isOverlay = leading.placement === "overlay";
-  const isCompactSidebarOpen = usePanelStore(
-    (state) => isCompactLayout && isOverlay && selectPresentedMobilePanel(state) === "agent-list",
+  const isOverlayOpen = usePanelStore(
+    (state) => isOverlay && selectPresentedMobilePanel(state) === "agent-list",
   );
   useEffect(() => {
-    if (Platform.OS !== "android" || !isCompactSidebarOpen) {
+    if (Platform.OS !== "android" || !isOverlayOpen) {
       return;
     }
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -263,7 +263,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       return true;
     });
     return () => subscription.remove();
-  }, [closeSidebar, isCompactSidebarOpen]);
+  }, [closeSidebar, isOverlayOpen]);
   const hasDivision = isDocked && !leading.resizable;
   const viewportWidth = Math.max(
     0,

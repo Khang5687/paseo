@@ -13,6 +13,13 @@ Wide layouts reuse `agent-list` for the navigation overlay. When the left dock i
 yields its width, a touch swipe reveals the same sidebar over the workspace at the resolved sidebar
 width. The workspace does not move, and the saved dock preference does not change.
 
+A touch tablet below `TOUCH_LEADING_DOCK_MIN_WIDTH` (an upright iPad) never docks the list: docked,
+it would leave the chat 500 of 820 points. The rest of the layout stays wide. There, and on phones,
+the menu button and every other command that opens the list must move the panel target, not the dock
+preference, or the press shows nothing. Pass `useAgentListOverlays()` as `isCompact` to the
+`*AgentListForLayout` actions; `useIsCompactFormFactor()` is the wrong question for them. The rule
+reads the width, never the height, because a soft keyboard shortens an upright window.
+
 ## Ownership
 
 React/Zustand owns the durable intent:
