@@ -98,6 +98,27 @@ const noHermesMissingArrayMethod = {
   },
 };
 
+// StyleSheet members that react-native-web and Unistyles' types still have and React Native 0.86.3
+// does not: Libraries/StyleSheet/StyleSheetExports.js. Check that file again on an upgrade.
+const REACT_NATIVE_DROPPED_STYLES = new Set(["absoluteFillObject"]);
+
+export const NO_REACT_NATIVE_DROPPED_STYLE_MESSAGE =
+  "React Native has no StyleSheet.absoluteFillObject: spreading it adds nothing, so the view has " +
+  "no position or size on iOS and Android while types and web tests pass. Use " +
+  "...StyleSheet.absoluteFill.";
+
+const noReactNativeDroppedStyle = {
+  create(context) {
+    return {
+      MemberExpression(node) {
+        if (REACT_NATIVE_DROPPED_STYLES.has(staticMemberName(node))) {
+          context.report({ node: node.property, message: NO_REACT_NATIVE_DROPPED_STYLE_MESSAGE });
+        }
+      },
+    };
+  },
+};
+
 const SYNC_IO_MODULES = new Set(["fs", "node:fs", "child_process", "node:child_process"]);
 const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
 const ALWAYS_BANNED_TEMP_FS = new Set(["mkdtemp", "mkdtempSync", "rmdir", "rmdirSync"]);
@@ -975,6 +996,7 @@ export default {
   meta: { name: "paseo" },
   rules: {
     "no-hermes-missing-array-method": noHermesMissingArrayMethod,
+    "no-react-native-dropped-style": noReactNativeDroppedStyle,
     "no-raw-pid-liveness-assert": noRawPidLivenessAssert,
     "no-raw-pressable": noRawPressable,
     "no-raw-settings-row": noRawSettingsRow,

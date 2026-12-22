@@ -1538,16 +1538,17 @@
         "no-empty-pattern": "off"
       }
     },
-    // Code that runs on Hermes (iOS, Android): the app and the workspace packages it imports.
+    // Code that runs on the phone (iOS, Android): the app and the workspace packages it imports.
     {
       "files": [
         "packages/{app,client,expo-two-way-audio,highlight,plugin,protocol,relay}/**/*.{ts,tsx,js,jsx}"
       ],
       "rules": {
-        "paseo/no-hermes-missing-array-method": "error"
+        "paseo/no-hermes-missing-array-method": "error",
+        "paseo/no-react-native-dropped-style": "error"
       }
     },
-    // Web and Electron files, tests, and Node-side code (daemon, config, scripts) never reach Hermes.
+    // Web and Electron files, tests, and Node-side code (daemon, config, scripts) never reach the phone.
     {
       "files": [
         "**/*.{web,electron}.{ts,tsx}",
@@ -1558,7 +1559,8 @@
         "packages/plugin/src/server/**"
       ],
       "rules": {
-        "paseo/no-hermes-missing-array-method": "off"
+        "paseo/no-hermes-missing-array-method": "off",
+        "paseo/no-react-native-dropped-style": "off"
       }
     }
   ]
