@@ -4,6 +4,7 @@ import { Text, View, type PointerEvent, type ViewStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
+import CircleChevronRight from "lucide-react-native/icons/circle-chevron-right";
 import Folder from "lucide-react-native/icons/folder";
 import FolderGit2 from "lucide-react-native/icons/folder-git-2";
 import Hourglass from "lucide-react-native/icons/hourglass";
@@ -42,8 +43,7 @@ import { WorkspaceArchiveSaveBadge } from "@/components/sidebar/workspace-archiv
 import { SIDEBAR_ROW_TITLE_LINE } from "@/components/sidebar/sidebar-metrics";
 import { densityIconBox } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
-import { getStatusDotColor } from "@/utils/status-dot-color";
+import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_DOT_SIZE,
@@ -71,8 +71,12 @@ const needsInputColorMapping = (theme: Theme) => ({
   color: theme.colors.surface0,
   fill: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
 });
+const needsCommandColorMapping = (theme: Theme) => ({
+  color: theme.colors.surface0,
+  fill: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
+});
 const waitingColorMapping = (theme: Theme) => ({
-  color: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
+  color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
 });
 const checkedIconMapping = (theme: Theme) => ({
   color: theme.colors.accentForeground,
@@ -83,6 +87,7 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 
 const ThemedCheck = withUnistyles(Check);
 const ThemedCircleAlert = withUnistyles(CircleAlert);
+const ThemedCircleChevronRight = withUnistyles(CircleChevronRight);
 const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedPencilLine = withUnistyles(PencilLine);
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
@@ -180,7 +185,10 @@ export type SidebarWorkspaceRowSubject = Pick<
 > &
   // What a live workspace reports about its work; an archived one has none of it.
   Partial<
-    Pick<SidebarWorkspaceEntry, "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused">
+    Pick<
+      SidebarWorkspaceEntry,
+      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "commandsOnly"
+    >
   > &
   Partial<Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason">>;
 
@@ -223,6 +231,7 @@ function WorkspaceRowLeadingVisual({
         displayName={leadingProjectName}
         projectViewKey={workspace.projectViewKey}
         statusBucket={workspace.statusBucket}
+        commandsOnly={workspace.commandsOnly}
         backdrop={backdrop}
         hasUnsentDraft={hasUnsentDraft}
         loading={isLoading}
@@ -235,6 +244,7 @@ function WorkspaceRowLeadingVisual({
   return (
     <WorkspaceStatusIndicator
       bucket={workspace.statusBucket}
+      commandsOnly={workspace.commandsOnly}
       workspaceKind={workspace.workspaceKind}
       loading={isLoading}
       waiting={isWaiting}
@@ -534,6 +544,7 @@ function WorkspaceSelectionCheckbox({
 
 function WorkspaceStatusIndicator({
   bucket,
+  commandsOnly = false,
   workspaceKind,
   loading = false,
   waiting = false,
@@ -541,6 +552,8 @@ function WorkspaceStatusIndicator({
   hasUnsentDraft,
 }: {
   bucket: SidebarWorkspaceEntry["statusBucket"];
+  /** It waits on you only for commands: the command glyph and colour, not the question ones. */
+  commandsOnly?: boolean;
   workspaceKind: SidebarWorkspaceEntry["workspaceKind"];
   loading?: boolean;
   /** The working chat is blocked on a background job: an hourglass, not the moving ring. */
@@ -579,6 +592,17 @@ function WorkspaceStatusIndicator({
     return (
       <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-waiting">
         <StatusWaitingRing />
+      </View>
+    );
+  }
+
+  if (bucket === "needs_input" && commandsOnly) {
+    return (
+      <View style={styles.workspaceStatusDot} testID="workspace-status-indicator-needs_command">
+        <ThemedCircleChevronRight
+          size={STATUS_INDICATOR_ALERT_SIZE}
+          uniProps={needsCommandColorMapping}
+        />
       </View>
     );
   }
@@ -653,15 +677,18 @@ function NewAgentBadge({ testID }: { testID: string }) {
   );
 }
 
-function getStatusDotColorStyle(bucket: SidebarStateBucket) {
+function getStatusDotColorStyle(bucket: StatusDotBucket) {
   switch (bucket) {
     case "needs_input":
       return styles.statusDotNeedsInput;
+    case "needs_command":
+      return styles.statusDotNeedsCommand;
     case "failed":
       return styles.statusDotFailed;
     case "running":
-    case "waiting":
       return styles.statusDotRunning;
+    case "waiting":
+      return styles.statusDotWaiting;
     case "attention":
       return styles.statusDotAttention;
     case "done":
@@ -1116,8 +1143,8 @@ const styles = StyleSheet.create((theme) => ({
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,
     height: STATUS_INDICATOR_FILLED_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
-    // The signature color (purple by default, orange by setting), not the green accent.
-    backgroundColor: theme.colors.signature,
+    // The New main chat row of Dot colours (purple by default), not the green accent.
+    backgroundColor: theme.colors.statusDotNewChat,
   },
   workspaceBranchTextArchiving: {
     opacity: 0.45,
@@ -1126,12 +1153,20 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
     borderColor: theme.colors.surface0,
   },
+  statusDotNeedsCommand: {
+    backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
+    borderColor: theme.colors.surface0,
+  },
   statusDotFailed: {
     backgroundColor: getStatusDotColor({ theme, bucket: "failed" }) ?? undefined,
     borderColor: theme.colors.surface0,
   },
   statusDotRunning: {
     backgroundColor: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
+    borderColor: theme.colors.surface0,
+  },
+  statusDotWaiting: {
+    backgroundColor: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
     borderColor: theme.colors.surface0,
   },
   statusDotAttention: {

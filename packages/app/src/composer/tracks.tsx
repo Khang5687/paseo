@@ -39,12 +39,11 @@ import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { usePanelAwareHorizontalScrollGesture } from "@/mobile-panels/gestures";
-import { getStatusDotColor } from "@/utils/status-dot-color";
+import { getStatusDotColor, type StatusDotBucket } from "@/utils/status-dot-color";
 import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_FILLED_DOT_SIZE,
 } from "@/utils/status-indicator-geometry";
-import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import type { Theme } from "@/styles/theme";
 import { pillStyles } from "@/components/ui/pill";
 import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
@@ -54,7 +53,7 @@ const ThemedClock = withUnistyles(Clock);
 const ThemedHourglass = withUnistyles(Hourglass);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const waitingIconMapping = (theme: Theme) => ({
-  color: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
+  color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
 });
 
 /**
@@ -134,7 +133,7 @@ export function ComposerTrackBar({
 
 export interface ComposerTrackPillSegment {
   /** Leading mark — a dot, or the running ring. `null` draws the text on its own. */
-  bucket: SidebarStateBucket | null;
+  bucket: StatusDotBucket | null;
   /** Short enough to stay on one line alongside its siblings: "1 failed", "2/7 tasks", "3". */
   text: string;
   /**
@@ -505,7 +504,7 @@ export function ComposerTrackMark({
   scheduled = false,
   waiting = false,
 }: {
-  bucket: SidebarStateBucket | null;
+  bucket: StatusDotBucket | null;
   scheduled?: boolean;
   waiting?: boolean;
 }): ReactElement | null {
@@ -535,10 +534,12 @@ export function ComposerTrackMark({
   return <View style={dotColorStyle(bucket)} />;
 }
 
-function dotColorStyle(bucket: Exclude<SidebarStateBucket, "running" | "waiting">) {
+function dotColorStyle(bucket: Exclude<StatusDotBucket, "running" | "waiting">) {
   switch (bucket) {
     case "needs_input":
       return styles.dotNeedsInput;
+    case "needs_command":
+      return styles.dotNeedsCommand;
     case "failed":
       return styles.dotFailed;
     case "attention":
@@ -551,7 +552,7 @@ function dotColorStyle(bucket: Exclude<SidebarStateBucket, "running" | "waiting"
 const styles = StyleSheet.create((theme) => {
   // Colours come from the one bucket-to-colour map so the pill cannot drift from the status dots
   // everywhere else, and are baked into each variant so the style prop stays a stable object.
-  const statusDot = (bucket: Exclude<SidebarStateBucket, "running" | "waiting">) => ({
+  const statusDot = (bucket: Exclude<StatusDotBucket, "running" | "waiting">) => ({
     width: STATUS_INDICATOR_FILLED_DOT_SIZE,
     height: STATUS_INDICATOR_FILLED_DOT_SIZE,
     borderRadius: theme.borderRadius.full,
@@ -642,6 +643,7 @@ const styles = StyleSheet.create((theme) => {
       margin: -STATUS_RING_HALO_INSET,
     },
     dotNeedsInput: statusDot("needs_input"),
+    dotNeedsCommand: statusDot("needs_command"),
     dotFailed: statusDot("failed"),
     dotAttention: statusDot("attention"),
     dotDone: statusDot("done"),

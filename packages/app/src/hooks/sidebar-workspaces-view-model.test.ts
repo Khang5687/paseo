@@ -1414,7 +1414,7 @@ describe("deriveProjectStatus waiting", () => {
           agent({ id: "a2", workspaceId: "ws-2", status: "running", waitingOn: "" }),
         ]),
       ),
-    ).toEqual({ bucket: "running", waiting: true });
+    ).toEqual({ bucket: "running", waiting: true, commandsOnly: false });
   });
 
   it("keeps the working ring while any chat works on its own", () => {
@@ -1425,7 +1425,7 @@ describe("deriveProjectStatus waiting", () => {
           agent({ id: "a2", workspaceId: "ws-2", status: "running" }),
         ]),
       ),
-    ).toEqual({ bucket: "running", waiting: false });
+    ).toEqual({ bucket: "running", waiting: false, commandsOnly: false });
   });
 
   it("is not waiting when a more urgent status wins", () => {
@@ -1444,7 +1444,27 @@ describe("deriveProjectStatus waiting", () => {
           }),
         },
       }),
-    ).toEqual({ bucket: "needs_input", waiting: false });
+    ).toEqual({ bucket: "needs_input", waiting: false, commandsOnly: false });
+  });
+
+  it("takes the command colour only when every asking chat waits on commands alone", () => {
+    const asking = (secondCommandsOnly: boolean): ProjectStatusInput => ({
+      workspaces: [
+        workspacePlacement({ workspaceId: "ws-1" }),
+        workspacePlacement({ workspaceId: "ws-2" }),
+      ],
+      sessions: {
+        srv: sessionWith({
+          workspaces: [
+            { ...projectWorkspace("ws-1", "needs_input"), commandsOnly: true },
+            { ...projectWorkspace("ws-2", "needs_input"), commandsOnly: secondCommandsOnly },
+          ],
+        }),
+      },
+    });
+
+    expect(deriveProjectStatus(asking(true)).commandsOnly).toBe(true);
+    expect(deriveProjectStatus(asking(false)).commandsOnly).toBe(false);
   });
 });
 
@@ -1459,6 +1479,7 @@ describe("countProjectWorkspaceStatuses", () => {
           workspacePlacement({ serverId: "srv", workspaceId: "ws-4" }),
           workspacePlacement({ serverId: "srv", workspaceId: "ws-5" }),
           workspacePlacement({ serverId: "srv", workspaceId: "ws-6" }),
+          workspacePlacement({ serverId: "srv", workspaceId: "ws-7" }),
           workspacePlacement({ serverId: "other", workspaceId: "ws-9" }),
         ],
         sessions: {
@@ -1471,12 +1492,14 @@ describe("countProjectWorkspaceStatuses", () => {
               projectWorkspace("ws-5", "done"),
               // Its turn ended and only a subagent runs: waiting, not working.
               projectWorkspace("ws-6", "waiting"),
+              // Asks only for a C-number command to be run: its own count and colour.
+              { ...projectWorkspace("ws-7", "needs_input"), commandsOnly: true },
             ],
           }),
           other: sessionWith({ workspaces: [projectWorkspace("ws-9", "needs_input")] }),
         },
       }),
-    ).toEqual({ needsInput: 2, failed: 1, attention: 1, running: 1, waiting: 1 });
+    ).toEqual({ needsInput: 2, command: 1, failed: 1, attention: 1, running: 1, waiting: 1 });
   });
 });
 
@@ -1709,13 +1732,13 @@ it("prepends newly discovered manual workspaces without dropping filtered saved 
 });
 
 describe("sameProjectStatusCounts", () => {
-  const base = { needsInput: 0, failed: 0, attention: 0, running: 1, waiting: 0 };
+  const base = { needsInput: 0, command: 0, failed: 0, attention: 0, running: 1, waiting: 0 };
 
   it("treats equal counts as the same", () => {
     expect(sameProjectStatusCounts(base, { ...base })).toBe(true);
   });
 
-  it.each(["needsInput", "failed", "attention", "running", "waiting"] as const)(
+  it.each(["needsInput", "command", "failed", "attention", "running", "waiting"] as const)(
     "sees a change in only %s",
     (key) => {
       expect(sameProjectStatusCounts(base, { ...base, [key]: base[key] + 1 })).toBe(false);

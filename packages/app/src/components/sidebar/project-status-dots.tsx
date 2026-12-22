@@ -78,6 +78,8 @@ function PlainDot({ dot, testID }: { dot: ProjectStatusDot; testID?: string }) {
   switch (dot) {
     case "needs_input":
       return <View style={[styles.dot, styles.needsInput]} testID={testID} />;
+    case "needs_command":
+      return <View style={[styles.dot, styles.needsCommand]} testID={testID} />;
     case "failed":
       return <View style={[styles.dot, styles.failed]} testID={testID} />;
     case "attention":
@@ -151,6 +153,7 @@ function BlinkingDot() {
 
 const PROJECT_STATUS_ORDER: ReadonlyArray<[ProjectStatusDot, keyof ProjectStatusCounts]> = [
   ["needs_input", "needsInput"],
+  ["needs_command", "command"],
   ["failed", "failed"],
   ["attention", "attention"],
   ["running", "running"],
@@ -159,6 +162,7 @@ const PROJECT_STATUS_ORDER: ReadonlyArray<[ProjectStatusDot, keyof ProjectStatus
 
 const DOT_BY_KIND: Record<keyof ProjectStatusCounts, ProjectStatusDot> = {
   needsInput: "needs_input",
+  command: "needs_command",
   failed: "failed",
   attention: "attention",
   running: "running",
@@ -188,6 +192,7 @@ export function ProjectStatusCountList({ counts }: { counts: ProjectStatusCounts
 
 const STATUS_LABEL_KEYS: Record<ProjectStatusDot, string> = {
   needs_input: "sidebar.projectStrip.statusAsking",
+  needs_command: "sidebar.projectStrip.statusCommand",
   failed: "sidebar.projectStrip.statusFailed",
   attention: "sidebar.projectStrip.statusDone",
   running: "sidebar.projectStrip.statusWorking",
@@ -225,18 +230,22 @@ const styles = StyleSheet.create((theme) => ({
     height: DOT_SIZE,
     borderRadius: DOT_SIZE / 2,
   },
-  // The one signature color every needs_input mark uses (getStatusDotColor).
+  // Every colour comes from the one bucket-to-colour map, so Settings > Appearance > Dot colours
+  // repaints these with the sidebar rows.
   needsInput: {
     backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
   },
+  needsCommand: {
+    backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
+  },
   failed: {
-    backgroundColor: theme.colors.statusDotDanger,
+    backgroundColor: getStatusDotColor({ theme, bucket: "failed" }) ?? undefined,
   },
   attention: {
-    backgroundColor: theme.colors.statusDotSuccess,
+    backgroundColor: getStatusDotColor({ theme, bucket: "attention" }) ?? undefined,
   },
   running: {
-    backgroundColor: theme.colors.statusDotRunning,
+    backgroundColor: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
   },
   waiting: {
     width: WAITING_RING_SIZE,

@@ -32,7 +32,7 @@ import {
   phoneFloatingControlsInsets,
   type PhoneMoreActions,
 } from "./internal/floating-controls";
-import { PhoneButtonsSheet } from "./internal/buttons-sheet";
+import { SidebarNavButtonsSheet } from "@/components/sidebar/nav-buttons-sheet";
 import { PhoneIconRow } from "./internal/icon-row";
 
 export type { PhoneMoreActions };
@@ -101,7 +101,7 @@ export const PhoneSidebarChrome = memo(function PhoneSidebarChrome({
             bottomSafeArea={safeArea.bottom}
             scrimOverhang={isDefaultSidebarView ? undefined : 0}
           />
-          <PhoneButtonsSheet places={choosable} setVisible={setVisible} />
+          <SidebarNavButtonsSheet places={choosable} setVisible={setVisible} />
         </>
       ) : null}
     </UsageSidebarRoot>

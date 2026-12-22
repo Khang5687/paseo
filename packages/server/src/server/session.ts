@@ -1,6 +1,6 @@
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
-import { todoRunMessageText } from "./todo-run-message.js";
+import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
 import { DiffSession } from "./diff/index.js";
 import pLimit from "p-limit";
@@ -85,6 +85,7 @@ import {
   serializeAgentStreamEvent,
   type AgentSnapshotPayload,
   type AgentAttachment,
+  type AgentTodoRunResult,
   type FirstAgentContext,
   type QueuedProviderSwitch,
   type SessionInboundMessage,
@@ -4544,6 +4545,8 @@ export class Session {
         return this.handleAgentTodoDoneRequest(msg);
       case "agent.todo.ran.request":
         return this.handleAgentTodoRanRequest(msg);
+      case "agent.run_result.drop.request":
+        return this.handleAgentRunResultDropRequest(msg);
       case "agent.permission.draft.set.request":
         return this.handleAgentPermissionDraftSetRequest(msg);
       default:
@@ -12818,7 +12821,8 @@ export class Session {
 
   /**
    * A Run of a to-do's command ended. Exit 0 ticks the to-do off like Done; another code stays on
-   * its row. Either way the chat hears `ran C19, exit <n>` with the end of the output, once per run.
+   * its row. Either way nothing is sent now: the result waits on the chat as a chip and goes with
+   * the owner's next message (owner decisions Q606, Q607), once per run.
    */
   private async handleAgentTodoRanRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.ran.request" }>,
@@ -12845,10 +12849,35 @@ export class Session {
         respond(agentId, false, false, null);
         return;
       }
-      await this.queueTodoMessage(agentId, todoRunMessageText(msg));
+      await this.agentManager.addRunResult(agentId, todoRunResult(msg, new Date().toISOString()));
       respond(agentId, true, result.kind === "ticked", null);
     } catch (error) {
       respond(agentId, false, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** The owner dropped a waiting run result (its chip's ✕); every device loses the chip. */
+  private async handleAgentRunResultDropRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.run_result.drop.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, dropped: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.run_result.drop.response",
+        payload: { requestId: msg.requestId, agentId, runId: msg.runId, dropped, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    try {
+      respond(
+        resolved.agentId,
+        await this.agentManager.dropRunResult(resolved.agentId, msg.runId),
+        null,
+      );
+    } catch (error) {
+      respond(resolved.agentId, false, error instanceof Error ? error.message : String(error));
     }
   }
 
@@ -13146,6 +13175,9 @@ export class Session {
       return;
     }
 
+    // The run results waiting on the chat go with the owner's message (owner decision Q606).
+    // Taken only once the message is admitted, so a retried request cannot take them twice.
+    let carriedRunResults: AgentTodoRunResult[] = [];
     try {
       const agentId = resolved.agentId;
       // An empty id names nothing, the same as no id.
@@ -13192,6 +13224,7 @@ export class Session {
         if (msg.sourceAgentId) return;
         await this.prepareAgentMessage(agentId, msg.text);
         await this.resumePausedForOwner(agentId);
+        carriedRunResults = await this.agentManager.takeRunResults(agentId);
       };
       const enqueue = async () => {
         await prepareOwnerMessage();
@@ -13199,7 +13232,7 @@ export class Session {
           recipientId: agentId,
           messageId,
           fingerprint,
-          text: msg.text,
+          text: withRunResults(msg.text, carriedRunResults),
           attachments,
           attachmentRefs,
           ...(author ? { author } : {}),
@@ -13232,8 +13265,8 @@ export class Session {
           agentManager: this.agentManager,
           agentStorage: this.agentStorage,
           agentId,
-          prompt,
-          text: msg.text,
+          prompt: promptWithRunResults(prompt, carriedRunResults),
+          text: withRunResults(msg.text, carriedRunResults),
           attachments,
           attachmentRefs,
           ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
@@ -13299,6 +13332,12 @@ export class Session {
         },
       });
     } catch (error) {
+      // The message did not go, so its run results wait for the next one.
+      await this.agentManager
+        .restoreRunResults(resolved.agentId, carriedRunResults)
+        .catch((restoreError) =>
+          this.sessionLogger.warn({ err: restoreError }, "agent.run_results.restore_failed"),
+        );
       if (this.delivery.requestSignal.aborted) return;
       this.handleAgentRunError(resolved.agentId, error, "Failed to send agent message");
       this.emit({

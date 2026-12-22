@@ -44,6 +44,7 @@ import type {
   ProjectPlacementPayload,
   AgentOpenQuestion,
   AgentOwnerTodo,
+  AgentTodoRunResult,
   ServerCapabilities,
   WorkspaceDescriptorPayload,
   WorkspaceProjectDescriptorPayload,
@@ -126,6 +127,8 @@ export interface Agent {
   openQuestions?: AgentOpenQuestion[];
   /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
   ownerTodos?: AgentOwnerTodo[];
+  /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */
+  runResults?: AgentTodoRunResult[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
   /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
@@ -171,6 +174,8 @@ export interface WorkspaceDescriptor {
   waitingOn?: number;
   /** The active heartbeats on the workspace's agents. Absent from older daemons. */
   heartbeatCount?: number;
+  /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
+  commandsOnly?: boolean;
   archivingAt: string | null;
   /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
   archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
@@ -253,6 +258,7 @@ export function normalizeWorkspaceDescriptor(
     runningSubagentCount: payload.runningSubagentCount,
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
+    commandsOnly: payload.commandsOnly,
     archivingAt: payload.archivingAt ?? null,
     ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,

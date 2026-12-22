@@ -1,6 +1,7 @@
 import type { PluginBadge } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { bySizing } from "@/components/ui/control-geometry";
 
 /** Counts past this show as "99+". */
 const MAX_COUNT = 99;
@@ -100,15 +101,17 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 2,
     borderColor: theme.colors.surfaceSidebar,
   },
-  // A 20pt glyph centred in a 44pt frame spans 12 to 32. The dot's centre lands just off the
-  // glyph's top right corner; the wider count pill sits a little further out, over less of it.
+  // Touch: a 20pt glyph centred in a 44pt frame spans 12 to 32. The dot's centre lands just off
+  // the glyph's top right corner; the wider count pill sits a little further out, over less of
+  // it. Pointer: a 16pt glyph in a 26pt frame spans 5 to 21, too small to hold the badge, so both
+  // shapes centre on the glyph's corner and hang outside the frame.
   glyphDot: {
-    top: 6,
-    right: 6,
+    top: bySizing({ touch: 6, pointer: -1 }),
+    right: bySizing({ touch: 6, pointer: -1 }),
   },
   glyphPill: {
-    top: 1,
-    right: 0,
+    top: bySizing({ touch: 1, pointer: -6 }),
+    right: bySizing({ touch: 0, pointer: -6 }),
   },
   count: {
     color: theme.colors.palette.white,

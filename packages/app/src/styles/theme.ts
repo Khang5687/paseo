@@ -114,17 +114,51 @@ export const baseColors = {
   },
 } as const;
 
-// The app's signature color: every mark that is purple today (asks-you status dots, the Needs
-// you count, the footer pill dot, the New main-agent dot, the composer feature highlight) paints
-// `theme.colors.signature`. Purple is the default; Settings > Appearance > Highlight color swaps
-// it for orange through `applyAppearance`. Orange is 600, not 500: 500 is 2.8:1 on white, 600
-// keeps 3.5:1 on light and 4.9:1 on dark.
-export const SIGNATURE_COLORS = {
-  purple: baseColors.purple[500],
-  orange: baseColors.orange[600],
+// The eight colours a dot can take (Settings > Appearance > Dot colours), one value per scheme.
+// Green, red, amber and blue are the status dot band below, so a default dot looks exactly as it
+// did before the setting. Purple is the old signature purple on both schemes. Orange is 600 on
+// both: 500 is 2.8:1 on white, 600 keeps 3.5:1 on light and 4.9:1 on dark, and it is the value
+// the old Highlight "Orange" choice painted. Teal and pink are Tailwind 600 (light) and 400 (dark).
+export const DOT_COLOR_SWATCHES = {
+  purple: { light: baseColors.purple[500], dark: baseColors.purple[500] },
+  pink: { light: "#db2777", dark: "#f472b6" },
+  red: { light: "#f12e2f", dark: "#f7796d" },
+  orange: { light: baseColors.orange[600], dark: baseColors.orange[600] },
+  amber: { light: "#b37824", dark: "#db932e" },
+  green: { light: "#299f51", dark: "#35c264" },
+  teal: { light: "#0d9488", dark: "#2dd4bf" },
+  blue: { light: "#268ae0", dark: "#5caaf6" },
 } as const;
-export type SignatureColorName = keyof typeof SIGNATURE_COLORS;
-export const DEFAULT_SIGNATURE_COLOR: SignatureColorName = "purple";
+export type DotColorName = keyof typeof DOT_COLOR_SWATCHES;
+export const DOT_COLOR_NAMES = Object.keys(DOT_COLOR_SWATCHES) as DotColorName[];
+
+// One row per kind of dot in Settings > Appearance > Dot colours (owner decisions Q604, Q605).
+// Each kind paints one theme token, so components keep reading tokens and never the setting:
+//   asksYou -> signature (questions, permissions, the Needs you count; was the Highlight setting)
+//   command -> statusDotCommand (a C-number command waits on you)
+//   working -> statusDotRunning, waiting -> statusDotWaiting (waits on subagents or jobs)
+//   done -> statusDotSuccess (done, not read), failed -> statusDotDanger
+//   newChat -> statusDotNewChat (a new main chat you have not opened)
+export const DOT_COLOR_KINDS = [
+  "asksYou",
+  "command",
+  "working",
+  "waiting",
+  "done",
+  "failed",
+  "newChat",
+] as const;
+export type DotColorKind = (typeof DOT_COLOR_KINDS)[number];
+export type DotColors = Record<DotColorKind, DotColorName>;
+export const DEFAULT_DOT_COLORS: DotColors = {
+  asksYou: "purple",
+  command: "teal",
+  working: "blue",
+  waiting: "blue",
+  done: "green",
+  failed: "red",
+  newChat: "purple",
+};
 
 // Diff colors — the +/- inside a diff view, where the color *is* the signal and has to
 // survive being scanned line by line, so it stays saturated. Light uses muted tones, dark
@@ -220,22 +254,32 @@ const darkStatusTints = statusTints(darkStatusColors, "29"); // 16%
 // at hue 250, clear of
 // identity-colors' blue at 256.6 so a blue host badge and a working dot on the same row do not
 // read as related.
+//
+// The Dot colours setting repaints every token below but statusDotWarning (`applyAppearance`);
+// these are the defaults it starts from (`DEFAULT_DOT_COLORS`). Host connection dots read the
+// success and danger tokens too, so they follow the Done and Failed rows.
 const lightStatusDotColors = {
   // L=0.62, chroma 90% of gamut max
-  statusDotSuccess: "#299f51",
-  statusDotDanger: "#f12e2f",
+  statusDotSuccess: DOT_COLOR_SWATCHES.green.light as string,
+  statusDotDanger: DOT_COLOR_SWATCHES.red.light as string,
   statusDotWarning: "#b37824",
-  statusDotRunning: "#268ae0",
-  signature: SIGNATURE_COLORS.purple as string,
+  statusDotRunning: DOT_COLOR_SWATCHES.blue.light as string,
+  statusDotWaiting: DOT_COLOR_SWATCHES.blue.light as string,
+  statusDotCommand: DOT_COLOR_SWATCHES.teal.light as string,
+  statusDotNewChat: DOT_COLOR_SWATCHES.purple.light as string,
+  signature: DOT_COLOR_SWATCHES.purple.light as string,
 };
 
 const darkStatusDotColors = {
   // L=0.72, chroma 90% of gamut max
-  statusDotSuccess: "#35c264",
-  statusDotDanger: "#f7796d",
+  statusDotSuccess: DOT_COLOR_SWATCHES.green.dark as string,
+  statusDotDanger: DOT_COLOR_SWATCHES.red.dark as string,
   statusDotWarning: "#db932e",
-  statusDotRunning: "#5caaf6",
-  signature: SIGNATURE_COLORS.purple as string,
+  statusDotRunning: DOT_COLOR_SWATCHES.blue.dark as string,
+  statusDotWaiting: DOT_COLOR_SWATCHES.blue.dark as string,
+  statusDotCommand: DOT_COLOR_SWATCHES.teal.dark as string,
+  statusDotNewChat: DOT_COLOR_SWATCHES.purple.dark as string,
+  signature: DOT_COLOR_SWATCHES.purple.dark as string,
 };
 
 export interface LightThemeConfig {

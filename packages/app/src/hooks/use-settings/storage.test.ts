@@ -25,7 +25,7 @@ import {
   DEFAULT_SIDEBAR_ROW_ITEMS,
   SIDEBAR_ROW_ITEMS,
 } from "@/components/sidebar/display-preferences/row-items";
-import { DEFAULT_CONTENT_MAX_WIDTH, THEME_OPTIONS } from "@/styles/theme";
+import { DEFAULT_CONTENT_MAX_WIDTH, DEFAULT_DOT_COLORS, THEME_OPTIONS } from "@/styles/theme";
 
 const LEGACY_SETTINGS_KEY = "@paseo:settings";
 
@@ -190,6 +190,43 @@ describe("loadAppSettingsFromStorage", () => {
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "{}")).not.toHaveProperty(
       "needsWrite",
     );
+  });
+
+  it("moves the old Highlight colour into the Asks you dot colour and drops the old field", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ signatureColor: "orange" }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, asksYou: "orange" });
+    const stored = JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "{}");
+    expect(stored.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, asksYou: "orange" });
+    expect(stored).not.toHaveProperty("signatureColor");
+  });
+
+  it("keeps saved dot colours over an old Highlight value, and mends an unknown colour", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({
+          signatureColor: "orange",
+          dotColors: { ...DEFAULT_DOT_COLORS, command: "pink", failed: "chartreuse" },
+        }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, command: "pink" });
+  });
+
+  it("defaults dot colours to teal commands and purple questions", async () => {
+    const result = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(result.dotColors.command).toBe("teal");
+    expect(result.dotColors.asksYou).toBe("purple");
   });
 
   it("keeps an explicit services choice over the legacy scripts fallback", async () => {

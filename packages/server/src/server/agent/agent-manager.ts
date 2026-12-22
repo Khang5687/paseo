@@ -126,7 +126,12 @@ import {
   type QuestionChatStep,
 } from "./text-questions.js";
 import { applyReplyTodos, markTodoDone, recordTodoRun, type TodoRunResult } from "./owner-todos.js";
-import type { AgentOpenQuestion, AgentOwnerTodo, AgentQuestionAnswer } from "../messages.js";
+import type {
+  AgentOpenQuestion,
+  AgentOwnerTodo,
+  AgentQuestionAnswer,
+  AgentTodoRunResult,
+} from "../messages.js";
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
@@ -219,6 +224,8 @@ import {
   toAgentPersistenceHandle,
 } from "../persistence-hooks.js";
 
+/** Run results a chat keeps waiting for the owner's next message; the oldest go first. */
+const MAX_WAITING_RUN_RESULTS = 20;
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
 const FORCE_INTERRUPT_MIN_ELAPSED_MS = 2_000;
@@ -467,6 +474,7 @@ interface ResumeAgentOptions {
   openQuestions?: AgentOpenQuestion[];
   ownerTodos?: AgentOwnerTodo[];
   ownerTodosDone?: string[];
+  runResults?: AgentTodoRunResult[];
   internal?: boolean;
   approveProjectResources?: boolean;
 }
@@ -1044,6 +1052,7 @@ interface ManagedAgentBase {
   ownerTodos?: AgentOwnerTodo[];
   /** Normalized words of to-dos the owner ticked off, so a later reply cannot bring them back. */
   ownerTodosDone?: string[];
+  runResults?: AgentTodoRunResult[];
   /** "3 of 7 steps" from the newest `todo` timeline item. Memory only; absent when none. */
   todoProgress?: TodoProgress;
   /** Plugin-owned data. Paseo persists and forwards it and never reads a key. */
@@ -3115,6 +3124,7 @@ export class AgentManager {
             openQuestions: record.openQuestions,
             ownerTodos: record.ownerTodos,
             ownerTodosDone: record.ownerTodosDone,
+            runResults: record.runResults,
             hiddenFromAgents: record.hiddenFromAgents,
             ownerDrafts: record.ownerDrafts,
             storedRuntimeInfo: record.runtimeInfo,
@@ -4048,6 +4058,7 @@ export class AgentManager {
         openQuestions: existing.openQuestions,
         ownerTodos: existing.ownerTodos,
         ownerTodosDone: existing.ownerTodosDone,
+        runResults: existing.runResults,
         restoring: true,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4780,6 +4791,7 @@ export class AgentManager {
         openQuestions: record.openQuestions,
         ownerTodos: record.ownerTodos,
         ownerTodosDone: record.ownerTodosDone,
+        runResults: record.runResults,
         background: record.background,
         labels: record.labels,
         metadata: record.metadata,
@@ -5490,6 +5502,82 @@ export class AgentManager {
     return this.changeOwnerTodos(agentId, (todos, done) =>
       recordTodoRun(todos, done, { ...run, at }),
     );
+  }
+
+  /**
+   * Keeps a finished to-do Run on the chat until the owner's next message
+   * (`features.runResultChips`), so every device shows its chip. The newest
+   * `MAX_WAITING_RUN_RESULTS` stay. False when the chat is gone or the run is already there.
+   */
+  async addRunResult(agentId: string, result: AgentTodoRunResult): Promise<boolean> {
+    const changed = await this.changeRunResults(agentId, (results) =>
+      results.some((entry) => entry.id === result.id)
+        ? null
+        : [...results, result].slice(-MAX_WAITING_RUN_RESULTS),
+    );
+    return changed !== null;
+  }
+
+  /** Drops one waiting run result on every device (its chip's ✕). False when it no longer waits. */
+  async dropRunResult(agentId: string, runId: string): Promise<boolean> {
+    const changed = await this.changeRunResults(agentId, (results) =>
+      results.some((entry) => entry.id === runId)
+        ? results.filter((entry) => entry.id !== runId)
+        : null,
+    );
+    return changed !== null;
+  }
+
+  /**
+   * Takes every waiting run result for the owner's message that carries them, oldest first, and
+   * clears them on every device. A send that then fails gives them back (`restoreRunResults`).
+   */
+  async takeRunResults(agentId: string): Promise<AgentTodoRunResult[]> {
+    let taken: AgentTodoRunResult[] = [];
+    await this.changeRunResults(agentId, (results) => {
+      if (results.length === 0) return null;
+      taken = results;
+      return [];
+    });
+    return taken;
+  }
+
+  /** Puts taken results back ahead of any that arrived since, after a send failed. */
+  async restoreRunResults(agentId: string, taken: readonly AgentTodoRunResult[]): Promise<void> {
+    if (taken.length === 0) return;
+    await this.changeRunResults(agentId, (results) => [
+      ...taken.filter((entry) => !results.some((other) => other.id === entry.id)),
+      ...results,
+    ]);
+  }
+
+  /** Applies one change to an agent's waiting run results, live or stored, and sends them everywhere. */
+  private async changeRunResults(
+    agentId: string,
+    change: (results: AgentTodoRunResult[]) => AgentTodoRunResult[] | null,
+  ): Promise<AgentTodoRunResult[] | null> {
+    const liveAgent = this.agents.get(agentId);
+    if (liveAgent) {
+      const changed = change(liveAgent.runResults ?? []);
+      if (!changed) return null;
+      liveAgent.runResults = changed.length > 0 ? changed : undefined;
+      await this.persistSnapshot(liveAgent);
+      this.emitState(liveAgent, { persist: false });
+      return changed;
+    }
+
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return null;
+    const changed = change(record.runResults ?? []);
+    if (!changed) return null;
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      runResults: changed.length > 0 ? changed : undefined,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentState(nextRecord);
+    return changed;
   }
 
   /** Applies one change to an agent's to-dos, live or stored, and sends the new list everywhere. */
@@ -8048,6 +8136,7 @@ export class AgentManager {
       openQuestions?: AgentOpenQuestion[];
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
+      runResults?: AgentTodoRunResult[];
       /**
        * Bringing a known agent back, rather than starting a new one. Its timestamps and
        * attention come from what was already recorded, and installing the session is not
@@ -8384,6 +8473,7 @@ export class AgentManager {
           openQuestions?: AgentOpenQuestion[];
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
+          runResults?: AgentTodoRunResult[];
           launchEnv?: Record<string, string>;
         }
       | undefined;
@@ -8438,6 +8528,7 @@ export class AgentManager {
       openQuestions: options.openQuestions,
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,
+      runResults: options.runResults,
     } as ActiveManagedAgent;
   }
 
