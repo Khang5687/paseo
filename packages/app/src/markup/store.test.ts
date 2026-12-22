@@ -15,6 +15,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import {
   findBeforeShot,
   keepNewest,
+  nextPinNumber,
   rememberMarkedPhoto,
   selectNumberedPhotos,
   useMarkupStore,
@@ -61,6 +62,8 @@ describe("marked photos", () => {
     expect(useMarkupStore.getState().photos.v2?.numbered.map((entry) => entry.number)).toEqual([
       1, 2,
     ]);
+    expect(nextPinNumber("v2")).toBe(3);
+    expect(nextPinNumber("cropped")).toBe(1);
   });
 
   it("lists only the message's photos that have numbers, in message order", () => {
@@ -97,6 +100,18 @@ describe("findBeforeShot", () => {
     );
     expect(findBeforeShot(photos, { serverId: "s", agentId: "a", postedAt: 400 })?.photo.id).toBe(
       "late",
+    );
+  });
+
+  it("never compares a new picture with a sketch on a blank page", () => {
+    rememberMarkedPhoto({ photo: photo("shot"), numbered: [], marked: true });
+    rememberMarkedPhoto({ photo: photo("sketch"), numbered: [], marked: true, sketch: true });
+    const store = useMarkupStore.getState();
+    store.markSent({ serverId: "s", agentId: "a", at: 100, imageIds: ["shot"] });
+    store.markSent({ serverId: "s", agentId: "a", at: 200, imageIds: ["sketch"] });
+    const kept = useMarkupStore.getState().photos;
+    expect(findBeforeShot(kept, { serverId: "s", agentId: "a", postedAt: 300 })?.photo.id).toBe(
+      "shot",
     );
   });
 

@@ -29,6 +29,8 @@ export interface MarkedPhoto {
   photo: AttachmentMetadata;
   numbered: NumberedEntry[];
   markedAt: number;
+  /** Drawn on a blank page, so it is nothing to compare a new picture with. */
+  sketch?: boolean;
   sent?: MarkedPhotoSend;
 }
 
@@ -37,6 +39,7 @@ const MarkedPhotoSchema = z.strictObject({
   photo: AttachmentMetadataSchema,
   numbered: z.array(NumberedEntrySchema),
   markedAt: z.number(),
+  sketch: z.boolean().optional(),
   sent: z.strictObject({ serverId: z.string(), agentId: z.string(), at: z.number() }).optional(),
 });
 const PersistedSchema = z.strictObject({
@@ -45,7 +48,7 @@ const PersistedSchema = z.strictObject({
 
 interface MarkupState {
   photos: Record<string, MarkedPhoto>;
-  recordMarked: (input: { photo: AttachmentMetadata; numbered: NumberedEntry[] }) => void;
+  recordMarked: (input: Omit<MarkedPhoto, "markedAt" | "sent">) => void;
   /** Called with every sent message's images; only the marked ones are kept. */
   markSent: (input: MarkedPhotoSend & { imageIds: readonly string[] }) => void;
 }
@@ -64,10 +67,10 @@ export const useMarkupStore = create<MarkupState>()(
   persist(
     (set) => ({
       photos: {},
-      recordMarked: ({ photo, numbered }) =>
+      recordMarked: (marked) =>
         set((state) => ({
           photos: keepNewest(
-            { ...state.photos, [photo.id]: { photo, numbered, markedAt: Date.now() } },
+            { ...state.photos, [marked.photo.id]: { ...marked, markedAt: Date.now() } },
             MAX_MARKED_PHOTOS,
           ),
         })),
@@ -102,6 +105,7 @@ export function rememberMarkedPhoto(input: {
   photo: AttachmentMetadata;
   numbered: NumberedEntry[];
   marked: boolean;
+  sketch?: boolean;
 }): void {
   const store = useMarkupStore.getState();
   const earlier = input.from ? store.photos[input.from] : undefined;
@@ -109,7 +113,17 @@ export function rememberMarkedPhoto(input: {
   store.recordMarked({
     photo: input.photo,
     numbered: [...(earlier?.numbered ?? []), ...input.numbered],
+    ...(input.sketch ? { sketch: true } : {}),
   });
+}
+
+/**
+ * The number the next pin on a photo gets: one past the numbers drawn into it already. Read from
+ * the kept photos, so a draft photo edited after an app restart does not get a second pin 1.
+ */
+export function nextPinNumber(photoId: string): number {
+  const earlier = useMarkupStore.getState().photos[photoId]?.numbered ?? [];
+  return earlier.reduce((next, { number }) => Math.max(next, number + 1), 1);
 }
 
 /** The marked photos among a message's images that carry numbered marks, in image order. */
@@ -127,7 +141,7 @@ export function selectNumberedPhotos(
 
 /**
  * The before shot for a picture an agent posted at `postedAt`: the newest marked photo sent to
- * that chat before then. Null when the chat has none.
+ * that chat before then, sketches on a blank page left out. Null when the chat has none.
  */
 export function findBeforeShot(
   photos: Record<string, MarkedPhoto>,
@@ -136,6 +150,7 @@ export function findBeforeShot(
   let best: MarkedPhoto | null = null;
   for (const marked of Object.values(photos)) {
     const sent = marked.sent;
+    if (marked.sketch) continue;
     if (!sent || sent.serverId !== input.serverId || sent.agentId !== input.agentId) continue;
     if (sent.at > input.postedAt) continue;
     if (!best || sent.at > (best.sent?.at ?? 0)) best = marked;

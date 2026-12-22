@@ -1354,13 +1354,13 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const showMeChip = useShowMeChip({ serverId, agentId, enabled: hasAgentComposer });
   const composerChips = useMemo(
     () =>
-      showMeChip && draftHistoryControl ? (
+      showMeChip ? (
         <View style={styles.composerChips}>
           {showMeChip}
           {draftHistoryControl}
         </View>
       ) : (
-        (showMeChip ?? draftHistoryControl)
+        draftHistoryControl
       ),
     [draftHistoryControl, showMeChip],
   );
