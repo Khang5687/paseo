@@ -317,13 +317,15 @@ function BoardContent(): ReactElement {
   );
 
   const scrollRef = useRef<ScrollView>(null);
-  // A new view in the big area starts at its top; on the phone the big area is the page's top.
-  const shownView = useRef(view);
+  // A new view in the big area starts at its top, and so does another chat he picked: on the phone
+  // the big area is the page's top, out of sight from the Next up row he tapped.
+  const focusKey = useBoardPlace((state) => state.focusKey);
+  const shown = useRef({ view, focusKey });
   useEffect(() => {
-    if (shownView.current === view) return;
-    shownView.current = view;
+    if (shown.current.view === view && shown.current.focusKey === focusKey) return;
+    shown.current = { view, focusKey };
     scrollRef.current?.scrollTo({ y: 0, animated: true });
-  }, [view]);
+  }, [focusKey, view]);
 
   const [headBottom, setHeadBottom] = useState<number | null>(null);
   // Measured in the window: add the scroll, so the toast clears the head where it sits unscrolled.
