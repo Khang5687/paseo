@@ -153,7 +153,7 @@ async function typeAndSend(input: {
     await vi.advanceTimersByTimeAsync(pause);
   }
   const sending = sendQuestionAnswers({
-    client: host.client,
+    client: host.client as unknown as Parameters<typeof sendQuestionAnswers>[0]["client"],
     serverId,
     agentId,
     questions: host.questions(),
