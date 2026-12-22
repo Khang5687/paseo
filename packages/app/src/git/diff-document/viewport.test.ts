@@ -1,5 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { retainDiffViewport } from "./viewport";
+import { retainDiffViewport, scrollTopRevealing } from "./viewport";
+
+describe("scrollTopRevealing", () => {
+  const box = { top: 500, bottom: 640 };
+
+  it("stays put while the box shows whole", () => {
+    expect(scrollTopRevealing(box, 400, 300)).toBeNull();
+    expect(scrollTopRevealing(box, 500, 140)).toBeNull();
+  });
+
+  it("scrolls a box under the keyboard up until its buttons show", () => {
+    expect(scrollTopRevealing(box, 200, 300)).toBe(340);
+  });
+
+  it("scrolls back to a box above the view", () => {
+    expect(scrollTopRevealing(box, 560, 300)).toBe(500);
+  });
+
+  it("shows the top of a box taller than the space left", () => {
+    expect(scrollTopRevealing(box, 200, 100)).toBe(500);
+  });
+
+  it("never scrolls above the first line", () => {
+    expect(scrollTopRevealing({ top: -28, bottom: 120 }, 40, 300)).toBe(0);
+  });
+});
 
 describe("retainDiffViewport", () => {
   it("waits for the first positive layout", () => {

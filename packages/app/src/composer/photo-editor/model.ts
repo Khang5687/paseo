@@ -277,6 +277,8 @@ export interface ViewZoom {
 
 export const NO_ZOOM: ViewZoom = { scale: 1, offset: { x: 0, y: 0 } };
 export const MAX_ZOOM = 8;
+/** Room between a pin and its note box, and between either and the canvas edge. */
+const NOTE_GAP = 8;
 
 export function zoomViewport(base: Viewport, zoom: ViewZoom): Viewport {
   return {
@@ -287,6 +289,37 @@ export function zoomViewport(base: Viewport, zoom: ViewZoom): Viewport {
       y: base.origin.y * zoom.scale + zoom.offset.y,
     },
   };
+}
+
+/** Slides the photo up until a mark sits inside the `height` the keyboard leaves free. */
+export function slideIntoView(
+  viewport: Viewport,
+  mark: { at: Point; radius: number },
+  height: number,
+): Viewport {
+  const bottom = toScreen(mark.at, viewport).y + mark.radius * viewport.scale + NOTE_GAP;
+  if (bottom <= height) return viewport;
+  const { x, y } = viewport.origin;
+  return { ...viewport, origin: { x, y: y - (bottom - height) } };
+}
+
+/**
+ * Where a pin's note box goes inside the free part of the canvas: under a pin in the upper half,
+ * over one in the lower half, so the box covers neither its own pin nor the tools.
+ */
+export function noteBoxPosition(input: {
+  mark: { at: Point; radius: number };
+  viewport: Viewport;
+  room: Size;
+  boxWidth: number;
+}): { left: number; top: number } | { left: number; bottom: number } {
+  const { mark, viewport, room, boxWidth } = input;
+  const at = toScreen(mark.at, viewport);
+  const clear = mark.radius * viewport.scale + NOTE_GAP;
+  const left = clamp(at.x - boxWidth / 2, NOTE_GAP, room.width - boxWidth - NOTE_GAP);
+  return at.y <= room.height / 2
+    ? { left, top: Math.max(NOTE_GAP, at.y + clear) }
+    : { left, bottom: Math.max(NOTE_GAP, room.height - at.y + clear) };
 }
 
 /**

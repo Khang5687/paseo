@@ -32,6 +32,8 @@ import { pathToFileUri } from "@/attachments/utils";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { Modal } from "@/components/ui/modal";
+import { KeyboardReservation, KeyboardTranslateView } from "@/keyboard/shift";
+import { useViewportSnapshot } from "@/shell-layout";
 import { WindowSafeArea } from "@/window-layout";
 import {
   CLOSEUP_MIN_SCREEN_SIDE,
@@ -70,6 +72,7 @@ import {
   replaceMark,
   rotateEdit,
   shownSize,
+  slideIntoView,
   startHistory,
   toScreen,
   toShown,
@@ -266,6 +269,8 @@ function PhotoEditorScreen({
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [saving, setSaving] = useState(false);
   const [area, setArea] = useState<Size | null>(null);
+  /** The part of `area` above the keyboard; all of it while the keyboard is down. */
+  const [room, setRoom] = useState<Size | null>(null);
 
   const edit = history.present;
   const cropping = tool === "crop";
@@ -287,10 +292,12 @@ function PhotoEditorScreen({
         : null,
     [area, shown, edit.crop, cropping],
   );
-  const viewport = useMemo<Viewport | null>(
-    () => (baseViewport && !cropping ? zoomViewport(baseViewport, zoom) : baseViewport),
-    [baseViewport, cropping, zoom],
-  );
+  const noted = noteDraft ? edit.marks[noteDraft.index] : null;
+  const viewport = useMemo<Viewport | null>(() => {
+    if (!baseViewport || cropping) return baseViewport;
+    const zoomed = zoomViewport(baseViewport, zoom);
+    return noted?.kind === "pin" && room ? slideIntoView(zoomed, noted, room.height) : zoomed;
+  }, [baseViewport, cropping, noted, room, zoom]);
   const colorLabels = useMemo(
     () => COLOR_KEYS.map((key) => t(`composer.photoEditor.colors.${key}`)),
     [t],
@@ -339,12 +346,14 @@ function PhotoEditorScreen({
     return pointer.stylus || !pencilDrew.current;
   }, []);
 
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    const { width, height } = event.nativeEvent.layout;
-    setArea((current) =>
-      current && current.width === width && current.height === height ? current : { width, height },
-    );
-  }, []);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => setArea(sizeAfter(event.nativeEvent.layout)),
+    [],
+  );
+  const handleRoomLayout = useCallback(
+    (event: LayoutChangeEvent) => setRoom(sizeAfter(event.nativeEvent.layout)),
+    [],
+  );
 
   // ---------------------------------------------------------------------------------------------
   // Drags: draw, move the crop, move a note
@@ -951,6 +960,16 @@ function PhotoEditorScreen({
         : [styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }],
     [inline, insets.bottom, insets.top],
   );
+  // Inline, the editor ends above the window's bottom, and the keyboard fills that space first.
+  const rootRef = useRef<View>(null);
+  const windowHeight = useViewportSnapshot().height;
+  const [bottomClearance, setBottomClearance] = useState(0);
+  const measureClearance = useCallback(() => {
+    if (!inline) return;
+    rootRef.current?.measureInWindow((_x, y, _width, height) =>
+      setBottomClearance(Math.max(0, windowHeight - insets.bottom - (y + height))),
+    );
+  }, [inline, insets.bottom, windowHeight]);
   const canUndo = history.past.length > 0 && !saving;
   const notePlaceholder = useCallback(
     (number: number) => t("composer.photoEditor.pinNotePlaceholder", { number }),
@@ -958,7 +977,7 @@ function PhotoEditorScreen({
   );
 
   const body = (
-    <View style={rootStyle} testID="photo-editor">
+    <View ref={rootRef} style={rootStyle} onLayout={measureClearance} testID="photo-editor">
       <View style={styles.topBar}>
         <Button variant="ghost" onPress={handleCancel} testID="photo-editor-cancel">
           {cancelLabel ?? t("composer.photoEditor.cancel")}
@@ -999,86 +1018,92 @@ function PhotoEditorScreen({
         </View>
       </View>
 
-      <GestureDetector gesture={gesture}>
-        <View style={styles.canvasArea} onLayout={handleLayout} collapsable={false}>
-          {picture ? (
-            <Canvas style={styles.canvas} testID="photo-editor-canvas">
-              <Picture picture={picture} />
-            </Canvas>
-          ) : null}
-          {photo.status === "loading" ? <ActivityIndicator style={styles.centered} /> : null}
-          {photo.status === "failed" ? (
-            <Text style={[styles.centered, styles.message]}>
-              {t("composer.photoEditor.loadFailed")}
-            </Text>
-          ) : null}
-          {textDraft ? (
-            <View style={styles.textDraft} pointerEvents="box-none">
-              <FormTextInput
-                autoFocus
-                initialValue={textDraft.value}
-                onChangeText={handleTextChange}
-                onSubmitEditing={finishTextDraft}
-                onBlur={finishTextDraft}
-                returnKeyType="done"
-                submitBehavior="blurAndSubmit"
-                placeholder={t("composer.photoEditor.textPlaceholder")}
-                inputStyle={[
-                  styles.textDraftInput,
-                  { color: textDraftColor(textDraft, edit, color) },
-                ]}
-                testID="photo-editor-text-input"
+      <View style={styles.canvasFrame} onLayout={handleLayout}>
+        <GestureDetector gesture={gesture}>
+          <View style={styles.canvasArea} onLayout={handleRoomLayout} collapsable={false}>
+            {picture ? (
+              <Canvas style={styles.canvas} testID="photo-editor-canvas">
+                <Picture picture={picture} />
+              </Canvas>
+            ) : null}
+            {photo.status === "loading" ? <ActivityIndicator style={styles.centered} /> : null}
+            {photo.status === "failed" ? (
+              <Text style={[styles.centered, styles.message]}>
+                {t("composer.photoEditor.loadFailed")}
+              </Text>
+            ) : null}
+            {textDraft ? (
+              <View style={styles.textDraft} pointerEvents="box-none">
+                <FormTextInput
+                  autoFocus
+                  initialValue={textDraft.value}
+                  onChangeText={handleTextChange}
+                  onSubmitEditing={finishTextDraft}
+                  onBlur={finishTextDraft}
+                  returnKeyType="done"
+                  submitBehavior="blurAndSubmit"
+                  placeholder={t("composer.photoEditor.textPlaceholder")}
+                  inputStyle={[
+                    styles.textDraftInput,
+                    { color: textDraftColor(textDraft, edit, color) },
+                  ]}
+                  testID="photo-editor-text-input"
+                />
+              </View>
+            ) : null}
+            {viewport && room && !cropping ? (
+              <PinLayer
+                marks={edit.marks}
+                viewport={viewport}
+                room={room}
+                noteDraft={noteDraft}
+                listening={talk.listening}
+                volume={talk.volume}
+                listeningLabel={t("composer.photoEditor.listening")}
+                notePlaceholder={notePlaceholder}
+                onNoteChange={handleNoteChange}
+                onNoteDone={finishNoteDraft}
               />
-            </View>
-          ) : null}
-          {viewport && area && !cropping ? (
-            <PinLayer
-              marks={edit.marks}
-              viewport={viewport}
-              area={area}
-              noteDraft={noteDraft}
-              listening={talk.listening}
-              volume={talk.volume}
-              listeningLabel={t("composer.photoEditor.listening")}
-              notePlaceholder={notePlaceholder}
-              onNoteChange={handleNoteChange}
-              onNoteDone={finishNoteDraft}
-            />
-          ) : null}
-        </View>
-      </GestureDetector>
+            ) : null}
+          </View>
+        </GestureDetector>
+        <KeyboardReservation bottomClearance={bottomClearance} />
+      </View>
       <PencilDoubleTap onDoubleTap={handleUndo} />
 
-      <View style={styles.optionRow}>
-        <ToolOptions
-          tool={tool}
-          color={color}
-          stampWord={stampWord}
-          onRotate={handleRotate}
-          onColor={handleColor}
-          onStampWord={setStampWord}
-          hint={t("composer.photoEditor.pickTool")}
-          rotateLabel={t("composer.photoEditor.rotate")}
-          colorLabels={colorLabels}
-        />
-      </View>
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.toolRow}
-        contentContainerStyle={styles.toolRowContent}
-      >
-        {TOOLS.map((item) => (
-          <ToolButton
-            key={item}
-            tool={item}
-            active={tool === item}
-            label={t(`composer.photoEditor.tools.${item}`)}
-            onSelect={selectTool}
+      <KeyboardTranslateView bottomClearance={bottomClearance}>
+        <View style={styles.optionRow}>
+          <ToolOptions
+            tool={tool}
+            color={color}
+            stampWord={stampWord}
+            onRotate={handleRotate}
+            onColor={handleColor}
+            onStampWord={setStampWord}
+            hint={t("composer.photoEditor.pickTool")}
+            rotateLabel={t("composer.photoEditor.rotate")}
+            colorLabels={colorLabels}
           />
-        ))}
-      </ScrollView>
+        </View>
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={styles.toolRow}
+          contentContainerStyle={styles.toolRowContent}
+        >
+          {TOOLS.map((item) => (
+            <ToolButton
+              key={item}
+              tool={item}
+              active={tool === item}
+              label={t(`composer.photoEditor.tools.${item}`)}
+              onSelect={selectTool}
+            />
+          ))}
+        </ScrollView>
+      </KeyboardTranslateView>
 
       {confirmingDiscard ? (
         <View style={styles.confirmLayer}>
@@ -1105,6 +1130,12 @@ function PhotoEditorScreen({
 }
 
 const COLOR_KEYS = ["white", "red", "yellow", "green", "blue"] as const;
+
+/** State update to a laid-out size that keeps the old object when nothing changed. */
+function sizeAfter({ width, height }: Size): (current: Size | null) => Size {
+  return (current) =>
+    current && current.width === width && current.height === height ? current : { width, height };
+}
 
 function cropCornerAfter(crop: Rect, corner: Exclude<CropTarget, "inside">, delta: Point): Point {
   const right = corner === "topRight" || corner === "bottomRight";
@@ -1251,6 +1282,7 @@ function ToolOptions({
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.stamps}
       >
         {STAMP_WORDS.map((word) => (
@@ -1375,6 +1407,10 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[1],
+  },
+  /** The canvas and, while the keyboard is up, the space it takes from the canvas. */
+  canvasFrame: {
+    flex: 1,
   },
   canvasArea: {
     flex: 1,
