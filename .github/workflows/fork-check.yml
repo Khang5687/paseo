@@ -1,15 +1,18 @@
-# Fork-only (Khang5687/paseo); never upstreamed. See "Build it" in CLAUDE.md.
-# The fork build's test check (scripts/fork-check.mjs), split across machines: one job for
-# typecheck + lint + unit tests, and eight e2e shards. scripts/fork-build.mjs pushes the merged commit
-# to a throwaway branch fork-check/<build>, dispatches this file from main
-# (`gh workflow run fork-check.yml --ref main -f sha=<commit> -f build=<build id>`), waits for the
-# run, and downloads each job's `results-*` artifact to name the failing fork PRs. The run name
-# carries the build id so the build can find its run. A dispatch runs the workflow file from
-# `main` and checks out the commit it is given, so a change to this file takes effect once it is on
-# main. Tags and pushes never trigger it.
+# Fork-only (Khang5687/paseo); never upstreamed. See "Fork features and fork-check" in CLAUDE.md.
+# The fork's test check (scripts/fork-check.mjs), split across machines that all start at once: one
+# for typecheck and lint, some for the unit tests, the rest for the e2e specs. Each job sets itself
+# up from caches and depends on no other job. scripts/fork-check-github.mjs starts it, for a fork
+# build or by hand: it pushes the commit to a throwaway branch, dispatches this file from main,
+# waits, and downloads each job's `results-*` artifact to name the failing fork PRs.
+#
+# The run name carries the build id, so its starter can find the run, and the git tree that was
+# checked. A later check of the same tree finds the passed run by that name and is skipped, so the
+# first job fails unless the name is true. A dispatch runs the workflow file from `main` and checks
+# out the commit it is given: a change to this file takes effect once it is on main, and the commit
+# must contain the scripts this file calls. Tags and pushes never trigger it.
 name: Fork Check
 
-run-name: Fork check ${{ inputs.build }}
+run-name: Fork check ${{ inputs.build }}${{ inputs.tree && format(' tree {0}', inputs.tree) }}
 
 on:
   workflow_dispatch:
@@ -22,24 +25,70 @@ on:
         description: "Fork build id; the run is found by it"
         required: true
         type: string
+      tree:
+        description: "The commit's git tree id; a pass then counts for every commit with this tree"
+        required: false
+        type: string
+      times:
+        description: "JSON of test file to seconds, to split the files evenly"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
+env:
+  # Its postinstall fetches a CUDA build nothing here uses.
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
-  fast:
-    name: fast
+  check:
+    name: ${{ matrix.job }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      # GitHub runs 20 jobs at once for the whole account, so 20 is the most that start together.
+      matrix:
+        job:
+          - static
+          - unit 1/4
+          - unit 2/4
+          - unit 3/4
+          - unit 4/4
+          - e2e 1/15
+          - e2e 2/15
+          - e2e 3/15
+          - e2e 4/15
+          - e2e 5/15
+          - e2e 6/15
+          - e2e 7/15
+          - e2e 8/15
+          - e2e 9/15
+          - e2e 10/15
+          - e2e 11/15
+          - e2e 12/15
+          - e2e 13/15
+          - e2e 14/15
+          - e2e 15/15
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.sha }}
-          # fork-check also checks that every merged fork PR has a scripts/fork-features entry,
-          # which reads the merge history back to upstream/main.
-          fetch-depth: 0
+          # The feature-list check in `static` reads the merge history back to upstream/main.
+          fetch-depth: ${{ matrix.job == 'static' && '0' || '1' }}
+
+      - name: The run name says what is checked
+        if: matrix.job == 'static'
+        env:
+          BUILD: ${{ inputs.build }}
+          TREE: ${{ inputs.tree }}
+        run: |
+          [[ "$BUILD" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error::build id may hold only letters, digits, . _ -"; exit 1; }
+          [[ -z "$TREE" || "$TREE" == "$(git rev-parse 'HEAD^{tree}')" ]] || { echo "::error::tree $TREE is not the tree of this commit"; exit 1; }
 
       - name: Fetch upstream/main
+        if: matrix.job == 'static'
         run: |
           git remote add upstream https://github.com/getpaseo/paseo.git
           git fetch --quiet upstream main
@@ -47,31 +96,130 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
+      - name: Cache keys
+        id: keys
+        run: |
+          node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT" || {
+            echo "::error::This commit has no fork-prepare --keys: check it merged with fork main (node scripts/fork-check-github.mjs --pr <N>)"
+            exit 1
+          }
 
-      - name: Build server stack
-        run: npm run build:server
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
 
-      - name: Build native app dependency
-        run: npm run build --workspace=@getpaseo/expo-two-way-audio
+      - name: Restore built packages
+        id: packages
+        if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: &built |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
-      # The provider unit tests resolve the real CLIs (Claude binary resolution, Claude restart).
-      - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
+      - name: Install what the cache did not bring
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: node scripts/fork-prepare.mjs
 
-      - name: Typecheck, lint and unit tests of every fork feature
+      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
+      - name: Restore Metro cache
+        if: startsWith(matrix.job, 'e2e')
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+
+      # Side by side, since each mostly waits: the package builds when a source changed; the web app,
+      # exported as upstream's CI does it, so no spec waits for Metro; Chromium for the browser tests
+      # and specs; and the agent CLIs, which the provider tests resolve for real.
+      - name: Build, export, Chromium and agent CLIs
+        run: |
+          if [[ "$JOB" != static ]]; then
+            (cd packages/app && npx playwright install chromium) &
+            chromium=$!
+            node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai &
+            clis=$!
+            # Types are the static job's to check.
+            NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+          else
+            node scripts/fork-prepare.mjs
+          fi
+          if [[ "$JOB" == e2e* ]]; then
+            (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
+          fi
+          if [[ "$JOB" != static ]]; then
+            wait "$chromium"
+            wait "$clis"
+          fi
+        env:
+          JOB: ${{ matrix.job }}
+
+      - name: Save Metro cache
+        if: startsWith(matrix.job, 'e2e 1/')
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+
+      # One job saves each cache. The native libraries of the phone apps go first: a third of the
+      # size, and no check here reads them.
+      - name: Drop what no check reads
+        if: matrix.job == 'static' && steps.modules.outputs.cache-hit != 'true'
+        run: |
+          rm -rf node_modules/react-native-skia-android node_modules/react-native-skia-apple-*
+          rm -rf node_modules/@anthropic-ai/claude-agent-sdk-linux-x64-musl
+          rm -rf packages/app/node_modules/@shopify/react-native-skia/libs
+          rm -rf packages/app/node_modules/expo-image/prebuilds
+
+      - name: Save node_modules
+        if: matrix.job == 'static' && steps.modules.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+
+      - name: Save built packages
+        if: matrix.job == 'static' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *built
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+
+      - name: Check
         run: |
           mkdir -p fork-check-results
-          node scripts/fork-check.mjs --results fork-check-results/results.json
+          node scripts/fork-check.mjs --job "$JOB" --results fork-check-results/results.json
+        env:
+          JOB: ${{ matrix.job }}
+          FORK_CHECK_TIMES: ${{ inputs.times }}
+          E2E_WEB_DIST_DIR: packages/app/dist
+          E2E_WORKERS: "3"
+          NODE_COMPILE_CACHE: /tmp/node-compile-cache
+
+      - name: Name the artifacts
+        id: name
+        if: always()
+        run: echo "slug=$(tr ' /' '--' <<< '${{ matrix.job }}')" >> "$GITHUB_OUTPUT"
 
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: results-fast
+          name: results-${{ steps.name.outputs.slug }}
           path: fork-check-results/results.json
           if-no-files-found: ignore
           retention-days: 7
@@ -80,63 +228,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs-fast
-          path: /tmp/fork-check-*/
-          retention-days: 7
-
-  e2e:
-    name: e2e ${{ matrix.shard }}/8
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.sha }}
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
-
-      - name: Build server stack
-        run: npm run build:server
-
-      - name: Build native app dependency
-        run: npm run build --workspace=@getpaseo/expo-two-way-audio
-
-      - name: Install agent CLIs for provider tests
-        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
-
-      # fork-check installs the Playwright browser itself, then runs this shard of the specs the
-      # fork-features entries list.
-      - name: Run this shard of the e2e specs
-        run: |
-          mkdir -p fork-check-results
-          node scripts/fork-check.mjs --shard ${{ matrix.shard }}/8 --results fork-check-results/results.json
-        env:
-          E2E_WORKERS: "2"
-
-      - name: Upload results
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: results-shard-${{ matrix.shard }}
-          path: fork-check-results/results.json
-          if-no-files-found: ignore
-          retention-days: 7
-
-      - name: Upload test artifacts
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-results-${{ matrix.shard }}
+          name: logs-${{ steps.name.outputs.slug }}
           path: |
             packages/app/test-results/
             packages/app/playwright-report/

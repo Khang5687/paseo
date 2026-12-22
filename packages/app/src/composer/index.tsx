@@ -124,6 +124,7 @@ import { canEditPhoto } from "@/composer/photo-editor/can-edit";
 import { PhotoEditor } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
 import { numberedListText } from "@/composer/photo-editor/model";
+import { useShowMeMenuItem } from "@/markup/show-me";
 import { nextPinNumber, rememberMarkedPhoto } from "@/markup/store";
 import { offersVoiceMode } from "@/composer/voice-mode-offer";
 import {
@@ -2232,6 +2233,11 @@ function ComposerContentImpl({
     : githubSearchResultsQuery.data?.items;
   const githubSearchItems = useMemo(() => githubSearchItemsRaw ?? [], [githubSearchItemsRaw]);
 
+  const showMeMenuItem = useShowMeMenuItem({
+    serverId,
+    agentId,
+    activeTurnBehavior: sendNowBehavior,
+  });
   const attachmentMenuItems = useMemo<AttachmentMenuItem[]>(() => {
     const items: AttachmentMenuItem[] = [
       {
@@ -2264,6 +2270,9 @@ function ComposerContentImpl({
           setSendOriginalImages((current) => !current);
         },
       },
+      // Not next to Add image, and not among the last rows: on a phone the sheet draws those where
+      // the + button was, and a slow second tap there must not send a message.
+      ...(showMeMenuItem ? [showMeMenuItem] : []),
       {
         id: "github",
         label: t("composer.attachments.addIssueOrPr", {
@@ -2292,6 +2301,7 @@ function ComposerContentImpl({
     handlePickImage,
     pluginAttachments.menuItems,
     sendOriginalImages,
+    showMeMenuItem,
     t,
   ]);
 

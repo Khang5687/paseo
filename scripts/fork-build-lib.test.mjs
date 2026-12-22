@@ -14,6 +14,7 @@ import {
   MIN_FREE_GB,
   newUpstreamRelease,
   parseSyncBgArgs,
+  pickGreenRun,
   pickManager,
   planBuilds,
   syncBgMessage,
@@ -21,6 +22,7 @@ import {
   syncManagerMessage,
   syncNotifyDecision,
   syncOutcome,
+  timesInput,
 } from "./fork-build-lib.mjs";
 
 function repoWith(files) {
@@ -387,6 +389,95 @@ test("a failed or cancelled job fails the check even when no result file came ba
     githubCheckOutcome({ runUrl: "u", head: "h", jobs: [], results: [], features: [] }).ok,
     false,
   );
+});
+
+test("a listed file that no job reports fails the check even when every job is green", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "u",
+    head: "h",
+    jobs: [jobOf("unit 1/1"), jobOf("e2e 1/1")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true } },
+      { files: { [queueFeature.e2e[0]]: true } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /in no job's results: .*skins\.spec\.ts/);
+});
+
+test("a changed tree is never taken for one that passed; the same tree in a new commit is", (t) => {
+  const root = repoWith({ "a.txt": "a", "b.txt": "b" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  const tree = () => git("rev-parse", "HEAD^{tree}");
+  git("commit", "--quiet", "-m", "one");
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const passed = {
+    conclusion: "success",
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:00:00Z",
+    displayTitle: `Fork check pr-1-x tree ${tree()}`,
+    url: "https://gh/run/1",
+  };
+  git("commit", "--quiet", "--allow-empty", "-m", "same files, new commit");
+  assert.equal(pickGreenRun([passed], tree(), now), passed);
+
+  for (const change of [{ "a.txt": "a2" }, { "c.txt": "new file" }]) {
+    for (const [file, content] of Object.entries(change)) {
+      writeFileSync(path.join(root, file), content);
+    }
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "changed");
+    assert.equal(pickGreenRun([passed], tree(), now), null);
+  }
+  git("rm", "--quiet", "b.txt");
+  git("commit", "--quiet", "-m", "deleted");
+  assert.equal(pickGreenRun([passed], tree(), now), null);
+});
+
+test("only a passed, recent run of main's workflow that names the tree proves it", () => {
+  const tree = "c".repeat(40);
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const passed = {
+    conclusion: "success",
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:00:00Z",
+    displayTitle: `Fork check pr-1-x tree ${tree}`,
+  };
+  assert.equal(pickGreenRun([passed], tree, now), passed);
+  for (const wrong of [
+    { conclusion: "failure" },
+    { conclusion: "" },
+    { event: "push" },
+    { headBranch: "feat/other-workflow-file" },
+    { createdAt: "2026-12-10T11:00:00Z" },
+    { displayTitle: "Fork check pr-1-x" },
+  ]) {
+    assert.equal(pickGreenRun([{ ...passed, ...wrong }], tree, now), null, JSON.stringify(wrong));
+  }
+  assert.equal(pickGreenRun([passed], "", now), null);
+});
+
+test("the times input keeps the longest files and stays under GitHub's limit", () => {
+  const seconds = Object.fromEntries(
+    Array.from({ length: 2_000 }, (_, index) => [
+      `packages/app/src/some/file-${index}.test.ts`,
+      index,
+    ]),
+  );
+  const input = timesInput(seconds);
+  assert.ok(input.length < 65_000);
+  const kept = JSON.parse(input);
+  assert.equal(kept["packages/app/src/some/file-1999.test.ts"], 1999);
+  assert.equal(kept["packages/app/src/some/file-0.test.ts"], undefined);
+  assert.equal(timesInput({}), "{}");
 });
 
 test("a failed typecheck from the fast job is reported and fails the check", () => {

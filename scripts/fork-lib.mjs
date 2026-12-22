@@ -110,21 +110,79 @@ export function memAvailableGb(meminfo) {
   return kb === undefined ? null : Number(kb) / 1024 / 1024;
 }
 
-/** Per-file status from a Vitest JSON report; files absent from the report count as failed. */
+/**
+ * Per-file status from a Vitest JSON report; files absent from the report count as failed. So does
+ * a file with no test in it: when the browser cannot start, Vitest lists every browser file as
+ * "passed" with nothing run, which hid 37 files on GitHub until 2026-12-23.
+ */
 export function vitestFileResults(report, root, files) {
   const byFile = new Map();
   for (const result of report?.testResults ?? []) {
-    byFile.set(path.relative(root, result.name), result.status === "passed");
+    const ran = (result.assertionResults ?? []).length > 0;
+    byFile.set(path.relative(root, result.name), ran && result.status === "passed");
   }
   return new Map(files.map((file) => [file, byFile.get(file) ?? false]));
 }
 
+// What a file costs beside its own tests: loading it and its imports.
+const FILE_OVERHEAD_SECONDS = 0.5;
+
+/**
+ * Splits the `wallSeconds` of one Vitest run over its files by their own test time, so the shares
+ * add up to what the run took whatever its worker count.
+ */
+export function vitestFileSeconds(report, root, wallSeconds) {
+  const own = (report?.testResults ?? []).map((result) => [
+    path.relative(root, result.name),
+    Math.max(0, result.endTime - result.startTime) / 1000 + FILE_OVERHEAD_SECONDS,
+  ]);
+  const total = own.reduce((sum, [, seconds]) => sum + seconds, 0);
+  return new Map(own.map(([file, seconds]) => [file, (seconds / total) * wallSeconds]));
+}
+
+/** Seconds each spec file of a Playwright JSON report took: the last try of every test in it. */
+export function playwrightFileSeconds(report, testDir) {
+  const seconds = new Map();
+  const visit = (suite, file) => {
+    const suiteFile = suite.file ?? file;
+    for (const spec of suite.specs ?? []) {
+      for (const test of spec.tests ?? []) {
+        const key = path.join(testDir, suiteFile);
+        const spent = (test.results?.at(-1)?.duration ?? 0) / 1000;
+        seconds.set(key, (seconds.get(key) ?? 0) + spent);
+      }
+    }
+    for (const child of suite.suites ?? []) visit(child, suiteFile);
+  };
+  for (const suite of report?.suites ?? []) visit(suite, suite.file);
+  return seconds;
+}
+
+/**
+ * Splits `files` into `count` shards that should take equally long: the longest file first, each
+ * into the shard with the least to do so far. `seconds` maps a file to what it took before; a file
+ * it does not know counts as `fallback`. Every machine of one check computes this for itself, so
+ * the same input must always give the same split, and every file is in exactly one shard.
+ */
+export function planShards(files, seconds, count, fallback) {
+  const cost = (file) => seconds[file] ?? fallback;
+  const ordered = [...new Set(files)].sort(
+    (a, b) => cost(b) - cost(a) || (a < b ? -1 : Number(a > b)),
+  );
+  const shards = Array.from({ length: count }, () => ({ total: 0, files: [] }));
+  for (const file of ordered) {
+    const least = shards.reduce((best, shard) => (shard.total < best.total ? shard : best));
+    least.files.push(file);
+    least.total += cost(file);
+  }
+  return shards.map((shard) => shard.files.sort());
+}
+
 /**
  * Per-file status from a Playwright JSON report; a file passes only if every test in it passed.
- * A file the report does not mention counts as failed, except with `partial` (one `--shard` of a
- * larger run), where it is left out of the map: another shard runs it.
+ * A file the report does not mention counts as failed.
  */
-export function playwrightFileResults(report, testDir, files, { partial = false } = {}) {
+export function playwrightFileResults(report, testDir, files) {
   const okByFile = new Map();
   const visit = (suite, file) => {
     const suiteFile = suite.file ?? file;
@@ -134,13 +192,7 @@ export function playwrightFileResults(report, testDir, files, { partial = false 
     for (const child of suite.suites ?? []) visit(child, suiteFile);
   };
   for (const suite of report?.suites ?? []) visit(suite, suite.file);
-  const result = new Map();
-  for (const file of files) {
-    const ok = okByFile.get(path.relative(testDir, file));
-    if (ok !== undefined) result.set(file, ok);
-    else if (!partial) result.set(file, false);
-  }
-  return result;
+  return new Map(files.map((file) => [file, okByFile.get(path.relative(testDir, file)) ?? false]));
 }
 
 /** Feature verdicts from per-file results. A feature with no file in `results` was not run. */

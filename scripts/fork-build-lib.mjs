@@ -451,6 +451,46 @@ export function dispatchFailureReason(stderr, workflow = GITHUB_CHECK_WORKFLOW) 
   return `gh could not start it (${firstLine || "no message"})`;
 }
 
+// Node, the browser and the agent CLIs on GitHub's machines move on without the repo changing, so
+// an old pass says less and less. A week covers a build and the checks of its PRs before it.
+const GREEN_TREE_DAYS = 7;
+
+/**
+ * The finished check that already passed on `tree` (a git tree id: every file of the checkout), or
+ * null. `runs` are GitHub's own successful runs of the workflow file on main (`gh run list`), and a
+ * run whose title names a tree failed unless it had that very tree checked out, so any changed file
+ * means a different id and no match. Nothing but such a run can make an entry.
+ */
+export function pickGreenRun(runs, tree, now) {
+  if (!/^[0-9a-f]{40}$/.test(tree)) return null;
+  const oldest = now - GREEN_TREE_DAYS * 24 * 60 * 60 * 1000;
+  return (
+    runs.find(
+      (run) =>
+        run.conclusion === "success" &&
+        run.event === "workflow_dispatch" &&
+        run.headBranch === "main" &&
+        Date.parse(run.createdAt) >= oldest &&
+        run.displayTitle.endsWith(` tree ${tree}`),
+    ) ?? null
+  );
+}
+
+// GitHub takes 65,535 characters of dispatch inputs in all.
+const MAX_TIMES_CHARS = 60_000;
+
+/** `{ file: seconds }` as the workflow input: the longest files first, as many as fit. */
+export function timesInput(seconds) {
+  const kept = [];
+  let length = 2;
+  for (const [file, spent] of Object.entries(seconds).sort((a, b) => b[1] - a[1])) {
+    length += JSON.stringify(file).length + String(spent).length + 2;
+    if (length > MAX_TIMES_CHARS) break;
+    kept.push([file, spent]);
+  }
+  return JSON.stringify(Object.fromEntries(kept));
+}
+
 /** Folds every job's `fork-check --results` JSON into one per-file pass map plus the step lists. */
 function mergeCheckResults(results) {
   const files = new Map();
@@ -477,6 +517,14 @@ function mergeCheckResults(results) {
 export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);
   const verdicts = featureVerdicts(features, files);
+  // The jobs split the files between them; one that is in no job's result was lost on the way.
+  const lost = [
+    ...new Set(
+      features
+        .filter((feature) => feature.retired === undefined)
+        .flatMap((feature) => feature.tests.concat(feature.e2e ?? [])),
+    ),
+  ].filter((file) => !files.has(file));
   const failing = verdicts.filter((verdict) => verdict.status === "fail");
   const mapped = new Set(failing.flatMap((verdict) => verdict.failed));
   const unmapped = [...files].filter(([file, passed]) => !passed && !mapped.has(file));
@@ -486,7 +534,8 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
     failedJobs.length === 0 &&
     failing.length === 0 &&
     listErrors.length === 0 &&
-    staticFailures.length === 0;
+    staticFailures.length === 0 &&
+    lost.length === 0;
   const passing = verdicts.filter((verdict) => verdict.status === "pass").length;
   const lines = [
     `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
@@ -510,8 +559,7 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   if (unmapped.length > 0) {
     lines.push(`- Failed files no fork PR lists: ${unmapped.map(([file]) => file).join(", ")}`);
   }
-  const notRun = verdicts.filter((verdict) => verdict.status === "not-run");
-  if (notRun.length > 0) lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
+  if (lost.length > 0) lines.push(`- Listed but in no job's results: ${lost.join(", ")}`);
   const untested = verdicts.filter((verdict) => verdict.status === "untested");
   if (untested.length > 0) {
     lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
