@@ -19,9 +19,16 @@ export interface CodeNoteTarget {
   lines: CodeNoteLine[];
 }
 
-interface Span {
+/** A vertical stretch, in pixels. */
+export interface Span {
   top: number;
   bottom: number;
+}
+
+/** The lines a band picks, and where they sit in the view's content. */
+export interface CodePick {
+  target: CodeNoteTarget;
+  stretches: Span[];
 }
 
 /** What a code view needs to offer circling: where picked lines go, and whether a note is open. */
@@ -62,9 +69,9 @@ export function strokeSpan(points: readonly StrokePoint[]): Span | null {
 }
 
 /**
- * The rows a band picks, in order. A finger drag picks every row it touches. A loop picks each row
- * whose middle it covers, so its edges may graze the lines above and below; a loop too thin to
- * cover any middle (a short tick on one line) picks the row it touches.
+ * The rows a band picks, in order. A finger drag picks from the row it was held on to the row under
+ * the finger. A loop picks each row whose middle it covers, so its edges may graze the lines above
+ * and below; a loop too thin to cover any middle (a short tick on one line) picks the row it touches.
  */
 export function rowsInBand<Row extends CodeRowBox>(rows: readonly Row[], band: CodeBand): Row[] {
   if (band.pick === "touched") {
@@ -78,6 +85,19 @@ export function rowsInBand<Row extends CodeRowBox>(rows: readonly Row[], band: C
   const middle = (band.top + band.bottom) / 2;
   const touched = rows.find((row) => middle >= row.top && middle < row.top + row.height);
   return touched ? [touched] : [];
+}
+
+/** Where rows sit, with rows that touch joined into one stretch. Rows come in order. */
+export function rowStretches(rows: readonly CodeRowBox[]): Span[] {
+  const stretches: Span[] = [];
+  for (const row of rows) {
+    const bottom = row.top + row.height;
+    const last = stretches.at(-1);
+    // Measured rows are rounded to the screen's pixels, so neighbors can sit a fraction apart.
+    if (last && row.top - last.bottom < 1) last.bottom = bottom;
+    else stretches.push({ top: row.top, bottom });
+  }
+  return stretches;
 }
 
 function numberSpan(numbers: readonly number[]): string {

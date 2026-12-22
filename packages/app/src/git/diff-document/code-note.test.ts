@@ -1,6 +1,6 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { describe, expect, it } from "vitest";
-import { codeNoteFromDiffBand } from "./code-note";
+import { pickDiffLines } from "./code-note";
 import { buildDiffDocumentModel } from "./model";
 import { createTestDiffModelInput } from "./testing";
 import type { DiffDocumentModel, DiffLineRow, TextMeasurer } from "./types";
@@ -42,13 +42,13 @@ function loopAround(rows: readonly DiffLineRow[]) {
   return { top: rows[0].top + 2, bottom: last.top + last.height - 2, pick: "inside" as const };
 }
 
-describe("codeNoteFromDiffBand", () => {
+describe("pickDiffLines", () => {
   const model = buildDiffDocumentModel(createTestDiffModelInput([APP, UTIL], measureText));
 
   it("takes the circled lines with the old number for a removed line", () => {
     const rows = lineRows(model, "src/app.ts");
-    const target = codeNoteFromDiffBand(model, loopAround(rows));
-    expect(target).toEqual({
+    const pick = pickDiffLines(model, loopAround(rows));
+    expect(pick?.target).toEqual({
       path: "src/app.ts",
       source: "diff",
       lines: [
@@ -69,12 +69,15 @@ describe("codeNoteFromDiffBand", () => {
       bottom: util[1].top + 18,
       pick: "inside" as const,
     };
-    expect(codeNoteFromDiffBand(model, band)?.path).toBe("src/util.ts");
+    const pick = pickDiffLines(model, band);
+    expect(pick?.target.path).toBe("src/util.ts");
+    // The first file's line is not in the note, so it is not marked either.
+    expect(pick?.stretches).toEqual([{ top: util[0].top, bottom: util[1].top + util[1].height }]);
   });
 
   it("finds no lines in the space after the last file", () => {
     const band = { top: model.height + 100, bottom: model.height + 140, pick: "inside" as const };
-    expect(codeNoteFromDiffBand(model, band)).toBeNull();
+    expect(pickDiffLines(model, band)).toBeNull();
   });
 
   it("puts a split row's removed and added halves in order", () => {
@@ -82,8 +85,8 @@ describe("codeNoteFromDiffBand", () => {
       createTestDiffModelInput([APP], measureText, { layout: "split" }),
     );
     const rows = lineRows(split, "src/app.ts");
-    const target = codeNoteFromDiffBand(split, loopAround(rows));
-    expect(target?.lines).toEqual([
+    const pick = pickDiffLines(split, loopAround(rows));
+    expect(pick?.target.lines).toEqual([
       { kind: "context", number: 10, text: "start();" },
       { kind: "remove", number: 11, text: "stop();" },
       { kind: "add", number: 11, text: "pause();" },

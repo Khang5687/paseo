@@ -1,8 +1,9 @@
 import {
   rowsInBand,
+  rowStretches,
   type CodeBand,
   type CodeNoteLine,
-  type CodeNoteTarget,
+  type CodePick,
 } from "@/code-note/model";
 import type { DiffCell, DiffDocumentModel, DiffLineRow } from "./types";
 
@@ -29,10 +30,7 @@ function rowLines(row: DiffLineRow): CodeNoteLine[] {
  * The lines a circle picks in a diff. A circle that crosses two files keeps the file most of its
  * rows belong to, so the note names one path.
  */
-export function codeNoteFromDiffBand(
-  model: DiffDocumentModel,
-  band: CodeBand,
-): CodeNoteTarget | null {
+export function pickDiffLines(model: DiffDocumentModel, band: CodeBand): CodePick | null {
   const lineRows = model.rows.filter((row): row is DiffLineRow => row.kind === "line");
   const picked = rowsInBand(lineRows, band).filter((row) => rowLines(row).length > 0);
   if (picked.length === 0) return null;
@@ -45,7 +43,10 @@ export function codeNoteFromDiffBand(
     if (count > (countByFile.get(fileIndex) ?? 0)) fileIndex = candidate;
   }
   const rows = picked.filter((row) => row.fileIndex === fileIndex);
-  return { path: rows[0].path, source: "diff", lines: rows.flatMap(rowLines) };
+  return {
+    target: { path: rows[0].path, source: "diff", lines: rows.flatMap(rowLines) },
+    stretches: rowStretches(rows),
+  };
 }
 
 /** Where a finger may start a selection: the line numbers, left of the code. */

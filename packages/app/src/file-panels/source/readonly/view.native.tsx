@@ -30,7 +30,7 @@ import type { WorkspaceRef } from "@/workspace/ref";
 import type { EditorVisualTheme } from "../editor/extensions.web";
 import { FilePanelLoading } from "../../loading";
 import type { SourcePresentation } from "./presentation";
-import { codeNoteFromSourceBand } from "./code-note";
+import { pickSourceLines } from "./code-note";
 import { buildSourceLines } from "./source-lines";
 
 interface FileSourceViewProps {
@@ -138,19 +138,17 @@ function SourceCodeNote({
 }) {
   const flow = useCodeNote(workspace);
   const { onCircle, open } = flow.circle;
-  const circle = useCallback(
-    (band: CodeBand) => {
-      const target = codeNoteFromSourceBand({ path, lines, rowBoxes, band });
-      if (target) onCircle(target);
-    },
-    [lines, onCircle, path, rowBoxes],
+  const pickLines = useCallback(
+    (band: CodeBand) => pickSourceLines({ path, lines, rowBoxes, band }),
+    [lines, path, rowBoxes],
   );
   return (
     <>
       <CodeCircleLayer
         gutterWidth={GUTTER_WIDTH}
         scrollOffset={scrollOffset}
-        onCircle={circle}
+        pickLines={pickLines}
+        onCircle={onCircle}
         holdStroke={open}
       >
         {children}
