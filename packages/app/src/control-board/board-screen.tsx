@@ -44,7 +44,7 @@ import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-
 import { useSessionStore } from "@/stores/session-store";
 import { buildHostRootRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { AlertEdge, useBoardAlert, WashLayer } from "./alert-view";
-import { AnswerScrollView, useTypingInLittleRoom } from "./answer-typing";
+import { afterTyping, AnswerScrollView, useTypingInLittleRoom } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -234,15 +234,15 @@ function findTodoRun(view: BoardView, todos: readonly BoardTodo[]) {
 
 function openCatchUp(kind: CatchUpKind): void {
   if (kind === "waiting") showRound();
-  else setBoardView({ kind: "ready", filter: kind });
+  else afterTyping(() => setBoardView({ kind: "ready", filter: kind }));
 }
 
 function openReady(): void {
-  setBoardView({ kind: "ready", filter: "all" });
+  afterTyping(() => setBoardView({ kind: "ready", filter: "all" }));
 }
 
 function openReview(): void {
-  setBoardView({ kind: "review" });
+  afterTyping(() => setBoardView({ kind: "review" }));
 }
 
 function openScriptLog(key: string): void {
@@ -368,7 +368,7 @@ function BoardContent(): ReactElement {
     }
     if (useBoardPlace.getState().view.kind === "review") showRound();
   }, [chats, replies, send]);
-  const handleSend = useCallback(() => void sendAndHide(), [sendAndHide]);
+  const handleSend = useCallback(() => afterTyping(() => void sendAndHide()), [sendAndHide]);
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -1292,7 +1292,7 @@ function RoundFoot({
   );
   const allAnswered = useMemo(() => allChatsAnswered(chats, answerFor), [answerFor, chats]);
   const handleNextChat = useCallback(() => {
-    if (nextKey) focusBoardChat(nextKey);
+    if (nextKey) afterTyping(() => focusBoardChat(nextKey));
   }, [nextKey]);
   const waitingCount = chats.filter(
     (entry) => entry.key !== chat.key && !isChatFullyAnswered(entry, answerFor),
@@ -1504,7 +1504,7 @@ function NextUpRow({
   hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const handlePress = useCallback(() => focusBoardChat(chat.key), [chat.key]);
+  const handlePress = useCallback(() => afterTyping(() => focusBoardChat(chat.key)), [chat.key]);
   const kind = describeAsk(chat, t);
   // The row's key lies under its words, beside the project's key and not around it: a button inside
   // a button is invalid HTML. The words let presses through to it.

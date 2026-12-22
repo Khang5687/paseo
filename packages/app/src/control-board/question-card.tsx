@@ -7,7 +7,7 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
-import { useAnswerField } from "./answer-typing";
+import { afterTyping, useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
@@ -52,10 +52,14 @@ export function BoardQuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
-  const handleTakePick = useCallback(() => {
-    save({ pick: true, text: "", files });
-    setEditing(false);
-  }, [files, save]);
+  const handleTakePick = useCallback(
+    () =>
+      afterTyping(() => {
+        save({ pick: true, text: "", files });
+        setEditing(false);
+      }),
+    [files, save],
+  );
   const handleChangeText = useCallback(
     (text: string) => {
       typedRef.current = text;
@@ -65,7 +69,7 @@ export function BoardQuestionCard({
     [files, save],
   );
   const handleSet = useCallback(() => {
-    if (answered) setEditing(false);
+    if (answered) afterTyping(() => setEditing(false));
   }, [answered]);
   const handleChange = useCallback(() => setEditing(true), []);
   const tag = question.label ?? "?";
@@ -122,6 +126,7 @@ export function BoardQuestionCard({
         {/* The field takes the dark theme so its text, caret and placeholder read on the board. */}
         <ScopedTheme name="dark">
           <FormTextInput
+            ref={field.box}
             resetKey={fieldKey}
             initialValue={fieldText}
             onChangeText={handleChangeText}

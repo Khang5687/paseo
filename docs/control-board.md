@@ -77,6 +77,9 @@ Rules:
   330 points, so the question's head, the picks and Next chat step aside until it closes, and the
   card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
   the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it.
+- **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
+  the next one on screen, the chat's message box, and the next words land in the chat. Every key
+  that takes an answer box away goes through `afterTyping` (`typing-gate.ts`).
 - **Android's Back** closes the picture or page first, then lowers the phone's question, then
   closes the chat, and only then leaves the board.
 - **The lists keep the big area.** While the review, READY, a project, a log or the pad is open the

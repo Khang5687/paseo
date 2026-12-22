@@ -17,8 +17,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useKeyboardIsOver } from "@/keyboard/shift";
 import { typingScrollTop } from "./chat-side";
+import { createTypingGate, type TypedBox } from "./typing-gate";
 
 // Typing an answer in the little room the keyboard leaves the question beside or over its chat:
 // the keys around it step aside, and the card scrolls so its words and the whole answer box show.
@@ -28,6 +30,11 @@ interface AnswerField {
   card: RefObject<View | null>;
   row: RefObject<View | null>;
 }
+
+const typingGate = createTypingGate();
+
+/** For every key that takes an answer box off the screen; see `createTypingGate`. */
+export const afterTyping = typingGate.after;
 
 interface AnswerTyping {
   /** The field typed in while the keyboard takes room from the question; else null. */
@@ -76,18 +83,36 @@ export function useTypingInLittleRoom(): boolean {
  * For a card with an answer box: the refs and focus events the area follows. `hasBox` is false
  * while the card is folded.
  */
-export function useAnswerField(
-  hasBox: boolean,
-): AnswerField & { onFocus: () => void; onBlur: () => void } {
+export function useAnswerField(hasBox: boolean): AnswerField & {
+  box: RefObject<EditingTextInputHandle | null>;
+  onFocus: () => void;
+  onBlur: () => void;
+} {
   const { onFocus, onLeave } = useContext(AnswerTypingContext);
   const card = useRef<View>(null);
   const row = useRef<View>(null);
+  const box = useRef<EditingTextInputHandle>(null);
   const field = useMemo(() => ({ card, row }), []);
-  // Set folds the card while its box has the focus, and a box taken away reports no blur.
-  useEffect(() => (hasBox ? () => onLeave(field) : undefined), [field, hasBox, onLeave]);
+  const typedBox = useMemo<TypedBox>(
+    () => ({
+      isFocused: () => box.current?.isFocused() ?? false,
+      blur: () => box.current?.blur(),
+    }),
+    [],
+  );
+  const handleFocus = useCallback(() => {
+    typingGate.enter(typedBox);
+    onFocus(field);
+  }, [field, onFocus, typedBox]);
+  const handleBlur = useCallback(() => {
+    onLeave(field);
+    typingGate.leave(typedBox);
+  }, [field, onLeave, typedBox]);
+  // A box taken away, as when the question is answered on another device, reports no blur.
+  useEffect(() => (hasBox ? handleBlur : undefined), [handleBlur, hasBox]);
   return useMemo(
-    () => ({ card, row, onFocus: () => onFocus(field), onBlur: () => onLeave(field) }),
-    [field, onFocus, onLeave],
+    () => ({ card, row, box, onFocus: handleFocus, onBlur: handleBlur }),
+    [handleBlur, handleFocus],
   );
 }
 
