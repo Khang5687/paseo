@@ -60,7 +60,8 @@ The third count, with an amber lamp: chats that finished and are unread (workspa
 `attention`) or failed (`failed`), from every host (`ready.ts`). Background and archiving
 workspaces stay out. The list puts failed chats first, then the oldest. A row: the chat, its
 project, its host, how long ago, and the last reply's first lines (tap for the whole reply) or
-why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read.
+why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read, and on iOS and
+Android a picture key (see [Mark-up pad](#mark-up-pad)).
 
 - **Looking never clears.** Opening the list or a reply changes nothing on the host. Only Mark read
   does: `clearAgentAttention` for every unread agent in the chat (the chat's own agent when none
@@ -71,6 +72,26 @@ why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read.
   as a plain message (`board-send.ts`). Needs you does not see these replies.
 - **Open** goes to the chat. Viewing a chat reads it, as anywhere in the app, so it leaves READY;
   the Board button brings you back with READY still open.
+
+## Mark-up pad
+
+A finished READY row whose last reply shows a picture gets a lit Mark up key; one without a
+picture gets Show me, which asks the agent for a screenshot (the same message as the chat's Show
+me chip, see [Photo edit](photo-edit.md#agent-pictures)). The row then leaves READY while the agent
+works and comes back with Mark up lit.
+
+Mark up opens the pad in the big area: the photo editor on the reply's first picture, headed
+"Mark up · to <chat>", with Blank page, Close and Send to agent. Blank page swaps the picture for
+a white page (a 1600×1200 PNG made on the device). Send to agent sends the picture, its close-ups
+and the `N: note` list to that chat's own agent at once, shows "Sent to <chat>" and brings the
+round back; it does not go through SEND, because a picture has no answer card to review. The send
+is recorded like a chat send, so the checklist and before and after show in the chat.
+
+- **The pad sits in the big area,** not over the board, so the rail and SEND stay. A phone's big
+  area scrolls, so there the editor covers the screen instead.
+- **Only READY rows get the key.** A running chat has no root agent on its board row, and its
+  picture may change while you mark it.
+- **Web has no pad.** The editor draws with Skia, which ships for native only.
 
 ## Catch-up line
 
@@ -308,5 +329,11 @@ on the page record as `screen_board`.
 - Scene, on a device: Settings → Scene (test) on, Close. Wait for Live. Back, wait 2 s, Board
   again: the entry line gains a warm number. Pan the shop with a finger; press Test 20 s and wait.
   Press Copy and paste the line to the agent. Repeat with Keep it warm off for cold numbers.
+- Mark-up pad, on an Android emulator or iPad with a debug build: have a chat's agent post a
+  screenshot as a Markdown image and finish. On the board, READY shows its row with a lit Mark up.
+  Tap it: the big area shows the picture with "Mark up · to <chat>". Draw a pen line, drop a pin
+  with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
+  the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
+  picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.

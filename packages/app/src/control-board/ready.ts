@@ -1,3 +1,4 @@
+import { prepareMarkdownSource } from "@/components/markdown/source";
 import type { NeedsYouSessionInput } from "@/needs-you/model";
 import type { Agent } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/workspace-root-policy";
@@ -97,6 +98,11 @@ export function lastReplyText(entries: readonly TimelineEntryInput[]): string | 
     if (item?.type === "assistant_message" && item.text?.trim()) return item.text.trim();
   }
   return null;
+}
+
+/** True when a reply shows a picture, so the READY row lights Mark up (the mark-up pad). */
+export function replyHasPicture(reply: string): boolean {
+  return prepareMarkdownSource(reply).images.length > 0;
 }
 
 /** Every READY chat on every host: the failed ones first, then the one waiting longest. */

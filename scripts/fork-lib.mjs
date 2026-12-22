@@ -7,7 +7,11 @@ import path from "node:path";
 // One file per fork PR, so two PRs merged in one build never touch the same file.
 export const FEATURES_DIR = "scripts/fork-features";
 
-/** Every `<N>.json` in the features folder, ordered by PR number. A file whose `pr` is not N throws. */
+/**
+ * Every `<N>.json` in the features folder, ordered by PR number. A file whose `pr` is not N throws.
+ * A `tests` or `e2e` of the wrong shape is read as `[]` and named in the feature's `problems`, so
+ * the run goes on and `validateFeatures` reports it (#385 lacked `tests` and crashed a build).
+ */
 export function loadFeatures(root) {
   const dir = path.join(root, FEATURES_DIR);
   return readdirSync(dir)
@@ -19,6 +23,15 @@ export function loadFeatures(root) {
           `${FEATURES_DIR}/${name} has "pr": ${feature.pr}; the file must be named <pr>.json.`,
         );
       }
+      const problems = [];
+      for (const field of ["tests", "e2e"]) {
+        const value = feature[field];
+        if (field === "e2e" && value === undefined) continue;
+        if (Array.isArray(value) && value.every((file) => typeof file === "string")) continue;
+        problems.push(`${FEATURES_DIR}/${name}: "${field}" must be a list of test files.`);
+        feature[field] = [];
+      }
+      if (problems.length > 0) feature.problems = problems;
       return feature;
     })
     .sort((a, b) => a.pr - b.pr);
@@ -41,8 +54,9 @@ export function validateFeatures(features, { exists, mergedPrs }) {
     }
   }
   for (const feature of activeFeatures(features)) {
+    errors.push(...(feature.problems ?? []));
     const guards = [...feature.tests, ...(feature.e2e ?? [])];
-    if (guards.length === 0 && feature.untested === undefined) {
+    if (guards.length === 0 && feature.untested === undefined && !feature.problems) {
       errors.push(`#${feature.pr} lists no tests and no "untested" reason.`);
     }
     for (const file of guards) {

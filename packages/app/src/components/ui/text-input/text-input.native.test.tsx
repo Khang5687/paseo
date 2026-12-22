@@ -225,5 +225,7 @@ describe("EditingTextInputNative", () => {
     });
 
     expect(handleRef.current?.getText()).toBe("world");
+    // An input in a hidden tab only shows the text its props carry when the tab comes back.
+    expect(container?.querySelector("input")?.defaultValue).toBe("world");
   });
 });

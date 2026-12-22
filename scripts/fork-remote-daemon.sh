@@ -59,7 +59,8 @@ case "$action" in
   *) usage ;;
 esac
 
-cd "$(git rev-parse --show-toplevel)"
+# The checkout this script sits in, whatever folder the caller is in (a Run button, another repo).
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sha=""
 if [[ $action == "build" ]]; then
   git fetch --quiet origin

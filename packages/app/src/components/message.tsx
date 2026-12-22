@@ -10,6 +10,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { AssistantForkMenu, type AssistantForkTarget } from "@/components/assistant-fork-menu";
 import { TurnMetricsButton } from "@/components/turn-metrics";
 import { AttachmentLightbox, type ImageLightboxSource } from "@/components/attachment-lightbox";
+import { PinChecklist } from "@/markup/pin-checklist";
 import { CompactMessageAttachments } from "@/components/message-attachments";
 import { MessageNoteControls } from "@/chat-notes/add-note-button";
 import { useMessageHasWaitingNote } from "@/chat-notes/context";
@@ -703,6 +704,7 @@ export const UserMessage = memo(function UserMessage({
             ))}
           </MessagePreview>
         </View>
+        <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />
         <View
           style={trailingRowStyle}
           pointerEvents={showTrailingRow ? "auto" : "none"}

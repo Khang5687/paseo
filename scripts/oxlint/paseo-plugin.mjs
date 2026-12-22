@@ -77,6 +77,27 @@ const noRawPressable = {
   },
 };
 
+// ES2023 array methods missing from the Hermes bundled with React Native (250829098.0.17):
+// lib/VM/JSLib/Array.cpp defines findLast, findLastIndex, toReversed, toSpliced and with, but no
+// toSorted. Check that file again when React Native moves to a new Hermes.
+const HERMES_MISSING_ARRAY_METHODS = new Set(["toSorted"]);
+
+export const NO_HERMES_MISSING_ARRAY_METHOD_MESSAGE =
+  "Hermes, the JS engine on iOS and Android, has no Array.prototype.toSorted: this throws on " +
+  "the phone while types and web tests pass. Copy, then sort: items.slice().sort(compare).";
+
+const noHermesMissingArrayMethod = {
+  create(context) {
+    return {
+      MemberExpression(node) {
+        if (HERMES_MISSING_ARRAY_METHODS.has(staticMemberName(node))) {
+          context.report({ node: node.property, message: NO_HERMES_MISSING_ARRAY_METHOD_MESSAGE });
+        }
+      },
+    };
+  },
+};
+
 const SYNC_IO_MODULES = new Set(["fs", "node:fs", "child_process", "node:child_process"]);
 const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
 const ALWAYS_BANNED_TEMP_FS = new Set(["mkdtemp", "mkdtempSync", "rmdir", "rmdirSync"]);
@@ -953,6 +974,7 @@ const richTextBoundary = {
 export default {
   meta: { name: "paseo" },
   rules: {
+    "no-hermes-missing-array-method": noHermesMissingArrayMethod,
     "no-raw-pid-liveness-assert": noRawPidLivenessAssert,
     "no-raw-pressable": noRawPressable,
     "no-raw-settings-row": noRawSettingsRow,

@@ -63,7 +63,14 @@ timed() {
   return "$status"
 }
 
-cd "$(git rev-parse --show-toplevel)"
+# The checkout this script sits in, whatever folder the caller is in. Run from a pipe
+# (`bash <(git show origin/main:scripts/fork-update.sh)`, docs/fork-updates.md) it sits in none:
+# then the caller's checkout.
+if [[ -f ${BASH_SOURCE[0]:-} ]]; then
+  cd "$(dirname "${BASH_SOURCE[0]}")/.."
+else
+  cd "$(git rev-parse --show-toplevel)"
+fi
 
 if [[ "$(uname -s)" == "Linux" && "${1:-}" != "--build-only" ]]; then
   echo "On Linux this script only builds the Mac app (--build-only); install it on the Mac." >&2

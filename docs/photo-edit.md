@@ -1,6 +1,6 @@
 # Photo edit
 
-One tap on a draft photo in the composer opens a full-screen editor. Done writes a new file and swaps it into the attachment row in place; Cancel keeps the original. Code: `packages/app/src/composer/photo-editor/`.
+One tap on a draft photo in the composer opens a full-screen editor. Done writes a new file and swaps it into the attachment row in place; Cancel keeps the original. The same editor marks up an agent's picture (see Agent pictures). Code: `packages/app/src/composer/photo-editor/`, and `packages/app/src/markup/` for everything outside the composer.
 
 ## Tools
 
@@ -15,9 +15,22 @@ One tap on a draft photo in the composer opens a full-screen editor. Done writes
 
 Holding still about half a second in any tool but Crop drops a pin and starts the chat's own voice typing (`useDictation`) with a mic ring on the pin. Lifting stops it and the words become the pin's note. When the mic cannot start, or nothing was heard, the pin's note box opens instead. Done waits while a pin listens.
 
-Pins and close-ups share one count per photo. The composer remembers where a photo's count stopped, so a second edit goes on from there. The circled number is drawn into the saved photo; the note is not, it goes only into the message. The list is added to the draft on its own paragraph, headed "Photo N" when the draft has more than one photo.
+Pins and close-ups share one count per photo. The numbers a photo has are kept on the device (`markup/store.ts`), so a second edit goes on from there, after an app restart too. The circled number is drawn into the saved photo; the note is not, it goes only into the message. The list is added to the draft on its own paragraph, headed "Photo N" when the draft has more than one photo.
 
 Close-ups go at the end of the attachment row, never next to their photo: inline `Image #n` tokens count attachments by position, and an insert would move later tokens to other pictures.
+
+## Agent pictures
+
+- **Mark up.** Tapping a picture in an agent's reply opens it big with a Mark up button. Mark up copies the picture into this device's attachment store (`markup/copy-image.ts`) and opens the editor on the copy. Done puts the marked picture at the end of that chat's message box with its `N: note` list, unsent, so you add words before sending. It works with the chat off screen (a notification tap can switch chats under the open editor): it writes the draft store through `agentComposer`, the same way hidden-chat owner drafts land. To check it: drop a pin with a note, open another chat with `paseo://h/<server>/agent/<id>`, tap Done, go back, type a letter. The note must still be there.
+- **One editor for the app.** `MarkUpHost` is mounted once at the root. The big view closes first and the editor opens about 350 ms later, because iOS cannot show a modal while another is still leaving.
+- **Show me.** When the agent has stopped and its last item is a reply, the message box shows a Show me chip. It sends "Take a screenshot of what you built and send it. Show it in your reply as a Markdown image." The chip goes away once anything is sent. The first picture in a reply written after the ask opens in the editor by itself. The ask lives in memory only, so after an app restart the picture still shows but does not open by itself.
+- Pictures outside a chat (changelog, plugin pages) have no chat to go to and get no button; web has no editor and gets none either. Show me opens only a picture read from the host (a file path in the Markdown image), not an `https` one.
+
+## After you send
+
+- **Marked photos are kept on the device.** The host's timeline does not know which photo carried which pins, so `markup/store.ts` keeps each marked photo's numbered notes by attachment id (newest 200). Sending adds the chat and the time. A photo edited twice keeps the first edit's numbers.
+- **Checklist.** Under your message, a row of numbered chips: a tick when the agent's reply says that number is done, a purple dot when it says it needs you, nothing while the agent has not said. `markup/checklist.ts` reads "1 done", "2: fixed", "Pin 3 needs you", "Done: 1, 2", "✅ 1" and close forms; a number said twice takes the last one. The reply is every agent message up to your next message. The chips sit under the message, not on the thumbnail: message thumbnails are about 26 px, too small for marks.
+- **Before and after.** Tapping a picture the agent posted after you sent that chat a marked photo opens a compare view: your marked photo over the new one, split by a slider (knob ⇄, labels "Before (yours)" and "After"). Drag fully left to see only the new shot. Mark up there marks the new shot. A chat you never sent a marked photo shows the plain big view.
 
 ## Apple Pencil
 
@@ -27,7 +40,7 @@ Close-ups go at the end of the attachment row, never next to their photo: inline
 
 ## Shape
 
-- **Native only.** The editor draws with Skia, which the app ships for native only. On web `photoEditorAvailable` is false and a tap opens the lightbox, as before.
+- **Native only.** The editor draws with Skia, which the app ships for native only. On web `photoEditorAvailable` is false: a tap opens the lightbox, as before, and there is no Mark up or Show me.
 - **Only `native-file` photos open the editor.** `openImage` in `packages/app/src/composer/index.tsx` sends every other storage type to the lightbox.
 - **Marks live in shown pixels.** Every point, box, note, pin and loop is stored in the photo's rotated ("shown") pixel space, so a 90° turn rotates the view, not the marks. `paintPhoto` in `paint.native.ts` draws both the screen and the saved file, so they cannot drift apart. Zoom only changes the viewport; marks drawn zoomed in are stored the same way.
 - **The saved file is upright.** The editor reads EXIF orientation once and bakes it in; Skia writes no EXIF, so the new file needs none.
@@ -44,6 +57,13 @@ Needs an Android emulator with a debug build (`docs/android.md`) and a test daem
 4. Hold a finger still on the photo: a pin drops, the mic ring shows "Listening…". Speak, lift: the words land in that pin's note.
 5. Edit again, draw, Cancel. "Throw away your edits on this photo?" appears; Throw away keeps the original.
 6. With "Send original size" on, send it to a `mock` provider agent. The file in `$PASEO_HOME/uploads/<date>/` keeps the edited photo's full pixel size; with the switch off it is downscaled.
+
+Agent pictures, from a chat with an agent that can post a picture (ask it to "send a screenshot as a Markdown image"):
+
+7. Tap the picture: Mark up shows under it. Tap Mark up, drop a pin with a note, Done. The message box holds the picture and `1: <note>`, nothing is sent.
+8. Send it. Ask the agent to answer "1 done". The chip ① gets a tick. With "1 needs you" it gets a purple dot.
+9. Ask for a new screenshot. Tap it: the before and after view opens; drag the knob both ways.
+10. When the agent is done, tap Show me. The chip goes, the message "Take a screenshot…" is sent, and the reply's picture opens in the editor by itself.
 
 Apple Pencil parts need an iPad with a Pencil and an iOS build: draw with the Pencil, then pan and pinch with fingers (they no longer draw); press lightly and firmly (the line thins and thickens); double-tap the Pencil (the last mark goes).
 
