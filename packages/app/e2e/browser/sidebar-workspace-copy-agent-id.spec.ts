@@ -76,20 +76,21 @@ test.describe("Sidebar workspace copy agent ID", () => {
     test("shows a long name in full and keeps Copy agent ID in the row's menu", async ({
       page,
     }) => {
-      const workspace = await seedWorkspace({ repoPrefix: "sidebar-touch-row-" });
+      const title = "Notes and Saved builder with a name too long for one line";
+      const workspace = await seedWorkspace({ repoPrefix: "sidebar-touch-row-", title });
       try {
         await createMockIdleAgent(workspace.client, {
           cwd: workspace.workspaceDirectory,
           workspaceId: workspace.workspaceId,
-          title: "Notes and Saved builder with a name too long for one line",
+          title,
         });
         await gotoAppShell(page);
         await waitForSidebarHydration(page);
 
         const key = workspaceKey(workspace);
-        const title = page.getByTestId(`sidebar-workspace-title-${key}`);
-        await expect(title).toBeVisible({ timeout: 30_000 });
-        await expect(title).toHaveCSS("height", "40px");
+        const name = page.getByTestId(`sidebar-workspace-title-${key}`);
+        await expect(name).toHaveText(title, { timeout: 30_000 });
+        await expect(name).toHaveCSS("height", "40px");
         await expect(page.getByTestId(`sidebar-workspace-copy-agent-id-${key}`)).toHaveCount(0);
         await page.getByTestId(`sidebar-workspace-row-${key}`).tap();
         await page.getByTestId(`sidebar-workspace-kebab-${key}`).tap();
