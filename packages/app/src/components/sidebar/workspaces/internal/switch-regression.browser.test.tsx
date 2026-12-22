@@ -1566,7 +1566,7 @@ describe("a long list", () => {
       ],
       groupMode: "none",
       command: NOOP_SWITCH_COMMAND,
-      readyTestId: `sidebar-workspace-row-${SERVER_A}:ws-0`,
+      readyTestId: "sidebar-status-group-show-more-all",
     });
     const builtRows = () =>
       Array.from(
@@ -1577,7 +1577,7 @@ describe("a long list", () => {
     )!;
     act(() =>
       container
-        .querySelector<HTMLElement>('[data-testid^="sidebar-status-group-show-more-"]')!
+        .querySelector<HTMLElement>('[data-testid="sidebar-status-group-show-more-all"]')!
         .click(),
     );
     const fullHeight = scrollEl.scrollHeight;
