@@ -1,44 +1,41 @@
 import { z } from "zod";
+import type { StreetPatch } from "../street-model";
 
 /*
- * The board's scene runs in a WebView (an iframe on web and desktop). The app sends these with
+ * The board's street runs in a WebView (an iframe on web and desktop). The app sends these with
  * `injectJavaScript` (`postMessage` to the iframe); the page answers with
  * `ReactNativeWebView.postMessage` (`postMessage` to its parent).
  *
  * The page may start over at any time (iOS and Android kill hidden pages; the GPU can drop the
- * canvas), so it says `bridgeReady` each time it loads and the app answers with `init`.
+ * canvas), so it says `bridgeReady` each time it loads and the app answers with `init`, which
+ * carries the whole street. After that the app sends only the shops that changed.
  */
 
+/** What the page draws at. */
 export const SceneQuality = z.enum(["low", "medium", "high"]);
 export type SceneQuality = z.infer<typeof SceneQuality>;
+/** What he picked: one level, or Auto, which moves between them. */
+export type SceneGraphics = SceneQuality | "auto";
 
-const Labels = z.object({
-  low: z.string(),
-  medium: z.string(),
-  high: z.string(),
-  maxFps: z.string(),
-  test: z.string(),
-  testing: z.string(),
-  noWebgl: z.string(),
-});
-export type SceneLabels = z.infer<typeof Labels>;
-
-const HostMessage = z.discriminatedUnion("type", [
-  z.object({
-    type: z.literal("init"),
-    visible: z.boolean(),
-    quality: SceneQuality,
-    capMax: z.boolean(),
-    labels: Labels,
-  }),
-  z.object({ type: z.literal("visible"), visible: z.boolean() }),
-]);
+export type SceneHostMessage =
+  | {
+      type: "init";
+      visible: boolean;
+      graphics: SceneGraphics;
+      moving: boolean;
+      street: StreetPatch;
+    }
+  | { type: "visible"; visible: boolean }
+  | { type: "look"; graphics: SceneGraphics; moving: boolean }
+  | { type: "street"; street: StreetPatch }
+  /** Starts the 20 s test. */
+  | { type: "test" };
 
 const Ms = z.number().nonnegative();
 
 const RuntimeMessage = z.discriminatedUnion("type", [
   z.object({ type: z.literal("bridgeReady") }),
-  /** A shop is built on a canvas: the first time, or again after the GPU dropped the last one. */
+  /** A street is built on a canvas: the first time, or again after the GPU dropped the last one. */
   z.object({ type: z.literal("built"), gpu: z.string(), rebuilds: z.number().int().nonnegative() }),
   /** A frame is drawn: `live` for the first animation frame after the board shows it. */
   z.object({ type: z.literal("frame"), live: z.boolean() }),
@@ -47,7 +44,6 @@ const RuntimeMessage = z.discriminatedUnion("type", [
     fps: z.number().nonnegative(),
     hz: z.number().positive().nullable(),
     quality: SceneQuality,
-    capMax: z.boolean(),
   }),
   z.object({
     type: z.literal("test"),
@@ -56,20 +52,21 @@ const RuntimeMessage = z.discriminatedUnion("type", [
     worstMs: Ms,
     frames: z.number().int().nonnegative(),
     quality: SceneQuality,
-    capMax: z.boolean(),
   }),
   z.object({ type: z.literal("touch"), p95Ms: Ms, samples: z.number().int().positive() }),
-  z.object({ type: z.literal("failed"), reason: z.literal("no-webgl2") }),
+  /** He tapped a person or a shop. The app checks the id against the street it sent. */
+  z.object({
+    type: z.literal("tap"),
+    target: z.enum(["chat", "shop"]),
+    id: z.string().min(1).max(500),
+  }),
+  /** The page gives up: no WebGL2, a GPU made of software, or too slow even at Low. */
+  z.object({ type: z.literal("failed"), reason: z.enum(["no-webgl2", "software", "slow"]) }),
 ]);
 
-export type SceneHostMessage = z.infer<typeof HostMessage>;
 export type SceneRuntimeMessage = z.infer<typeof RuntimeMessage>;
 export type SceneTestResult = Extract<SceneRuntimeMessage, { type: "test" }>;
-
-export function parseSceneHostMessage(value: unknown): SceneHostMessage | null {
-  const parsed = HostMessage.safeParse(value);
-  return parsed.success ? parsed.data : null;
-}
+export type SceneFailure = Extract<SceneRuntimeMessage, { type: "failed" }>["reason"];
 
 export function parseSceneRuntimeMessage(value: unknown): SceneRuntimeMessage | null {
   const parsed = RuntimeMessage.safeParse(value);

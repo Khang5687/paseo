@@ -1,4 +1,4 @@
-// What the scene host does with its one web view (docs/control-board.md, "Scene (test)"). Kept pure
+// What the scene host does with its one web view (docs/control-board.md, "The street"). Kept pure
 // so the warm, cold and page-gone paths are tested without a WebView.
 
 export type SceneEntryKind = "warm" | "cold";
@@ -36,7 +36,16 @@ export interface SceneMountInput {
   shown: boolean;
 }
 
-/** The scene's switch is on whenever the host renders. Warm: kept once the app settles. Cold: only on the board. */
+/** Deaths inside this window count together. */
+const DEATHS_WINDOW_MS = 120_000;
+const DEATHS_TO_GIVE_UP = 3;
+
+/** The system kills the page as fast as it loads: this device has no room for it. */
+export function diesTooOften(deaths: readonly number[], now: number): boolean {
+  return deaths.filter((at) => now - at <= DEATHS_WINDOW_MS).length >= DEATHS_TO_GIVE_UP;
+}
+
+/** The street is on whenever the host renders. Warm: kept once the app settles. Cold: only on the board. */
 export function shouldMountScene(input: SceneMountInput): boolean {
   return input.shown || (input.keepWarm && input.settled);
 }
@@ -107,7 +116,7 @@ export function reduceSceneHost(state: SceneHostState, event: SceneHostEvent): S
   };
 }
 
-/** The web view shows over the board's scene window only once it has drawn; until then the still shows. */
+/** The web view shows over the street's window only once it has drawn; until then the window is dark. */
 export function isSceneOpaque(state: SceneHostState): boolean {
   return state.mounted && state.shown && state.drawn;
 }
