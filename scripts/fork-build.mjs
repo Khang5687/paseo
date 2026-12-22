@@ -301,7 +301,7 @@ if (dryRun) {
 } else {
   const mergedSha = git(["rev-parse", "HEAD"]).out;
   const githubStart = useGithub
-    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log })
+    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log, first: true })
     : null;
   // The throwaway branch and a running check never outlive this process, whatever finish() does.
   if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);

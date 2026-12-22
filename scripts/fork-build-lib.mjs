@@ -540,6 +540,19 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
 }
 
 /**
+ * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
+ * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
+ * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
+ */
+export function checksByTurn(runs) {
+  const going = runs.filter((run) => run.status !== "completed");
+  return {
+    build: going.find((run) => /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle)) ?? null,
+    canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
+  };
+}
+
+/**
  * The PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md) says `ready`, by number: what
  * the next "build it" merges.
  */

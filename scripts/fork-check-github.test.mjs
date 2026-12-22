@@ -4,7 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { findCheckRun, findTreeRuns, planNextBuild, practiceMerge } from "./fork-check-github.mjs";
+import {
+  findCheckRun,
+  findTreeRuns,
+  makeWay,
+  planNextBuild,
+  practiceMerge,
+} from "./fork-check-github.mjs";
 
 const stamp = "2026-12-20T162858Z";
 const dispatchedAt = Date.parse("2026-12-20T16:29:53Z");
@@ -92,6 +98,29 @@ test("when GitHub does not answer, no earlier pass is assumed", () => {
     failed: null,
   });
   assert.deepEqual(logs, ["could not look for an earlier check: HTTP 502: Bad Gateway"]);
+});
+
+test("a build's check stops only the checks that can wait, and never the one it joins", () => {
+  const run = (databaseId, displayTitle, status = "in_progress") => ({
+    databaseId,
+    displayTitle: `Fork check ${displayTitle}`,
+    status,
+    url: "u",
+  });
+  const { runGh, calls } = fakeGh([
+    [
+      run(1, "ahead-2026-12-22T222938Z tree abc"),
+      run(2, "yield-pr-7-2026-12-22T222938Z tree def", "queued"),
+      run(3, "yield-pr-8-2026-12-22T222938Z tree abd", "completed"),
+      run(4, "yield-pr-9-2026-12-22T222938Z tree abe"),
+      run(5, "pr-10-2026-12-22T222938Z"),
+      run(6, "2026-12-22T222938Z"),
+      { ...run(7, ""), displayTitle: "Lab yield-1" },
+    ],
+  ]);
+  makeWay({ repo: "o/r", keep: 4, log: () => {}, runGh });
+  const cancelled = calls.filter((args) => args[1] === "cancel").map((args) => args[2]);
+  assert.deepEqual(cancelled, ["1", "2"]);
 });
 
 /** A repo with main and one branch per entry of `branches`, each changing files off main. */

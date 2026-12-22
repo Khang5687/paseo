@@ -12,6 +12,7 @@
 //                          it); such a run never counts as proof for a build
 //
 // A tree that already passed is not checked again, and a check of it that is still going is joined.
+// A fork build's own check goes first: it stops these, which start again by themselves after it.
 // fork-check-ahead.mjs keeps the merge the next build will make checked before anyone asks. Exit
 // codes: 0 passed, 1 failed, 2 the PRs conflict, 3 GitHub could not run it.
 //
@@ -32,6 +33,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
+  checksByTurn,
   dispatchFailureReason,
   githubCheckOutcome,
   GITHUB_CHECK_WORKFLOW,
@@ -62,6 +64,26 @@ function readTimes() {
   }
 }
 
+/** The newest runs of the check, or null when GitHub does not answer. */
+function listRuns({ repo, limit, filters = [], runGh = gh, log }) {
+  const result = runGh([
+    "run",
+    "list",
+    "--repo",
+    repo,
+    "--workflow",
+    GITHUB_CHECK_WORKFLOW,
+    ...filters,
+    "--limit",
+    String(limit),
+    "--json",
+    "conclusion,createdAt,databaseId,displayTitle,event,headBranch,status,url",
+  ]);
+  if (result.ok) return JSON.parse(result.out);
+  log(`could not look for an earlier check: ${result.err.trim().split("\n")[0]}`);
+  return null;
+}
+
 /**
  * The runs that checked this exact tree (see runsOfTree); none when GitHub does not answer, since
  * running the check is always right.
@@ -74,31 +96,38 @@ export function findTreeRuns({
   runGh = gh,
   now = Date.now(),
 }) {
-  const result = runGh([
-    "run",
-    "list",
-    "--repo",
-    repo,
-    "--workflow",
-    GITHUB_CHECK_WORKFLOW,
-    "--branch",
-    workflowRef,
-    "--event",
-    "workflow_dispatch",
-    "--limit",
-    "200",
-    "--json",
-    "conclusion,createdAt,databaseId,displayTitle,event,headBranch,status,url",
-  ]);
-  if (!result.ok) log(`could not look for an earlier check: ${result.err.trim().split("\n")[0]}`);
-  return runsOfTree(result.ok ? JSON.parse(result.out) : [], tree, now, workflowRef);
+  const filters = ["--branch", workflowRef, "--event", "workflow_dispatch"];
+  const runs = listRuns({ repo, limit: 200, filters, runGh, log });
+  return runsOfTree(runs ?? [], tree, now, workflowRef);
+}
+
+/** Stops the checks that can wait, all but `keep`, so a build's check gets the 20 machines. */
+export function makeWay({ repo, keep, log, runGh = gh }) {
+  for (const run of checksByTurn(listRuns({ repo, limit: 40, runGh, log }) ?? []).canWait) {
+    if (run.databaseId === keep) continue;
+    log(`stopping ${run.displayTitle.split(" tree ")[0]}, so the build's check goes first`);
+    runGh(["run", "cancel", String(run.databaseId), "--repo", repo]);
+  }
+}
+
+/** Waits until no fork build's check is going. Returns whether there was one. */
+async function letBuildPass({ repo, log }) {
+  let waited = false;
+  for (;;) {
+    const { build } = checksByTurn(listRuns({ repo, limit: 40, log }) ?? []);
+    if (build === null) return waited;
+    if (!waited) log(`a fork build's check goes first: ${build.url}`);
+    waited = true;
+    await sleep(20_000);
+  }
 }
 
 /**
  * Starts the check. Returns `{ kind: "proven", runUrl }` when this exact tree already passed,
  * `{ kind: "fallback", reason }` or `{ kind: "started", handle }`; a check of this tree that is still
  * going is joined, not started twice. A pass covers every file but not the history, so on "proven"
- * the caller still runs `fork-check --job list`.
+ * the caller still runs `fork-check --job list`. `first` is for a fork build's own check: the checks
+ * that can wait are stopped.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
  * synchronous and idempotent so the caller can run it from a process exit handler.
  */
@@ -110,6 +139,7 @@ export async function startGithubCheck({
   log,
   findAttempts = 60,
   force = false,
+  first = false,
   workflowRef = "main",
 }) {
   const tree = spawnSync("git", ["rev-parse", `${sha}^{tree}`], {
@@ -119,6 +149,7 @@ export async function startGithubCheck({
   if (!force) {
     const { passed, going } = findTreeRuns({ repo, tree, log, workflowRef });
     if (passed) return { kind: "proven", runUrl: passed.url };
+    if (first) makeWay({ repo, keep: going?.databaseId, log });
     if (going) {
       log(`these exact files are being checked already: ${going.url}`);
       const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
@@ -267,7 +298,7 @@ function saveTimes(results) {
 }
 
 /**
- * Waits for the run, then reads it. Returns `{ kind: "done", ok, report, runUrl }` or
+ * Waits for the run, then reads it. Returns `{ kind: "done", ok, cancelled, report, runUrl }` or
  * `{ kind: "fallback", reason }` when GitHub stopped answering or the run outlived `timeoutMin`
  * (it is cancelled). Always cleans up the branch.
  */
@@ -337,7 +368,8 @@ export async function waitGithubCheck(
       results,
       features,
     });
-    return { kind: "done", ...outcome, runUrl: view.url ?? handle.runUrl };
+    const cancelled = view.conclusion === "cancelled";
+    return { kind: "done", ...outcome, cancelled, runUrl: view.url ?? handle.runUrl };
   } finally {
     handle.cleanup();
   }
@@ -434,33 +466,42 @@ async function main() {
     return 2;
   }
 
-  const time = new Date()
-    .toISOString()
-    .replace(/[:.]/g, "")
-    .replace(/\d{3}Z$/, "Z");
-  const started = await startGithubCheck({
-    root,
-    repo,
-    sha: merged.sha,
-    stamp: `pr-${args.pr.join("-")}-${time}`,
-    log,
-    force: args.force,
-    workflowRef: args["workflow-ref"],
-  });
-  if (started.kind === "proven") {
-    process.stdout.write(`PASS: these exact files already passed in ${started.runUrl}\n`);
-    return 0;
-  }
-  let result = started;
-  if (started.kind === "started") {
-    process.on("exit", started.handle.cleanup);
-    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
-    const logDir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-"));
-    result = await waitGithubCheck(started.handle, {
-      features: featuresOf({ root, sha: merged.sha, dir: logDir }),
-      logDir,
-      head: git("log", "-1", "--format=%h %s", merged.sha),
+  const tempDir = () => mkdtempSync(path.join(os.tmpdir(), "fork-check-github-"));
+  const features = featuresOf({ root, sha: merged.sha, dir: tempDir() });
+  const head = git("log", "-1", "--format=%h %s", merged.sha);
+  let cleanup = () => {};
+  process.on("exit", () => cleanup());
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
+
+  let result;
+  await letBuildPass({ repo, log });
+  for (;;) {
+    const time = new Date()
+      .toISOString()
+      .replace(/[:.]/g, "")
+      .replace(/\d{3}Z$/, "Z");
+    const started = await startGithubCheck({
+      root,
+      repo,
+      sha: merged.sha,
+      stamp: `yield-pr-${args.pr.join("-")}-${time}`,
+      log,
+      force: args.force,
+      workflowRef: args["workflow-ref"],
     });
+    if (started.kind === "proven") {
+      process.stdout.write(`PASS: these exact files already passed in ${started.runUrl}\n`);
+      return 0;
+    }
+    result = started;
+    if (started.kind !== "started") break;
+    cleanup = started.handle.cleanup;
+    result = await waitGithubCheck(started.handle, { features, logDir: tempDir(), head });
+    if (!result.cancelled) break;
+    // The build that stopped this check starts its own a few seconds later.
+    await sleep(30_000);
+    if (!(await letBuildPass({ repo, log }))) break;
+    log("starting again");
   }
   if (result.kind === "fallback") {
     process.stdout.write(`Not checked: ${result.reason}\n`);

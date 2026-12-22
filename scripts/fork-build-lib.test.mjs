@@ -9,6 +9,7 @@ import {
   buildBeforePush,
   buildMessage,
   checkedSet,
+  checksByTurn,
   checkoutProblem,
   dispatchFailureReason,
   githubCheckOutcome,
@@ -523,6 +524,15 @@ test("a build holds the check ahead until its PRs are merged, and its app builds
   assert.equal(buildBeforePush(units, new Map([[23, {}]])), true);
   assert.equal(buildBeforePush(units, new Map([[2, {}]])), false);
   assert.equal(buildBeforePush("", new Map([[23, {}]])), false);
+});
+
+test("only a fork build's own check that still runs holds the others back", () => {
+  const run = (title, status) => ({ displayTitle: `Fork check ${title}`, status });
+  const build = run("2026-12-22T201942Z tree abc", "queued");
+  const others = [run("ahead-2026-12-22T201942Z", "in_progress"), run("pr-427-1", "in_progress")];
+  assert.equal(checksByTurn([...others, build]).build, build);
+  const ended = run("2026-12-22T201942Z tree abc", "completed");
+  assert.equal(checksByTurn([...others, ended]).build, null);
 });
 
 test("the times input keeps the longest files and stays under GitHub's limit", () => {

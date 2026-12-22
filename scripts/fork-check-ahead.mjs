@@ -14,8 +14,9 @@
 //   --workflow-ref <branch> take the workflow file from a branch, to try a change to it; a build
 //                           counts only runs of main's file
 //
-// A pass runs when the handoff file changes (a PR turned ready, a build moved its entries) and every
-// two minutes for what that file does not show: main moved, the check ended. Until a running fork
+// A pass runs when the handoff file changes (a PR turned ready, a build moved its entries), when this
+// machine sees main move, and every two minutes for the rest: the check ended, GitHub alone knows
+// that main moved. Until a running fork
 // build has pushed it does nothing: that build moves main, and it may be waiting for the check
 // started here. The last merge that passed is kept for `fork-build-bg.mjs --checked`. A tree
 // whose check failed is not checked again; the Paseo manager gets one message with the report.
@@ -72,6 +73,10 @@ async function collect({ root, running, dryRun }) {
   rmSync(STATE, { force: true });
   if (result.kind !== "done") {
     log(`no result from ${running.runUrl}: ${result.reason}`);
+    return true;
+  }
+  if (result.cancelled) {
+    log(`stopped: ${running.runUrl}`);
     return true;
   }
   log(`${result.ok ? "passed" : "FAILED"}: ${running.runUrl}`);
@@ -249,10 +254,11 @@ StandardError=append:%h/.paseo-fork-build/ahead/ahead.log
 `,
     path: `${header}
 [Unit]
-Description=Paseo fork: the handoff file changed
+Description=Paseo fork: the ready list or main changed
 
 [Path]
 PathChanged=${HANDOFF}
+PathChanged=${path.join(checkout, ".git/refs/remotes/origin/main")}
 
 [Install]
 WantedBy=default.target
