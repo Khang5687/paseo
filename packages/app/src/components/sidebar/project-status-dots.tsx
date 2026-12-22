@@ -1,24 +1,14 @@
-import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { StyleSheet as RNStyleSheet, Text, View } from "react-native";
-import Animated, {
-  cancelAnimation,
-  useAnimatedStyle,
-  useSharedValue,
-  withRepeat,
-  withTiming,
-} from "react-native-reanimated";
+import { Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { STATUS_RING_STROKE } from "@/components/status-ring/geometry";
 import { isNative } from "@/constants/platform";
 import type { ProjectStatusCounts } from "@/hooks/sidebar-workspaces-view-model";
-import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import type { Theme } from "@/styles/theme";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 import { listProjectStatusDots, type ProjectStatusDot } from "./project-strip-model";
-
-const BLINK_HALF_MS = 700;
+import { StatusBlink } from "./status-blink";
 const DOT_SIZE = 6;
 // The waiting mark is the list row's dashed ring at dot size (owner decision Q432). An open ring
 // reads lighter than a filled dot, so it gets one pixel more. Four dashes, not the row ring's
@@ -70,8 +60,15 @@ function keyDots(dots: readonly ProjectStatusDot[]): Array<{ dot: ProjectStatusD
 }
 
 function StatusDot({ dot }: { dot: ProjectStatusDot }) {
-  if (dot === "running") return <BlinkingDot />;
-  return <PlainDot dot={dot} testID={`sidebar-project-status-dot-${dot}`} />;
+  const testID = `sidebar-project-status-dot-${dot}`;
+  if (dot === "running") {
+    return (
+      <StatusBlink testID={testID}>
+        <PlainDot dot={dot} />
+      </StatusBlink>
+    );
+  }
+  return <PlainDot dot={dot} testID={testID} />;
 }
 
 function PlainDot({ dot, testID }: { dot: ProjectStatusDot; testID?: string }) {
@@ -126,30 +123,6 @@ const WaitingRing = withUnistyles(function WaitingRing({ color }: { color?: stri
 const waitingColorMapping = (theme: Theme) => ({
   color: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
 });
-
-// Unistyles styles never go on the Animated.View (docs/unistyles.md): it only fades, and the
-// themed dot sits inside it.
-function BlinkingDot() {
-  const reduceMotion = useReducedMotion();
-  const opacity = useSharedValue(1);
-  useEffect(() => {
-    if (reduceMotion) {
-      opacity.value = 1;
-      return;
-    }
-    opacity.value = withRepeat(withTiming(0.35, { duration: BLINK_HALF_MS }), -1, true);
-    return () => cancelAnimation(opacity);
-  }, [opacity, reduceMotion]);
-  const animatedStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-  return (
-    <Animated.View
-      style={[blinkStyles.box, animatedStyle]}
-      testID="sidebar-project-status-dot-running"
-    >
-      <PlainDot dot="running" />
-    </Animated.View>
-  );
-}
 
 const PROJECT_STATUS_ORDER: ReadonlyArray<[ProjectStatusDot, keyof ProjectStatusCounts]> = [
   ["needs_input", "needsInput"],
@@ -207,10 +180,6 @@ export function useProjectStatusLabel(counts: ProjectStatusCounts): string | nul
   );
   return parts.length > 0 ? parts.join(", ") : null;
 }
-
-const blinkStyles = RNStyleSheet.create({
-  box: { width: DOT_SIZE, height: DOT_SIZE },
-});
 
 const styles = StyleSheet.create((theme) => ({
   column: {

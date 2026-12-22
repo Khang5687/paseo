@@ -5,6 +5,7 @@ import { expect, test as base, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
+import { waitForSettledPosition } from "../support/helpers/sheet-layout";
 import { expectWorkspaceAbsentFromSidebar } from "../support/helpers/sidebar";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
@@ -97,6 +98,17 @@ async function openArchiveFromMenu(page: Page, workspaceId: string) {
   return item;
 }
 
+/**
+ * Taps a button of the box once its sheet has brought it on screen and stopped moving. A tap while
+ * the sheet is still sliding up lands where the button no longer is.
+ */
+async function tapInSettledSheet(page: Page, testId: string) {
+  const button = page.getByTestId(testId);
+  await expect(button).toBeInViewport({ ratio: 1 });
+  await waitForSettledPosition(button);
+  await button.tap();
+}
+
 test.describe("phone width", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -121,7 +133,7 @@ test.describe("phone width", () => {
       await expect(page.getByText(/without waking it, then it is archived/)).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("save-before-archive-box-phone.png") });
 
-      await page.getByTestId("save-before-archive-save").tap();
+      await tapInSettledSheet(page, "save-before-archive-save");
       await expect(page.getByText("Its last reply still lists open work:")).toHaveCount(0);
       await expectWorkspaceAbsentFromSidebar(page, workspace.workspaceId);
       expect(await fakeAgentHome.calls()).toContain(`retire check ${workspace.agentId}`);
@@ -144,7 +156,7 @@ test.describe("phone width", () => {
       await waitForSidebarHydration(page);
 
       await (await openArchiveFromMenu(page, workspace.workspaceId)).tap();
-      await page.getByTestId("save-before-archive-save").tap();
+      await tapInSettledSheet(page, "save-before-archive-save");
       await expect(page.getByText("Its last reply still lists open work:")).toHaveCount(0);
 
       await expect(page.getByTestId(`sidebar-workspace-archive-save-${key}`)).toHaveText(
@@ -177,7 +189,7 @@ test.describe("phone width", () => {
       await waitForSidebarHydration(page);
 
       await (await openArchiveFromMenu(page, workspace.workspaceId)).tap();
-      await page.getByTestId("save-before-archive-cancel").tap();
+      await tapInSettledSheet(page, "save-before-archive-cancel");
       await expect(page.getByTestId("save-before-archive")).toHaveCount(0);
       await expect(
         page.getByTestId(`sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`),

@@ -1,9 +1,8 @@
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
-import { listWorkingChats, type WorkingChat } from "@/control-board/model";
 import { solveShellLayout } from "@/shell-layout/solver";
 import type { ShellIntent, ViewportSnapshot } from "@/shell-layout/types";
 import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
-import type { NeedsYouChat, NeedsYouSessionInput, OwnerTodoRow } from "../model";
+import type { NeedsYouChat, OwnerTodoRow } from "../model";
 
 export const WATCH_COLUMN_WIDTH = 420;
 /** Narrower windows have no empty band beside the chat to put the column in. */
@@ -41,34 +40,6 @@ export function splitOpenChat(
     openChat: chats.find((chat) => chat.key === openChatKey) ?? null,
     others: chats.filter((chat) => chat.key !== openChatKey),
   };
-}
-
-/**
- * Every chat at work, longest turn first. A workspace's own status time follows the chat's last
- * activity, so it always reads "now" and changes with every streamed step; the turn's start does
- * neither. Null when no turn is open, as when only a subagent works.
- */
-export function listChatsAtWork(
-  sessions: Readonly<Record<string, NeedsYouSessionInput>>,
-): WorkingChat[] {
-  const startOf = ({ serverId, workspaceId }: WorkingChat): number | null => {
-    const session = sessions[serverId];
-    let earliest: number | null = null;
-    for (const agentId of session?.threadAgents.get(workspaceId)?.agentIds ?? []) {
-      const turn = session?.agents.get(agentId)?.turn;
-      if (turn?.phase !== "open" || !turn.startedAt) continue;
-      const startedAt = turn.startedAt.getTime();
-      if (earliest === null || startedAt < earliest) earliest = startedAt;
-    }
-    return earliest;
-  };
-  const chats = listWorkingChats(sessions);
-  for (const chat of chats) chat.runningSince = startOf(chat);
-  return chats.sort(
-    (a, b) =>
-      (a.runningSince ?? Number.MAX_SAFE_INTEGER) - (b.runningSince ?? Number.MAX_SAFE_INTEGER) ||
-      a.key.localeCompare(b.key),
-  );
 }
 
 /** The to-dos that make the listed chats wait. Plain to-dos stay on the Needs you page. */

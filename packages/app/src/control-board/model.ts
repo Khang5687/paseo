@@ -34,7 +34,7 @@ export interface WorkingChat {
   projectId: string | null;
   projectName: string | null;
   title: string;
-  /** When it started running, in ms; null when the host did not say. */
+  /** When its turn began, in ms; null when no turn is open, as when only a subagent works. */
   runningSince: number | null;
 }
 
@@ -217,9 +217,23 @@ export function listPicksToTake(
   );
 }
 
+/** The earliest open turn among a chat's agents. */
+function turnStartedAt(session: NeedsYouSessionInput, workspaceId: string): number | null {
+  let earliest: number | null = null;
+  for (const agentId of session.threadAgents.get(workspaceId)?.agentIds ?? []) {
+    const turn = session.agents.get(agentId)?.turn;
+    if (turn?.phase !== "open" || !turn.startedAt) continue;
+    const startedAt = turn.startedAt.getTime();
+    if (earliest === null || startedAt < earliest) earliest = startedAt;
+  }
+  return earliest;
+}
+
 /**
  * Every chat whose agent is working, on every host, the one running longest first. Reads the
- * same status the sidebar dots read, so the WORKING lamp and the green dots agree.
+ * same status the sidebar dots read, so the WORKING lamp and the green dots agree. The time comes
+ * from the turn: the host keeps the status's own time per connection, so a new connection starts
+ * it over at the chat's last activity.
  */
 export function listWorkingChats(
   sessions: Readonly<Record<string, NeedsYouSessionInput>>,
@@ -241,7 +255,7 @@ export function listWorkingChats(
         projectId: workspace.projectId ?? null,
         projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
-        runningSince: effective.enteredAt?.getTime() ?? null,
+        runningSince: turnStartedAt(session, workspaceId),
       });
     }
   }
