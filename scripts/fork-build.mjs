@@ -78,7 +78,12 @@ import {
   planBuilds,
   GITHUB_CHECK_WORKFLOW,
 } from "./fork-build-lib.mjs";
-import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
+import {
+  findTreeRuns,
+  planNextBuild,
+  startGithubCheck,
+  waitGithubCheck,
+} from "./fork-check-github.mjs";
 import { loadFeatures } from "./fork-lib.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
@@ -239,6 +244,7 @@ if (incoming === 0) {
 const originUrl = git(["remote", "get-url", "origin"]).out;
 const repo = /github\.com[:/](.+?)(\.git)?$/.exec(originUrl)?.[1];
 let last = synced ? "the upstream sync" : null;
+const wouldMerge = [];
 for (const pr of prs) {
   const view = spawnSync(
     "gh",
@@ -274,8 +280,10 @@ for (const pr of prs) {
     const probe = git(["merge-tree", "--write-tree", "origin/main", ref], {
       allowFail: true,
     });
-    if (probe.ok) merged.push(`#${pr} ${info.title} (would merge ${ref})`);
-    else skipped.push(`#${pr} ${info.headRefName}: conflicts with main as it is now`);
+    if (probe.ok) {
+      merged.push(`#${pr} ${info.title} (would merge ${ref})`);
+      wouldMerge.push({ pr, title: info.title, head: ref });
+    } else skipped.push(`#${pr} ${info.headRefName}: conflicts with main as it is now`);
     continue;
   }
   const merge = timer.run(`merge #${pr}`, () =>
@@ -402,7 +410,8 @@ for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
 // 4. One check, then push. The check runs on GitHub Actions (fork-check.yml) while fork-prepare runs
 // here for the builds in step 5; any reason it cannot run there falls back to the local fork-check,
-// as before. A merged tree that already passed there is not checked again. --no-e2e and --no-github
+// as before. A merged tree that already passed there (fork-check-ahead.mjs checks it as PRs turn
+// ready) is not checked again, and a check of it that still runs is joined. --no-e2e and --no-github
 // check locally.
 const changed = synced || last !== null;
 const checkReport = path.join(logDir, "fork-check.md");
@@ -411,9 +420,7 @@ if (dryRun) {
   step("prepare", "node", ["scripts/fork-prepare.mjs", "--dry-run"]);
   let plan = "would run locally (no e2e)";
   if (!args["no-e2e"]) {
-    plan = useGithub
-      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, e2e) unless this tree already passed there, delete the branch; local fork-check --e2e if GitHub cannot run it`
-      : "would run locally with e2e (--no-github)";
+    plan = useGithub ? githubPlan() : "would run locally with e2e (--no-github)";
   }
   timer.record("fork-check", 0, plan);
   summary.push(`- Check: ${plan}.`);
@@ -425,7 +432,7 @@ if (dryRun) {
 } else {
   const mergedSha = git(["rev-parse", "HEAD"]).out;
   const githubStart = useGithub
-    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log })
+    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log, first: true })
     : null;
   // The throwaway branch and a running check never outlive this process, whatever finish() does.
   if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);
@@ -502,6 +509,24 @@ if (dryRun) {
     finish(1);
   }
 }
+
+/** What the GitHub step would do now, for a dry run: the same merge and the same lookup. */
+function githubPlan() {
+  const lookupStart = Date.now();
+  const { sha } = planNextBuild({
+    root,
+    base: "origin/main",
+    upstream: "upstream/main",
+    prs: wouldMerge,
+  });
+  const tree = git(["rev-parse", `${sha}^{tree}`]).out;
+  const { passed, going } = findTreeRuns({ repo, tree, log });
+  const took = `looked up in ${((Date.now() - lookupStart) / 1000).toFixed(1)} s`;
+  if (passed) return `skipped: these exact files passed in ${passed.url} (${took})`;
+  if (going) return `would wait for the check of these exact files in ${going.url} (${took})`;
+  return `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, e2e), delete the branch; local fork-check --e2e if GitHub cannot run it (no earlier check of these files, ${took})`;
+}
+
 const headSha = git(["rev-parse", "--short", "HEAD"]).out;
 if (changed && !dryRun) summary.push(`- Pushed: origin main is now ${headSha}.`);
 
