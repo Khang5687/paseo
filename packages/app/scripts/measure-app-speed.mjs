@@ -243,7 +243,7 @@ async function openDevice(storageState, slowdown = cpu) {
   if (args.renders) await context.addInitScript(installRenderCounter);
   if (args.budgets === "native") await applyNativeBudgets(context);
   const page = await context.newPage();
-  page.setDefaultTimeout(180_000);
+  page.setDefaultTimeout(60_000);
   const cdp = await context.newCDPSession(page);
   // Thread time leaves out the time other programs held the processor.
   await cdp.send("Performance.enable", { timeDomain: "threadTicks" });
@@ -507,8 +507,23 @@ for (let run = 0; run < runs; run += 1) {
 
   const device = await coldStart(state, "cold", "/");
   const { page } = device;
-  try {
-    if (wanted("sidebar") && compact) {
+  // A part that fails leaves its picture and a fresh page for the next one.
+  const part = async (name, measurePart) => {
+    if (!wanted(name)) return;
+    try {
+      await measurePart();
+    } catch (error) {
+      const path = `${args.profile ?? "."}/failed-${args.size}-${name}.png`;
+      await page.screenshot({ path }).catch(() => {});
+      console.error(`run ${run + 1}, ${name}: ${error.stack ?? error}`);
+      await page.goto(`${args.url}${chatPath(home)}`);
+      await page.locator('[data-testid="assistant-message"]:visible').first().waitFor();
+      await settle(page, 1500);
+    }
+  };
+
+  if (compact)
+    await part("sidebar", async () => {
       await measure(
         device,
         "sidebar",
@@ -520,77 +535,68 @@ for (let run = 0; run < runs; run += 1) {
         .first()
         .tap();
       await settle(page);
-    }
-    if (wanted("open-short"))
-      for (const index of [20, 21, 22]) await openChat(device, "open-short", pick(index));
-    if (wanted("open-long")) await openChat(device, "open-long", world.big);
-    if (wanted("scroll")) {
-      if (!wanted("open-long")) await openChat(device, "open-long", world.big);
-      await measureScroll(device);
-    }
-    if (wanted("switch-back")) {
-      await openChat(device, "switch-back-setup", pick(20));
-      await openChat(device, "switch-back-setup", pick(21));
-      await openChat(device, "switch-back", pick(20));
-      await openChat(device, "switch-back", pick(21));
-      rows.delete("switch-back-setup");
-    }
-    if (wanted("type-idle")) await measureTyping(device, "type-idle");
-    if (wanted("type-streams")) {
-      await withStreams(async () => {
-        await page.waitForTimeout(1500);
-        await measureTyping(device, "type-streams");
-      });
-    }
-    if (wanted("changes")) {
-      const withDiff = chats.find((chat) => chat.project === chats[0].project && chat !== home);
-      await openChat(device, "changes-setup", withDiff);
-      rows.delete("changes-setup");
-      await measure(
-        device,
-        "changes",
-        `meter.shown('[data-testid^="diff-file-"]') || meter.shown('[data-testid="git-diff-scroll"] canvas')`,
-        () => tap(page, "workspace-explorer-toggle"),
-      );
-      await tap(page, "workspace-explorer-toggle");
-      await settle(page);
-    }
-    if (wanted("search")) {
-      await openSidebar(page);
-      await measure(device, "search-open", shown("command-center-input"), () =>
-        tap(page, "sidebar-search"),
-      );
-      await measure(
-        device,
-        "search-type",
-        `document.querySelector('[data-testid="command-center-input"]').value === "invoice" && meter.shown('[data-testid^="command-center-workspace-"]')`,
-        () => page.keyboard.type("invoice", { delay: 60 }),
-      );
-      await page.keyboard.press("Escape");
-      await settle(page);
-    }
-    if (wanted("needs-you")) {
-      if (
-        compact &&
-        !(await page.locator('[data-testid="sidebar-project-chip-needs-you"]:visible').count())
-      )
-        await openSidebar(page);
-      await measure(device, "needs-you", `meter.shown('[data-testid^="needs-you-chat-"]')`, () =>
-        tap(page, compact ? "sidebar-project-chip-needs-you" : "sidebar-project-rail-needs-you"),
-      );
-      await page.goBack();
-      await settle(page);
-    }
-    if (wanted("board")) {
-      await openSidebar(page);
-      await measure(device, "board", shown("board-screen"), () => tap(page, "sidebar-board"));
-    }
-  } catch (error) {
-    await page
-      .screenshot({ path: `${args.profile ?? "."}/speed-failed-${args.size}.png` })
-      .catch(() => {});
-    console.error(`run ${run + 1}: ${error.stack ?? error}`);
-  }
+    });
+  await part("open-short", async () => {
+    for (const index of [20, 21, 22]) await openChat(device, "open-short", pick(index));
+  });
+  await part("open-long", () => openChat(device, "open-long", world.big));
+  await part("scroll", async () => {
+    if (!wanted("open-long")) await openChat(device, "open-long", world.big);
+    await measureScroll(device);
+  });
+  await part("switch-back", async () => {
+    await openChat(device, "switch-back-setup", pick(20));
+    await openChat(device, "switch-back-setup", pick(21));
+    await openChat(device, "switch-back", pick(20));
+    await openChat(device, "switch-back", pick(21));
+  });
+  await part("type-idle", () => measureTyping(device, "type-idle"));
+  await part("type-streams", () =>
+    withStreams(async () => {
+      await page.waitForTimeout(1500);
+      await measureTyping(device, "type-streams");
+    }),
+  );
+  await part("changes", async () => {
+    const withDiff = chats.find((chat) => chat.project === chats[0].project && chat !== home);
+    await openChat(device, "changes-setup", withDiff);
+    await measure(
+      device,
+      "changes",
+      `meter.shown('[data-testid^="diff-file-"]') || meter.shown('[data-testid="git-diff-scroll"] canvas')`,
+      () => tap(page, "workspace-explorer-toggle"),
+    );
+    // On a phone the open panel covers the first button and has one of its own.
+    await page.locator('[data-testid="workspace-explorer-toggle"]:visible').last().tap();
+    await settle(page);
+  });
+  await part("search", async () => {
+    await openSidebar(page);
+    await measure(device, "search-open", shown("command-center-input"), () =>
+      tap(page, "sidebar-search"),
+    );
+    await measure(
+      device,
+      "search-type",
+      `document.querySelector('[data-testid="command-center-input"]').value === "invoice" && meter.shown('[data-testid^="command-center-workspace-"]')`,
+      () => page.keyboard.type("invoice", { delay: 60 }),
+    );
+    await page.keyboard.press("Escape");
+    await settle(page);
+  });
+  await part("needs-you", async () => {
+    const chip = page.locator('[data-testid="sidebar-project-chip-needs-you"]:visible');
+    if (compact && !(await chip.count())) await openSidebar(page);
+    await measure(device, "needs-you", `meter.shown('[data-testid^="needs-you-chat-"]')`, () =>
+      tap(page, compact ? "sidebar-project-chip-needs-you" : "sidebar-project-rail-needs-you"),
+    );
+    await page.goBack();
+    await settle(page);
+  });
+  await part("board", async () => {
+    await openSidebar(page);
+    await measure(device, "board", shown("board-screen"), () => tap(page, "sidebar-board"));
+  });
   await device.context.close();
 }
 await browser.close();
@@ -598,6 +604,7 @@ await browser.close();
 const ms = (value) => (value >= 100 ? Math.round(value) : Math.round(value * 10) / 10);
 const table = [];
 for (const [part, samples] of rows) {
+  if (part.endsWith("-setup")) continue;
   const of = (key) => median(samples.map((sample) => sample[key]));
   table.push({
     part,
