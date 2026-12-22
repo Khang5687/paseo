@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { Portal, PortalHost } from "@gorhom/portal";
 import { systemBackPress } from "@/components/ui/isolated-bottom-sheet-modal/back-press";
 import { Modal } from "@/components/ui/modal";
+import { useDismissKeyboardOnOpen } from "@/components/ui/keyboard-dismiss";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
 
 const PictureStageContext = createContext<string | null>(null);
@@ -84,6 +85,8 @@ function StagedPicture({
 }) {
   useDismissibleOverlay(true, onClose);
   useAndroidBack(true, onClose);
+  // A modal takes the cursor from the box under it; a picture in a region has to ask.
+  useDismissKeyboardOnOpen(true);
   return (
     <Portal hostName={stage}>
       <View style={styles.fill}>{children}</View>
