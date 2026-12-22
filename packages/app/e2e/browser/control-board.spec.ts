@@ -662,6 +662,12 @@ test.describe("iPad landscape", () => {
       await pickGraphics(page, "low", false);
       await expectStreetLive(page);
       const alphaKeys = page.getByTestId("board-question-Q400-pick");
+      // The street starts small where the question's text is taller, so one press may give half.
+      const half = page.getByTestId("board-street-half");
+      await expect(async () => {
+        if (!(await half.isVisible())) await page.getByTestId("board-street-size").click();
+        await expect(half).toBeVisible({ timeout: 3_000 });
+      }).toPass();
       await page.getByTestId("board-street-size").click();
       await expect(page.getByTestId("board-street-full")).toBeVisible();
       // Escape goes to the size before, also with the keyboard inside the street's own page.
