@@ -1,6 +1,6 @@
 import equal from "fast-deep-equal";
 import { useStoreWithEqualityFn } from "zustand/traditional";
-import { listWorkingChats, type WorkingChat } from "@/control-board/model";
+import type { WorkingChat } from "@/control-board/model";
 import { usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import {
@@ -12,6 +12,7 @@ import {
   type NeedsYouChat,
   type OwnerTodoRow,
 } from "./model";
+import { listChatsAtWork } from "./watch-column/model";
 
 interface HostSessions {
   sessions: Record<string, SessionState>;
@@ -20,7 +21,7 @@ interface HostSessions {
 const selectNeedsYouChats = ({ sessions }: HostSessions) => listNeedsYouChats(sessions);
 const selectHeldQuestionChats = ({ sessions }: HostSessions) => listHeldQuestionChats(sessions);
 const selectOwnerTodos = ({ sessions }: HostSessions) => listOwnerTodos(sessions);
-const selectWorkingChats = ({ sessions }: HostSessions) => listWorkingChats(sessions);
+const selectWorkingChats = ({ sessions }: HostSessions) => listChatsAtWork(sessions);
 
 /** The rail's Needs you number: waiting chats on every host, plus what plugins count. */
 export function useNeedsYouCount(): number {
