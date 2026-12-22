@@ -1,9 +1,11 @@
 import { refreshRateHz, summarizeFrames, summarizeTouch } from "../stats";
-import type { SceneHostMessage, SceneLabels, SceneQuality, SceneRuntimeMessage } from "./messages";
-import { createShop, type Shop, type ShopStat } from "./shop.js";
+import type { StreetPatch, StreetShop } from "../street-model";
+import { isSoftwareRenderer } from "../software-gpu";
+import type { SceneGraphics, SceneHostMessage, SceneRuntimeMessage } from "./messages";
+import { createStreet, type Street, type StreetStat, type StreetView } from "./street.js";
 
-// The scene page: builds the shop, draws one frame while hidden so the board opens warm, and draws
-// live only while the board shows it. docs/control-board.md, "Scene (test)".
+// The street's page: builds the street the app sent, draws one frame while hidden so the board
+// opens warm, and draws live only while the board shows it. docs/control-board.md, "The street".
 
 declare global {
   interface Window {
@@ -14,9 +16,11 @@ declare global {
   }
 }
 
-const TEST_SECONDS = 20;
 const RETRY_MS = 1000;
-const QUALITIES: SceneQuality[] = ["low", "medium", "high"];
+/** New signs wait this long for more, so a board that fills up makes one new street, not ten. */
+const REBUILD_MS = 700;
+/** The hand-made shops; they stand there, shut, even with no project at all. */
+const MIN_SPOTS = 3;
 
 function sendToHost(message: SceneRuntimeMessage): void {
   window.ReactNativeWebView?.postMessage?.(JSON.stringify(message));
@@ -24,56 +28,94 @@ function sendToHost(message: SceneRuntimeMessage): void {
 }
 
 const root = document.getElementById("scene") as HTMLDivElement;
-let shop: Shop | null = null;
+let street: Street | null = null;
 let canvas: HTMLCanvasElement | null = null;
+let started = false;
 let visible = false;
-let quality: SceneQuality = "medium";
-let capMax = false;
-let labels: SceneLabels | null = null;
+let graphics: SceneGraphics = "auto";
+let moving = true;
 let rebuilds = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let testTimer: ReturnType<typeof setInterval> | null = null;
-const hud = {
-  quality: new Map<SceneQuality, HTMLButtonElement>(),
-  cap: null as HTMLButtonElement | null,
-  test: null as HTMLButtonElement | null,
-};
+
+const shops = new Map<string, StreetShop>();
+let weather: StreetPatch["weather"] = "rain";
+let drones = 0;
+/** The signs the standing street was built with, and what it was last told. */
+let builtSigns = "";
+let told: StreetView | null = null;
 
 function shouldDraw(): boolean {
   return visible && document.visibilityState === "visible";
 }
 
-function onStat(stat: ShopStat): void {
+function currentView(): StreetView {
+  let spots = MIN_SPOTS;
+  for (const shop of shops.values()) spots = Math.max(spots, shop.spot + 1);
+  const list: StreetView["shops"] = Array.from({ length: spots }, () => null);
+  for (const shop of shops.values()) list[shop.spot] = shop;
+  return { shops: list, weather, drones };
+}
+
+function signsOf(view: StreetView): string[] {
+  return view.shops.map((shop) => shop?.sign ?? "");
+}
+
+function onStat(stat: StreetStat): void {
   if (stat.type === "stats") {
     sendToHost({
       type: "stats",
       fps: Math.round(stat.fps * 10) / 10,
       hz: refreshRateHz(stat.rafGaps),
       quality: stat.q,
-      capMax: stat.capMax,
     });
     return;
   }
   if (stat.type === "test-done") {
-    stopTestTimer();
     const summary = summarizeFrames(stat.dts);
-    if (summary) sendToHost({ type: "test", ...summary, quality: stat.q, capMax: stat.capMax });
+    if (summary) sendToHost({ type: "test", ...summary, quality: stat.q });
     return;
   }
   const touch = summarizeTouch(stat.delays);
   if (touch) sendToHost({ type: "touch", ...touch });
 }
 
-function onFrame(live: boolean): void {
-  if (canvas) canvas.style.opacity = "1";
-  sendToHost({ type: "frame", live });
+/* Keys at the edges: how many shops ask outside the picture on that side; a tap goes to the nearest. */
+function edgeKey(side: "left" | "right"): (spots: number[]) => void {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.tabIndex = -1;
+  button.className = `edge ${side}`;
+  button.hidden = true;
+  let nearest = 0;
+  button.addEventListener("click", () => street?.glance(nearest));
+  root.append(button);
+  return (spots) => {
+    button.hidden = spots.length === 0;
+    if (spots.length === 0) return;
+    // Spots run left to right along the street.
+    nearest = side === "left" ? spots[spots.length - 1] : spots[0];
+    button.textContent = side === "left" ? `‹ ${spots.length}` : `${spots.length} ›`;
+  };
+}
+const setLeft = edgeKey("left");
+const setRight = edgeKey("right");
+function onEdges(left: number[], right: number[]): void {
+  setLeft(left);
+  setRight(right);
 }
 
-function supportsWebgl2(): boolean {
+type Gpu = "ok" | "no-webgl2" | "software";
+let software = false;
+function checkGpu(): Gpu {
   try {
-    return document.createElement("canvas").getContext("webgl2") !== null;
+    const gl = document.createElement("canvas").getContext("webgl2");
+    if (!gl) return "no-webgl2";
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name: unknown = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return isSoftwareRenderer(String(name)) ? "software" : "ok";
   } catch {
-    return false;
+    return "no-webgl2";
   }
 }
 
@@ -85,36 +127,60 @@ function scheduleBuild(delay: number): void {
   }, delay);
 }
 
+/** Makes the street for the shops of now. The old one stays on screen until the new one has drawn. */
 function build(): void {
-  if (shop) return;
+  const view = currentView();
+  const signs = signsOf(view);
+  const old = street;
+  const oldCanvas = canvas;
   const next = document.createElement("canvas");
-  next.className = "shop";
-  next.addEventListener("webglcontextlost", onContextLost, false);
-  root.prepend(next);
+  next.className = "street";
+  if (oldCanvas) oldCanvas.after(next);
+  else root.prepend(next);
+  let made: Street;
   try {
-    shop = createShop(next, { quality, capMax, onStat, onFrame });
+    made = createStreet(next, {
+      signs,
+      quality: graphics,
+      moving,
+      software,
+      camera: old?.camera ?? null,
+      onStat,
+      onFrame: (live) => sendToHost({ type: "frame", live }),
+      onTap: (target, id) => sendToHost({ type: "tap", target, id }),
+      onEdges,
+      onSlow: () => sendToHost({ type: "failed", reason: "slow" }),
+    });
   } catch {
     next.remove();
-    // The first time with no WebGL2 at all: say so once. After a lost context the GPU comes back on its own.
-    if (rebuilds === 0 && !supportsWebgl2()) {
-      sendToHost({ type: "failed", reason: "no-webgl2" });
-      showNoWebgl();
-      return;
-    }
+    // The GPU comes back on its own after it dropped a canvas.
     scheduleBuild(RETRY_MS);
     return;
   }
+  next.addEventListener("webglcontextlost", onContextLost, false);
+  // First as it was, then as it is: what is new since the old street still counts as news.
+  if (told) made.apply(told, true);
+  made.apply(view, told === null);
+  told = view;
+  builtSigns = signs.join("|");
+  street = made;
   canvas = next;
-  sendToHost({ type: "built", gpu: shop.gpu, rebuilds });
-  shop.drawOnce();
-  if (shouldDraw()) shop.resume();
+  sendToHost({ type: "built", gpu: made.gpu, rebuilds });
+  made.drawOnce();
+  if (old) {
+    oldCanvas?.removeEventListener("webglcontextlost", onContextLost);
+    old.dispose();
+    oldCanvas?.remove();
+  }
+  if (shouldDraw()) made.resume();
 }
 
 function onContextLost(event: Event): void {
   event.preventDefault();
-  const lost = shop;
-  shop = null;
-  stopTestTimer();
+  if (event.target !== canvas) return;
+  const lost = street;
+  street = null;
+  canvas?.removeEventListener("webglcontextlost", onContextLost);
   try {
     lost?.dispose();
   } catch {
@@ -127,108 +193,71 @@ function onContextLost(event: Event): void {
 }
 
 function applyVisible(): void {
-  if (!shop) return;
-  if (shouldDraw()) shop.resume();
-  else shop.pause();
+  if (!street) return;
+  if (shouldDraw()) street.resume();
+  else street.pause();
 }
 
-function showNoWebgl(): void {
-  const note = document.createElement("p");
-  note.className = "note";
-  note.textContent = labels?.noWebgl ?? "";
-  root.append(note);
+function takePatch(patch: StreetPatch): void {
+  for (const id of patch.gone) shops.delete(id);
+  for (const shop of patch.shops) shops.set(shop.id, shop);
+  weather = patch.weather;
+  drones = patch.drones;
 }
 
-function stopTestTimer(): void {
-  clearInterval(testTimer ?? undefined);
-  testTimer = null;
-  if (hud.test && labels) {
-    hud.test.textContent = labels.test;
-    hud.test.disabled = false;
-  }
-}
-
-function startTest(): void {
-  if (!shop || shop.testing || !labels) return;
-  shop.startTest();
-  const started = performance.now();
-  const button = hud.test;
-  const text = labels.testing;
-  if (!button) return;
-  button.disabled = true;
-  const tick = () => {
-    const left = Math.max(0, TEST_SECONDS - Math.floor((performance.now() - started) / 1000));
-    button.textContent = text.replace("{{seconds}}", String(left));
-  };
-  tick();
-  testTimer = setInterval(tick, 250);
-}
-
-function setQuality(next: SceneQuality): void {
-  quality = next;
-  shop?.setQ(next);
-  for (const [name, button] of hud.quality)
-    button.setAttribute("aria-pressed", String(name === next));
-}
-
-function toggleCap(): void {
-  capMax = !capMax;
-  shop?.setCapMax(capMax);
-  hud.cap?.setAttribute("aria-pressed", String(capMax));
-}
-
-function hudButton(text: string, onPress: () => void, pressed?: boolean): HTMLButtonElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.textContent = text;
-  if (pressed !== undefined) button.setAttribute("aria-pressed", String(pressed));
-  button.addEventListener("click", onPress);
-  return button;
-}
-
-function buildHud(text: SceneLabels): void {
-  const bar = document.createElement("div");
-  bar.className = "hud";
-  for (const name of QUALITIES) {
-    const button = hudButton(text[name], () => setQuality(name), name === quality);
-    hud.quality.set(name, button);
-    bar.append(button);
-  }
-  hud.cap = hudButton(text.maxFps, toggleCap, capMax);
-  hud.test = hudButton(text.test, startTest);
-  bar.append(hud.cap, hud.test);
-  root.append(bar);
-}
-
-// Only the app writes to this page, so a shape check is enough; zod would add 130 KB to the page.
-function readHostMessage(value: unknown): SceneHostMessage | null {
-  if (typeof value !== "object" || value === null) return null;
-  const message = value as { type?: unknown; visible?: unknown; labels?: unknown };
-  if (message.type === "visible" && typeof message.visible === "boolean") {
-    return value as SceneHostMessage;
-  }
-  if (message.type === "init" && typeof message.labels === "object" && message.labels !== null) {
-    return value as SceneHostMessage;
-  }
-  return null;
-}
-
-function receive(value: unknown): void {
-  const message = readHostMessage(value);
-  if (!message) return;
-  if (message.type === "visible") {
-    visible = message.visible;
-    applyVisible();
+function applyStreet(patch: StreetPatch): void {
+  takePatch(patch);
+  if (!street) return;
+  const view = currentView();
+  if (signsOf(view).join("|") !== builtSigns) {
+    if (!retryTimer) scheduleBuild(REBUILD_MS);
     return;
   }
+  street.apply(view, false);
+  told = view;
+}
+
+function start(message: Extract<SceneHostMessage, { type: "init" }>): void {
   // init: once per page load.
-  if (labels) return;
-  visible = message.visible;
-  quality = message.quality;
-  capMax = message.capMax;
-  labels = message.labels;
-  buildHud(message.labels);
+  if (started) return;
+  started = true;
+  ({ visible, graphics, moving } = message);
+  takePatch(message.street);
+  const gpu = checkGpu();
+  // Auto does not try a GPU made of software; he can still pick a level himself.
+  if (gpu === "no-webgl2" || (gpu === "software" && graphics === "auto")) {
+    sendToHost({ type: "failed", reason: gpu });
+    return;
+  }
+  software = gpu === "software";
   build();
+}
+
+// Only the app writes to this page, so a look at the type is enough; zod would add 130 KB to the page.
+const TYPES = new Set(["init", "visible", "look", "street", "test"]);
+function receive(value: unknown): void {
+  if (typeof value !== "object" || value === null) return;
+  if (!TYPES.has(String((value as { type?: unknown }).type))) return;
+  const message = value as SceneHostMessage;
+  switch (message.type) {
+    case "init":
+      start(message);
+      return;
+    case "visible":
+      visible = message.visible;
+      applyVisible();
+      return;
+    case "look":
+      ({ graphics, moving } = message);
+      street?.setQ(graphics);
+      street?.setMoving(moving);
+      return;
+    case "street":
+      applyStreet(message.street);
+      return;
+    case "test":
+      if (street && !street.testing) street.startTest();
+  }
 }
 
 window.__PASEO_SCENE_RECEIVE__ = receive;
