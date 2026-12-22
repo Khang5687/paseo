@@ -8,6 +8,8 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PaneContentToolbar } from "@/components/ui/pane-content-toolbar";
 import { isWeb, isNative } from "@/constants/platform";
+import { CodeNoteSheet } from "@/code-note/sheet";
+import { useCodeNote } from "@/code-note/use-code-note";
 import { DiffDocument, useDiffScrollStateRef } from "@/git/diff-document";
 import { ChangesSurface, DiffLayoutToggle, resolveDiffLayout } from "@/git/diff-pane";
 import { useCommitDiffFiles } from "@/git/use-diff-files";
@@ -157,6 +159,7 @@ export function CommitDiffPanel() {
     enabled: Boolean(cwd),
   });
   const mode = useMemo(() => ({ kind: "commit" as const }), []);
+  const codeNoteFlow = useCodeNote(workspace);
 
   let body: ReactNode;
   if (!cwd) {
@@ -183,6 +186,7 @@ export function CommitDiffPanel() {
         scrollStateRef={diffScrollStateRef}
         displayPreferences={panelPreferences.displayPreferences}
         mode={mode}
+        codeNote={codeNoteFlow.circle}
       />
     );
   } else {
@@ -204,6 +208,7 @@ export function CommitDiffPanel() {
         </PaneContentToolbar>
       ) : null}
       <View style={styles.body}>{body}</View>
+      <CodeNoteSheet flow={codeNoteFlow} />
     </View>
   );
 }

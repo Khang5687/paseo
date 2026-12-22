@@ -3717,6 +3717,14 @@ export const ptBR: TranslationResources = {
       save: "Comentar",
       saveAccessibility: "Salvar comentário de revisão",
     },
+    codeNote: {
+      title: "Nota sobre estas linhas",
+      placeholder: "O que deve mudar aqui?",
+      add: "Adicionar à mensagem",
+      addAccessibility: "Adicionar as linhas e a nota à mensagem",
+      cancel: "Cancelar",
+      noChat: "Nenhum chat para adicionar a nota. Abra um chat primeiro.",
+    },
   },
   providerUsage: {
     checkUsage: "Consultar uso",
