@@ -68,6 +68,11 @@ function press(locator: Locator, tap: boolean): Promise<void> {
   return tap ? locator.tap() : locator.click();
 }
 
+/** A key inside a key is invalid HTML. React says so in development builds only; the page always can. */
+async function expectNoKeyInKey(page: Page): Promise<void> {
+  await expect(page.getByTestId("board-screen").locator("button button")).toHaveCount(0);
+}
+
 /** Brings a chat into the big area: it is there already, or its Next up row focuses it. */
 async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Promise<Locator> {
   const big = page.getByTestId(`board-chat-${chat.workspaceId}`);
@@ -75,6 +80,7 @@ async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Pr
   await expect(big.or(row)).toBeVisible({ timeout: 30_000 });
   if (!(await big.isVisible())) await press(row, tap);
   await expect(big).toBeVisible();
+  await expectNoKeyInKey(page);
   return big;
 }
 
@@ -315,23 +321,6 @@ async function takeEveryPick(page: Page, chat: MockAgentWorkspace, labels: strin
     await expect(big.getByTestId(`board-question-${label}-answered`)).toBeVisible();
   }
 }
-
-// A key inside a key is invalid HTML, and React only warns about it. It warns while the board draws.
-let nestedKeys: string[] = [];
-
-test.beforeEach(({ page }) => {
-  nestedKeys = [];
-  page.on("console", (message) => {
-    const onBoard = new URL(page.url()).pathname.endsWith("/board");
-    if (onBoard && /cannot contain a nested|cannot be a descendant of/.test(message.text())) {
-      nestedKeys.push(message.text());
-    }
-  });
-});
-
-test.afterEach(() => {
-  expect(nestedKeys, "no button inside a button on the board").toEqual([]);
-});
 
 test.describe("iPad landscape", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
@@ -837,6 +826,7 @@ async function openChatSide(page: Page, chat: MockAgentWorkspace, tap: boolean):
   const side = page.getByTestId("board-chat-side");
   await expect(side.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
   await expect(page.getByTestId("board-screen")).toBeVisible();
+  await expectNoKeyInKey(page);
   return side;
 }
 
