@@ -40,6 +40,12 @@ The board keeps four promises; every part below follows them:
   and the gauges and script take a row under it. A phone puts Back, Settings and the clock in a
   top bar, the gauges and script in a panel under the counts, and New chat, the legend and SEND in
   the bottom bar.
+- **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
+  question starts right under one thin row (project, chat, wait timer, Open chat, Next chat), so
+  its Take pick shows without scrolling. The counts, gauges, To do, Next up and Running now follow
+  further down the same page. The strip stays at the bottom, thinner and without gauges. The chat
+  beside the question and the Mark up pad keep their own layouts there, since each needs the whole
+  height.
 - **Lists in the big area.** The review, READY, a project, a to-do's Run card and a script's log
   open in the big area in place of the round, each with a Close key that returns to it. The rail
   and SEND stay where they are.
@@ -303,8 +309,15 @@ it). It does that once for each question, so nothing moves while you read; a tur
 again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
 strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
 the question, or you draw on a picture, and comes back after. A size you pick during that stays.
+Android's Back and Escape take the full street to the size it had before (`scene/leave-full.ts`);
+the next Back leaves the board. After a touch on the street its page has the keyboard, so the page
+sends its Escape to the app.
 While a soft keyboard is up, and in a wide board with under 560 px of room (a low window, a phone on
 its side), the street is not there at all.
+
+**Camera.** `wideView` in `street.js`. A street much wider than it is high looks from closer, down
+to where the first floors fill it, and centers on the shops with a project as long as all of them
+fit. The frame stops where the houses stop. With more projects it steps back until they fit.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
@@ -463,14 +476,18 @@ on the page record as `screen_board`.
   off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
   pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
   differently from Android, so look there too), half by the size key stays over the next question,
-  a tapped person opens their question, the first answer makes it small, the size key wins, a tap
-  from full comes back down, the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full,
-  a tap, away and back, Off.
+  a tapped person opens their question, the first answer makes it small, the size key wins, Escape
+  from full (from the app and from inside the page) goes to the size before, a tap from full comes
+  back down, the 20 s test and Copy, Off. A phone on its side (844×390, 844×345 for one with system
+  bars, 667×375): the question, its Take pick, Next chat and SEND all in view, no street. At 390×844
+  by tapping: the strip, full, a tap, away and back, Off.
 - Street, on a device: open the board with chats that wait, work and finished. Tap a waiting
   person: their question opens under the street. Tap a shop: its project opens. Drag the handle;
   answer a question and see the street go small, then SEND and see it come back. Type in "Or your
   own words": the street is gone while the keyboard is up. Settings → Test 20 s, wait, Settings →
-  Copy, and paste the line to the agent. Leave for a chat and come back: the street is there at
+  Copy, and paste the line to the agent. On Android open the full street and press Back: it goes to
+  the size before; press Back again: the board closes. Turn a phone on its side: the question and
+  Take pick show without scrolling; type in "Or your own words" and see the box above the keyboard. Leave for a chat and come back: the street is there at
   once. Turn on the system's Reduce Motion: the camera stands still.
 - Street, the page alone: open `runtime/html.gen.ts`'s HTML in an iframe that answers `bridgeReady`
   with an `init` message. Headless Chromium needs `--use-angle=gl-egl --ignore-gpu-blocklist` to
@@ -484,4 +501,4 @@ on the page record as `screen_board`.
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
-- By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.
+- By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180, 390×844 and 844×390.

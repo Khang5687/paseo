@@ -22,6 +22,7 @@ import { Key } from "../keycap";
 import { focusBoardChat, setBoardView, showRound } from "../place-store";
 import { AskRoomContext } from "./ask-room";
 import { gpuProblem } from "./gpu";
+import { useLeaveFullStreet } from "./leave-full";
 import { SceneSlot } from "./scene-slot";
 import { onSceneTap, useSceneStore, type SceneTap } from "./scene-store";
 import { useStreetFeed, type StreetSource } from "./street-feed";
@@ -211,18 +212,25 @@ function StreetPart({
     ? streetHeightOver(over, { height: room, tall })
     : streetHeight(wanted, { height: room, tall });
   const size = over ? snapStreetSize(restHeight, { height: room, tall }) : wanted;
+  const ownBeforeFull = useRef<OwnPick>(null);
   const choose = useCallback(
     (next: StreetSize) => {
+      if (next === "full") ownBeforeFull.current = own;
       onFull(next === "full");
       if (next !== "full" && !phone) useStreetMemory.setState({ size: next });
       setOwn(ownPickOf(next, busy));
     },
-    [busy, onFull, phone],
+    [busy, onFull, own, phone],
   );
+  const leaveFull = useCallback(() => {
+    onFull(false);
+    setOwn(keepOwnPick(ownBeforeFull.current, { busy, waiting }));
+  }, [busy, onFull, waiting]);
 
   const [dragged, setDragged] = useState<number | null>(null);
   const reducedMotion = useReducedMotion();
   const isFull = size === "full";
+  useLeaveFullStreet(isFull && !covered, leaveFull);
   const height = useGlide(dragged ?? restHeight, {
     still: reducedMotion || dragged !== null,
     place: `${room} ${isFull}`,

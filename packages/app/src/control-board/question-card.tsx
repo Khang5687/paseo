@@ -99,14 +99,19 @@ export function BoardQuestionCard({
   agentId,
   question,
   answer,
+  low,
 }: {
   serverId: string;
   agentId: string;
   question: AgentOpenQuestion;
   answer: AgentQuestionAnswer | undefined;
+  /** On a phone on its side: a compact card with its keys on one row. */
+  low: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
+  const isNarrow = useIsCompactFormFactor() && !low;
+  const isCompact = isNarrow || low;
+  const keyStyle = low ? styles.keyLow : null;
   const answered = isQuestionAnswered(answer);
   // Typing keeps the card open until Set, Enter or the pick key, as on Needs you.
   const [editing, setEditing] = useState(!answered);
@@ -215,7 +220,7 @@ export function BoardQuestionCard({
             label={t("board.takePick")}
             tone="lit"
             onPress={handleTakePick}
-            style={isCompact ? styles.takeCompact : null}
+            style={[keyStyle, isNarrow ? styles.takeNarrow : null]}
             testID={`${testId}-pick`}
           />
         ) : null}
@@ -241,7 +246,12 @@ export function BoardQuestionCard({
         {closed ? (
           <ClosedKeys boxKey={boxKey} words={closed.words} testId={testId} />
         ) : (
-          <Key label={t("board.set")} onPress={handleSet} testID={`${testId}-set`} />
+          <Key
+            label={t("board.set")}
+            onPress={handleSet}
+            style={keyStyle}
+            testID={`${testId}-set`}
+          />
         )}
       </View>
     </View>
@@ -450,8 +460,11 @@ const styles = StyleSheet.create((theme) => ({
   answerRowCompact: {
     marginTop: 10,
   },
-  takeCompact: {
+  takeNarrow: {
     flexBasis: "100%",
+  },
+  keyLow: {
+    minHeight: 48,
   },
   field: {
     flexGrow: 1,
