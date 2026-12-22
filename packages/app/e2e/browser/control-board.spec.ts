@@ -1019,8 +1019,9 @@ test.describe("the chat beside its question, iPad on its side", () => {
       const { login } = round;
       await openBoard(page, round.idle);
       const big = await focusChat(page, login, false);
-      await big.getByTestId("board-question-Q901-pick").click();
-      await big.getByTestId("board-question-Q902-pick").click();
+      await page.getByTestId("board-all-picks").click();
+      await expect(big.getByTestId("board-question-Q901-answered")).toBeVisible();
+      await expect(big.getByTestId("board-question-Q902-answered")).toBeVisible();
       await page.getByTestId("board-send").click();
       const note = page.getByTestId(`board-not-sent-${login.workspaceId}`);
       await expect(note).toContainText("Not sent. Nothing is lost", { timeout: 30_000 });

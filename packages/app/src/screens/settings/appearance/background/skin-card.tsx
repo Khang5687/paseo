@@ -46,7 +46,8 @@ const foregroundMapping = (theme: Theme) => ({
 const mutedMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
-const spinnerMapping = (theme: Theme) => ({ color: theme.colors.foreground });
+// The pending overlay darkens any image in every theme, so its spinner is white in every theme.
+const spinnerMapping = (theme: Theme) => ({ color: theme.colors.palette.white });
 
 interface GalleryCardProps {
   label: string;
@@ -384,7 +385,8 @@ const styles = StyleSheet.create((theme) => ({
     ...StyleSheet.absoluteFillObject,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(0, 0, 0, 0.35)",
+    // White keeps 3:1 on this over a white image; the spinner has no other backdrop.
+    backgroundColor: "rgba(0, 0, 0, 0.5)",
   },
   label: {
     color: theme.colors.foreground,
