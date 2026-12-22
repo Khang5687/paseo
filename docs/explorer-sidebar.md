@@ -47,7 +47,8 @@ contract above do not apply to it; it renders `ChangesSurface` with the `file` p
   iPad back shows it.
 - **Which taps.** Only a file row in Changes (`openPreferredWorkspacePreview`, source `diffs`). Open
   file, the file tree, chat links and Open to the side go where they went before. Here the reader
-  wins over the "open in side pane" setting.
+  wins over the "open in side pane" setting. With the full Diff tab already showing in the chat's
+  pane, the tap scrolls that tab, so no diff shows twice.
 - **Room.** The chat list folds to the project rail
   ([sidebar-project-strip.md](sidebar-project-strip.md#the-rail-alone)) and the file gets 57% of the
   rest: 640 of 1180, with 488 for the chat. The solver does not know the rail, so the trailing region

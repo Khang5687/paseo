@@ -125,12 +125,22 @@ export function openWorkspaceTargetAtLocation(
   );
 }
 
-/** On a wide touch screen a file tapped in Changes opens beside the chat, and takes no tab. */
+function isDiffShowing(input: OpenPreferredWorkspacePreviewInput): boolean {
+  const layout = useWorkspaceLayoutStore.getState().layoutByWorkspace[input.workspaceKey];
+  const shownTabId = resolveMainPane(input)?.focusedTabId;
+  if (!layout || !shownTabId) return false;
+  return findTabById(layout.root, shownTabId)?.target.kind === "working_diff";
+}
+
+/**
+ * On a wide touch screen a file tapped in Changes opens beside the chat, and takes no tab. With the
+ * full diff already on screen the tap scrolls that instead, so no diff shows twice.
+ */
 function openChangedFileBeside(input: OpenPreferredWorkspacePreviewInput): boolean {
   const { target, source, workspaceKey } = input;
   if (source !== "diffs" || target.kind !== "working_diff" || !target.focusPath) return false;
   const reader = useChangedFileReaderStore.getState();
-  if (!reader.available) return false;
+  if (!reader.available || isDiffShowing(input)) return false;
   reader.open(workspaceKey, target.focusPath);
   return true;
 }

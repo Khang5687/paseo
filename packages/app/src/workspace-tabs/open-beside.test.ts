@@ -103,6 +103,31 @@ describe("a file tapped in Changes", () => {
     expect(tapChangedFile()).toEqual({ beside: "src/changed.ts", tabKinds: ["file"] });
   });
 
+  it("scrolls the full diff when that is what the pane shows", () => {
+    useChangedFileReaderStore.setState({ available: true, pathByWorkspace: {} });
+    useWorkspaceLayoutStore.getState().openTab({
+      workspaceKey: WORKSPACE_KEY,
+      target: { kind: "working_diff" },
+      intent: "reveal",
+    });
+
+    openPreferredWorkspacePreview({
+      workspaceKey: WORKSPACE_KEY,
+      explorerSidebarPaneId: "explorer",
+      lastMainPaneId: "main",
+      target: { kind: "working_diff", focusPath: "src/changed.ts", focusRequestId: 1 },
+      source: "diffs",
+      preferences: DEFAULT_APP_SETTINGS.openInSidePane,
+    });
+
+    expect(selectChangedFileBeside(useChangedFileReaderStore.getState(), WORKSPACE_KEY)).toBeNull();
+    const { root } = useWorkspaceLayoutStore.getState().layoutByWorkspace[WORKSPACE_KEY];
+    const diffs = collectAllTabs(root).filter((tab) => tab.target.kind === "working_diff");
+    expect(diffs.map((tab) => tab.target)).toEqual([
+      { kind: "working_diff", focusPath: "src/changed.ts", focusRequestId: 1 },
+    ]);
+  });
+
   it("opens as a tab everywhere else", () => {
     useChangedFileReaderStore.setState({ available: false, pathByWorkspace: {} });
     expect(tapChangedFile()).toEqual({ beside: null, tabKinds: ["file", "working_diff"] });
