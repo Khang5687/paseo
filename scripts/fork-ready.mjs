@@ -260,7 +260,9 @@ function practiceMerge(root, pr) {
     .flatMap((entry) => {
       const ref = `refs/remotes/origin/${entry.branch}`;
       const fetched = git("fetch", "--quiet", "origin", `+refs/heads/${entry.branch}:${ref}`);
-      return fetched.ok ? [{ pr: entry.pr, ref }] : [];
+      // One whose commits another PR already brought to main stays open only for its upstream PR.
+      const merged = git("merge-base", "--is-ancestor", ref, "origin/main").ok;
+      return fetched.ok && !merged ? [{ pr: entry.pr, ref }] : [];
     });
   const merge = (sha, ref) => {
     const tree = git("merge-tree", "--write-tree", "--name-only", "--no-messages", sha, ref);
