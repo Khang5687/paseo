@@ -7,6 +7,7 @@ import {
   type NeedsYouSessionInput,
 } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
+import { TURN_LIVENESS_IDLE } from "@/timeline/turn-liveness";
 import {
   allChatsAnswered,
   buildBoardQueue,
@@ -50,12 +51,26 @@ function question(id: string, pick: string | null = `pick ${id}`): AgentOpenQues
 
 function session(input: {
   workspaces: WorkspaceDescriptor[];
-  agents?: Record<string, { workspaceId: string; openQuestions: AgentOpenQuestion[] }>;
+  agents?: Record<
+    string,
+    { workspaceId: string; openQuestions?: AgentOpenQuestion[]; turnStartedAt?: string }
+  >;
 }): NeedsYouSessionInput {
   const agents = new Map<string, Agent>();
   const threadAgents = new Map<string, { agentIds: string[]; children: Agent[] }>();
   for (const [agentId, agent] of Object.entries(input.agents ?? {})) {
-    agents.set(agentId, { id: agentId, openQuestions: agent.openQuestions } as Agent);
+    agents.set(agentId, {
+      id: agentId,
+      openQuestions: agent.openQuestions,
+      turn: agent.turnStartedAt
+        ? {
+            phase: "open",
+            turnId: null,
+            startedAt: new Date(agent.turnStartedAt),
+            cancellationRequestId: null,
+          }
+        : TURN_LIVENESS_IDLE,
+    } as Agent);
     const thread = threadAgents.get(agent.workspaceId) ?? { agentIds: [], children: [] };
     thread.agentIds.push(agentId);
     threadAgents.set(agent.workspaceId, thread);
@@ -216,17 +231,41 @@ describe("control board", () => {
     expect(listPicksToTake(alpha ? [alpha] : [], answerFor)).toHaveLength(2);
   });
 
-  test("lists working chats on every host, running longest first", () => {
-    const sessions = {
+  /** Working chats on two hosts, as the hosts send them when the chats were last active then. */
+  function workingSessions(activity: string) {
+    return {
       omen: session({
         workspaces: [
-          workspace("late", "running", "2026-01-01T10:00:00Z"),
-          workspace("asks", "needs_input", "2026-01-01T07:00:00Z"),
+          workspace("subagents", "running", activity),
+          workspace("late", "running", activity),
+          workspace("asks", "needs_input", activity),
         ],
+        agents: {
+          idle: { workspaceId: "subagents" },
+          helper: { workspaceId: "late", turnStartedAt: "2026-01-01T08:06:00Z" },
+          main: { workspaceId: "late", turnStartedAt: "2026-01-01T08:05:00Z" },
+        },
       }),
-      mac: session({ workspaces: [workspace("early", "running", "2026-01-01T08:00:00Z")] }),
+      mac: session({
+        workspaces: [workspace("early", "running", activity)],
+        agents: { only: { workspaceId: "early", turnStartedAt: "2026-01-01T08:00:00Z" } },
+      }),
     };
-    expect(listWorkingChats(sessions).map((chat) => chat.key)).toEqual(["mac:early", "omen:late"]);
+  }
+
+  test("lists working chats on every host, running longest first, timed from the turn", () => {
+    const chats = listWorkingChats(workingSessions("2026-01-01T09:00:00Z"));
+    expect(chats.map((chat) => [chat.key, chat.runningSince])).toEqual([
+      ["mac:early", Date.parse("2026-01-01T08:00:00Z")],
+      ["omen:late", Date.parse("2026-01-01T08:05:00Z")],
+      ["omen:subagents", null],
+    ]);
+  });
+
+  test("a reconnect does not restart a working chat's time", () => {
+    // The host sends every chat again, with a new activity time and the same turn.
+    const before = listWorkingChats(workingSessions("2026-01-01T09:00:00Z"));
+    expect(listWorkingChats(workingSessions("2026-01-01T09:30:00Z"))).toEqual(before);
   });
 
   test("timers read like a lit display", () => {
