@@ -1,8 +1,9 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, test } from "vitest";
+import { afterEach, beforeEach, test } from "node:test";
 import { readEntries, readEntry, rewriteZip } from "./fork-zip.mjs";
 
 let dir;
@@ -68,7 +69,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
       target,
     ),
   );
-  expect(listing).toEqual([
+  assert.deepEqual(listing, [
     ["App/run", "0o100755", 8, "\x7fELF".repeat(500)],
     ["App/link", "0o120777", 0, "run"],
     ["App/main.js", "0o100644", 0, script.toString()],
@@ -77,15 +78,15 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   ]);
   const before = readEntries(readFileSync(source)).find((entry) => entry.name === "App/run");
   const after = readEntries(readFileSync(target)).find((entry) => entry.name === "App/run");
-  expect(after.compressedSize).toBe(before.compressedSize);
-  expect(readEntry(readFileSync(target), "App/main.js")).toEqual(script);
-  expect(readEntry(readFileSync(target), "App/z").toString()).toBe("last".repeat(100));
+  assert.equal(after.compressedSize, before.compressedSize);
+  assert.deepEqual(readEntry(readFileSync(target), "App/main.js"), script);
+  assert.equal(readEntry(readFileSync(target), "App/z").toString(), "last".repeat(100));
 });
 
 test("refuses a file that is not a zip, and a name the zip does not have", () => {
   const source = path.join(dir, "not.zip");
   writeFileSync(source, "x".repeat(100));
-  expect(() => readEntries(readFileSync(source))).toThrow("not a zip file");
+  assert.throws(() => readEntries(readFileSync(source)), /not a zip file/);
   makeZip(source);
-  expect(() => readEntry(readFileSync(source), "App/none")).toThrow("no App/none");
+  assert.throws(() => readEntry(readFileSync(source), "App/none"), /no App\/none/);
 });

@@ -1,12 +1,13 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, test } from "node:test";
 import { isNativeInput, nativeChanges, nativeKey, uncommitted } from "./fork-native-key.mjs";
 
 describe("isNativeInput", () => {
-  test.each([
+  for (const file of [
     "packages/app/src/app/_layout.tsx",
     "packages/app/src/native/NativeThing.ts",
     "packages/app/index.ts",
@@ -23,11 +24,13 @@ describe("isNativeInput", () => {
     ".github/workflows/ci.yml",
     "scripts/fork-build.mjs",
     "docs/android.md",
-  ])("%s reaches only the bundle or no phone app", (file) => {
-    expect(isNativeInput(file)).toBe(false);
-  });
+  ]) {
+    test(`${file} reaches only the bundle or no phone app`, () => {
+      assert.equal(isNativeInput(file), false);
+    });
+  }
 
-  test.each([
+  for (const file of [
     "package-lock.json",
     "package.json",
     ".tool-versions",
@@ -49,18 +52,20 @@ describe("isNativeInput", () => {
     "scripts/postinstall-patches.mjs",
     "packages/a-new-package/src/index.ts",
     "a-new-file",
-  ])("%s needs a full build", (file) => {
-    expect(isNativeInput(file)).toBe(true);
-  });
+  ]) {
+    test(`${file} needs a full build`, () => {
+      assert.equal(isNativeInput(file), true);
+    });
+  }
 
   test("every image the app config names needs a full build", () => {
     const app = path.join(import.meta.dirname, "..", "packages", "app");
     const config = readFileSync(path.join(app, "app.config.js"), "utf8");
     const images = [...config.matchAll(/"\.\/(assets\/[^"]+)"/g)].map((match) => match[1]);
-    expect(images).toContain("assets/images/icon.png");
+    assert.ok(images.includes("assets/images/icon.png"));
     for (const image of images) {
       const file = statSync(path.join(app, image)).isDirectory() ? `${image}/icon.json` : image;
-      expect(isNativeInput(`packages/app/${file}`), file).toBe(true);
+      assert.equal(isNativeInput(`packages/app/${file}`), true, file);
     }
   });
 });
@@ -89,24 +94,24 @@ describe("nativeKey", () => {
     const script = commit({ "packages/app/src/a.ts": "2", "packages/server/src/b.ts": "1" });
     const native = commit({ "package-lock.json": "2", "packages/app/src/a.ts": "3" });
 
-    expect(nativeKey(root, script)).toBe(nativeKey(root, first));
-    expect(nativeKey(root, native)).not.toBe(nativeKey(root, first));
-    expect(nativeKey(root, first, ["java 21"])).not.toBe(nativeKey(root, first, ["java 17"]));
-    expect(nativeChanges(root, first, script)).toEqual([]);
-    expect(nativeChanges(root, first, native)).toEqual(["package-lock.json"]);
+    assert.equal(nativeKey(root, script), nativeKey(root, first));
+    assert.notEqual(nativeKey(root, native), nativeKey(root, first));
+    assert.notEqual(nativeKey(root, first, ["java 21"]), nativeKey(root, first, ["java 17"]));
+    assert.deepEqual(nativeChanges(root, first, script), []);
+    assert.deepEqual(nativeChanges(root, first, native), ["package-lock.json"]);
   });
 
   test("sees a native file that was moved without a change of content", () => {
     const first = commit({ "packages/app/modules/m/android/A.kt": "class A" });
     git("mv", "packages/app/modules/m/android/A.kt", "packages/app/modules/m/android/B.kt");
     const moved = commit({});
-    expect(nativeKey(root, moved)).not.toBe(nativeKey(root, first));
+    assert.notEqual(nativeKey(root, moved), nativeKey(root, first));
   });
 
   test("reports files the commit does not have", () => {
     commit({ "a.ts": "1" });
-    expect(uncommitted(root)).toBe("");
+    assert.equal(uncommitted(root), "");
     writeFileSync(path.join(root, "new.kt"), "class New");
-    expect(uncommitted(root)).toContain("new.kt");
+    assert.match(uncommitted(root), /new\.kt/);
   });
 });
