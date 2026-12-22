@@ -36,6 +36,9 @@ export default defineConfig({
     trace: process.env.CI ? "on-first-retry" : "retain-on-failure",
     screenshot: "only-on-failure",
     video: videoMode(),
+    // An error logged while the app starts makes V8 parse the whole 20 MB bundle a second time to
+    // find its line numbers; noting them the first time makes every page load a quarter shorter.
+    launchOptions: { args: ["--js-flags=--no-enable-lazy-source-positions"] },
   },
   projects: [
     {
