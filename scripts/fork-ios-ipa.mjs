@@ -5,7 +5,7 @@
 // swapping files is enough; the store on the phone signs it. See "JavaScript-only builds" in
 // docs/fork-updates.md. fork-build.mjs runs it, then fork-ios-publish.mjs once the check is green.
 //
-//   node scripts/fork-ios-ipa.mjs --out <dir>   writes <dir>/Paseo.ipa and <dir>/info.json
+//   node scripts/fork-ios-ipa.mjs --out <dir>   writes <dir>/Paseo.ipa
 //   --base <dir>   use the IPA and paseo-ios-source.json in this folder instead of the release
 //
 // Exit codes: 0 made, 5 no phone file changed since the published build, 6 it needs a full build
@@ -32,6 +32,7 @@ import {
   IOS_DISPLAY_NAME,
   IOS_SOURCE_NAME,
   planIos,
+  readIpaInfo,
 } from "./fork-ios-publish.mjs";
 import { bundleApp, hermesVersion, readTree } from "./fork-js-bundle.mjs";
 import { runGh } from "./fork-mac-publish.mjs";
@@ -129,18 +130,7 @@ const bundleName = names.find((name) => /^Payload\/[^/]+\.app\/main\.jsbundle$/.
 if (!bundleName) throw new Error(`${ipa} has no main.jsbundle`);
 const app = bundleName.slice(0, -"main.jsbundle".length);
 
-// Info.plist is binary, which Node cannot read; the source's version and permissions come from it.
-const info = JSON.parse(
-  execFileSync(
-    "python3",
-    [
-      "-c",
-      "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)",
-    ],
-    { input: readEntry(shell, `${app}Info.plist`), encoding: "utf8" },
-  ),
-);
-checkInfo(info);
+checkInfo(readIpaInfo(shell));
 
 const work = mkdtempSync(path.join(os.tmpdir(), "fork-ios-ipa-"));
 try {
@@ -175,7 +165,6 @@ try {
       drop: (name) => name.startsWith(`${app}assets/`) && !name.endsWith("/"),
       add,
     });
-    writeFileSync(path.join(args.out, "info.json"), `${JSON.stringify(info)}\n`);
   });
   if (!args.base) {
     // This IPA is the next build's base once it is published, so it needs no download then.

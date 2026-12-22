@@ -12,11 +12,15 @@
 //   --no-android-publish   do not put the APK on the GitHub `android-updates` release
 //   --no-ios       do not start the iPhone build (fork-ios-ipa.yml) on GitHub Actions
 //   --dry-run      say what would happen; merge, push and build nothing (any branch)
+//   --stage        make all of it ahead for a later "build it" and push nothing; fork-stage.mjs
+//                  starts it in its own worktree, on a detached commit
 //
 // 1. Free disk must be at least 8 GB.
 // 2. Pull origin/main. Merge upstream through `fork-sync --no-check` unless main already
 //    contains upstream/main (the nightly schedule usually applied it) or a quick test merge
-//    conflicts. On sync conflicts the build goes on without the sync.
+//    conflicts. On sync conflicts the build goes on without the sync. When these PRs are already
+//    built ahead on this main (fork-stage-lib.mjs), that build is used: main moves to its commit
+//    and only the push and steps 6 to 8 are left.
 // 3. Merge each PR with `git merge --no-ff origin/<branch> -m "Merge #N: <title>"`. Drafts, closed
 //    PRs and conflicting ones are skipped and listed.
 // 4. The check on the merged result: typecheck, lint, unit tests and e2e specs run on GitHub Actions
@@ -59,6 +63,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -77,10 +82,25 @@ import {
   planBuilds,
   GITHUB_CHECK_WORKFLOW,
 } from "./fork-build-lib.mjs";
+import { ANDROID_RELEASE_TAG, androidAssetName } from "./fork-android-publish.mjs";
 import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
+import { IOS_RELEASE_TAG, iosAssetName } from "./fork-ios-publish.mjs";
 import { loadFeatures } from "./fork-lib.mjs";
+import { MAC_RELEASE_TAG, macAssetName } from "./fork-mac-publish.mjs";
 import { REPO } from "./fork-release-lib.mjs";
-import { defaultFeedPath, publishBuild } from "./fork-updates-feed.mjs";
+import {
+  cancelIosRun,
+  deleteAssets,
+  iosRun,
+  openPrs,
+  readJson,
+  skipReason,
+  STAGE_FILE,
+  stageKey,
+  takeStage,
+  writeJson,
+} from "./fork-stage-lib.mjs";
+import { defaultFeedPath, planRecord, publishBuild, readFeed } from "./fork-updates-feed.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -92,6 +112,7 @@ const { values: args } = parseArgs({
     "no-android-publish": { type: "boolean", default: false },
     "no-ios": { type: "boolean", default: false },
     "dry-run": { type: "boolean", default: false },
+    stage: { type: "boolean", default: false },
   },
 });
 const dryRun = args["dry-run"];
@@ -158,7 +179,13 @@ if (free < MIN_FREE_GB) {
 }
 
 // 2. Main and upstream.
-const problem = checkoutProblem(root);
+let problem = checkoutProblem(root);
+if (args.stage) {
+  const branch = git(["branch", "--show-current"]).out;
+  problem = branch
+    ? `--stage resets its checkout, and this one is on ${branch}; run fork-stage.mjs`
+    : null;
+}
 if (problem) {
   if (!dryRun) {
     summary.push(`- Stopped: ${problem}`);
@@ -166,11 +193,18 @@ if (problem) {
   }
   summary.push(`- ${problem} (dry run continues).`);
 }
-timer.run("fetch", () => {
-  git(["fetch", "--quiet", "origin"]);
-  git(["fetch", "--quiet", "upstream"]);
-});
-if (!dryRun) git(["merge", "--quiet", "--ff-only", "origin/main"]);
+timer.run("fetch", () =>
+  git([
+    "fetch",
+    "--quiet",
+    "--multiple",
+    "--jobs=2",
+    "origin",
+    ...(args.stage ? [] : ["upstream"]),
+  ]),
+);
+if (args.stage) git(["checkout", "--quiet", "--force", "--detach", "origin/main"]);
+else if (!dryRun) git(["merge", "--quiet", "--ff-only", "origin/main"]);
 if (!dryRun && git(["rev-parse", "HEAD"]).out !== git(["rev-parse", "origin/main"]).out) {
   summary.push(
     "- Stopped: local main has commits that are not on origin/main (a failed earlier run?)." +
@@ -180,9 +214,39 @@ if (!dryRun && git(["rev-parse", "HEAD"]).out !== git(["rev-parse", "origin/main
 }
 const startSha = git(["rev-parse", "--short", "origin/main"]).out;
 
+const repo = /github\.com[:/](.+?)(\.git)?$/.exec(git(["remote", "get-url", "origin"]).out)?.[1];
+let open = new Map();
+if (prs.length > 0) {
+  try {
+    open = timer.run("read PRs", () => openPrs({ repo, cwd: root }));
+  } catch (error) {
+    summary.push(`- Stopped: ${error.message}`);
+    finish(1);
+  }
+}
+const key = stageKey({ base: git(["rev-parse", "origin/main"]).out, prs, open });
+// A build made ahead is a whole one, so a run that leaves something out never uses it.
+const whole = Object.entries(args).every(([name, value]) => !name.startsWith("no-") || !value);
+const staged = args.stage || dryRun ? null : await takeStage({ key: whole ? key : null, log });
+if (dryRun && readJson(STAGE_FILE)?.key === key) {
+  summary.push("- Built ahead: these PRs are ready made; a real run only publishes them.");
+}
+
 let synced = false;
-const incoming = Number(git(["rev-list", "--count", "origin/main..upstream/main"]).out);
-if (incoming === 0) {
+const incoming = args.stage
+  ? 0
+  : Number(git(["rev-list", "--count", "origin/main..upstream/main"]).out);
+if (args.stage) {
+  timer.record("upstream sync", 0, "left to the nightly sync");
+} else if (staged) {
+  git(["merge", "--quiet", "--ff-only", staged.commit]);
+  merged.push(...staged.merged);
+  skipped.push(...staged.skipped);
+  summary.push(
+    `- Built ahead: merged, checked and built before you asked (${staged.dir}/summary.md).` +
+      ` Upstream: ${incoming === 0 ? "nothing new" : `NOT synced, ${incoming} commit(s) wait for the nightly sync`}.`,
+  );
+} else if (incoming === 0) {
   timer.record("upstream sync", 0, "skipped: main already contains upstream/main");
   summary.push(`- Upstream: main ${startSha} already contains upstream/main.`);
 } else if (dryRun) {
@@ -235,35 +299,12 @@ if (incoming === 0) {
 }
 
 // 3. PRs.
-const originUrl = git(["remote", "get-url", "origin"]).out;
-const repo = /github\.com[:/](.+?)(\.git)?$/.exec(originUrl)?.[1];
 let last = synced ? "the upstream sync" : null;
-for (const pr of prs) {
-  const view = spawnSync(
-    "gh",
-    [
-      "pr",
-      "view",
-      String(pr),
-      "--repo",
-      repo,
-      "--json",
-      "title,headRefName,baseRefName,isDraft,state,mergeable",
-    ],
-    { cwd: root, encoding: "utf8" },
-  );
-  if (view.status !== 0) {
-    skipped.push(`#${pr}: gh pr view failed: ${view.stderr.trim()}`);
-    continue;
-  }
-  const info = JSON.parse(view.stdout);
-  let reason = null;
-  if (info.state !== "OPEN") reason = info.state.toLowerCase();
-  else if (info.isDraft) reason = "draft";
-  else if (info.baseRefName !== "main") reason = `targets ${info.baseRefName}, not main`;
-  else if (info.mergeable === "CONFLICTING") reason = "GitHub reports CONFLICTING";
+for (const pr of staged ? [] : prs) {
+  const info = open.get(pr);
+  const reason = skipReason(info);
   if (reason) {
-    skipped.push(`#${pr} ${info.headRefName}: ${reason}`);
+    skipped.push(`#${pr}${info ? ` ${info.headRefName}` : ""}: ${reason}`);
     continue;
   }
   const ref = `origin/${info.headRefName}`;
@@ -297,6 +338,10 @@ for (const pr of prs) {
 
 // 5. The builds, defined here because they start during the check when GitHub runs it.
 const buildPlan = planBuilds({ freeGb: freeGb(), android: !args["no-android"] });
+if (args.stage && (buildPlan.stop || buildPlan.android === "no-disk")) {
+  summary.push("- Stopped: not enough disk to build ahead.");
+  finish(4);
+}
 const remotesFile = path.join(os.homedir(), ".paseo-fork-remotes");
 const hosts = existsSync(remotesFile)
   ? readFileSync(remotesFile, "utf8")
@@ -304,14 +349,16 @@ const hosts = existsSync(remotesFile)
       .map((line) => line.trim())
       .filter((line) => line && !line.startsWith("#"))
   : [];
-const macApp = path.join(logDir, "Paseo-mac-arm64.tgz");
+/** The id baked into the apps and where they are: this run's, or those of the build made ahead. */
+const made = staged ?? { id: stamp, dir: logDir };
+const macApp = path.join(made.dir, "Paseo-mac-arm64.tgz");
 const apkPath = path.join(os.homedir(), "Downloads", "paseo-fork-main.apk");
-const stagedApk = path.join(logDir, "android.apk");
-const iphoneDir = path.join(logDir, "iphone");
+const stagedApk = path.join(made.dir, "android.apk");
+const iphoneDir = path.join(made.dir, "iphone");
 // fork-ios-ipa.mjs's exit codes that are answers, not failures.
 const IPHONE_NOTES = { 5: "no phone file changed", 6: "needs a full build on GitHub" };
 
-let buildsStarted = 0;
+let buildsStarted = Date.now();
 let stopped = false;
 const children = new Set();
 function build(name, command, commandArgs, { env = {}, notes = {} } = {}) {
@@ -357,6 +404,20 @@ function stopBuilds() {
 process.on("exit", stopBuilds);
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
 
+/** Whether this build made ahead started its iPhone build on GitHub. */
+let iosAhead = false;
+/** Starts the iPhone build on GitHub's Mac. Returns why it did not start, or null. */
+function startIosRun({ sha, id, ahead = false }) {
+  const inputs = ["-f", `sha=${sha}`, "-f", `build=${id}`, ...(ahead ? ["-f", "ahead=true"] : [])];
+  const dispatch = spawnSync(
+    "gh",
+    ["workflow", "run", IOS_IPA_WORKFLOW, "--repo", REPO, "--ref", "main", ...inputs],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (dispatch.status === 0) return null;
+  return dispatchFailureReason(`${dispatch.stderr ?? ""}${dispatch.error ?? ""}`, IOS_IPA_WORKFLOW);
+}
+
 /** Starts every build of HEAD. `pushed` is false while the check still runs. */
 function startBuilds({ pushed }) {
   buildsStarted = Date.now();
@@ -377,24 +438,115 @@ function startBuilds({ pushed }) {
     const head = pushed ? [] : ["--head"];
     jobs.push(build(`remote ${host}`, "scripts/fork-remote-daemon.sh", [host, "build", ...head]));
   }
-  const iphone = args["no-ios"]
+  let iphone = args["no-ios"]
     ? null
     : build("iphone", "node", ["scripts/fork-ios-ipa.mjs", "--out", iphoneDir], {
         env: id,
         notes: IPHONE_NOTES,
       });
+  if (args.stage) {
+    // GitHub still has the commit: it is on the check's throwaway branch.
+    iphone = iphone.then((result) => {
+      if (result.code === 6 && !stopped) {
+        const sha = git(["rev-parse", "HEAD"]).out;
+        iosAhead = startIosRun({ sha, id: stamp, ahead: true }) === null;
+      }
+      return result;
+    });
+  }
   return { pushed, results: Promise.all(jobs), iphone };
 }
 
-let builds = null;
+let builds = staged && {
+  pushed: false,
+  results: Promise.resolve(staged.results),
+  iphone: staged.iphone && Promise.resolve(staged.iphone),
+};
 /** Stops builds of a commit that will not be pushed and deletes what they made. */
 async function discardBuilds() {
   if (builds === null) return;
   stopBuilds();
   await Promise.all([builds.results, builds.iphone]);
+  deleteApps();
+  if (staged?.iosRun) cancelIosRun(staged.id);
+  if (staged) deleteAssets(staged.assets);
+}
+function deleteApps() {
   for (const file of [macApp, macApp.replace(/tgz$/, "json"), stagedApk, iphoneDir]) {
     rmSync(file, { recursive: true, force: true });
   }
+}
+// fork-stage.mjs stops a build made ahead whenever the ready PRs change; it leaves its logs only.
+if (args.stage) {
+  process.on("exit", () => {
+    if (readJson(STAGE_FILE)?.id === stamp) return;
+    deleteApps();
+    if (iosAhead) cancelIosRun(stamp);
+  });
+}
+
+async function pushMain() {
+  const push = timer.run("push", () =>
+    git(["push", "--quiet", "origin", "main"], { allowFail: true }),
+  );
+  if (push.ok) return;
+  await discardBuilds();
+  summary.push(`- Stopped: push to origin main refused (main moved?): ${push.err}`);
+  finish(1);
+}
+
+/**
+ * The end of --stage: uploads the big files, which no feed names yet, and writes the record a later
+ * "build it" takes. Returns the exit code; anything short of a whole build is thrown away.
+ */
+async function saveStage({ commit, report }) {
+  const results = await builds.results;
+  const iphone = await builds.iphone;
+  const failed = results.filter((result) => !result.ok);
+  if (!iphone.ok && !IPHONE_NOTES[iphone.code]) failed.push(iphone);
+  if (failed.length > 0) {
+    await discardBuilds();
+    summary.push(`- Not kept: ${failed.map(({ name, logPath }) => `${name} (${logPath})`)}.`);
+    return 1;
+  }
+  const plan = planRecord({ root, feed: readFeed(defaultFeedPath(os.homedir())) });
+  const ipa = path.join(iphoneDir, "Paseo.ipa");
+  const wanted = [];
+  if (plan.mac) wanted.push({ tag: MAC_RELEASE_TAG, name: macAssetName(stamp), file: macApp });
+  if (plan.phone) {
+    wanted.push({ tag: ANDROID_RELEASE_TAG, name: androidAssetName(stamp), file: stagedApk });
+  }
+  if (iphone.ok) wanted.push({ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp), file: ipa });
+  // gh names an asset after its file, so each gets its public name through a symlink.
+  const links = path.join(logDir, "upload");
+  mkdirSync(links);
+  const uploads = await Promise.all(
+    wanted.map(({ tag, name, file }) => {
+      symlinkSync(file, path.join(links, name));
+      const upload = ["release", "upload", tag, path.join(links, name), "--repo", REPO];
+      return build(`upload to ${tag}`, "gh", [...upload, "--clobber"]);
+    }),
+  );
+  writeJson(STAGE_FILE, {
+    key,
+    id: stamp,
+    dir: logDir,
+    commit,
+    merged,
+    skipped,
+    report,
+    results,
+    iphone,
+    iosRun: iosAhead,
+    files: [macApp, macApp.replace(/tgz$/, "json"), stagedApk, ...(iphone.ok ? [ipa] : [])],
+    // An upload that failed is made again by the publish step.
+    assets: [
+      ...wanted.filter((_, index) => uploads[index].ok),
+      ...(iosAhead ? [{ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp) }] : []),
+    ].map(({ tag, name }) => ({ tag, name })),
+  });
+  summary.push("- Built ahead: ready for `build it` with exactly these PRs.");
+  return 0;
 }
 if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
 for (const line of skipped) summary.push(`- Skipped ${line}.`);
@@ -415,7 +567,12 @@ if (dryRun) {
   }
   timer.record("fork-check", 0, plan);
   summary.push(`- Check: ${plan}.`);
+} else if (staged) {
+  timer.record("fork-check", 0, "passed when it was built ahead");
+  summary.push("", staged.report, "");
+  await pushMain();
 } else if (!changed) {
+  if (args.stage) finish(0);
   timer.record("fork-check", 0, "skipped: main unchanged since it was pushed");
   summary.push(
     `- Check: skipped, nothing merged; main ${startSha} was checked when it was pushed.`,
@@ -452,6 +609,12 @@ if (dryRun) {
       fallbackReason = result.reason;
     }
   }
+  if (status === null && args.stage) {
+    // The local check would load this machine for an hour that nobody asked for.
+    await discardBuilds();
+    summary.push(`- Not kept: GitHub did not check it (${fallbackReason}).`);
+    finish(1);
+  }
   if (status === null) {
     // The check needs this machine to itself.
     if (builds !== null) await Promise.all([builds.results, builds.iphone]);
@@ -477,20 +640,14 @@ if (dryRun) {
     );
     finish(1);
   }
-  const push = timer.run("push", () =>
-    git(["push", "--quiet", "origin", "main"], { allowFail: true }),
-  );
-  if (!push.ok) {
-    await discardBuilds();
-    summary.push(`- Stopped: push to origin main refused (main moved?): ${push.err}`);
-    finish(1);
-  }
+  if (args.stage) finish(await saveStage({ commit: mergedSha, report }));
+  await pushMain();
 }
 const headSha = git(["rev-parse", "--short", "HEAD"]).out;
-if (changed && !dryRun) summary.push(`- Pushed: origin main is now ${headSha}.`);
+if ((changed || staged) && !dryRun) summary.push(`- Pushed: origin main is now ${headSha}.`);
 
 // 5. Builds, when they did not start during the check.
-if (buildPlan.stop) {
+if (buildPlan.stop && !staged) {
   summary.push(`- Builds not started: ${buildPlan.stop}`);
   finish(4);
 }
@@ -502,7 +659,9 @@ const androidPlan = {
 }[buildPlan.android];
 const desktopPlan = process.platform === "linux" ? "desktop (Mac app tarball)" : "desktop";
 summary.push(
-  `- Builds: ${desktopPlan}, ${hosts.length > 0 ? `remote ${hosts.join(", ")}` : "no remote hosts"}; APK ${androidPlan}.`,
+  staged
+    ? "- Builds: made ahead."
+    : `- Builds: ${desktopPlan}, ${hosts.length > 0 ? `remote ${hosts.join(", ")}` : "no remote hosts"}; APK ${androidPlan}.`,
 );
 if (dryRun) {
   step("android (dry run)", "node", ["scripts/fork-android-apk.mjs", "--dry-run"]);
@@ -547,10 +706,10 @@ try {
   feedRecord = await publishBuild({
     root,
     feedPath: defaultFeedPath(os.homedir()),
-    id: stamp,
+    id: made.id,
     builtAt: new Date().toISOString(),
     apk: built("android") ? stagedApk : null,
-    apkCopy: path.join(logDir, "Paseo-android-arm64.apk"),
+    apkCopy: path.join(made.dir, "Paseo-android-arm64.apk"),
     mac: built("desktop") && process.platform === "linux" ? macApp : null,
   });
   summary.push(
@@ -568,8 +727,9 @@ if (built("android")) {
 
 // 7 and 8 upload at the same time. A failure is one summary line and never fails the build.
 /** Runs one publish script and returns `{ ok, why }`, `why` being its last line. */
-async function publish(name, commandArgs) {
-  const result = await build(name, "node", commandArgs);
+async function publish(name, commandArgs, asset) {
+  const uploaded = staged?.assets.some((sent) => sent.name === asset) ? ["--uploaded"] : [];
+  const result = await build(name, "node", [...commandArgs, ...uploaded]);
   const lastLine = readFileSync(result.logPath, "utf8").trim().split("\n").pop();
   return { ok: result.ok, why: `${lastLine}; see ${result.logPath}` };
 }
@@ -577,11 +737,11 @@ async function publish(name, commandArgs) {
 // 7. The Mac app on GitHub, for Macs that cannot reach this host (docs/fork-updates.md).
 async function publishMacApp() {
   if (!feedRecord?.mac || args["no-mac-publish"]) return null;
-  const { ok, why } = await publish("mac-publish", [
-    "scripts/fork-mac-publish.mjs",
-    "--build",
-    stamp,
-  ]);
+  const { ok, why } = await publish(
+    "mac-publish",
+    ["scripts/fork-mac-publish.mjs", "--build", made.id],
+    macAssetName(made.id),
+  );
   return ok
     ? `- Mac app on GitHub: published to the mac-updates release.`
     : `- Mac app on GitHub: NOT published (${why}).`;
@@ -591,11 +751,11 @@ async function publishMacApp() {
 // fails the record has no `phone.url`, so the phone downloads through the daemon.
 async function publishApk() {
   if (!feedRecord?.phone || args["no-android-publish"]) return null;
-  const { ok, why } = await publish("android-publish", [
-    "scripts/fork-android-publish.mjs",
-    "--build",
-    stamp,
-  ]);
+  const { ok, why } = await publish(
+    "android-publish",
+    ["scripts/fork-android-publish.mjs", "--build", made.id],
+    androidAssetName(made.id),
+  );
   return ok
     ? `- APK on GitHub: published to the android-updates release.`
     : `- APK on GitHub: NOT published (${why}); phones download through the daemon.`;
@@ -605,46 +765,51 @@ async function publishApk() {
 // on GitHub's Mac, which is only started here; its result is on its run page.
 async function publishIphone() {
   if (!feedRecord || builds.iphone === null) return null;
-  const made = await builds.iphone;
-  if (made.code === 5) return `- iPhone app: ${IPHONE_NOTES[5]}; not built.`;
-  if (made.ok) {
-    const { ok, why } = await publish("iphone-publish", [
-      "scripts/fork-ios-publish.mjs",
-      "publish",
-      "--ipa",
-      path.join(iphoneDir, "Paseo.ipa"),
-      "--info",
-      path.join(iphoneDir, "info.json"),
-      "--build",
-      stamp,
-      "--sha",
-      feedRecord.sha,
-    ]);
+  const iphone = await builds.iphone;
+  if (iphone.code === 5) return `- iPhone app: ${IPHONE_NOTES[5]}; not built.`;
+  const ipa = path.join(iphoneDir, "Paseo.ipa");
+  const ahead = !iphone.ok && staged?.iosRun ? await fetchIphone(ipa) : "none";
+  if (ahead === "running") {
+    return `- iPhone app: started on GitHub Actions when it was built ahead (run "Fork iPhone IPA ${made.id}"); it is published when the run ends.`;
+  }
+  if (iphone.ok || ahead === "made") {
+    const what = ["--ipa", ipa, "--build", made.id, "--sha", feedRecord.sha];
+    const { ok, why } = await publish(
+      "iphone-publish",
+      ["scripts/fork-ios-publish.mjs", "publish", ...what],
+      iosAssetName(made.id),
+    );
+    const how = iphone.ok ? "only JavaScript changed" : "built on GitHub Actions";
     return ok
-      ? `- iPhone app: only JavaScript changed; published to the ios-updates release.`
+      ? `- iPhone app: ${how}; published to the ios-updates release.`
       : `- iPhone app: NOT published (${why}).`;
   }
-  const reason = readFileSync(made.logPath, "utf8").trim().split("\n").pop();
-  const dispatch = spawnSync(
-    "gh",
-    [
-      "workflow",
-      "run",
-      IOS_IPA_WORKFLOW,
-      "--repo",
-      REPO,
-      "--ref",
-      "main",
-      "-f",
-      `sha=${feedRecord.sha}`,
-      "-f",
-      `build=${stamp}`,
-    ],
-    { cwd: root, encoding: "utf8" },
-  );
-  return dispatch.status === 0
-    ? `- iPhone app: build started on GitHub Actions (${IOS_IPA_WORKFLOW}, run "Fork iPhone IPA ${stamp}"): ${reason}`
-    : `- iPhone app: NOT started (${dispatchFailureReason(`${dispatch.stderr ?? ""}${dispatch.error ?? ""}`, IOS_IPA_WORKFLOW)}).`;
+  const reason = readFileSync(iphone.logPath, "utf8").trim().split("\n").pop();
+  const failure = startIosRun({ sha: feedRecord.sha, id: made.id });
+  return failure === null
+    ? `- iPhone app: build started on GitHub Actions (${IOS_IPA_WORKFLOW}, run "Fork iPhone IPA ${made.id}"): ${reason}`
+    : `- iPhone app: NOT started (${failure}).`;
+}
+
+/**
+ * The IPA GitHub built ahead. The run uploads it first and then looks whether main has the commit;
+ * this looks for the file after the push. So one of the two always publishes it.
+ */
+async function fetchIphone(ipa) {
+  mkdirSync(iphoneDir, { recursive: true });
+  const what = ["--repo", REPO, "--pattern", iosAssetName(made.id)];
+  const download = await build("iphone-download", "gh", [
+    "release",
+    "download",
+    IOS_RELEASE_TAG,
+    ...what,
+    "--output",
+    ipa,
+    "--clobber",
+  ]);
+  if (download.ok) return "made";
+  const run = iosRun(made.id);
+  return run !== null && run.status !== "completed" ? "running" : "none";
 }
 
 for (const line of await Promise.all([publishMacApp(), publishApk(), publishIphone()])) {
@@ -656,4 +821,5 @@ summary.push(
     " (`local` for this machine; it switches once nothing on the host is working), and give the owner" +
     " the install steps (on the Mac: `scripts/fork-update.sh --install`).",
 );
-finish(results.every((result) => result.ok) && buildPlan.android !== "no-disk" ? 0 : 1);
+const noApk = !staged && buildPlan.android === "no-disk";
+finish(results.every((result) => result.ok) && !noApk ? 0 : 1);

@@ -183,6 +183,55 @@ test("a later publish lists only changes since the published build and keeps the
   assert.equal(versions[0].localizedDescription, "- #7 Seven\n- #6 Six");
 });
 
+test("an IPA uploaded ahead is not sent again; the source that names it is", async (t) => {
+  const { root, shas, ipa } = repo(t, [["Merge #5: Five", "packages/app/a.ts"]]);
+  const { gh, uploaded } = fakeGh([iosAssetName("b-2026-12-12T010203Z"), IOS_SOURCE_NAME]);
+  await publishIos({
+    root,
+    ipa,
+    info: INFO,
+    build: "b-2026-12-12T010203Z",
+    sha: shas[0],
+    previous: null,
+    uploaded: true,
+    gh,
+  });
+  assert.deepEqual(Object.keys(uploaded), [IOS_SOURCE_NAME]);
+});
+
+test("an IPA built ahead waits on the release until main has its commit", async (t) => {
+  const { root, shas, ipa } = repo(t, [["Merge #5: Five", "packages/app/a.ts"]]);
+  const build = "b-2026-12-12T010203Z";
+  const old = [iosAssetName("a-1"), iosAssetName("a-2")];
+  const { gh, calls, uploaded } = fakeGh([...old, IOS_SOURCE_NAME]);
+  const result = await publishIos({
+    root,
+    ipa,
+    info: INFO,
+    build,
+    sha: shas[0],
+    previous: null,
+    isPushed: () => false,
+    gh,
+  });
+  assert.equal(result.published, false);
+  assert.deepEqual(Object.keys(uploaded), [iosAssetName(build)]);
+  assert.equal(
+    calls.some((args) => args[1] === "delete-asset"),
+    false,
+  );
+});
+
+test("publishing the same build twice lists it once", async (t) => {
+  const { root, shas, ipa } = repo(t, [["Merge #5: Five", "packages/app/a.ts"]]);
+  const build = "b-2026-12-12T010203Z";
+  const { gh, uploaded } = fakeGh([iosAssetName(build), IOS_SOURCE_NAME]);
+  const once = { root, ipa, info: INFO, build, sha: shas[0], uploaded: true, gh };
+  await publishIos({ ...once, previous: null });
+  await publishIos({ ...once, previous: JSON.parse(uploaded[IOS_SOURCE_NAME]) });
+  assert.equal(JSON.parse(uploaded[IOS_SOURCE_NAME]).apps[0].versions.length, 1);
+});
+
 test("an IPA that is not the fork iPhone app is never published", async (t) => {
   const { root, shas, ipa } = repo(t, [["Merge #5: Five", "packages/app/a.ts"]]);
   const { gh, calls } = fakeGh(null);

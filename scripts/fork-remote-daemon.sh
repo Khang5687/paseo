@@ -436,17 +436,19 @@ case "$action" in
     fi
     if [[ $now == "--head" ]]; then
       say "built $sha; it becomes the next build once it is on fork main"
-      exit 0
+    else
+      ln -sfn "$release" "$root/next"
     fi
-    ln -sfn "$release" "$root/next"
-    # Keep current, previous and next; every other build only costs disk.
+    # Keep current, previous, next and this one; every other build only costs disk.
     for dir in "$root"/releases/*/; do
       dir="${dir%/}"
       case "$dir" in
-        "$(readlink "$root/current" 2>/dev/null)" | "$(readlink "$root/previous" 2>/dev/null)" | "$release") ;;
+        "$(readlink "$root/current" 2>/dev/null)" | "$(readlink "$root/previous" 2>/dev/null)" | \
+          "$(readlink "$root/next" 2>/dev/null)" | "$release") ;;
         *) git -C "$root/repo" worktree remove --force "$dir" 2>/dev/null || rm -rf "$dir"; rm -f "$dir.build.log" ;;
       esac
     done
+    [[ $now == "--head" ]] && exit 0
     if [[ "$(readlink "$root/current" 2>/dev/null)" == "$release" && -f $dropin ]]; then
       say "$sha is already the running build"
     else

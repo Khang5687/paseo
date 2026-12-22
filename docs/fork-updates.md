@@ -25,6 +25,20 @@ Most builds change only JavaScript. Then the native part of the phone apps is th
 
 To compare a swapped app with a full one, build the same commit both ways (`node scripts/fork-android-apk.mjs --out <file>`, then again with `--full`), and compare every file in the two zips. Only `assets/app.config` may differ, by the build time and id.
 
+## Built before you ask
+
+A build takes minutes because of the check and the compilers, and all of that can happen before anyone asks. `scripts/fork-stage.mjs` does it on the build host: a user timer looks at the handoff file every minute, and when the `ready` PRs have not changed since the last look it merges them on top of `main`, checks the merge on GitHub and builds all the apps. It works in `~/git/paseo-stage`, a worktree of its own on a detached commit, and pushes nothing, offers nothing to a device and switches no daemon. "Build it" with the same PRs then only moves `main` to that commit, pushes, and publishes.
+
+- **The same PRs** means the same `main`, the same PRs in the same order, and the same branch heads and titles (`stageKey`). Anything else is a different build: the one made ahead is thrown away and everything runs as before. `node scripts/fork-stage.mjs list` prints the list it uses.
+- **What is on GitHub early.** The three big files go to their releases before you ask, because uploading takes a minute. No feed names them until the build is published. A build that is thrown away deletes its files there too.
+- **When the list changes** during a build, it stops and starts over at the next look. "Build it" for a build that is still running waits for it; for other PRs it stops it first.
+- **It keeps out of the way.** It runs at low CPU and disk priority, starts only with 14 GB of memory and 25 GB of disk free, and never beside a fork build. A list that failed is not tried again: "build it" then runs in full and reports the failure.
+- **Upstream** is not merged here. The nightly sync does that, and it changes `main`, so the next look builds again.
+
+When native code changed, the iPhone app is built ahead on GitHub's Mac, which takes about half an hour, so it can still be running when you ask. The run uploads the IPA and then looks whether `main` has the commit. "Build it" pushes and then looks for the IPA. Whichever comes second publishes it.
+
+Turn it on once per build host, from the main checkout: `node scripts/fork-stage.mjs install` (`uninstall` removes it). The log is `~/.paseo-fork-build/stage.log`. To check it, set two PRs to `ready`, wait for "ready" in the log, and run `node scripts/fork-build.mjs --dry-run` with the arguments `list` prints: the summary says "Built ahead".
+
 ## Which build an app is
 
 | App            | Where the identity comes from                                                                                            |
