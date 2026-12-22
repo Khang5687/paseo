@@ -1,0 +1,310 @@
+import React, { act, useCallback } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import {
+  array,
+  assert as assertProperty,
+  commands,
+  constantFrom,
+  lorem,
+  modelRun,
+  oneof,
+  property,
+  tuple,
+  type Command,
+} from "fast-check";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentOpenQuestion, AgentQuestionAnswerFile } from "@getpaseo/protocol/messages";
+import { i18n as testI18n } from "@/i18n/i18next";
+import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useQuestionAnswerStore } from "./answer-store";
+import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
+
+// Load translations so the buttons carry their real names.
+void testI18n;
+
+const serverId = "card-host";
+const agentId = "card-agent";
+
+// The Markdown engine does not load in this harness; what goes through it is marked.
+vi.mock("@/components/markdown/renderer", () => ({
+  MarkdownRenderer: ({ text }: { text: string }) => <div data-markdown>{text}</div>,
+}));
+
+// The paperclip pulls in the composer's upload stack, which does not load here either. A tap
+// starts an upload; it hands its file to the card it was tapped on when it ends.
+type HandOver = (files: AgentQuestionAnswerFile[]) => void;
+const uploads: HandOver[] = [];
+function StartUpload({ onAdd }: { onAdd: HandOver }) {
+  const start = useCallback(() => uploads.push(onAdd), [onAdd]);
+  return <button type="button" data-testid="attach" onClick={start} />;
+}
+vi.mock("@/questions/answer-files", () => ({
+  AttachFilesButton: StartUpload,
+  AnswerFileList: ({ files }: { files: readonly AgentQuestionAnswerFile[] }) => (
+    <div data-testid="files">{files.map((file) => file.fileName).join("|")}</div>
+  ),
+}));
+
+vi.mock("@/runtime/host-runtime", () => ({
+  getHostRuntimeStore: () => ({
+    getClient: () => null,
+    getSnapshot: () => null,
+    subscribeAll: () => () => {},
+  }),
+  useHostRuntimeClient: () => null,
+}));
+
+// A card only shows and saves answers. What sends them loads the whole composer.
+vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
+vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
+vi.mock("@/composer/outbox/model", () => ({ isTransientSendError: vi.fn() }));
+vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
+vi.mock("@/hooks/use-settings", () => ({ useAppSettings: vi.fn() }));
+vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));
+
+const PHONE_WIDTH = { width: 340 };
+
+function Cards() {
+  const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
+  return (
+    <div style={PHONE_WIDTH}>
+      {questions.map((question) => (
+        <QuestionCard
+          key={question.id}
+          serverId={serverId}
+          agentId={agentId}
+          question={question}
+          answer={answers.get(question.id)}
+        />
+      ))}
+    </div>
+  );
+}
+
+let root: Root;
+let container: HTMLDivElement;
+
+/** One card for the question, as if just opened. */
+function open(question: Partial<AgentOpenQuestion> = {}) {
+  uploads.length = 0;
+  const asked: AgentOpenQuestion = {
+    id: "Q1",
+    label: "Q1",
+    title: "Theme",
+    body: "Which one?",
+    pick: "dark blue",
+    askedAt: "2026-12-20T00:00:00Z",
+    ...question,
+  };
+  const agent = { id: agentId, serverId, openQuestions: [asked] } as unknown as Agent;
+  act(() => root.render(null));
+  act(() => {
+    useQuestionAnswerStore.setState({ answers: {}, typing: {}, focusedCard: null });
+    useSessionStore.getState().initializeSession(serverId, null);
+    useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
+    root.render(<Cards />);
+  });
+}
+
+const find = (testID: string) => container.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
+const field = () => find("open-question-Q1-text") as HTMLInputElement | HTMLTextAreaElement | null;
+
+function tap(testID: string) {
+  const button = find(testID);
+  if (!button) throw new Error(`${testID} is not on the card`);
+  act(() => button.click());
+}
+
+function type(text: string) {
+  const input = field();
+  if (!input) throw new Error("the card shows no field");
+  const proto =
+    input instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  act(() => {
+    Object.getOwnPropertyDescriptor(proto, "value")?.set?.call(input, text);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, data: text }));
+  });
+}
+
+function pressEnter() {
+  act(() => {
+    field()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+}
+
+function finishUpload(fileName: string) {
+  const file = { id: fileName, fileName, mimeType: "image/png", size: 1, path: `/${fileName}` };
+  act(() => uploads.shift()?.([file]));
+}
+
+/** The answer Send would take from this device's store. */
+const saved = () => Object.values(useQuestionAnswerStore.getState().answers)[0]?.Q1;
+
+const words = oneof(
+  constantFrom("round, like the avatars", "Đổi màu nhé", "🙂", "Q2 no", "x".repeat(200)),
+  lorem({ maxCount: 30 }),
+);
+
+beforeEach(() => {
+  // App sources compile against the classic JSX runtime, which expects React on the global.
+  vi.stubGlobal("React", React);
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe("a question card during an upload", () => {
+  it("keeps the words typed while a photo uploads", () => {
+    open();
+    tap("attach");
+    type("round, like the avatars");
+    finishUpload("a.png");
+    expect(saved()).toMatchObject({ text: "round, like the avatars", pick: false });
+    expect(field()?.value).toBe("round, like the avatars");
+    expect(find("files")?.textContent).toBe("a.png");
+  });
+
+  it("rule: whatever he does while files upload, his words, his pick and every file stay", () => {
+    interface Model {
+      pick: boolean;
+      text: string;
+      folded: boolean;
+      files: string[];
+      uploading: number;
+    }
+    class Step implements Command<Model, null> {
+      constructor(
+        readonly kind: "type" | "enter" | "pick" | "change" | "attach" | "uploaded",
+        readonly text: string,
+      ) {}
+      check(model: Model) {
+        if (this.kind === "uploaded") return model.uploading > 0;
+        if (this.kind === "enter") return !model.folded && model.text !== "";
+        return this.kind === "change" ? model.folded : !model.folded;
+      }
+      run(model: Model) {
+        if (this.kind === "type") {
+          type(this.text);
+          Object.assign(model, { text: this.text, pick: false });
+        } else if (this.kind === "enter") {
+          pressEnter();
+          model.folded = true;
+        } else if (this.kind === "pick") {
+          tap("open-question-Q1-pick");
+          Object.assign(model, { text: "", pick: true, folded: true });
+        } else if (this.kind === "change") {
+          tap("open-question-Q1-change");
+          Object.assign(model, { pick: false, folded: false });
+        } else if (this.kind === "attach") {
+          tap("attach");
+          model.uploading += 1;
+        } else {
+          const fileName = `${model.files.length}.png`;
+          finishUpload(fileName);
+          model.files.push(fileName);
+          model.uploading -= 1;
+        }
+        const answer = saved();
+        expect(answer?.pick ?? false).toBe(model.pick);
+        expect(answer?.text ?? "").toBe(model.text);
+        expect((answer?.files ?? []).map((file) => file.fileName)).toEqual(model.files);
+        expect(find("open-question-Q1-answered") !== null).toBe(model.folded);
+        if (!model.folded) {
+          expect(field()?.value).toBe(model.text);
+          expect(find("files")?.textContent).toBe(model.files.join("|"));
+        }
+      }
+      toString() {
+        return this.kind === "type" ? `type ${JSON.stringify(this.text)}` : this.kind;
+      }
+    }
+    const step = tuple(
+      constantFrom("type", "enter", "pick", "change", "attach", "attach", "uploaded"),
+      words,
+    ).map(([kind, text]) => new Step(kind, text));
+    const newCard = () => {
+      open();
+      const model: Model = { pick: false, text: "", folded: false, files: [], uploading: 0 };
+      return { model, real: null };
+    };
+    assertProperty(
+      property(commands([step], { maxCommands: 15 }), (steps) => modelRun(newCard, steps)),
+      { numRuns: 25 },
+    );
+  });
+});
+
+describe("the field for his own words", () => {
+  it("rule: he can read back everything he typed, up to five lines at once", () => {
+    open();
+    const answer = array(words, { minLength: 1, maxLength: 4 }).map((lines) => lines.join("\n"));
+    assertProperty(
+      property(answer, (text) => {
+        type(text);
+        const input = field();
+        if (!input) throw new Error("the card shows no field");
+        expect(input.value).toBe(text);
+        // Nothing runs out at the side.
+        expect(input.scrollWidth).toBeLessThanOrEqual(input.clientWidth);
+        const fiveLines = parseFloat(getComputedStyle(input).lineHeight) * 5;
+        expect(input.clientHeight + 1).toBeGreaterThanOrEqual(
+          Math.min(input.scrollHeight, fiveLines),
+        );
+      }),
+      { numRuns: 25 },
+    );
+  });
+});
+
+describe("Markdown on a question card", () => {
+  it("shows a title and a picked answer as words, without their marks", () => {
+    open({ title: "Keep `main`?", pick: "**yes**, keep [it](https://paseo.sh)" });
+    expect(container.textContent).toContain("Q1 · Keep main?");
+    tap("open-question-Q1-pick");
+    expect(find("open-question-Q1-answered")?.textContent).toContain("yes, keep it");
+  });
+
+  it("rule: he never sees raw Markdown marks on a card, open or folded", () => {
+    const word = constantFrom("icons", "dark-blue", "Đổi màu", "🙂", "fork_main", "365");
+    const marked = tuple(
+      word,
+      constantFrom<(text: string) => string>(
+        (text) => text,
+        (text) => `**${text}**`,
+        (text) => `*${text}*`,
+        (text) => `\`${text}\``,
+        (text) => `~~${text}~~`,
+        (text) => `[${text}](https://paseo.sh/a)`,
+      ),
+    ).map(([text, mark]) => ({ text, source: mark(text) }));
+    const phrase = array(marked, { minLength: 1, maxLength: 5 });
+    const source = (parts: { source: string }[]) => parts.map((part) => part.source).join(" ");
+    const plain = (parts: { text: string }[]) => parts.map((part) => part.text).join(" ");
+    /** What the card shows as plain text; the Markdown renderer draws the rest. */
+    const plainText = () => {
+      const copy = container.cloneNode(true) as HTMLElement;
+      for (const element of copy.querySelectorAll("[data-markdown]")) element.remove();
+      return copy.textContent ?? "";
+    };
+    const marks = /[*`~[\]]|\(http/;
+    assertProperty(
+      property(phrase, phrase, phrase, (title, body, pick) => {
+        open({ title: source(title), body: source(body), pick: source(pick) });
+        expect(plainText()).toContain(plain(title));
+        expect(plainText()).not.toMatch(marks);
+        expect(container.textContent).toContain(source(body));
+        tap("open-question-Q1-pick");
+        expect(plainText()).toContain(`${plain(title)} · ${plain(pick)}`);
+        expect(plainText()).not.toMatch(marks);
+      }),
+      { numRuns: 25 },
+    );
+  });
+});

@@ -67,6 +67,7 @@ import type {
   AgentAttentionEvent,
   AgentManager,
   AgentMetricsSnapshot,
+  ManagedAgent,
 } from "./agent/agent-manager.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
 import type { DownloadTokenStore } from "./file-download/token-store.js";
@@ -177,6 +178,7 @@ import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-sto
 import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-runtime.js";
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
+import { parseTextQuestions } from "./agent/text-questions.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
@@ -186,6 +188,7 @@ import {
 } from "./agent-attention-policy.js";
 import {
   buildAgentAttentionNotificationPayload,
+  type AgentAttentionNotificationPayload,
   findLatestPermissionRequest,
 } from "@getpaseo/protocol/agent-attention-notification";
 import { createGitHubService } from "../services/github-service.js";
@@ -4992,6 +4995,32 @@ export class VoiceAssistantWebSocketServer {
     return this.agentManager.getLastAssistantMessage(params.agentId, params.finishedTurnId);
   }
 
+  private async agentNotification(
+    params: AgentAttentionEvent,
+    agent: ManagedAgent,
+    workspaceId: string,
+    nowMs: number,
+  ): Promise<AgentAttentionNotificationPayload> {
+    const assistantMessage = await this.finishedAssistantMessage(params);
+    // Read from the reply itself: the agent's open questions are updated after this alert.
+    const [question] = parseTextQuestions(assistantMessage, new Date(nowMs).toISOString());
+    return buildAgentAttentionNotificationPayload({
+      reason: params.reason,
+      serverId: this.serverId,
+      workspaceId,
+      agentId: params.agentId,
+      assistantMessage,
+      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+      question,
+      agentTitle:
+        question || params.reason === "error"
+          ? await this.storedAgentTitle(params.agentId, agent.config.title)
+          : null,
+      errorMessage: agent.lastError,
+      nowMs,
+    });
+  }
+
   private async broadcastAgentAttention(params: AgentAttentionEvent): Promise<void> {
     const agent = this.agentManager.getAgent(params.agentId);
     if (!agent?.workspaceId) {
@@ -5021,18 +5050,7 @@ export class VoiceAssistantWebSocketServer {
     );
     const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
-    const assistantMessage = await this.finishedAssistantMessage(params);
-    const notification = buildAgentAttentionNotificationPayload({
-      reason: params.reason,
-      serverId: this.serverId,
-      workspaceId: agent.workspaceId,
-      agentId: params.agentId,
-      assistantMessage,
-      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
-      agentTitle: await this.errorNotificationTitle(params, agent.config.title),
-      errorMessage: agent.lastError,
-      nowMs,
-    });
+    const notification = await this.agentNotification(params, agent, agent.workspaceId, nowMs);
 
     const plan = this.planOncePerUnreadFinish(
       params,
@@ -5054,7 +5072,11 @@ export class VoiceAssistantWebSocketServer {
     const snoozed = await this.isWorkspaceProjectSnoozed(agent.workspaceId, nowMs);
     if (plan.shouldPush && !snoozed) {
       void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: params.reason })
+        .send(notification, {
+          kind: "agent",
+          reason: params.reason,
+          question: notification.data.question,
+        })
         .catch((err) => {
           this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
         });
@@ -5332,13 +5354,12 @@ export class VoiceAssistantWebSocketServer {
     return plan;
   }
 
-  // An error notification names the chat by the title the user sees, which lives in storage.
-  private async errorNotificationTitle(
-    params: AgentAttentionEvent,
+  // The chat's title as the user sees it, which lives in storage.
+  private async storedAgentTitle(
+    agentId: string,
     configTitle: string | null | undefined,
   ): Promise<string | null> {
-    if (params.reason !== "error") return null;
-    return (await this.agentStorage.get(params.agentId))?.title ?? configTitle ?? null;
+    return (await this.agentStorage.get(agentId))?.title ?? configTitle ?? null;
   }
 
   private async broadcastTerminalAttention(params: {

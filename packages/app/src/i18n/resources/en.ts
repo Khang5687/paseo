@@ -3294,6 +3294,12 @@ export const en = {
     notLoaded: "{{label}} is not in the loaded chat",
     copyAnswers: "Copy answers",
     copiedAnswers: "Copied",
+    draft: "Not finished, so Send skips it.",
+    useDraft: "Use it",
+    sentWaiting: 'You sent: "{{text}}". Waiting for the agent.',
+    notConnected: "Not connected. Your answers are kept, tap Send again.",
+    pillNotSent_one: "{{count}} answer not sent",
+    pillNotSent_other: "{{count}} answers not sent",
   },
   board: {
     title: "Board",
@@ -3527,7 +3533,10 @@ export const en = {
       more_other: "{{count}} more waiting",
       openChat: "Open chat ›",
       send: "Send",
+      notConnected: "Not connected. Nothing was sent, try again.",
     },
+    loading: "Loading your chats…",
+    hostsAway: "Not connected: {{hosts}}. Chats there may be missing here.",
   },
   subagents: {
     parent: {

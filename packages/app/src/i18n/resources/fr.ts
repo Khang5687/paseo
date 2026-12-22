@@ -3361,6 +3361,12 @@ export const fr: TranslationResources = {
     notLoaded: "{{label}} n’est pas dans la conversation chargée",
     copyAnswers: "Copier les réponses",
     copiedAnswers: "Copié",
+    draft: "Pas terminée, donc Envoyer l’ignore.",
+    useDraft: "L’utiliser",
+    sentWaiting: "Vous avez envoyé : « {{text}} ». En attente de l’agent.",
+    notConnected: "Non connecté. Vos réponses sont gardées, touchez à nouveau Envoyer.",
+    pillNotSent_one: "{{count}} réponse non envoyée",
+    pillNotSent_other: "{{count}} réponses non envoyées",
   },
   board: {
     title: "Tableau",
@@ -3598,7 +3604,10 @@ export const fr: TranslationResources = {
       more_other: "{{count}} autres en attente",
       openChat: "Ouvrir le chat ›",
       send: "Envoyer",
+      notConnected: "Non connecté. Rien n’a été envoyé, réessayez.",
     },
+    loading: "Chargement de vos chats…",
+    hostsAway: "Non connecté : {{hosts}}. Des chats peuvent manquer ici.",
   },
   subagents: {
     parent: {

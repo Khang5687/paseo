@@ -3353,6 +3353,16 @@ export const ar: TranslationResources = {
     notLoaded: "{{label}} ليس في المحادثة المحمّلة",
     copyAnswers: "نسخ الإجابات",
     copiedAnswers: "تم النسخ",
+    draft: "غير مكتملة، لذلك يتخطاها الإرسال.",
+    useDraft: "استخدمها",
+    sentWaiting: "أرسلت: «{{text}}». بانتظار الوكيل.",
+    notConnected: "غير متصل. إجاباتك محفوظة، اضغط إرسال مرة أخرى.",
+    pillNotSent_one: "إجابة واحدة لم تُرسل ({{count}})",
+    pillNotSent_other: "{{count}} إجابة لم تُرسل",
+    pillNotSent_zero: "لا إجابات غير مرسلة ({{count}})",
+    pillNotSent_two: "إجابتان لم تُرسلا ({{count}})",
+    pillNotSent_few: "{{count}} إجابات لم تُرسل",
+    pillNotSent_many: "{{count}} إجابةً لم تُرسل",
   },
   board: {
     title: "اللوحة",
@@ -3642,7 +3652,10 @@ export const ar: TranslationResources = {
       more_many: "{{count}} أخرى بانتظارك",
       openChat: "افتح المحادثة ›",
       send: "إرسال",
+      notConnected: "غير متصل. لم يُرسل شيء، حاول مرة أخرى.",
     },
+    loading: "جارٍ تحميل محادثاتك…",
+    hostsAway: "غير متصل: {{hosts}}. قد تنقص محادثاته هنا.",
   },
   subagents: {
     parent: {

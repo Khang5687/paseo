@@ -89,37 +89,32 @@ const PUSHBACK = new RegExp(
 );
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
+// What a card's "Go with pick" sends after the title: "yes: <the pick's own words>".
+const PICK_ANSWER = /^yes\s*:/iu;
+// The file names a card adds to its answer; a file called "why.png" pushes nothing back.
+const FILES_NOTE = /\s*\[files: .*\]\s*$/iu;
+
+/** The parts of an open question the owner's message is read against. */
+interface NamedQuestion {
+  label: string | null;
+  title: string;
+}
+
+/** What the owner wrote about one label. */
+export interface OwnerWords {
+  /** His words, without the title and file names a card or he echoed around them. */
+  text: string;
+  answers: boolean;
+}
 
 // Curly apostrophes, so "don’t" matches "don't".
 const foldQuotes = (text: string) => text.replace(/[\u2018\u2019]/g, "'");
+const withoutLeading = (text: string) => text.replace(LEADING_PUNCTUATION, "");
 // Whether a label's words say anything, joiners aside: "Q5 and Q6 yes" gives Q5 nothing.
 const hasText = (text: string) =>
-  /[\p{L}\p{N}?]/u.test(text.replace(/(?<![\p{L}\p{N}])(?:and|và)(?![\p{L}\p{N}])/giu, ""));
-
-/**
- * The owner's words for each label a message names, the first time it names it. Per line: the
- * text after the label up to the next one; a label with nothing after it ("Q5 Q6 gwr",
- * "Q5, Q6: yes") takes the next label's text, else the text before it ("yes to Q5").
- */
-export function wordsByLabel(message: string): Map<string, string> {
-  const words = new Map<string, string>();
-  for (const line of message.split("\n")) {
-    const matches = [...line.matchAll(LABEL)];
-    const after = (index: number) =>
-      line.slice(matches[index].index + matches[index][0].length, matches[index + 1]?.index);
-    matches.forEach((match, index) => {
-      const label = `Q${match[1]}`;
-      if (words.has(label)) return;
-      let said = after(index);
-      for (let next = index + 1; !hasText(said) && next < matches.length; next += 1) {
-        said = after(next);
-      }
-      if (!hasText(said)) said = line.slice(0, match.index).replace(LABEL, " ");
-      words.set(label, said);
-    });
-  }
-  return words;
-}
+  /[\p{L}\p{N}\p{Extended_Pictographic}?]/u.test(
+    text.replace(/(?<![\p{L}\p{N}])(?:and|và)(?![\p{L}\p{N}])/giu, ""),
+  );
 
 const CLOSING_BRACKET: Record<string, string> = { "(": ")", "[": "]" };
 
@@ -143,10 +138,84 @@ function bracketGroupLength(text: string): number {
   return firstClose;
 }
 
+// Words that are an answer on their own, "(b)" or "(yes)", not a question's title.
+function isAnswerWord(text: string): boolean {
+  const words = text.trim();
+  return ANSWER.test(words) && !PUSHBACK.test(words);
+}
+
+// The words after the question's own title, "(Theme) dark", as a card writes them; null when the
+// text does not open with that title, or says nothing after it.
+function wordsAfterTitle(said: string, title: string | undefined): string | null {
+  if (title === undefined) return null;
+  const text = withoutLeading(foldQuotes(said));
+  const echo = foldQuotes(`(${title})`);
+  if (text.slice(0, echo.length).toLowerCase() !== echo.toLowerCase()) return null;
+  const rest = text.slice(echo.length);
+  return hasText(rest) ? withoutLeading(rest).trim() : null;
+}
+
+/**
+ * The labels a line names. A line that opens as a card writes it, "Q5 (title) …", answers Q5
+ * alone: its title and its words may mention other questions ("Q5 (Same as Q3?) yes: like Q4 no")
+ * without answering them. Another question in such a line counts only with its own title after
+ * it, "Q5 (Theme) yes Q6 (Font) no".
+ */
+function namedLabels(line: string, open: readonly NamedQuestion[]): RegExpExecArray[] {
+  const matches = [...line.matchAll(LABEL)];
+  const first = matches[0];
+  if (!first) return matches;
+  const start = withoutLeading(line);
+  if (open.some(({ label, title }) => label === null && wordsAfterTitle(start, title) !== null)) {
+    return [];
+  }
+  if (withoutLeading(line.slice(0, first.index)) !== "") return matches;
+  const after = (match: RegExpExecArray) => line.slice(match.index + match[0].length);
+  const titleOf = (match: RegExpExecArray) =>
+    open.find(({ label }) => label === `Q${match[1]}`)?.title;
+  if (wordsAfterTitle(after(first), titleOf(first)) === null) {
+    const said = withoutLeading(after(first));
+    const length = bracketGroupLength(said);
+    if (length === 0 || isAnswerWord(said.slice(1, length - 1))) return matches;
+  }
+  const others = matches.filter(
+    (match) => match[1] !== first[1] && wordsAfterTitle(after(match), titleOf(match)) !== null,
+  );
+  return [first, ...others];
+}
+
+/**
+ * The owner's words for each label a message names, the first time it names it. Per line: the
+ * text after the label up to the next one; a label with nothing after it ("Q5 Q6 gwr",
+ * "Q5, Q6: yes") takes the next label's text, else the text before it ("yes to Q5").
+ */
+export function wordsByLabel(
+  message: string,
+  open: readonly NamedQuestion[],
+): Map<string, OwnerWords> {
+  const words = new Map<string, OwnerWords>();
+  for (const line of message.split("\n")) {
+    const matches = namedLabels(line, open);
+    const after = (index: number) =>
+      line.slice(matches[index].index + matches[index][0].length, matches[index + 1]?.index);
+    matches.forEach((match, index) => {
+      const label = `Q${match[1]}`;
+      if (words.has(label)) return;
+      let said = after(index);
+      for (let next = index + 1; !hasText(said) && next < matches.length; next += 1) {
+        said = after(next);
+      }
+      if (!hasText(said)) said = line.slice(0, match.index).replace(LABEL, " ");
+      words.set(label, readWords(said, open.find((question) => question.label === label)?.title));
+    });
+  }
+  return words;
+}
+
 // Drops the (title), [title] or **title** group the owner echoes after the label. A group that is
 // itself an answer, "Q5 (b)", is kept without its brackets.
 function stripTitle(said: string): string {
-  let text = foldQuotes(said).replace(LEADING_PUNCTUATION, "");
+  let text = withoutLeading(foldQuotes(said));
   let length = bracketGroupLength(text);
   let inner = text.slice(1, length - 1);
   if (length === 0) {
@@ -156,18 +225,20 @@ function stripTitle(said: string): string {
   }
   if (length > 0) {
     inner = inner.trim();
-    const kept = ANSWER.test(inner) && !PUSHBACK.test(inner) ? inner : "";
-    text = `${kept} ${text.slice(length)}`.replace(LEADING_PUNCTUATION, "");
+    const kept = isAnswerWord(inner) ? inner : "";
+    text = withoutLeading(`${kept} ${text.slice(length)}`);
   }
   return text.trim();
 }
 
 /**
- * True when the owner's words for a label read as an answer: any words, unless they push back (a
- * pushback word or a "?"). A bare label stays open. Typed answers count, so an answer written in
- * the questions bar closes its question (owner Q397).
+ * Words answer a question unless they push back (a pushback word or a "?"); a bare label stays
+ * open. Typed answers count, so an answer written in the questions bar closes its question (owner
+ * Q397). "yes:" followed by the pick's own words is a card's "Go with pick": it always answers,
+ * whatever the pick says ("yes: ask again later?").
  */
-export function readsAsAnswer(said: string): boolean {
-  const text = stripTitle(said);
-  return text !== "" && !PUSHBACK.test(text);
+function readWords(said: string, title: string | undefined): OwnerWords {
+  const words = said.replace(FILES_NOTE, "");
+  const text = wordsAfterTitle(words, title) ?? stripTitle(words);
+  return { text, answers: PICK_ANSWER.test(text) || (text !== "" && !PUSHBACK.test(text)) };
 }

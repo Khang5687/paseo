@@ -1182,6 +1182,8 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
           workspaceId: z.string().optional(),
           agentId: z.string(),
           reason: z.enum(["finished", "error", "permission"]),
+          // COMPAT(questionNotification): fork. See the same field on agent_attention_required.
+          question: z.boolean().optional(),
         }),
       })
       .optional(),
@@ -1269,6 +1271,12 @@ export const AgentQuestionAnswerSchema = z.object({
   text: z.string(),
   files: z.array(AgentQuestionAnswerFileSchema).optional(),
   updatedAt: z.number(),
+  // COMPAT(questionAnswerVersion): fork; absent from older apps. The wording it answers
+  // (`questionVersion`): an answer given to an older wording never answers the new one.
+  questionVersion: z.string().optional(),
+  // COMPAT(questionAnswerDraft): fork; absent from older apps, whose typed words always count.
+  // Words the user has not finished: shown on the card, never counted or sent.
+  draft: z.boolean().optional(),
 });
 
 export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;
@@ -1281,6 +1289,12 @@ export const AgentQuestionHoldSchema = z.object({
 });
 
 export type AgentQuestionHold = z.infer<typeof AgentQuestionHoldSchema>;
+
+export const AgentQuestionReplySchema = z.object({
+  /** The user's words, without the question's label and title. */
+  text: z.string(),
+  sentAt: z.string(),
+});
 
 /**
  * A question the agent wrote in its reply text, in the grilling format:
@@ -1303,6 +1317,9 @@ export const AgentOpenQuestionSchema = z.object({
   // COMPAT(questionHold): fork; absent on older daemons, which never hold a question. A held
   // question stays open but does not wait on the user until the agent asks it again.
   hold: AgentQuestionHoldSchema.optional(),
+  // COMPAT(questionReply): fork; absent on older daemons. The user's newest message about this
+  // question, when it left the question open ("Q12 why?"), until the agent asks again.
+  reply: AgentQuestionReplySchema.optional(),
 });
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
@@ -7881,6 +7898,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
           workspaceId: z.string().optional(),
           agentId: z.string(),
           reason: z.enum(["finished", "error", "permission"]),
+          // COMPAT(questionNotification): fork; absent on older daemons, and an older app filters
+          // the alert as a plain finish. The finished reply asks the user something.
+          question: z.boolean().optional(),
         }),
       })
       .optional(),

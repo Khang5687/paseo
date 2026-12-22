@@ -152,8 +152,10 @@ function resolveStyle(style: unknown): unknown {
     return (...args: unknown[]) => resolveStyle(style(...args));
   }
   if (typeof style !== "object" || style === null || Array.isArray(style)) return style;
+  // Unistyles puts the keys of `_web` on the element as they are.
+  const { _web: webOnly, ...shared } = style as { _web?: object };
   return Object.fromEntries(
-    Object.entries(style).map(([key, value]) => [
+    Object.entries({ ...shared, ...webOnly }).map(([key, value]) => [
       key,
       isBreakpointValue(value) ? resolveBreakpointValue(value) : value,
     ]),

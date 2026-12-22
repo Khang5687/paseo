@@ -1,10 +1,25 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  option,
+  property,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { en } from "@/i18n/resources/en";
 import {
   answerAfterChange,
   buildAnswerMessage,
   buildCopyAnswersText,
   isQuestionAnswered,
+  openQuestionsPillText,
   resolveAnswer,
   togglePick,
 } from "./answer-message";
@@ -23,6 +38,54 @@ const questions = [
   question("Q101", "Needs you icon", "top of the rail"),
   question("Q104", "Sidebar order", "newest first"),
 ];
+
+// The real English words, filled in the way i18next does.
+const t = (key: "questions.pill" | "questions.pillNotSent", { count }: { count: number }) => {
+  const name = key === "questions.pill" ? "pill" : "pillNotSent";
+  const text = en.questions[count === 1 ? `${name}_one` : `${name}_other`];
+  return text.replace("{{count}}", String(count));
+};
+
+describe("the pill above the composer", () => {
+  it("says how many answers nobody sent, then how many questions are open", () => {
+    const answers: Record<string, AgentQuestionAnswer> = {
+      Q100: { pick: true, text: "", updatedAt: 1 },
+      Q101: { pick: false, text: "half", draft: true, updatedAt: 1 },
+    };
+    expect(openQuestionsPillText(questions, (entry) => answers[entry.id], t)).toBe(
+      "2 answers not sent · 3 open questions",
+    );
+    expect(openQuestionsPillText(questions, () => undefined, t)).toBe(
+      "3 open questions · Q100 · Q101 · Q104",
+    );
+  });
+});
+
+it("rule: with the questions closed, the pill still says how many of his answers are not sent", () => {
+  const answer = oneof(
+    constant(undefined),
+    record(
+      {
+        pick: boolean(),
+        text: oneof(constantFrom("", "  ", "\n", "🙂", "để sau", "x".repeat(300)), string()),
+        draft: boolean(),
+        updatedAt: nat(),
+      },
+      { requiredKeys: ["pick", "text", "updatedAt"] },
+    ),
+  );
+  const card = record({ label: option(nat().map((n) => `Q${n}`)), answer });
+  assertProperty(
+    property(array(card, { minLength: 1, maxLength: 12 }), (cards) => {
+      const asked = cards.map(({ label }, index) => question(String(index), "Title", null, label));
+      const pill = openQuestionsPillText(asked, (entry) => cards[Number(entry.id)].answer, t);
+      const written = cards.filter(({ answer: given }) => given?.pick || given?.text.trim());
+      const says = pill.match(/^(\d+) answers? not sent/);
+      expect(says ? Number(says[1]) : 0).toBe(written.length);
+      expect(pill).toContain(`${cards.length} open question`);
+    }),
+  );
+});
 
 describe("buildAnswerMessage", () => {
   it("writes one line per answered card with the title and the pick's own words", () => {

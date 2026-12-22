@@ -163,6 +163,42 @@ describe("push notifications", () => {
     expect(deliveries).toEqual([["ExponentPushToken[phone-a]"], ["ExponentPushToken[phone-b]"]]);
   });
 
+  test("a question follows the needs-input switch, not the finished one", async () => {
+    const home = mkdtempSync(path.join(tmpdir(), "paseo-push-notifications-"));
+    homes.push(home);
+    const deliveries: Array<{ tokens: string[]; title: string }> = [];
+    const pushNotifications = createPushNotifications({
+      logger: createLogger(),
+      filePath: path.join(home, "push-tokens.json"),
+      deliver: async (tokens, payload) => {
+        deliveries.push({ tokens, title: payload.title });
+      },
+    });
+    pushNotifications.renew("ExponentPushToken[default]", DEFAULT_NOTIFICATION_PREFERENCES);
+    pushNotifications.renew("ExponentPushToken[private]", {
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      hidePreviews: true,
+    });
+    pushNotifications.renew("ExponentPushToken[finished-only]", {
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: {
+        ...DEFAULT_NOTIFICATION_PREFERENCES.events,
+        agentPermission: false,
+        agentFinished: true,
+      },
+    });
+
+    await pushNotifications.send(
+      { title: "Sidebar chat asks: Strip icons", body: "round or square?", data: {} },
+      { kind: "agent", reason: "finished", question: true },
+    );
+
+    expect(deliveries).toEqual([
+      { tokens: ["ExponentPushToken[default]"], title: "Sidebar chat asks: Strip icons" },
+      { tokens: ["ExponentPushToken[private]"], title: "Agent has a question" },
+    ]);
+  });
+
   test("delivers full and redacted payloads to mixed devices concurrently in one send", async () => {
     const home = mkdtempSync(path.join(tmpdir(), "paseo-push-notifications-"));
     homes.push(home);

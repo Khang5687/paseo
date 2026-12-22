@@ -3295,6 +3295,12 @@ export const ko: TranslationResources = {
     notLoaded: "{{label}}이(가) 불러온 채팅에 없습니다",
     copyAnswers: "답변 복사",
     copiedAnswers: "복사됨",
+    draft: "아직 끝나지 않아 보내기에서 제외됩니다.",
+    useDraft: "사용",
+    sentWaiting: '보냄: "{{text}}". 에이전트를 기다리는 중입니다.',
+    notConnected: "연결되지 않았습니다. 답변은 보관됩니다. 보내기를 다시 누르세요.",
+    pillNotSent_one: "보내지 않은 답변 {{count}}개",
+    pillNotSent_other: "보내지 않은 답변 {{count}}개",
   },
   board: {
     title: "보드",
@@ -3527,7 +3533,10 @@ export const ko: TranslationResources = {
       more_other: "{{count}}개 더 기다리는 중",
       openChat: "채팅 열기 ›",
       send: "보내기",
+      notConnected: "연결되지 않았습니다. 아무것도 보내지 않았습니다. 다시 시도하세요.",
     },
+    loading: "채팅을 불러오는 중…",
+    hostsAway: "연결되지 않음: {{hosts}}. 그곳의 채팅이 빠져 있을 수 있습니다.",
   },
   subagents: {
     parent: {
