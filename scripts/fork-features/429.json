@@ -1,0 +1,10 @@
+{
+  "pr": 429,
+  "title": "feat(scripts): build the ready PRs before \"build it\"",
+  "tests": [
+    "scripts/fork-stage-lib.test.mjs",
+    "scripts/fork-android-publish.test.mjs",
+    "scripts/fork-mac-publish.test.mjs",
+    "scripts/fork-ios-publish.test.mjs"
+  ]
+}
