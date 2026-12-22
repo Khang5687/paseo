@@ -59,6 +59,8 @@ export type Mark =
       status: SidebarStateBucket | null;
       /** Fork: every running chat only waits on a job, so the dot turns into the hourglass. */
       waiting: boolean;
+      /** Fork: every chat that asks you wants only commands run: the command colour. */
+      commandsOnly?: boolean;
     }
   | { kind: "bucket"; bucket: StatusBucket }
   | { kind: "folder" };

@@ -237,6 +237,7 @@ async function loadAgent(agentId: string, deps: EnsureAgentLoadedDeps): Promise<
           openQuestions: record.openQuestions,
           ownerTodos: record.ownerTodos,
           ownerTodosDone: record.ownerTodosDone,
+          runResults: record.runResults,
           approveProjectResources: !record.archivedAt,
         },
         deps.purpose ? { purpose: deps.purpose } : undefined,

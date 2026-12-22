@@ -1,0 +1,5 @@
+{
+  "pr": 386,
+  "title": "fix(app): show why Pair or invite cannot load instead of spinning",
+  "tests": ["packages/app/src/devices/access/internal/invite-form-model.test.ts"]
+}

@@ -37,4 +37,6 @@ export interface AttachmentEntry {
   onRemove: (() => void) | null;
   removeLabel: string;
   testID?: string;
+  /** A chip that reports a failure, such as a run that did not end with exit 0, reads red. */
+  tone?: "danger";
 }

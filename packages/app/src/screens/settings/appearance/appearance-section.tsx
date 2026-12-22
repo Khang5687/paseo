@@ -28,16 +28,15 @@ import {
   useAppSettings,
   type AppSettings,
   type ContentWidthPreset,
+  type SidebarShortcutsStyle,
 } from "@/hooks/use-settings";
-import {
-  DEFAULT_MONO_FONT_STACK,
-  DEFAULT_UI_FONT_STACK,
-  type SignatureColorName,
-} from "@/styles/theme";
+import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
 import { BackgroundSection } from "./background/background-section";
+import { DotColorsSection } from "./dot-colors-section";
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.
@@ -195,29 +194,30 @@ function ContentWidthRow({
   );
 }
 
-function SignatureColorRow({
+/** Fork (owner Q588): the wide sidebar's shortcuts as one row of icons or a row each. */
+function SidebarShortcutsRow({
   value,
   onChange,
 }: {
-  value: SignatureColorName;
-  onChange: (value: SignatureColorName) => void;
+  value: SidebarShortcutsStyle;
+  onChange: (value: SidebarShortcutsStyle) => void;
 }) {
   const { t } = useTranslation();
   const options = useMemo(
     () => [
-      { value: "purple" as const, label: t("settings.appearance.highlight.purple") },
-      { value: "orange" as const, label: t("settings.appearance.highlight.orange") },
+      { value: "list" as const, label: t("settings.appearance.layout.sidebarShortcutsList") },
+      { value: "icons" as const, label: t("settings.appearance.layout.sidebarShortcutsIcons") },
     ],
     [t],
   );
 
   return (
     <SettingsRow
-      label={t("settings.appearance.highlight.color")}
-      hint={t("settings.appearance.highlight.colorHint")}
+      label={t("settings.appearance.layout.sidebarShortcuts")}
+      hint={t("settings.appearance.layout.sidebarShortcutsHint")}
     >
-      <SegmentedControl<SignatureColorName>
-        testID="signature-color-options"
+      <SegmentedControl<SidebarShortcutsStyle>
+        testID="sidebar-shortcuts-options"
         value={value}
         onValueChange={onChange}
         options={options}
@@ -296,6 +296,7 @@ export function AppearanceSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
   const showInterfaceFontFamilyRow = !isNative;
+  const isCompact = useIsCompactFormFactor();
   const uiFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_UI_FONT_STACK);
   const monoFontPlaceholder = resolveDefaultStackPlaceholder(t, DEFAULT_MONO_FONT_STACK);
 
@@ -323,16 +324,16 @@ export function AppearanceSection() {
     [updateSettings],
   );
 
-  const handleSyntaxThemeChange = useCallback(
-    (syntaxTheme: SyntaxThemeId) => {
-      void updateSettings({ syntaxTheme });
+  const handleSidebarShortcutsChange = useCallback(
+    (sidebarShortcutsStyle: SidebarShortcutsStyle) => {
+      void updateSettings({ sidebarShortcutsStyle });
     },
     [updateSettings],
   );
 
-  const handleSignatureColorChange = useCallback(
-    (signatureColor: SignatureColorName) => {
-      void updateSettings({ signatureColor });
+  const handleSyntaxThemeChange = useCallback(
+    (syntaxTheme: SyntaxThemeId) => {
+      void updateSettings({ syntaxTheme });
     },
     [updateSettings],
   );
@@ -439,14 +440,7 @@ export function AppearanceSection() {
           <ThemePicker />
         </View>
       </SettingsSection>
-      <SettingsSection title={t("settings.appearance.highlight.title")}>
-        <SettingsCard>
-          <SignatureColorRow
-            value={settings.signatureColor}
-            onChange={handleSignatureColorChange}
-          />
-        </SettingsCard>
-      </SettingsSection>
+      <DotColorsSection />
       <BackgroundSection />
       <SettingsSection title={t("settings.appearance.fonts.title")}>
         <SettingsCard>
@@ -501,6 +495,13 @@ export function AppearanceSection() {
       <SettingsSection title={t("settings.appearance.layout.title")}>
         <SettingsCard>
           <ContentWidthRow value={settings.contentWidth} onChange={handleContentWidthChange} />
+          {/* The phone keeps its own icon row; this row is for wide screens only. */}
+          {isCompact ? null : (
+            <SidebarShortcutsRow
+              value={settings.sidebarShortcutsStyle}
+              onChange={handleSidebarShortcutsChange}
+            />
+          )}
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>

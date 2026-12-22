@@ -688,6 +688,7 @@ function GroupHeaderMark({
           iconDataUri={mark.uri}
           statusBucket={mark.status}
           waiting={mark.waiting}
+          commandsOnly={mark.commandsOnly}
           projectViewKey={mark.viewKey}
           backdrop={backdrop}
           isArchiving={isArchiving}

@@ -770,7 +770,7 @@ const RailProjectButton = memo(function RailProjectButton({
             <RailPeek
               project={project}
               hasChats={hasProjectStatusChats(statusCounts)}
-              waiting={statusCounts.needsInput > 0}
+              waiting={statusCounts.needsInput + statusCounts.command > 0}
               open={open}
               label={label}
               subtext={statusLabel}
@@ -1095,7 +1095,7 @@ const ProjectChip = memo(function ProjectChip({
   const statusLabel = useProjectStatusLabel(statusCounts);
   // A peek that is sending or showing "Sent" stays up after the project stops waiting.
   const [peekHeld, setPeekHeld] = useState(false);
-  const waiting = statusCounts.needsInput > 0 || peekHeld;
+  const waiting = statusCounts.needsInput + statusCounts.command > 0 || peekHeld;
   const shortcutNumber = projectStripShortcutNumber(index);
   const moves = listProjectStripMoves({ projectKeys, viewKey: project.viewKey });
   const menuPages = useProjectSnoozeMenuPages(project);

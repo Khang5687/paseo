@@ -1,13 +1,15 @@
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
+import { fillComposerDraft } from "../support/helpers/composer";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 // Your to-dos (owner decisions Q277, Q278, Q532, Q533): the owner's own items from the `Left to do`
 // section of every chat show on Needs you under the questions, with Run for the commands they name
 // and Done. An item that names a command waits like a question: it adds 1 to the purple count. A
-// Run that ends with exit 0 ticks it off on every device and tells the chat "ran C1, exit 0" with
-// the end of the output (Q585), folded in the chat until tapped; Done ticks any item off and tells
-// the chat "done: <item>". See docs/owner-todos.md.
+// Run that ends with exit 0 ticks it off on every device. Its result sends nothing: a chip
+// `C1 · exit 0` waits in the composer (Q606, Q607) and goes with the owner's next message as
+// "ran C1, exit 0" and the end of the output (Q585), folded in the chat until tapped. Done ticks any
+// item off and tells the chat "done: <item>". See docs/owner-todos.md.
 
 const TODO_REPLY = [
   "The demo page is ready.",
@@ -52,10 +54,23 @@ async function seedTodoChat(prefix: string) {
   return { workspace, cleanup };
 }
 
-// The chat's "ran C1, exit 0" message: its output starts folded to one line.
-async function expectRanC1(page: Page) {
+// C1's result waits in the composer as a chip; nothing reached the chat yet.
+async function expectRunChip(page: Page) {
+  const chip = page.getByTestId("composer-run-result-C1");
+  await expect(chip).toContainText("C1 · exit 0", { timeout: 30_000 });
+  await expect(page.getByTestId("todo-run-output-toggle")).toHaveCount(0);
+  return chip;
+}
+
+// The owner's next message carries the chip: the sent bubble has its words and the folded result.
+async function sendWithRunChip(page: Page, text: string) {
+  // The Send button, since Enter adds a line on a phone.
+  await fillComposerDraft(page, text);
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByTestId("composer-run-result-C1")).toHaveCount(0, { timeout: 30_000 });
+  await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
   const toggle = page.getByTestId("todo-run-output-toggle");
-  await expect(toggle).toHaveText("ran C1, exit 0 · 1 line", { timeout: 30_000 });
+  await expect(toggle).toHaveText("C1 · exit 0 · 1 line", { timeout: 30_000 });
   await expect(page.getByTestId("todo-run-output")).toHaveCount(0);
   return toggle;
 }
@@ -129,10 +144,20 @@ test.describe("phone width", () => {
       // The chat got both lines, and its next replies (no `Left to do`) did not bring them back.
       await workspace.client.waitForFinish(workspace.agentId, 30_000);
       await section.getByText("answer Q277 from the demo page").tap();
-      const ran = await expectRanC1(page);
       await expect(
         page.getByText("done: install the phone app by hand once", { exact: true }),
       ).toBeVisible({ timeout: 30_000 });
+      const runChip = await expectRunChip(page);
+      await page.screenshot({ path: test.info().outputPath("owner-todos-chip-phone.png") });
+      // The chip opens the output the agent will get.
+      await runChip.getByRole("button", { name: "Open C1 output", exact: true }).tap();
+      await expect(page.getByTestId("run-result-output")).toHaveText("hello-from-todos");
+      await expect(page.getByTestId("run-result-output")).toBeInViewport();
+      await page.screenshot({ path: test.info().outputPath("owner-todos-chip-open-phone.png") });
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("run-result-sheet")).toHaveCount(0);
+
+      const ran = await sendWithRunChip(page, "looks good");
       await page.screenshot({ path: test.info().outputPath("owner-todos-chat-phone.png") });
       // A tap opens the output and the full log's place on the host that ran it.
       await ran.tap();
@@ -212,7 +237,16 @@ test.describe("waiting on you line in the chat", () => {
       await panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/).click();
       await panel.getByTestId("code-run-card").getByTestId("code-run-confirm").click();
       await expect(pill).toHaveCount(0, { timeout: 30_000 });
-      await expectRanC1(page);
+      // ✕ drops the result: nothing reaches the chat, and the next message goes alone.
+      const chip = await expectRunChip(page);
+      await chip.getByRole("button", { name: "Remove C1 result", exact: true }).click();
+      await expect(chip).toHaveCount(0, { timeout: 30_000 });
+      await fillComposerDraft(page, "no result here");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect(page.getByText("no result here", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(page.getByTestId("todo-run-output-toggle")).toHaveCount(0);
     } finally {
       await cleanup();
     }
@@ -247,10 +281,12 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
     await expect(section).not.toContainText("answer Q277 from the demo page");
     await page.screenshot({ path: test.info().outputPath("owner-todos-done-desktop.png") });
 
-    // The chat got the run's line.
+    // The run's result goes with the next message.
     await workspace.client.waitForFinish(workspace.agentId, 30_000);
     await section.getByText("install the phone app by hand once").click();
-    await (await expectRanC1(page)).click();
+    await expectRunChip(page);
+    await page.screenshot({ path: test.info().outputPath("owner-todos-chip-desktop.png") });
+    await (await sendWithRunChip(page, "looks good")).click();
     await expect(page.getByTestId("todo-run-output")).toHaveText("hello-from-todos");
     await page.screenshot({ path: test.info().outputPath("owner-todos-chat-desktop.png") });
   } finally {

@@ -42,9 +42,10 @@ export function findTodoForRun(
 
 /**
  * Tells the chat's host that a Run ended, when the command is one of the chat's to-dos (owner
- * decisions Q533, Q585). Exit 0 ticks it off on every device; another code stays on its row. The
- * host sends the chat `ran C19, exit <n>` with the end of the output and ignores a second report
- * of the same run. The full output goes to a `.log` file on the host the command ran on, first.
+ * decisions Q533, Q585, Q606). Exit 0 ticks it off on every device; another code stays on its row.
+ * The host keeps `ran C19, exit <n>` with the end of the output as a chip in the chat's composer
+ * for the owner's next message, and ignores a second report of the same run. The full output goes
+ * to a `.log` file on the host the command ran on, first.
  */
 export function reportTodoRun(input: {
   /** The chat's host, which may not be the host the command ran on. */

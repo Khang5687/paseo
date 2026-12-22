@@ -30,6 +30,7 @@ import {
   openSidebarNavSettings,
   seedSidebarFooterPreferences,
   seedSidebarNavPreferences,
+  seedSidebarShortcutsStyle,
   setFooterItemVisible,
 } from "../support/helpers/sidebar-nav-settings";
 import { seedWorkspace } from "../support/helpers/seed-client";
@@ -277,6 +278,8 @@ test.describe("Plugin sidebar items", () => {
     const extraPlugin = await installExtraHeaderPlugin();
     try {
       await seedSidebarFooterPreferences(page, [{ key: "usage", visible: false }]);
+      // Full rows: the shortcuts must outgrow the short sidebar and scroll.
+      await seedSidebarShortcutsStyle(page, "list");
       await seedSidebarNavPreferences(page, [
         { key: `plugin:${extraPlugin.id}:extra`, visible: true },
       ]);
@@ -353,6 +356,8 @@ test.describe("Plugin sidebar items", () => {
     // The Usage item shows only with summary data, once it is turned on.
     await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+    // Full rows: the Deploys row's trailing Refresh button shows only in the list.
+    await seedSidebarShortcutsStyle(page, "list");
     await page.setViewportSize(WIDE);
     await gotoWorkspace(page, workspaceId);
     await approveSidebarPluginsInUi(page);
@@ -489,7 +494,12 @@ test.describe("Plugin sidebar items", () => {
   test("a legacy plugin keeps its row, icon, order and visibility", async ({ page }) => {
     test.setTimeout(180_000);
     await page.addInitScript(
-      ({ key, sidebarNavItems }) => localStorage.setItem(key, JSON.stringify({ sidebarNavItems })),
+      ({ key, sidebarNavItems }) =>
+        // Full rows, so the order reads top to bottom.
+        localStorage.setItem(
+          key,
+          JSON.stringify({ sidebarNavItems, sidebarShortcutsStyle: "list" }),
+        ),
       {
         key: APP_SETTINGS_KEY,
         sidebarNavItems: [
@@ -595,6 +605,8 @@ test.describe("Plugin sidebar items", () => {
     page,
   }) => {
     test.setTimeout(180_000);
+    // Full rows: each bot row stacks under the last, with its trailing More button.
+    await seedSidebarShortcutsStyle(page, "list");
     await page.setViewportSize(WIDE);
     await gotoWorkspace(page, workspaceId);
     await approveSidebarPluginsInUi(page);
