@@ -71,6 +71,30 @@ from the first send until it closes, the peek keeps the chat it is answering and
 gate open through `onHoldChange`; without that the hover card turns back into the tooltip
 mid-send and "Sent" never shows.
 
+## Watch column
+
+On a window of 1700 px and up, a 420 px column at the right edge keeps Needs you open beside the
+chat you are reading (`packages/app/src/needs-you/watch-column/`). The waiting chats and their
+cards are on top, and every working chat is under them. Width decides, not the pointer, so a big
+tablet or a browser window gets it too.
+
+- It has no state of its own. The cards, half answers and Send are the ones on this page
+  (`chat-cards.tsx`), so an answer started in the column is there on the page and on the phone.
+- The chat you are reading is one line, since its questions are already in view. Send covers the
+  cards the column shows, never the open chat's half answers.
+- Of your to-dos it lists only the ones with a command that a listed chat waits on. Plain to-dos,
+  plugin items and questions on hold stay on the page; the header's inbox button opens it.
+- A card's title opens that chat in the middle, and so does a row under Working.
+- Close hides it on this device until you press **Show beside chats** at the top of this page.
+  That button shows only while the column is closed and the window is wide enough.
+- It shows beside a chat and on New workspace. It hides in focus mode, on every other page, and
+  while the sidebar and the Explorer leave the chat under 640 px. Hidden means unmounted: nothing
+  subscribes.
+
+The shell solver does not know the column. `WatchColumnProvider` hands it a window 420 px
+narrower, so the chat, the tab rail and the Explorer size themselves as in a smaller window.
+Anything under it that reads `useViewportSnapshot()` gets the narrower width too.
+
 ## Check it again
 
 `packages/app/e2e/browser/needs-you.spec.ts` seeds two mock chats that each end with ❓ questions,
@@ -84,3 +108,7 @@ waiting item is a command to-do, and that a clean Run removes the row and drops 
 `packages/app/e2e/browser/project-peek.spec.ts` hovers a waiting project's rail icon and clicks
 the pick, then at 390×844 holds the chip and sends typed words; both check the open chat stayed
 put and the waiting chat got the answer line.
+
+`packages/app/e2e/browser/watch-column.spec.ts` opens one waiting chat at 1920×1080, answers
+another from the column, and checks the card goes and the open chat stays. It closes the column,
+reloads, brings it back from this page, and checks a 1440×900 window has none.

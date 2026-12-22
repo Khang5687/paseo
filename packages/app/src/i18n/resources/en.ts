@@ -3483,6 +3483,17 @@ export const en = {
       waitingPill: "Waiting on you: {{commands}}",
       waitingTitle: "Waiting on you",
     },
+    watch: {
+      title: "Watch",
+      needsYou: "Needs you · {{total}}",
+      working: "Working · {{total}}",
+      nothingWorking: "No chat is working.",
+      openNow: "Open now",
+      openPage: "Open Needs you",
+      close: "Close Watch",
+      closed: "Watch closed. Get it back from Needs you.",
+      show: "Show beside chats",
+    },
     peek: {
       sent: "✓ Sent “{{answer}}”. It is working again.",
       more_one: "{{count}} more waiting",

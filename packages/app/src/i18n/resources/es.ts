@@ -3525,6 +3525,17 @@ export const es: TranslationResources = {
       waitingPill: "Esperando por ti: {{commands}}",
       waitingTitle: "Esperando por ti",
     },
+    watch: {
+      title: "Seguimiento",
+      needsYou: "Te necesita · {{total}}",
+      working: "Trabajando · {{total}}",
+      nothingWorking: "Ningún chat está trabajando.",
+      openNow: "Abierto ahora",
+      openPage: "Abrir Te necesita",
+      close: "Cerrar Seguimiento",
+      closed: "Seguimiento cerrado. Recupéralo desde Te necesita.",
+      show: "Mostrar junto a los chats",
+    },
     peek: {
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",
       more_one: "{{count}} más esperando",

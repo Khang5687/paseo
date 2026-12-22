@@ -3552,6 +3552,17 @@ export const fr: TranslationResources = {
       waitingPill: "En attente de vous : {{commands}}",
       waitingTitle: "En attente de vous",
     },
+    watch: {
+      title: "Suivi",
+      needsYou: "Vous attend · {{total}}",
+      working: "En cours · {{total}}",
+      nothingWorking: "Aucun chat ne travaille.",
+      openNow: "Ouvert",
+      openPage: "Ouvrir Vous attend",
+      close: "Fermer Suivi",
+      closed: "Suivi fermé. Retrouvez-le depuis Vous attend.",
+      show: "Afficher à côté des chats",
+    },
     peek: {
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",
       more_one: "{{count}} autre en attente",

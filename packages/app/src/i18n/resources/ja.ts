@@ -3488,6 +3488,17 @@ export const ja: TranslationResources = {
       waitingPill: "あなた待ち: {{commands}}",
       waitingTitle: "あなた待ち",
     },
+    watch: {
+      title: "ウォッチ",
+      needsYou: "あなた待ち · {{total}}",
+      working: "作業中 · {{total}}",
+      nothingWorking: "作業中のチャットはありません。",
+      openNow: "表示中",
+      openPage: "「あなた待ち」を開く",
+      close: "ウォッチを閉じる",
+      closed: "ウォッチを閉じました。「あなた待ち」から戻せます。",
+      show: "チャットの横に表示",
+    },
     peek: {
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",
       more_one: "ほかに {{count}} 件待機中",

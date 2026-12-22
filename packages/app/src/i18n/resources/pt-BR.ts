@@ -3500,6 +3500,17 @@ export const ptBR: TranslationResources = {
       waitingPill: "Esperando por você: {{commands}}",
       waitingTitle: "Esperando por você",
     },
+    watch: {
+      title: "Acompanhar",
+      needsYou: "Precisa de você · {{total}}",
+      working: "Trabalhando · {{total}}",
+      nothingWorking: "Nenhum chat está trabalhando.",
+      openNow: "Aberto agora",
+      openPage: "Abrir Precisa de você",
+      close: "Fechar Acompanhar",
+      closed: "Acompanhar fechado. Reabra em Precisa de você.",
+      show: "Mostrar ao lado dos chats",
+    },
     peek: {
       sent: "✓ “{{answer}}” enviado. Voltou a trabalhar.",
       more_one: "Mais {{count}} esperando",

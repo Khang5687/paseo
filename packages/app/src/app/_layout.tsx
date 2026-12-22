@@ -174,6 +174,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { installWebScrollbarStyles } from "@/styles/install-web-scrollbar-styles";
 import type { HostProfile } from "@/types/host-connection";
 import {
+  removeWindowChromeCorner,
   useHasWindowChromeObstruction,
   WindowChromeProvider,
   WindowChromeRegion,
@@ -187,6 +188,8 @@ import {
 import { NotificationOpenRouter } from "@/notification-open/react";
 import { SendToHost } from "@/send-to/send-to-host";
 import { NoteRemindersHost } from "@/notes/reminders-host";
+import { WatchColumn } from "@/needs-you/watch-column";
+import { useWatchColumnVisible, WatchColumnProvider } from "@/needs-you/watch-column/provider";
 import { ChatNoteBadgesHost } from "@/notes/chat-badges-store";
 import { ensureOsNotificationPermission } from "@/utils/os-notifications";
 
@@ -474,7 +477,11 @@ function AppShellLayoutProvider({
   );
   const intent = useChangedFileShellIntent(regionsIntent, isWorkspaceRoute);
 
-  return <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>;
+  return (
+    <WatchColumnProvider intent={intent}>
+      <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>
+    </WatchColumnProvider>
+  );
 }
 
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
@@ -526,8 +533,12 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
   const sidebarCorners = layout.chromeCorners.leading;
-  const contentCorners =
+  const outerCorners =
     !isCompactLayout && sidebarCorners === "top-left" ? ("top-right" as const) : ("both" as const);
+  // The Watch column sits right of the content, so the window's top right corner is its own.
+  const contentCorners = useWatchColumnVisible()
+    ? removeWindowChromeCorner(outerCorners, "top-right")
+    : outerCorners;
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
   const sidebarChrome = (
     <SidebarChrome
@@ -555,6 +566,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
           <WorkspaceSwitchDeck>{children}</WorkspaceSwitchDeck>
         </WindowChromeRegion>
       </WorkspaceExplorerOpenGesture>
+      <WatchColumn />
     </WindowLayoutSurface>
   );
 

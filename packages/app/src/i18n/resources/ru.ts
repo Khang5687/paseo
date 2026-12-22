@@ -3572,6 +3572,17 @@ export const ru: TranslationResources = {
       waitingPill: "Ждёт вас: {{commands}}",
       waitingTitle: "Ждёт вас",
     },
+    watch: {
+      title: "Обзор",
+      needsYou: "Ждут вас · {{total}}",
+      working: "Работают · {{total}}",
+      nothingWorking: "Ни один чат не работает.",
+      openNow: "Открыт сейчас",
+      openPage: "Открыть «Ждут вас»",
+      close: "Закрыть обзор",
+      closed: "Обзор закрыт. Вернуть его можно в разделе «Ждут вас».",
+      show: "Показывать рядом с чатами",
+    },
     peek: {
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",
       more_one: "Ещё {{count}} ждёт",
