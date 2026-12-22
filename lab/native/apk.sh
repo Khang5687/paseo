@@ -12,7 +12,11 @@ export APP_VARIANT=development NODE_ENV=production JAVA_HOME=$JAVA_HOME_21_X64
 cd packages/app
 npx expo prebuild --platform android --no-install --clean
 cd android
-./gradlew assembleRelease --continue --no-daemon --max-workers=4 -PreactNativeArchitectures=x86_64 -x lintVitalRelease
+build() {
+  ./gradlew assembleRelease --no-daemon --max-workers=4 -PreactNativeArchitectures=x86_64 -x lintVitalRelease
+}
+# A download from Gradle's servers fails now and then.
+build || { sleep 60; build; }
 mkdir -p /tmp/apk
 cp app/build/outputs/apk/release/app-release.apk /tmp/apk/base.apk
 ls -la /tmp/apk
