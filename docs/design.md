@@ -156,6 +156,8 @@ Pick the rails from the content, then hold them. A settings card establishes a l
 
 The pressable is bigger than the glyph, and that is fine. Hit areas grow outward from the aligned content — they never move it. A button that looks two pixels off because its padding is asymmetric is misaligned even though its box is correct. The composer toolbar is the worked example: its outermost ink, the attach `+` on the left and the trailing glyph or send/stop disc on the right, sits on the text column's edges, and touch-sized the end highlights overhang into the composer padding by each end control's ink inset (`composerToolbarOverhang`).
 
+A control too small to tap where the layout has no room to draw it bigger, such as a tab's close button or the icons under a message, grows its hit area with `useTouchSlop` (`packages/app/src/components/ui/touch-slop.tsx`). React Native's `hitSlop` alone does nothing on the web, iPad Safari included. Leave a gap between neighbours of twice the slop, or the later one takes the other's presses.
+
 Optical alignment beats arithmetic when a glyph disagrees with its bounding box. Icons with visual weight on one side, chevrons, and single-character labels usually need a small nudge to look centered. Trust the eye, then leave a comment saying the offset is optical.
 
 One row off the rail makes the whole card look unconsidered.
@@ -245,7 +247,7 @@ Kebab menus (`<DropdownMenu>` with `<MoreVertical size={14} />` trigger) are for
 
 A row may carry both a chevron and a kebab when both navigation and row-level actions apply. Chevron sits at the end; kebab sits before it.
 
-Workspace rows put a one-press Archive (`Archive` icon, same trigger box) directly before the kebab, shown on desktop hover only; on touch, Archive is in the row's menu (`SidebarWorkspaceArchiveButton` in `packages/app/src/components/sidebar/sidebar-workspace-menu.tsx`).
+Workspace rows put a copy-agent-ID button and a one-press Archive (`Archive` icon, same trigger box) directly before the kebab, shown on desktop hover only (`SidebarWorkspaceArchiveButton` in `packages/app/src/components/sidebar/sidebar-workspace-menu.tsx`). On touch both are in the row's menu, so the name gets the row and wraps to a second line.
 
 Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles passes its `<Switch>` as the `control` of `<SettingsDetailRow>`, before the chevron; the switch stops the press from reaching the row (`packages/app/src/provider-settings/internal/provider-row.tsx`). A list the user adds to ends with a muted `<SettingsAddRow>`. Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`packages/app/src/components/sidebar-workspace-list.tsx`).
 

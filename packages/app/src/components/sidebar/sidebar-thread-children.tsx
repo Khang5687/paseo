@@ -7,8 +7,8 @@ import { useStoreWithEqualityFn } from "zustand/traditional";
 import { SidebarGroupToggleRow } from "@/components/sidebar/sidebar-group-toggle-row";
 import { sidebarWorkspaceRowStyles } from "@/components/sidebar/sidebar-workspace-row-content";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { isNative, isWeb } from "@/constants/platform";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
+import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { SidebarThreadChildMenu } from "@/components/sidebar/sidebar-thread-child-menu";
 import type { SidebarWorkspaceMenuActions } from "@/components/sidebar/sidebar-workspace-menu";
@@ -210,7 +210,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
   );
   const noteBadge = useChatNoteBadge(serverId, noteAgentIds);
   const copyAgentId = useCopyAgentId();
-  const isCompact = useIsCompactFormFactor();
+  const isTouch = useRevealsWithoutHover();
   const handleCopyAgentId = useCallback(() => {
     if (!noteAgentId) return;
     void copyAgentId(
@@ -264,20 +264,20 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
         testID={`sidebar-thread-child-${row.kind}-${row.id}`}
       >
         {({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => {
-          const showActions = kebab.showKebab || hovered || isNative || isCompact;
+          const showActions = kebab.showKebab || hovered || isTouch;
           return (
             <>
               <WorkspaceTabIcon
                 presentation={presentation}
                 backdrop={rowBackdrop(hovered, pressed)}
               />
-              <Text style={styles.label} numberOfLines={1}>
+              <Text style={styles.label} numberOfLines={isTouch ? 2 : 1}>
                 {label}
               </Text>
               <SidebarNoteBadge badge={noteBadge} />
               {noteAgentId && showActions ? (
                 <View style={styles.rowAction}>
-                  {isCompact ? null : (
+                  {isTouch ? null : (
                     <SidebarWorkspaceIconButton
                       renderIcon={renderCopyAgentIdIcon}
                       label={t("sidebar.workspace.actions.copyAgentId")}

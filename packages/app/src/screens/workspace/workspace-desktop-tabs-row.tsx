@@ -56,7 +56,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useShortcutKeys } from "@/keyboard";
 import { useActionHandler, useActionScope } from "@/actions";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
-import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
+import { CONTROL_HEIGHTS, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useWorkspaceTabLayout } from "@/screens/workspace/use-workspace-tab-layout";
@@ -84,6 +84,7 @@ import {
 } from "@/screens/workspace/workspace-tab-chip-backdrop";
 import { SPACING, type Theme } from "@/styles/theme";
 import { RenderProfile } from "@/utils/render-profiler";
+import { useTouchSlop, type TouchSlop } from "@/components/ui/touch-slop";
 import { TrailingActionScrim } from "@/components/ui/trailing-action-scrim";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { formatCompactTimeAgoAsProse } from "@/utils/time";
@@ -133,8 +134,27 @@ const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
 const TAB_MAX_WIDTH = 160;
 const TAB_CLOSE_BUTTON_RESERVED_WIDTH = 0;
+const TAB_TRAILING_WIDTH = 48;
+const TAB_CLOSE_SIZE = 18;
+const TAB_CLOSE_INSET = 4;
+const TAB_CLOSE_TOUCH_WIDTH = 36;
 const TAB_LABEL_LAYOUT_ALLOWANCE = 4;
 const AGENT_TOOLTIP_TITLE_MAX_LENGTH = 80;
+
+/**
+ * A finger's reach around the close button: the height of the tab row, and as wide as fits while
+ * the near half of a narrow tab still opens the tab.
+ */
+function tabCloseSlop(tabWidth: number): TouchSlop {
+  const vertical = (TOUCH_TARGET - TAB_CLOSE_SIZE) / 2;
+  const width = Math.min(TAB_CLOSE_TOUCH_WIDTH, tabWidth / 2);
+  return {
+    top: vertical,
+    bottom: vertical,
+    left: width - TAB_CLOSE_SIZE - TAB_CLOSE_INSET,
+    right: TAB_CLOSE_INSET,
+  };
+}
 
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedX = withUnistyles(X);
@@ -814,6 +834,7 @@ function TabChip({
     isFilled,
   });
   const showCloseControl = showCloseButton && (isHovered || revealsWithoutHover || isClosingTab);
+  const closeSlop = useTouchSlop(useMemo(() => tabCloseSlop(resolvedTabWidth), [resolvedTabWidth]));
   const closeButtonDragBlockers = isWeb
     ? ({
         onPointerDown: (event: { stopPropagation?: () => void }) => {
@@ -992,7 +1013,9 @@ function TabChip({
               showCloseControl ? styles.tabTrailingOverlayShown : styles.tabTrailingOverlayHidden,
             ]}
           >
-            <TrailingActionScrim backdrop={chipBackdrop} />
+            <View style={styles.tabTrailingScrim} pointerEvents="none">
+              <TrailingActionScrim backdrop={chipBackdrop} />
+            </View>
             <Pressable
               {...(closeButtonDragBlockers as object | undefined)}
               testID={closeButtonTestId}
@@ -1003,23 +1026,20 @@ function TabChip({
               onHoverIn={handleCloseButtonHoverIn}
               onHoverOut={handleCloseButtonHoverOut}
               onPress={handleCloseButtonPress}
+              hitSlop={closeSlop.hitSlop}
               style={styles.tabCloseButton}
             >
               {({ hovered: closeHovered, pressed }) => {
                 const highlighted = closeHovered || pressed;
-                if (isClosingTab) {
-                  return (
-                    <ThemedLoadingSpinner
+                const Icon = isClosingTab ? ThemedLoadingSpinner : ThemedX;
+                return (
+                  <>
+                    <Icon
                       size={12}
                       uniProps={highlighted ? foregroundColorMapping : mutedColorMapping}
                     />
-                  );
-                }
-                return (
-                  <ThemedX
-                    size={12}
-                    uniProps={highlighted ? foregroundColorMapping : mutedColorMapping}
-                  />
+                    {closeSlop.area}
+                  </>
                 );
               }}
             </Pressable>
@@ -1934,12 +1954,21 @@ const styles = StyleSheet.create((theme) => ({
     top: 0,
     right: 0,
     bottom: 0,
-    width: 48,
-    borderTopRightRadius: theme.borderRadius.md,
-    borderBottomRightRadius: theme.borderRadius.md,
+    width: TAB_TRAILING_WIDTH,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 2,
+  },
+  // Only the fade is clipped to the chip's corners, so the close button's touch area can reach
+  // past the chip.
+  tabTrailingScrim: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderTopRightRadius: theme.borderRadius.md,
+    borderBottomRightRadius: theme.borderRadius.md,
     overflow: "hidden",
   },
   tabTrailingOverlayShown: {
@@ -1950,9 +1979,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   tabCloseButton: {
     position: "absolute",
-    right: 4,
-    width: 18,
-    height: 18,
+    right: TAB_CLOSE_INSET,
+    width: TAB_CLOSE_SIZE,
+    height: TAB_CLOSE_SIZE,
     borderRadius: theme.borderRadius.sm,
     alignItems: "center",
     justifyContent: "center",

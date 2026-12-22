@@ -608,7 +608,8 @@ them. Parsing, and what counts as an answer, are in [questions.md](questions.md)
 A new main agent (labels `role=main`) also counts as unread until the user opens it. The daemon
 stamps the label `paseo.unseen=true` when it creates such an agent; internal agents, helpers and
 later `update_agent` label changes never get it. Any root agent carrying the label gives its
-workspace row a "New" badge and a bold title, on every form factor. Reading the chat drops the label
+workspace row a "New" badge and a bold title; on touch the badge is its dot without the word, to
+leave the name the room. Reading the chat drops the label
 through `clear_agent_attention`, and "Mark as read" drops it through `workspace.clear_attention`. An
 agent waiting on a permission loses only the label there, since its attention clears only when the
 permission is answered. The state is a label rather than a wire field so it persists and reloads with

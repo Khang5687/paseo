@@ -14,7 +14,7 @@ export function resolveSidebarWorkspacePrimaryLabel(input: {
 }
 
 export function resolveSidebarWorkspaceAccessibilityLabel(input: {
-  workspace: Pick<SidebarWorkspaceEntry, "name" | "currentBranch" | "statusBucket">;
+  workspace: Pick<SidebarWorkspaceEntry, "name" | "currentBranch" | "statusBucket" | "isNew">;
   workspaceTitleSource: WorkspaceTitleSource;
   leadingProjectName?: string | null;
   hostBadgeLabel?: string | null;
@@ -33,6 +33,7 @@ export function resolveSidebarWorkspaceAccessibilityLabel(input: {
     input.workspace.statusBucket === "done"
       ? null
       : getStatusBucketLabel(input.workspace.statusBucket, input.t),
+    input.workspace.isNew ? input.t("sidebar.workspace.newAgent") : null,
     input.hasUnsentDraft ? input.t("sidebar.unsentDraft") : null,
     ...(input.noteLabels ?? []),
   ]
