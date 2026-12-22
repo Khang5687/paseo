@@ -21,6 +21,7 @@ import {
   isEdited,
   keptRect,
   moveCrop,
+  nextLeaveStep,
   nextMarkNumber,
   normalizeCrop,
   noteBoxPosition,
@@ -372,6 +373,22 @@ describe("closeUpRect", () => {
     const rect = closeUpRect(turned.points, keptRect(edit, IMAGE));
     // The unturned frame {92, 92, 56 x 36} turned a quarter clockwise in the 400 x 300 photo.
     expect(rect).toEqual({ x: 172, y: 92, width: 36, height: 56 });
+  });
+});
+
+describe("nextLeaveStep", () => {
+  const drawn = { saving: false, textOpen: false, noteOpen: false, edited: true };
+
+  it("closes an open box first, then leaves a kept drawing without asking", () => {
+    expect(nextLeaveStep({ ...drawn, noteOpen: true, keepsDrawing: true })).toBe("close-note");
+    expect(nextLeaveStep({ ...drawn, textOpen: true, keepsDrawing: true })).toBe("close-text");
+    expect(nextLeaveStep({ ...drawn, keepsDrawing: true })).toBe("leave");
+  });
+
+  it("asks before a drawing that is not kept is thrown away, and never leaves while it saves", () => {
+    expect(nextLeaveStep({ ...drawn, keepsDrawing: false })).toBe("ask");
+    expect(nextLeaveStep({ ...drawn, edited: false, keepsDrawing: false })).toBe("leave");
+    expect(nextLeaveStep({ ...drawn, saving: true, keepsDrawing: true })).toBe("wait");
   });
 });
 

@@ -31,6 +31,7 @@ import { deleteAttachments, persistAttachmentFromBytes } from "@/attachments/ser
 import { pathToFileUri } from "@/attachments/utils";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
+import { useAndroidBackPress } from "@/components/ui/isolated-bottom-sheet-modal/back-press";
 import { Modal } from "@/components/ui/modal";
 import { KeyboardReservation, KeyboardTranslateView } from "@/keyboard/shift";
 import { useViewportSnapshot } from "@/shell-layout";
@@ -63,6 +64,7 @@ import {
   isEdited,
   keptRect,
   moveCrop,
+  nextLeaveStep,
   nextMarkNumber,
   normalizeCrop,
   numberedEntries,
@@ -239,6 +241,7 @@ function PhotoEditorScreen({
   extraAction,
   firstNumber,
   dictation,
+  keptDrawing,
   onCancel,
   onSaved,
   onSaveFailed,
@@ -250,7 +253,9 @@ function PhotoEditorScreen({
     () => (image ? { width: image.width(), height: image.height() } : null),
     [image],
   );
-  const [history, setHistory] = useState<EditHistory>(startHistory);
+  // From when this photo opened: the owner of a page may already point at the next one.
+  const [drawingStore] = useState(keptDrawing);
+  const [history, setHistory] = useState<EditHistory>(() => drawingStore?.read() ?? startHistory());
   /**
    * The newest edits, ahead of the render. The Pencil sends points faster than React draws, and one
    * tap can save a note and drop a pin, so an edit built on the rendered history would undo the one
@@ -868,22 +873,43 @@ function PhotoEditorScreen({
     setNoteDraft(null);
   }, [writeHistory]);
 
+  const inline = presentation === "inline";
   const handleCancel = useCallback(() => {
-    if (saving) return;
-    if (textDraft) {
-      setTextDraft(null);
-      return;
-    }
-    if (noteDraft) {
-      finishNoteDraft(noteDraft.index);
-      return;
-    }
-    if (isEdited(history.present)) {
-      setConfirmingDiscard(true);
-      return;
-    }
-    onCancel();
-  }, [finishNoteDraft, history.present, noteDraft, onCancel, saving, textDraft]);
+    const step = nextLeaveStep({
+      saving,
+      textOpen: textDraft !== null,
+      noteOpen: noteDraft !== null,
+      edited: isEdited(history.present),
+      keepsDrawing: drawingStore !== undefined,
+    });
+    if (step === "close-text") finishTextDraft();
+    else if (step === "close-note") finishNoteDraft();
+    else if (step === "ask") setConfirmingDiscard(true);
+    else if (step === "leave") onCancel();
+  }, [
+    finishNoteDraft,
+    finishTextDraft,
+    drawingStore,
+    history.present,
+    noteDraft,
+    onCancel,
+    saving,
+    textDraft,
+  ]);
+  // A modal gets Android's Back by itself.
+  useAndroidBackPress(inline, handleCancel);
+
+  // Close and Back are not the only ways out: another chat, another screen or a new picture can
+  // take the editor away, with a box still open.
+  const keepDrawing = useRef(() => {});
+  keepDrawing.current = () => {
+    if (!drawingStore) return;
+    finishDrafts();
+    const h = historyRef.current;
+    const crop = shown ? normalizeCrop(h.present.crop, shown) : h.present.crop;
+    drawingStore.keep(amendEdit(h, { ...h.present, crop }));
+  };
+  useEffect(() => () => keepDrawing.current(), []);
 
   const handleDone = useCallback(() => {
     if (!image || saving) return;
@@ -975,7 +1001,6 @@ function PhotoEditorScreen({
   }, [area, cropping, edit, image, shown, viewport]);
 
   const insets = useSafeAreaInsets();
-  const inline = presentation === "inline";
   const rootStyle = useMemo(
     () =>
       inline

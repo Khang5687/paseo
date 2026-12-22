@@ -639,6 +639,26 @@ export function undoEdit(history: EditHistory): EditHistory {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Leaving
+
+/** What Cancel, Close or Android's Back does next. */
+export type LeaveStep = "wait" | "close-text" | "close-note" | "ask" | "leave";
+
+/** An open box closes first. With the drawing kept for later there is nothing to ask about. */
+export function nextLeaveStep(input: {
+  saving: boolean;
+  textOpen: boolean;
+  noteOpen: boolean;
+  edited: boolean;
+  keepsDrawing: boolean;
+}): LeaveStep {
+  if (input.saving) return "wait";
+  if (input.textOpen) return "close-text";
+  if (input.noteOpen) return "close-note";
+  return input.edited && !input.keepsDrawing ? "ask" : "leave";
+}
+
+// ---------------------------------------------------------------------------------------------
 // Output
 
 /** Longest side and pixel count the saved photo may have; a bigger crop is scaled down to fit. */

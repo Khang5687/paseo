@@ -17,6 +17,8 @@ Holding still about half a second in any tool but Crop drops a pin and starts th
 
 Pins and close-ups share one count per photo. The numbers a photo has are kept on the device (`markup/store.ts`), so a second edit goes on from there, after an app restart too. The circled number is drawn into the saved photo; the note is not, it goes only into the message. The list is added to the draft on its own paragraph, headed "Photo N" when the draft has more than one photo.
 
+Cancel, Close and Android's Back close an open note or text box first and keep its words (`nextLeaveStep` in `model.ts`). Then they ask before throwing a drawing away, unless the caller keeps it (`keptDrawing`), as the [control board's pad](control-board.md#mark-up-pad) does.
+
 Close-ups go at the end of the attachment row, never next to their photo: inline `Image #n` tokens count attachments by position, and an insert would move later tokens to other pictures.
 
 ## Agent pictures

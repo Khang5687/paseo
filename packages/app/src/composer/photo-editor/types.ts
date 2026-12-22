@@ -1,6 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata } from "@/attachments/types";
-import type { NumberedEntry } from "./model";
+import type { EditHistory, NumberedEntry } from "./model";
 
 /** What Done hands back to the composer. */
 export interface PhotoEditResult {
@@ -12,6 +12,14 @@ export interface PhotoEditResult {
   numbered: NumberedEntry[];
   /** Something was drawn on the photo, not only cropped or turned. */
   marked: boolean;
+}
+
+/** Where a drawing waits while the editor is closed. Read once, when the photo opens. */
+export interface KeptDrawing {
+  /** The drawing this photo had when it was left; null starts clean. */
+  read: () => EditHistory | null;
+  /** Gets the drawing whenever the editor goes away, whatever took it away. */
+  keep: (history: EditHistory) => void;
 }
 
 export interface PhotoEditorAction {
@@ -47,6 +55,8 @@ export interface PhotoEditorProps {
   /** The first pin number: numbers an earlier edit already drew on this photo are skipped. */
   firstNumber: number;
   dictation: PhotoEditorDictation;
+  /** Keeps an unfinished drawing for the next time; without it, closing asks to throw it away. */
+  keptDrawing?: KeptDrawing;
   /** Closed without a new file: the draft keeps its photo. */
   onCancel: () => void;
   onSaved: (result: PhotoEditResult) => void;

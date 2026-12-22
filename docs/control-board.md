@@ -130,7 +130,17 @@ Mark up opens the pad in the big area: the photo editor on the reply's first pic
 a white page (a 1600×1200 PNG made on the device). Send to agent sends the picture, its close-ups
 and the `N: note` list to that chat's own agent at once, shows "Sent to <chat>" and brings the
 round back; it does not go through SEND, because a picture has no answer card to review. The send
-is recorded like a chat send, so the checklist and before and after show in the chat.
+is recorded like a chat send, so the checklist and before and after show in the chat. On the white
+page the key says Agent's picture and goes back.
+
+- **An unsent drawing stays.** Close, Android's Back, a tap on another chat or a send that failed
+  all leave it in `markup/session.ts`; Mark up on the same reply shows it again, undo steps
+  included, on the page drawn on last. A new reply is a new picture, so only the white page's
+  drawing carries over. It goes once it is sent, once every mark is undone, or when the app
+  restarts. Because it stays, Close does not ask.
+- **Android's Back takes one step:** an open note or text box closes with its words saved, then
+  the pad closes, then the board. The editor and the pad's wait view take the press themselves,
+  because only a modal gets it for free. Escape on an iPad keyboard does nothing on the pad.
 
 - **The pad sits in the big area,** not over the board, so the rail and SEND stay. A phone's big
   area scrolls, so there the editor covers the screen instead.
@@ -393,7 +403,9 @@ on the page record as `screen_board`.
   Press Copy and paste the line to the agent. Repeat with Keep it warm off for cold numbers.
 - Mark-up pad, on an Android emulator or iPad with a debug build: have a chat's agent post a
   screenshot as a Markdown image and finish. On the board, READY shows its row with a lit Mark up.
-  Tap it: the big area shows the picture with "Mark up · to <chat>". Draw a pen line, drop a pin
+  Tap it: the big area shows the picture with "Mark up · to <chat>". Drop a pin, type a note and
+  press Android's Back three times: the note closes, the pad closes, the board closes. Open the
+  board and Mark up again: the pin and its note are there. Draw a pen line, drop a pin
   with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
