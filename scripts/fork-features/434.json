@@ -1,0 +1,6 @@
+{
+  "pr": 434,
+  "title": "test(app): find the photo editor flag in the exported app too",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/phone-chat-room.spec.ts"]
+}
