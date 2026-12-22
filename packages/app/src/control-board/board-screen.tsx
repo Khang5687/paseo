@@ -1947,9 +1947,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   othersLabel: {
     // Its own words' width, so with too little room beside the keys it takes the next line whole.
+    // It may not shrink: Android would squeeze it to a letter per line instead of moving it down.
     flexGrow: 1,
-    flexShrink: 1,
-    flexBasis: "auto",
+    flexShrink: 0,
+    maxWidth: "100%",
     alignSelf: "center",
     textAlign: "right",
     color: BOARD.muted,

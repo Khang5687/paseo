@@ -1010,6 +1010,9 @@ test.describe("the chat beside its question, iPad on its side", () => {
       await expect(note).toContainText("The disk is full");
       await expect(big.getByTestId("board-question-Q902-answered")).toBeVisible();
       await expect(page.getByTestId("board-send-review")).toContainText("2 answers");
+      // Answered, chat closed, another chat waits: the note beside the keys keeps its words whole.
+      const others = page.getByText("1 other chat waiting", { exact: true });
+      expect((await boxOf(others)).height).toBeLessThan(24);
       await shootTo(page, "refused-1180x820");
       await page.getByTestId("board-send").click();
       await expect(note).toHaveCount(0);
