@@ -2,8 +2,8 @@
 // Fork-only (Khang5687/paseo); never upstreamed.
 // Checks the merge the next "build it" will make before anyone asks for it: fork main, upstream when
 // it merges cleanly, and every PR whose handoff entry says `ready`. The build then finds its exact
-// tree checked and waits for nothing (fork-check-github.mjs). See "Fork features and fork-check" in
-// CLAUDE.md.
+// tree checked and waits for nothing (fork-check-github.mjs). See "The check" in
+// docs/fork-integrator.md.
 //
 //   node scripts/fork-check-ahead.mjs              one pass: read how the last check ended, start the
 //                                                  next one when the tree changed; about 3 s, no wait

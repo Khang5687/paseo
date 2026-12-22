@@ -144,6 +144,16 @@ test("the phone sidebar shows plugin items as one icon row and the project chips
     await gotoAppShell(page);
     await approveClientPluginsInUi(page, [PLUGIN_ID]);
     await openMobileAgentSidebar(page);
+    // While the projects load, the sidebar shows placeholder rows; the loaded list then mounts the
+    // icon row and the chips again. Measuring before that reads elements that are about to go.
+    await expect(page.getByTestId("sidebar-project-workspace-list-scroll")).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(
+      page.locator(
+        '[data-testid="sidebar-project-chip-scroll"]:visible [data-testid^="sidebar-project-chip-item-"]',
+      ),
+    ).toHaveCount(PROJECT_NAMES.length, { timeout: 30_000 });
 
     await test.step("the plugin items sit on one line as icon buttons, badges on their corners", async () => {
       const buttons = ITEM_IDS.map((id) => iconButton(page, id));
