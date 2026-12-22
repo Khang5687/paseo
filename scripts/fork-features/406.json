@@ -3,6 +3,7 @@
   "title": "fix(app): keep the photo tools and the review comment box above the keyboard",
   "tests": [
     "packages/app/src/composer/photo-editor/model.test.ts",
+    "packages/app/src/composer/photo-editor/use-box-keyboard.test.ts",
     "packages/app/src/git/diff-document/viewport.test.ts"
   ]
 }

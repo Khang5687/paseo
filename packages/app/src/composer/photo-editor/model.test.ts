@@ -13,6 +13,7 @@ import {
   dragCropCorner,
   editedFileName,
   fitViewport,
+  heldArea,
   hitCrop,
   hitPin,
   hitText,
@@ -425,6 +426,27 @@ describe("a pin's note while the keyboard is up", () => {
   const fitted = fitViewport({ area, shown: IMAGE, crop: null, cropping: false, padding: 0 });
   const room = { width: 400, height: 260 };
   const boxHeight = 48;
+
+  it("keeps the photo's size in a container that shrinks for the keyboard", () => {
+    const shrunk = { width: 400, height: 130 };
+    const held = heldArea({ held: area, measured: shrunk, holding: true });
+    expect(held).toBe(area);
+    // The pin still clears the short space, at the size the photo had.
+    const low = { at: { x: 200, y: 290 }, radius: 10 };
+    const slid = slideIntoView(fitted, low, shrunk.height);
+    expect(slid.scale).toBe(fitted.scale);
+    expect(toScreen(low.at, slid).y).toBeLessThan(shrunk.height);
+  });
+
+  it("fits the photo again when the canvas changes for any other reason", () => {
+    const shorter = { width: 400, height: 300 };
+    const turned = { width: 700, height: 200 };
+    const taller = { width: 400, height: 700 };
+    expect(heldArea({ held: area, measured: shorter, holding: false })).toBe(shorter);
+    expect(heldArea({ held: area, measured: turned, holding: true })).toBe(turned);
+    expect(heldArea({ held: area, measured: taller, holding: true })).toBe(taller);
+    expect(heldArea({ held: null, measured: shorter, holding: true })).toBe(shorter);
+  });
 
   it("slides the photo only as far as the pin needs to clear the keyboard", () => {
     const high = { at: { x: 200, y: 20 }, radius: 10 };

@@ -291,6 +291,22 @@ export function zoomViewport(base: Viewport, zoom: ViewZoom): Viewport {
   };
 }
 
+/**
+ * The canvas size the photo is fitted to. A container may give up its own height for the keyboard,
+ * as the control board's chat half does. While the keyboard of one of the editor's boxes is up
+ * (`holding`), a canvas that only got shorter keeps the size it had, so the photo is not fitted
+ * again and slides instead (`slideIntoView`). Another width is a new layout, such as a turned tablet.
+ */
+export function heldArea(input: {
+  held: Size | null;
+  measured: Size | null;
+  holding: boolean;
+}): Size | null {
+  const { held, measured, holding } = input;
+  if (!holding || !held || !measured) return measured;
+  return measured.width === held.width && measured.height < held.height ? held : measured;
+}
+
 /** Slides the photo up until a mark sits inside the `height` the keyboard leaves free. */
 export function slideIntoView(
   viewport: Viewport,

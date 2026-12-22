@@ -56,6 +56,7 @@ import {
   editedFileName,
   fitViewport,
   fullRect,
+  heldArea,
   hitCrop,
   hitPin,
   hitText,
@@ -102,6 +103,7 @@ import {
 import { PencilDoubleTap } from "./pencil-double-tap";
 import { PinLayer, type NoteDraft } from "./pin-layer.native";
 import { usePointDictation } from "./point-dictation";
+import { useBoxKeyboard } from "./use-box-keyboard";
 import type { PhotoEditorProps } from "./types";
 
 export const photoEditorAvailable = true;
@@ -268,9 +270,14 @@ function PhotoEditorScreen({
   const [zoom, setZoom] = useState<ViewZoom>(NO_ZOOM);
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [area, setArea] = useState<Size | null>(null);
-  /** The part of `area` above the keyboard; all of it while the keyboard is down. */
+  const [measuredArea, setMeasuredArea] = useState<Size | null>(null);
+  /** The part of the canvas above the keyboard; all of it while the keyboard is down. */
   const [room, setRoom] = useState<Size | null>(null);
+  const { holding, onGaveUpFocus } = useBoxKeyboard(openBox(noteDraft, textDraft));
+  /** What the photo is fitted to; typing never changes it. */
+  const [area, setArea] = useState<Size | null>(null);
+  const nextArea = heldArea({ held: area, measured: measuredArea, holding });
+  if (nextArea !== area) setArea(nextArea);
 
   const edit = history.present;
   const cropping = tool === "crop";
@@ -347,7 +354,7 @@ function PhotoEditorScreen({
   }, []);
 
   const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => setArea(sizeAfter(event.nativeEvent.layout)),
+    (event: LayoutChangeEvent) => setMeasuredArea(sizeAfter(event.nativeEvent.layout)),
     [],
   );
   const handleRoomLayout = useCallback(
@@ -567,21 +574,25 @@ function PhotoEditorScreen({
     setNoteDraft((draft) => (draft ? { ...draft, value } : draft));
   }, []);
 
-  /** Saves the open note box; with `index`, only when that pin's box is the open one. */
+  /**
+   * Saves and closes the open note box; with `index`, only when that pin's box is the open one.
+   * True when it closed one.
+   */
   const finishNoteDraft = useCallback(
     (index?: number) => {
       const draft = live.current.noteDraft;
       // A box that lost focus after the next pin's box opened has nothing left to save.
-      if (!draft || (index !== undefined && draft.index !== index)) return;
+      if (!draft || (index !== undefined && draft.index !== index)) return false;
       live.current.noteDraft = null;
       setNoteDraft((current) => (current?.index === draft.index ? null : current));
       const note = draft.value.trim();
       const h = historyRef.current;
       const mark = h.present.marks[draft.index];
-      if (mark?.kind !== "pin" || mark.note === note) return;
+      if (mark?.kind !== "pin" || mark.note === note) return true;
       const next = replaceMark(h.present, draft.index, { ...mark, note });
       // A new pin and its first note are one undo step.
       writeHistory(draft.fresh ? amendEdit(h, next) : commitEdit(h, next));
+      return true;
     },
     [writeHistory],
   );
@@ -624,6 +635,18 @@ function PhotoEditorScreen({
     setSelectedText(present.marks.length);
     writeHistory(commitEdit(h, { ...present, marks: [...present.marks, mark] }));
   }, [writeHistory]);
+
+  // A box that was submitted, or lost the focus to another input.
+  const handleNoteDone = useCallback(
+    (index: number) => {
+      if (finishNoteDraft(index)) onGaveUpFocus();
+    },
+    [finishNoteDraft, onGaveUpFocus],
+  );
+  const handleTextDone = useCallback(() => {
+    if (live.current.textDraft) onGaveUpFocus();
+    finishTextDraft();
+  }, [finishTextDraft, onGaveUpFocus]);
 
   /** Saves what is typed in an open box before anything else changes the photo or ends the edit. */
   const finishDrafts = useCallback(() => {
@@ -1038,8 +1061,8 @@ function PhotoEditorScreen({
                   autoFocus
                   initialValue={textDraft.value}
                   onChangeText={handleTextChange}
-                  onSubmitEditing={finishTextDraft}
-                  onBlur={finishTextDraft}
+                  onSubmitEditing={handleTextDone}
+                  onBlur={handleTextDone}
                   returnKeyType="done"
                   submitBehavior="blurAndSubmit"
                   placeholder={t("composer.photoEditor.textPlaceholder")}
@@ -1062,7 +1085,7 @@ function PhotoEditorScreen({
                 listeningLabel={t("composer.photoEditor.listening")}
                 notePlaceholder={notePlaceholder}
                 onNoteChange={handleNoteChange}
-                onNoteDone={finishNoteDraft}
+                onNoteDone={handleNoteDone}
               />
             ) : null}
           </View>
@@ -1130,6 +1153,12 @@ function PhotoEditorScreen({
 }
 
 const COLOR_KEYS = ["white", "red", "yellow", "green", "blue"] as const;
+
+/** Which of the editor's boxes is open. */
+function openBox(note: NoteDraft | null, text: TextDraft | null): string | null {
+  if (note) return `note-${note.index}`;
+  return text ? "text" : null;
+}
 
 /** State update to a laid-out size that keeps the old object when nothing changed. */
 function sizeAfter({ width, height }: Size): (current: Size | null) => Size {

@@ -28,7 +28,11 @@ Close-ups go at the end of the attachment row, never next to their photo: inline
 
 ## Keyboard
 
-While a note is typed, the option row and the tools sit on the keyboard, and the photo slides up only as far as the pin needs to stay in view; it does not refit, so its size and zoom hold. The note box goes under a pin in the upper half of what is left and over one in the lower half. The control board's pad ends above the window's bottom, so the editor measures that space and lets the keyboard fill it first (`bottomClearance`). The tool rows take a tap while the keyboard is up: the first tap picks the tool and saves the note.
+While a note is typed, the option row and the tools sit on the keyboard, and the photo slides up only as far as the pin needs to stay in view; it does not refit, so its size and zoom hold. The note box goes under a pin in the upper half of what is left and over one in the lower half. The control board's pad ends above the window's bottom, so the editor measures that space and lets the keyboard fill it first (`bottomClearance`). The tool rows take a tap while the keyboard is up: the first tap picks the tool, saves the note and closes the keyboard.
+
+A container may also give up its own height for the keyboard, as the board's chat half does. The canvas then gets shorter, and the photo would be fitted again to a sliver; `heldArea` keeps the size it had until the keyboard is gone. This works in any container, with nothing to pass in.
+
+An inline editor lies over other inputs in the same window. When Android removes an input that has the focus, it gives the focus to the window's first input, and the keyboard stays up for that one: the message box hidden under the editor. So the editor closes the keyboard and drops the focus itself whenever it closes a box, and when it opens (`use-box-keyboard.ts`). It does not when the box lost the focus to an input you tapped, such as the answer beside the chat.
 
 ## After you send
 
@@ -62,7 +66,7 @@ Needs an Android emulator with a debug build (`docs/android.md`) and a test daem
 4. Hold a finger still on the photo: a pin drops, the mic ring shows "Listening…". Speak, lift: the words land in that pin's note.
 5. Edit again, draw, Cancel. "Throw away your edits on this photo?" appears; Throw away keeps the original.
 6. With "Send original size" on, send it to a `mock` provider agent. The file in `$PASEO_HOME/uploads/<date>/` keeps the edited photo's full pixel size; with the switch off it is downscaled.
-7. Edit again: Pin, tap low on the photo. The keyboard opens, the pin and its note box stay above it, and the option row and tools sit right on it. Tap Box: the note is saved, the keyboard goes and Box is on, with one tap. Do the same in the control board's Mark up pad, on a tablet on its side.
+7. Edit again: Pin, tap low on the photo. The keyboard opens, the pin and its note box stay above it, and the option row and tools sit right on it. Tap Box: the note is saved, the keyboard goes and Box is on, with one tap. Do the same in the control board's Mark up pad and over a chat opened on the board, on a tablet on its side: the photo keeps its size while you type, and after the tap on Box nothing you type reaches the chat's message box.
 
 Agent pictures, from a chat with an agent that can post a picture (ask it to "send a screenshot as a Markdown image"):
 
