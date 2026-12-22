@@ -268,9 +268,10 @@ for (const pr of prs) {
 if (merged.length > 0) summary.push(`- Merged: ${merged.join("; ")}.`);
 for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
-// 4. One check, then push. The e2e check runs on GitHub Actions (fork-check.yml, 8 shards) while
-// fork-prepare runs here for the builds in step 5; any reason it cannot run there falls back to the
-// local fork-check, as before. --no-e2e and --no-github check locally.
+// 4. One check, then push. The check runs on GitHub Actions (fork-check.yml) while fork-prepare runs
+// here for the builds in step 5; any reason it cannot run there falls back to the local fork-check,
+// as before. A merged tree that already passed there is not checked again. --no-e2e and --no-github
+// check locally.
 const changed = synced || last !== null;
 const checkReport = path.join(logDir, "fork-check.md");
 const useGithub = !args["no-e2e"] && !args["no-github"];
@@ -279,7 +280,7 @@ if (dryRun) {
   let plan = "would run locally (no e2e)";
   if (!args["no-e2e"]) {
     plan = useGithub
-      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, 8 e2e shards), delete the branch; local fork-check --e2e if GitHub cannot run it`
+      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, e2e) unless this tree already passed there, delete the branch; local fork-check --e2e if GitHub cannot run it`
       : "would run locally with e2e (--no-github)";
   }
   timer.record("fork-check", 0, plan);
@@ -304,6 +305,20 @@ if (dryRun) {
   let status = null;
   let report = null;
   let fallbackReason = githubStart?.kind === "fallback" ? githubStart.reason : null;
+  if (githubStart?.kind === "proven") {
+    // The pass covers every file; whether each merged PR has its feature file is in the history.
+    status = step("fork-check (list)", "node", [
+      "scripts/fork-check.mjs",
+      "--job",
+      "list",
+      "--report",
+      checkReport,
+    ]);
+    report =
+      status === 0
+        ? `## Fork check: PASS (already checked)\n\nThese exact files passed in ${githubStart.runUrl}`
+        : readFileSync(checkReport, "utf8").trim();
+  }
   if (githubStart?.kind === "started") {
     const waitStart = Date.now();
     const result = await waitGithubCheck(githubStart.handle, {

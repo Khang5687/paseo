@@ -14,8 +14,13 @@
 //   node scripts/fork-check.mjs --report <file>  also write the Markdown report there
 //   node scripts/fork-check.mjs --results <file> also write per-file pass/fail as JSON (the GitHub
 //                                                jobs upload it; fork-build merges them)
-//   node scripts/fork-check.mjs --shard 3/8      only the e2e specs of slice 3 of 8: no typecheck,
-//                                                lint, unit tests or feature-list check
+//   node scripts/fork-check.mjs --job static     one part of the check, for the GitHub jobs that run
+//                      --job "unit 2/5"          it side by side: static is typecheck, lint and the
+//                      --job "e2e 3/14"          feature list; unit and e2e are one slice of the test
+//                                                files, split by how long each took before
+//                                                (FORK_CHECK_TIMES, JSON of file to seconds)
+//   node scripts/fork-check.mjs --job list       only the feature list, which reads the merge history
+//   node scripts/fork-check.mjs --shard 3/8      the same as --job "e2e 3/8"
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
@@ -37,10 +42,13 @@ import {
   memAvailableGb,
   mergedForkPrs,
   pickE2eWorkers,
+  planShards,
   planTestRuns,
   playwrightFileResults,
+  playwrightFileSeconds,
   validateFeatures,
   vitestFileResults,
+  vitestFileSeconds,
 } from "./fork-lib.mjs";
 
 const { values: args } = parseArgs({
@@ -52,18 +60,30 @@ const { values: args } = parseArgs({
     pr: { type: "string", multiple: true, default: [] },
     report: { type: "string" },
     results: { type: "string" },
+    job: { type: "string" },
     shard: { type: "string" },
   },
 });
-// `--shard i/n` runs only that slice of the e2e specs: Playwright's own sharding, so the slices
-// are whole files weighted the way Playwright weighs them. It implies --e2e and skips everything else.
-const shard = args.shard !== undefined;
-if (shard) {
-  if (!/^[1-9]\d*\/[1-9]\d*$/.test(args.shard)) {
-    throw new Error(`--shard must look like 3/8, got "${args.shard}"`);
+
+/** `--job`: which part of the check this machine runs. Null runs everything the other flags ask for. */
+function parseJob(text) {
+  if (text === undefined) return null;
+  if (text === "static" || text === "list") return { name: text, kind: text };
+  const [, kind, index, count] = /^(unit|e2e) ([1-9]\d*)\/([1-9]\d*)$/.exec(text) ?? [];
+  if (kind === undefined || Number(index) > Number(count)) {
+    throw new Error(`--job must look like static, list, "unit 2/5" or "e2e 3/14", got "${text}"`);
   }
-  args.e2e = true;
+  return { name: text, kind, index: Number(index), count: Number(count) };
 }
+const job = parseJob(args.shard === undefined ? args.job : `e2e ${args.shard}`);
+
+// A file nobody has timed yet: about what a middling one of its kind takes.
+const UNTIMED_SECONDS = { unit: 1, e2e: 30 };
+const times = JSON.parse(process.env.FORK_CHECK_TIMES || "{}");
+const jobFiles = (files) =>
+  job === null
+    ? files
+    : planShards(files, times, job.count, UNTIMED_SECONDS[job.kind])[job.index - 1];
 
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
 const logDir = path.join(os.tmpdir(), `fork-check-${Date.now()}`);
@@ -95,7 +115,7 @@ function run(name, command, commandArgs, { cwd = ".", env = {} } = {}) {
     const finish = (status) => {
       const seconds = Math.round((Date.now() - started) / 1000);
       progress(`${name}: exit ${status} in ${seconds}s (log ${logPath})`);
-      resolve({ ok: status === 0, logPath });
+      resolve({ ok: status === 0, logPath, seconds });
     };
     child.once("error", () => finish("error"));
     child.once("close", finish);
@@ -126,20 +146,34 @@ const mergedPrs = (() => {
   }
   return selected ? [] : mergedForkPrs(log.stdout);
 })();
-const listErrors = shard
-  ? []
-  : validateFeatures(features, {
-      exists: (file) => existsSync(path.join(root, file)),
-      mergedPrs,
-    });
+const listErrors =
+  job === null || job.kind === "static" || job.kind === "list"
+    ? validateFeatures(features, {
+        exists: (file) => existsSync(path.join(root, file)),
+        mergedPrs,
+      })
+    : [];
 
 const staticResults = [];
 const results = new Map();
+// What each file took, for the next check's split.
+const fileSeconds = new Map();
 // Files that failed, then passed when rerun alone. A nightly run shares the machine with
 // whatever else is going on, and timing-sensitive tests fail under load.
 const flaky = [];
 const active = features.filter((f) => f.retired === undefined);
-const testFiles = active.flatMap((f) => f.tests).filter((f) => existsSync(path.join(root, f)));
+const listedFiles = (field) =>
+  [...new Set(active.flatMap((f) => f[field] ?? []))].filter((f) => existsSync(path.join(root, f)));
+
+// The browser binary lives outside node_modules (~/.cache/ms-playwright) and npm ci does not
+// fetch it; without it every browser test fails at launch. A no-op when this version is installed.
+let browserInstall = null;
+function installBrowser() {
+  browserInstall ??= run("playwright-install", "npx", ["playwright", "install", "chromium"], {
+    cwd: "packages/app",
+  });
+  return browserInstall;
+}
 
 async function staticStep() {
   if (args["no-static"]) return;
@@ -155,29 +189,32 @@ async function staticStep() {
   staticResults.push({ name: "lint", ...(await run("lint", "npm", ["run", "lint"])) });
 }
 
+// One job has its machine to itself; a check beside other work keeps to two.
+const vitestWorkers = job === null ? 2 : os.availableParallelism();
+
 // The unit tests, one package at a time.
 async function unitStep() {
-  for (const [index, testRun] of planTestRuns(testFiles).entries()) {
+  for (const [index, testRun] of planTestRuns(jobFiles(listedFiles("tests"))).entries()) {
     if (testRun.kind === "node-test") {
       for (const file of testRun.files) {
-        results.set(
-          file,
-          (await run(`node-test-${path.basename(file)}`, "node", ["--test", file])).ok,
-        );
+        const nodeTest = await run(`node-test-${path.basename(file)}`, "node", ["--test", file]);
+        results.set(file, nodeTest.ok);
+        fileSeconds.set(file, nodeTest.seconds);
       }
       continue;
     }
+    if (testRun.project === "browser") await installBrowser();
     const name = `vitest-${index}-${path.basename(testRun.cwd)}${testRun.project ? `-${testRun.project}` : ""}`;
     const vitest = async (attempt, files) => {
       const jsonPath = path.join(logDir, `${attempt}.json`);
-      await run(
+      const { seconds } = await run(
         attempt,
         "npx",
         [
           "vitest",
           "run",
           ...(testRun.project ? ["--project", testRun.project] : []),
-          "--maxWorkers=2",
+          `--maxWorkers=${vitestWorkers}`,
           // fork-check looks for behavior regressions, not speed. Some upstream tests sit near
           // Vitest's 5s default on macOS and fail whenever the machine is busy.
           "--testTimeout=30000",
@@ -185,9 +222,15 @@ async function unitStep() {
           `--outputFile=${jsonPath}`,
           ...files.map((file) => path.relative(testRun.cwd, file)),
         ],
-        { cwd: testRun.cwd },
+        // Infinity: Chromium runs out of address space over many files without a collection between
+        // them (packages/app/scripts/run-tests.mjs has the whole story).
+        { cwd: testRun.cwd, env: { VITEST_CHROMIUM_GC_DISK_THRESHOLD_GB: "Infinity" } },
       );
-      return vitestFileResults(readJson(jsonPath), root, files);
+      const report = readJson(jsonPath);
+      for (const [file, spent] of vitestFileSeconds(report, root, seconds)) {
+        if (!fileSeconds.has(file)) fileSeconds.set(file, spent);
+      }
+      return vitestFileResults(report, root, files);
     };
     const first = await vitest(name, testRun.files);
     const failedFirst = testRun.files.filter((file) => !first.get(file));
@@ -228,23 +271,13 @@ function chooseE2eWorkers(reserveGb) {
 }
 
 async function e2eStep({ reserveGb }) {
-  const specs = [...new Set(active.flatMap((f) => f.e2e ?? []))].filter((f) =>
-    existsSync(path.join(root, f)),
-  );
-  // The browser binary lives outside node_modules (~/.cache/ms-playwright) and npm ci does not
-  // fetch it; without it every spec fails at launch. A no-op when this version is installed.
-  const browser =
-    specs.length > 0
-      ? await run("playwright-install", "npx", ["playwright", "install", "chromium"], {
-          cwd: "packages/app",
-        })
-      : { ok: true };
-  if (!browser.ok) {
+  const specs = jobFiles(listedFiles("e2e"));
+  if (specs.length === 0) return;
+  if (!(await installBrowser()).ok) {
     progress("e2e: not run (playwright install chromium failed); every spec counts as failed");
     for (const spec of specs) results.set(spec, false);
     return;
   }
-  if (specs.length === 0) return;
   const { workers, why } = chooseE2eWorkers(reserveGb);
   progress(`e2e: ${workers} Playwright worker${workers === 1 ? "" : "s"} (${why})`);
   const jsonPath = path.join(logDir, "e2e.json");
@@ -256,7 +289,6 @@ async function e2eStep({ reserveGb }) {
       "test",
       "--project=browser",
       "--retries=1",
-      ...(shard ? [`--shard=${args.shard}`] : []),
       // list streams each spec to the log as it finishes; json is what the verdicts read.
       "--reporter=list,json",
       ...specs.map((spec) => path.relative("packages/app", spec)),
@@ -267,14 +299,13 @@ async function e2eStep({ reserveGb }) {
     },
   );
   const report = readJson(jsonPath);
-  for (const [file, passed] of playwrightFileResults(report, "packages/app/e2e/browser", specs, {
-    partial: shard,
-  })) {
+  const testDir = "packages/app/e2e/browser";
+  for (const [file, passed] of playwrightFileResults(report, testDir, specs)) {
     results.set(file, passed);
   }
-  // A shard only sees its own files, so a crashed Playwright run (no report, or a non-zero exit
-  // with no failing spec to show for it) would otherwise leave nothing to fail on.
-  if (shard && !e2e.ok) shardProblems.push(`E2E shard ${args.shard}: Playwright exited non-zero.`);
+  for (const [file, spent] of playwrightFileSeconds(report, testDir)) fileSeconds.set(file, spent);
+  // A non-zero exit with no failing spec to show for it (a broken teardown) still fails a job.
+  if (job !== null && !e2e.ok) jobProblems.push(`${job.name}: Playwright exited non-zero.`);
 }
 
 // The e2e step is the long one and starts its own Metro and daemon, so it runs beside the unit
@@ -282,9 +313,11 @@ async function e2eStep({ reserveGb }) {
 // a busy machine it ran past its 2 minute warmup while typecheck was still going. --bail keeps
 // the old order: e2e only after everything else passes.
 let e2eSkipped = false;
-const shardProblems = [];
-if (shard) {
-  await e2eStep({ reserveGb: 0 });
+const jobProblems = [];
+if (job !== null) {
+  if (job.kind === "static") await staticStep();
+  else if (job.kind === "unit") await unitStep();
+  else if (job.kind === "e2e") await e2eStep({ reserveGb: 0 });
 } else {
   await staticStep();
   if (args.e2e && !args.bail) {
@@ -314,7 +347,7 @@ const ok =
   listErrors.length === 0 &&
   staticFailures.length === 0 &&
   failing.length === 0 &&
-  shardProblems.length === 0;
+  jobProblems.length === 0;
 const passing = verdicts.filter((v) => v.status === "pass").length;
 const head = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8" });
 let scope = " (unit only; e2e not run)";
@@ -324,8 +357,8 @@ else if (args.e2e) scope = " (unit + e2e)";
 const lines = [
   `## Fork check: ${ok ? "PASS" : "FAIL"}`,
   "",
-  shard
-    ? `Commit ${head.stdout.trim()}. E2E shard ${args.shard}: ${results.size} spec files ran.`
+  job !== null
+    ? `Commit ${head.stdout.trim()}. Job ${job.name}: ${results.size} test files ran.`
     : `Commit ${head.stdout.trim()}. ${passing} of ${verdicts.length} features pass${scope}.`,
   "",
 ];
@@ -335,15 +368,15 @@ if (staticResults.length > 0) {
   );
 }
 for (const error of listErrors) lines.push(`- Feature list: ${error}`);
-for (const problem of shardProblems) lines.push(`- ${problem}`);
+for (const problem of jobProblems) lines.push(`- ${problem}`);
 for (const verdict of failing) {
   lines.push(`- FAIL #${verdict.pr} ${verdict.title}: ${verdict.failed.join(", ")}`);
 }
-if (notRun.length > 0 && !shard) {
+if (notRun.length > 0 && job === null) {
   lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
 }
 const untested = verdicts.filter((v) => v.status === "untested").map((v) => `#${v.pr}`);
-if (untested.length > 0 && !shard) lines.push(`- No tests by design: ${untested.join(" ")}`);
+if (untested.length > 0 && job === null) lines.push(`- No tests by design: ${untested.join(" ")}`);
 if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
 lines.push("", `Logs: ${logDir}`);
 
@@ -353,10 +386,13 @@ if (args.report) writeFileSync(args.report, report);
 // What fork-build merges from every GitHub job to name the failing fork PRs (fork-check.yml).
 if (args.results) {
   const files = Object.fromEntries(results);
+  const seconds = Object.fromEntries(
+    [...fileSeconds].map(([file, spent]) => [file, Math.round(spent * 10) / 10]),
+  );
   const staticOutcome = staticResults.map(({ name, ok: passed }) => ({ name, ok: passed }));
   writeFileSync(
     args.results,
-    `${JSON.stringify({ ok, shard: args.shard ?? null, static: staticOutcome, listErrors, files, flaky })}\n`,
+    `${JSON.stringify({ ok, job: job?.name ?? null, static: staticOutcome, listErrors, files, flaky, seconds })}\n`,
   );
 }
 process.exit(ok ? 0 : 1);

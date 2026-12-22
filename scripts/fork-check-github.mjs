@@ -1,20 +1,49 @@
+#!/usr/bin/env node
 // Fork-only (Khang5687/paseo); never upstreamed.
-// Runs the fork check on GitHub Actions for fork-build.mjs (CLAUDE.md "Build it" step 2): pushes the
-// merged commit to a throwaway branch, dispatches .github/workflows/fork-check.yml, waits for it,
-// and reads the per-job results. Anything that stops the check from running at all (Actions off,
-// workflow not on main yet, GitHub unreachable, run never appearing, wait too long) returns
-// `fallback` with a reason, and the caller runs the local fork-check instead. A check that ran and
-// failed is a failure, never a fallback.
+// Runs the fork check on GitHub Actions: pushes the commit to a throwaway branch, dispatches
+// .github/workflows/fork-check.yml, waits for it, and reads the per-job results. fork-build.mjs
+// calls it for the merged commit of a build (CLAUDE.md "Build it" step 2). By hand it checks PRs
+// before a build does:
+//
+//   node scripts/fork-check-github.mjs --pr 58            fork main with #58 merged into it
+//   node scripts/fork-check-github.mjs --pr 58 --pr 61    both, in this order
+//   ... --force            check even when this exact tree already passed
+//   ... --workflow-ref b   take the workflow file from branch b instead of main (to try a change to
+//                          it); such a run never counts as proof for a build
+//
+// A tree that already passed is not checked again, so a build of PRs checked this way skips the wait
+// when main has not moved since. Exit codes: 0 passed, 1 failed, 2 the PRs conflict, 3 GitHub could
+// not run it.
+//
+// Anything that stops the check from running at all (Actions off, workflow not on main yet, GitHub
+// unreachable, run never appearing, wait too long) returns `fallback` with a reason, and fork-build
+// runs the local fork-check instead. A check that ran and failed is a failure, never a fallback.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs } from "node:util";
 import {
   dispatchFailureReason,
   githubCheckOutcome,
   GITHUB_CHECK_WORKFLOW,
+  pickGreenRun,
+  timesInput,
 } from "./fork-build-lib.mjs";
+import { FEATURES_DIR, loadFeatures } from "./fork-lib.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// What each test file took in the last check, so the next one can split the files evenly.
+const TIMES_FILE = path.join(os.homedir(), ".paseo-fork-build", "check-times.json");
 
 function gh(args) {
   const result = spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
@@ -25,12 +54,68 @@ function gh(args) {
   };
 }
 
+function readTimes() {
+  try {
+    return JSON.parse(readFileSync(TIMES_FILE, "utf8"));
+  } catch {
+    return {};
+  }
+}
+
 /**
- * Starts the check. Returns `{ kind: "fallback", reason }` or `{ kind: "started", handle }`.
+ * The run in which this exact tree passed, or null (also when GitHub does not answer: then the
+ * check runs, which is always right).
+ */
+export function findGreenRun({ repo, tree, log, runGh = gh, now = Date.now() }) {
+  const result = runGh([
+    "run",
+    "list",
+    "--repo",
+    repo,
+    "--workflow",
+    GITHUB_CHECK_WORKFLOW,
+    "--branch",
+    "main",
+    "--event",
+    "workflow_dispatch",
+    "--status",
+    "success",
+    "--limit",
+    "200",
+    "--json",
+    "conclusion,createdAt,displayTitle,event,headBranch,url",
+  ]);
+  if (!result.ok) {
+    log(`could not look for an earlier pass: ${result.err.trim().split("\n")[0]}`);
+    return null;
+  }
+  return pickGreenRun(JSON.parse(result.out), tree, now);
+}
+
+/**
+ * Starts the check. Returns `{ kind: "proven", runUrl }` when this exact tree already passed,
+ * `{ kind: "fallback", reason }` or `{ kind: "started", handle }`. A pass covers every file but not
+ * the history, so on "proven" the caller still runs `fork-check --job list`.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
  * synchronous and idempotent so the caller can run it from a process exit handler.
  */
-export async function startGithubCheck({ root, repo, sha, stamp, log, findAttempts = 24 }) {
+export async function startGithubCheck({
+  root,
+  repo,
+  sha,
+  stamp,
+  log,
+  findAttempts = 60,
+  force = false,
+  workflowRef = "main",
+}) {
+  const tree = spawnSync("git", ["rev-parse", `${sha}^{tree}`], {
+    cwd: root,
+    encoding: "utf8",
+  }).stdout.trim();
+  const green = force ? null : findGreenRun({ repo, tree, log });
+  if (green !== null) return { kind: "proven", runUrl: green.url };
+
   const branch = `fork-check/${stamp}`;
   const handle = { repo, sha, stamp, branch, runId: null, runUrl: null, finished: false, log };
   let cleaned = false;
@@ -68,11 +153,15 @@ export async function startGithubCheck({ root, repo, sha, stamp, log, findAttemp
     "--repo",
     repo,
     "--ref",
-    "main",
+    workflowRef,
     "-f",
     `sha=${sha}`,
     "-f",
     `build=${stamp}`,
+    "-f",
+    `tree=${tree}`,
+    "-f",
+    `times=${timesInput(readTimes())}`,
   ]);
   if (!dispatch.ok) {
     handle.cleanup();
@@ -106,7 +195,7 @@ export async function findCheckRun({
   attempts,
   log,
   runGh = gh,
-  waitMs = 5_000,
+  waitMs = 2_000,
 }) {
   const list = (extraArgs, limit) => {
     const result = runGh([
@@ -153,6 +242,12 @@ function readResults(dir) {
   return results;
 }
 
+function saveTimes(results) {
+  const times = Object.assign(readTimes(), ...results.map((result) => result.seconds ?? {}));
+  mkdirSync(path.dirname(TIMES_FILE), { recursive: true });
+  writeFileSync(TIMES_FILE, `${JSON.stringify(times)}\n`);
+}
+
 /**
  * Waits for the run, then reads it. Returns `{ kind: "done", ok, report, runUrl }` or
  * `{ kind: "fallback", reason }` when GitHub stopped answering or the run outlived `timeoutMin`
@@ -160,7 +255,7 @@ function readResults(dir) {
  */
 export async function waitGithubCheck(
   handle,
-  { features, logDir, head, pollMs = 30_000, timeoutMin = 60, maxPollFailures = 10 },
+  { features, logDir, head, pollMs = 10_000, timeoutMin = 60, maxPollFailures = 30 },
 ) {
   try {
     const deadline = Date.now() + timeoutMin * 60_000;
@@ -215,15 +310,120 @@ export async function waitGithubCheck(
       conclusion: job.conclusion,
       url: job.url,
     }));
+    const results = readResults(downloadDir);
+    saveTimes(results);
     const outcome = githubCheckOutcome({
       runUrl: view.url ?? handle.runUrl,
       head,
       jobs,
-      results: readResults(downloadDir),
+      results,
       features,
     });
     return { kind: "done", ...outcome, runUrl: view.url ?? handle.runUrl };
   } finally {
     handle.cleanup();
   }
+}
+
+/**
+ * Merges the PR heads into fork main one after the other, the way fork-build does, without touching
+ * any checkout. Returns `{ sha }`, or `{ conflict }` naming the first PR that does not merge.
+ */
+export function practiceMerge({ root, base, prs }) {
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  let sha = base;
+  for (const { pr, title, head } of prs) {
+    const merge = git("merge-tree", "--write-tree", "--name-only", sha, head);
+    if (merge.status !== 0) {
+      return { conflict: `#${pr} does not merge: ${(merge.stdout || merge.stderr).trim()}` };
+    }
+    const commit = git(
+      "commit-tree",
+      merge.stdout.trim(),
+      "-p",
+      sha,
+      "-p",
+      head,
+      "-m",
+      `Merge #${pr}: ${title}`,
+    );
+    if (commit.status !== 0) throw new Error(`git commit-tree: ${commit.stderr.trim()}`);
+    sha = commit.stdout.trim();
+  }
+  return { sha };
+}
+
+async function main() {
+  const { values: args } = parseArgs({
+    options: {
+      pr: { type: "string", multiple: true },
+      force: { type: "boolean", default: false },
+      "workflow-ref": { type: "string", default: "main" },
+    },
+  });
+  if (args.pr === undefined) throw new Error("Name the PRs to check: --pr <N> [--pr <M>]");
+  const repo = "Khang5687/paseo";
+  const log = (line) => process.stderr.write(`${line}\n`);
+  const root = path.resolve(import.meta.dirname, "..");
+  const git = (...gitArgs) => {
+    const result = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(`git ${gitArgs.join(" ")}: ${result.stderr.trim()}`);
+    return result.stdout.trim();
+  };
+
+  const prs = args.pr.map((pr) => {
+    const view = gh(["pr", "view", pr, "--repo", repo, "--json", "title,headRefOid"]);
+    if (!view.ok) throw new Error(`gh pr view ${pr}: ${view.err.trim()}`);
+    const { title, headRefOid } = JSON.parse(view.out);
+    return { pr, title, head: headRefOid };
+  });
+  git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
+  const merged = practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
+  if (merged.conflict !== undefined) {
+    process.stdout.write(`${merged.conflict}\n`);
+    return 2;
+  }
+
+  const time = new Date()
+    .toISOString()
+    .replace(/[:.]/g, "")
+    .replace(/\d{3}Z$/, "Z");
+  const started = await startGithubCheck({
+    root,
+    repo,
+    sha: merged.sha,
+    stamp: `pr-${args.pr.join("-")}-${time}`,
+    log,
+    force: args.force,
+    workflowRef: args["workflow-ref"],
+  });
+  if (started.kind === "proven") {
+    process.stdout.write(`PASS: these exact files already passed in ${started.runUrl}\n`);
+    return 0;
+  }
+  let result = started;
+  if (started.kind === "started") {
+    process.on("exit", started.handle.cleanup);
+    for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
+    const logDir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-"));
+    // The merged commit is in no checkout; its feature list says which PR a failed file belongs to.
+    const features = path.join(logDir, "features.tar");
+    git("archive", "--output", features, merged.sha, FEATURES_DIR);
+    spawnSync("tar", ["-xf", features, "-C", logDir]);
+    result = await waitGithubCheck(started.handle, {
+      features: loadFeatures(logDir),
+      logDir,
+      head: git("log", "-1", "--format=%h %s", merged.sha),
+    });
+  }
+  if (result.kind === "fallback") {
+    process.stdout.write(`Not checked: ${result.reason}\n`);
+    return 3;
+  }
+  process.stdout.write(result.report);
+  return result.ok ? 0 : 1;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exit(await main());
 }
