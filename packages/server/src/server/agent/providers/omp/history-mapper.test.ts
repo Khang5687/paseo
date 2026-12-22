@@ -3,9 +3,21 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  dictionary,
+  jsonValue,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { isolatePaseoHome } from "../../../../test-utils/isolated-paseo-home.js";
+import { createTempDir } from "../../../../test-utils/temp-dir.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import { streamOmpCoreHistory, type OmpCapturedUserMessageEntry } from "./message-history.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
@@ -30,6 +42,57 @@ async function collectHistory(
   }
   return events;
 }
+
+// Records OMP keeps for itself between the messages. OMP adds kinds over time, so some are made up.
+const metadataRecord = record({
+  type: oneof(
+    constantFrom("session", "title", "model_change", "mode_change", "label", "custom", "system"),
+    constantFrom("branch_summary", "tool_execution_start", "credential_pin", "new_kind_2027"),
+  ),
+  data: dictionary(string(), jsonValue()),
+}).map(({ type, data }) => ({ type, data }));
+const spokenRecord = record({
+  type: constantFrom("message"),
+  role: constantFrom("user", "assistant"),
+  // Blank text has no row.
+  text: oneof(constantFrom("ok", "Đã xong 🏁", "a\n\nb"), string({ minLength: 1 })).filter(
+    (text) => text.trim() !== "",
+  ),
+});
+
+test("rule: an old chat shows what was said and nothing of OMP's own records", async () => {
+  const directory = await createTempDir("paseo-omp-records-");
+  const sessionFile = join(directory, "session.jsonl");
+  await assertProperty(
+    asyncProperty(
+      array(oneof(metadataRecord, spokenRecord), { maxLength: 12 }),
+      async (records) => {
+        const entries = records.map((item, index) => ({
+          id: `entry-${index}`,
+          parentId: index === 0 ? null : `entry-${index - 1}`,
+          ...("role" in item
+            ? {
+                type: item.type,
+                message: { role: item.role, content: [{ type: "text", text: item.text }] },
+              }
+            : item),
+        }));
+        await writeFile(sessionFile, entries.map((entry) => JSON.stringify(entry)).join("\n"));
+        const rows: unknown[] = [];
+        for await (const event of streamOmpHistory({ sessionFile, provider: "omp" })) {
+          if (event.type === "timeline") rows.push(event.item);
+        }
+        expect(rows).toEqual(
+          records.flatMap((item) =>
+            "role" in item
+              ? [expect.objectContaining({ type: `${item.role}_message`, text: item.text })]
+              : [],
+          ),
+        );
+      },
+    ),
+  );
+});
 
 describe("OMP history mapper", () => {
   test("renders visible custom messages as completed tools with their type and content", async () => {

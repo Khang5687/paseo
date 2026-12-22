@@ -1,8 +1,20 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
 import { expect, test, vi } from "vitest";
 
+import { createTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
 import {
@@ -662,6 +674,80 @@ test.each(["mode", "thinking", "rewind"])(
   },
   30000,
 );
+
+test("rule: a background read never closes a chat anyone else opened, and closes one nobody did", async () => {
+  const root = await createTempDir("agent-loading-background-rule-");
+  const logger = createTestLogger();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const baseClient = createTestAgentClients().codex;
+  if (!baseClient) throw new Error("expected Codex test client");
+  // Each time a chat's process starts, it waits for this.
+  let starting: { begun: () => void; go: Promise<void> } | null = null;
+  const client: AgentClient = {
+    provider: baseClient.provider,
+    capabilities: baseClient.capabilities,
+    createSession: async (config, launchContext) =>
+      await baseClient.createSession(config, launchContext),
+    resumeSession: async (handle, overrides, launchContext) => {
+      starting?.begun();
+      await starting?.go;
+      return await baseClient.resumeSession(handle, overrides, launchContext);
+    },
+    fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+    isAvailable: async () => await baseClient.isAvailable(),
+  };
+  const agentId = "00000000-0000-4000-8000-000000000703";
+  const startDaemon = () =>
+    new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const first = startDaemon();
+  await first.createAgent({ provider: "codex", cwd: root }, agentId, { workspaceId: "wks-a" });
+  await first.closeAgent(agentId);
+  await first.flush();
+
+  const opening = oneof(
+    record({ how: constant("read the timeline" as const), when: constantFrom("before", "during") }),
+    record({ how: constant("load" as const), when: constantFrom("before", "during", "after") }),
+  );
+  await assertProperty(
+    asyncProperty(
+      array(opening, { maxLength: 3 }),
+      integer({ min: 1, max: 3 }),
+      integer({ min: 0, max: 3 }),
+      async (openings, readCount, ticks) => {
+        // A restarted daemon holds no history, so reading the chat starts its process.
+        const agentManager = startDaemon();
+        const deps = { agentManager, agentStorage: storage, logger };
+        const open = (when: string) =>
+          openings
+            .filter((candidate) => candidate.when === when)
+            .map(({ how }) =>
+              how === "load" ? ensureAgentLoaded(agentId, deps) : loadAgentHistory(agentId, deps),
+            );
+        await Promise.all(open("before"));
+
+        let go = () => {};
+        const begun = new Promise<void>((resolve) => {
+          starting = { begun: resolve, go: new Promise((release) => (go = release)) };
+        });
+        const reads = Array.from({ length: readCount }, () =>
+          readHistoryInBackground(agentId, { ...deps, purpose: "history" }),
+        );
+        if (!agentManager.getAgent(agentId)) await begun;
+        const during = open("during");
+        go();
+        for (let tick = 0; tick < ticks; tick += 1) await waitForImmediate();
+        await Promise.all([...reads, ...during, ...open("after")]);
+
+        const isOpen = agentManager.getAgent(agentId) !== null;
+        starting = null;
+        if (isOpen) await agentManager.closeAgent(agentId);
+        await agentManager.flush();
+        expect(isOpen).toBe(openings.length > 0);
+      },
+    ),
+  );
+  await storage.flush();
+});
 
 test.each([
   ["a timeline read", loadAgentHistory],

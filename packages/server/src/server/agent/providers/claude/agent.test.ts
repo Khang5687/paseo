@@ -3,6 +3,15 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as shape,
+  subarray,
+} from "fast-check";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -16,6 +25,7 @@ import type { ClaudeQueryFactory } from "./query.js";
 import type { PaseoToolCatalog } from "../../tools/types.js";
 
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
+import { createTempDir } from "../../../../test-utils/temp-dir.js";
 import * as executableUtils from "../../../../executable-resolution/executable-resolution.js";
 import { buildAgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import {
@@ -4562,6 +4572,50 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  test("rule: closing a throwaway chat deletes its own record and looks in no other project", async () => {
+    const configDir = await createTempDir("paseo-claude-throwaway-");
+    const ownFolder = path.join(configDir, "projects", "-tmp-paseo-test-claude-throwaway");
+    const otherFolders = ["-a-first", "-some-other-project", "-tmp-paseo-test", "-zz"].map((name) =>
+      path.join(configDir, "projects", name),
+    );
+    for (const folder of [ownFolder, ...otherFolders]) await fs.mkdir(folder, { recursive: true });
+    // What Claude does in the next chat.
+    const turns: Array<Array<Record<string, unknown>>> = [];
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: createQueryFactoryForTurns(turns),
+      resolveBinary: async () => "/test/claude/bin",
+      runtimeSettings: { env: { CLAUDE_CONFIG_DIR: configDir } },
+    });
+    let chats = 0;
+    await assertProperty(
+      // Claude does not always write a record, and other projects can hold one with the same id.
+      asyncProperty(boolean(), subarray(otherFolders), async (wroteOwn, others) => {
+        const sessionId = `session-${(chats += 1)}`;
+        const recordIn = (folder: string) => path.join(folder, `${sessionId}.jsonl`);
+        for (const folder of wroteOwn ? [ownFolder, ...others] : others) {
+          await fs.writeFile(recordIn(folder), "{}\n");
+        }
+        turns[0] = [
+          { type: "system", subtype: "init", session_id: sessionId, permissionMode: "default" },
+          createSuccessResult({ session_id: sessionId }),
+        ];
+        const session = await client.createSession(
+          { provider: "claude", cwd: "/tmp/paseo-test-claude-throwaway" },
+          undefined,
+          { persistSession: false },
+        );
+        await session.run("name this chat");
+        await session.close();
+
+        expect(await fs.readdir(ownFolder)).toEqual([]);
+        for (const folder of others) {
+          expect(await fs.readFile(recordIn(folder), "utf-8")).toBe("{}\n");
+        }
+      }),
+    );
+  });
+
   test("close with persistSession=false never searches other project folders", async () => {
     const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-scan-"));
     try {
@@ -4754,6 +4808,55 @@ describe("ClaudeAgentSession context window usage", () => {
     } finally {
       await session.close();
     }
+  });
+
+  test("rule: my message gets its own answer, however much finished background work Claude reports first", async () => {
+    const report = shape({
+      text: constantFrom("", "The build finished."),
+      // Claude can name the message the report answers; it is never the one I just sent.
+      user_message_uuid: constantFrom(undefined, "older-message"),
+    });
+    const answer = constantFrom("PONG", "Xong rồi 🏁", "a\n\nb", "x".repeat(5_000));
+    // What Claude does in the next chat.
+    const turns: Array<Array<Record<string, unknown>>> = [];
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: createQueryFactoryForTurns(turns),
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    await assertProperty(
+      asyncProperty(array(report, { maxLength: 5 }), answer, async (reports, text) => {
+        const messages: Array<Record<string, unknown>> = [];
+        for (const { text: result, user_message_uuid } of reports) {
+          messages.push(
+            createInitMessage(),
+            createSuccessResult({
+              num_turns: 0,
+              result,
+              origin: { kind: "task-notification" },
+              user_message_uuid,
+              uuid: `result-report-${messages.length}`,
+            }),
+          );
+        }
+        turns[0] = [
+          ...messages,
+          createInitMessage(),
+          {
+            type: "assistant",
+            message: { id: "msg-1", role: "assistant", content: [{ type: "text", text }] },
+            parent_tool_use_id: null,
+            uuid: "assistant-1",
+            session_id: "session-1",
+          },
+          createSuccessResult({ uuid: "result-prompt" }),
+        ];
+        const session = await client.createSession({ provider: "claude", cwd: "/tmp" });
+        const result = await session.run("ping");
+        await session.close();
+        expect(result.finalText).toBe(text);
+      }),
+    );
   });
 
   test("a queued task notification answered before the prompt does not end the prompt's turn", async () => {

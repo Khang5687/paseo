@@ -1,0 +1,173 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useAgentAutocomplete } from "./use-agent-autocomplete";
+
+const host = vi.hoisted(() => ({
+  client: { listCommands: async (): Promise<unknown> => undefined },
+}));
+
+vi.mock("@/runtime/host-runtime", () => ({
+  useHostRuntimeClient: () => host.client,
+  useHostRuntimeIsConnected: () => true,
+}));
+vi.mock("@/hooks/use-providers-snapshot", () => ({
+  useProvidersSnapshot: () => ({ entries: undefined }),
+}));
+vi.mock("@/plugins/plugin-list", () => ({
+  usePluginList: () => ({ data: [] }),
+  pluginDisplayName: () => "",
+}));
+
+const DRAFT = { status: "ready", config: { provider: "omp", cwd: "/repo" } } as const;
+
+function setText() {}
+
+interface Menu {
+  isVisible: boolean;
+  options: ReadonlyArray<{ id: string }>;
+  status: object | null;
+}
+
+/** A composer whose text the test types and clears, with the / menu it shows. */
+function openComposer(isDraft: boolean) {
+  let menu: Menu | null = null;
+  function Composer({ text }: { text: string }) {
+    menu = useAgentAutocomplete({
+      userInput: text,
+      cursorIndex: text.length,
+      setUserInput: setText,
+      serverId: "host",
+      agentId: "chat",
+      draft: isDraft ? DRAFT : undefined,
+    });
+    return null;
+  }
+  const queries = new QueryClient();
+  const root = createRoot(document.createElement("div"));
+  return {
+    type: (text: string) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={queries}>
+            <Composer text={text} />
+          </QueryClientProvider>,
+        ),
+      ),
+    menu() {
+      if (!menu) throw new Error("The composer is not on screen");
+      return menu;
+    },
+    async close() {
+      await act(async () => root.unmount());
+      queries.clear();
+    },
+  };
+}
+
+function pass(ms: number) {
+  return act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function commandList(names: string[]) {
+  return {
+    error: null,
+    commands: names.map((name) => ({ name, description: "", argumentHint: "", kind: "skill" })),
+  };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("rule: the / menu is open 0.3 s after I type /, and stays open, whatever the host does", async () => {
+  const reply = record({
+    after: integer({ min: 0, max: 60_000 }),
+    gives: constantFrom("commands", "no commands", "an error", "a lost connection"),
+  });
+  const text = constantFrom("/", "/rev", "/không-có🙏", "please /rev");
+  await assertProperty(
+    asyncProperty(
+      array(reply, { minLength: 1, maxLength: 4 }),
+      text,
+      constantFrom(true, false),
+      async (replies, typed, isDraft) => {
+        let asked = 0;
+        host.client.listCommands = async () => {
+          const { after, gives } = replies[Math.min(asked, replies.length - 1)];
+          asked += 1;
+          await new Promise((resolve) => setTimeout(resolve, after));
+          if (gives === "a lost connection") throw new Error("Connection lost");
+          if (gives === "an error") return { error: "OMP did not answer", commands: [] };
+          return commandList(gives === "commands" ? ["review", "deploy"] : []);
+        };
+        const composer = openComposer(isDraft);
+        await composer.type(typed);
+        await pass(300);
+        for (const wait of [0, 5_000, 60_000, 240_000]) {
+          await pass(wait);
+          const { isVisible, options, status } = composer.menu();
+          expect(isVisible).toBe(true);
+          // Never an empty box: the list, or one line that says what is going on.
+          expect(options.length > 0).toBe(status === null);
+        }
+        await composer.close();
+      },
+    ),
+  );
+});
+
+it("rule: a skill installed while Paseo is open is in the / menu ten seconds later", async () => {
+  const step = oneof(
+    record({ do: constantFrom("install" as const, "look" as const) }),
+    record({ do: constant("wait" as const), ms: integer({ min: 0, max: 15_000 }) }),
+  );
+  await assertProperty(
+    asyncProperty(
+      array(step, { maxLength: 10 }),
+      constantFrom(true, false),
+      async (steps, isDraft) => {
+        const installed: Array<{ name: string; at: number }> = [];
+        host.client.listCommands = async () => commandList(installed.map(({ name }) => name));
+        const composer = openComposer(isDraft);
+        for (const action of [...steps, { do: "look" as const }]) {
+          if (action.do === "install") {
+            installed.push({ name: `skill-${installed.length}`, at: Date.now() });
+          } else if (action.do === "wait") {
+            await pass(action.ms);
+          } else {
+            const due = installed.filter(({ at }) => Date.now() - at >= 10_000);
+            await composer.type("/");
+            await pass(300);
+            const shown = composer.menu().options.map((option) => option.id);
+            expect(shown).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+            await composer.type("");
+          }
+        }
+
+        await composer.close();
+      },
+    ),
+  );
+});

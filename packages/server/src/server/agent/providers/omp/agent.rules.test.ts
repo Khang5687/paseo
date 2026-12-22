@@ -1,0 +1,343 @@
+import path from "node:path";
+import { writeFile } from "node:fs/promises";
+import type * as TimersPromises from "node:timers/promises";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  option,
+  record,
+  string,
+} from "fast-check";
+import { expect, onTestFinished, test, vi } from "vitest";
+
+import type { AgentSession, AgentStreamEvent, AgentTimelineItem } from "../../agent-sdk-types.js";
+import { isolatePaseoHome } from "../../../../test-utils/isolated-paseo-home.js";
+import { createTempDir } from "../../../../test-utils/temp-dir.js";
+import { createTestLogger } from "../../../../test-utils/test-logger.js";
+import { OmpAgentClient } from "./agent.js";
+import { FakeOmp } from "./test-utils/fake-omp.js";
+import { OmpHarness } from "./test-utils/omp-harness.js";
+
+// Paseo waits a little between looks for a message OMP has not saved yet. Here each wait is over
+// at once, so a test decides by the look, not by the clock.
+vi.mock("node:timers/promises", async (original) => ({
+  ...(await original<typeof TimersPromises>()),
+  setTimeout: async () => undefined,
+}));
+
+isolatePaseoHome();
+
+/** Lets OMP and Paseo exchange messages until `condition` holds. */
+async function until(condition: () => boolean, what: string): Promise<void> {
+  for (let round = 0; round < 200; round += 1) {
+    if (condition()) return;
+    await waitForImmediate();
+  }
+  throw new Error(`Never happened: ${what}`);
+}
+
+function ofType<Type extends AgentTimelineItem["type"]>(
+  items: AgentTimelineItem[],
+  type: Type,
+): Array<Extract<AgentTimelineItem, { type: Type }>> {
+  return items.filter(
+    (item): item is Extract<AgentTimelineItem, { type: Type }> => item.type === type,
+  );
+}
+
+test("rule: a reopened chat shows how full its context is before I send anything", async () => {
+  const file = path.join(await createTempDir("paseo-omp-usage-"), "session.jsonl");
+  await writeFile(file, `${JSON.stringify({ type: "session" })}\n`);
+  const usage = record({
+    tokens: integer({ min: 0, max: 2_000_000 }),
+    contextWindow: integer({ min: 1, max: 2_000_000 }),
+  });
+  await assertProperty(
+    asyncProperty(usage, async (contextUsage) => {
+      const runtime = new FakeOmp();
+      runtime.queueSessionSetup((omp) => {
+        omp.stats = { contextUsage };
+      });
+      const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
+      const session = await client.resumeSession({
+        provider: "omp",
+        sessionId: "omp-session-1",
+        nativeHandle: file,
+        metadata: { cwd: "/tmp" },
+      });
+      const shown: AgentStreamEvent[] = [];
+      session.subscribe((event) => shown.push(event));
+      await waitForImmediate();
+      await session.close();
+
+      expect(shown).toContainEqual(
+        expect.objectContaining({
+          type: "usage_updated",
+          usage: expect.objectContaining({
+            contextWindowUsedTokens: contextUsage.tokens,
+            contextWindowMaxTokens: contextUsage.contextWindow,
+          }),
+        }),
+      );
+    }),
+  );
+});
+
+test("rule: a chat always opens again, and once I have written in it, it is the same conversation", async () => {
+  const step = constantFrom("write", "reopen", "switch mode");
+  await assertProperty(
+    asyncProperty(array(step, { minLength: 1, maxLength: 6 }), async (steps) => {
+      const runtime = new FakeOmp();
+      const client = new OmpAgentClient({ logger: createTestLogger(), runtime });
+      let session: AgentSession = await client.createSession({
+        provider: "omp",
+        cwd: "/tmp",
+        modeId: "full",
+      });
+      let written: string | undefined;
+      for (const action of steps) {
+        if (action === "write") {
+          const sent = runtime.latestSession().nextPrompt();
+          const reply = session.run("hello");
+          await sent;
+          runtime.latestSession().beginTurn();
+          runtime.latestSession().acceptPrompt("hello");
+          runtime.latestSession().streamAssistantText("hi");
+          runtime.latestSession().finishTurn();
+          await reply;
+          written = session.describePersistence()?.nativeHandle;
+        } else if (action === "switch mode") {
+          await session.setMode((await session.getCurrentMode()) === "ask" ? "full" : "ask");
+        } else {
+          const handle = session.describePersistence();
+          if (!handle) throw new Error("The chat has nothing to reopen it from");
+          await session.close();
+          session = await client.resumeSession(handle);
+        }
+        if (written) expect(session.describePersistence()?.nativeHandle).toBe(written);
+      }
+      await session.close();
+    }),
+  );
+});
+
+test("rule: a skill installed while a chat runs is in its / menu five seconds later", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const step = oneof(
+    record({ do: constant("install" as const) }),
+    record({ do: constant("wait" as const), ms: integer({ min: 0, max: 8_000 }) }),
+    record({ do: constant("open menu" as const) }),
+  );
+  await assertProperty(
+    asyncProperty(array(step, { maxLength: 12 }), async (steps) => {
+      const omp = new OmpHarness();
+      omp.queueCommands([]);
+      await omp.start();
+      const installed: Array<{ name: string; at: number }> = [];
+      for (const action of [...steps, { do: "open menu" as const }]) {
+        if (action.do === "install") {
+          const name = `skill-${installed.length}`;
+          installed.push({ name, at: Date.now() });
+          omp.runtime().commands = installed.map((skill) => ({
+            name: skill.name,
+            source: "skill",
+          }));
+        } else if (action.do === "wait") {
+          vi.setSystemTime(Date.now() + action.ms);
+        } else {
+          const names = (await omp.commands()).map((command) => command.name);
+          const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
+          expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+        }
+      }
+      await omp.close();
+    }),
+  );
+});
+
+test("rule: /compact shows one row that ends, and says why when it did not work", async () => {
+  const run = record({
+    mode: boolean(),
+    reason: option(constantFrom("Nothing to compact", "Đã huỷ", "x".repeat(5_000))),
+  });
+  await assertProperty(
+    asyncProperty(array(run, { minLength: 1, maxLength: 3 }), async (runs) => {
+      const omp = new OmpHarness();
+      omp.queueCommands([{ name: "compact", source: "builtin", subcommands: [{ name: "soft" }] }]);
+      await omp.start();
+      for (const { mode, reason } of runs) {
+        let events: AgentStreamEvent[];
+        if (mode) {
+          // A mode runs in OMP's background and ends with an event.
+          ({ events } = await omp.runCompactCommand("/compact soft", (runtime) =>
+            runtime.emit({
+              type: "manual_compaction_end",
+              aborted: false,
+              ...(reason === null
+                ? { result: { summary: "", firstKeptEntryId: "entry-1", tokensBefore: 48_210 } }
+                : { errorMessage: reason }),
+            }),
+          ));
+        } else {
+          // A plain /compact only gets its request answered.
+          omp.configureCompact(reason === null ? {} : { error: new Error(reason) });
+          events = await omp.runOutOfBandCommand("/compact");
+        }
+        const items = events.flatMap((event) => (event.type === "timeline" ? [event.item] : []));
+        const rows = ofType(items, "compaction").map((row) => row.status);
+        const said = ofType(items, "assistant_message").map((message) => message.text);
+        expect(rows).toEqual(["loading", "completed"]);
+        expect(said).toEqual(reason === null ? [] : [expect.stringContaining(reason)]);
+      }
+      await omp.close();
+    }),
+  );
+});
+
+test("rule: a chat with a goal keeps working until the goal rests, however many runs that takes", async () => {
+  // How many times Paseo asks OMP before each next run starts.
+  const looks = array(integer({ min: 1, max: 3 }), { maxLength: 4 });
+  const ending = constantFrom("reached", "paused", "dropped");
+  await assertProperty(
+    asyncProperty(looks, ending, async (runs, end) => {
+      const waiting: Array<() => void> = [];
+      const omp = new OmpHarness({
+        providerIdleScheduler: {
+          waitForRetry: () => new Promise<void>((resolve) => waiting.push(resolve)),
+        },
+      });
+      await omp.start();
+      await omp.runOutOfBandCommand("/goal ship it");
+      omp.reportProviderState({ isSettled: false });
+      const { completion } = await omp.startPromptUntilProviderIdle("go", "run", {
+        isStreaming: false,
+        isCompacting: false,
+      });
+      const runtime = omp.runtime();
+      for (const [index, count] of runs.entries()) {
+        for (let look = 0; look < count; look += 1) {
+          await until(() => waiting.length > 0, "Paseo asks OMP again");
+          expect(omp.completedTurnCount()).toBe(0);
+          waiting.shift()?.();
+        }
+        await until(() => waiting.length > 0, "Paseo asks OMP again");
+        runtime.emit({ type: "agent_start" });
+        runtime.beginTurn();
+        runtime.streamAssistantText("run", `omp-assistant-${index + 2}`);
+        waiting.shift()?.();
+        runtime.finishTurn();
+      }
+      await until(() => waiting.length > 0, "Paseo asks OMP again");
+      expect(omp.completedTurnCount()).toBe(0);
+
+      if (end === "reached") omp.reportProviderState({ isSettled: true });
+      else await runtime.goal({ op: end === "paused" ? "pause" : "drop" });
+      for (const retry of waiting.splice(0)) retry();
+      await completion;
+      expect(omp.completedTurnCount()).toBe(1);
+      expect(omp.turnFailures()).toEqual([]);
+      await omp.close();
+    }),
+  );
+});
+
+test("rule: Rewind on a message goes to that message, even when I sent the same words before", async () => {
+  const message = record({
+    // OMP keeps the parts of one message joined with nothing between them.
+    parts: array(constantFrom("continue", "ok", "Tiếp đi 🙏", "a\nb"), {
+      minLength: 1,
+      maxLength: 2,
+    }),
+    // OMP saves a message after it shows it: how many looks pass before it is there.
+    savedAfter: integer({ min: 0, max: 3 }),
+  });
+  await assertProperty(
+    asyncProperty(array(message, { minLength: 1, maxLength: 5 }), async (messages) => {
+      const omp = new OmpHarness();
+      await omp.start();
+      const runtime = omp.runtime();
+      const saved: Array<{ entryId: string; text: string }> = [];
+      let unsaved: { entryId: string; text: string; looks: number } | null = null;
+      runtime.getBranchMessages = async () => {
+        if (unsaved) {
+          if (unsaved.looks === 0) {
+            saved.push({ entryId: unsaved.entryId, text: unsaved.text });
+            unsaved = null;
+          } else unsaved.looks -= 1;
+        }
+        return [...saved];
+      };
+      const echoes = () => ofType(omp.timeline(), "user_message");
+      for (const [index, { parts, savedAfter }] of messages.entries()) {
+        await omp.requireStartTurn(parts.join("\n\n"));
+        runtime.beginTurn();
+        unsaved = { entryId: `entry-${index}`, text: parts.join(""), looks: savedAfter };
+        runtime.emit({
+          type: "message_end",
+          message: { role: "user", content: parts.map((text) => ({ type: "text", text })) },
+        });
+        await until(() => echoes().length > index, "my message shows in the chat");
+        runtime.streamAssistantText("done", `omp-assistant-${index}`);
+        runtime.finishTurn();
+        await until(() => omp.completedTurnCount() > index, "the turn ends");
+      }
+      expect(echoes().map((echo) => echo.messageId)).toEqual(
+        messages.map((_, index) => `entry-${index}`),
+      );
+      await omp.close();
+    }),
+  );
+});
+
+test("rule: an answer goes on after the agent's process dies, twice, and then the chat says so in plain words", async () => {
+  const exit = oneof(
+    record({ code: integer({ min: 0, max: 255 }), signal: constant(null) }),
+    record({ code: constant(null), signal: constantFrom("SIGKILL", "SIGSEGV", "SIGABRT") }),
+    record({ code: constant(null), signal: constant(null) }),
+  );
+  const crash = record({ exit, stderr: string(), before: constantFrom("", "một ", "part ") });
+  await assertProperty(
+    asyncProperty(array(crash, { maxLength: 4 }), async (crashes) => {
+      const omp = new OmpHarness();
+      await omp.start();
+      await omp.requireStartTurn("build it");
+      omp.runtime().beginTurn();
+      for (const [index, { exit: how, stderr, before }] of crashes.slice(0, 3).entries()) {
+        if (before) omp.runtime().streamAssistantText(before, `omp-assistant-${index}`);
+        omp.processExit(`OMP RPC process exited\n${stderr}`, how);
+        if (index === 2) break;
+        await until(() => omp.runtime().resumeRequests === 1, "OMP continues the answer");
+        await waitForImmediate();
+        omp.runtime().beginTurn();
+      }
+      const survives = crashes.length <= 2;
+      if (survives) {
+        omp.runtime().streamAssistantText("done", "omp-assistant-last");
+        omp.runtime().finishTurn();
+        await until(() => omp.completedTurnCount() === 1, "the answer ends");
+      }
+
+      const said = ofType(omp.timeline(), "assistant_message").map((item) => item.text);
+      const streamed = crashes.slice(0, 3).map(({ before }) => before);
+      expect(said.join("")).toBe([...streamed, survives ? "done" : ""].join(""));
+      const notices = ofType(omp.timeline(), "notification").map((item) => item.message);
+      expect(notices).toHaveLength(Math.min(crashes.length, 2));
+      expect(omp.turnFailures()).toHaveLength(survives ? 0 : 1);
+      for (const words of [...notices, ...omp.turnFailures()]) {
+        expect(words).toMatch(/^The agent's process /);
+        expect(words).not.toContain("OMP");
+      }
+      await omp.close();
+    }),
+  );
+});

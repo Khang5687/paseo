@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  array,
+  constantFrom,
+  integer,
+  property,
+  tuple,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { mapOmpRuntimeEventToTimelineItem } from "./event-mapper.js";
@@ -20,6 +29,34 @@ function mountRow(message: string, notices = new OmpXdevMountNotices(), source?:
   if (detail.type !== "plain_text") throw new Error("Expected plain_text detail");
   return { item: mapped.item, label: detail.label, text: detail.text, metadata };
 }
+
+test("rule: MCP servers coming and going is one row that counts and names every tool, without code names", () => {
+  const server = constantFrom("gmail_usa", "gmail_vn", "github", "chrome_devtools", "context7");
+  const verb = constantFrom("read", "list", "create", "usa", "x2");
+  // Each tool ends in its own number. The row may lift words all of a server's tools share.
+  const tool = tuple(server, array(verb, { minLength: 1, maxLength: 3 }), integer({ min: 0 }));
+  const tools = uniqueArray(tool, { selector: ([, , id]) => id, minLength: 1, maxLength: 30 });
+  assertProperty(
+    property(tools, integer({ min: 0, max: 30 }), (all, split) => {
+      const parts: string[] = [];
+      const counts: string[] = [];
+      for (const [side, list] of [
+        ["mounted", all.slice(0, split)],
+        ["unmounted", all.slice(split)],
+      ] as const) {
+        if (list.length === 0) continue;
+        const names = list.map(([owner, verbs, id]) => `mcp__${owner}_${verbs.join("_")}_${id}`);
+        parts.push(`${side} ${names.join(", ")}`);
+        counts.push(list.length === 1 ? "(1 tool)" : `(${list.length} tools)`);
+      }
+      const row = mountRow(`xd://: ${parts.join("; ")}`);
+
+      expect(`${row.label}\n${row.text}`).not.toMatch(/mcp__|xd:\/\//);
+      for (const [, , id] of all) expect(row.text).toMatch(new RegExp(`[ _]${id}$`, "m"));
+      expect(row.label?.match(/\(\d+ tools?\)/g)).toEqual(counts);
+    }),
+  );
+});
 
 describe("OMP xd:// mount notices", () => {
   test("collapses a mount of two servers with underscored names into one row", () => {
