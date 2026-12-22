@@ -16,7 +16,13 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { buildMessage, checkoutProblem, gitRoot, paseoCli } from "./fork-build-lib.mjs";
+import {
+  activeForkBuild,
+  buildMessage,
+  checkoutProblem,
+  gitRoot,
+  paseoCli,
+} from "./fork-build-lib.mjs";
 
 const argv = process.argv.slice(2);
 const takeFlag = (name) => {
@@ -49,11 +55,7 @@ function launch() {
     process.stderr.write(`Not starting the build: ${problem}\n`);
     process.exit(1);
   }
-  const running = spawnSync(
-    "systemctl",
-    ["--user", "list-units", "paseo-fork-build-*", "--state=active,activating", "--no-legend"],
-    { encoding: "utf8" },
-  ).stdout.trim();
+  const running = activeForkBuild();
   if (running) {
     process.stderr.write(`A fork build is already running:\n${running}\n`);
     process.exit(3);

@@ -266,6 +266,37 @@ export function pickManager(agents) {
   return agents.find((agent) => !agent.archivedAt)?.id ?? null;
 }
 
+/** The systemd units of a fork build that runs now, one per line; "" when none does. */
+export function activeForkBuild() {
+  return spawnSync(
+    "systemctl",
+    ["--user", "list-units", "paseo-fork-build-*", "--state=active,activating", "--no-legend"],
+    { encoding: "utf8" },
+  ).stdout.trim();
+}
+
+/** Sends the Paseo manager one message, kept in `file` too. Returns whether it was sent. */
+export function tellManager({ message, file, log, env }) {
+  const cli = paseoCli();
+  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-manager", "--json"], {
+    env,
+    encoding: "utf8",
+  });
+  if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
+  const manager = pickManager(JSON.parse(listed.stdout));
+  writeFileSync(file, message);
+  if (!manager) {
+    log(`no unarchived agent labelled topic=paseo-manager; the message is in ${file}`);
+    return false;
+  }
+  const sent = spawnSync(cli, ["send", manager, "--prompt-file", file, "--no-wait"], {
+    env,
+    encoding: "utf8",
+  });
+  log(`send to ${manager}: exit ${sent.status}\n${sent.stdout}${sent.stderr}`);
+  return sent.status === 0;
+}
+
 /**
  * The newest stable upstream release tag (`v<major>.<minor>.<patch>`, no `-nightly`/`-beta`/`-rc`
  * suffix) in `git ls-remote --tags upstream` output when it is newer than `mainVersion`, fork
@@ -456,24 +487,43 @@ export function dispatchFailureReason(stderr, workflow = GITHUB_CHECK_WORKFLOW) 
 const GREEN_TREE_DAYS = 7;
 
 /**
- * The finished check that already passed on `tree` (a git tree id: every file of the checkout), or
- * null. `runs` are GitHub's own successful runs of the workflow file on main (`gh run list`), and a
- * run whose title names a tree failed unless it had that very tree checked out, so any changed file
- * means a different id and no match. Nothing but such a run can make an entry.
+ * What GitHub's own runs of the workflow file on `workflowRef` say about `tree` (a git tree id:
+ * every file of the checkout): the run that `passed`, one still `going`, one that `failed`, each
+ * null when there is none. A run whose title names a tree fails unless it had that very tree checked
+ * out, so any changed file means a different id and no match. Nothing but such a run is proof.
  */
-export function pickGreenRun(runs, tree, now) {
-  if (!/^[0-9a-f]{40}$/.test(tree)) return null;
+export function runsOfTree(runs, tree, now, workflowRef = "main") {
   const oldest = now - GREEN_TREE_DAYS * 24 * 60 * 60 * 1000;
-  return (
-    runs.find(
-      (run) =>
-        run.conclusion === "success" &&
-        run.event === "workflow_dispatch" &&
-        run.headBranch === "main" &&
-        Date.parse(run.createdAt) >= oldest &&
-        run.displayTitle.endsWith(` tree ${tree}`),
-    ) ?? null
-  );
+  const mine = /^[0-9a-f]{40}$/.test(tree)
+    ? runs.filter(
+        (run) =>
+          run.event === "workflow_dispatch" &&
+          run.headBranch === workflowRef &&
+          Date.parse(run.createdAt) >= oldest &&
+          run.displayTitle.endsWith(` tree ${tree}`),
+      )
+    : [];
+  const ended = (conclusion) =>
+    mine.find((run) => run.status === "completed" && run.conclusion === conclusion) ?? null;
+  return {
+    passed: ended("success"),
+    going: mine.find((run) => run.status !== "completed") ?? null,
+    failed: ended("failure"),
+  };
+}
+
+/**
+ * The PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md) says `ready`, by number: what
+ * the next "build it" merges.
+ */
+export function readyPrs(handoff) {
+  const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(handoff)?.[1] ?? "";
+  return open
+    .split(/^(?=### )/m)
+    .filter((entry) => /^- status: *ready\s*$/m.test(entry))
+    .flatMap((entry) => /^### #(\d+) /.exec(entry)?.[1] ?? [])
+    .map(Number)
+    .sort((a, b) => a - b);
 }
 
 // GitHub takes 65,535 characters of dispatch inputs in all.

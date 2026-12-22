@@ -14,9 +14,10 @@ import {
   MIN_FREE_GB,
   newUpstreamRelease,
   parseSyncBgArgs,
-  pickGreenRun,
   pickManager,
   planBuilds,
+  readyPrs,
+  runsOfTree,
   syncBgMessage,
   syncBusyReason,
   syncManagerMessage,
@@ -418,6 +419,7 @@ test("a changed tree is never taken for one that passed; the same tree in a new 
   git("commit", "--quiet", "-m", "one");
   const now = Date.parse("2026-12-23T12:00:00Z");
   const passed = {
+    status: "completed",
     conclusion: "success",
     event: "workflow_dispatch",
     headBranch: "main",
@@ -426,7 +428,7 @@ test("a changed tree is never taken for one that passed; the same tree in a new 
     url: "https://gh/run/1",
   };
   git("commit", "--quiet", "--allow-empty", "-m", "same files, new commit");
-  assert.equal(pickGreenRun([passed], tree(), now), passed);
+  assert.equal(runsOfTree([passed], tree(), now).passed, passed);
 
   for (const change of [{ "a.txt": "a2" }, { "c.txt": "new file" }]) {
     for (const [file, content] of Object.entries(change)) {
@@ -434,35 +436,67 @@ test("a changed tree is never taken for one that passed; the same tree in a new 
     }
     git("add", "-A");
     git("commit", "--quiet", "-m", "changed");
-    assert.equal(pickGreenRun([passed], tree(), now), null);
+    assert.equal(runsOfTree([passed], tree(), now).passed, null);
   }
   git("rm", "--quiet", "b.txt");
   git("commit", "--quiet", "-m", "deleted");
-  assert.equal(pickGreenRun([passed], tree(), now), null);
+  assert.equal(runsOfTree([passed], tree(), now).passed, null);
 });
 
 test("only a passed, recent run of main's workflow that names the tree proves it", () => {
   const tree = "c".repeat(40);
   const now = Date.parse("2026-12-23T12:00:00Z");
   const passed = {
+    status: "completed",
     conclusion: "success",
     event: "workflow_dispatch",
     headBranch: "main",
     createdAt: "2026-12-23T11:00:00Z",
     displayTitle: `Fork check pr-1-x tree ${tree}`,
   };
-  assert.equal(pickGreenRun([passed], tree, now), passed);
+  assert.equal(runsOfTree([passed], tree, now).passed, passed);
   for (const wrong of [
     { conclusion: "failure" },
-    { conclusion: "" },
+    { status: "in_progress", conclusion: "" },
     { event: "push" },
     { headBranch: "feat/other-workflow-file" },
     { createdAt: "2026-12-10T11:00:00Z" },
     { displayTitle: "Fork check pr-1-x" },
   ]) {
-    assert.equal(pickGreenRun([{ ...passed, ...wrong }], tree, now), null, JSON.stringify(wrong));
+    const { passed: proof } = runsOfTree([{ ...passed, ...wrong }], tree, now);
+    assert.equal(proof, null, JSON.stringify(wrong));
   }
-  assert.equal(pickGreenRun([passed], "", now), null);
+  assert.equal(runsOfTree([passed], "", now).passed, null);
+});
+
+test("a check of the tree that still runs is found, so it is joined and not started twice", () => {
+  const tree = "d".repeat(40);
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const run = (status, conclusion, id) => ({
+    databaseId: id,
+    status,
+    conclusion,
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:55:00Z",
+    displayTitle: `Fork check ahead-x tree ${tree}`,
+  });
+  const cancelled = run("completed", "cancelled", 1);
+  const failed = run("completed", "failure", 2);
+  const queued = run("queued", "", 3);
+  assert.deepEqual(runsOfTree([cancelled, failed, queued], tree, now), {
+    passed: null,
+    going: queued,
+    failed,
+  });
+  assert.equal(runsOfTree([cancelled], tree, now).failed, null);
+});
+
+test("only ready entries under Open are in the next build", () => {
+  const entry = (pr, status) =>
+    `### #${pr} feat/x\n\n- status: ${status}\n- note: status: ready\n\n`;
+  const handoff = `# Handoff\n\n## Open\n\n${entry(12, "ready")}${entry(7, "ready")}${entry(9, "wip")}${entry(8, "blocked: ready soon")}## Merged\n\n${entry(3, "ready")}`;
+  assert.deepEqual(readyPrs(handoff), [7, 12]);
 });
 
 test("the times input keeps the longest files and stays under GitHub's limit", () => {

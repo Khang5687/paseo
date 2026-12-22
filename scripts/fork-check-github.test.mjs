@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { findCheckRun, findGreenRun, practiceMerge } from "./fork-check-github.mjs";
+import { findCheckRun, findTreeRuns, planNextBuild, practiceMerge } from "./fork-check-github.mjs";
 
 const stamp = "2026-12-20T162858Z";
 const dispatchedAt = Date.parse("2026-12-20T16:29:53Z");
@@ -86,8 +86,12 @@ test("when GitHub does not answer, no earlier pass is assumed", () => {
   const { runGh } = fakeGh([new Error("HTTP 502: Bad Gateway")]);
   const logs = [];
   const tree = "a".repeat(40);
-  assert.equal(findGreenRun({ repo: "o/r", tree, log: (line) => logs.push(line), runGh }), null);
-  assert.deepEqual(logs, ["could not look for an earlier pass: HTTP 502: Bad Gateway"]);
+  assert.deepEqual(findTreeRuns({ repo: "o/r", tree, log: (line) => logs.push(line), runGh }), {
+    passed: null,
+    going: null,
+    failed: null,
+  });
+  assert.deepEqual(logs, ["could not look for an earlier check: HTTP 502: Bad Gateway"]);
 });
 
 /** A repo with main and one branch per entry of `branches`, each changing files off main. */
@@ -146,4 +150,36 @@ test("a PR that conflicts is named and nothing is made", (t) => {
   const result = practiceMerge({ root, base: git("rev-parse", "main"), prs });
   assert.equal(result.sha, undefined);
   assert.match(result.conflict, /#2 does not merge: .*a\.txt/s);
+});
+
+test("the next build takes upstream first, skips what conflicts and what main has", (t) => {
+  const { root, git } = repoWithBranches(t, {
+    up: { "up.txt": "new upstream file" },
+    clash: { "a.txt": "UPSTREAM\n" },
+    one: { "a.txt": "ONE\n2\n3\n4\n5\n6\n7\n8\n" },
+    two: { "a.txt": "TWO\n2\n3\n4\n5\n6\n7\n8\n" },
+    three: { "c.txt": "c" },
+    done: { "a.txt": "1\n2\n3\n4\n5\n6\n7\nDONE\n" },
+  });
+  git("merge", "--quiet", "--no-ff", "done", "-m", "Merge #4: done");
+  const prs = ["one", "two", "three", "done"].map((branch, index) => ({
+    pr: index + 1,
+    title: branch,
+    head: git("rev-parse", branch),
+  }));
+  const base = git("rev-parse", "main");
+  const next = planNextBuild({ root, base, upstream: git("rev-parse", "up"), prs });
+  assert.deepEqual([next.included, next.left], [[1, 3], ["#2"]]);
+  for (const branch of ["up", "one", "three"])
+    git("merge", "--quiet", "--no-ff", "--no-edit", branch);
+  assert.equal(git("rev-parse", `${next.sha}^{tree}`), git("rev-parse", "HEAD^{tree}"));
+
+  const clash = planNextBuild({ root, base, upstream: git("rev-parse", "clash"), prs });
+  assert.deepEqual(
+    [clash.included, clash.left],
+    [
+      [1, 3],
+      ["upstream", "#2"],
+    ],
+  );
 });
