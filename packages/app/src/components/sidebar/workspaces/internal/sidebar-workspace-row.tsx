@@ -67,6 +67,7 @@ import {
   useSidebarRowShortcut,
   useSidebarWorkspaceEntry,
 } from "./model-provider";
+import { useIsNearRow } from "./near-rows-area";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
 import type { SidebarRowPlacement } from "./types";
 
@@ -94,7 +95,9 @@ export const SidebarWorkspaceRow = memo(function SidebarWorkspaceRow({
   dragHandleProps,
 }: SidebarWorkspaceRowProps) {
   const workspace = useSidebarWorkspaceEntry(row.key);
+  const isNear = useIsNearRow(row.key);
   if (!workspace) return null;
+  if (!isNear) return <View style={styles.farRow} />;
   return (
     <SidebarWorkspaceRowBound
       row={row}
@@ -595,6 +598,10 @@ function getSidebarWorkspaceRowStyle({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  farRow: {
+    height: density.rowHeight,
+    marginBottom: theme.spacing[0.5],
+  },
   workspaceRowContainer: {
     position: "relative",
   },

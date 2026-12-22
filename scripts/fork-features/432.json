@@ -1,0 +1,8 @@
+{
+  "pr": 432,
+  "title": "perf(app): build the sidebar's far rows after the first paint on web",
+  "tests": [
+    "packages/app/src/components/sidebar/workspaces/internal/near-rows.test.ts",
+    "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx"
+  ]
+}
