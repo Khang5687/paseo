@@ -104,7 +104,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
 }
 
 /** Hidden from agents, and the drafts hidden chats left for the owner (docs/hidden-chats.md). */
-function projectHiddenChat(
+export function projectHiddenChat(
   agent: Agent,
 ): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
   return {
@@ -114,7 +114,7 @@ function projectHiddenChat(
 }
 
 /** What the daemon reads out of the agent's replies and its to-do list. */
-function projectReplyLists(
+export function projectReplyLists(
   agent: Agent,
 ): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "runResults" | "todoProgress"> {
   return {
