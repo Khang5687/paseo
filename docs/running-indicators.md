@@ -1,10 +1,11 @@
 # Running indicators
 
-Three things animate for as long as an agent works: the six-dot loader in the turn footer
+Four things animate for as long as an agent works: the six-dot loader in the turn footer
 (`components/synced-loader`), the status ring on a running workspace or tab
-(`components/status-ring`), and the highlight that sweeps a running tool call's label
-(`components/label-shimmer`). A turn can run for an hour, so each of them must cost nothing on the
-thread that runs React.
+(`components/status-ring`), the highlight that sweeps a running tool call's label
+(`components/label-shimmer`), and the blue dot of a working project on the project strip
+(`components/sidebar/status-blink`, see [sidebar-project-strip.md](sidebar-project-strip.md)). A
+turn can run for an hour, so each of them must cost nothing on the thread that runs React.
 
 ## The rule
 
@@ -86,6 +87,7 @@ So an indicator moves in steps, and the step count is its frame rate:
 | Loader            | 6 per 950 ms                                           | 6               |
 | Status ring       | 27 per 900 ms (`STATUS_RING_STEPS`)                    | 30              |
 | Tool-call shimmer | 30 to 69 per pass, by label length (`getShimmerCycle`) | 30              |
+| Project dot blink | 42 per 1400 ms (`BLINK_STEPS`)                         | 30              |
 
 The ring is the one that matters most: it is on screen in the sidebar and the tab bar whenever any
 agent runs, including while you read an idle chat. Its steps are positions the smooth turn passes
@@ -94,10 +96,11 @@ on an Android emulator with one ring on screen, the app used 12–15% of a core 
 8–10% with 27 steps, and 6–7% with either 18 or 12, because the native driver's own tick is what is
 left.
 
-Two indicators only share frames when their steps turn over at the same instants. So the ring and
-the shimmer move on one grid of steps, `INDICATOR_STEP_MS` in `indicator-motion/steps.ts`: one step
-every 1000/30 ms, counted from one origin. A chat with a running tool call in view then draws 30
-frames a second for both. A shimmer whose steps fell between the ring's would hold the window at 60.
+Two indicators only share frames when their steps turn over at the same instants. So the ring, the
+blink and the shimmer move on one grid of steps, `INDICATOR_STEP_MS` in
+`indicator-motion/steps.ts`: one step every 1000/30 ms, counted from one origin. A chat with a
+running tool call in view then draws 30 frames a second for all of them. A shimmer whose steps fell
+between the ring's would hold the window at 60.
 
 - The shimmer's pass is a whole number of steps, the one closest to its smooth length. The pass
   changes by at most half a step, 17 ms in 1 to 2.3 seconds.
