@@ -178,15 +178,9 @@ Everything else is a short-lived work branch.
 4. Open the draft PR right away, before writing code, with a one-line body, and add your entry to the handoff file (see below). The PR list and `~/git/paseo-HANDOFF.md` are the registry of who is working on what; every agent checks both before cutting a branch.
 5. Work in a worktree, not in the main checkout, so parallel agents never share a working tree:
    ```bash
-   git worktree add ../paseo-<branch-slug> <branch>
+   node scripts/fork-worktree.mjs add <branch-slug> <branch> [<base>]
    ```
-   A fresh worktree has no `node_modules` or built `dist` declarations, and the pre-commit hook runs format + full typecheck. Bootstrap before the first commit:
-   ```bash
-   npm ci
-   NODE_OPTIONS=--max-old-space-size=6144 npm run build:server
-   npm run build:plugin && npm run build --workspace=@getpaseo/expo-two-way-audio
-   ```
-   Without it the hook fails on missing `oxfmt`/`tsgo`/`zod-aot` and then on `@getpaseo/*` module declarations. `build:server` runs out of memory at Node's default heap, and the app's typecheck needs the two-way-audio declarations.
+   It makes `../paseo-<branch-slug>` on that branch, creating the branch from `<base>` (default `upstream/main`) when it is new, with `node_modules`, built packages and typecheck state in place. Run nothing else before the first commit. Its `node_modules` files are shared with other worktrees and read-only; `docs/development.md` says how to try an edit in one.
    Each worktree has its own `.dev/paseo-home`; two dev daemons on the default port collide, so set `PASEO_LISTEN` or use the `/tmp/paseo-*-home` pattern when you need a daemon.
 
 ### While working
@@ -208,7 +202,7 @@ Everything else is a short-lived work branch.
    git merge --no-ff <branch> -m "Merge #N: <PR title>"
    ```
    The merge commit is what lets one change be reverted or cherry-picked later without touching the others.
-5. Keep the branch after merge. It is reused for the upstream PR. Its worktree is removed on merge (see Build it); recreate it with `git worktree add ../paseo-<slug> <branch>` when upstream asks for changes.
+5. Keep the branch after merge. It is reused for the upstream PR. Its worktree is removed on merge (see Build it); recreate it with `node scripts/fork-worktree.mjs add <slug> <branch>` when upstream asks for changes.
 6. If a branch conflicts with `main` because an earlier PR merged first, fix it on the branch (`git merge main`, resolve, push), never with a fix-up commit on `main`. Every line of a change stays inside its own PR.
 
 ### The handoff file
@@ -280,7 +274,7 @@ Give every agent the same shape of brief. One job, one branch, one PR:
 ```
 Task: <one sentence: what is broken or missing, and what done looks like>.
 Branch: <type>/<area>-<what>, cut from upstream/main (or "stacked on <branch>").
-Worktree: ../paseo-<slug>; if it does not exist yet, `git worktree add ../paseo-<slug> -b <branch> upstream/main`.
+Worktree: ../paseo-<slug>; if it does not exist yet, `node scripts/fork-worktree.mjs add <slug> <branch>` in the main checkout.
 Scope: only this. Note anything else you find in the PR body under "Seen but not fixed".
 Mobile: check the change in the web app at phone width (390×844), reached by tapping, and fill in the docs/qa.md platform table in the PR body.
 Done: draft PR against Khang5687/paseo main, body upstream-ready, marked ready for review. Do not merge.
@@ -289,7 +283,7 @@ Fork check: add scripts/fork-features/<PR number>.json (a single object: pr, tit
 Read CLAUDE.md "Fork workflow" first.
 ```
 
-Start each one as a subagent in your own workspace (or an existing workspace of this repo on the host that runs it), never in a new Paseo workspace: `create_workspace` and `detached` agents make a sidebar chat of their own, and only a main agent the owner asked for gets one. Create the branch and worktree before the agent starts, or let it run the `git worktree add` line itself; the brief names them. Five agents with five such briefs produce five independent PRs and five handoff entries. The integrator merges the ready ones on "build it", and the owner opens upstream PRs from the same branches later.
+Start each one as a subagent in your own workspace (or an existing workspace of this repo on the host that runs it), never in a new Paseo workspace: `create_workspace` and `detached` agents make a sidebar chat of their own, and only a main agent the owner asked for gets one. Create the branch and worktree before the agent starts, or let it run the `fork-worktree.mjs add` line itself; the brief names them. Five agents with five such briefs produce five independent PRs and five handoff entries. The integrator merges the ready ones on "build it", and the owner opens upstream PRs from the same branches later.
 
 ### Fork features and fork-check
 

@@ -4,7 +4,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { mentionedFiles } from "./fork-typecheck-affected.mjs";
+import { ALL, changedParts, Declaration, usesChanged } from "./fork-typecheck-names.mjs";
+import { mentionedFiles } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
 
 const scripts = import.meta.dirname;
@@ -56,22 +57,82 @@ test("files read or globbed outside the package decide whether it is checked aga
 });
 
 test("a declaration mentions only the imports its types need, and all of them when unsure", () => {
-  const references = ["/r/src/a.ts", "/r/src/b.web.tsx", "/r/src/c/index.ts", "/r/p/types/m.d.ts"];
-  const paths = [
-    ["@/*", ["/r/src/*"]],
-    ["@x/p/m", ["/r/p/types/m.d.ts"]],
-  ];
-  const mentioned = (text) => mentionedFiles({ text, file: "/r/src/f.ts", references, paths });
+  const references = ["src/a.ts", "src/b.web.tsx", "src/c/index.ts", "p/types/m.d.ts"];
+  const paths = { "@/*": ["src/*"], "@x/p/m": ["p/types/m.d.ts"] };
+  const mentioned = (text) => mentionedFiles({ text, file: "src/f.ts", references, paths });
   assert.deepEqual(mentioned('import type { A } from "./a";\nexport * from "react";'), [
-    "/r/src/a.ts",
+    "src/a.ts",
   ]);
-  assert.deepEqual(mentioned('export declare const x: import("@/b").B;'), ["/r/src/b.web.tsx"]);
+  assert.deepEqual(mentioned('export declare const x: import("@/b").B;'), ["src/b.web.tsx"]);
   assert.deepEqual(mentioned('import "@/c";\nimport { M } from "@x/p/m";'), [
-    "/r/src/c/index.ts",
-    "/r/p/types/m.d.ts",
+    "src/c/index.ts",
+    "p/types/m.d.ts",
   ]);
   assert.deepEqual(mentioned('import { Q } from "./gone";'), references);
   assert.deepEqual(mentioned("export {};"), []);
+});
+
+const changedBetween = (before, after) => {
+  const declaration = new Declaration(after);
+  const own = changedParts(new Declaration(before).parts, declaration.parts);
+  return [...declaration.spread(own)].sort();
+};
+
+test("a changed declaration changes the names made from it and no others", () => {
+  const file = (fields) =>
+    `/** Doc. */\ninterface Own {\n    ${fields}\n}\nexport declare const one: Own, two: number;\nexport type Far = typeof one;\nexport { Own as Renamed };\nexport default one;\n`;
+  assert.deepEqual(changedBetween(file("a: 1;"), file("a: 2;")), [
+    "Far",
+    "Own",
+    "Renamed",
+    "default",
+    "one",
+    "two",
+  ]);
+  const base = file("a: 1;");
+  assert.deepEqual(changedBetween(base, `${base}export declare function added(): void;\n`), [
+    "added",
+  ]);
+  assert.deepEqual(changedBetween(base, base), []);
+});
+
+test("a name whose import moved to another file counts as changed", () => {
+  const file = (from) => `import { A } from "${from}";\nexport type B = A;\nexport type C = 1;\n`;
+  assert.deepEqual(changedBetween(file("./x"), file("./y")), ["B"]);
+});
+
+test("a declaration this cannot read changes as a whole", () => {
+  assert.deepEqual(changedBetween("export = a;\n", "export = b;\n"), [ALL]);
+  assert.deepEqual(changedBetween('export * from "./a";\n', 'export * from "./b";\n'), [ALL]);
+});
+
+test("changed names pass through imports, renames and re-exports", () => {
+  const receive = (text, ...names) =>
+    [...new Declaration(text).receive((from) => new Set(from === "./m" ? names : []))].sort();
+  const renamed =
+    'import { A as Local, type Z } from "./m";\nexport type B = Local[];\nexport type C = Z;\n';
+  assert.deepEqual(receive(renamed, "A"), ["B", "Local"]);
+  assert.deepEqual(receive(renamed, "Local"), []);
+  assert.deepEqual(receive('export * from "./m";\n', "A", "default"), ["A"]);
+  assert.deepEqual(receive('export { A as B } from "./m";\n', "A"), ["B"]);
+  assert.deepEqual(receive('export * as M from "./m";\n', "A"), ["M"]);
+  assert.deepEqual(receive('export declare const x: import("./m").A;\n', "A"), ["x"]);
+  assert.deepEqual(receive('export declare const x: import("./m").A;\n', "B"), []);
+  assert.deepEqual(receive('export declare const x: typeof import("./m");\n', "B"), ["x"]);
+});
+
+test("a source file uses a changed name only when it imports it, or when that is unclear", () => {
+  const uses = (text) => usesChanged(text, (from) => new Set(from === "./m" ? ["A"] : []));
+  assert.equal(uses('import { A } from "./m";'), true);
+  assert.equal(uses('import {\n  type B, // A\n  C as A,\n} from "./m";'), false);
+  assert.equal(uses('import type { B } from "./m";\nimport { A } from "./n";'), false);
+  assert.equal(uses('import type * as M from "./m";'), true);
+  assert.equal(uses('import B, { A } from "./m";'), true);
+  assert.equal(uses('import B from "./m";'), false);
+  assert.equal(uses('export * from "./m";'), true);
+  assert.equal(uses('export { B } from "./m";'), false);
+  assert.equal(uses('const m = await import("./m");'), true);
+  assert.equal(uses('vi.mock(import("./m"));'), true);
 });
 
 /** A small repo laid out like this one, checked by the real script and the real tsgo. */
@@ -178,6 +239,22 @@ test("deleting a file and adding one are both noticed", (t) => {
   assert.equal(check().ok, true);
   rmSync(path.join(root, "packages/protocol/src/file.ts"));
   assert.match(check().output, /src\/load\.ts\(1,\d+\): error TS2307/);
+});
+
+test("the type of a private member is known where another file reads it", (t) => {
+  const { write, check } = createRepo(t);
+  const box = (type) =>
+    `export class Box {\n  private lid: ${type} = null as never;\n  open(lid: Box["lid"]) { this.lid = lid; }\n}\n`;
+  const use = 'import { Box } from "./box";\nexport const lid: { x: number } = new Box()["lid"];\n';
+  write("packages/app/src/box.ts", box("{ x: number }"));
+  write("packages/app/src/use.ts", use);
+  assert.equal(check().ok, true);
+  write("packages/app/src/use.ts", `${use}new Box().open({ x: 1 });\n`);
+  assert.equal(check().ok, true);
+  write("packages/app/src/box.ts", box("{ y: number }"));
+  assert.match(check().output, /src\/use\.ts\(2,\d+\): error TS2741/);
+  write("packages/app/src/box.ts", box("{ x: number }"));
+  assert.equal(check().ok, true);
 });
 
 test("declarations that cannot be written are not errors in a package that writes none", (t) => {

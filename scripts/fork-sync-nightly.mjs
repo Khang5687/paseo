@@ -16,7 +16,8 @@
 // ONE message to the Paseo manager (the unarchived agent labelled topic=paseo-manager), once
 // until the outcome changes, but only on the Sunday-night run (03:00 Monday) or when upstream
 // has a stable release fork main lacks; other nights only log (syncNotifyDecision). It never
-// starts an agent: the manager resolves it or asks the owner.
+// starts an agent: the manager resolves it or asks the owner. Last, whatever the sync said, it
+// refreshes the spare worktrees (fork-worktree.mjs).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -63,8 +64,11 @@ const systemctl = (...a) => spawnSync("systemctl", ["--user", ...a], { encoding:
 
 if (command === "install") install();
 else if (command === "uninstall") uninstall();
-else if (command === "run") process.exit(run());
-else {
+else if (command === "run") {
+  const code = run();
+  if (!args["dry-run"] && args["assume-exit"] === undefined) refreshSpares();
+  process.exit(code);
+} else {
   process.stderr.write(`unknown command ${command}; use run, install or uninstall\n`);
   process.exit(2);
 }
@@ -137,6 +141,15 @@ function run() {
   if (sent.status !== 0) return 1;
   writeFileSync(notifiedPath, `${code}\n`);
   return 0;
+}
+
+/** Tomorrow's new worktrees start from tonight's code. */
+function refreshSpares() {
+  const made = spawnSync("nice", ["-n", "19", "node", "scripts/fork-worktree.mjs", "spare"], {
+    cwd: mainCheckout,
+    stdio: "inherit",
+  });
+  log(`fork-worktree spare exit ${made.status}`);
 }
 
 /** The newest stable upstream release tag when pushed fork main is on an older version, else null. */

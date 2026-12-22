@@ -14,34 +14,23 @@
 // - A package is skipped only when the content of everything its last passing check read is
 //   unchanged: its own files, files it reads elsewhere in the repo, generated files, the lockfile
 //   and patches, and the declarations of the packages it depends on.
-// - Otherwise tsgo runs with its incremental state. In the two big packages
-//   fork-typecheck-affected.mjs picks the files a type change can reach.
-// - A package others depend on also writes its declarations, and dependents read those instead of
-//   dist/. A type change in packages/protocol therefore reaches packages/app without a build. A
-//   change that leaves the declarations alone stops there.
+// - Otherwise fork-typecheck-program.mjs checks the files the change can reach.
+// - Dependents read a package's fresh declarations instead of dist/. A type change in
+//   packages/protocol therefore reaches packages/app without a build. A change that leaves the
+//   declarations alone stops there.
 //
-// Memory: packages run one at a time. A check of a big package that starts from nothing waits its
-// turn in `heavy` (the Omen's one-at-a-time queue for big jobs); one that turns out big is stopped
-// and restarted there.
+// Memory: packages run one at a time, and a big package's first check, the only big job left, waits
+// its turn in `heavy` (the Omen's one-at-a-time queue for big jobs).
 //
 // State is in <package>/.dev/typecheck (git-ignored, no absolute paths, so scripts/fork-worktree.mjs
 // can copy it to a new worktree). Deleting it is always safe.
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseArgs, promisify } from "node:util";
 import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
-import { Program } from "./fork-typecheck-affected.mjs";
+import { contentId, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const STATE_DIR = ".dev/typecheck";
@@ -49,8 +38,6 @@ const STATE_DIR = ".dev/typecheck";
 const SHARED_INPUTS = [
   "package-lock.json",
   "patches/",
-  "scripts/fork-typecheck-affected.mjs",
-  "scripts/fork-typecheck.mjs",
   "scripts/postinstall-patches.mjs",
   "tsconfig.base.json",
   "tsconfig.json",
@@ -58,20 +45,16 @@ const SHARED_INPUTS = [
 // Two checkers beat the default four on a busy 12-core machine (36 s against 45 s for a cold app
 // check) and use 1.2 GB less, because each checker holds its own copy of the types.
 const CHECKERS = "2";
-// Packages whose full check passes 2 GB.
+// Packages whose first check passes 2 GB.
 const BIG = new Set(["packages/app", "packages/server"]);
-// Loading the app and checking a few files takes 1.6 GB; checking all of it takes 5 GB.
-const MAX_LIGHT_KB = 2.5 * 1024 * 1024;
-// How many files a type change reached are checked per tsgo run, which keeps a run under that.
-const BATCH_FILES = 250;
+
+// Code generators whose result depends only on what one file imports and on the package's scripts.
+// Any other command of a typecheck script runs every time its package is checked.
+const GENERATOR_ENTRIES = {
+  "node scripts/generate-validation-aot.mjs": "src/validation/ws-outbound-envelope.ts",
+};
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
-/** In one step: a stopped run must not leave half a file. */
-function writeJson(file, value) {
-  writeFileSync(`${file}.partial`, JSON.stringify(value));
-  renameSync(`${file}.partial`, file);
-}
-const posix = (file) => file.split(path.sep).join("/");
 
 /**
  * The typecheck of one package as steps: `{ config }` for a tsgo run, `{ command }` for anything
@@ -137,52 +120,34 @@ export function loadPackages(root) {
   return ordered;
 }
 
+const execFileAsync = promisify(execFile);
+
 /** Path to content id for every file git sees: tracked, edited or new, and not ignored. */
-function visibleFiles(root) {
-  const git = (...args) => {
-    const result = spawnSync("git", args, { cwd: root, maxBuffer: 256 * 1024 * 1024 });
-    if (result.status !== 0) throw new Error(`git ${args[0]} failed:\n${result.stderr}`);
-    return result.stdout.toString("utf8").split("\0").filter(Boolean);
+async function visibleFiles(root) {
+  const list = async (...args) => {
+    const { stdout } = await execFileAsync("git", ["ls-files", "-z", ...args], {
+      cwd: root,
+      maxBuffer: 256 * 1024 * 1024,
+    });
+    return stdout.split("\0").filter(Boolean);
   };
+  // Three at once: `-m -o` in one takes git longer than both alone.
+  const [tracked, edited, untracked] = await Promise.all([
+    list("-s"),
+    list("-m"),
+    list("-o", "--exclude-standard"),
+  ]);
   const files = new Map();
-  for (const line of git("ls-files", "-s", "-z")) {
+  for (const line of tracked) {
     const tab = line.indexOf("\t");
     files.set(line.slice(tab + 1), line.slice(7, tab));
   }
-  for (const file of git("ls-files", "-z", "-m", "-o", "--exclude-standard")) {
+  for (const file of [...edited, ...untracked]) {
     const id = contentId(path.join(root, file));
     if (id === null) files.delete(file);
     else files.set(file, id);
   }
   return files;
-}
-
-/** Git's own id for a file's content, so staging or committing a file does not change it. */
-function contentId(file) {
-  try {
-    const content = readFileSync(file);
-    return createHash("sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "EISDIR") return null;
-    throw error;
-  }
-}
-
-function listFiles(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => path.join(entry.parentPath, entry.name))
-    .sort();
-}
-
-/** One id for a set of declarations. */
-function typesId(dir) {
-  const hash = createHash("sha1");
-  for (const file of listFiles(dir)) {
-    hash.update(`${posix(path.relative(dir, file))}\0`).update(readFileSync(file));
-  }
-  return hash.digest("hex");
 }
 
 /**
@@ -212,27 +177,24 @@ export function outsideInputs({ programFiles, includes, packageDir, isVisible })
   return { prefixes: [...prefixes].sort(), files: [...files].sort() };
 }
 
-/**
- * Resident memory of a process, or 0 where /proc is missing (the Mac, which has no `heavy`). The
- * tsgo command replaces itself with the real binary, so its process id is the one to watch.
- */
-function residentKb(pid) {
-  try {
-    return Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync(`/proc/${pid}/status`, "utf8"))?.[1] ?? 0);
-  } catch {
-    return 0;
-  }
-}
-
 class Checker {
-  constructor(root, packages, { force, light }) {
+  constructor(root, files, packages, { force, light }) {
     this.root = root;
     this.packages = packages;
     this.force = force;
     this.light = light;
-    this.files = visibleFiles(root);
-    this.tsgo = path.join(root, "node_modules/.bin/tsgo");
-    this.hasHeavy = spawnSync("sh", ["-c", "command -v heavy"]).status === 0;
+    this.files = files;
+    this.fileNames = createHash("sha1")
+      .update([...this.files.keys()].join("\0"))
+      .digest("hex");
+    this.bin = path.join(root, "node_modules/.bin");
+    // The compiler itself: the script in .bin only finds it, and takes a Node start to do so.
+    const native = `node_modules/@typescript/native-preview-${process.platform}-${process.arch}`;
+    this.tsgo = [path.join(root, native, "lib/tsgo"), path.join(this.bin, "tsgo")].find(existsSync);
+    // A worktree of a branch without this script is checked with another checkout's.
+    this.scriptId = ["fork-typecheck.mjs", "fork-typecheck-program.mjs", "fork-typecheck-names.mjs"]
+      .map((name) => contentId(path.join(import.meta.dirname, name)))
+      .join();
   }
 
   statePath(pkg, ...rest) {
@@ -241,7 +203,7 @@ class Checker {
 
   /** Everything the package's last check read, as one hash. */
   inputKey(pkg, { prefixes, files }) {
-    const hash = createHash("sha256");
+    const hash = createHash("sha256").update(this.scriptId);
     const owned = [...SHARED_INPUTS, `${pkg.dir}/`, ...prefixes];
     for (const [file, id] of this.files) {
       if (owned.some((input) => (input.endsWith("/") ? file.startsWith(input) : file === input))) {
@@ -253,225 +215,107 @@ class Checker {
     return hash.digest("hex");
   }
 
-  /**
-   * Writes the config tsgo runs with: the package's own, plus incremental state and `paths` that
-   * send imports of other workspaces to their fresh declarations instead of dist/.
-   */
-  writeConfig(pkg, config, emits) {
-    const slug = path.basename(config, ".json");
-    const dir = this.statePath(pkg);
-    const relative = (file) => posix(path.relative(dir, file)).replace(/^(?!\.)/, "./");
-    const packageDir = path.join(this.root, pkg.dir);
-    const configPath = path.join(packageDir, config);
-    const shown = spawnSync(this.tsgo, ["-p", configPath, "--showConfig"], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-    if (shown.status !== 0) throw new Error(`${pkg.dir}/${config}: ${shown.stdout}${shown.stderr}`);
-    const { compilerOptions: options, include = [] } = JSON.parse(shown.stdout);
-    // The app reads sources of other packages, so its files only share the repo as a root.
-    const rootDir = pkg.isDependency
-      ? path.resolve(packageDir, options.rootDir ?? "src")
-      : this.root;
-
-    const paths = {};
-    for (const [specifier, targets] of Object.entries(options.paths ?? {})) {
-      paths[specifier] = targets.map((target) => path.resolve(packageDir, target));
-    }
-    for (const dep of [...pkg.deps, ...(pkg.isDependency && !emits ? [pkg] : [])]) {
-      for (const [specifier, file] of Object.entries(dep.typePaths)) {
-        paths[specifier] = [path.join(this.root, file)];
+  /** What a generator read and wrote, as one hash. */
+  generatorKey(pkg, files) {
+    const hash = createHash("sha256");
+    const owned = [...SHARED_INPUTS, `${pkg.dir}/scripts/`, `${pkg.dir}/package.json`];
+    for (const [file, id] of this.files) {
+      if (owned.some((input) => (input.endsWith("/") ? file.startsWith(input) : file === input))) {
+        hash.update(`${file}\0${id}\0`);
       }
     }
-
-    if (emits && pkg.isDependency) {
-      const outDir = path.resolve(packageDir, options.outDir ?? "dist");
-      // Where the file dist/<x>.d.ts of this package is written instead.
-      const base = path.join(dir, "types", path.relative(rootDir, path.join(packageDir, "src")));
-      pkg.typePaths = Object.fromEntries(
-        Object.entries(exportedTypes(pkg.manifest)).map(([specifier, file]) => {
-          const written = path.join(base, path.relative(outDir, path.resolve(packageDir, file)));
-          return [specifier, posix(path.relative(this.root, written))];
-        }),
-      );
+    for (const file of files) {
+      hash.update(`${file}\0${this.files.get(file) ?? contentId(path.join(this.root, file))}\0`);
     }
-    const content = {
-      extends: relative(configPath),
-      compilerOptions: {
-        paths: Object.fromEntries(
-          Object.entries(paths).map(([specifier, targets]) => [specifier, targets.map(relative)]),
-        ),
-        incremental: true,
-        tsBuildInfoFile: `./${slug}.tsbuildinfo`,
-        ...(emits
-          ? {
-              noEmit: false,
-              declaration: true,
-              emitDeclarationOnly: true,
-              declarationMap: false,
-              outDir: "./types",
-              rootDir: relative(rootDir),
-              assumeChangesOnlyAffectDirectDependencies: BIG.has(pkg.dir),
-            }
-          : { noEmit: true }),
-      },
-    };
-    const file = path.join(dir, `${slug}.json`);
-    writeFileSync(file, `${JSON.stringify(content, null, 2)}\n`);
-    return {
-      file,
-      include,
-      paths,
-      rootDir,
-      buildInfo: path.join(dir, `${slug}.tsbuildinfo`),
-      reportsDeclarationErrors: options.declaration === true,
-    };
+    return hash.digest("hex");
   }
 
-  /** Runs a command in the package; stops it past `maxKb` of memory and says so with `tooBig`. */
-  run(pkg, command, args, { shell = false, maxKb = Infinity } = {}) {
+  /** One config of a package. Imports of other workspaces go to their fresh declarations. */
+  typeProgram(pkg, config) {
+    const otherPaths = {};
+    // A second config of a package reads the declarations its first one wrote.
+    for (const dep of [...pkg.deps, ...(pkg.typePaths ? [pkg] : [])]) {
+      for (const [specifier, file] of Object.entries(dep.typePaths)) otherPaths[specifier] = [file];
+    }
+    const settings = createHash("sha1").update(this.scriptId).update(JSON.stringify(otherPaths));
+    for (const [file, id] of this.files) {
+      const isSetting =
+        SHARED_INPUTS.some((input) =>
+          input.endsWith("/") ? file.startsWith(input) : file === input,
+        ) ||
+        (path.posix.dirname(file) === pkg.dir &&
+          /^(package|tsconfig.*)\.json$/.test(path.basename(file)));
+      if (isSetting) settings.update(`${file}\0${id}\0`);
+    }
+    return new TypeProgram({
+      root: this.root,
+      packageDir: pkg.dir,
+      config,
+      stateDir: `${pkg.dir}/${STATE_DIR}/${path.basename(config, ".json")}`,
+      otherPaths,
+      otherTypesId: [...pkg.deps].map((dep) => dep.typesId).join(),
+      configKey: settings.digest("hex"),
+      idOf: (file) => this.files.get(file) ?? contentId(path.join(this.root, file)),
+      runTsgo: (args, options) => this.runTsgo(pkg, args, options),
+      showTsgoConfig: (file) => {
+        const shown = spawnSync(this.tsgo, ["-p", file, "--showConfig"], {
+          encoding: "utf8",
+          maxBuffer: 64 * 1024 * 1024,
+        });
+        if (shown.status !== 0) throw new Error(`${file}: ${shown.stdout}${shown.stderr}`);
+        return shown.stdout;
+      },
+    });
+  }
+
+  /** Runs a command in the package. */
+  run(pkg, command, args, { shell = false } = {}) {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd: path.join(this.root, pkg.dir),
         env: {
           ...process.env,
-          PATH: `${path.dirname(this.tsgo)}${path.delimiter}${process.env.PATH}`,
+          PATH: `${this.bin}${path.delimiter}${process.env.PATH}`,
         },
         stdio: ["ignore", "pipe", "pipe"],
         shell,
       });
       let output = "";
-      let tooBig = false;
-      const watch =
-        maxKb < Infinity
-          ? setInterval(() => {
-              if (residentKb(child.pid) <= maxKb) return;
-              tooBig = true;
-              child.kill("SIGKILL");
-            }, 50)
-          : undefined;
       const collect = (chunk) => (output += chunk);
       child.stdout.on("data", collect);
       child.stderr.on("data", collect);
       child.on("error", reject);
-      child.on("close", (code) => {
-        clearInterval(watch);
-        resolve({ ok: code === 0, output, tooBig });
-      });
+      child.on("close", (code) => resolve({ ok: code === 0, output }));
     });
   }
 
-  /** One tsgo run. A big package's full check goes through `heavy`, where that exists. */
-  async runTsgo(pkg, config) {
-    const args = ["-p", config.file, "--checkers", CHECKERS];
-    const queue = this.hasHeavy && process.env.HEAVY_HELD !== "1";
-    if (!BIG.has(pkg.dir) || !(queue || this.light)) return this.run(pkg, this.tsgo, args);
-    if (existsSync(config.buildInfo)) {
-      // tsgo saves its state when it ends, so a stopped run leaves the old state to start from.
-      const result = await this.run(pkg, this.tsgo, args, { maxKb: MAX_LIGHT_KB });
-      if (!result.tooBig) return result;
-    }
+  /** One tsgo run. A big package's first check goes through `heavy`, where that exists. */
+  runTsgo(pkg, args, { whole }) {
+    const command = [this.tsgo, ...args, "--checkers", CHECKERS];
+    if (!whole || !BIG.has(pkg.dir)) return this.run(pkg, command[0], command.slice(1));
     if (this.light) {
       return {
         ok: false,
         output: "NOT CHECKED: too big for --light; GitHub's check has to answer.",
       };
     }
-    console.log(`${pkg.dir}: big check, up to 5 GB; waiting for a turn in \`heavy\``);
-    return this.run(pkg, "heavy", [this.tsgo, ...args]);
-  }
-
-  /** The program tsgo saved last. */
-  program(pkg, config) {
-    const types = this.statePath(pkg, "types");
-    return new Program({
-      buildInfo: config.buildInfo,
-      paths: config.paths,
-      declarationOf: (file) => {
-        const inside = path.relative(config.rootDir, file);
-        if (inside.startsWith("..") || !/(?<!\.d)\.[cm]?[jt]sx?$/.test(file)) return null;
-        return path.join(types, inside.replace(/\.([cm]?)[jt]sx?$/, ".d.$1ts"));
-      },
-    });
-  }
-
-  /**
-   * Checks a big package's changed files, then the files their changed types reach, a batch at a
-   * time, until nothing new changes. `affected.json` holds the declarations as last seen and the
-   * files still to check because of them. It is written after tsgo saved its state and before a
-   * batch starts, so a stopped run goes on where it was and never forgets a file.
-   */
-  async checkAffected(pkg, config) {
-    const progressFile = this.statePath(pkg, "affected.json");
-    if (!existsSync(progressFile)) rmSync(config.buildInfo, { force: true });
-    const relative = (shapes) =>
-      Object.fromEntries(
-        Object.entries(shapes).map(([file, id]) => [posix(path.relative(this.root, file)), id]),
-      );
-    const progress = existsSync(progressFile) ? readJson(progressFile) : null;
-    let seen = progress?.shapes ?? null;
-    const pending = new Set(progress?.pending);
-    let batch = [];
-    for (;;) {
-      const result = await this.runTsgo(pkg, config);
-      // Killed, crashed or not started: it checked nothing, so nothing is done.
-      if (!result.ok && !/error TS\d+/.test(result.output)) return result;
-      if (!existsSync(config.buildInfo)) return result;
-      const program = this.program(pkg, config);
-      const shapes = relative(program.shapes());
-      for (const file of batch) pending.delete(file);
-      const changed = Object.keys(shapes).filter(
-        (file) => seen !== null && seen[file] !== shapes[file],
-      );
-      if (changed.length > 0) {
-        const affected = program.affectedBy(changed.map((file) => path.join(this.root, file)));
-        for (const file of affected) pending.add(posix(path.relative(this.root, file)));
-      }
-      seen = shapes;
-      writeJson(progressFile, { shapes, pending: [...pending] });
-      // A pending file can be gone since the run that listed it.
-      const known = [...pending].filter((file) => program.ids.has(path.join(this.root, file)));
-      if (known.length === 0) {
-        return config.reportsDeclarationErrors
-          ? result
-          : this.withoutDeclarationErrors(pkg, result, program);
-      }
-      batch = known.slice(0, BATCH_FILES);
-      const unchecked = program.withUnchecked(batch.map((file) => path.join(this.root, file)));
-      writeJson(config.buildInfo, unchecked);
+    const hasHeavy = spawnSync("sh", ["-c", "command -v heavy"]).status === 0;
+    if (!hasHeavy || process.env.HEAVY_HELD === "1") {
+      return this.run(pkg, command[0], command.slice(1));
     }
+    console.log(`${pkg.dir}: first check, up to 5 GB; waiting for a turn in \`heavy\``);
+    return this.run(pkg, "heavy", command);
   }
 
-  /** Drops errors the package's own check does not report, because it writes no declarations. */
-  withoutDeclarationErrors(pkg, { ok, output }, program) {
-    const kept = [];
-    let dropping = false;
-    for (const line of output.split("\n")) {
-      const error = /^(.+)\(\d+,\d+\): error TS(\d+):/.exec(line);
-      if (error) {
-        const file = path.resolve(this.root, pkg.dir, error[1]);
-        dropping = program.isDeclarationError(file, error[2]);
-      } else if (!line.startsWith(" ")) {
-        dropping = false;
-      }
-      if (!dropping && line.trim() !== "") kept.push(line);
-    }
-    return { ok: ok || kept.length === 0, output: kept.join("\n") };
-  }
-
-  /** Deletes declarations whose source file is gone, so an import of it fails. */
-  pruneTypes(pkg, rootDir) {
-    const types = this.statePath(pkg, "types");
-    for (const file of listFiles(types)) {
-      const source = path.join(rootDir, path.relative(types, file)).replace(/\.d\.[cm]?ts$/, "");
-      if (
-        ![".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"].some((ext) =>
-          existsSync(source + ext),
-        )
-      ) {
-        unlinkSync(file);
-      }
-    }
+  /** Where each export of the package has its fresh declaration. */
+  typePaths(pkg, { stateDir, state }) {
+    if (!state) return {};
+    return Object.fromEntries(
+      Object.entries(exportedTypes(pkg.manifest)).map(([specifier, file]) => {
+        const inside = path.posix.relative(state.config.outDir, path.posix.join(pkg.dir, file));
+        return [specifier, path.posix.join(stateDir, "types", pkg.dir, "src", inside)];
+      }),
+    );
   }
 
   async check(pkg) {
@@ -489,52 +333,67 @@ class Checker {
     mkdirSync(this.statePath(pkg), { recursive: true });
     writeJson(stateFile, { ...saved, key: null });
 
-    const emits = pkg.isDependency || BIG.has(pkg.dir);
-    const emittingStep = emits ? pkg.steps.find((step) => step.config) : null;
+    const { ok, output, state } = await this.runSteps(pkg, saved);
+    if (ok) state.key = this.inputKey(pkg, state);
+    writeJson(stateFile, state);
+    return { pkg, ok, output, seconds: (Date.now() - started) / 1000 };
+  }
+
+  /** A step that is not tsgo. A generator is skipped when all it read and wrote is as it was. */
+  async runCommand(pkg, command, last) {
+    if (last && last.key === this.generatorKey(pkg, last.files)) {
+      return { ok: true, output: "", generated: last.files };
+    }
+    const result = await this.run(pkg, command, [], { shell: true });
+    if (!result.ok) return result;
+    // It worked: its chatter is not an error report.
+    return { ok: true, output: "", generated: GENERATOR_ENTRIES[command] ? [] : undefined };
+  }
+
+  /** Runs what a package's typecheck script says; `state` is what the next check wants to know. */
+  async runSteps(pkg, saved) {
     let ok = true;
     let output = "";
     const programFiles = new Set();
     const includes = [];
+    const generated = new Map();
     for (const step of pkg.steps) {
       let result;
       if (step.command) {
-        result = await this.run(pkg, step.command, [], { shell: true });
-        // It worked: its chatter is not an error report.
-        if (result.ok) result.output = "";
+        result = await this.runCommand(pkg, step.command, saved?.generators?.[step.command]);
+        if (result.generated) generated.set(step.command, result.generated);
       } else {
-        const config = this.writeConfig(pkg, step.config, step === emittingStep);
-        includes.push(...config.include);
-        const affected = step === emittingStep && BIG.has(pkg.dir);
-        if (step === emittingStep) this.pruneTypes(pkg, config.rootDir);
-        result = await (affected ? this.checkAffected(pkg, config) : this.runTsgo(pkg, config));
-        if (existsSync(config.buildInfo)) {
-          // A config that matches no files leaves a state without any.
-          for (const name of readJson(config.buildInfo).fileNames ?? []) {
-            const file = path.resolve(path.dirname(config.buildInfo), name);
-            programFiles.add(posix(path.relative(this.root, file)));
-          }
+        const program = this.typeProgram(pkg, step.config);
+        result = await program.check(this.fileNames);
+        includes.push(...(program.state?.config.include ?? []));
+        for (const file of program.programFiles) programFiles.add(file);
+        for (const command of generated.keys()) {
+          const entry = path.posix.join(pkg.dir, GENERATOR_ENTRIES[command]);
+          if (program.state?.files[entry]) generated.set(command, program.importsOf([entry]));
+        }
+        if (!pkg.typePaths) {
+          pkg.typePaths = this.typePaths(pkg, program);
+          if (pkg.isDependency) pkg.typesId = program.typesId;
         }
       }
       ok &&= result.ok;
       output += result.output;
     }
 
-    const state = {
-      key: null,
-      ...outsideInputs({
-        programFiles,
-        includes,
-        packageDir: pkg.dir,
-        isVisible: (file) => this.files.has(file),
-      }),
-    };
-    if (pkg.isDependency) {
-      pkg.typesId = typesId(this.statePath(pkg, "types"));
-      Object.assign(state, { typesId: pkg.typesId, typePaths: pkg.typePaths });
+    const outside = outsideInputs({
+      programFiles,
+      includes,
+      packageDir: pkg.dir,
+      isVisible: (file) => this.files.has(file),
+    });
+    const generators = {};
+    for (const [command, imported] of generated) {
+      if (imported.length === 0) continue;
+      const files = [...new Set([...imported, ...outside.files])];
+      generators[command] = { files, key: this.generatorKey(pkg, files) };
     }
-    if (ok) state.key = this.inputKey(pkg, state);
-    writeJson(stateFile, state);
-    return { pkg, ok, output, seconds: (Date.now() - started) / 1000 };
+    const { typesId, typePaths } = pkg;
+    return { ok, output, state: { key: null, ...outside, generators, typesId, typePaths } };
   }
 
   async checkAll() {
@@ -566,7 +425,12 @@ async function main() {
   const started = Date.now();
   mkdirSync(path.join(root, STATE_DIR), { recursive: true });
   const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log);
-  const results = await new Checker(root, loadPackages(root), options).checkAll();
+  const results = await new Checker(
+    root,
+    await visibleFiles(root),
+    loadPackages(root),
+    options,
+  ).checkAll();
   release();
   const failed = results.filter((result) => !result.ok).map((result) => result.pkg.dir);
   const skipped = results.filter((result) => result.skipped).length;
