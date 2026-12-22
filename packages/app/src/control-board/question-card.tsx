@@ -106,7 +106,7 @@ export function BoardQuestionCard({
   question: AgentOpenQuestion;
   answer: AgentQuestionAnswer | undefined;
   /** On a phone on its side: a compact card with its keys on one row. */
-  low: boolean;
+  low?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const isNarrow = useIsCompactFormFactor() && !low;
