@@ -27,12 +27,53 @@ on:
         required: false
         default: ""
         type: string
+      test:
+        description: "app test files to run on the commit instead of the timing"
+        required: false
+        default: ""
+        type: string
 permissions:
   contents: read
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
+  test:
+    if: inputs.test != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - working-directory: packages/app
+        env:
+          TEST: ${{ inputs.test }}
+          EXTRA: ${{ inputs.extra }}
+        run: |
+          npx playwright install chromium
+          mkdir -p /tmp/out
+          npx vitest run $TEST $EXTRA 2>&1 | tee /tmp/out/table.md
+          exit "${PIPESTATUS[0]}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test
+          path: /tmp/out
+          retention-days: 7
   lab:
+    if: inputs.test == ''
     name: ${{ matrix.size }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
