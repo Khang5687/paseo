@@ -1,0 +1,9 @@
+{
+  "pr": 420,
+  "title": "run the fork check in a fraction of the time",
+  "tests": [
+    "scripts/fork-build-lib.test.mjs",
+    "scripts/fork-check-github.test.mjs",
+    "scripts/fork-lib.test.mjs"
+  ]
+}

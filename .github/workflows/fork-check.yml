@@ -52,25 +52,25 @@ jobs:
       matrix:
         job:
           - static
-          - unit 1/5
-          - unit 2/5
-          - unit 3/5
-          - unit 4/5
-          - unit 5/5
-          - e2e 1/14
-          - e2e 2/14
-          - e2e 3/14
-          - e2e 4/14
-          - e2e 5/14
-          - e2e 6/14
-          - e2e 7/14
-          - e2e 8/14
-          - e2e 9/14
-          - e2e 10/14
-          - e2e 11/14
-          - e2e 12/14
-          - e2e 13/14
-          - e2e 14/14
+          - unit 1/6
+          - unit 2/6
+          - unit 3/6
+          - unit 4/6
+          - unit 5/6
+          - unit 6/6
+          - e2e 1/13
+          - e2e 2/13
+          - e2e 3/13
+          - e2e 4/13
+          - e2e 5/13
+          - e2e 6/13
+          - e2e 7/13
+          - e2e 8/13
+          - e2e 9/13
+          - e2e 10/13
+          - e2e 11/13
+          - e2e 12/13
+          - e2e 13/13
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,7 +104,6 @@ jobs:
             echo "::error::This commit has no fork-prepare --keys: check it merged with fork main (node scripts/fork-check-github.mjs --pr <N>)"
             exit 1
           }
-          echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
 
       - name: Restore node_modules
         id: modules
@@ -129,9 +128,47 @@ jobs:
             packages/protocol/src/generated
           key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
-      # Installs and builds what the caches did not bring; with both, it does nothing.
-      - name: Install and build
+      - name: Install what the cache did not bring
+        if: steps.modules.outputs.cache-hit != 'true'
         run: node scripts/fork-prepare.mjs
+
+      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
+      - name: Restore Metro cache
+        if: startsWith(matrix.job, 'e2e')
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+
+      # Side by side, since each mostly waits: the package builds when a source changed; the web app,
+      # exported as upstream's CI does it, so no spec waits for Metro; Chromium for the browser tests
+      # and specs; and the agent CLIs, which the provider tests resolve for real.
+      - name: Build, export, Chromium and agent CLIs
+        run: |
+          if [[ "$JOB" != static ]]; then
+            (cd packages/app && npx playwright install chromium) &
+            chromium=$!
+            node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai &
+            clis=$!
+          fi
+          node scripts/fork-prepare.mjs
+          if [[ "$JOB" == e2e* ]]; then
+            (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
+          fi
+          if [[ "$JOB" != static ]]; then
+            wait "$chromium"
+            wait "$clis"
+          fi
+        env:
+          JOB: ${{ matrix.job }}
+
+      - name: Save Metro cache
+        if: startsWith(matrix.job, 'e2e 1/')
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
 
       # One job saves each cache. The native libraries of the phone apps go first: a third of the
       # size, and no check here reads them.
@@ -159,41 +196,6 @@ jobs:
           path: *built
           key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
-      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
-      - name: Restore Metro cache
-        id: metro
-        if: startsWith(matrix.job, 'e2e')
-        uses: actions/cache/restore@v4
-        with:
-          path: /tmp/metro-cache
-          key: fork-check-metro-${{ steps.keys.outputs.install }}-${{ steps.keys.outputs.week }}
-          restore-keys: fork-check-metro-
-
-      # The provider unit tests resolve the real CLIs (Claude binary resolution, Claude restart), and
-      # the browser tests and specs need Chromium.
-      - name: Install agent CLIs and Chromium
-        if: matrix.job != 'static'
-        run: |
-          (cd packages/app && npx playwright install chromium) &
-          browser=$!
-          node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai
-          wait "$browser"
-
-      # The specs run against an exported app, as upstream's CI does: no Metro to warm up or feed.
-      - name: Export the web app
-        if: startsWith(matrix.job, 'e2e')
-        working-directory: packages/app
-        run: npx expo export --platform web
-        env:
-          PASEO_WEB_PROFILING: "1"
-
-      - name: Save Metro cache
-        if: startsWith(matrix.job, 'e2e 1/') && steps.metro.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/metro-cache
-          key: fork-check-metro-${{ steps.keys.outputs.install }}-${{ steps.keys.outputs.week }}
-
       - name: Check
         run: |
           mkdir -p fork-check-results
@@ -203,6 +205,7 @@ jobs:
           FORK_CHECK_TIMES: ${{ inputs.times }}
           E2E_WEB_DIST_DIR: packages/app/dist
           E2E_WORKERS: "3"
+          NODE_COMPILE_CACHE: /tmp/node-compile-cache
 
       - name: Name the artifacts
         id: name

@@ -289,6 +289,9 @@ async function e2eStep({ reserveGb }) {
       "test",
       "--project=browser",
       "--retries=1",
+      // A few spec files hold minutes of tests; kept on one worker, the longest would set the time
+      // of the whole check while the job's other workers sit idle.
+      ...(job === null ? [] : ["--fully-parallel"]),
       // list streams each spec to the log as it finishes; json is what the verdicts read.
       "--reporter=list,json",
       ...specs.map((spec) => path.relative("packages/app", spec)),
