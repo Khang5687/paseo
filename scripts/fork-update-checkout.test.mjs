@@ -78,7 +78,8 @@ function pushSecondCommit(ctx) {
 
 function runInstall(ctx) {
   return spawnSync("bash", [path.join(ctx.main, "scripts", "fork-update.sh"), "--install"], {
-    cwd: ctx.main,
+    // Outside any repository: the script finds its checkout from its own path.
+    cwd: ctx.root,
     encoding: "utf8",
     env: {
       ...gitEnv,
