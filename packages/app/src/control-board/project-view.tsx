@@ -7,11 +7,11 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import type { SidebarProjectEntry } from "@/hooks/sidebar-workspaces-view-model";
 import type { NeedsYouChat } from "@/needs-you/model";
 import { useOpenProjectPage } from "@/project-page/open";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { formatElapsed, type WorkingChat } from "./model";
+import { openFullChat } from "./open";
 import { Engraved, HostChip, Lamp, Readout, type LampTone } from "./parts";
 import { focusBoardChat } from "./place-store";
 import type { BoardProjectChats } from "./projects";
@@ -104,7 +104,7 @@ function NeedYouRow({ chat, hostLabel }: { chat: NeedsYouChat; hostLabel: string
 
 function WorkingRow({ chat, hostLabel }: { chat: WorkingChat; hostLabel: string }) {
   const handlePress = useCallback(
-    () => navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId }),
+    () => openFullChat({ serverId: chat.serverId, workspaceId: chat.workspaceId }),
     [chat.serverId, chat.workspaceId],
   );
   return (

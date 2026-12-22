@@ -658,6 +658,7 @@ const UNAVAILABLE_SURFACE: ConversationSurface = {
   id: "unavailable-switch-test",
   composer: null,
   isActive: true,
+  readsAgent: true,
   claimFocus: () => {},
 };
 

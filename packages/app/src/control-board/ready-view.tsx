@@ -7,13 +7,14 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
 import { useFetchQuery } from "@/data/query";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { formatElapsed } from "./model";
+import { openFullChat } from "./open";
 import { HostChip, Lamp, Readout } from "./parts";
 import {
+  openListedChat,
   saveBoardReply,
   setReadyExpanded,
   setReplying,
@@ -21,7 +22,13 @@ import {
   type ReadyFilter,
 } from "./place-store";
 import { ReadyPictureKey } from "./markup-pad";
-import { createReadyActions, lastReplyText, listReadyChats, type ReadyChat } from "./ready";
+import {
+  createReadyActions,
+  findChatAgentId,
+  lastReplyText,
+  listReadyChats,
+  type ReadyChat,
+} from "./ready";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
 
@@ -45,6 +52,35 @@ export function filterReady(chats: readonly ReadyChat[], filter: ReadyFilter): R
 function clearAttention(serverId: string, agentIds: string[]): Promise<void> {
   const client = getHostRuntimeStore().getClient(serverId);
   return client ? client.clearAgentAttention(agentIds) : Promise.resolve();
+}
+
+/** What a READY chat's keys do; a Mark read the host refuses says so in a toast. */
+export function useReadyActions() {
+  const { t } = useTranslation();
+  const toast = useToast();
+  return useMemo(
+    () =>
+      createReadyActions({
+        clearAttention: (serverId, agentIds) => {
+          clearAttention(serverId, agentIds).catch(() => toast.error(t("board.markReadFailed")));
+        },
+        setExpanded: setReadyExpanded,
+      }),
+    [t, toast],
+  );
+}
+
+/** Shows the chat beside the board's round; it stays unread until Mark read. */
+function openReadyChat(chat: ReadyChat): void {
+  const { key, serverId, workspaceId, projectId, projectName, title } = chat;
+  const agentId =
+    chat.replyAgentId ??
+    findChatAgentId(useSessionStore.getState().sessions[serverId], workspaceId);
+  if (agentId) {
+    openListedChat({ key, serverId, workspaceId, agentId, projectId, projectName, title });
+  } else {
+    openFullChat(chat);
+  }
 }
 
 function useLastReply(chat: ReadyChat) {
@@ -211,26 +247,13 @@ export function ReadyRow({
   hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const toast = useToast();
   const now = useNow();
   const replying = useBoardPlace((state) => state.replying.has(chat.key));
   const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
   const lastReply = useLastReply(chat);
-  const actions = useMemo(
-    () =>
-      createReadyActions({
-        clearAttention: (serverId, agentIds) => {
-          clearAttention(serverId, agentIds).catch(() => toast.error(t("board.markReadFailed")));
-        },
-        setExpanded: setReadyExpanded,
-      }),
-    [t, toast],
-  );
+  const actions = useReadyActions();
   const handleMarkRead = useCallback(() => actions.markRead(chat), [actions, chat]);
-  const handleOpen = useCallback(
-    () => navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId }),
-    [chat.serverId, chat.workspaceId],
-  );
+  const handleOpen = useCallback(() => openReadyChat(chat), [chat]);
   const handleReply = useCallback(() => setReplying(chat.key, !replying), [chat.key, replying]);
   const failed = chat.kind === "failed";
   return (

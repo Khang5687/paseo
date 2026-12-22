@@ -397,6 +397,8 @@ export type ConversationSurface =
       composer: EmbeddedComposer | null;
       /** The pane or screen around the embed is the one in front. */
       isActive: boolean;
+      /** Showing it counts as reading it, as an agent tab does. */
+      readsAgent: boolean;
       /** Makes this embed the one that owns the composer's keys. */
       claimFocus: () => void;
     };
@@ -411,10 +413,16 @@ export interface EmbeddedComposer {
 /**
  * An embed with a composer is where the user acts on the agent, so while it is in front it clears
  * "needs attention" without key focus. One without a composer is a preview: a plugin can show many
- * at once, and a glance is not the user handling the agent.
+ * at once, and a glance is not the user handling the agent. `readsAgent` false is for a host with
+ * its own Mark read, such as the control board.
  */
-function surfaceClearsAttention(surface: ConversationSurface, isPaneFocused: boolean): boolean {
-  return surface.kind === "embed" ? surface.composer !== null && surface.isActive : isPaneFocused;
+export function surfaceClearsAttention(
+  surface: ConversationSurface,
+  isPaneFocused: boolean,
+): boolean {
+  return surface.kind === "embed"
+    ? surface.composer !== null && surface.readsAgent && surface.isActive
+    : isPaneFocused;
 }
 
 /** The track's pills open tabs and sheets of the workspace, which an embed is not in. */

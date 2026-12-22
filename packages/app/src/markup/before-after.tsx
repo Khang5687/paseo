@@ -16,7 +16,7 @@ import X from "lucide-react-native/icons/x";
 import { useAttachmentPreviewUrl } from "@/attachments/use-attachment-preview-url";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { Button } from "@/components/ui/button";
-import { Modal } from "@/components/ui/modal";
+import { PictureSurface } from "@/components/picture-stage";
 import { SPACING } from "@/styles/theme";
 
 /** Where the split starts: half of each picture. */
@@ -52,7 +52,7 @@ export function BeforeAfterView({
     [insets.bottom, insets.top],
   );
   return (
-    <Modal transparent animationType="fade" statusBarTranslucent visible onRequestClose={onClose}>
+    <PictureSurface onClose={onClose}>
       <View style={rootStyle} testID="markup-before-after">
         <View style={styles.header}>
           <Text style={styles.label}>{t("markup.before")}</Text>
@@ -75,7 +75,7 @@ export function BeforeAfterView({
           ) : null}
         </View>
       </View>
-    </Modal>
+    </PictureSurface>
   );
 }
 

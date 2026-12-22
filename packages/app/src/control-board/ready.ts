@@ -49,6 +49,15 @@ function findRootAgent(session: NeedsYouSessionInput, agents: readonly Agent[]):
   );
 }
 
+/** The chat's own agent, not a subagent inside it; null while none is loaded. */
+export function findChatAgentId(
+  session: NeedsYouSessionInput | undefined,
+  workspaceId: string,
+): string | null {
+  if (!session) return null;
+  return findRootAgent(session, workspaceAgents(session, workspaceId))?.id ?? null;
+}
+
 function readyChat(
   serverId: string,
   session: NeedsYouSessionInput,

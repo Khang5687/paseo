@@ -1,6 +1,7 @@
 import { memo, useMemo, type ReactNode } from "react";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
 import { PluginHeaderButtons } from "@/plugins";
@@ -25,8 +26,6 @@ import {
   useHeaderScripts,
 } from "./use-header-bindings";
 import { WorkspaceHeaderBar } from "./workspace-header-bar";
-
-const SIDEBAR_MENU_TOGGLE = <SidebarMenuToggle />;
 
 export interface WorkspaceHeaderProps {
   fields: WorkspaceHeaderFields;
@@ -75,6 +74,15 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
         />
       ),
     [actionsInBar, workspace, menuActions, activeChat],
+  );
+  const leading = useMemo(
+    () => (
+      <>
+        <SidebarMenuToggle />
+        <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+      </>
+    ),
+    [serverId, workspaceId],
   );
   const trailing = useMemo(
     () => (
@@ -126,7 +134,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
-      leading={SIDEBAR_MENU_TOGGLE}
+      leading={leading}
       menu={menu}
       trailing={trailing}
     />
