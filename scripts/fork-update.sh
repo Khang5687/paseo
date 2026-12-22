@@ -255,9 +255,11 @@ if [[ $build == 1 ]]; then
     exit 1
   fi
   timed "prepare" node scripts/fork-prepare.mjs
+  metro_tmp="$(node scripts/fork-metro-cache.mjs)"
   (
     cd packages/app
-    timed "expo export web" env PASEO_WEB_PLATFORM=electron npx expo export --platform web
+    timed "expo export web" env TMPDIR="$metro_tmp" PASEO_WEB_PLATFORM=electron \
+      npx expo export --platform web
   )
   timed "precompress web assets" node scripts/precompress-assets.mjs packages/app/dist
   timed "desktop build:main" npm run build:main --workspace=@getpaseo/desktop

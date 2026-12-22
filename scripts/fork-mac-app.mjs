@@ -365,7 +365,17 @@ timer.record("smoke driver", (Date.now() - smokeStarted) / 1000);
 mkdirSync(outDir, { recursive: true });
 const tarball = path.join(outDir, TARBALL);
 const partial = path.join(outDir, `.${TARBALL}.partial`);
-run("tar", "tar", ["czf", partial, "-C", release, "Paseo.app", SMOKE_DIR]);
+// pigz is gzip on every core; its output is a plain .tgz.
+const pigz = spawnSync("pigz", ["--version"]).status === 0;
+run("tar", "tar", [
+  ...(pigz ? ["-I", "pigz"] : ["-z"]),
+  "-cf",
+  partial,
+  "-C",
+  release,
+  "Paseo.app",
+  SMOKE_DIR,
+]);
 renameSync(partial, tarball);
 const sha256 = await new Promise((resolve, reject) => {
   const hash = createHash("sha256");

@@ -6,6 +6,7 @@
 # (Omen) uses it for its own daemon. See "Running the fork" in CLAUDE.md.
 #
 #   scripts/fork-remote-daemon.sh <ssh-host> build                build origin/main on the host
+#   scripts/fork-remote-daemon.sh local build --head              build this checkout's commit, not pushed yet
 #   scripts/fork-remote-daemon.sh <ssh-host> restart [--now]      switch the host daemon to the newest build
 #   scripts/fork-remote-daemon.sh <ssh-host> rollback [--now]     switch back to the previous build
 #   scripts/fork-remote-daemon.sh <ssh-host> npm [--now]          drop the fork, run the host's npm daemon again
@@ -19,6 +20,11 @@
 # newer request replaces a waiting one. --now switches immediately; restart recovery resumes the
 # agents it interrupts. Every switch runs detached from the SSH session (--now follows its log),
 # so a dropped connection cannot stop it halfway.
+#
+# A build starts from the newest build on the host with the same lockfile: its node_modules are
+# hardlinked, not installed again. On `local` it also takes the built packages of this checkout when
+# they match the commit (fork-prepare.mjs decides). --head builds and leaves `next` alone, so
+# fork-build can build before the check is green; after the push a plain build finds it done.
 #
 # nightly on installs a systemd user timer (paseo-fork-nightly.timer) that, at 04:00 host time,
 # starts the same waiting switch as restart when a build waits (next differs from current) and no
@@ -44,7 +50,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <ssh-host|local> build | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
+  echo "usage: $0 <ssh-host|local> build [--head] | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
   exit 2
 }
 
@@ -53,7 +59,8 @@ host="$1"
 action="$2"
 now="${3:-}"
 case "$action" in
-  build | status) [[ -z $now ]] || usage ;;
+  build) [[ -z $now || ($now == "--head" && $host == "local") ]] || usage ;;
+  status) [[ -z $now ]] || usage ;;
   restart | rollback | npm) [[ -z $now || $now == "--now" ]] || usage ;;
   nightly) [[ $now == on || $now == off ]] || usage ;;
   *) usage ;;
@@ -62,7 +69,11 @@ esac
 # The checkout this script sits in, whatever folder the caller is in (a Run button, another repo).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sha=""
-if [[ $action == "build" ]]; then
+checkout=""
+if [[ $host == "local" ]]; then checkout="$PWD"; fi
+if [[ $now == "--head" ]]; then
+  sha="$(git rev-parse HEAD)"
+elif [[ $action == "build" ]]; then
   git fetch --quiet origin
   sha="$(git rev-parse origin/main)"
 fi
@@ -79,7 +90,7 @@ host_program() {
 # command there (Ubuntu's clear_console without a terminal) would otherwise replace the exit code.
 (
 set -euo pipefail
-action="$1" now="$2" sha="$3" origin_url="$4"
+action="$1" now="$2" sha="$3" origin_url="$4" checkout="${5:-}"
 root="$HOME/paseo-fork"
 unit_dir="$HOME/.config/systemd/user/paseo.service.d"
 dropin="$unit_dir/fork.conf"
@@ -353,6 +364,34 @@ wait_then_switch() {
   switch "$what"
 }
 
+# Fills the fresh worktree $1 so fork-prepare.mjs finds its work done where nothing changed. Its
+# stamps hold hashes of what they were built from, so a wrong seed is only a slower build. The
+# hardlinks are safe between builds: npm ci deletes node_modules instead of writing into it, and no
+# build step writes there. A checkout's node_modules is never linked, since agents work in it.
+seed_build() {
+  local release="$1" from dir name
+  local install=(package-lock.json patches scripts/postinstall-patches.mjs)
+  for from in $(ls -1dt "$root"/releases/*/ 2>/dev/null); do
+    from="${from%/}"
+    [[ $from != "$release" && -f $from/.fork-built && -f $from/node_modules/.fork-install-stamp ]] || continue
+    git -C "$release" diff --quiet "$(basename "$from")" "$sha" -- "${install[@]}" 2>/dev/null || continue
+    for dir in "$from/node_modules" "$from"/packages/*/node_modules; do
+      [[ -d $dir && -d $(dirname "$release/${dir#"$from/"}") ]] || continue
+      cp -al "$dir" "$release/${dir#"$from/"}"
+    done
+    # fork-prepare rewrites this one in place, which would write through the hardlink.
+    rm -f "$release/node_modules/.fork-packages-stamp"
+    say "node_modules hardlinked from $(basename "$from")"
+    break
+  done
+  [[ -d $release/node_modules && -f $checkout/node_modules/.fork-packages-stamp ]] || return 0
+  # PACKAGES in fork-prepare.mjs.
+  for name in {highlight,protocol,client,relay,plugin,server,cli}/dist expo-two-way-audio/build; do
+    [[ -d $checkout/packages/$name ]] && cp -a "$checkout/packages/$name" "$release/packages/$name"
+  done
+  cp "$checkout/node_modules/.fork-packages-stamp" "$release/node_modules/"
+}
+
 case "$action" in
   build)
     command -v git >/dev/null && command -v node >/dev/null && command -v npm >/dev/null ||
@@ -361,7 +400,11 @@ case "$action" in
       { say "no systemd user unit paseo.service; install Paseo as a user service first"; exit 1; }
     mkdir -p "$root/releases"
     [[ -d $root/repo/.git ]] || git clone --quiet "$origin_url" "$root/repo"
-    git -C "$root/repo" fetch --quiet origin
+    if [[ $now == "--head" ]]; then
+      git -C "$root/repo" fetch --quiet "$checkout" HEAD
+    else
+      git -C "$root/repo" fetch --quiet origin
+    fi
     release="$root/releases/$sha"
     if [[ -f $release/.fork-built ]]; then
       say "$sha already built"
@@ -369,7 +412,8 @@ case "$action" in
       rm -rf "$release"
       git -C "$root/repo" worktree prune
       git -C "$root/repo" worktree add --quiet --detach "$release" "$sha"
-      say "building $sha (npm ci + build:server + build:plugin + build:daemon-web-ui; several minutes)"
+      seed_build "$release"
+      say "building $sha (packages and the daemon's web app)"
       (
         cd "$release"
         # The login PATH carries mise's global Node, whose npm can differ from the repo's pin (npm 12
@@ -384,12 +428,15 @@ case "$action" in
         export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144"
         # The daemon never needs the Electron binary the desktop workspace downloads.
         # ${run[@]+...}: an empty array under set -u is an error in bash before 4.4 (macOS bash 3.2).
-        ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} npm ci --no-audit --no-fund
-        ${run[@]+"${run[@]}"} npm run build:server
-        ${run[@]+"${run[@]}"} npm run build:plugin
-        ${run[@]+"${run[@]}"} npm run build:daemon-web-ui
+        ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} node scripts/fork-prepare.mjs
+        tmp="$(${run[@]+"${run[@]}"} node scripts/fork-metro-cache.mjs)"
+        TMPDIR="$tmp" ${run[@]+"${run[@]}"} npm run build:daemon-web-ui -- --deps-built
       ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
       touch "$release/.fork-built"
+    fi
+    if [[ $now == "--head" ]]; then
+      say "built $sha; it becomes the next build once it is on fork main"
+      exit 0
     fi
     ln -sfn "$release" "$root/next"
     # Keep current, previous and next; every other build only costs disk.
@@ -550,4 +597,4 @@ remote_dir='$HOME/paseo-fork/bin'
 # A login shell puts the host's node (mise, nvm) on PATH, the same way paseo.service starts the
 # daemon. ssh joins its arguments into one command line, so each one is quoted (an empty one would
 # otherwise vanish). The host has no credentials for the fork; it clones over public HTTPS.
-on_host "bash -l $remote_dir/fork-remote-daemon-host.sh $(printf '%q ' "$action" "$now" "$sha" "$origin_url")" </dev/null
+on_host "bash -l $remote_dir/fork-remote-daemon-host.sh $(printf '%q ' "$action" "$now" "$sha" "$origin_url" "$checkout")" </dev/null
