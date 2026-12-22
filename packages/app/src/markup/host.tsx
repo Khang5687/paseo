@@ -3,9 +3,9 @@ import { useTranslation } from "react-i18next";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { deleteAttachments } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
-import { carryPinNumber, firstPinNumber } from "@/composer/photo-editor/pin-numbers";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
+import { MODAL_HANDOFF_MS } from "@/constants/modal-handoff";
 import { useToast } from "@/contexts/toast-context";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
 import {
@@ -28,10 +28,6 @@ export function MarkUpHost(): ReactElement | null {
   if (!photoEditorAvailable || !request) return null;
   return <MarkUpSession key={request.id} request={request} />;
 }
-
-// The lightbox fades out before the editor's modal comes in; iOS cannot show one modal while
-// another is still leaving.
-const MODAL_HANDOFF_MS = 350;
 
 function useMarkUpCopy(request: MarkUpRequest, onFailed: () => void) {
   const [photo, setPhoto] = useState<AttachmentMetadata | null>(null);
@@ -87,12 +83,7 @@ function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | 
   );
   const handleSaved = useCallback(
     (result: PhotoEditResult) => {
-      carryPinNumber({ to: result.photo.id, next: result.nextNumber });
-      rememberMarkedPhoto({
-        photo: result.photo,
-        numbered: result.numbered,
-        marked: result.marked,
-      });
+      rememberMarkedPhoto(result);
       close();
       putInMessageBox({ serverId, agentId }, result, t).then(
         () => toast.show(t("markup.inMessageBox")),
@@ -112,7 +103,7 @@ function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | 
     <PhotoEditor
       metadata={photo}
       title={request.title}
-      firstNumber={firstPinNumber(photo.id)}
+      firstNumber={1}
       dictation={dictation}
       onCancel={close}
       onSaved={handleSaved}

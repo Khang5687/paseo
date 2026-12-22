@@ -120,7 +120,7 @@ function SplitStage({
   const beforeSource = useMemo(() => (beforeUri ? { uri: beforeUri } : null), [beforeUri]);
   const clipStyle = useMemo(() => [styles.beforeClip, { width: splitX }], [splitX]);
   const beforeStyle = useMemo(() => [styles.beforePicture, { width }], [width]);
-  const dividerStyle = useMemo(() => [styles.divider, { left: splitX - 1 }], [splitX]);
+  const dividerStyle = useMemo(() => [styles.divider, { left: splitX - 2 }], [splitX]);
   return (
     <View
       style={styles.stage}
@@ -197,8 +197,12 @@ const styles = StyleSheet.create((theme) => ({
     position: "absolute",
     top: 0,
     bottom: 0,
-    width: 2,
+    width: 4,
     backgroundColor: "#fff",
+    // A dark edge keeps the split visible on a white screenshot.
+    borderLeftWidth: 1,
+    borderRightWidth: 1,
+    borderColor: "rgba(0,0,0,0.4)",
     alignItems: "center",
     justifyContent: "center",
   },
@@ -207,6 +211,8 @@ const styles = StyleSheet.create((theme) => ({
     height: KNOB,
     borderRadius: KNOB / 2,
     backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.4)",
     alignItems: "center",
     justifyContent: "center",
   },

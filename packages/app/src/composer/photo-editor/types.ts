@@ -12,8 +12,6 @@ export interface PhotoEditResult {
   numbered: NumberedEntry[];
   /** Something was drawn on the photo, not only cropped or turned. */
   marked: boolean;
-  /** The number the next pin on this photo gets if it is edited again. */
-  nextNumber: number;
 }
 
 /** The chat's voice typing, for talk-while-you-point. */

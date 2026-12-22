@@ -6,6 +6,7 @@
     "packages/app/src/markup/store.test.ts",
     "packages/app/src/markup/session.test.ts",
     "packages/app/src/composer/actions.test.ts",
-    "packages/app/src/composer/photo-editor/model.test.ts"
+    "packages/app/src/composer/photo-editor/model.test.ts",
+    "packages/app/src/components/ui/text-input/text-input.native.test.tsx"
   ]
 }

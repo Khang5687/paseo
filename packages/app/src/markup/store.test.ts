@@ -15,6 +15,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import {
   findBeforeShot,
   keepNewest,
+  nextPinNumber,
   rememberMarkedPhoto,
   selectNumberedPhotos,
   useMarkupStore,
@@ -61,6 +62,8 @@ describe("marked photos", () => {
     expect(useMarkupStore.getState().photos.v2?.numbered.map((entry) => entry.number)).toEqual([
       1, 2,
     ]);
+    expect(nextPinNumber("v2")).toBe(3);
+    expect(nextPinNumber("cropped")).toBe(1);
   });
 
   it("lists only the message's photos that have numbers, in message order", () => {
