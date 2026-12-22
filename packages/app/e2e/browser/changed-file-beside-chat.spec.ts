@@ -3,6 +3,7 @@ import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../support/fixtures";
 import { visibleComposerLocator } from "../support/helpers/composer";
+import { clickNewChat } from "../support/helpers/launcher";
 import { openChangesTreePanel } from "../support/helpers/workspace-tabs";
 
 const ON_ITS_SIDE = { width: 1180, height: 820 };
@@ -37,6 +38,8 @@ test("a changed file opens beside the chat on an iPad on its side", async ({
   const workspace = await withWorkspace();
   await changeThreeFiles(workspace.repoPath);
   await workspace.navigateTo();
+  await clickNewChat(page);
+  await expect(visibleComposerLocator(page)).toBeVisible({ timeout: 30_000 });
   await openChangesTreePanel(page);
   await expect(changedFileRow(page, "alpha.ts")).toBeVisible({ timeout: 30_000 });
   await expect(visible(page, "sidebar-footer")).toBeVisible();
