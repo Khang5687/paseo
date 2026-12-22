@@ -45,8 +45,11 @@ export function setEntry(text, { pr, branch }, fields) {
   return text.slice(0, start) + entry + tail + text.slice(end);
 }
 
+const isTest = (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
+
 /** The handoff's "ships in" line, from the changed paths. */
-export function shipsIn(files) {
+export function shipsIn(changed) {
+  const files = changed.filter((file) => !isTest(file));
   const under = (...roots) => files.some((file) => roots.some((root) => file.startsWith(root)));
   const parts = [];
   if (under("packages/server/", "packages/protocol/", "packages/cli/", "packages/relay/")) {
@@ -65,9 +68,7 @@ export function shipsIn(files) {
 /** The feature file proposed when a PR has none: the test files the branch itself touched. */
 export function proposeFeature({ pr, title, files }) {
   const e2e = files.filter((file) => /\/e2e\/.*\.spec\.tsx?$/.test(file));
-  const tests = files.filter(
-    (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file) && !e2e.includes(file),
-  );
+  const tests = files.filter((file) => isTest(file) && !e2e.includes(file));
   return {
     pr,
     title,

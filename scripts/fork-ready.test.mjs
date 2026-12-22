@@ -8,6 +8,7 @@ import {
   readyMessage,
   readyProblems,
   setEntry,
+  shipsIn,
 } from "./fork-ready-lib.mjs";
 
 const HANDOFF = `# Handoff
@@ -55,6 +56,11 @@ test("a new entry lands under Open and is read back", () => {
     ],
   );
   assert.ok(next.endsWith(HANDOFF.slice(HANDOFF.indexOf("### #7"))));
+});
+
+test("a branch that only touched a package's tests ships nowhere", () => {
+  assert.match(shipsIn(["packages/server/src/a.test.ts", "scripts/b.mjs"]), /^nothing/);
+  assert.equal(shipsIn(["packages/server/src/a.ts"]), "daemon");
 });
 
 test("an exit 0 without a PASS line is not a pass", () => {
