@@ -204,9 +204,11 @@ jobs:
           key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
       - name: Check
+        id: check
         run: |
           mkdir -p fork-check-results
           node scripts/fork-check.mjs --job "$JOB" --results fork-check-results/results.json
+          echo "flaky=$(jq '.flaky | length' fork-check-results/results.json)" >> "$GITHUB_OUTPUT"
         env:
           JOB: ${{ matrix.job }}
           FORK_CHECK_TIMES: ${{ inputs.times }}
@@ -228,8 +230,9 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+      # A test that needed its second try left its first try's error and trace here too.
       - name: Upload logs
-        if: failure()
+        if: failure() || steps.check.outputs.flaky > 0
         uses: actions/upload-artifact@v4
         with:
           name: logs-${{ steps.name.outputs.slug }}

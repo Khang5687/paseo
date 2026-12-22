@@ -641,6 +641,6 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   if (untested.length > 0) {
     lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
   }
-  if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
+  if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join("; ")}`);
   return { ok, report: `${lines.join("\n")}\n` };
 }
