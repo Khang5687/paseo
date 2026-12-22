@@ -68,7 +68,7 @@ test("Back and Forward move through chats and the Board and skip an archived cha
     await expect(button(page, "forward")).toBeDisabled();
     await openRow(page, gone.workspaceId);
 
-    // Board, Open chat, then Back to the Board; the Board's own Back still leaves it.
+    // Board, Open chat, Full chat, then Back to the Board; the Board's own Back still leaves it.
     await page.getByTestId("sidebar-board").tap();
     const askingOnBoard = page.getByTestId(`board-chat-${asking.workspaceId}`);
     await expect(askingOnBoard).toBeVisible({ timeout: 30_000 });
@@ -76,6 +76,7 @@ test("Back and Forward move through chats and the Board and skip an archived cha
       .getByTestId(/^board-open-chat/)
       .first()
       .tap();
+    await page.getByTestId("board-chat-full").tap();
     await expectChatOpen(page, asking.workspaceId);
     await button(page, "back").tap();
     await expect(askingOnBoard).toBeVisible({ timeout: 30_000 });

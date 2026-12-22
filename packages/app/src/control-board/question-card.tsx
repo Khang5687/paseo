@@ -7,6 +7,7 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
+import { afterTyping, useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
@@ -34,6 +35,8 @@ export function BoardQuestionCard({
   const answered = isQuestionAnswered(answer);
   // Typing keeps the card open until Set, Enter or the pick key, as on Needs you.
   const [editing, setEditing] = useState(!answered);
+  const folded = answered && !editing;
+  const field = useAnswerField(!folded);
   const files = answer?.files ?? NO_FILES;
   const save = useCallback(
     (next: Omit<AgentQuestionAnswer, "updatedAt">) =>
@@ -49,10 +52,14 @@ export function BoardQuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
-  const handleTakePick = useCallback(() => {
-    save({ pick: true, text: "", files });
-    setEditing(false);
-  }, [files, save]);
+  const handleTakePick = useCallback(
+    () =>
+      afterTyping(() => {
+        save({ pick: true, text: "", files });
+        setEditing(false);
+      }),
+    [files, save],
+  );
   const handleChangeText = useCallback(
     (text: string) => {
       typedRef.current = text;
@@ -62,13 +69,13 @@ export function BoardQuestionCard({
     [files, save],
   );
   const handleSet = useCallback(() => {
-    if (answered) setEditing(false);
+    if (answered) afterTyping(() => setEditing(false));
   }, [answered]);
   const handleChange = useCallback(() => setEditing(true), []);
   const tag = question.label ?? "?";
   const testId = `board-question-${question.id}`;
 
-  if (answered && !editing) {
+  if (folded) {
     return (
       <FoldedCard
         question={question}
@@ -81,7 +88,12 @@ export function BoardQuestionCard({
   }
 
   return (
-    <View style={[styles.card, isCompact ? styles.cardCompact : null]} testID={testId}>
+    <View
+      ref={field.card}
+      style={[styles.card, isCompact ? styles.cardCompact : null]}
+      testID={testId}
+      collapsable={false}
+    >
       <View style={styles.head}>
         <Text style={styles.tag}>{tag}</Text>
         <Text style={[styles.title, isCompact ? styles.titleCompact : null]}>{question.title}</Text>
@@ -97,7 +109,11 @@ export function BoardQuestionCard({
           </Text>
         </View>
       ) : null}
-      <View style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}>
+      <View
+        ref={field.row}
+        style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}
+        collapsable={false}
+      >
         {question.pick ? (
           <Key
             label={t("board.takePick")}
@@ -110,10 +126,13 @@ export function BoardQuestionCard({
         {/* The field takes the dark theme so its text, caret and placeholder read on the board. */}
         <ScopedTheme name="dark">
           <FormTextInput
+            ref={field.box}
             resetKey={fieldKey}
             initialValue={fieldText}
             onChangeText={handleChangeText}
             onSubmitEditing={handleSet}
+            onFocus={field.onFocus}
+            onBlur={field.onBlur}
             placeholder={t("board.ownWords")}
             returnKeyType="done"
             size="md"
@@ -266,21 +285,24 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 19,
     lineHeight: 27,
   },
+  // Where the card is narrow (the chat open beside it) the field and Set take their own line.
   answerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-start",
     gap: 10,
     marginTop: 12,
   },
   answerRowCompact: {
-    flexWrap: "wrap",
     marginTop: 10,
   },
   takeCompact: {
     flexBasis: "100%",
   },
   field: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 220,
     minWidth: 0,
     height: 56,
     borderWidth: 1,
@@ -290,6 +312,7 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
   },
   fieldCompact: {
+    flexBasis: 0,
     height: 48,
   },
   fieldText: {

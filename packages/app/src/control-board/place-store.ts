@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { BoardChatTarget } from "./chat-side";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
 // renders nothing while another screen sits on top of it, so everything it must keep across a
@@ -44,6 +45,16 @@ export interface BoardReply {
 interface BoardPlaceState {
   focusKey: string | null;
   view: BoardView;
+  /** The chat beside the question: open until the owner closes it, whatever chat is in focus. */
+  chatOpen: boolean;
+  /** The chat it showed last, kept so it stays when that chat stops waiting. */
+  chatShown: BoardChatTarget | null;
+  /** Where Close goes back to: the list the chat was opened from. */
+  chatReturn: BoardView;
+  /** Phone: the question is pulled up over the chat. */
+  questionUp: boolean;
+  /** The chat (`serverId:workspaceId`) the board last left for: its header offers the way back. */
+  leftFor: string | null;
   /** Questions the last SEND answered, hidden until the host closes them. */
   sent: ReadonlySet<string>;
   /** Scroll offsets by scroll area ("phone", "ready", "project:<viewKey>", ...). */
@@ -60,6 +71,11 @@ function initialPlace(): BoardPlaceState {
   return {
     focusKey: null,
     view: ROUND,
+    chatOpen: false,
+    chatShown: null,
+    chatReturn: ROUND,
+    questionUp: false,
+    leftFor: null,
     sent: new Set(),
     scroll: {},
     expanded: new Set(),
@@ -82,9 +98,60 @@ export function showRound(): void {
   useBoardPlace.setState({ view: ROUND });
 }
 
-/** Brings a waiting chat into the big area. */
+/** Brings a waiting chat into the big area; an open chat side goes along. */
 export function focusBoardChat(key: string | null): void {
-  useBoardPlace.setState({ focusKey: key, view: ROUND });
+  useBoardPlace.setState({ focusKey: key, view: ROUND, chatShown: null, chatReturn: ROUND });
+}
+
+/** Opens the chat of the question in focus beside it. */
+export function openFocusedChat(target: BoardChatTarget): void {
+  useBoardPlace.setState({
+    focusKey: target.key,
+    view: ROUND,
+    chatOpen: true,
+    chatShown: target,
+    chatReturn: ROUND,
+    questionUp: false,
+  });
+}
+
+/** Opens a chat from a list (READY). The pick in the round stays: Close goes back to the list. */
+export function openListedChat(target: BoardChatTarget): void {
+  useBoardPlace.setState((state) => ({
+    view: ROUND,
+    chatOpen: true,
+    chatShown: target,
+    chatReturn: state.view,
+    questionUp: false,
+  }));
+}
+
+export function closeBoardChat(): void {
+  useBoardPlace.setState((state) => ({
+    view: state.chatReturn,
+    chatOpen: false,
+    chatShown: null,
+    chatReturn: ROUND,
+    questionUp: false,
+  }));
+}
+
+/** The chat side moved to the chat in focus: that chat is now the pick, so nothing moves it. */
+export function followBoardChat(target: BoardChatTarget): void {
+  useBoardPlace.setState({ focusKey: target.key, chatShown: target });
+}
+
+/** A SEND answered the chat shown: both sides go on to the oldest chat that still waits. */
+export function releaseBoardChat(): void {
+  useBoardPlace.setState({ focusKey: null, chatShown: null });
+}
+
+export function leaveBoardFor(chatKey: string | null): void {
+  useBoardPlace.setState({ leftFor: chatKey });
+}
+
+export function setQuestionUp(questionUp: boolean): void {
+  useBoardPlace.setState({ questionUp });
 }
 
 export function setBoardSent(sent: ReadonlySet<string>): void {

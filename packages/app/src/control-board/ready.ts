@@ -49,6 +49,15 @@ function findRootAgent(session: NeedsYouSessionInput, agents: readonly Agent[]):
   );
 }
 
+/** The chat's own agent, not a subagent inside it; null while none is loaded. */
+export function findChatAgentId(
+  session: NeedsYouSessionInput | undefined,
+  workspaceId: string,
+): string | null {
+  if (!session) return null;
+  return findRootAgent(session, workspaceAgents(session, workspaceId))?.id ?? null;
+}
+
 function readyChat(
   serverId: string,
   session: NeedsYouSessionInput,
@@ -98,6 +107,17 @@ export function lastReplyText(entries: readonly TimelineEntryInput[]): string | 
     if (item?.type === "assistant_message" && item.text?.trim()) return item.text.trim();
   }
   return null;
+}
+
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\((?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))*))[^)]*\)/g;
+
+/** A reply for the READY row's plain text: a picture reads as its name, not as Markdown. */
+export function plainReplyText(reply: string): string {
+  return reply.replace(
+    MARKDOWN_IMAGE,
+    (whole, name: string, quotedSource?: string, source?: string) =>
+      name.trim() || (quotedSource ?? source)?.split(/[\\/]/).pop() || whole,
+  );
 }
 
 /** True when a reply shows a picture, so the READY row lights Mark up (the mark-up pad). */

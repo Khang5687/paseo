@@ -1,5 +1,5 @@
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
-import { Modal } from "@/components/ui/modal";
+import { PictureSurface, usePictureStage } from "@/components/picture-stage";
 import {
   type ComponentType,
   type ReactNode,
@@ -61,6 +61,7 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
   const panelActive = useRetainedPanelActive();
   const open = source !== null && panelActive;
   const modalLayer = useGlobalOverlayLayer("modal", open);
+  const staged = usePictureStage() !== null;
 
   useEffect(() => {
     setErrored(false);
@@ -87,6 +88,8 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
     keys: ["Escape"],
     active: open,
     layer: modalLayer,
+    // On a stage the picture covers only its region: typing beside it goes on.
+    manageFocus: !staged,
     onKeyDown: handleOverlayKeyDown,
   });
 
@@ -108,45 +111,50 @@ export function AttachmentLightbox({ source, onClose, bottomAction }: Attachment
     return null;
   }
 
+  const content = (
+    <View ref={overlayHandle.ref} tabIndex={isWeb ? -1 : undefined} style={styles.root}>
+      <Pressable
+        testID="attachment-lightbox-backdrop"
+        tabIndex={isWeb ? -1 : undefined}
+        accessibilityRole="button"
+        accessibilityLabel={t("message.attachments.dismissImage")}
+        onPress={onClose}
+        style={styles.backdrop}
+      />
+      <LightboxImageArea bottomAction={!failed && url ? bottomAction : undefined}>
+        {failed ? (
+          <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
+        ) : null}
+        {!failed && url ? (
+          <ZoomableImage
+            accessibilityLabel={t("composer.attachments.openImage")}
+            actions={actions}
+            contentSize={contentSize}
+            fit={LIGHTBOX_FIT}
+            onError={handleImageError}
+            onPressOutsideContent={onClose}
+            style={styles.imageViewport}
+            testID="attachment-lightbox"
+            uri={url}
+          />
+        ) : null}
+      </LightboxImageArea>
+    </View>
+  );
   return (
-    <Modal transparent animationType="fade" statusBarTranslucent visible onRequestClose={onClose}>
-      <View style={styles.root}>
-        {/* The modal draws over the whole window: its insets are the window's, not the ones left
-            where the image was opened (inside a sheet tab, the bottom one is already spent). */}
-        <WindowSafeArea>
-          <WindowChromeRootRegion corners="both">
-            <View ref={overlayHandle.ref} tabIndex={isWeb ? -1 : undefined} style={styles.root}>
-              <Pressable
-                testID="attachment-lightbox-backdrop"
-                tabIndex={isWeb ? -1 : undefined}
-                accessibilityRole="button"
-                accessibilityLabel={t("message.attachments.dismissImage")}
-                onPress={onClose}
-                style={styles.backdrop}
-              />
-              <LightboxImageArea bottomAction={!failed && url ? bottomAction : undefined}>
-                {failed ? (
-                  <Text style={styles.errorText}>{t("message.attachments.imageLoadFailed")}</Text>
-                ) : null}
-                {!failed && url ? (
-                  <ZoomableImage
-                    accessibilityLabel={t("composer.attachments.openImage")}
-                    actions={actions}
-                    contentSize={contentSize}
-                    fit={LIGHTBOX_FIT}
-                    onError={handleImageError}
-                    onPressOutsideContent={onClose}
-                    style={styles.imageViewport}
-                    testID="attachment-lightbox"
-                    uri={url}
-                  />
-                ) : null}
-              </LightboxImageArea>
-            </View>
-          </WindowChromeRootRegion>
-        </WindowSafeArea>
-      </View>
-    </Modal>
+    <PictureSurface onClose={onClose}>
+      {staged ? (
+        content
+      ) : (
+        <View style={styles.root}>
+          {/* The modal draws over the whole window: its insets are the window's, not the ones left
+              where the image was opened (inside a sheet tab, the bottom one is already spent). */}
+          <WindowSafeArea>
+            <WindowChromeRootRegion corners="both">{content}</WindowChromeRootRegion>
+          </WindowSafeArea>
+        </View>
+      )}
+    </PictureSurface>
   );
 }
 

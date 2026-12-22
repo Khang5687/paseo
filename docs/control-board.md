@@ -15,8 +15,8 @@ The board keeps four promises; every part below follows them:
 2. **One truth.** The board reads the host's state, never its own copy. An answer set on the Mac,
    a chat read in another app, a to-do run elsewhere: the board changes with it.
 3. **One way back.** Back from a chat, a log, the project page or New chat returns to the same
-   round: the same chat in focus, the same list open, the same scroll place, your half-typed
-   answers and replies. See [Keeping your place](#keeping-your-place).
+   round: the same chat in focus, the same list open, the same chat beside it, the same scroll
+   place, your half-typed answers and replies. See [Keeping your place](#keeping-your-place).
 4. **Works without graphics.** Lamps, LCD windows and keycaps are drawn with views and borders;
    no images, no 3D, nothing that needs a GPU.
 
@@ -47,6 +47,47 @@ The board keeps four promises; every part below follows them:
 With nothing waiting the big area shows a large clock, the date, the gauges and the running script
 sized up, and the catch-up line; the strip leaves the gauges and script out then.
 
+## Chat beside the question
+
+Open chat shows the chat on the board, next to its question, so you can read what the agent did
+and answer without leaving the round. It is the app's own conversation and composer
+(`agent-embed`), in the app's own theme. Code: `chat-side-view.tsx` (the chat), `chat-layout.tsx`
+(where it sits), `chat-side.ts` (which chat shows, and every size in `BOARD_CHAT_LAYOUT`).
+
+- **iPad on its side, Mac:** the question left (40 %, at most 680 px), the chat right. The rail
+  folds to one line of counts above them.
+- **iPad upright:** the chat on top, the question under it, a handle between them. The split is
+  kept on the device (`chat-split-store.ts`); neither half goes under a quarter.
+- **Phone:** the chat fills the screen, the question is a bar at the bottom naming the first card
+  still open. Tap it or pull it up to answer; SEND sits under the question there.
+
+Rules:
+
+- **It follows the chat in focus** and stays open until you press Close. Next chat, a Next up pick
+  and SEND move both sides together.
+- **It never leaves by itself.** Answer in the chat's own message box and its question goes, but
+  the chat stays. The question side then says where the chat stands (works, finished, failed) with
+  Mark read and Next chat (`held-view.tsx`).
+- **Looking never clears.** An embedded chat normally counts as read when shown; the board passes
+  `readsAgent={false}`, so only Mark read does. Full chat reads it, as anywhere in the app.
+- **What the chat opens stays in its half.** Pictures and their mark-up editor draw on a
+  `PictureStage` ([Photo edit](photo-edit.md#agent-pictures)); a linked file and the code changes
+  open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
+- **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
+  Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
+  the board sent you to, that comes back to the same round.
+- **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
+  330 points, so the question's head, the picks and Next chat step aside until it closes, and the
+  card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
+  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it.
+- **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
+  the next one on screen, the chat's message box, and the next words land in the chat. Every key
+  that takes an answer box away goes through `afterTyping` (`typing-gate.ts`).
+- **Android's Back** closes the picture or page first, then lowers the phone's question, then
+  closes the chat, and only then leaves the board.
+- **The lists keep the big area.** While the review, READY, a project, a log or the pad is open the
+  chat side is away; Close brings both back.
+
 ## Answer review
 
 SEND's legend is an LCD window left of SEND: "N answers" over "N projects". It counts every set
@@ -73,8 +114,9 @@ Android a picture key (see [Mark-up pad](#mark-up-pad)).
 - **Reply goes with SEND.** Reply opens a field under the row. What you type is kept on this
   device, counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent
   as a plain message (`board-send.ts`). Needs you does not see these replies.
-- **Open** goes to the chat. Viewing a chat reads it, as anywhere in the app, so it leaves READY;
-  the Board button brings you back with READY still open.
+- **Open** shows the chat [on the board](#chat-beside-the-question), still unread, with Mark read
+  beside it. Close goes back to the READY list, and the chat you had picked in the round stays
+  picked.
 
 ## Mark-up pad
 
@@ -252,11 +294,13 @@ of the web entry chunk.
 
 `BoardScreen` unmounts the board when you leave it, so its place lives in an in-memory store
 (`place-store.ts`): the chat in focus, the open list (`view`), what SEND hid, each list's scroll
-place, which READY rows are open, and replies. Coming back by the Board button or the browser's Back
-reads it again. So does the header's Back arrow on a wide screen, which keeps the board among the
-places you opened ([back-forward.md](back-forward.md)). The project page and New chat open on top of
-the board, so their Back is `router.back`. Half answers live in the shared answer store, not here. A
-reload or app restart starts the board fresh.
+place, which READY rows are open, replies, and the chat side (open or not, and which chat). Coming
+back by the Board button or the browser's Back reads it again. So does the header's Back arrow on a
+wide screen, which keeps the board among the places you opened ([back-forward.md](back-forward.md)).
+The project page and New chat open on top of the board, so their Back is `router.back`. Half answers
+live in the shared answer store, not here. A reload or app restart starts the board fresh; the
+upright iPad's split is saved on the device, and a half answer the host already holds comes back
+from it.
 
 ## Rules
 
@@ -307,7 +351,8 @@ on the page record as `screen_board`.
   answered chats, SEND's answers and projects, what SEND hides, All picks, working chats, timers),
   `review.test.ts` (what the review lists, Take out), `ready.test.ts` (which chats are READY, their
   order, looking never clears, Mark read does), `catch-up.test.ts` (the line for each mix of
-  counts), `projects.test.ts` (membership by host and project id), `alert.test.ts` (which waits
+  counts), `chat-side.test.ts` (which chat shows beside the question, where Close goes back to,
+  the split's limits), `projects.test.ts` (membership by host and project id), `alert.test.ts` (which waits
   count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
   and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
   when the big Run key shows), and the startup cases in
@@ -326,6 +371,19 @@ on the page record as `screen_board`.
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
   opens READY, Mark read removes the row, a project opens, its project page's Back returns to
   the same chat with the typed answer.
+- Chat beside the question, e2e: four describes in the same spec, each opening the chat with Open
+  chat. 1180×820: a picture, a file and the changes open in the chat's half while the question is
+  answered, Next chat moves both sides, the chat's own composer answers, Mark read, Close, SEND;
+  Full chat and its Board key. 1920×1080: no empty band. 820×1180: the dragged split after Close
+  and a reload. 390×844 by tapping: the bar, the sheet, SEND, Full chat and back. Each case writes
+  its shots to `packages/app/test-results/`.
+- Chat beside the question, on a device (a web page cannot show these): tap the chat's message box
+  with the soft keyboard up, the box stays visible above it and the question does not jump; tap
+  "Or your own words" and type, on the phone and on a tablet both ways up: the question and the
+  whole box show right above the keyboard with no empty strip, and the keys are back once it
+  closes; with the phone's question down, only its bar shows down to the screen's edge; open a
+  picture, press Mark up, draw and press Done, the editor stays in the chat's half and the picture
+  lands in the message box; on Android press Back step by step.
 - Scene, e2e: two cases in the same spec. At 1180×820: switch on, the page goes live, a mouse pan
   fills the touch number, Test 20 s fills the run line, then off and the shared flow. At 390×844 by
   tapping, the shared flow: switch on, live and cold, Back to the chat and Board again, live and

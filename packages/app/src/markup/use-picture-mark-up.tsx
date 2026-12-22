@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactElement } from "re
 import { useTranslation } from "react-i18next";
 import PenLine from "lucide-react-native/icons/pen-line";
 import type { ImageLightboxSource, LightboxBottomAction } from "@/components/attachment-lightbox";
+import { usePictureStage } from "@/components/picture-stage";
 import { photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import { BeforeAfterView } from "./before-after";
 import { useMarkUpChat } from "./chat-context";
@@ -33,6 +34,7 @@ export function usePictureMarkUp(input: {
 }): PictureMarkUp {
   const { t } = useTranslation();
   const chat = useMarkUpChat();
+  const stage = usePictureStage();
   const enabled = photoEditorAvailable && chat !== null;
   const [compare, setCompare] = useState<{ before: MarkedPhoto; afterUri: string } | null>(null);
   const { messageAt, streaming, imageSources, lightbox, closeLightbox } = input;
@@ -40,9 +42,9 @@ export function usePictureMarkUp(input: {
   const markUp = useCallback(
     (uri: string) => {
       if (!chat) return;
-      openMarkUp({ ...chat, uri, title: t("markup.agentPicture") });
+      openMarkUp({ ...chat, uri, title: t("markup.agentPicture"), stage });
     },
-    [chat, t],
+    [chat, stage, t],
   );
 
   // Show me: the first picture of the answer opens in the editor by itself, once.

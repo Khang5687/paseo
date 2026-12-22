@@ -14,6 +14,8 @@ export interface MarkUpRequest {
   uri: string;
   /** Heading over the picture in the editor. */
   title: string;
+  /** The picture stage it was opened on (`PictureStage`); null opens it over the window. */
+  stage: string | null;
 }
 
 interface MarkUpSessionState {

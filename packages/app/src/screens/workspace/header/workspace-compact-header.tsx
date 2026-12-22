@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
 import {
@@ -58,7 +59,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
   onReloadAgent,
 }: WorkspaceCompactHeaderProps) {
   const workspace = useWorkspaceRef();
-  const { serverId } = workspace;
+  const { serverId, workspaceId } = workspace;
   const { commands, dialogs } = useWorkspaceScreenModel();
   const isCompact = useIsCompactFormFactor();
   const isFocusModeEnabled = usePanelStore((state) => state.desktop.focusModeEnabled);
@@ -91,7 +92,17 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
     [chatTerminalToggle, explorerAction],
   );
   const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
-  const hostNotice = useMemo(() => <HostRefusalHeaderButton serverId={serverId} />, [serverId]);
+  const hostNotice = useMemo(
+    () => (
+      <>
+        {headerVariant === "compact" ? (
+          <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+        ) : null}
+        <HostRefusalHeaderButton serverId={serverId} />
+      </>
+    ),
+    [headerVariant, serverId, workspaceId],
+  );
   const tabSwitcher = useMemo(
     () =>
       paneTabs ? (

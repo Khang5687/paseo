@@ -7,13 +7,21 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import type { TFunction } from "i18next";
 import { useIsFocused } from "expo-router/react-navigation";
 import { router, type Href } from "expo-router";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PermissionRequestCard } from "@/agent-stream/view";
+import { useAndroidBack } from "@/components/picture-stage";
 import { useRegisterAppShellToastChrome } from "@/components/toast-host";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import {
@@ -32,24 +40,24 @@ import { saveQuestionAnswer } from "@/questions/answer-store";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
-import {
-  navigateToWorkspace,
-  useLastWorkspaceSelection,
-} from "@/stores/navigation-active-workspace-store";
+import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
 import { buildHostRootRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { AlertEdge, useBoardAlert, WashLayer } from "./alert-view";
+import { afterTyping, AnswerScrollView, useTypingInLittleRoom } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
 import { CatchUpLine } from "./catch-up-line";
+import { BoardChatPhone, BoardChatSplit, SheetQuestion } from "./chat-layout";
+import type { BoardChatTarget } from "./chat-side";
 import { releaseBoardAudio, setBoardFeedbackSettings } from "./feedback";
 import { SegmentGauge, useBoardGauges } from "./gauge";
 import type { BoardGauge } from "./gauges";
+import { describeHeldChat, heldLine, HeldView, type HeldChat } from "./held-view";
 import { HoldKey, Key } from "./keycap";
 import {
   allChatsAnswered,
-  buildBoardQueue,
   countReadyToSend,
   formatElapsed,
   hideSentQuestions,
@@ -62,11 +70,17 @@ import {
   type PickToTake,
   type WorkingChat,
 } from "./model";
+import { openFullChat } from "./open";
 import { Annunciator, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
 import {
+  closeBoardChat,
   focusBoardChat,
+  leaveBoardFor,
+  openFocusedChat,
+  releaseBoardChat,
   setBoardSent,
   setBoardView,
+  setQuestionUp,
   showRound,
   useBoardPlace,
   type BoardReply,
@@ -89,6 +103,7 @@ import { BoardSettingsPanel } from "./settings-panel";
 import { SceneReadout, SceneSlot } from "./scene/scene-slot";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
+import { useBoardRound, waitingChatTarget } from "./use-board-round";
 import { useBoardKeepAwake, useNow } from "./use-now";
 import { BoardMarkUpPad } from "./markup-pad";
 import { BigViewHead, KeptScrollView, ProjectLink, ProjectLinksContext } from "./view-parts";
@@ -219,19 +234,39 @@ function findTodoRun(view: BoardView, todos: readonly BoardTodo[]) {
 
 function openCatchUp(kind: CatchUpKind): void {
   if (kind === "waiting") showRound();
-  else setBoardView({ kind: "ready", filter: kind });
+  else afterTyping(() => setBoardView({ kind: "ready", filter: kind }));
 }
 
 function openReady(): void {
-  setBoardView({ kind: "ready", filter: "all" });
+  afterTyping(() => setBoardView({ kind: "ready", filter: "all" }));
 }
 
 function openReview(): void {
-  setBoardView({ kind: "review" });
+  afterTyping(() => setBoardView({ kind: "review" }));
 }
 
 function openScriptLog(key: string): void {
   setBoardView({ kind: "script", key });
+}
+
+/** Shows the chat in focus beside its question. */
+function openRoundChat(chat: NeedsYouChat): void {
+  const target = waitingChatTarget(chat);
+  if (target) openFocusedChat(target);
+  else openFullChat(chat);
+}
+
+/** A SEND that answered everything the open chat asked takes both sides to the next chat. */
+function moveOnFromAnswered(chats: readonly NeedsYouChat[], sent: ReadonlySet<string>): void {
+  const shownKey = useBoardPlace.getState().chatShown?.key;
+  const waits = (list: readonly NeedsYouChat[]) => list.some((chat) => chat.key === shownKey);
+  if (waits(chats) && !waits(hideSentQuestions(chats, sent))) releaseBoardChat();
+}
+
+/** Android's Back lowers the phone's question, then closes the chat, before it leaves the board. */
+function stepBackFromChat(): void {
+  if (useBoardPlace.getState().questionUp) setQuestionUp(false);
+  else closeBoardChat();
 }
 
 function runTodo(focus: TodoRunFocus): void {
@@ -245,6 +280,7 @@ function BoardContent(): ReactElement {
   useBoardKeepAwake(settings.startInBoard);
   useEffect(() => setBoardFeedbackSettings(boardSettings), [boardSettings]);
   useEffect(() => releaseBoardAudio, []);
+  useEffect(() => leaveBoardFor(null), []);
   const viewport = useViewportSnapshot();
   const isCompact = useIsCompactFormFactor();
   const mode = resolveBoardMode(isCompact, viewport.width, viewport.height);
@@ -253,9 +289,11 @@ function BoardContent(): ReactElement {
   const waiting = useNeedsYouChats();
   const { alert, flashing, onTouch } = useBoardAlert(waiting, boardSettings.settleMs);
   const chats = useBoardChats();
-  const focusKey = useBoardPlace((state) => state.focusKey);
   const view = useBoardPlace((state) => state.view);
-  const queue = useMemo(() => buildBoardQueue(chats, focusKey), [chats, focusKey]);
+  const round = useBoardRound(chats);
+  const { queue } = round;
+  const { side } = round;
+  useAndroidBack(side !== null, stepBackFromChat);
   const answerFor = useAnswerFor();
   const replies = useBoardReplies();
   const ready = useMemo(
@@ -305,6 +343,11 @@ function BoardContent(): ReactElement {
     [],
   );
   useBoardToastClearance(headBottom, insets.top);
+  const [stripHeight, setStripHeight] = useState(0);
+  const handleStripLayout = useCallback(
+    (event: LayoutChangeEvent) => setStripHeight(event.nativeEvent.layout.height),
+    [],
+  );
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const openSettings = useCallback(() => setSettingsOpen(true), []);
@@ -319,12 +362,13 @@ function BoardContent(): ReactElement {
   const sendAndHide = useCallback(async () => {
     const result = await send(chats, replies);
     if (result.sentQuestions.length > 0) {
-      const { sent } = useBoardPlace.getState();
-      setBoardSent(new Set([...sent, ...result.sentQuestions]));
+      const sent = new Set([...useBoardPlace.getState().sent, ...result.sentQuestions]);
+      setBoardSent(sent);
+      moveOnFromAnswered(chats, sent);
     }
     if (useBoardPlace.getState().view.kind === "review") showRound();
   }, [chats, replies, send]);
-  const handleSend = useCallback(() => void sendAndHide(), [sendAndHide]);
+  const handleSend = useCallback(() => afterTyping(() => void sendAndHide()), [sendAndHide]);
   const handleBack = useCallback(() => {
     if (router.canGoBack()) {
       router.back();
@@ -345,12 +389,15 @@ function BoardContent(): ReactElement {
     />
   ) : null;
   const sceneReadout = boardSettings.scene ? <SceneReadout /> : null;
+  const held = describeHeldChat(side?.key, readyChats, working);
   const big = (
     <BigArea
       mode={mode}
       view={view}
       chats={chats}
       queue={queue}
+      side={side}
+      held={held}
       answerFor={answerFor}
       hostLabels={hostLabels}
       onHeadBottom={handleHeadBottom}
@@ -436,10 +483,36 @@ function BoardContent(): ReactElement {
   const washing = alert.phase === "wash";
   // Idle, the big area shows the limits and the script sized up under the clock, so the strip
   // leaves them out.
-  const bigIdle = view.kind === "round" && !queue.focus;
+  const bigIdle = round.idle;
 
   let layout: ReactElement;
-  if (phone) {
+  if (phone && side) {
+    layout = (
+      <View
+        style={styles.root}
+        testID="board-screen"
+        onStartShouldSetResponderCapture={handleTouchCapture}
+      >
+        <WashLayer on={washing} />
+        <BoardChatPhone
+          target={side}
+          onHeadBottom={setHeadBottom}
+          {...describeQuestionBar({ focus: queue.focus, held, answerFor, t })}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+        >
+          <SheetQuestion bottomInset={insets.bottom}>
+            {big}
+            <Panel style={[styles.sheetBar, { paddingBottom: 8 + insets.bottom }]}>
+              {newChatKey}
+              {sendKey}
+            </Panel>
+          </SheetQuestion>
+        </BoardChatPhone>
+        {overlays}
+      </View>
+    );
+  } else if (phone) {
     const hasStrip = !bigIdle && (gauges.length > 0 || jobs.length > 0);
     layout = (
       <View
@@ -485,7 +558,7 @@ function BoardContent(): ReactElement {
   } else {
     const padding = {
       paddingTop: 12 + insets.top,
-      paddingBottom: 10 + insets.bottom,
+      paddingBottom: BOARD_BOTTOM + insets.bottom,
       paddingLeft: 14 + insets.left,
       paddingRight: 14 + insets.right,
     };
@@ -501,14 +574,25 @@ function BoardContent(): ReactElement {
         {sendKey}
       </BoardStrip>
     );
-    layout =
-      mode === "tall" ? (
-        <View
-          style={[styles.root, styles.boardGap, padding]}
-          testID="board-screen"
-          onStartShouldSetResponderCapture={handleTouchCapture}
-        >
-          <WashLayer on={washing} />
+    let main: ReactElement;
+    if (side) {
+      main = (
+        <>
+          <FoldedCounts catchUp={catchUp} working={working.length} />
+          <BoardChatSplit
+            tall={mode === "tall"}
+            questionHasHead={queue.focus !== null}
+            target={side}
+            onHeadBottom={setHeadBottom}
+            belowHeight={stripHeight + BOARD_GAP + BOARD_BOTTOM}
+          >
+            {big}
+          </BoardChatSplit>
+        </>
+      );
+    } else if (mode === "tall") {
+      main = (
+        <>
           <View style={[styles.flex, styles.sceneColumn]}>
             {sceneSlot}
             {sceneReadout}
@@ -520,33 +604,37 @@ function BoardContent(): ReactElement {
             {nextUp}
             {running}
           </View>
-          {strip}
-          {overlays}
-        </View>
-      ) : (
-        <View
-          style={[styles.root, styles.boardGap, padding]}
-          testID="board-screen"
-          onStartShouldSetResponderCapture={handleTouchCapture}
-        >
-          <WashLayer on={washing} />
-          <View style={styles.wideRow}>
-            <View style={[styles.wideMain, styles.sceneColumn]}>
-              {sceneSlot}
-              {sceneReadout}
-              {big}
-            </View>
-            <View style={styles.wideRail}>
-              {counts}
-              {todoBlock}
-              {nextUp}
-              {running}
-            </View>
+        </>
+      );
+    } else {
+      main = (
+        <View style={styles.wideRow}>
+          <View style={[styles.wideMain, styles.sceneColumn]}>
+            {sceneSlot}
+            {sceneReadout}
+            {big}
           </View>
-          {strip}
-          {overlays}
+          <View style={styles.wideRail}>
+            {counts}
+            {todoBlock}
+            {nextUp}
+            {running}
+          </View>
         </View>
       );
+    }
+    layout = (
+      <View
+        style={[styles.root, styles.boardGap, padding]}
+        testID="board-screen"
+        onStartShouldSetResponderCapture={handleTouchCapture}
+      >
+        <WashLayer on={washing} />
+        {main}
+        <View onLayout={handleStripLayout}>{strip}</View>
+        {overlays}
+      </View>
+    );
   }
   return (
     <ProjectLinksContext.Provider value={projects.viewKeyFor}>
@@ -556,6 +644,10 @@ function BoardContent(): ReactElement {
 }
 
 const PHONE_SCROLL = "phone";
+const BOARD_GAP = 12;
+const BOARD_BOTTOM = 10;
+// With the chat on top, its head is the one toasts have to clear.
+const ignoreHeadBottom = () => {};
 const NO_GAUGES: readonly BoardGauge[] = [];
 const NO_JOBS: readonly BoardScriptJob[] = [];
 
@@ -716,6 +808,10 @@ interface BigAreaProps {
   view: BoardView;
   chats: readonly NeedsYouChat[];
   queue: BoardQueue;
+  /** The chat shown beside the round; null while the chat side is closed. */
+  side: BoardChatTarget | null;
+  /** Where that chat stands once it no longer waits. */
+  held: HeldChat;
   answerFor: AnswerFor;
   hostLabels: ReadonlyMap<string, string>;
   onHeadBottom: (bottom: number | null) => void;
@@ -830,7 +926,7 @@ function EndedView({ phone }: { phone: boolean }): ReactElement {
 }
 
 function BigArea(props: BigAreaProps): ReactElement {
-  const { mode, view, queue, answerFor, hostLabels, chats } = props;
+  const { mode, view, queue, side, answerFor, hostLabels, chats } = props;
   const phone = mode === "phone";
   const focus = queue.focus;
   let content: ReactElement | null = null;
@@ -844,7 +940,19 @@ function BigArea(props: BigAreaProps): ReactElement {
         answerFor={answerFor}
         todos={props.todos}
         hostLabel={hostLabels.get(focus.serverId) ?? focus.serverId}
-        onHeadBottom={props.onHeadBottom}
+        chatOpen={side !== null}
+        onHeadBottom={side && mode !== "wide" ? ignoreHeadBottom : props.onHeadBottom}
+      />
+    );
+  else if (side)
+    content = (
+      <HeldView
+        target={side}
+        chats={chats}
+        held={props.held}
+        answerFor={answerFor}
+        hostLabel={hostLabels.get(side.serverId) ?? side.serverId}
+        phone={phone}
       />
     );
   else
@@ -917,6 +1025,7 @@ function RoundView({
   answerFor,
   todos,
   hostLabel,
+  chatOpen,
   onHeadBottom,
 }: {
   phone: boolean;
@@ -925,6 +1034,8 @@ function RoundView({
   answerFor: AnswerFor;
   todos: readonly BoardTodo[];
   hostLabel: string;
+  /** Its chat shows beside it, so it needs no key to open it. */
+  chatOpen: boolean;
   onHeadBottom: (bottom: number | null) => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -937,10 +1048,7 @@ function RoundView({
   const answeredCount = questions.filter((entry) =>
     isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
   ).length;
-  const handleOpenChat = useCallback(
-    () => navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId }),
-    [chat.serverId, chat.workspaceId],
-  );
+  const handleOpenChat = useCallback(() => openRoundChat(chat), [chat]);
   const bigRuns = useMemo(() => bigRunCommands(chat, todos), [chat, todos]);
   const body = (
     <RoundBody
@@ -949,78 +1057,85 @@ function RoundView({
       questions={questions}
       answerFor={answerFor}
       bigRuns={bigRuns}
-      onOpenChat={handleOpenChat}
+      onOpenChat={chatOpen ? null : handleOpenChat}
     />
   );
+  // Beside or under its chat the keyboard leaves about 330 points: while he types they all go to
+  // the card. The chat's own head still names it, and everything is back with the keyboard down.
+  // The phone's question scrolls as one page, so nothing has to go there.
+  const typingInLittleRoom = useTypingInLittleRoom();
+  const onlyCards = !phone && typingInLittleRoom;
 
   return (
     <View style={phone ? null : styles.flex} testID={`board-chat-${chat.workspaceId}`}>
-      <View
-        ref={headRef}
-        onLayout={handleHeadLayout}
-        style={[styles.head, phone ? styles.headPhone : null]}
-      >
-        <View style={styles.headText}>
-          <View style={styles.crumb}>
-            <ProjectLink
-              serverId={chat.serverId}
-              projectId={chat.projectId}
-              name={chat.projectName}
-              textStyle={[styles.crumbText, phone ? styles.crumbTextPhone : null]}
-              testID="board-crumb-project"
-            />
-            <Text
-              style={[styles.crumbText, styles.crumbTitle, phone ? styles.crumbTextPhone : null]}
-            >
-              {chat.title}
-            </Text>
-            <HostChip label={hostLabel} />
-          </View>
-          {questions.length > 0 ? (
-            <View style={styles.meta}>
-              <Text style={styles.metaText}>
-                {t("board.questions", { count: questions.length })}
-                {answeredCount > 0 ? (
-                  <Text style={styles.metaAnswered}>
-                    {`  ·  ${t("board.answered", { count: answeredCount })}`}
-                  </Text>
-                ) : null}
+      {onlyCards ? null : (
+        <View
+          ref={headRef}
+          onLayout={handleHeadLayout}
+          style={[styles.head, phone ? styles.headPhone : null]}
+        >
+          <View style={styles.headText}>
+            <View style={styles.crumb}>
+              <ProjectLink
+                serverId={chat.serverId}
+                projectId={chat.projectId}
+                name={chat.projectName}
+                textStyle={[styles.crumbText, phone ? styles.crumbTextPhone : null]}
+                testID="board-crumb-project"
+              />
+              <Text
+                style={[styles.crumbText, styles.crumbTitle, phone ? styles.crumbTextPhone : null]}
+              >
+                {chat.title}
               </Text>
-              <QuestionLamps chat={chat} answerFor={answerFor} />
+              <HostChip label={hostLabel} />
             </View>
-          ) : null}
-        </View>
-        <View style={[styles.headSide, phone ? styles.headSidePhone : null]}>
-          <View style={styles.waitBox}>
-            <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
-            <WaitTimer since={chat.waitingSince} large={!phone} />
+            {questions.length > 0 ? (
+              <View style={styles.meta}>
+                <Text style={styles.metaText}>
+                  {t("board.questions", { count: questions.length })}
+                  {answeredCount > 0 ? (
+                    <Text style={styles.metaAnswered}>
+                      {`  ·  ${t("board.answered", { count: answeredCount })}`}
+                    </Text>
+                  ) : null}
+                </Text>
+                <QuestionLamps chat={chat} answerFor={answerFor} />
+              </View>
+            ) : null}
           </View>
-          <Key
-            label={t("board.openChat")}
-            small
-            onPress={handleOpenChat}
-            testID="board-open-chat"
-          />
+          <View style={[styles.headSide, phone ? styles.headSidePhone : null]}>
+            <View style={styles.waitBox}>
+              <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
+              <WaitTimer since={chat.waitingSince} large={!phone} />
+            </View>
+            {chatOpen ? null : (
+              <Key
+                label={t("board.openChat")}
+                small
+                onPress={handleOpenChat}
+                testID="board-open-chat"
+              />
+            )}
+          </View>
         </View>
-      </View>
+      )}
       {phone ? (
         <View style={styles.bodyPhone}>{body}</View>
       ) : (
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={styles.bodyContent}
-          keyboardShouldPersistTaps="handled"
-        >
+        <AnswerScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
           {body}
-        </ScrollView>
+        </AnswerScrollView>
       )}
-      <RoundFoot
-        phone={phone}
-        chat={chat}
-        chats={chats}
-        hasQuestions={questions.length > 0}
-        answerFor={answerFor}
-      />
+      {onlyCards ? null : (
+        <RoundFoot
+          phone={phone}
+          chat={chat}
+          chats={chats}
+          hasQuestions={questions.length > 0}
+          answerFor={answerFor}
+        />
+      )}
     </View>
   );
 }
@@ -1063,7 +1178,8 @@ function RoundBody({
   questions: ReturnType<typeof listBoardQuestions>;
   answerFor: AnswerFor;
   bigRuns: readonly BigRun[];
-  onOpenChat: () => void;
+  /** Null while the chat already shows beside the question. */
+  onOpenChat: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(chat.serverId);
@@ -1096,14 +1212,16 @@ function RoundBody({
       {!hasCards && chat.waitingCommands.length === 0 ? (
         <View style={styles.proseAsk}>
           <Text style={[styles.notice, phone ? styles.noticePhone : null]}>
-            {t("needsYou.answerInChat")}
+            {t(onOpenChat ? "needsYou.answerInChat" : "board.answerInThisChat")}
           </Text>
-          <Key
-            label={t("board.openChat")}
-            tone="lit"
-            onPress={onOpenChat}
-            testID="board-open-chat-lit"
-          />
+          {onOpenChat ? (
+            <Key
+              label={t("board.openChat")}
+              tone="lit"
+              onPress={onOpenChat}
+              testID="board-open-chat-lit"
+            />
+          ) : null}
         </View>
       ) : null}
       {questions.map((entry) => (
@@ -1174,7 +1292,7 @@ function RoundFoot({
   );
   const allAnswered = useMemo(() => allChatsAnswered(chats, answerFor), [answerFor, chats]);
   const handleNextChat = useCallback(() => {
-    if (nextKey) focusBoardChat(nextKey);
+    if (nextKey) afterTyping(() => focusBoardChat(nextKey));
   }, [nextKey]);
   const waitingCount = chats.filter(
     (entry) => entry.key !== chat.key && !isChatFullyAnswered(entry, answerFor),
@@ -1282,6 +1400,30 @@ function CountsPanel({
   );
 }
 
+/** The rail folded to one line while the chat side has the room; each number opens its list. */
+function FoldedCounts({
+  catchUp,
+  working,
+}: {
+  catchUp: CatchUpCounts;
+  working: number;
+}): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <Panel style={styles.foldedCounts} testID="board-counts-line">
+      <CatchUpLine counts={catchUp} onOpen={openCatchUp} />
+      {working > 0 ? (
+        <View style={styles.foldedWorking}>
+          <Lamp on tone="green" small />
+          <Text style={styles.foldedWorkingText}>
+            {t("board.workingCount", { count: working })}
+          </Text>
+        </View>
+      ) : null}
+    </Panel>
+  );
+}
+
 function RailBlock({
   title,
   count,
@@ -1362,21 +1504,27 @@ function NextUpRow({
   hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const handlePress = useCallback(() => focusBoardChat(chat.key), [chat.key]);
+  const handlePress = useCallback(() => afterTyping(() => focusBoardChat(chat.key)), [chat.key]);
   const kind = describeAsk(chat, t);
+  // The row's key lies under its words, beside the project's key and not around it: a button inside
+  // a button is invalid HTML. The words let presses through to it.
   return (
-    <PressHighlight
-      onPress={handlePress}
-      accessibilityRole="button"
-      testID={`board-next-${chat.workspaceId}`}
-      style={styles.row}
-      highlightStyle={styles.rowPressed}
-    >
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {chat.title}
-        </Text>
-        <View style={styles.rowSub}>
+    <View style={styles.row}>
+      <PressHighlight
+        onPress={handlePress}
+        accessibilityRole="button"
+        accessibilityLabel={[chat.title, chat.projectName, kind].filter(Boolean).join(", ")}
+        testID={`board-next-${chat.workspaceId}`}
+        style={styles.rowKey}
+        highlightStyle={styles.rowKeyPressed}
+      />
+      <View style={styles.rowText} pointerEvents="box-none">
+        <View pointerEvents="none">
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {chat.title}
+          </Text>
+        </View>
+        <View style={styles.rowSub} pointerEvents="box-none">
           <ProjectLink
             serverId={chat.serverId}
             projectId={chat.projectId}
@@ -1385,18 +1533,50 @@ function NextUpRow({
             compact
             testID={`board-next-project-${chat.workspaceId}`}
           />
-          <HostChip label={hostLabel} small />
-          <Text style={styles.rowSubText} numberOfLines={1}>
-            {kind}
-          </Text>
+          <View style={styles.rowSubWords} pointerEvents="none">
+            <HostChip label={hostLabel} small />
+            <Text style={styles.rowSubText} numberOfLines={1}>
+              {kind}
+            </Text>
+          </View>
         </View>
       </View>
-      <View style={styles.rowSide}>
+      <View style={styles.rowSide} pointerEvents="none">
         <WaitTimer since={chat.waitingSince} />
         <QuestionLamps chat={chat} answerFor={answerFor} />
       </View>
-    </PressHighlight>
+    </View>
   );
+}
+
+/** The phone's question bar: the first question still open, and what pulling it up is for. */
+function describeQuestionBar({
+  focus,
+  held,
+  answerFor,
+  t,
+}: {
+  focus: NeedsYouChat | null;
+  /** Where the open chat stands when it waits on nothing. */
+  held: HeldChat;
+  answerFor: AnswerFor;
+  t: TFunction;
+}): { waiting: boolean; barTitle: string; barText: string } {
+  if (!focus)
+    return { waiting: false, barTitle: t(heldLine(held)), barText: t("board.pullUpNext") };
+  const questions = listBoardQuestions(focus);
+  const open =
+    questions.find(
+      (entry) => !isQuestionAnswered(answerFor(focus.serverId, entry.agentId, entry.question)),
+    ) ?? questions[0];
+  const ask = describeAsk(focus, t);
+  const pullUp = t("board.pullUpAnswer");
+  if (!open) return { waiting: true, barTitle: ask, barText: pullUp };
+  return {
+    waiting: true,
+    barTitle: open.question.title || ask,
+    barText: `${ask}  ·  ${pullUp}`,
+  };
 }
 
 /** What a waiting chat asks for, in the few words a Next up row has room for. */
@@ -1535,6 +1715,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
     paddingTop: 12,
     paddingHorizontal: 10,
+  },
+  sheetBar: {
+    flexDirection: "row",
+    gap: 10,
+    paddingTop: 10,
+    paddingHorizontal: 12,
+    borderRadius: 0,
   },
   bottomBar: {
     position: "absolute",
@@ -1864,6 +2051,26 @@ const styles = StyleSheet.create((theme) => ({
     gap: 10,
     paddingLeft: 6,
   },
+  foldedCounts: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignContent: "center",
+    flexWrap: "wrap",
+    columnGap: 10,
+    minHeight: 44,
+    paddingHorizontal: 12,
+  },
+  foldedWorking: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    minHeight: 44,
+  },
+  foldedWorkingText: {
+    color: BOARD.text,
+    fontSize: 14,
+    fontWeight: "600",
+  },
   countsPanel: {
     gap: 2,
     paddingTop: 4,
@@ -1920,9 +2127,19 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.row,
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
-  rowPressed: {
-    transform: [{ scale: 0.985 }],
+  rowKey: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 9,
+  },
+  rowKeyPressed: {
     backgroundColor: "#16161b",
+  },
+  rowSubWords: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   rowText: {
     flex: 1,
