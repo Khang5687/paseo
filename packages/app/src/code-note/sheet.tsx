@@ -5,12 +5,15 @@ import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, SheetHeaderSubtitle } from "@/components/adaptive-modal-sheet";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
+import { ScrollView } from "@/components/ui/scroll-view";
 import type { CodeNoteFlow } from "./use-code-note";
 import type { CodeNoteLine, CodeNoteTarget } from "./model";
 
 /** Lines the note box shows of what was circled; the message gets all of them. */
 const PREVIEW_LINES = 6;
 const SNAP_POINTS = ["60%", "90%"];
+/** Fits the whole preview and the note; the card shrinks below it when the keyboard is up. */
+const WIDE_HEIGHT = 440;
 const PREVIEW_PREFIX: Record<CodeNoteLine["kind"], string> = {
   add: "+",
   remove: "-",
@@ -68,12 +71,18 @@ function OpenCodeNoteSheet({
       header={header}
       onClose={onClose}
       snapPoints={SNAP_POINTS}
-      desktopHeight="50%"
+      desktopHeight={WIDE_HEIGHT}
       scrollable={false}
       testID="code-note-sheet"
       footer={footer}
+      contentStyle={styles.body}
     >
-      <View style={styles.preview} testID="code-note-lines">
+      <ScrollView
+        style={styles.preview}
+        contentContainerStyle={styles.previewLines}
+        keyboardShouldPersistTaps="handled"
+        testID="code-note-lines"
+      >
         {shown.map((line) => (
           <PreviewLine
             key={`${line.kind}:${line.number}`}
@@ -81,8 +90,8 @@ function OpenCodeNoteSheet({
             diff={target.source === "diff"}
           />
         ))}
-        {hidden ? <Text style={styles.code}>…</Text> : null}
-      </View>
+        {hidden ? <Text style={styles.more}>…</Text> : null}
+      </ScrollView>
       <FormTextInput
         multiline
         accessibilityLabel={t("review.codeNote.title")}
@@ -110,13 +119,16 @@ function PreviewLine({ line, diff }: { line: CodeNoteLine; diff: boolean }) {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  body: { paddingVertical: theme.spacing[3], gap: theme.spacing[3] },
+  // The preview gives up its room first, so the note keeps its lines above the keyboard.
   preview: {
+    flexGrow: 0,
+    flexShrink: 1,
+    minHeight: 0,
     borderRadius: theme.borderRadius.md,
     backgroundColor: theme.colors.surface1,
-    paddingVertical: theme.spacing[2],
-    paddingHorizontal: theme.spacing[2],
-    marginBottom: theme.spacing[3],
   },
+  previewLines: { padding: theme.spacing[2] },
   line: { flexDirection: "row", gap: theme.spacing[2] },
   number: {
     minWidth: 32,
@@ -131,6 +143,11 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fontFamily.mono,
     fontSize: theme.fontSize.code,
   },
-  input: { flex: 1, minHeight: 0 },
+  more: {
+    color: theme.colors.foregroundMuted,
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.code,
+  },
+  input: { flexGrow: 1, flexShrink: 0 },
   actions: { flex: 1, flexDirection: "row", justifyContent: "flex-end", gap: theme.spacing[2] },
 }));

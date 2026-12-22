@@ -1,12 +1,4 @@
-import {
-  Canvas,
-  Path,
-  Rect,
-  Skia,
-  StrokeCap,
-  StrokeJoin,
-  type StrokeOpts,
-} from "@shopify/react-native-skia";
+import { Canvas, Path, Rect, Skia } from "@shopify/react-native-skia";
 import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import {
@@ -16,6 +8,7 @@ import {
   type GestureStateChangeEvent,
   type PanGestureHandlerEventPayload,
 } from "react-native-gesture-handler";
+import { scheduleOnRN } from "react-native-worklets";
 import { DEFAULT_DRAW_COLOR } from "@/composer/photo-editor/model";
 import { strokeSpan, type CodeBand } from "./model";
 
@@ -24,7 +17,13 @@ import { strokeSpan, type CodeBand } from "./model";
  * touch shorter than this as a tap that opens a review comment, so the two never both fire.
  */
 const FINGER_HOLD_MS = 500;
-const STROKE: StrokeOpts = { width: 3, cap: StrokeCap.Round, join: StrokeJoin.Round };
+/** Without `style: "stroke"` Skia fills the loop. */
+const STROKE = {
+  style: "stroke",
+  strokeWidth: 3,
+  strokeCap: "round",
+  strokeJoin: "round",
+} as const;
 const BAND_FILL = "rgba(239, 68, 68, 0.16)";
 
 interface Point {
@@ -51,6 +50,7 @@ export interface CodeCircleLayerProps {
 }
 
 function startPoint(event: GestureStateChangeEvent<PanGestureHandlerEventPayload>): Point {
+  "worklet";
   // The pan starts after the pointer moved or held; step back to where it touched down.
   return { x: event.x - event.translationX, y: event.y - event.translationY };
 }
@@ -104,22 +104,28 @@ export function CodeCircleLayer({
     if (strokeRef.current && !strokeRef.current.done) show(null);
   }, [show]);
 
+  // The callbacks run on the UI thread: `manager.fail()` does nothing from JS, and a pan that never
+  // fails keeps the finger that wants to scroll.
   const gesture = useMemo(() => {
     const pencil = Gesture.Pan()
-      .runOnJS(true)
       .maxPointers(1)
       .minDistance(3)
       .onTouchesDown((event, manager) => {
         if (event.pointerType !== PointerType.STYLUS) manager.fail();
       })
-      .onStart((event) => begin("pencil", startPoint(event)))
-      .onUpdate((event) => extend({ x: event.x, y: event.y }))
-      .onEnd((_event, success) => {
-        if (success) finish();
+      .onStart((event) => {
+        scheduleOnRN(begin, "pencil", startPoint(event));
       })
-      .onFinalize(abandon);
+      .onUpdate((event) => {
+        scheduleOnRN(extend, { x: event.x, y: event.y });
+      })
+      .onEnd((_event, success) => {
+        if (success) scheduleOnRN(finish);
+      })
+      .onFinalize(() => {
+        scheduleOnRN(abandon);
+      });
     const finger = Gesture.Pan()
-      .runOnJS(true)
       .maxPointers(1)
       .activateAfterLongPress(FINGER_HOLD_MS)
       .onTouchesDown((event, manager) => {
@@ -127,12 +133,18 @@ export function CodeCircleLayer({
         const onGutter = touch !== undefined && touch.x <= gutterWidth;
         if (event.pointerType === PointerType.STYLUS || !onGutter) manager.fail();
       })
-      .onStart((event) => begin("finger", startPoint(event)))
-      .onUpdate((event) => extend({ x: event.x, y: event.y }))
-      .onEnd((_event, success) => {
-        if (success) finish();
+      .onStart((event) => {
+        scheduleOnRN(begin, "finger", startPoint(event));
       })
-      .onFinalize(abandon);
+      .onUpdate((event) => {
+        scheduleOnRN(extend, { x: event.x, y: event.y });
+      })
+      .onEnd((_event, success) => {
+        if (success) scheduleOnRN(finish);
+      })
+      .onFinalize(() => {
+        scheduleOnRN(abandon);
+      });
     return Gesture.Race(pencil, finger);
   }, [abandon, begin, extend, finish, gutterWidth]);
 
@@ -173,7 +185,7 @@ function StrokeCanvas({ stroke, width }: { stroke: Stroke; width: number }) {
           color={BAND_FILL}
         />
       ) : (
-        <Path path={path} color={DEFAULT_DRAW_COLOR} stroke={STROKE} />
+        <Path path={path} color={DEFAULT_DRAW_COLOR} {...STROKE} />
       )}
     </Canvas>
   );

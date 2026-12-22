@@ -4,7 +4,7 @@ Circle lines in a diff or a file's Source view, write a note, and the lines go i
 
 ## How lines are picked
 
-- **The Pencil circles, fingers scroll.** `CodeCircleLayer` (`circle-layer.native.tsx`) sits over the scroll view with two Gesture Handler pans in a race. The Pencil pan fails on any touch that is not `PointerType.STYLUS`, and needs 3 points of movement, so a Pencil tap still reaches the line under it (a review comment in Changes). An active Gesture Handler pan holds the scroll view still, so a loop does not scroll the code.
+- **The Pencil circles, fingers scroll.** `CodeCircleLayer` (`circle-layer.native.tsx`) sits over the scroll view with two Gesture Handler pans in a race. The Pencil pan fails on any touch that is not `PointerType.STYLUS`, and needs 3 points of movement, so a Pencil tap still reaches the line under it (a review comment in Changes). An active Gesture Handler pan holds the scroll view still, so a loop does not scroll the code. The pans' callbacks are worklets: `fail()` called from JS does nothing, and a pan that never fails takes every finger that wants to scroll.
 - **The touch path is a held line number.** A finger pressed on the line numbers for 500 ms and dragged picks every line it runs over. It starts only on the line numbers: a held finger on the code is the file view's text selection. 500 ms is the diff's tap limit, so a short tap still opens a review comment and never a note.
 - **A loop takes the lines it goes round.** A line counts when the loop covers its middle, so the loop's edges may graze the lines above and below. A finger drag takes every line it touches. Rules: `rowsInBand` in `model.ts`.
 - **One file per note.** A loop across two files in a diff keeps the file most of its lines belong to.
@@ -36,8 +36,9 @@ Needs an Android emulator with a debug build (`docs/android.md`), a test daemon,
 
 1. Open Changes, show a file's diff. Press a line number, hold still for half a second, drag down three lines, lift. A red band follows the finger; "Note on these lines" opens with the path and the lines.
 2. Type `this check runs twice`, tap Add to message. The chat shows; its message box ends with `<path> lines A-C:`, the note and a `diff` fence. Nothing is sent.
-3. Open a file from the tree (Source view), do the same on two lines. The message box now holds both notes, a blank line apart.
-4. Scroll the diff and the file with a finger: they scroll. Tap a diff line: the review comment opens, no note.
+3. Open a file from the tree (Source view) in a tab beside the chat, so the chat is hidden, and do the same on two lines. The message box now holds both notes, a blank line apart, before you type anything.
+4. Swipe the diff and the file with a finger, on the code and on the line numbers: they scroll, no note opens. Tap a diff line: the review comment opens, no note.
+5. On a landscape tablet, tap the note so the keyboard opens: at least two rows of the note and both buttons show above it.
 
 `adb shell input swipe` moves at once, which fails the hold. Hold first: `adb shell input motionevent DOWN x y`, wait a second, then `adb shell input motionevent MOVE x y2` and `adb shell input motionevent UP x y2`.
 
