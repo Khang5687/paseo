@@ -80,7 +80,7 @@ export function PageLayout({
       {isCompact ? (
         <BackHeader title={title} onBack={onBack} rightContent={actions} />
       ) : (
-        <MenuHeader borderless />
+        <MenuHeader borderless showsVisitHistory={false} />
       )}
       <PageScrollView
         // Leave room for field borders and padding around the focused native input.
