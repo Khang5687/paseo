@@ -1,0 +1,5 @@
+{
+  "pr": 425,
+  "title": "fix(scripts): give each iPhone build a version BariStore sees as newer",
+  "tests": ["scripts/fork-ios-publish.test.mjs"]
+}

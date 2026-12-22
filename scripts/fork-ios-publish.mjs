@@ -67,14 +67,14 @@ export function staleIosAssets(names, keep = KEEP_IOS_ASSETS) {
 
 /**
  * The version the source gives a build: the app's version plus the build's time
- * (`0.14.3+20261211.150721`). BariStore offers Update when the source's version differs from the
- * installed one, and the app's own version stays the same between fork builds, so it must carry
- * the build.
+ * (`0.14.3.20261211.150721`). BariStore offers Update only for a newer version, and the app's own
+ * version stays the same between fork builds, so it must carry the build. With a dot, not a `+`:
+ * BariStore 1.5.2 and later ignore everything after a `+`, so every fork build looked the same.
  */
 export function sourceVersion(appVersion, buildId) {
   const digits = buildId.replace(/\D/g, "");
   if (digits.length < 12) throw new Error(`build id ${buildId} has no date and time`);
-  return `${appVersion}+${digits.slice(0, 8)}.${digits.slice(8)}`;
+  return `${appVersion}.${digits.slice(0, 8)}.${digits.slice(8)}`;
 }
 
 /** What's new, one line per change, newest first; local paths cut out. */

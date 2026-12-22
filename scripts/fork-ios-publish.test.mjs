@@ -6,6 +6,15 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  assert as assertProperty,
+  integer,
+  nat,
+  oneof,
+  property,
+  tuple,
+  uniqueArray,
+} from "fast-check";
+import {
   IOS_SOURCE_NAME,
   iosAssetName,
   planIos,
@@ -73,12 +82,58 @@ function fakeGh(assets) {
   return { gh, calls, uploaded };
 }
 
-test("each build gets its own source version, so BariStore offers Update between fork builds", () => {
-  assert.equal(sourceVersion("0.14.3", "2026-12-11T150721Z"), "0.14.3+20261211.150721");
-  assert.notEqual(
-    sourceVersion("0.14.3", "2026-12-11T150721Z"),
-    sourceVersion("0.14.3", "2026-12-11T190002Z"),
+/**
+ * BariStore 1.6.3's rule for "is this an update" (`newer` in its baristore/store.py), without its
+ * fallback to dates: two strict semantic versions compare without what follows a `+`; any others
+ * compare by all their numbers.
+ */
+function bariStoreOffersUpdate(offered, installed) {
+  const semver = /^v?(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/;
+  const strict = [offered, installed].map((version) => version.match(semver)?.slice(1).map(Number));
+  const [a, b] = strict.every(Boolean)
+    ? strict
+    : [offered, installed].map((version) => version.match(/\d+/g).map(Number));
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
+}
+
+const RUNS = {
+  seed: Number(process.env.PROPERTY_SEED ?? 20261223),
+  numRuns: Number(process.env.PROPERTY_RUNS ?? 100),
+};
+const part = nat({ max: 40 });
+const appVersion = tuple(part, part, part);
+const seconds = integer({ min: Date.UTC(2026, 0) / 1000, max: Date.UTC(2040, 0) / 1000 });
+const buildId = (time) => new Date(time * 1000).toISOString().replace(/:|\.\d+/g, "");
+const byParts = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
+
+test("rule: BariStore offers every later build as an update, and never an older one", () => {
+  // Most fork builds share the app's version, so half the runs keep it the same.
+  const versions = oneof(
+    appVersion.map((version) => [version, version]),
+    tuple(appVersion, appVersion).map((pair) => pair.toSorted(byParts)),
   );
+  const times = uniqueArray(seconds, { minLength: 2, maxLength: 2 }).map((pair) =>
+    pair.toSorted((a, b) => a - b),
+  );
+  assertProperty(
+    property(versions, times, ([oldApp, newApp], [oldTime, newTime]) => {
+      const older = sourceVersion(oldApp.join("."), buildId(oldTime));
+      const later = sourceVersion(newApp.join("."), buildId(newTime));
+      assert.equal(bariStoreOffersUpdate(later, older), true, `${later} over ${older}`);
+      assert.equal(bariStoreOffersUpdate(older, later), false, `${older} over ${later}`);
+      // Installs from before the dot carry a `+`.
+      const plus = `${oldApp.join(".")}+${older.split(".").slice(3).join(".")}`;
+      assert.equal(bariStoreOffersUpdate(later, plus), true, `${later} over ${plus}`);
+    }),
+    RUNS,
+  );
+});
+
+test("each build's source version is the app's version, then the build's date and time", () => {
+  assert.equal(sourceVersion("0.14.3", "2026-12-11T150721Z"), "0.14.3.20261211.150721");
   assert.throws(() => sourceVersion("0.14.3", "manual"), /no date and time/);
 });
 
@@ -119,7 +174,7 @@ test("the first publish creates the release, uploads the IPA, then the source na
   assert.equal(app.bundleIdentifier, "sh.paseo.debug");
   assert.equal(app.versions.length, 1);
   const [version] = app.versions;
-  assert.equal(version.version, "0.14.3+20261211.150721");
+  assert.equal(version.version, "0.14.3.20261211.150721");
   assert.equal(version.buildVersion, "14003999");
   assert.equal(version.minOSVersion, "16.4");
   assert.equal(version.size, Buffer.byteLength("ipa-bytes"));
@@ -178,7 +233,7 @@ test("a later publish lists only changes since the published build and keeps the
   const versions = JSON.parse(uploaded[IOS_SOURCE_NAME]).apps[0].versions;
   assert.deepEqual(
     versions.map((v) => v.version),
-    ["0.14.3+20261212.010203", "b"],
+    ["0.14.3.20261212.010203", "b"],
   );
   assert.equal(versions[0].localizedDescription, "- #7 Seven\n- #6 Six");
 });
