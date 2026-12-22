@@ -60,6 +60,8 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     // measured height at the previous content, so an emptied draft keeps several lines. Render
     // again after every edit so `defaultValue` carries the current text and the input is
     // re-measured. Only this leaf renders; the composer stays isolated from typing.
+    // `replaceText` renders again too: Android drops a text command sent to an input in a
+    // hidden tab, and only the changed prop puts the new text on screen when the tab shows.
     const [, bumpTextRevision] = useReducer((revision: number) => revision + 1, 0);
 
     const assignInputRef = useCallback((input: NativeInput | null) => {
@@ -99,6 +101,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         getText: () => textRef.current,
         replaceText: (nextText, selection) => {
           textRef.current = nextText;
+          bumpTextRevision();
           if (inputRef.current?.replaceText) {
             inputRef.current.replaceText(nextText, selection);
             return;

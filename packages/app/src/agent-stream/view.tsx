@@ -142,6 +142,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
 import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
+import { MarkUpChatProvider } from "@/markup/chat-context";
 import { findQuestionMessageId } from "@/questions/question-lines";
 import { jumpToQuestionMessage } from "@/questions/jump";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
@@ -1494,7 +1495,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
       >
-        <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
+        <ChatScopes
+          jumpToQuestion={jumpToQuestion}
+          heldLabels={heldLabels}
+          serverId={resolvedServerId}
+          agentId={agentId}
+        >
           <ToolCallSheetProvider>
             <AssistantSelectionCopySurface style={stylesheet.container}>
               <MessageOuterSpacingProvider disableOuterSpacing>
@@ -1552,11 +1558,28 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               />
             </AssistantSelectionCopySurface>
           </ToolCallSheetProvider>
-        </ChatQuestionsProvider>
+        </ChatScopes>
       </ChatNotesFindScope>
     );
   },
 );
+
+/** What a chat's messages read about their chat: its questions, and where Mark up sends to. */
+function ChatScopes({
+  jumpToQuestion,
+  heldLabels,
+  serverId,
+  agentId,
+  children,
+}: ComponentProps<typeof ChatQuestionsProvider> & { serverId: string; agentId: string }) {
+  return (
+    <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
+      <MarkUpChatProvider serverId={serverId} agentId={agentId}>
+        {children}
+      </MarkUpChatProvider>
+    </ChatQuestionsProvider>
+  );
+}
 
 /** Chat notes and find share the viewport and the loaded rows, so they wrap the stream together. */
 function ChatNotesFindScope({

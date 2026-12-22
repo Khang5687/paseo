@@ -303,6 +303,29 @@ test("features load from one file per PR, ordered by PR number", () => {
   }
 });
 
+test("a feature file with a missing or wrong test list is a named problem, not a crash", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-features-"));
+  try {
+    mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+    const write = (feature) =>
+      writeFileSync(path.join(root, FEATURES_DIR, `${feature.pr}.json`), JSON.stringify(feature));
+    write({ pr: 1, title: "no tests" });
+    write({ pr: 2, title: "wrong e2e", tests: [], e2e: "a.spec.ts" });
+    write({ pr: 3, title: "empty is valid", tests: [], untested: "docs only" });
+    const features = loadFeatures(root);
+    assert.deepEqual(validateFeatures(features, { exists: () => true, mergedPrs: [] }), [
+      'scripts/fork-features/1.json: "tests" must be a list of test files.',
+      'scripts/fork-features/2.json: "e2e" must be a list of test files.',
+    ]);
+    assert.deepEqual(
+      featureVerdicts(features, new Map()).map((verdict) => verdict.status),
+      ["not-run", "not-run", "untested"],
+    );
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
 test("e2e workers follow free memory, less what the parallel steps may still claim", () => {
   assert.deepEqual(
     [5.9, 6, 8.9, 9, 20].map((gb) => pickE2eWorkers(gb)),

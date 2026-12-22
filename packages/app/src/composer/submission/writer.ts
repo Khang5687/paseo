@@ -2,6 +2,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import type { MessageSubmissionWriter } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
+import { useMarkupStore } from "@/markup/store";
 import {
   appendSubmittedUserMessage,
   removeSubmittedUserMessage,
@@ -20,6 +21,13 @@ function recordSentMessageImages(serverId: string, agentId: string, message: Use
     agentId,
     messageId: message.clientMessageId,
     images,
+  });
+  // A marked photo learns where it went, for the pin checklist and before / after.
+  useMarkupStore.getState().markSent({
+    serverId,
+    agentId,
+    at: message.timestamp.getTime(),
+    imageIds: images.map((image) => image.id),
   });
 }
 

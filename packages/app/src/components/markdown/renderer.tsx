@@ -59,6 +59,7 @@ import { useMarkdownOccurrenceContext } from "./occurrence-context";
 
 import { CodeFence, isRunnableShellFence, isRunnableTaggedShellFence } from "@/code-run/fence";
 import { useCodeRunScope } from "@/code-run/scope";
+import { usePictureMarkUp } from "@/markup/use-picture-mark-up";
 import { MermaidFence } from "./fence/mermaid";
 import { splitNativeFences, type FenceSegment } from "./fence/segments";
 
@@ -464,10 +465,18 @@ const MarkdownPart = memo(function MarkdownPart({
     }
     return false;
   });
-  const pressImage = useStableEvent(({ url }: { url: string }) => {
-    if (url !== PENDING_MARKDOWN_IMAGE) setImage({ type: "uri", uri: url });
-  });
   const closeImage = useStableEvent(() => setImage(null));
+  const pictureMarkUp = usePictureMarkUp({
+    messageAt,
+    streaming,
+    imageSources,
+    lightbox: image,
+    closeLightbox: closeImage,
+  });
+  const pressImage = useStableEvent(({ url }: { url: string }) => {
+    if (url === PENDING_MARKDOWN_IMAGE || pictureMarkUp.openCompare(url)) return;
+    setImage({ type: "uri", uri: url });
+  });
   // Web offers "Add note" over the browser selection; native has only the selection menu.
   const noteMenuItems = useChatNoteContextMenuItems();
   const contextMenuItems = isWeb ? undefined : noteMenuItems;
@@ -528,7 +537,14 @@ const MarkdownPart = memo(function MarkdownPart({
           })}
         </MarkdownBlockStack>
       </LinkMenu>
-      {image ? <AttachmentLightbox source={image} onClose={closeImage} /> : null}
+      {image ? (
+        <AttachmentLightbox
+          source={image}
+          onClose={closeImage}
+          bottomAction={pictureMarkUp.bottomAction}
+        />
+      ) : null}
+      {pictureMarkUp.compare}
     </MarkdownStreamingContext.Provider>
   );
 });

@@ -14,7 +14,18 @@ export type BoardView =
   | { kind: "ready"; filter: ReadyFilter }
   | { kind: "project"; viewKey: string }
   | { kind: "todo"; key: string; label: string }
-  | { kind: "script"; key: string };
+  | { kind: "script"; key: string }
+  | { kind: "markup"; pad: BoardPad };
+
+/** A READY chat's picture on the mark-up pad, and where Send to agent sends it. */
+export interface BoardPad {
+  serverId: string;
+  agentId: string;
+  /** The chat's title, for "Mark up · to <chat>" and "Sent to <chat>". */
+  title: string;
+  /** The agent's last reply; its first picture opens on the pad. */
+  reply: string;
+}
 
 export type ReadyFilter = "all" | "failed" | "finished";
 

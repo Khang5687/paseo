@@ -209,11 +209,29 @@ export function replaceComposerImage(input: ReplaceComposerImageInput): UserComp
   );
   // The photo left the draft while it was being edited: nothing to put back.
   if (index < 0) return input.attachments;
-  // Hermes has no `Array.prototype.with`.
   const replaced = input.attachments.slice();
   replaced[index] = { kind: "image", metadata: input.edited };
   for (const metadata of input.closeUps) replaced.push({ kind: "image", metadata });
   return replaced;
+}
+
+/**
+ * Adds a picture marked outside the composer (an agent's picture, the board's pad) to the end of
+ * the draft, its close-ups after it. Returns the list and where the photo landed.
+ */
+export function appendMarkedPhoto(input: {
+  attachments: readonly UserComposerAttachment[];
+  photo: AttachmentMetadata;
+  closeUps: readonly AttachmentMetadata[];
+}): { attachments: UserComposerAttachment[]; photoIndex: number } {
+  const added: UserComposerAttachment[] = [input.photo, ...input.closeUps].map((metadata) => ({
+    kind: "image",
+    metadata,
+  }));
+  return {
+    attachments: [...input.attachments, ...added],
+    photoIndex: input.attachments.length,
+  };
 }
 
 /**
