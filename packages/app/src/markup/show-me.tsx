@@ -1,19 +1,16 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { withUnistyles } from "react-native-unistyles";
 import Camera from "lucide-react-native/icons/camera";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
-import { resolveSendNowBehavior } from "@/composer/input/state";
-import { useComposerPillBody } from "@/composer/pill-styles";
+import type { AttachmentMenuItem } from "@/composer/input/input";
 import { photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { PILL_ICON_SIZE, Pill } from "@/components/ui/pill";
 import { useToast } from "@/contexts/toast-context";
-import { useAppSettings } from "@/hooks/use-settings";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import type { Theme } from "@/styles/theme";
+import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { forgetShowMe, noteShowMeAsked } from "./session";
 
 /**
@@ -61,59 +58,41 @@ function selectAgentDone(
   return items?.[items.length - 1]?.kind === "assistant_message";
 }
 
-/**
- * The Show me chip for a chat's message box: there while the agent is done with a reply, gone once
- * you send anything. Only where the photo editor exists.
- */
-export function useShowMeChip(input: {
-  serverId: string;
-  agentId: string;
-  enabled: boolean;
-}): ReactElement | null {
-  const { serverId, agentId } = input;
-  const done = useSessionStore((state) => selectAgentDone(state, serverId, agentId));
-  const shown = photoEditorAvailable && input.enabled && done;
-  return useMemo(
-    () => (shown ? <ShowMeChip serverId={serverId} agentId={agentId} /> : null),
-    [agentId, serverId, shown],
-  );
-}
-
 const ThemedCamera = withUnistyles(Camera);
 const iconMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
-const SHOW_ME_ICON = <ThemedCamera size={PILL_ICON_SIZE} uniProps={iconMutedMapping} />;
+const SHOW_ME_ICON = <ThemedCamera size={ICON_SIZE.md} uniProps={iconMutedMapping} />;
 
-export function ShowMeChip({
+/**
+ * Show me in the message box's `+` menu: there while the agent is done with a reply, gone once you
+ * send anything. Only where the photo editor exists. It sends at once, so it stays behind the menu:
+ * one stray tap must not send. What you typed stays in the box.
+ */
+export function useShowMeMenuItem({
   serverId,
   agentId,
+  activeTurnBehavior,
 }: {
   serverId: string;
   agentId: string;
-}): ReactElement {
+  activeTurnBehavior: ActiveTurnBehavior;
+}): AttachmentMenuItem | null {
   const { t } = useTranslation();
   const toast = useToast();
-  const { settings } = useAppSettings();
-  const pillBody = useComposerPillBody();
-  const [sending, setSending] = useState(false);
-  const handlePress = useCallback(() => {
-    setSending(true);
-    askShowMe({ serverId, agentId, activeTurnBehavior: resolveSendNowBehavior(settings) })
-      .catch((error: unknown) => {
-        console.warn("[markup] Show me failed", error);
-        toast.error(t("markup.showMeFailed"));
-      })
-      .finally(() => setSending(false));
-  }, [agentId, serverId, settings, t, toast]);
-  return (
-    <Pill
-      icon={SHOW_ME_ICON}
-      label={t("markup.showMe")}
-      accessibilityRole="button"
-      accessibilityLabel={t("markup.showMeHint")}
-      disabled={sending}
-      onPress={handlePress}
-      style={pillBody}
-      testID="show-me-chip"
-    />
-  );
+  const done = useSessionStore((state) => selectAgentDone(state, serverId, agentId));
+  const shown = photoEditorAvailable && done;
+  return useMemo(() => {
+    if (!shown) return null;
+    return {
+      id: "show-me",
+      label: t("markup.showMe"),
+      description: t("markup.showMeHint"),
+      icon: SHOW_ME_ICON,
+      onSelect: () => {
+        askShowMe({ serverId, agentId, activeTurnBehavior }).catch((error: unknown) => {
+          console.warn("[markup] Show me failed", error);
+          toast.error(t("markup.showMeFailed"));
+        });
+      },
+    };
+  }, [activeTurnBehavior, agentId, serverId, shown, t, toast]);
 }
