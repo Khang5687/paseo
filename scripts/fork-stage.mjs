@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fork-only (Khang5687/paseo); never upstreamed.
 // Builds the ready PRs before anyone says "build it". A user systemd timer on the build host
-// (paseo-fork-stage.timer, every minute) runs this; see "Built before you ask" in
+// (paseo-fork-stage.timer, every 30 s) runs this; see "Built before you ask" in
 // docs/fork-updates.md.
 //
 //   node scripts/fork-stage.mjs              one look: build ahead when the ready PRs are new
@@ -11,7 +11,7 @@
 //   node scripts/fork-stage.mjs uninstall    disable and remove them
 //
 // A look costs two GitHub calls, and none when the handoff file has no ready entry. It builds when
-// the ready PRs, their commits and main are the same as a minute ago, no fork build runs, and there
+// the ready PRs, their commits and main are the same as a look ago, no fork build runs, and there
 // is memory and disk for it. The build is `fork-build.mjs --stage` in ../paseo-stage, a worktree of
 // its own that keeps its node_modules, on a detached commit: it merges, checks and builds
 // everything, and pushes, publishes and switches nothing. When the list changes meanwhile it is
@@ -38,6 +38,7 @@ import {
   openPrs,
   readJson,
   readyPrs,
+  RETRY_STAGE,
   STAGE_FILE,
   STAGE_TRY_FILE,
   STAGE_UNIT,
@@ -130,6 +131,7 @@ async function run() {
     const code = await Promise.race([ended, sleep(60_000, null, { ref: false })]);
     if (code !== null) {
       log(code === 0 ? "ready" : `nothing kept (exit ${code})`);
+      if (code === RETRY_STAGE) writeJson(STAGE_TRY_FILE, { key: next.key, tried: false });
       process.exitCode = 0;
       return;
     }
@@ -217,11 +219,12 @@ StandardError=append:%h/.paseo-fork-build/stage.log
     timer,
     `${mark}
 [Unit]
-Description=Paseo fork: look for ready PRs every minute
+Description=Paseo fork: look for ready PRs
 
 [Timer]
 OnActiveSec=1min
-OnUnitInactiveSec=1min
+OnUnitInactiveSec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

@@ -91,12 +91,16 @@ import { MAC_RELEASE_TAG, macAssetName } from "./fork-mac-publish.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import {
   cancelIosRun,
+  dropIosBranch,
+  iosBranch,
   deleteAssets,
   iosRun,
   openPrs,
   readJson,
+  RETRY_STAGE,
   skipReason,
   STAGE_FILE,
+  wasCancelled,
   stageKey,
   takeStage,
   writeJson,
@@ -194,16 +198,7 @@ if (problem) {
   }
   summary.push(`- ${problem} (dry run continues).`);
 }
-timer.run("fetch", () =>
-  git([
-    "fetch",
-    "--quiet",
-    "--multiple",
-    "--jobs=2",
-    "origin",
-    ...(args.stage ? [] : ["upstream"]),
-  ]),
-);
+timer.run("fetch", () => git(["fetch", "--quiet", "--multiple", "--jobs=2", "origin", "upstream"]));
 if (args.stage) git(["checkout", "--quiet", "--force", "--detach", "origin/main"]);
 else if (!dryRun) git(["merge", "--quiet", "--ff-only", "origin/main"]);
 if (!dryRun && git(["rev-parse", "HEAD"]).out !== git(["rev-parse", "origin/main"]).out) {
@@ -234,18 +229,16 @@ if (dryRun && readJson(STAGE_FILE)?.key === key) {
 }
 
 let synced = false;
-const incoming = args.stage
-  ? 0
-  : Number(git(["rev-list", "--count", "origin/main..upstream/main"]).out);
-if (args.stage) {
-  timer.record("upstream sync", 0, "left to the nightly sync");
-} else if (staged) {
+const incoming = Number(
+  git(["rev-list", "--count", `${staged?.commit ?? "origin/main"}..upstream/main`]).out,
+);
+if (staged) {
   git(["merge", "--quiet", "--ff-only", staged.commit]);
   merged.push(...staged.merged);
   skipped.push(...staged.skipped);
   summary.push(
     `- Built ahead: merged, checked and built before you asked (${staged.dir}/summary.md).` +
-      ` Upstream: ${incoming === 0 ? "nothing new" : `NOT synced, ${incoming} commit(s) wait for the nightly sync`}.`,
+      ` Upstream: ${incoming === 0 ? "nothing left" : `${incoming} commit(s) wait for the nightly sync`}.`,
   );
 } else if (incoming === 0) {
   timer.record("upstream sync", 0, "skipped: main already contains upstream/main");
@@ -268,6 +261,20 @@ if (args.stage) {
     `- Upstream: NOT synced, ${incoming} commit(s) conflict with main (last report` +
       " ~/.paseo-fork-sync/last-report.md). Building without them; the weekly sync resolves it.",
   );
+} else if (args.stage) {
+  // The merge fork-sync makes, without its report on what upstream touches.
+  timer.run("upstream merge", () =>
+    git([
+      "merge",
+      "--quiet",
+      "--no-ff",
+      "upstream/main",
+      "-m",
+      "Merge upstream/main into fork main",
+    ]),
+  );
+  synced = true;
+  summary.push(`- Upstream: merged ${incoming} commit(s) cleanly.`);
 } else {
   const syncLog = path.join(logDir, "fork-sync.md");
   log(`upstream sync: node scripts/fork-sync.mjs --no-check (report ${syncLog})`);
@@ -409,6 +416,11 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.e
 let iosAhead = false;
 /** Starts the iPhone build on GitHub's Mac. Returns why it did not start, or null. */
 function startIosRun({ sha, id, ahead = false }) {
+  if (ahead) {
+    const ref = `${sha}:refs/heads/${iosBranch(id)}`;
+    const push = git(["push", "--quiet", "origin", ref], { allowFail: true });
+    if (!push.ok) return push.err;
+  }
   const inputs = ["-f", `sha=${sha}`, "-f", `build=${id}`, ...(ahead ? ["-f", "ahead=true"] : [])];
   const dispatch = spawnSync(
     "gh",
@@ -420,7 +432,7 @@ function startIosRun({ sha, id, ahead = false }) {
 }
 
 /** Starts every build of HEAD. `pushed` is false while the check still runs. */
-function startBuilds({ pushed, onGithub = false }) {
+function startBuilds({ pushed }) {
   buildsStarted = Date.now();
   // On Linux the Mac app tarball goes beside this run's logs; the Mac's fork-update.sh fetches it
   // and takes only builds of a pushed main. PASEO_FORK_BUILD_ID is baked into the apps, so each
@@ -447,7 +459,7 @@ function startBuilds({ pushed, onGithub = false }) {
         env: id,
         notes: IPHONE_NOTES,
       });
-  if (args.stage && onGithub) {
+  if (args.stage) {
     iphone = iphone.then((result) => {
       if (result.code === 6 && !stopped) {
         const sha = git(["rev-parse", "HEAD"]).out;
@@ -603,12 +615,11 @@ if (dryRun) {
     summary.push("- Stopped: fork-prepare failed (see above). Nothing pushed.");
     finish(1);
   }
-  // GitHub checks, so this machine is free to build, and GitHub has the commit (on the throwaway
-  // branch) for an iPhone build. A tree that passed earlier starts no check: "build it" pushes right
-  // away and builds then. planBuilds' stop is reported after the push.
-  const onGithub = githubStart?.kind === "started";
-  const early = onGithub || (args.stage && githubStart?.kind === "proven");
-  if (early && !buildPlan.stop) builds = startBuilds({ pushed: false, onGithub });
+  // GitHub checks, so this machine is free to build. A tree that passed earlier starts no check:
+  // "build it" pushes right away and builds then. planBuilds' stop is reported after the push.
+  const kind = githubStart?.kind;
+  const early = kind === "started" || (args.stage && kind === "proven");
+  if (early && !buildPlan.stop) builds = startBuilds({ pushed: false });
 
   let status = null;
   let report = null;
@@ -635,6 +646,12 @@ if (dryRun) {
       head: git(["log", "-1", "--format=%h %s"]).out,
     });
     timer.record("fork-check (GitHub)", (Date.now() - waitStart) / 1000, result.runUrl ?? "");
+    if (args.stage && !result.ok && wasCancelled(githubStart.handle.runId)) {
+      // Says nothing about the files, so the same list may be tried again.
+      await discardBuilds();
+      summary.push("- Not kept: the check was stopped. The next look starts over.");
+      finish(RETRY_STAGE);
+    }
     if (result.kind === "done") {
       status = result.ok ? 0 : 1;
       report = result.report.trim();
@@ -833,14 +850,11 @@ async function publishIphone() {
 async function fetchIphone(ipa) {
   mkdirSync(iphoneDir, { recursive: true });
   const what = ["--repo", REPO, "--pattern", iosAssetName(made.id)];
-  const download = await build("iphone-download", "gh", [
-    "release",
-    "download",
-    IOS_RELEASE_TAG,
-    ...what,
-    "--output",
-    ipa,
-    "--clobber",
+  const save = ["--output", ipa, "--clobber"];
+  const [download] = await Promise.all([
+    build("iphone-download", "gh", ["release", "download", IOS_RELEASE_TAG, ...what, ...save]),
+    // Main has the commit now.
+    build("iphone-branch", "gh", dropIosBranch(made.id)),
   ]);
   if (download.ok) return "made";
   const run = iosRun(made.id);

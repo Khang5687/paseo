@@ -105,6 +105,14 @@ export function deleteAssets(assets) {
   }
 }
 
+/** How `fork-build.mjs --stage` ends when its check was stopped, not red. */
+export const RETRY_STAGE = 5;
+export function wasCancelled(runId) {
+  const view = ["run", "view", String(runId), "--repo", REPO, "--json", "conclusion"];
+  const { status, stdout } = spawnSync("gh", view, { encoding: "utf8" });
+  return status === 0 && JSON.parse(stdout).conclusion === "cancelled";
+}
+
 /** The iPhone build of fork build `id` on GitHub (the workflow's run-name), or null. */
 export function iosRun(id) {
   const which = ["--repo", REPO, "--workflow", IOS_IPA_WORKFLOW, "--limit", "20"];
@@ -117,8 +125,18 @@ export function iosRun(id) {
   return JSON.parse(listed.stdout).find((run) => run.displayTitle.endsWith(` ${id}`)) ?? null;
 }
 
+/** The branch that keeps an unpushed commit on GitHub while its Mac builds the iPhone app of it. */
+export const iosBranch = (id) => `fork-ios/${id}`;
+export const dropIosBranch = (id) => [
+  "api",
+  "--method",
+  "DELETE",
+  `repos/${REPO}/git/refs/heads/${iosBranch(id)}`,
+];
+
 /** Stops an iPhone build nobody will use; it holds the workflow's only place in line. */
 export function cancelIosRun(id) {
+  spawnSync("gh", dropIosBranch(id));
   const run = iosRun(id);
   if (run && run.status !== "completed") {
     spawnSync("gh", ["run", "cancel", String(run.databaseId), "--repo", REPO]);
