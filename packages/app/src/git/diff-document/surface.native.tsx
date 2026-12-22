@@ -336,7 +336,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
           paints={paints}
           horizontalOffsets={horizontalOffsets}
         />
-        {(props.hideFileHeaders ? [] : interactionFiles).map((file) => (
+        {interactionFiles.map((file) => (
           <NativeCanvasFileHeader
             key={`${file.path}:header`}
             file={file}
@@ -466,6 +466,8 @@ function NativeCanvasFileHeader({
     }),
     [active, file.headerHeight, file.top, headerActiveSurface, headerSurface, viewportWidth],
   );
+  // The model gives a file no header height when the document hides its headers.
+  if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
       <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
