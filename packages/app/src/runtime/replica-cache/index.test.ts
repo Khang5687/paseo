@@ -11,7 +11,7 @@ import {
   createPluginAgentSnapshot,
   createPluginWorkspaceSnapshot,
 } from "@/plugins/client-state/snapshots";
-import { ReplicaCache } from ".";
+import { ReplicaCache, UNSAVED_AGENT_FIELDS } from ".";
 import type { DirectoryCheckpoint } from "@/runtime/replica-cache";
 import { replicaPayloadBytes } from "./payload-bytes";
 import type {
@@ -495,6 +495,10 @@ describe("ReplicaCache", () => {
     [
       "before the app received workspaces with no project",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 3, cursors: checkpoint }),
+    ],
+    [
+      "before agent rows kept questions, to-dos and permission requests",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
     ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",
@@ -1765,6 +1769,97 @@ it("restores agent metadata for plugins when the directory cache reopens", async
     createPluginAgentSnapshot(restored.agents.get("agent-1")!, "workspace-1").metadata,
   ).toEqual(metadata);
   expect(restored.checkpoint).toEqual(baseline.checkpoint);
+});
+
+/**
+ * `Required` makes a new `Agent` field a type error here until it has a value, and the round trip
+ * below then fails until the cache saves it or names it in `UNSAVED_AGENT_FIELDS`.
+ */
+function agentWithEveryField(): Required<Agent> {
+  const at = new Date("2026-07-18T08:03:00.000Z");
+  const iso = at.toISOString();
+  return {
+    serverId: SERVER_ID,
+    id: "agent-full",
+    provider: "codex",
+    status: "running",
+    backgroundWork: { count: 1 },
+    waitingOn: 2,
+    turn: { phase: "open", turnId: "turn-1", startedAt: at, cancellationRequestId: null },
+    createdAt: at,
+    updatedAt: at,
+    lastUserMessageAt: at,
+    lastActivityAt: at,
+    capabilities: agent().capabilities,
+    currentModeId: "plan",
+    availableModes: [{ id: "plan", label: "Plan" }],
+    pendingPermissions: [
+      {
+        id: "permission-1",
+        provider: "codex",
+        name: "shell",
+        kind: "tool",
+        title: "Run the build?",
+        input: { command: "npm run build" },
+        actions: [{ id: "allow", label: "Allow", behavior: "allow" }],
+      },
+    ],
+    persistence: { provider: "codex", sessionId: "session-1" },
+    runtimeInfo: { provider: "codex", sessionId: "session-1" },
+    usageScopeKey: "account-1",
+    lastUsage: { inputTokens: 10 },
+    sessionMetrics: [{ label: "Turns", value: "3" }],
+    lastError: "The last turn failed",
+    title: "Every field",
+    cwd: "/repo/paseo",
+    workspaceId: "workspace-1",
+    model: "model-1",
+    options: { effort: "high" },
+    controls: [],
+    thinkingOptionId: "high",
+    requiresAttention: true,
+    attentionReason: "permission",
+    attentionTimestamp: at,
+    archivedAt: at,
+    background: true,
+    parentAgentId: "agent-parent",
+    labels: { "paseo.parent-agent-id": "agent-parent" },
+    metadata: { note: "kept" },
+    projectPlacement: null,
+    openQuestions: [
+      { id: "Q1", label: "Q1", title: "Colors", body: "Which one?", pick: "blue", askedAt: iso },
+    ],
+    ownerTodos: [
+      {
+        id: "todo-1",
+        text: "run C1",
+        commands: [{ label: "C1", code: "echo hello", info: "bash" }],
+        listedAt: iso,
+      },
+    ],
+    runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
+    todoProgress: { completed: 3, total: 7 },
+    pausedAt: iso,
+    hiddenFromAgents: true,
+    ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
+  };
+}
+
+it("restores every agent field it does not name as unsaved", async () => {
+  const storage = new MemoryStorage();
+  const writer = createCache(storage);
+  const full = agentWithEveryField();
+  writer.commitDirectoryMutations(SERVER_ID, [
+    { kind: "agent", type: "upsert", id: full.id, value: full },
+  ]);
+  await writer.flush();
+
+  const restored = await createCache(storage).readDirectory(SERVER_ID);
+
+  const unsaved = new Set<string>(UNSAVED_AGENT_FIELDS);
+  const savedFields = (value: Agent) =>
+    Object.fromEntries(Object.entries(value).filter(([field]) => !unsaved.has(field)));
+  expect(savedFields(restored.agents.get(full.id)!)).toEqual(savedFields(full));
 });
 
 it("discards the agent cursor when a pre-metadata agent row is restored", async () => {
