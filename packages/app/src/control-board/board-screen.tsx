@@ -235,7 +235,7 @@ function openReview(): void {
 }
 
 function openScriptLog(key: string): void {
-  setBoardView({ kind: "script", key });
+  afterTyping(() => setBoardView({ kind: "script", key }));
 }
 
 /** Shows the chat in focus beside its question. */
@@ -259,7 +259,7 @@ function stepBackFromChat(): void {
 }
 
 function runTodo(focus: TodoRunFocus): void {
-  setBoardView({ kind: "todo", key: focus.key, label: focus.label });
+  afterTyping(() => setBoardView({ kind: "todo", key: focus.key, label: focus.label }));
 }
 
 function BoardContent(): ReactElement {
@@ -1449,7 +1449,11 @@ function RailBlock({
         <Text style={styles.blockCount}>{count}</Text>
       </View>
       {scrolls ? (
-        <ScrollView style={styles.blockScroll} contentContainerStyle={styles.blockRows}>
+        <ScrollView
+          style={styles.blockScroll}
+          contentContainerStyle={styles.blockRows}
+          keyboardShouldPersistTaps="handled"
+        >
           {rows}
         </ScrollView>
       ) : (
