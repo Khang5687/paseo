@@ -428,7 +428,7 @@ const measureScroll = async (device) => {
 const TYPED = "the quick brown fox jumps over";
 async function measureTyping(device, part) {
   const { page, cdp } = device;
-  const input = page.locator('[data-testid="message-input-root"] textarea:visible').first();
+  const input = page.locator("[data-prompt-editor]:visible").first();
   await input.tap();
   await page.evaluate(() => globalThis.__speed.recordKeys());
   await withProfile(device, part, async () => {
