@@ -707,6 +707,8 @@ async function seedChatRound(prefix: string): Promise<ChatRound> {
   await idle.client.waitForFinish(idle.agentId, 30_000);
   const login = await seedMockAgentWorkspace({
     repoPrefix: `${prefix}login-`,
+    // On its base branch a checkout counts its changes against the remote; ignore that remote's files.
+    repo: { withRemote: true, files: [{ path: ".gitignore", content: "/remote.git/\n" }] },
     title: "Login page",
     initialPrompt: "Build the login page.",
     featureValues: {
@@ -733,6 +735,7 @@ async function seedChatRound(prefix: string): Promise<ChatRound> {
   );
   await writeFile(path.join(login.cwd, "notes.md"), "The email field takes one address.\n");
   await login.client.waitForFinish(login.agentId, 30_000);
+  await login.client.checkoutRefresh(login.cwd);
   const invoices = await seedAsking(`${prefix}invoices-`, "Invoices", [
     { label: "Q911", title: "Due date", pick: "30 days" },
   ]);
@@ -891,7 +894,7 @@ test.describe("the chat beside its question, iPad on its side", () => {
 
       await expectInvoicesChat(side);
       await expect(page.getByTestId(`board-chat-${round.invoices.workspaceId}`)).toBeVisible();
-      await expect(side.getByRole("textbox", { name: "Message agent..." })).toHaveValue(
+      await expect(side.getByRole("textbox", { name: "Message agent..." })).toHaveText(
         "half a message",
       );
 

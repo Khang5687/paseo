@@ -2038,8 +2038,10 @@ const styles = StyleSheet.create((theme) => ({
   foldedCounts: {
     flexDirection: "row",
     alignItems: "center",
+    alignContent: "center",
     flexWrap: "wrap",
     columnGap: 10,
+    minHeight: 44,
     paddingHorizontal: 12,
   },
   foldedWorking: {
