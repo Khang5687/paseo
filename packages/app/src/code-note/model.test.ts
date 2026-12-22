@@ -4,6 +4,7 @@ import {
   codeNoteRange,
   formatCodeNote,
   rowsInBand,
+  rowStretches,
   strokeSpan,
   type CodeNoteLine,
   type CodeNoteTarget,
@@ -53,10 +54,13 @@ describe("rowsInBand", () => {
     expect(lineNumbers(picked)).toEqual([3]);
   });
 
-  it("picks every line a finger drag runs over, the first and last included", () => {
+  it("picks from the line a finger was held on to the line under it", () => {
     // Held at the bottom of line 1, let go near the top of line 4.
     const picked = rowsInBand(ROWS, { top: 18, bottom: 62, pick: "touched" });
     expect(lineNumbers(picked)).toEqual([1, 2, 3, 4]);
+    // One pixel higher the finger is still on line 3.
+    const shorter = rowsInBand(ROWS, { top: 18, bottom: 59, pick: "touched" });
+    expect(lineNumbers(shorter)).toEqual([1, 2, 3]);
   });
 
   it("picks one line when a finger lets go where it was held", () => {
@@ -66,6 +70,26 @@ describe("rowsInBand", () => {
 
   it("picks nothing below the last line", () => {
     expect(rowsInBand(ROWS, { top: 400, bottom: 420, pick: "inside" })).toEqual([]);
+  });
+});
+
+describe("rowStretches", () => {
+  it("covers exactly the lines a finger drag picks", () => {
+    const picked = rowsInBand(ROWS, { top: 38, bottom: 62, pick: "touched" });
+    expect(lineNumbers(picked)).toEqual([2, 3, 4]);
+    expect(rowStretches(picked)).toEqual([{ top: 20, bottom: 80 }]);
+  });
+
+  it("joins lines a rounding error apart and leaves a real gap open", () => {
+    const rows = [
+      { top: 0, height: 20 },
+      { top: 20.4, height: 20 },
+      { top: 70, height: 20 },
+    ];
+    expect(rowStretches(rows)).toEqual([
+      { top: 0, bottom: 40.4 },
+      { top: 70, bottom: 90 },
+    ]);
   });
 });
 

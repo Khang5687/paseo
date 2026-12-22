@@ -38,7 +38,7 @@ import {
   diffMaterializationWindow,
   resolveVisibleFileSections,
 } from "./header-layout";
-import { codeNoteFromDiffBand, diffGutterWidth } from "./code-note";
+import { diffGutterWidth, pickDiffLines } from "./code-note";
 import { hitTestDiffBodyPoint } from "./native-hit-testing";
 import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
 import { HorizontalScroll } from "./horizontal-scroll.native";
@@ -398,19 +398,13 @@ function DiffCodeCircle({
   children: ReactNode;
 }) {
   const readScrollTop = useCallback(() => scrollTop.get(), [scrollTop]);
-  const { onCircle } = codeNote;
-  const circle = useCallback(
-    (band: CodeBand) => {
-      const target = codeNoteFromDiffBand(model, band);
-      if (target) onCircle(target);
-    },
-    [model, onCircle],
-  );
+  const pickLines = useCallback((band: CodeBand) => pickDiffLines(model, band), [model]);
   return (
     <CodeCircleLayer
       gutterWidth={diffGutterWidth(model)}
       scrollOffset={readScrollTop}
-      onCircle={circle}
+      pickLines={pickLines}
+      onCircle={codeNote.onCircle}
       holdStroke={codeNote.open}
     >
       {children}
