@@ -32,7 +32,9 @@ import {
 } from "@/stores/sent-message-images-store";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
+import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { MESSAGE_ACTION_GAP, MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
@@ -367,7 +369,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     height: 24,
-    gap: theme.spacing[2],
+    gap: bySizing(MESSAGE_ACTION_GAP),
     marginTop: theme.spacing[2],
   },
   trailingRowHidden: {
@@ -763,7 +765,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     height: 24,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[2],
+    gap: bySizing(MESSAGE_ACTION_GAP),
   },
   copyButton: {
     alignSelf: "center",
@@ -1055,6 +1057,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
 
   const handleCopy = useCallback(async () => {
     const content = getContent();
@@ -1092,6 +1095,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
     <Pressable
       onPress={handleCopy}
       style={pressableStyle}
+      hitSlop={touchSlop.hitSlop}
       accessibilityRole="button"
       accessibilityLabel={
         copied
@@ -1103,10 +1107,15 @@ export const TurnCopyButton = memo(function TurnCopyButton({
         const iconColor = hovered
           ? turnCopyButtonStylesheet.iconHoveredColor.color
           : turnCopyButtonStylesheet.iconColor.color;
-        return copied ? (
-          <Check size={ICON_SIZE.sm} color={iconColor} />
-        ) : (
-          <Copy size={ICON_SIZE.sm} color={iconColor} />
+        return (
+          <>
+            {copied ? (
+              <Check size={ICON_SIZE.sm} color={iconColor} />
+            ) : (
+              <Copy size={ICON_SIZE.sm} color={iconColor} />
+            )}
+            {touchSlop.area}
+          </>
         );
       }}
     </Pressable>

@@ -70,6 +70,36 @@ test.describe("Sidebar workspace copy agent ID", () => {
     }
   });
 
+  test.describe("wide touch screen", () => {
+    test.use({ viewport: { width: 1180, height: 820 }, isMobile: true, hasTouch: true });
+
+    test("shows a long name in full and keeps Copy agent ID in the row's menu", async ({
+      page,
+    }) => {
+      const workspace = await seedWorkspace({ repoPrefix: "sidebar-touch-row-" });
+      try {
+        await createMockIdleAgent(workspace.client, {
+          cwd: workspace.workspaceDirectory,
+          workspaceId: workspace.workspaceId,
+          title: "Notes and Saved builder with a name too long for one line",
+        });
+        await gotoAppShell(page);
+        await waitForSidebarHydration(page);
+
+        const key = workspaceKey(workspace);
+        const title = page.getByTestId(`sidebar-workspace-title-${key}`);
+        await expect(title).toBeVisible({ timeout: 30_000 });
+        await expect(title).toHaveCSS("height", "40px");
+        await expect(page.getByTestId(`sidebar-workspace-copy-agent-id-${key}`)).toHaveCount(0);
+        await page.getByTestId(`sidebar-workspace-row-${key}`).tap();
+        await page.getByTestId(`sidebar-workspace-kebab-${key}`).tap();
+        await expect(page.getByTestId(`sidebar-workspace-menu-copy-agent-id-${key}`)).toBeVisible();
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+  });
+
   test.describe("compact layout", () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

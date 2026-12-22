@@ -58,11 +58,11 @@ import { SCRIM_WIDTH, TrailingActionScrim } from "@/components/ui/trailing-actio
 import { StatusBadge } from "@/components/ui/status-badge";
 import {
   ARCHIVE_BUTTON_FOOTPRINT,
+  KEBAB_TOUCH_SLOT_WIDTH,
   SidebarWorkspaceArchiveButton,
 } from "@/components/sidebar/sidebar-workspace-menu";
 import { SidebarWorkspaceCopyAgentIdButton } from "@/components/sidebar/sidebar-workspace-copy-agent-id-button";
 import { useWorkspaceLabelDefinitions } from "@/workspace-labels";
-import { useIsCompactFormFactor } from "@/constants/layout";
 import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { HiddenFromAgentsMark } from "@/hidden-chats/hidden-chat-ui";
 import { useIsChatHiddenFromAgents } from "@/hidden-chats/use-hidden-chat";
@@ -313,6 +313,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
   // where the two meet — the meta line is handed finished definitions.
   const labels = useWorkspaceLabelDefinitions(workspace.serverId, workspace.labels);
   const isNew = workspace.isNew === true;
+  const isTouch = useRevealsWithoutHover();
   // The working chat is blocked on a background job: an hourglass, not the moving ring.
   const isWaiting =
     workspace.statusBucket === "running" && (workspace.waitingOnJob ?? null) !== null;
@@ -355,7 +356,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             ) : (
               <Text
                 style={titleStyle}
-                numberOfLines={1}
+                numberOfLines={isTouch ? TOUCH_TITLE_LINES : 1}
                 testID={`sidebar-workspace-title-${workspace.workspaceKey}`}
               >
                 {workspaceLabel}
@@ -669,7 +670,21 @@ function StatusDotOverlay({ dotColorStyle }: { dotColorStyle: ViewStyle }) {
 // it leaves once the agent is opened or the workspace is marked read.
 function NewAgentBadge({ testID }: { testID: string }) {
   const { t } = useTranslation();
+  const isTouch = useRevealsWithoutHover();
   const dot = useMemo(() => <View style={styles.newAgentDot} />, []);
+  // The word takes about 35pt from the name, which is what a finger-width row is short of.
+  if (isTouch) {
+    return (
+      <View
+        testID={testID}
+        style={styles.titleLineBadge}
+        role="img"
+        aria-label={t("sidebar.workspace.newAgent")}
+      >
+        {dot}
+      </View>
+    );
+  }
   return (
     <View testID={testID}>
       <StatusBadge size="xs" label={t("sidebar.workspace.newAgent")} leading={dot} />
@@ -747,12 +762,11 @@ export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => ({
     alignItems: "flex-end",
     justifyContent: "flex-start",
   },
-  // Touch shows the copy-agent-id button, the archive button and the kebab permanently, so the
-  // slot holds all three: their compact boxes net of the margins that pull them onto the
-  // trailing rail.
+  // Touch shows the kebab permanently and keeps every other action in its menu, so the title
+  // gets the rest of the line.
   trailingActionSlotReservedForActions: {
     position: "relative",
-    minWidth: { xs: 62, md: 56 },
+    minWidth: KEBAB_TOUCH_SLOT_WIDTH,
     minHeight: 20,
     flexShrink: 0,
     alignItems: "flex-end",
@@ -933,7 +947,7 @@ export function SidebarWorkspaceTrailingActionOverlay({
   indicatorLabel?: string;
   children: ReactNode;
 }) {
-  const isCompact = useIsCompactFormFactor();
+  const isTouch = useRevealsWithoutHover();
   const { t } = useTranslation();
   if (showArchiveIndicator) {
     return (
@@ -962,7 +976,7 @@ export function SidebarWorkspaceTrailingActionOverlay({
     );
   }
   if (!visible || !children) return null;
-  const showCopyAgentId = serverId !== undefined && workspaceId !== undefined && !isCompact;
+  const showCopyAgentId = serverId !== undefined && workspaceId !== undefined && !isTouch;
   return (
     <>
       {scrimBackdrop ? (
@@ -999,6 +1013,8 @@ export function SidebarWorkspaceTrailingActionOverlay({
 
 // The status dot centres on the title's first line, so both share its line height.
 const TITLE_LINE_HEIGHT = SIDEBAR_ROW_TITLE_LINE;
+/** A touch screen has no hover card to read a cut name in, so the row shows more of it. */
+const TOUCH_TITLE_LINES = 2;
 
 const styles = StyleSheet.create((theme) => ({
   workspaceRowContent: {
