@@ -21,6 +21,7 @@ import {
   resolveWorkspaceDeckEntries,
   shouldKeepWorkspaceDeckEntryMounted,
 } from "@/screens/workspace/workspace-deck-retention";
+import { subscribeWorkspaceDeckMemory } from "@/screens/workspace/workspace-deck-memory";
 import { workspaceDeckRetentionLimit } from "@/constants/resource-budget";
 import { parseWorkspaceOpenIntent, type WorkspaceOpenIntent } from "@/utils/host-routes";
 import type { WorkspaceRef } from "@/workspace/ref";
@@ -148,6 +149,14 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
       current.filter((entry) => !areWorkspaceSelectionsEqual(entry.selection, selection)),
     );
   }, []);
+
+  const unmountInactiveWorkspaces = useCallback(() => {
+    setRetainedSelections((current) => current.filter((entry) => entry.inactiveSince === null));
+  }, []);
+  useEffect(
+    () => subscribeWorkspaceDeckMemory(unmountInactiveWorkspaces),
+    [unmountInactiveWorkspaces],
+  );
 
   const reconciliationNow = Date.now();
   const nextRetainedSelections = useMemo(
