@@ -1,21 +1,30 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type RefObject } from "react";
+import { Dimensions } from "react-native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { getIsAppVisible } from "@/utils/app-visibility";
 
-// One shared 1 s clock for every timer on the board, so twenty live timers cost one interval
-// and only the readouts re-render, never the whole board.
+// One shared 1 s clock for every timer on the board. The board stays open for hours, and on a phone
+// or tablet every render copies the tree above what changed (docs/control-board.md, "Left open for
+// hours"). So a readout renders only when what it shows changes, and a tick nobody can see renders
+// nothing.
+
+export const MINUTE_MS = 60_000;
 
 const listeners = new Set<() => void>();
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
 
+function tick(): void {
+  if (!getIsAppVisible()) return;
+  now = Date.now();
+  for (const notify of listeners) notify();
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   if (timer === null) {
     now = Date.now();
-    timer = setInterval(() => {
-      now = Date.now();
-      for (const notify of listeners) notify();
-    }, 1000);
+    timer = setInterval(tick, 1000);
   }
   return () => {
     listeners.delete(listener);
@@ -26,13 +35,40 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
-/** The time now in ms, updated once a second while any readout shows it. */
-export function useNow(): number {
-  return useSyncExternalStore(
-    subscribe,
-    () => now,
-    () => now,
+/** The time now in ms, held until the next whole `stepMs`. It renders the caller on each step. */
+export function useNow(stepMs: number): number {
+  const read = () => Math.floor(now / stepMs) * stepMs;
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+interface Measurable {
+  getBoundingClientRect(): { top: number; bottom: number };
+}
+
+function isOffScreen(target: Measurable | null): boolean {
+  if (!target) return false;
+  const { top, bottom } = target.getBoundingClientRect();
+  // Nothing has a height before its first layout.
+  return bottom > top && (bottom <= 0 || top >= Dimensions.get("window").height);
+}
+
+/**
+ * What `format` makes of the time now. It renders the caller only when that text changes, and not
+ * while `target` is scrolled off the screen; the text is right again within a second of its return.
+ */
+export function useNowText(
+  format: (now: number) => string,
+  target: RefObject<Measurable | null>,
+): string {
+  const subscribeInView = useCallback(
+    (notify: () => void) =>
+      subscribe(() => {
+        if (!isOffScreen(target.current)) notify();
+      }),
+    [target],
   );
+  const read = () => format(now);
+  return useSyncExternalStore(subscribeInView, read, read);
 }
 
 const KEEP_AWAKE_TAG = "paseo-control-board";

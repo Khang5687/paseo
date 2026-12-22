@@ -58,7 +58,6 @@ import { HoldKey, Key } from "./keycap";
 import {
   allChatsAnswered,
   countReadyToSend,
-  formatElapsed,
   hideSentQuestions,
   findSendFailure,
   isChatFullyAnswered,
@@ -71,7 +70,7 @@ import {
   type WorkingChat,
 } from "./model";
 import { openFullChat } from "./open";
-import { Annunciator, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
+import { Annunciator, ElapsedReadout, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
 import {
   closeBoardChat,
   focusBoardChat,
@@ -107,7 +106,7 @@ import { describeAsk, describeQuestionBar } from "./question-bar";
 import { SendFailureNote } from "./send-failure-note";
 import { useBoardChats } from "./use-board-chats";
 import { useBoardRound, waitingChatTarget } from "./use-board-round";
-import { useBoardKeepAwake, useNow } from "./use-now";
+import { MINUTE_MS, useBoardKeepAwake, useNow } from "./use-now";
 import { BoardMarkUpPad } from "./markup-pad";
 import { BigViewHead, KeptScrollView, ProjectLink, ProjectLinksContext } from "./view-parts";
 
@@ -770,7 +769,7 @@ function SendKey({
 }
 
 function ClockReadout({ style }: { style?: StyleProp<ViewStyle> }): ReactElement {
-  const now = useNow();
+  const now = useNow(MINUTE_MS);
   const { i18n } = useTranslation();
   const time = new Date(now).toLocaleTimeString(i18n.language, {
     hour: "2-digit",
@@ -792,12 +791,13 @@ function WaitTimer({
   large?: boolean;
   tone?: "ask" | "green";
 }): ReactElement | null {
-  const now = useNow();
   if (since === null) return null;
   return (
-    <Readout tone={tone} textStyle={large ? styles.waitLarge : styles.waitSmall}>
-      {formatElapsed(now - since)}
-    </Readout>
+    <ElapsedReadout
+      since={since}
+      tone={tone}
+      textStyle={large ? styles.waitLarge : styles.waitSmall}
+    />
   );
 }
 
@@ -976,8 +976,7 @@ function IdleView({
   catchUp: CatchUpCounts;
 }): ReactElement {
   const { i18n } = useTranslation();
-  const now = useNow();
-  const date = new Date(now);
+  const date = new Date(useNow(MINUTE_MS));
   return (
     <View style={styles.idle} testID="board-idle">
       <View style={styles.idleClockRow}>
