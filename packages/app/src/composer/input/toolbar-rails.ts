@@ -1,7 +1,7 @@
 import {
   TOOLBAR_CONTROL_SIZES,
-  TOOLBAR_DISC_SIZES,
   TOOLBAR_LABEL_PADDING,
+  toolbarDiscSizes,
   toolbarGlyphsFor,
   type ControlSizing,
 } from "@/components/ui/control-geometry";
@@ -41,36 +41,44 @@ function attachGlyphInkWidth(): number {
 /** Pointer-sized the row hangs a flat 6px into the padding, which puts each 16pt glyph box on the rail. */
 const POINTER_OVERHANG = 6;
 
-/** How far a touch-sized disc sits from the composer's bottom edge, centred in the toolbar row. */
-const DISC_EDGE_INSET =
-  COMPOSER_PADDING.touch.bottom + (TOOLBAR_CONTROL_SIZES.touch - TOOLBAR_DISC_SIZES.touch) / 2;
-
 /**
- * A trailing disc nests into the composer's corner: it reaches past the rail until it sits as far
- * from the right edge as from the bottom edge.
+ * Touch-sized the composer's corner is concentric with the disc nested in it. The disc is centred
+ * in the toolbar row, so the radius is the same for every disc size.
  */
-const DISC_CORNER_NEST = COMPOSER_PADDING.touch.horizontal - DISC_EDGE_INSET;
-
-/** Touch-sized the composer's corner is concentric with the disc nested in it. */
 export const COMPOSER_CORNER_RADIUS = bySizing({
-  touch: TOOLBAR_DISC_SIZES.touch / 2 + DISC_EDGE_INSET,
+  touch: COMPOSER_PADDING.touch.bottom + TOOLBAR_CONTROL_SIZES.touch / 2,
   pointer: 16,
 });
 
 /**
  * Touch-sized each end control's highlight hangs past the rail far enough to put what it paints on
- * the rail. The trailing disc paints its whole highlight, so it nests into the corner instead.
+ * the rail. The trailing disc paints its whole highlight, so it nests into the composer's corner
+ * instead: it reaches past the rail until it sits as far from the right edge as from the bottom.
  */
-const TOUCH_OVERHANGS: Record<ComposerToolbarEdge, number> = {
-  attach: (TOOLBAR_DISC_SIZES.touch - attachGlyphInkWidth()) / 2,
-  label: TOOLBAR_LABEL_PADDING,
-  disc: DISC_CORNER_NEST,
-  none: 0,
-};
+function touchOverhang(edge: ComposerToolbarEdge, discSize: number): number {
+  switch (edge) {
+    case "attach":
+      return (discSize - attachGlyphInkWidth()) / 2;
+    case "label":
+      return TOOLBAR_LABEL_PADDING;
+    case "disc": {
+      const bottomInset =
+        COMPOSER_PADDING.touch.bottom + (TOOLBAR_CONTROL_SIZES.touch - discSize) / 2;
+      return COMPOSER_PADDING.touch.horizontal - bottomInset;
+    }
+    case "none":
+      return 0;
+  }
+}
 
 /** How far the composer toolbar hangs past the text column at one end. */
-export function composerToolbarOverhang(edge: ComposerToolbarEdge, sizing: ControlSizing): number {
-  return sizing === "pointer" ? POINTER_OVERHANG : TOUCH_OVERHANGS[edge];
+export function composerToolbarOverhang(
+  edge: ComposerToolbarEdge,
+  sizing: ControlSizing,
+  biggerButtons: boolean,
+): number {
+  if (sizing === "pointer") return POINTER_OVERHANG;
+  return touchOverhang(edge, toolbarDiscSizes(biggerButtons).touch);
 }
 
 /** The control that starts the toolbar on the left. */

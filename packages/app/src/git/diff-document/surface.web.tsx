@@ -205,6 +205,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     }
     const next = workspaceCache.buildModel({
       files: props.files,
+      hideFileHeaders: props.hideFileHeaders,
       collapsedFilePaths: props.collapsedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
@@ -230,6 +231,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
+    props.hideFileHeaders,
     props.palette,
     reviewActions,
     t,
@@ -249,7 +251,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
         viewportHeight: Math.max(1, viewport.height),
         overscan: 0,
       }).sticky?.file;
-      const pooledFiles = stickyFile
+      const pooledFiles = stickyFile?.headerHeight
         ? [stickyFile, currentModel.files[stickyFile.fileIndex + 1]].filter(
             (file): file is DiffFileSection => file !== undefined,
           )
@@ -992,7 +994,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
           <canvas ref={canvasRef} data-testid="git-diff-canvas" style={canvasStyle} />
           <StickyHeaderCanvasSlotView slotsRef={stickyHeaderSlotsRef} slotIndex={0} />
           <StickyHeaderCanvasSlotView slotsRef={stickyHeaderSlotsRef} slotIndex={1} />
-          {interactionFiles.map((file) => (
+          {(props.hideFileHeaders ? [] : interactionFiles).map((file) => (
             <WebFileHeaderSection key={file.path} file={file}>
               <DocumentFileHeader
                 file={file}

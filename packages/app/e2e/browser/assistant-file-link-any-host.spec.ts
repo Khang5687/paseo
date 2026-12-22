@@ -3,7 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test, type Page } from "../support/fixtures";
+import { testWithDaemonUserHome } from "../support/daemon-user-home";
+import { expect, type Page } from "../support/fixtures";
 import { addConnectedHostAndReload, waitForConnectedHost } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -11,11 +12,8 @@ import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-
 // A chat on one host names a file that lives on another host. Tapping it opens the file from the
 // host that has it; when several hosts have it, an "Open from" chooser asks which one.
 // Each daemon gets its own home folder, so a `~/` path means a different file on each host.
-const primaryHome = mkdtempSync(path.join(tmpdir(), "paseo-any-host-primary-"));
-test.use({
-  e2eDaemonEnvironment: { HOME: primaryHome, USERPROFILE: primaryHome },
-  hasTouch: true,
-});
+const test = testWithDaemonUserHome();
+test.use({ hasTouch: true });
 
 const ONLY_SECONDARY = "~/notes/plan.md";
 const ON_BOTH = "~/notes/shared.md";
@@ -34,7 +32,10 @@ function replyLink(page: Page, file: string) {
 test.describe("Files named in a chat open from any host", () => {
   test.describe.configure({ timeout: 300_000 });
 
-  test("opens a file from the host that has it, and asks when several do", async ({ page }) => {
+  test("opens a file from the host that has it, and asks when several do", async ({
+    page,
+    daemonUserHome: primaryHome,
+  }) => {
     const secondaryHome = mkdtempSync(path.join(tmpdir(), "paseo-any-host-secondary-"));
     const secondaryServerId = `srv_anyhost_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     const secondary = await startIsolatedHostDaemon(secondaryServerId, {

@@ -3,7 +3,8 @@ import { StyleSheet, View } from "react-native";
 import { withUnistyles } from "react-native-unistyles";
 import { Image } from "expo-image";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { usePrefersMoreContrast, useReduceMotion } from "./accessibility";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
+import { usePrefersMoreContrast } from "./accessibility";
 import { useSkinArtHidden } from "./art-hidden";
 import { useActiveSkin } from "./active";
 import { useRefreshSelectedPluginSkins } from "./catalog";
@@ -77,7 +78,7 @@ function SkinArt({
   const blur = useSkinBlur();
   const visibility = useSkinVisibility();
   const moreContrast = usePrefersMoreContrast();
-  const reduceMotion = useReduceMotion();
+  const reduceMotion = useReducedMotion();
   const low = metadata.luminance?.low;
   const high = metadata.luminance?.high;
   const limit = useMemo(

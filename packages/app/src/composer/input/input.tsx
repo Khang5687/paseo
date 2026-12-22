@@ -11,6 +11,7 @@ import {
   useComposerFullscreen,
   type ComposerEditingSession,
 } from "@/composer/editing-session";
+import { useComfortPart } from "@/appearance/comfort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { View, Platform, Text, useWindowDimensions, type LayoutChangeEvent } from "react-native";
 import {
@@ -31,7 +32,7 @@ import {
   TOOLBAR_CONTROL_GAP,
   TOOLBAR_CONTROL_HEIGHT,
   TOOLBAR_DISC_GLYPH_SIZES,
-  TOOLBAR_DISC_SIZE,
+  toolbarDiscSize,
   toolbarGlyphsFor,
   toolbarGlyphTone,
   type ToolbarGlyph,
@@ -1414,6 +1415,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         preferredHeight: preferredMaxInputHeight,
       });
     const controlSizing = controlSizingForLayout(isCompact);
+    const biggerButtons = useComfortPart("biggerButtons");
     const toolbarGlyph = toolbarGlyphsFor(controlSizing).icon;
     const discGlyphSize = TOOLBAR_DISC_GLYPH_SIZES[controlSizing];
     const toast = useToast();
@@ -2383,13 +2385,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       () => [
         styles.buttonRow,
         {
-          marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing),
-          marginRight: -composerToolbarOverhang(trailingEdge, controlSizing),
+          marginLeft: -composerToolbarOverhang(leadingEdge, controlSizing, biggerButtons),
+          marginRight: -composerToolbarOverhang(trailingEdge, controlSizing, biggerButtons),
         },
         // Inline, the whole input wrapper fades under the voice overlay; fullscreen, only the bar.
         isFullscreen && { opacity: surfacePresentation.input.opacity },
       ],
-      [controlSizing, leadingEdge, trailingEdge, isFullscreen, surfacePresentation.input.opacity],
+      [
+        biggerButtons,
+        controlSizing,
+        leadingEdge,
+        trailingEdge,
+        isFullscreen,
+        surfacePresentation.input.opacity,
+      ],
     );
     const toolbar = useMemo(
       () => (
@@ -2690,49 +2699,49 @@ const styles = StyleSheet.create((theme: Theme) => ({
   // Touch-sized the plus is all thin arms, so beside the picker's glyph the same gap reads wider.
   // Its highlight can overlap the picker's: only one control is ever pressed.
   attachButton: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     marginRight: bySizing({ touch: -2, pointer: 0 }),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   attachButtonAnchor: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     alignItems: "center",
     justifyContent: "center",
   },
   voiceButton: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     borderRadius: theme.borderRadius.full,
     alignItems: "center",
     justifyContent: "center",
   },
   voiceButtonRecordingDisc: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.destructive,
     alignItems: "center",
     justifyContent: "center",
   },
   sendButton: {
-    minWidth: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    minWidth: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     alignItems: "center",
     justifyContent: "center",
   },
   sendButtonDisc: {
-    width: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    width: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.accent,
     alignItems: "center",
     justifyContent: "center",
   },
   sendButtonDiscLabeled: {
-    minWidth: TOOLBAR_DISC_SIZE,
-    height: TOOLBAR_DISC_SIZE,
+    minWidth: toolbarDiscSize(theme),
+    height: toolbarDiscSize(theme),
     paddingHorizontal: theme.spacing[3],
     borderRadius: theme.borderRadius.full,
     backgroundColor: theme.colors.accent,

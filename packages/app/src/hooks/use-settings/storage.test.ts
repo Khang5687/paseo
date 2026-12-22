@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@getpaseo/protocol/notification-preferences";
+import { DEFAULT_COMFORT_SETTINGS } from "@/appearance/comfort/settings";
 import {
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
@@ -227,6 +228,55 @@ describe("loadAppSettingsFromStorage", () => {
 
     expect(result.dotColors.command).toBe("teal");
     expect(result.dotColors.asksYou).toBe("purple");
+  });
+
+  it("starts with Comfort off and all of its parts on", async () => {
+    expect((await loadAppSettingsFromStorage(makeDeps())).comfort).toEqual({
+      enabled: false,
+      biggerButtons: true,
+      lineSpace: true,
+      softerDark: true,
+      warmTint: true,
+      lessMotion: true,
+    });
+  });
+
+  it("keeps a part of Comfort off while the switch goes off and on", async () => {
+    const deps = makeDeps();
+    const queryClient = new QueryClient();
+    const save = (change: Partial<typeof DEFAULT_COMFORT_SETTINGS>) =>
+      saveAppSettings({
+        queryClient,
+        deps,
+        updates: (current) => ({ comfort: { ...current.comfort, ...change } }),
+      });
+
+    await save({ enabled: true });
+    await save({ warmTint: false });
+    await save({ enabled: false });
+    await save({ enabled: true });
+
+    expect((await loadAppSettingsFromStorage(deps)).comfort).toEqual({
+      ...DEFAULT_COMFORT_SETTINGS,
+      enabled: true,
+      warmTint: false,
+    });
+  });
+
+  it("mends one unreadable part of Comfort without losing the others", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({
+          comfort: { enabled: true, lineSpace: "wide", lessMotion: false },
+        }),
+      }),
+    });
+
+    expect((await loadAppSettingsFromStorage(deps)).comfort).toEqual({
+      ...DEFAULT_COMFORT_SETTINGS,
+      enabled: true,
+      lessMotion: false,
+    });
   });
 
   it("keeps an explicit services choice over the legacy scripts fallback", async () => {

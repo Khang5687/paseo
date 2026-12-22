@@ -707,6 +707,11 @@ export const LINE_HEIGHT = {
   diff: 22,
 } as const;
 
+/** Line height of chat text as a multiple of its font size. Code keeps `lineHeight.diff`. */
+export const CONTENT_LINE_RATIO = 1.4;
+/** The same with the Comfort switch's line space on. */
+export const COMFORT_CONTENT_LINE_RATIO = 1.6;
+
 export const ICON_SIZE = {
   xs: 12,
   sm: 14,
@@ -780,7 +785,7 @@ export function themeContentMaxWidth(
     : (width ?? "100%");
 }
 
-// `fontSize`, `fontFamily`, `lineHeight`, and `contentMaxWidth` are deliberately widened to plain
+// `fontSize`, `fontFamily`, the line heights, and `contentMaxWidth` are deliberately widened to plain
 // `number`/`string` (not narrowed by `as const`) so the appearance updater can patch
 // them at runtime via `UnistylesRuntime.updateTheme`. The remaining tokens keep their
 // literal types.
@@ -789,6 +794,9 @@ interface CommonTheme {
   fontSize: Record<keyof typeof FONT_SIZE, number>;
   fontFamily: { ui: string; mono: string };
   lineHeight: Record<keyof typeof LINE_HEIGHT, number>;
+  contentLineRatio: number;
+  /** The Comfort switch's bigger buttons; the sizes are in `components/ui/control-geometry.ts`. */
+  biggerButtons: boolean;
   contentMaxWidth: ReturnType<typeof themeContentMaxWidth>;
   iconSize: typeof ICON_SIZE;
   fontWeight: typeof FONT_WEIGHT;
@@ -802,6 +810,8 @@ const commonTheme: CommonTheme = {
   fontSize: FONT_SIZE,
   fontFamily: { ui: DEFAULT_UI_FONT_STACK, mono: DEFAULT_MONO_FONT_STACK },
   lineHeight: LINE_HEIGHT,
+  contentLineRatio: CONTENT_LINE_RATIO,
+  biggerButtons: false,
   contentMaxWidth: themeContentMaxWidth(DEFAULT_CONTENT_MAX_WIDTH),
   iconSize: ICON_SIZE,
   fontWeight: FONT_WEIGHT,

@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -6,8 +7,16 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, describe, expect, it } from "vitest";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n } from "@/i18n/i18next";
+import {
+  createNativePointerCapabilitiesSource,
+  createPointerCapabilitiesSource,
+  PointerCapabilitiesProvider,
+} from "@/hooks/pointer-capabilities";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
-import { SidebarWorkspaceRowFrame } from "./sidebar-workspace-row-content";
+import {
+  SidebarWorkspaceRowContent,
+  SidebarWorkspaceRowFrame,
+} from "./sidebar-workspace-row-content";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -53,6 +62,69 @@ function makeWorkspace(): SidebarWorkspaceEntry {
     waitingOnJob: null,
   };
 }
+
+const queryClient = new QueryClient();
+const touchScreen = createNativePointerCapabilitiesSource();
+const mouse = createPointerCapabilitiesSource((query) =>
+  window.matchMedia(query.includes("hover") ? "all" : "not all"),
+);
+
+const newWorkspace: SidebarWorkspaceEntry = {
+  ...makeWorkspace(),
+  name: "Rename the photo picker and move the camera button",
+  isNew: true,
+};
+const newRowStyle = { width: 240 };
+const newRow = (
+  <View testID="row" style={newRowStyle}>
+    <SidebarWorkspaceRowContent
+      workspace={newWorkspace}
+      backdrop="surfaceSidebar"
+      isHovered={false}
+      isLoading={false}
+    />
+  </View>
+);
+
+describe("SidebarWorkspaceRowContent", () => {
+  async function renderNewRow(pointer: typeof mouse): Promise<HTMLElement> {
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <QueryClientProvider client={queryClient}>
+            <SafeAreaProvider>
+              <PointerCapabilitiesProvider value={pointer}>
+                <CompactViewportContext.Provider value={false}>
+                  {newRow}
+                </CompactViewportContext.Provider>
+              </PointerCapabilitiesProvider>
+            </SafeAreaProvider>
+          </QueryClientProvider>
+        </I18nextProvider>,
+      );
+    });
+    return document.querySelector<HTMLElement>('[data-testid="row"]')!;
+  }
+
+  const byTestId = (row: HTMLElement, id: string) =>
+    row.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+  it("gives the name two lines and marks a new chat with a dot alone on a wide touch screen", async () => {
+    const row = await renderNewRow(touchScreen);
+
+    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(40);
+    const mark = byTestId(row, "sidebar-workspace-new-srv-1:ws-1")!;
+    expect(mark.textContent).toBe("");
+    expect(mark.getAttribute("aria-label")).toBe("New");
+  });
+
+  it("keeps the name on one line and the word New under a mouse", async () => {
+    const row = await renderNewRow(mouse);
+
+    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(20);
+    expect(byTestId(row, "sidebar-workspace-new-srv-1:ws-1")!.textContent).toBe("New");
+  });
+});
 
 describe("SidebarWorkspaceRowFrame", () => {
   it("ignores touch pointerenter/pointerleave events and bypasses WorkspaceHoverCard when compact", async () => {

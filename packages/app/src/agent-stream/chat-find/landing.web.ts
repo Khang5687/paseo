@@ -1,4 +1,5 @@
 import { useEffect, useState, type RefObject } from "react";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { subscribeMessageJumps, takeMessageJump } from "@/message-search";
 import type { ChatFindModel } from "./model";
 
@@ -25,6 +26,7 @@ export function useLandedMatch(input: {
 }): void {
   const { model, state, serverId, agentId, active, highlightName, color, fadeStyle } = input;
   const [landed, setLanded] = useState(false);
+  const reducedMotion = useReducedMotion();
 
   useEffect(() => {
     if (!active) return;
@@ -64,7 +66,7 @@ export function useLandedMatch(input: {
       model.close();
     };
     const hold = setTimeout(() => {
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (reducedMotion) {
         finish();
         return;
       }
@@ -84,5 +86,5 @@ export function useLandedMatch(input: {
       cancelAnimationFrame(frame);
       if (fade) fade.textContent = "";
     };
-  }, [color, fadeStyle, highlightName, landed, model, open, phase, selectedItemId]);
+  }, [color, fadeStyle, highlightName, landed, model, open, phase, reducedMotion, selectedItemId]);
 }

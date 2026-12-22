@@ -9,6 +9,9 @@ import type { ProjectStatusCounts } from "@/hooks/sidebar-workspaces-view-model"
 /** With one project there is nothing to switch between, so the strip stays out of the way. */
 const PROJECT_STRIP_MIN_PROJECTS = 2;
 
+/** The rail of project icons, in the sidebar and in its place while the chat list is folded. */
+export const PROJECT_RAIL_WIDTH = 52;
+
 /** The digit keys reach 1-9. */
 const PROJECT_STRIP_SHORTCUT_LIMIT = 9;
 

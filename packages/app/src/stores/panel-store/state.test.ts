@@ -52,6 +52,47 @@ it("drops the legacy expanded-paths key even when the paths are unchanged", () =
   expect(usePanelStore.getState().expandedPathsByWorkspace).toEqual({ [workspace.key]: ["."] });
 });
 
+describe("the chat list folded for a changed file", () => {
+  const list = () => {
+    const { desktop, agentListFolded } = usePanelStore.getState();
+    return { open: desktop.agentListOpen, folded: agentListFolded };
+  };
+  const savedAsOpen = () => {
+    const saved = usePanelStore.persist.getOptions().partialize?.(usePanelStore.getState());
+    return (saved as PanelCoreState).desktop.agentListOpen;
+  };
+
+  it("comes back when the file closes, and is saved as open meanwhile", () => {
+    const panels = usePanelStore.getState();
+    panels.openDesktopAgentList();
+    panels.foldAgentList();
+    expect(list()).toEqual({ open: false, folded: true });
+    expect(savedAsOpen()).toBe(true);
+    panels.unfoldAgentList();
+    expect(list()).toEqual({ open: true, folded: false });
+  });
+
+  it("stays closed when the user had closed it before opening the file", () => {
+    const panels = usePanelStore.getState();
+    panels.closeDesktopAgentList();
+    panels.foldAgentList();
+    panels.unfoldAgentList();
+    expect(list()).toEqual({ open: false, folded: false });
+  });
+
+  it("keeps what the user does with it while the file is open", () => {
+    const panels = usePanelStore.getState();
+    panels.openDesktopAgentList();
+    panels.foldAgentList();
+    panels.toggleDesktopAgentList();
+    expect(list()).toEqual({ open: true, folded: false });
+    panels.toggleDesktopAgentList();
+    panels.unfoldAgentList();
+    expect(list()).toEqual({ open: false, folded: false });
+    expect(savedAsOpen()).toBe(false);
+  });
+});
+
 describe("panel-store migration", () => {
   it("defaults hidden-file visibility to showing hidden files", () => {
     const state = migratePanelState({}, 10);

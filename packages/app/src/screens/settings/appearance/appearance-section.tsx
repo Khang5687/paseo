@@ -36,6 +36,7 @@ import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
 import { BackgroundSection } from "./background/background-section";
+import { ComfortSection } from "./comfort-section";
 import { DotColorsSection } from "./dot-colors-section";
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
@@ -435,6 +436,7 @@ export function AppearanceSection() {
 
   return (
     <View>
+      <ComfortSection />
       <SettingsSection title={t("settings.appearance.theme.title")}>
         <View style={[settingsStyles.card, styles.themeCard]}>
           <ThemePicker />

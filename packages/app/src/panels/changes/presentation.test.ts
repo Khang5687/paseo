@@ -12,11 +12,14 @@ it.each([
 ] as const)(
   "Changes compact=%s native=%s inline=%s renders %s",
   (isCompact, isNative, inlineDiff, expected) => {
-    expect(resolveChangesPresentation({ isTree: true, isCompact, isNative, inlineDiff })).toBe(
-      expected,
-    );
-    expect(resolveChangesPresentation({ isTree: false, isCompact, isNative, inlineDiff })).toBe(
-      "diff",
-    );
+    const input = { isCompact, isNative, inlineDiff, readsBeside: false };
+    expect(resolveChangesPresentation({ ...input, isTree: true })).toBe(expected);
+    expect(resolveChangesPresentation({ ...input, isTree: false })).toBe("diff");
   },
 );
+
+it("leaves the diff out of a native strip whose files open beside the chat", () => {
+  const input = { isTree: true, isCompact: false, isNative: true, readsBeside: true };
+  expect(resolveChangesPresentation({ ...input, inlineDiff: false })).toBe("tree");
+  expect(resolveChangesPresentation({ ...input, inlineDiff: true })).toBe("combined");
+});

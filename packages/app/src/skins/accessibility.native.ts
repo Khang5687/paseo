@@ -7,7 +7,6 @@ import { AccessibilityInfo, Platform } from "react-native";
  */
 type AccessibilityChangeEvent =
   | "reduceTransparencyChanged"
-  | "reduceMotionChanged"
   | "darkerSystemColorsChanged"
   | "highTextContrastChanged";
 
@@ -66,11 +65,6 @@ const MORE_CONTRAST = platformSignal(
   },
 );
 
-const REDUCE_MOTION: AccessibilitySignal = {
-  read: () => AccessibilityInfo.isReduceMotionEnabled(),
-  changeEvent: "reduceMotionChanged",
-};
-
 export function useReduceTransparency(): boolean {
   return useAccessibilitySetting(REDUCE_TRANSPARENCY);
 }
@@ -82,8 +76,4 @@ export function usePrefersMoreContrast(): boolean {
 /** Forced colors is a browser feature; native platforms have no equivalent. */
 export function useForcedColors(): boolean {
   return false;
-}
-
-export function useReduceMotion(): boolean {
-  return useAccessibilitySetting(REDUCE_MOTION);
 }
