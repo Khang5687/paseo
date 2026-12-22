@@ -1,10 +1,10 @@
 # Back and Forward
 
-Two arrows at the top left of every wide header (iPad, Mac, web) move through the places you opened, in the order you opened them. Holding Back, or right-clicking it with a mouse, lists the last 8 places. Slack's arrows and Safari's held Back button are the models.
+Two arrows at the top left of the wide headers (iPad, Mac, web) move through the places you opened, in the order you opened them. Holding Back, or right-clicking it with a mouse, lists the last 8 places. Slack's arrows and Safari's held Back button are the models.
 
 Code: `packages/app/src/navigation/visit-history/`.
 
-- **A place** is a chat (a workspace, the sidebar's unit), a project page or the Board. Needs you, New workspace, Notes, Schedules and Settings are not places: Back from one of them returns to the last place you were in. Tabs inside a chat are not places either.
+- **A place** is a chat (a workspace, the sidebar's unit), a project page or the Board. Needs you, New workspace, Notes and Schedules are not places: Back from one of them returns to the last place you were in. Tabs inside a chat are not places either.
 - **Recording.** `VisitHistoryHost` watches the route, so it does not matter what opened a place. The same place twice in a row counts once. Opening a new place drops what was ahead, as in a browser.
 - **In memory, per window, 50 places.** A restart starts empty.
 - **Gone places** are stepped over when you press, not removed: an archived chat, or a chat or project whose host is not loaded. A chat you unarchive is back in the history. An arrow is greyed out when no live place is left on its side.
@@ -12,6 +12,7 @@ Code: `packages/app/src/navigation/visit-history/`.
 - **The stack stays short.** `navigateToRootPage` returns to a Board or project page that is still in the stack above the chat, and pushes only when it is not there. Going back and forth between two pages never stacks copies. See [expo-router.md](expo-router.md) for why the host route must not be popped.
 - **Cmd+[ and Cmd+]** keep their meaning: the previous and next chat in the sidebar ([keyboard-shortcuts.md](keyboard-shortcuts.md)).
 - **Wide only.** The phone header has no room for a second arrow.
+- **Not in Settings.** Its sidebar has its own Back to where you came from; a second Back on the same row reads as a choice.
 - **Long press on touch, right click with a mouse.** With a mouse a long press is left unset, since react-native-web cancels the click of a held button.
 
 A new wide header gets the arrows from `MenuHeader`. One that builds its own `ScreenHeader` puts `<VisitHistoryButtons />` after `<SidebarMenuToggle />`.

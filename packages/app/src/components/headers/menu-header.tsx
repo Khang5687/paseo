@@ -11,10 +11,18 @@ interface MenuHeaderProps {
   title?: string;
   rightContent?: ReactNode;
   borderless?: boolean;
+  /** Off on a page that draws a Back of its own, so the screen never has two. */
+  showsVisitHistory?: boolean;
   testID?: string;
 }
 
-export function MenuHeader({ title, rightContent, borderless, testID }: MenuHeaderProps) {
+export function MenuHeader({
+  title,
+  rightContent,
+  borderless,
+  showsVisitHistory = true,
+  testID,
+}: MenuHeaderProps) {
   const isCompact = useIsCompactFormFactor();
   if (isCompact) {
     return <CompactHeader navigation="menu" title={title} actions={rightContent} testID={testID} />;
@@ -24,7 +32,7 @@ export function MenuHeader({ title, rightContent, borderless, testID }: MenuHead
       left={
         <>
           <SidebarMenuToggle />
-          <VisitHistoryButtons />
+          {showsVisitHistory ? <VisitHistoryButtons /> : null}
           {title && <ScreenTitle>{title}</ScreenTitle>}
         </>
       }
