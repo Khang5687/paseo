@@ -242,8 +242,15 @@ function readResults(dir) {
   return results;
 }
 
+/**
+ * Half the old time, half the new: one runner can be twice as fast as the next, so a single check
+ * says as much about the machine a file landed on as about the file.
+ */
 function saveTimes(results) {
-  const times = Object.assign(readTimes(), ...results.map((result) => result.seconds ?? {}));
+  const times = readTimes();
+  for (const [file, spent] of results.flatMap((result) => Object.entries(result.seconds ?? {}))) {
+    times[file] = Math.round(((times[file] ?? spent) + spent) * 5) / 10;
+  }
   mkdirSync(path.dirname(TIMES_FILE), { recursive: true });
   writeFileSync(TIMES_FILE, `${JSON.stringify(times)}\n`);
 }

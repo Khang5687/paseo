@@ -151,8 +151,11 @@ jobs:
             chromium=$!
             node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 opencode-ai &
             clis=$!
+            # Types are the static job's to check.
+            NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+          else
+            node scripts/fork-prepare.mjs
           fi
-          node scripts/fork-prepare.mjs
           if [[ "$JOB" == e2e* ]]; then
             (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
           fi
