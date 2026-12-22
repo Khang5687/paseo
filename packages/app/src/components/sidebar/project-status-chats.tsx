@@ -19,6 +19,7 @@ import { ProjectStatusKindDot } from "./project-status-dots";
 
 const KIND_LABEL_KEYS: Record<ProjectStatusChat["kind"], string> = {
   needsInput: "sidebar.projectStrip.chatAsking",
+  command: "sidebar.projectStrip.chatCommand",
   failed: "sidebar.projectStrip.chatFailed",
   attention: "sidebar.projectStrip.chatDone",
   running: "sidebar.projectStrip.chatWorking",

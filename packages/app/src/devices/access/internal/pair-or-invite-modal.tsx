@@ -14,6 +14,7 @@ import { PairingQrTile } from "@/devices/pairing-qr-tile";
 import type { InviteExpiry } from "./model";
 import {
   MAX_NAME_LENGTH,
+  type InviteAccountError,
   type InviteAudience,
   type InviteConnection,
   type InviteFormModel,
@@ -33,6 +34,8 @@ const FOOTER_END_ALIGNED = { justifyContent: "flex-end" } as const;
 const SNAP_POINTS: string[] = ["72%", "92%"];
 // A product name, the same in every language.
 const TAILSCALE_LABEL = "Tailscale";
+// A command, the same in every language. `owner` is the owner account's id on every host.
+const PAIR_COMMAND = "paseo access invite --add-device owner";
 
 export interface PairOrInviteModalProps {
   serverId: string;
@@ -183,7 +186,17 @@ function FormStep({ form, onSubmit }: { form: InviteForm; onSubmit: () => void }
       {state.showNameAndRole ? (
         <NameAndRoleFields model={model} state={state} onSubmit={onSubmit} />
       ) : null}
-      <ConnectionField form={form} />
+      {state.accountError ? (
+        <Alert
+          size="sm"
+          variant="error"
+          title={t("devices.access.loadError")}
+          description={accountErrorMessage(state.accountError, t)}
+          testID="pair-or-invite-account-error"
+        />
+      ) : (
+        <ConnectionField form={form} />
+      )}
       {state.openRouteWarning ? (
         <Alert
           size="sm"
@@ -200,9 +213,15 @@ function FormStep({ form, onSubmit }: { form: InviteForm; onSubmit: () => void }
           testID="pair-or-invite-error"
         />
       ) : null}
-      {state.relayIsOff ? <RelayOffAlert enableRelay={enableRelay} /> : null}
+      {/* Turning relay on cannot help while the host refuses this device's invites. */}
+      {state.relayIsOff && !state.accountError ? <RelayOffAlert enableRelay={enableRelay} /> : null}
     </View>
   );
+}
+
+function accountErrorMessage(error: InviteAccountError, t: TFunction): string {
+  if (error.kind === "noAccount") return t("devices.invite.noAccount", { command: PAIR_COMMAND });
+  return error.message;
 }
 
 function submitErrorMessage(error: InviteSubmitError, t: TFunction): string {

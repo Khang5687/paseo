@@ -3449,8 +3449,9 @@ export class DaemonClientCore {
   }
 
   /**
-   * Reports that a Run of a to-do's command ended. Exit 0 ticks the to-do off; the host sends the
-   * chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.
+   * Reports that a Run of a to-do's command ended. Exit 0 ticks the to-do off. A host with
+   * `features.runResultChips` keeps the result on the chat for the owner's next message; an older
+   * one sends the chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.
    */
   async reportAgentTodoRun(
     input: {
@@ -3472,6 +3473,25 @@ export class DaemonClientCore {
       throw new Error(response.error);
     }
     return { accepted: response.accepted, ticked: response.ticked };
+  }
+
+  /**
+   * Drops one run result waiting on the chat (its chip's ✕), on every device. False when it no
+   * longer waits. Needs `features.runResultChips`.
+   */
+  async dropAgentRunResult(
+    input: { agentId: string; runId: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.run_result.drop.response">({
+        requestId,
+        message: { type: "agent.run_result.drop.request", ...input },
+      });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.dropped;
   }
 
   /** Shows a long script as a job on the agent's chat. Needs `features.scriptJobs`. */

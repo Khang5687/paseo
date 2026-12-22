@@ -170,7 +170,9 @@ export function SidebarListScroll({
         <EdgeFade
           edge="top"
           solidFraction={0}
-          backdrop="surfaceSidebar"
+          // The desktop sidebar paints canvasSidebar, not surfaceSidebar: match it, or a skin
+          // shows the fade as a dark band under the nav rows.
+          backdrop="canvasSidebar"
           style={topScrimStyle}
           testID="sidebar-top-scrim"
         />

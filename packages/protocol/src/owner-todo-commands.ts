@@ -56,19 +56,19 @@ export function todoRunTail(lines: readonly string[]): string[] {
     // Each kept line costs its bytes plus the newline that joins it.
     const cost = utf8Length(line) + (kept.length > 0 ? 1 : 0);
     if (cost <= budget) {
-      kept.push(line);
+      kept.unshift(line);
       budget -= cost;
       continue;
     }
-    if (kept.length === 0) kept.push(utf8Tail(line, budget));
+    if (kept.length === 0) kept.unshift(utf8Tail(line, budget));
     break;
   }
-  return kept.toReversed();
+  return kept;
 }
 
 /**
  * What the chat gets when a Run of one of its to-dos ends: `ran C19, exit 0`, then the end of the
- * output in a fence and where the full log is. The app folds the fence (`parseTodoRunMessage`).
+ * output in a fence and where the full log is. The app folds it (`splitTodoRunResults`).
  */
 export function formatTodoRunMessage(message: TodoRunMessage): string {
   const head = `ran ${message.label}, exit ${message.exitCode}`;
@@ -87,19 +87,54 @@ export function formatTodoRunMessage(message: TodoRunMessage): string {
   return parts.join("\n");
 }
 
-const TODO_RUN_MESSAGE =
-  /^ran (\S+), exit (-?\d+), last (\d+) lines?:\n(`{3,})text\n([\s\S]*)\n\4(?:\nfull log on (.+?): (.+))?$/;
+/**
+ * The owner's message with the run results that waited in the composer (owner decision Q606):
+ * the text, a blank line, then each result as `formatTodoRunMessage` writes it, a blank line
+ * between them. `splitTodoRunResults` reads it back.
+ */
+export function appendTodoRunResults(text: string, runs: readonly TodoRunMessage[]): string {
+  if (runs.length === 0) return text;
+  const blocks = runs.map(formatTodoRunMessage).join("\n\n");
+  const head = text.trimEnd();
+  return head ? `${head}\n\n${blocks}` : blocks;
+}
 
-/** Reads a message `formatTodoRunMessage` wrote with output; anything else is null. */
-export function parseTodoRunMessage(text: string): TodoRunMessage | null {
-  const match = TODO_RUN_MESSAGE.exec(text);
-  if (!match) return null;
-  const lines = match[5].split("\n");
-  if (lines.length !== Number(match[3])) return null;
-  const message: TodoRunMessage = { label: match[1], exitCode: Number(match[2]), lines };
-  if (match[6] !== undefined && match[7] !== undefined)
-    message.log = { host: match[6], path: match[7] };
-  return message;
+// One result at the start of the rest of a message: the short line, or the line with its fenced
+// output, then the log line when there is one. Ends at a blank line or the end of the message.
+const TODO_RUN_BLOCK =
+  /^ran (\S+), exit (-?\d+)(?:, last (\d+) lines?:\n(`{3,})text\n([\s\S]*?)\n\4(?=\n|$))?(?:\nfull log on ([^\n]+?): ([^\n]+))?(?=\n\n|$)/;
+
+/**
+ * Splits the run results `appendTodoRunResults` put at the end of a message from the owner's own
+ * words. A message that is only results has empty text; one with none returns no runs.
+ */
+export function splitTodoRunResults(message: string): { text: string; runs: TodoRunMessage[] } {
+  // A results section starts the message or follows a blank line, and runs to the end.
+  for (let start = 0; start !== -1; start = message.indexOf("\n\nran ", start + 1)) {
+    const from = start === 0 ? 0 : start + 2;
+    if (start === 0 && !message.startsWith("ran ")) continue;
+    const runs = readTodoRunBlocks(message.slice(from));
+    if (runs) return { text: message.slice(0, start === 0 ? 0 : start), runs };
+  }
+  return { text: message, runs: [] };
+}
+
+function readTodoRunBlocks(section: string): TodoRunMessage[] | null {
+  const runs: TodoRunMessage[] = [];
+  let rest = section;
+  while (true) {
+    const match = TODO_RUN_BLOCK.exec(rest);
+    if (!match) return null;
+    const lines = match[5] === undefined ? [] : match[5].split("\n");
+    if (match[3] !== undefined && lines.length !== Number(match[3])) return null;
+    const run: TodoRunMessage = { label: match[1], exitCode: Number(match[2]), lines };
+    if (match[6] !== undefined && match[7] !== undefined)
+      run.log = { host: match[6], path: match[7] };
+    runs.push(run);
+    rest = rest.slice(match[0].length);
+    if (rest === "") return runs;
+    rest = rest.slice(2);
+  }
 }
 
 function longestBacktickRun(text: string): number {

@@ -233,6 +233,30 @@ describe("user message identity", () => {
     );
   });
 
+  it("takes the host's text when the host added waiting run results to the send", () => {
+    const optimistic = createUserMessage({
+      clientMessageId: "chips-client",
+      text: "looks good",
+      timestamp: new Date("2026-08-15T10:00:00Z"),
+    });
+    const hostText = "looks good\n\nran C1, exit 0, last 1 line:\n```text\nok\n```";
+    const echo = (text: string) =>
+      applyStreamEvent({
+        tail: [optimistic],
+        head: [],
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "user_message", text, clientMessageId: "chips-client" },
+        },
+        timestamp: new Date("2026-08-15T10:00:01Z"),
+      }).tail[0];
+
+    expect(echo(hostText)).toMatchObject({ kind: "user_message", text: hostText });
+    // Any other difference keeps what the owner saw when sending.
+    expect(echo("looks good, rewritten")).toMatchObject({ text: "looks good" });
+  });
+
   it("leaves turn membership omitted when a legacy canonical row has no turnId", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",

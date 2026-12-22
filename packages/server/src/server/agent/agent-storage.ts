@@ -12,6 +12,7 @@ import {
   AgentOptionControlSchema,
   AgentOpenQuestionSchema,
   AgentOwnerTodoSchema,
+  AgentTodoRunResultSchema,
   AgentStatusSchema,
 } from "../messages.js";
 import { toStoredAgentRecord } from "./agent-projections.js";
@@ -124,6 +125,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
   ownerTodosDone: z.array(z.string()).optional(),
+  // Fork (docs/owner-todos.md): finished to-do Runs waiting for the owner's next message.
+  runResults: z.array(AgentTodoRunResultSchema).optional(),
   // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused.
   pausedAt: z.string().optional(),

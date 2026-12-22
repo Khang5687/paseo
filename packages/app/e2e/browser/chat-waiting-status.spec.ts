@@ -5,12 +5,28 @@ import { openAgentRoute } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 
-// Everything that asks you is the signature color: palette purple by default, orange when
-// Settings > Appearance > Highlight color says so.
+// Everything that asks you is the Asks you dot colour: purple by default, orange when
+// Settings > Appearance > Dot colours says so. A chat that waits only on a command you run
+// is the Command waiting colour instead: teal by default (owner Q604).
 
 // theme.colors.palette.purple[500] and palette.orange[600].
 const ASKING_PURPLE = "rgb(168, 85, 247)";
 const ASKING_ORANGE = "rgb(234, 88, 12)";
+// Default teal: #0d9488 on a light scheme, #2dd4bf on a dark one.
+const COMMAND_TEAL_LIGHT = "rgb(13, 148, 136)";
+const COMMAND_TEAL_DARK = "rgb(45, 212, 191)";
+
+const COMMAND_REPLY = [
+  "The build is ready.",
+  "",
+  "C1: prints a hello line",
+  "```bash",
+  "echo hello-from-dots",
+  "```",
+  "",
+  "Left to do:",
+  "- **You:** run C1 (prints a hello line).",
+].join("\n");
 
 const QUESTION_REPLY = [
   "One thing before I build.",
@@ -92,12 +108,35 @@ test.describe("Chat asking color", () => {
         await workspace.cleanup();
       }
     });
+
+    test("a chat that waits only on a command is teal, not the asking purple", async ({ page }) => {
+      const { workspace } = await seedChat("chat-waiting-command-", {
+        prompt: "Build it.",
+        responses: [COMMAND_REPLY],
+      });
+      try {
+        await gotoAppShell(page);
+        const row = workspaceRow(page, workspace);
+        const mark = row.getByTestId("workspace-status-indicator-needs_command");
+        await expect(mark).toBeVisible({ timeout: 30_000 });
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL_LIGHT);
+        await expect(row.getByTestId("workspace-status-indicator-needs_input")).toHaveCount(0);
+        await shot(page, "desktop-sidebar-command-teal.png");
+
+        // The System theme follows the OS; on a dark scheme the swatch takes its dark value.
+        await page.emulateMedia({ colorScheme: "dark" });
+        await expect(mark.locator("svg")).toHaveCSS("fill", COMMAND_TEAL_DARK);
+        await shot(page, "desktop-sidebar-command-teal-dark.png");
+      } finally {
+        await workspace.cleanup();
+      }
+    });
   });
 
   test.describe("phone", () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-    test("Highlight color Orange turns the asking row and pill orange, picked by tapping", async ({
+    test("Dot colours Asks you Orange turns the asking row and pill orange, picked by tapping", async ({
       page,
     }) => {
       const { workspace } = await seedChat("chat-waiting-orange-", {
@@ -106,12 +145,14 @@ test.describe("Chat asking color", () => {
       });
       try {
         await page.goto("/settings/appearance");
-        await page
-          .getByTestId("signature-color-options")
-          .getByText("Orange", { exact: true })
-          .tap();
-        await expectSavedSettings(page, '"signatureColor":"orange"');
-        await shot(page, "phone-settings-highlight-orange.png");
+        await page.getByTestId("dot-color-toggle-asksYou").tap();
+        await expect(page.getByTestId("dot-color-swatches-asksYou")).toBeVisible();
+        await shot(page, "phone-settings-dot-colours-open.png");
+        await page.getByTestId("dot-color-swatch-asksYou-orange").tap();
+        await expectSavedSettings(page, '"asksYou":"orange"');
+        await page.emulateMedia({ colorScheme: "dark" });
+        await shot(page, "phone-settings-dot-colours-orange-dark.png");
+        await page.emulateMedia({ colorScheme: "light" });
 
         await gotoAppShell(page);
         await page.getByRole("button", { name: "Open menu", exact: true }).tap();

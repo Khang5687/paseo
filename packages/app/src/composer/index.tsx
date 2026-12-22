@@ -207,6 +207,7 @@ import { insertAtSelection } from "@/composer/insert-text";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { forgeItemKey } from "@/composer/attachments/forge-item-key";
 import { ComposerCompactAttachments } from "@/composer/attachments/compact-tray";
+import { ComposerRunResultChips } from "@/composer/run-results/run-result-chips";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerInputCap } from "@/composer/dock";
@@ -2467,6 +2468,16 @@ function ComposerContentImpl({
       t,
     ],
   );
+  // Finished to-do Runs wait above the draft's own attachments and go with the next message.
+  const attachmentSlot = useMemo(
+    () => (
+      <>
+        <ComposerRunResultChips serverId={serverId} agentId={agentId} disabled={isComposerLocked} />
+        {attachmentTray}
+      </>
+    ),
+    [agentId, attachmentTray, isComposerLocked, serverId],
+  );
 
   const autocompleteConfiguration = useMemo(
     () => ({
@@ -2689,7 +2700,7 @@ function ComposerContentImpl({
         onSelectionChange={handleSelectionChange}
         onFocusChange={handleFocusChange}
         inputWrapperStyle={inputWrapperStyle}
-        attachmentSlot={attachmentTray}
+        attachmentSlot={attachmentSlot}
         inputMode={inputMode}
         readOnly={readOnly}
         textReplacement={textReplacement}

@@ -26,7 +26,7 @@ export function useInviteForm(
 ): InviteForm {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
-  const { endpoints, currentAccountId, enableRelay } = useInviteEndpoints(serverId);
+  const { endpoints, currentAccountId, accountError, enableRelay } = useInviteEndpoints(serverId);
 
   const latestClient = useRef(client);
   const latestDisconnectedMessage = useRef(t("workspace.terminal.hostDisconnected"));
@@ -49,6 +49,9 @@ export function useInviteForm(
   useEffect(() => {
     model.applyCurrentAccount(currentAccountId);
   }, [model, currentAccountId]);
+  useEffect(() => {
+    model.applyAccountError(accountError);
+  }, [model, accountError]);
   useEffect(() => {
     model.applyEndpoints(endpoints);
   }, [model, endpoints]);

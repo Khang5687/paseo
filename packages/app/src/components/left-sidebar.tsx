@@ -47,6 +47,7 @@ import { SidebarToastRegion, SidebarToastStage } from "@/components/sidebar/side
 import { SidebarSelectionHost, useIsSidebarSelectionMode } from "@/sidebar-selection";
 import {
   SidebarNavRows,
+  SidebarShortcutsSheet,
   useOpenNewWorkspace,
   useVisibleSidebarNavItems,
 } from "@/components/sidebar/sidebar-nav-rows";
@@ -537,11 +538,15 @@ type SidebarWorkspaceListProps = React.ComponentProps<typeof SidebarWorkspaceLis
 
 function DesktopSidebarNavRows({ onBeforeNavigate }: { onBeforeNavigate: () => void }) {
   const hasNavRows = useVisibleSidebarNavItems().length > 0;
-  if (!hasNavRows) return null;
   return (
-    <SidebarNavScroll>
-      <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
-    </SidebarNavScroll>
+    <>
+      {hasNavRows ? (
+        <SidebarNavScroll>
+          <SidebarNavRows style={styles.sidebarHeaderGroup} onBeforeNavigate={onBeforeNavigate} />
+        </SidebarNavScroll>
+      ) : null}
+      <SidebarShortcutsSheet />
+    </>
   );
 }
 

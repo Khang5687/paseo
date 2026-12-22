@@ -36,12 +36,13 @@ import {
   isFileUploadLimitChoice,
 } from "@/attachments/upload-limit";
 import {
-  DEFAULT_SIGNATURE_COLOR,
   DEFAULT_CONTENT_MAX_WIDTH,
+  DEFAULT_DOT_COLORS,
+  DOT_COLOR_NAMES,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
-  type SignatureColorName,
+  type DotColors,
   type ThemePreference,
 } from "@/styles/theme";
 import { z } from "zod";
@@ -128,8 +129,8 @@ export interface AppSettings {
   /** Numbers preserve widths saved before presets were introduced. */
   contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
-  /** Which color the app's purple marks (questions, Needs you, New dot) paint. */
-  signatureColor: SignatureColorName;
+  /** The colour of each kind of status dot (Settings > Appearance > Dot colours), per device. */
+  dotColors: DotColors;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -140,6 +141,11 @@ export interface AppSettings {
   sidebarNavItems: SidebarNavPreference[];
   /** Sidebar footer items in display order; empty means the default order, all visible. */
   sidebarFooterItems: SidebarNavPreference[];
+  /**
+   * Fork: how the wide sidebar draws its shortcuts (Notes, Spend, plugin items): one row of icons
+   * or a full row each. The phone keeps its own icon row and More sheet whatever this says.
+   */
+  sidebarShortcutsStyle: SidebarShortcutsStyle;
   /** How usage reads and which windows the sidebar summary shows. */
   usage: UsagePreferences;
   autoExpandReasoning: boolean;
@@ -192,6 +198,8 @@ export interface AppSettings {
   /** Fork builds (docs/control-board.md): what the control board does by itself on this device. */
   controlBoard: ControlBoardSettings;
 }
+
+export type SidebarShortcutsStyle = "icons" | "list";
 
 export type ControlBoardVolume = "low" | "medium" | "high";
 
@@ -259,7 +267,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentWidth: "default",
   syntaxTheme: "one",
-  signatureColor: DEFAULT_SIGNATURE_COLOR,
+  dotColors: DEFAULT_DOT_COLORS,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -267,6 +275,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   sidebarPluginRowBadgeItems: {},
   sidebarNavItems: [],
   sidebarFooterItems: [],
+  sidebarShortcutsStyle: "icons",
   usage: DEFAULT_USAGE_PREFERENCES,
   autoExpandReasoning: false,
   chatDisplay: "collapseTurns",
@@ -345,6 +354,19 @@ const DEFAULT_STORED_APP_SETTINGS = {
   needsWrite: false,
 } satisfies StoredAppSettingsFallback;
 
+// A colour name this build does not know falls back to that row's default, not the whole map.
+const dotColorName = (kind: keyof DotColors) =>
+  z.enum(DOT_COLOR_NAMES).catch(DEFAULT_DOT_COLORS[kind]);
+const DotColorsSchema = z.object({
+  asksYou: dotColorName("asksYou"),
+  command: dotColorName("command"),
+  working: dotColorName("working"),
+  waiting: dotColorName("waiting"),
+  done: dotColorName("done"),
+  failed: dotColorName("failed"),
+  newChat: dotColorName("newChat"),
+}) satisfies z.ZodType<DotColors>;
+
 const StoredAppSettingsSchema = z
   .looseObject({
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
@@ -381,7 +403,10 @@ const StoredAppSettingsSchema = z
     // COMPAT(contentMaxWidth): preserve the previous numeric preference.
     contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
-    signatureColor: z.enum(["purple", "orange"]).catch(DEFAULT_SIGNATURE_COLOR),
+    dotColors: DotColorsSchema.optional().catch(undefined),
+    // COMPAT(signatureColor): the Highlight setting before Dot colours became its "Asks you" row;
+    // remove after 2027-06-22.
+    signatureColor: z.enum(["purple", "orange"]).optional().catch(undefined),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,
@@ -392,6 +417,7 @@ const StoredAppSettingsSchema = z
     sidebarPluginRowBadgeItems: z.record(z.string(), z.boolean()).catch({}),
     sidebarNavItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
     sidebarFooterItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
+    sidebarShortcutsStyle: z.enum(["icons", "list"]).catch("icons"),
     usage: UsagePreferencesSchema,
     autoExpandReasoning: z.boolean().catch(false),
     chatDisplay: z.enum(["full", "collapseToolCalls", "collapseTurns"]).optional().catch("full"),
@@ -468,13 +494,14 @@ const StoredAppSettingsSchema = z
     releaseChannel: z.enum(["stable", "nightly"]).optional().catch(undefined),
   })
   // oxlint-disable-next-line complexity
-  .transform(({ contentMaxWidth, ...stored }) => {
+  .transform(({ contentMaxWidth, signatureColor, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;
     const needsWrite =
       contentMaxWidth !== undefined ||
       (stored.uiBaseFontSize === undefined && stored.uiFontSize !== undefined) ||
       stored.contentFontSize === undefined ||
-      stored.alternateSendBehavior === undefined;
+      stored.alternateSendBehavior === undefined ||
+      signatureColor !== undefined;
     const uiBaseFontSize =
       stored.uiBaseFontSize ??
       (stored.uiFontSize === undefined
@@ -496,6 +523,10 @@ const StoredAppSettingsSchema = z
       alternateSendBehavior:
         stored.alternateSendBehavior ?? (stored.sendBehavior === "queue" ? "interrupt" : "queue"),
       contentWidth: stored.contentWidth ?? contentMaxWidth ?? "default",
+      dotColors: stored.dotColors ?? {
+        ...DEFAULT_DOT_COLORS,
+        asksYou: signatureColor ?? DEFAULT_DOT_COLORS.asksYou,
+      },
       openInSidePane,
       pullRequestOpenLocation:
         stored.pullRequestOpenLocation ?? (legacyPullRequestsInSidePane ? "side" : "explorer"),

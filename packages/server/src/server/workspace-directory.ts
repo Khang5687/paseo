@@ -18,6 +18,7 @@ import {
   getAgentWaitingOn,
   isAgentBusy,
   getWorkspaceStateBucketPriority,
+  isAgentWaitingOnlyOnCommands,
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
@@ -75,6 +76,8 @@ interface WorkspaceStatusHolder {
   status: WorkspaceStateBucket;
   hasRunningActivity: boolean;
   runningSubagentCount?: number;
+  /** Something here waits on the user for more than a command: a question, permission or prompt. */
+  asksMoreThanCommands?: boolean;
 }
 
 interface WorkspaceBucketTimestampEntry {
@@ -640,6 +643,9 @@ export class WorkspaceDirectory {
       if (holder?.runningSubagentCount) {
         descriptor.runningSubagentCount = holder.runningSubagentCount;
       }
+      if (descriptor.status === "needs_input" && !holder?.asksMoreThanCommands) {
+        descriptor.commandsOnly = true;
+      }
     }
 
     return descriptorsByWorkspaceId;
@@ -817,7 +823,7 @@ export class WorkspaceDirectory {
       if (workspaceAgent.id !== agent.id) {
         continue;
       }
-      const bucket = deriveAgentStateBucket({
+      const bucketInput = {
         status: agent.status,
         pendingPermissionCount: agent.pendingPermissions?.length ?? 0,
         requiresAttention: agent.requiresAttention,
@@ -827,7 +833,8 @@ export class WorkspaceDirectory {
         waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
         backgroundWork: agent.backgroundWork,
         waitingOn: agent.waitingOn,
-      });
+      };
+      const bucket = deriveAgentStateBucket(bucketInput);
 
       const workspaceId = workspaceAgent.workspaceId;
       if (!workspaceId) {
@@ -838,6 +845,9 @@ export class WorkspaceDirectory {
         continue;
       }
       recordWorkspaceBucket(existing, bucket);
+      if (bucket === "needs_input" && !isAgentWaitingOnlyOnCommands(bucketInput)) {
+        existing.asksMoreThanCommands = true;
+      }
     }
   }
 
@@ -865,6 +875,8 @@ export class WorkspaceDirectory {
         continue;
       }
       recordWorkspaceBucket(existing, bucket);
+      // An agent in a terminal that asks for input asks a question, not a command.
+      if (bucket === "needs_input") existing.asksMoreThanCommands = true;
       const entries = activityEntriesByWorkspaceId.get(workspaceId) ?? [];
       entries.push({ bucket, changedAtIso: new Date(activity.changedAt).toISOString() });
       activityEntriesByWorkspaceId.set(workspaceId, entries);

@@ -599,6 +599,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         uri: null,
         status: null,
         waiting: false,
+        commandsOnly: false,
       });
 
       const collapsed = buildSidebarProjection(
@@ -619,6 +620,7 @@ describe("buildSidebarProjection (unified Phase 2 data model)", () => {
         uri: null,
         status: "running",
         waiting: false,
+        commandsOnly: false,
       });
     });
   });

@@ -209,12 +209,11 @@ export function replaceComposerImage(input: ReplaceComposerImageInput): UserComp
   );
   // The photo left the draft while it was being edited: nothing to put back.
   if (index < 0) return input.attachments;
-  const replaced = input.attachments.with(index, { kind: "image", metadata: input.edited });
-  const added: UserComposerAttachment[] = input.closeUps.map((metadata) => ({
-    kind: "image",
-    metadata,
-  }));
-  return [...replaced, ...added];
+  // Hermes has no `Array.prototype.with`.
+  const replaced = input.attachments.slice();
+  replaced[index] = { kind: "image", metadata: input.edited };
+  for (const metadata of input.closeUps) replaced.push({ kind: "image", metadata });
+  return replaced;
 }
 
 /**
