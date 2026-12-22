@@ -95,7 +95,8 @@ scrolling content costs GPU readback on every frame and lags with hardware accel
 | More contrast                         | Gate target 7:1             |
 | Reduce motion                         | No crossfades               |
 
-Android has no reduce-transparency signal in React Native.
+Android has no reduce-transparency signal in React Native. The [Comfort switch](comfort.md) counts as
+Reduce motion, and its softer dark colours change the theme the art limit is worked out from.
 
 ## Screenshots with a plain background
 

@@ -171,6 +171,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     const reuseFrom = canReuse ? previous?.models : undefined;
     const next = buildDiffDocumentModel({
       files: viewport.width > 0 ? props.files : [],
+      hideFileHeaders: props.hideFileHeaders,
       collapsedFilePaths: props.collapsedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
@@ -202,6 +203,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
+    props.hideFileHeaders,
     props.palette,
     reviewActions,
     t,
@@ -527,6 +529,8 @@ function NativeCanvasFileHeader({
     }),
     [active, file.headerHeight, file.top, headerActiveSurface, headerSurface, viewportWidth],
   );
+  // The model gives a file no header height when the document hides its headers.
+  if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
       <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>

@@ -34,6 +34,7 @@ import {
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { MESSAGE_ACTION_SLOP, messageActionGap, useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
@@ -41,7 +42,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
-import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
@@ -343,12 +344,11 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    ...(isWeb
-      ? {
-          lineHeight: Math.round(theme.fontSize.content * 1.4),
-          overflowWrap: "anywhere" as const,
-        }
+    // Native keeps the font's own line height until the reader asks for more.
+    ...(isWeb || theme.contentLineRatio !== CONTENT_LINE_RATIO
+      ? { lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio) }
       : {}),
+    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
   },
   attachmentPreviewContainer: {
     flexDirection: "row",
@@ -368,7 +368,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     height: 24,
-    gap: theme.spacing[2],
+    gap: messageActionGap(theme),
     marginTop: theme.spacing[2],
   },
   trailingRowHidden: {
@@ -765,7 +765,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     height: 24,
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[2],
+    gap: messageActionGap(theme),
   },
   copyButton: {
     alignSelf: "center",
@@ -1057,6 +1057,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
   const copyTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
 
   const handleCopy = useCallback(async () => {
     const content = getContent();
@@ -1094,6 +1095,7 @@ export const TurnCopyButton = memo(function TurnCopyButton({
     <Pressable
       onPress={handleCopy}
       style={pressableStyle}
+      hitSlop={touchSlop.hitSlop}
       accessibilityRole="button"
       accessibilityLabel={
         copied
@@ -1105,10 +1107,15 @@ export const TurnCopyButton = memo(function TurnCopyButton({
         const iconColor = hovered
           ? turnCopyButtonStylesheet.iconHoveredColor.color
           : turnCopyButtonStylesheet.iconColor.color;
-        return copied ? (
-          <Check size={ICON_SIZE.sm} color={iconColor} />
-        ) : (
-          <Copy size={ICON_SIZE.sm} color={iconColor} />
+        return (
+          <>
+            {copied ? (
+              <Check size={ICON_SIZE.sm} color={iconColor} />
+            ) : (
+              <Copy size={ICON_SIZE.sm} color={iconColor} />
+            )}
+            {touchSlop.area}
+          </>
         );
       }}
     </Pressable>
@@ -1392,7 +1399,7 @@ const speakMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     fontFamily: theme.fontFamily.ui,
     fontSize: theme.fontSize.content,
-    lineHeight: Math.round(theme.fontSize.content * 1.4),
+    lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio),
     color: theme.colors.foreground,
   },
 }));

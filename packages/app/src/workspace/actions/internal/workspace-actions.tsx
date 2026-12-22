@@ -1,6 +1,7 @@
 import { useActionHandler } from "@/actions";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { useAgentListOverlays } from "@/shell-layout/provider";
 import { useSettings } from "@/hooks/use-settings";
 import type { WorkspacePaneState } from "@/screens/workspace/workspace-pane-state";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
@@ -79,6 +80,7 @@ export function WorkspaceActions({
   const workspace = useWorkspaceRef();
   const { commands } = useWorkspaceScreenModel();
   const isCompact = useIsCompactFormFactor();
+  const listOverlays = useAgentListOverlays();
   const pullRequestOpenLocation = useSettings((settings) => settings.pullRequestOpenLocation);
   const toggleFocusMode = usePanelStore((state) => state.toggleFocusMode);
   const workspaceKey = workspace.key;
@@ -94,10 +96,13 @@ export function WorkspaceActions({
     },
     toggleFocusMode,
     sidebars: {
-      isAgentListOpen: () => selectIsAgentListOpen(usePanelStore.getState(), { isCompact }),
+      isAgentListOpen: () =>
+        selectIsAgentListOpen(usePanelStore.getState(), { isCompact: listOverlays }),
       isExplorerOpen: () => isExplorerSidebarOpen({ isCompact, workspaceKey }),
-      openAgentList: () => usePanelStore.getState().openAgentListForLayout({ isCompact }),
-      closeAgentList: () => usePanelStore.getState().closeAgentListForLayout({ isCompact }),
+      openAgentList: () =>
+        usePanelStore.getState().openAgentListForLayout({ isCompact: listOverlays }),
+      closeAgentList: () =>
+        usePanelStore.getState().closeAgentListForLayout({ isCompact: listOverlays }),
     },
     openSetupTab,
     renameTab,

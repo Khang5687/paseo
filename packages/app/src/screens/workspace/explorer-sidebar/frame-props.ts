@@ -2,6 +2,8 @@ import type { ReactNode } from "react";
 
 export interface ExplorerFrameProps {
   children: ReactNode;
+  /** A changed file shown in the Explorer's place; the Explorer stays mounted behind it. */
+  reader?: ReactNode;
   persistenceKey: string;
   isWorkspaceActive: boolean;
   surfaceColor?: string;

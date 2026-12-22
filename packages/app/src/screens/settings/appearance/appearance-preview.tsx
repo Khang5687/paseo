@@ -3,10 +3,15 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, View, type TextStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useComfortPart } from "@/appearance/comfort";
 import { isWeb } from "@/constants/platform";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { syntaxTokenStyleFor } from "@/styles/syntax-token-styles";
-import { DEFAULT_MONO_FONT_STACK } from "@/styles/theme";
+import {
+  COMFORT_CONTENT_LINE_RATIO,
+  CONTENT_LINE_RATIO,
+  DEFAULT_MONO_FONT_STACK,
+} from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { buildPreviewRows, type PreviewRowType } from "./preview-rows";
 
@@ -55,10 +60,13 @@ function buildCodeOverride(overrides: PreviewOverrides | undefined): TextStyle {
   return inlineUnistylesStyle(style);
 }
 
-function buildContentOverride(overrides: PreviewOverrides | undefined): TextStyle {
+function buildContentOverride(
+  overrides: PreviewOverrides | undefined,
+  lineRatio: number,
+): TextStyle {
   const fontSize = resolveSizeOverride(overrides?.contentFontSize);
   if (fontSize === undefined) return {};
-  return inlineUnistylesStyle({ fontSize, lineHeight: Math.round(fontSize * 1.4) });
+  return inlineUnistylesStyle({ fontSize, lineHeight: Math.round(fontSize * lineRatio) });
 }
 
 const PREVIEW_ROWS = buildPreviewRows();
@@ -79,7 +87,11 @@ function markerStyle(type: PreviewRowType) {
 // inline styles for live-while-typing feedback on the code font.
 export function AppearancePreview({ overrides }: AppearancePreviewProps) {
   const { t } = useTranslation();
-  const contentOverride = useMemo(() => buildContentOverride(overrides), [overrides]);
+  const lineRatio = useComfortPart("lineSpace") ? COMFORT_CONTENT_LINE_RATIO : CONTENT_LINE_RATIO;
+  const contentOverride = useMemo(
+    () => buildContentOverride(overrides, lineRatio),
+    [overrides, lineRatio],
+  );
   const codeOverride = useMemo(() => buildCodeOverride(overrides), [overrides]);
   const contentStyle = useMemo(() => [styles.contentSample, contentOverride], [contentOverride]);
   const codeStyle = useMemo(() => [styles.codeLine, codeOverride], [codeOverride]);
@@ -163,7 +175,7 @@ const styles = StyleSheet.create((theme) => ({
   contentSample: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    lineHeight: Math.round(theme.fontSize.content * 1.4),
+    lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio),
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[2],
   },

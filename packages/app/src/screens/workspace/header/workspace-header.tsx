@@ -3,6 +3,7 @@ import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { PluginHeaderButtons } from "@/plugins";
 import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
 import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
@@ -26,7 +27,12 @@ import {
 } from "./use-header-bindings";
 import { WorkspaceHeaderBar } from "./workspace-header-bar";
 
-const SIDEBAR_MENU_TOGGLE = <SidebarMenuToggle />;
+const LEADING = (
+  <>
+    <SidebarMenuToggle />
+    <VisitHistoryButtons />
+  </>
+);
 
 export interface WorkspaceHeaderProps {
   fields: WorkspaceHeaderFields;
@@ -126,7 +132,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
-      leading={SIDEBAR_MENU_TOGGLE}
+      leading={LEADING}
       menu={menu}
       trailing={trailing}
     />

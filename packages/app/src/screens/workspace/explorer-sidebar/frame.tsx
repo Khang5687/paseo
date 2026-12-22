@@ -10,7 +10,9 @@ import {
 } from "@/mobile-panels/gestures";
 import { useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
-import { RetainedPanelActivity } from "@/components/retained-panel";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { PROJECT_RAIL_WIDTH } from "@/components/sidebar/project-strip-model";
 import { useTrailingRegionLayout } from "@/shell-layout/provider";
 import { ResizableDockFrame } from "@/shell-layout/resizable-dock-frame";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
@@ -19,6 +21,7 @@ import type { ExplorerFrameProps } from "./frame-props";
 
 function ExplorerFrameBase({
   children,
+  reader,
   surfaceColor,
   isWorkspaceActive,
   persistenceKey,
@@ -36,10 +39,12 @@ function ExplorerFrameBase({
     return () => cancelIdleCallback(task);
   }, [overlay, previewReady]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
-  const resizeEnabled = isWorkspaceActive && dockOpen;
+  const resizeEnabled = isWorkspaceActive && dockOpen && !reader;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
-  const resolvedWidth = trailing.width;
+  // While the chat list is folded, the region also carries the project rail at the other edge.
+  const railShown = useFoldedRailShown(persistenceKey);
+  const resolvedWidth = trailing.width - (railShown ? PROJECT_RAIL_WIDTH : 0);
   const onResize = useCallback(
     (width: number) => {
       if (width === resolvedWidth) return;
@@ -74,11 +79,14 @@ function ExplorerFrameBase({
           >
             <View style={styles.content}>
               {resizeEnabled ? geometry.resizeHandle : null}
-              {shouldMountExplorerContent({
-                defer: isNative && overlay,
-                requested,
-                previewReady,
-              }) && children}
+              <RetainedPanel active={!reader}>
+                {shouldMountExplorerContent({
+                  defer: isNative && overlay,
+                  requested,
+                  previewReady,
+                }) && children}
+              </RetainedPanel>
+              {reader}
             </View>
           </ResizableDockFrame>
         </MobilePanelOverlay>

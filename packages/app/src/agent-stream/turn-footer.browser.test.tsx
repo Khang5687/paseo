@@ -6,6 +6,10 @@ import type { AgentMetric } from "@getpaseo/protocol/agent-types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { FloatingPanelPortalHost } from "@/components/ui/floating-panel-portal";
+import {
+  createNativePointerCapabilitiesSource,
+  PointerCapabilitiesProvider,
+} from "@/hooks/pointer-capabilities";
 import { i18n } from "@/i18n/i18next";
 import type { TurnTiming } from "@/timeline/turn-time";
 import type { StreamItem } from "@/types/stream";
@@ -150,6 +154,30 @@ describe("turn stats", () => {
 
     expect(host.getBoundingClientRect().height).toBe(without);
   });
+});
+
+it("lets a finger hit Copy outside its icon on a touch screen", () => {
+  host.style.padding = "40px";
+  act(() =>
+    root.render(
+      <PointerCapabilitiesProvider value={createNativePointerCapabilitiesSource()}>
+        <CompletedTurnFooterRow
+          strategy={createNativeStreamStrategy()}
+          items={[reply]}
+          timing={COMPLETED_TIMING}
+          startIndex={0}
+          supportsTimelineCursor={false}
+        />
+      </PointerCapabilitiesProvider>,
+    ),
+  );
+  const copy = page.getByRole("button", { name: "Copy turn" }).element();
+  const box = copy.getBoundingClientRect();
+  const hit = (x: number, y: number) => copy.contains(document.elementFromPoint(x, y));
+
+  expect(hit(box.left - 7, box.top - 8)).toBe(true);
+  expect(hit(box.right + 7, box.bottom + 12)).toBe(true);
+  expect(hit(box.right + 9, box.bottom + 14)).toBe(false);
 });
 
 const projectedReply: StreamItem = {

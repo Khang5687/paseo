@@ -1466,6 +1466,12 @@ export const fr: TranslationResources = {
           title: "Aller au fichier",
         },
         binaryFile: "Fichier binaire",
+        fileReader: {
+          position: "{{current}} sur {{total}}",
+          previous: "Fichier modifié précédent",
+          next: "Fichier modifié suivant",
+          close: "Fermer le fichier",
+        },
         tooLarge: "Diff trop volumineux pour être affiché",
         previewTooLargeTitle: "Ce diff est trop volumineux pour être prévisualisé",
         previewTooLargeDescription: "Réduisez la comparaison pour le prévisualiser ici",
@@ -3546,6 +3552,17 @@ export const fr: TranslationResources = {
       waitingPill: "En attente de vous : {{commands}}",
       waitingTitle: "En attente de vous",
     },
+    watch: {
+      title: "Suivi",
+      needsYou: "Vous attend · {{total}}",
+      working: "En cours · {{total}}",
+      nothingWorking: "Aucun chat ne travaille.",
+      openNow: "Ouvert",
+      openPage: "Ouvrir Vous attend",
+      close: "Fermer Suivi",
+      closed: "Suivi fermé. Retrouvez-le depuis Vous attend.",
+      show: "Afficher à côté des chats",
+    },
     peek: {
       sent: "✓ « {{answer}} » envoyé. Il reprend le travail.",
       more_one: "{{count}} autre en attente",
@@ -5025,6 +5042,24 @@ export const fr: TranslationResources = {
         green: "Vert",
         teal: "Sarcelle",
         blue: "Bleu",
+      },
+      comfort: {
+        title: "Confort",
+        enabled: "Pour les longues heures",
+        enabledHint: "Plus doux pour vos yeux et vos doigts",
+        biggerButtons: "Boutons plus grands",
+        biggerButtonsHint:
+          "Sur un écran tactile, les petits boutons réagissent sur une zone de 44 px",
+        lineSpace: "Plus d'espace entre les lignes",
+        lineSpaceHint: "Les lignes du chat sont plus espacées",
+        softerDark: "Sombre plus doux",
+        softerDarkHint:
+          "Texte crème sur gris foncé. En sombre seulement ; votre thème est conservé",
+        warmTint: "Teinte chaude le soir",
+        warmTintHint:
+          "De 19:00 à 07:00. Laissez désactivé si votre appareil utilise déjà Night Shift",
+        lessMotion: "Moins de mouvement",
+        lessMotionHint: "Les points d'activité restent immobiles",
       },
       layout: {
         title: "Mise en page",

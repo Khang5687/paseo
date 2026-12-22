@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   AgentBackgroundWorkSummarySchema,
   AgentMetricSchema,
+  AgentSnapshotPayloadSchema,
   AgentStatusSchema,
   AgentTimelineItemPayloadSchema,
   ForgeWebSchema,
@@ -28,7 +29,11 @@ import {
   type TimelinePosition,
 } from "@/types/stream";
 import type { UnsettledTurn } from "@/timeline/turn-liveness";
-import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import {
+  normalizeAgentSnapshot,
+  projectHiddenChat,
+  projectReplyLists,
+} from "@/utils/agent-snapshots";
 import { clearLegacyReplicaCache } from "./legacy-cleanup";
 import { replicaPayloadBytes } from "./payload-bytes";
 import {
@@ -289,7 +294,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   capabilities: AgentCapabilitiesSchema,
   currentModeId: z.string().nullable(),
   availableModes: z.array(z.never()).max(0),
-  pendingPermissions: z.array(z.never()).max(0),
+  pendingPermissions: AgentSnapshotPayloadSchema.shape.pendingPermissions,
   persistence: z.null(),
   lastError: z.string().optional(),
   title: z.string().nullable(),
@@ -302,6 +307,15 @@ const StoredAgentSnapshotSchema = z.strictObject({
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: IsoDateSchema.nullable().optional(),
   archivedAt: IsoDateSchema.nullable().optional(),
+  // What the board, Needs you and the sidebar show for a chat nobody opened. The daemon sends
+  // only changed chats to a current cursor, so what is not saved here stays gone after a restart.
+  openQuestions: AgentSnapshotPayloadSchema.shape.openQuestions,
+  ownerTodos: AgentSnapshotPayloadSchema.shape.ownerTodos,
+  runResults: AgentSnapshotPayloadSchema.shape.runResults,
+  todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,
+  pausedAt: AgentSnapshotPayloadSchema.shape.pausedAt,
+  hiddenFromAgents: AgentSnapshotPayloadSchema.shape.hiddenFromAgents,
+  ownerDrafts: AgentSnapshotPayloadSchema.shape.ownerDrafts,
 });
 
 const StoredAgentSchema = z.strictObject({
@@ -464,9 +478,11 @@ const DirectoryCheckpointSchema = z.strictObject({
 // directory the cache no longer held: unversioned ones after an overlapping refresh, version 1
 // after an eviction, version 2 after another tab evicted the host. Version 3 was written before
 // the app received workspaces with no project: the daemon left them out of those responses but
-// still advanced the cursor past them, so catching up from it would never send them. Rejecting
-// them revalidates directory contents once without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 4;
+// still advanced the cursor past them, so catching up from it would never send them. Version 4
+// was written while agent rows dropped questions, to-dos and permission requests, which a current
+// cursor never sends again. Rejecting them revalidates directory contents once without evicting
+// cached rows or timelines.
+const DIRECTORY_CHECKPOINT_VERSION = 5;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -809,6 +825,22 @@ function serializeAgentCapabilities(
   };
 }
 
+/**
+ * Agent fields a restored chat does without until something fetches that chat again. Only the
+ * chat's own screen reads them, and opening it fetches the whole snapshot. Every other field must
+ * be saved by `serializeAgent`: the round trip in index.test.ts fails on a new one that is neither.
+ */
+export const UNSAVED_AGENT_FIELDS = [
+  "availableModes",
+  "persistence",
+  "runtimeInfo",
+  "usageScopeKey",
+  "lastUsage",
+  "sessionMetrics",
+  "options",
+  "controls",
+] as const satisfies readonly (keyof Agent)[];
+
 function serializeAgent(agent: Agent): StoredAgent {
   const snapshot = {
     id: agent.id,
@@ -832,9 +864,12 @@ function serializeAgent(agent: Agent): StoredAgent {
     capabilities: serializeAgentCapabilities(agent.capabilities),
     currentModeId: agent.currentModeId,
     availableModes: [],
-    pendingPermissions: [],
+    pendingPermissions: agent.pendingPermissions,
     persistence: null,
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectHiddenChat(agent),
+    ...projectReplyLists(agent),
     title: agent.title,
     labels: agent.labels,
     metadata: agent.metadata ?? {},

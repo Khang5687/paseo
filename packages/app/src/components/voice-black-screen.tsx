@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useWarmTintHold } from "@/appearance/warm-tint";
 import { Modal } from "@/components/ui/modal";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
 import { useGlobalOverlayLayer } from "@/lib/overlay-root";
@@ -35,6 +36,7 @@ function tapPoint(event: GestureResponderEvent): WakeTapPoint {
 export function VoiceBlackScreen({ onWake, label }: VoiceBlackScreenProps) {
   const { t } = useTranslation();
   const modalLayer = useGlobalOverlayLayer("modal", true);
+  useWarmTintHold();
   const pressStartRef = useRef<WakeTapPoint | null>(null);
   const pendingTapRef = useRef<WakeTap | null>(null);
   // On Android the modal is its own dialog window. React Native hides the status bar on the

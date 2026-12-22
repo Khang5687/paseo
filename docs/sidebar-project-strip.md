@@ -34,6 +34,10 @@ The rail's first button (» at the top) opens it wide over the sidebar: each pro
 - **The rail's menu.** Right-click on a rail icon opens Move to top, Move to bottom (`listProjectEndMoves`) and, while closed, Reorder projects…, which opens the rail to drag there. The desktop has drag for fine moves, so the menu carries only the two long jumps. `ContextMenuTrigger contextOnly` keeps the left click for selecting and dnd-kit's mouse sensor ignores the right button, so the menu and the drag never fight.
 - A toggle that changes size under a still pointer gets no `pointerleave`, so `RailOpenToggle` remounts its button per state to drop the old hover.
 
+## The rail alone
+
+While a changed file is open beside the chat on an iPad, the chat list folds and the rail stands alone at the workspace's left edge ([explorer-sidebar.md](explorer-sidebar.md#a-changed-file-beside-the-chat)). It is the same `SidebarProjectRail`, rendered by `FoldedProjectRail` in the workspace row instead of the sidebar, so its projects come from the `SidebarModelProvider` that wraps both. Folded, its first button, All and a project each bring the chat list back first, because their result shows in the list. The rail does not open wide there. With fewer than two projects it still shows the first button and Needs you.
+
 ## The phone's sidebar
 
 The phone sidebar is upstream's one scrolling list with floating Search, Settings, More and New workspace buttons (`components/sidebar/phone/`; upstream #12668). Where each sidebar item goes is the arrangement table in `sidebar-nav/arrangement.ts`. The fork adds to it:
@@ -83,7 +87,7 @@ A collapsed project row in the list has its own aggregate: the most urgent statu
 
 One key moves to a workspace waiting on you across projects, whatever the strip shows. Its combo is in [the binding table](keyboard-shortcuts.md#jump-keys), next to upstream's recent-workspace switcher.
 
-- **Next waiting.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps. The phone has no key, so the compact sidebar shows a Next waiting button with the count, only while some other workspace is waiting.
+- **Next waiting.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps. A touch screen may have no keyboard, so the phone's sidebar and an iPad's docked one show a Next waiting button with the count at the top of the list, only while some other workspace is waiting. With a mouse the sidebar leaves it out.
 
 ## Quiet projects
 

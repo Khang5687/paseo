@@ -5,6 +5,7 @@ import {
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { readReplicaCache } from "../support/helpers/replica-cache-storage";
 
 // Control board: two chats end with ❓ questions. The board shows one chat at a time; the owner
 // answers a card in each, one SEND sends each chat only its own answers, the fully answered chat
@@ -254,6 +255,46 @@ async function seedFinished(prefix: string, title: string, reply: string) {
   });
   await chat.client.waitForFinish(chat.agentId, 30_000);
   return chat;
+}
+
+/** A chat that waits on a permission box. */
+async function seedPermission(prefix: string): Promise<MockAgentWorkspace> {
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: prefix,
+    title: "Permission chat",
+    initialPrompt: "Emit a synthetic permission with long options.",
+  });
+  await chat.client.waitForFinish(chat.agentId, 30_000);
+  return chat;
+}
+
+/** The app writes its saved copy a moment after a change; a reload before that proves nothing. */
+async function waitForSavedChats(page: Page, chats: MockAgentWorkspace[]): Promise<void> {
+  await expect
+    .poll(
+      async () => {
+        const host = (await readReplicaCache(page))?.hosts?.[0];
+        const saved = new Set(
+          host?.agents.map((agent) => Reflect.get(Object(agent.snapshot), "id")),
+        );
+        return Boolean(host?.directorySync) && chats.every((chat) => saved.has(chat.agentId));
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+}
+
+async function expectWaitingCards(
+  page: Page,
+  { alpha, beta }: Seeded,
+  permission: MockAgentWorkspace,
+): Promise<void> {
+  const alphaBig = await focusChat(page, alpha, false);
+  await expect.soft(alphaBig.getByTestId("board-question-Q400")).toBeVisible();
+  const betaBig = await focusChat(page, beta, false);
+  await expect.soft(betaBig.getByTestId("board-question-Q500")).toBeVisible();
+  const permissionBig = await focusChat(page, permission, false);
+  await expect.soft(permissionBig.getByTestId("permission-request-question")).toBeVisible();
 }
 
 function seedFailed(prefix: string): Promise<MockAgentWorkspace> {
@@ -575,6 +616,30 @@ test.describe("iPad landscape", () => {
     } finally {
       await seeded.alpha.cleanup();
       await seeded.beta.cleanup();
+    }
+  });
+
+  test("the cards are still on the board after the app is reopened", async ({ page }) => {
+    test.setTimeout(240_000);
+    const seeded = await seedTwoWaitingChats("board-reopen-");
+    const permission = await seedPermission("board-reopen-permission-");
+    try {
+      // Only alpha is ever opened; beta and the permission chat are seen on the board alone.
+      await openBoard(page, seeded.alpha);
+      await expectWaitingCards(page, seeded, permission);
+      await waitForSavedChats(page, [seeded.alpha, seeded.beta, permission]);
+
+      await page.reload();
+      await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
+      await expectWaitingCards(page, seeded, permission);
+
+      // The app reopened on one chat's page, then Board: that fetches only the chat on screen.
+      await openBoard(page, seeded.beta);
+      await expectWaitingCards(page, seeded, permission);
+    } finally {
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
+      await permission.cleanup();
     }
   });
 });

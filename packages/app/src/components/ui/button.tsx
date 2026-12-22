@@ -1,3 +1,4 @@
+import { useComfortPart } from "@/appearance/comfort";
 import { AppearanceText as Text } from "@/appearance/text";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useContainedControlSize } from "@/components/ui/control-size";
@@ -26,6 +27,11 @@ import {
   type ControlSize,
 } from "@/components/ui/control-geometry";
 import { ShortcutToneProvider, type ShortcutTone } from "@/components/ui/shortcut";
+import {
+  SMALL_BUTTON_SLOP,
+  SMALL_ICON_BUTTON_SLOP,
+  useTouchSlop,
+} from "@/components/ui/touch-slop";
 import type { Theme } from "@/styles/theme";
 
 type ButtonVariant = "default" | "secondary" | "outline" | "ghost" | "destructive";
@@ -191,6 +197,7 @@ export function Button({
   loading = false,
   accessibilityRole,
   accessibilityState: accessibilityStateProp,
+  hitSlop,
   ...props
 }: PropsWithChildren<
   Omit<PressableProps, "style"> & {
@@ -227,6 +234,9 @@ export function Button({
   const sizeStyle = size === "sm" ? styles.sm : styles.md;
   const iconOnlyStyle = size === "sm" ? styles.iconOnlySm : styles.iconOnlyMd;
   const isGhostHovered = hovered && variant === "ghost";
+  const smallSlop = isIconOnly ? SMALL_ICON_BUTTON_SLOP : SMALL_BUTTON_SLOP;
+  const growsForTouch = useComfortPart("biggerButtons") && size === "sm";
+  const touchSlop = useTouchSlop(growsForTouch ? smallSlop : null);
 
   const handleHoverIn = useCallback(() => setHovered(true), []);
   const handleHoverOut = useCallback(() => setHovered(false), []);
@@ -283,10 +293,12 @@ export function Button({
       accessibilityRole={accessibilityRole ?? "button"}
       accessibilityState={accessibilityState}
       disabled={isDisabled}
+      hitSlop={hitSlop ?? touchSlop.hitSlop}
       onHoverIn={handleHoverIn}
       onHoverOut={handleHoverOut}
       style={pressableStyle}
     >
+      {touchSlop.area}
       <ShortcutToneProvider tone={shortcutTone}>
         <ThemedButtonIcon
           loading={loading}

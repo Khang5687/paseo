@@ -250,11 +250,11 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
 
   const isDocked = leading.placement === "dock";
   const isOverlay = leading.placement === "overlay";
-  const isCompactSidebarOpen = usePanelStore(
-    (state) => isCompactLayout && isOverlay && selectPresentedMobilePanel(state) === "agent-list",
+  const isOverlayOpen = usePanelStore(
+    (state) => isOverlay && selectPresentedMobilePanel(state) === "agent-list",
   );
   useEffect(() => {
-    if (Platform.OS !== "android" || !isCompactSidebarOpen) {
+    if (Platform.OS !== "android" || !isOverlayOpen) {
       return;
     }
     const subscription = BackHandler.addEventListener("hardwareBackPress", () => {
@@ -263,7 +263,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       return true;
     });
     return () => subscription.remove();
-  }, [closeSidebar, isCompactSidebarOpen]);
+  }, [closeSidebar, isOverlayOpen]);
   const hasDivision = isDocked && !leading.resizable;
   const viewportWidth = Math.max(
     0,
@@ -427,7 +427,13 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
     (phoneListTop: ReactNode) => {
       let listLeading = phoneListTop;
       if (!isCompactLayout) {
-        listLeading = hasDesktopNavRows ? undefined : desktopListTopGapNode;
+        // Fork: a touch screen may have no keyboard for Cmd+J, so it gets the phone's button.
+        listLeading = (
+          <>
+            {hasDesktopNavRows ? null : desktopListTopGapNode}
+            {finePointer ? null : <NextWaitingButton onNavigate={closeSidebar} />}
+          </>
+        );
       }
       // Fork: on desktop the project rail runs down the left of everything below the top chrome.
       return (
@@ -468,6 +474,7 @@ export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boole
       closeGestureRef,
       closeSidebar,
       desktopTopScrimHeight,
+      finePointer,
       handleAddHost,
       handleArchived,
       handleManageHosts,

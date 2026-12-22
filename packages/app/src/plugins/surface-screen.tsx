@@ -18,6 +18,7 @@ import type { HostPickerHost } from "@/components/hosts/host-picker";
 import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { useHostRuntimeConnectionStatus, useHosts } from "@/runtime/host-runtime";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -234,6 +235,7 @@ export function PluginSurfaceScreenView({
     () => (
       <>
         <SidebarMenuToggle />
+        <VisitHistoryButtons />
         {icon ? (
           <HeaderIconBadge>
             <ThemedPluginHeaderIcon icon={icon} uniProps={mutedColorMapping} />
