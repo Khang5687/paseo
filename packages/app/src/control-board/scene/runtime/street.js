@@ -2671,11 +2671,12 @@ void main(){
     return Math.max(hh / tv, hw / (tv * a));
   };
   // wide: all three shops when the frame is wide enough, the middle shop and its neighbours' edges when it is tall
-  // a low strip shows the shop fronts and the people in them, not the whole city as small as ants
+  // a low strip shows the shop fronts and the people in them, not the whole city as small as ants:
+  // from the pavement to just over the neon words, whose tops are at 5.5
   function wideView() {
     const a = DW / DH,
       k = ss(a, 0.6, 1.05);
-    if (cssH < STRIP) return { x: a > 5 ? 0.75 : 0, y: 2.7, d: fit(3, 2.9), p: 0.02 };
+    if (cssH < STRIP) return { x: a > 5 ? 0.75 : 0, y: 2.95, d: fit(3, 3.2), p: 0.02 };
     return { x: 0.75 * k, y: 7.4, d: Math.min(fit(5.8 + 11.7 * k, 9.4), 80), p: -0.04 };
   }
   const wideAt = (i) => ({ ...wide, x: i < 3 && cssH >= STRIP ? wide.x : SHOPS[i].cx });

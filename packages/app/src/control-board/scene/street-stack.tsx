@@ -2,21 +2,25 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ResizeHandle } from "@/components/resize-handle";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useKeyboardIsOver } from "@/keyboard/shift";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { Key } from "../keycap";
 import { focusBoardChat, setBoardView, showRound } from "../place-store";
+import { AskRoomContext } from "./ask-room";
 import { gpuProblem } from "./gpu";
 import { SceneSlot } from "./scene-slot";
 import { onSceneTap, useSceneStore, type SceneTap } from "./scene-store";
@@ -24,11 +28,16 @@ import { useStreetFeed, type StreetSource } from "./street-feed";
 import { useStreetMemory } from "./street-memory";
 import { findTapped, NO_PROJECT_SHOP } from "./street-model";
 import {
+  keepOwnPick,
   nextStreetSize,
+  ownPickOf,
   snapStreetSize,
   STREET_BAR_HEIGHT,
   streetHeight,
+  streetHeightOver,
   streetSize,
+  type AskRoom,
+  type OwnPick,
   type StreetSize,
 } from "./street-size";
 
@@ -42,6 +51,8 @@ interface StreetStackProps {
   covered: boolean;
   /** Answers wait for SEND, a chat is open beside the question, or he draws on a picture. */
   busy: boolean;
+  /** A chat waits on him. */
+  waiting: boolean;
   /** Board layout and window size, as `wide 1180x820`. */
   layout: string;
   /** What the board draws over the bottom of this part. */
@@ -51,6 +62,31 @@ interface StreetStackProps {
 
 /** A keyboard this far up the board is a real one on the screen, not a bar over a hardware one. */
 const KEYBOARD_FROM = 100;
+const GLIDE_MS = 280;
+/** A question's room is taken once, after its first layouts; later ones must not move what he reads. */
+const ASK_SETTLES_MS = 500;
+
+/**
+ * The room the question in the big area needs, as it was when that question came up or the window
+ * turned; null until one did.
+ */
+function useAskedRoom(layout: string): {
+  asked: AskRoom | null;
+  report: (key: string, room: AskRoom) => void;
+} {
+  const [asked, setAsked] = useState<AskRoom | null>(null);
+  const first = useRef({ key: "", at: 0 });
+  const report = useCallback(
+    (key: string, room: AskRoom) => {
+      const now = performance.now();
+      const shownKey = `${layout} ${key}`;
+      if (first.current.key !== shownKey) first.current = { key: shownKey, at: now };
+      if (now - first.current.at <= ASK_SETTLES_MS) setAsked(room);
+    },
+    [layout],
+  );
+  return { asked, report };
+}
 
 export function StreetStack({ children, ...props }: StreetStackProps): ReactElement {
   const { settings } = useAppSettings();
@@ -67,12 +103,28 @@ export function StreetStack({ children, ...props }: StreetStackProps): ReactElem
   // He came to the keyboard from the board's parts, so they are what he gets.
   const shows = on && !typing;
   const hidden = shows && full;
+  const slotRef = useRef<View>(null);
+  const { asked, report } = useAskedRoom(props.layout);
+  const makesRoom = shows && !props.phone;
+  const askRoom = useMemo(
+    () => (makesRoom ? { street: slotRef, report } : null),
+    [makesRoom, report],
+  );
   return (
     <View style={styles.stack} onLayout={handleLayout}>
       {on ? <Feed source={props.source} /> : null}
-      {shows ? <StreetPart {...props} room={room} full={full} onFull={setFull} /> : null}
+      {shows ? (
+        <StreetPart
+          {...props}
+          slotRef={slotRef}
+          room={room}
+          asked={asked}
+          full={full}
+          onFull={setFull}
+        />
+      ) : null}
       <View style={[styles.rest, props.phone ? null : styles.gap, hidden ? styles.gone : null]}>
-        {children}
+        <AskRoomContext.Provider value={askRoom}>{children}</AskRoomContext.Provider>
       </View>
     </View>
   );
@@ -94,17 +146,52 @@ function openTapped(tap: SceneTap): void {
   else setBoardView({ kind: "project", viewKey: shop.id });
 }
 
+/**
+ * Moves to `target` once, evenly; at once while `still`, and when `place` changed, since then the
+ * whole board did (a rotation, the street going full).
+ */
+function useGlide(target: number, { still, place }: { still: boolean; place: string }): number {
+  const [, redraw] = useReducer((count: number) => count + 1, 0);
+  const at = useRef(target);
+  const lastPlace = useRef(place);
+  const jumps = still || lastPlace.current !== place;
+  useEffect(() => {
+    lastPlace.current = place;
+  }, [place]);
+  useEffect(() => {
+    const from = at.current;
+    if (jumps || from === target) {
+      at.current = target;
+      return undefined;
+    }
+    const start = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const left = 1 - Math.min(1, Math.max(0, now - start) / GLIDE_MS);
+      at.current = Math.round(target + (from - target) * left ** 3);
+      redraw();
+      if (left > 0) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [jumps, target]);
+  return jumps ? target : at.current;
+}
+
 function StreetPart({
   phone,
   covered,
   busy,
+  waiting,
   layout,
   below,
+  slotRef,
   room: measuredRoom,
+  asked,
   full,
   onFull,
 }: Omit<StreetStackProps, "source" | "children"> & {
+  slotRef: RefObject<View | null>;
   room: number | null;
+  asked: AskRoom | null;
   full: boolean;
   onFull: (full: boolean) => void;
 }): ReactElement {
@@ -114,23 +201,31 @@ function StreetPart({
   const room = Math.max(1, (measuredRoom ?? dimensions.height - 180) - below);
   const tall = dimensions.height > dimensions.width;
   const saved = useStreetMemory((state) => state.size);
-  const [hisOwn, setHisOwn] = useState(false);
-  useEffect(() => {
-    if (!busy) setHisOwn(false);
-  }, [busy]);
-  const size = streetSize({ phone, saved, full, busy, hisOwn });
+  const [own, setOwn] = useState<OwnPick>(null);
+  useEffect(() => setOwn((pick) => keepOwnPick(pick, { busy, waiting })), [busy, waiting]);
+  const wanted = streetSize({ phone, saved, full, busy, own });
+  // Half gives up what the question in the big area needs, unless he set the size himself.
+  const over = wanted === "half" && waiting && own === null ? asked : null;
+  const restHeight = over
+    ? streetHeightOver(over, { height: room, tall })
+    : streetHeight(wanted, { height: room, tall });
+  const size = over ? snapStreetSize(restHeight, { height: room, tall }) : wanted;
   const choose = useCallback(
     (next: StreetSize) => {
       onFull(next === "full");
       if (next !== "full" && !phone) useStreetMemory.setState({ size: next });
-      // Only a pick made during a round or beside a chat holds against the next shrink.
-      setHisOwn(busy);
+      setOwn(ownPickOf(next, busy));
     },
     [busy, onFull, phone],
   );
 
   const [dragged, setDragged] = useState<number | null>(null);
-  const height = dragged ?? streetHeight(size, { height: room, tall });
+  const reducedMotion = useReducedMotion();
+  const isFull = size === "full";
+  const height = useGlide(dragged ?? restHeight, {
+    still: reducedMotion || dragged !== null,
+    place: `${room} ${isFull}`,
+  });
   const roomRef = useRef(room);
   roomRef.current = room;
   const readRoom = useCallback(() => roomRef.current, []);
@@ -151,7 +246,6 @@ function StreetPart({
   const share = height / room;
   const sizes = useMemo(() => [share, 1 - share], [share]);
 
-  const isFull = size === "full";
   useEffect(
     () =>
       onSceneTap((tap) =>
@@ -169,7 +263,7 @@ function StreetPart({
   const testing = useSceneStore((state) => state.test !== "none");
   return (
     <View style={phone ? styles.phone : null} testID={`board-street-${size}`}>
-      <SceneSlot covered={covered} layout={layout} height={height} />
+      <SceneSlot slotRef={slotRef} covered={covered} layout={layout} height={height} />
       <View style={styles.bar}>
         {phone ? null : (
           <>

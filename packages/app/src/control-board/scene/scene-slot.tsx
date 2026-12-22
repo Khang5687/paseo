@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type ReactElement } from "react";
+import { useCallback, useEffect, useRef, type ReactElement, type RefObject } from "react";
 import { useWindowDimensions, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -13,10 +13,12 @@ import { setSceneShown, setSceneSlot, useSceneStore } from "./scene-store";
  * one line that says what it shows. Everything in it is also a key on the board.
  */
 export function SceneSlot({
+  slotRef: ref,
   covered,
   layout,
   height,
 }: {
+  slotRef: RefObject<View | null>;
   covered: boolean;
   /** Board layout and window size, as `wide 1180x820`, for the copied numbers. */
   layout: string;
@@ -24,7 +26,6 @@ export function SceneSlot({
 }): ReactElement {
   const { t } = useTranslation();
   const totals = useSceneStore((state) => state.street?.totals);
-  const ref = useRef<View>(null);
   const dimensions = useWindowDimensions();
   const measured = useRef(false);
   const coveredRef = useRef(covered);
@@ -37,7 +38,7 @@ export function SceneSlot({
       measured.current = true;
       setSceneShown(!coveredRef.current);
     });
-  }, [layout]);
+  }, [layout, ref]);
 
   // The board can move without the slot's own layout changing: a rotation, the window resizing.
   useEffect(() => {

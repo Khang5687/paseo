@@ -66,6 +66,7 @@ import {
   listPicksToTake,
   listWorkingChats,
   nextChatKey,
+  type BoardQuestion,
   type BoardQueue,
   type PickToTake,
   type WorkingChat,
@@ -100,6 +101,7 @@ import {
   type BoardScriptJob,
 } from "./script-jobs";
 import { BoardSettingsPanel } from "./settings-panel";
+import { useAskRoom, type AskRoomRefs } from "./scene/ask-room";
 import { StreetStack } from "./scene/street-stack";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
@@ -388,6 +390,7 @@ function BoardContent(): ReactElement {
       phone={phone}
       covered={settingsOpen}
       busy={ready.answers > 0 || side !== null || view.kind === "markup"}
+      waiting={chats.length > 0}
       layout={`${mode} ${Math.round(viewport.width)}x${Math.round(viewport.height)}`}
       below={phone ? PHONE_BAR + insets.bottom : 0}
     >
@@ -1023,6 +1026,22 @@ function IdleView({
   );
 }
 
+/** The first thing in the round's body he can still answer with; null when nothing is left. */
+function findFirstAsk(
+  chat: NeedsYouChat,
+  questions: readonly BoardQuestion[],
+  bigRuns: readonly BigRun[],
+  answerFor: AnswerFor,
+): string | null {
+  if (chat.permissions.length > 0) return chat.permissions[0].key;
+  if (bigRuns.length > 0) return `${chat.key} runs`;
+  if (questions.length === 0) return chat.waitingCommands.length > 0 ? null : `${chat.key} chat`;
+  const open = questions.find(
+    (entry) => !isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
+  );
+  return open?.key ?? null;
+}
+
 function RoundView({
   phone,
   chat,
@@ -1055,8 +1074,12 @@ function RoundView({
   ).length;
   const handleOpenChat = useCallback(() => openRoundChat(chat), [chat]);
   const bigRuns = useMemo(() => bigRunCommands(chat, todos), [chat, todos]);
+  const askKey = findFirstAsk(chat, questions, bigRuns, answerFor);
+  const room = useAskRoom(askKey);
   const body = (
     <RoundBody
+      room={room}
+      askKey={askKey}
       phone={phone}
       chat={chat}
       questions={questions}
@@ -1128,9 +1151,11 @@ function RoundView({
       {phone ? (
         <View style={styles.bodyPhone}>{body}</View>
       ) : (
-        <AnswerScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-          {body}
-        </AnswerScrollView>
+        <View ref={room.view} onLayout={room.measure} style={styles.body} collapsable={false}>
+          <AnswerScrollView style={styles.flex} contentContainerStyle={styles.bodyContent}>
+            {body}
+          </AnswerScrollView>
+        </View>
       )}
       {onlyCards ? null : (
         <RoundFoot
@@ -1171,6 +1196,8 @@ function BigRunKey({ run }: { run: BigRun }): ReactElement {
 }
 
 function RoundBody({
+  room,
+  askKey,
   phone,
   chat,
   questions,
@@ -1178,6 +1205,10 @@ function RoundBody({
   bigRuns,
   onOpenChat,
 }: {
+  /** Tells the street how much of this has to show. */
+  room: AskRoomRefs;
+  /** `findFirstAsk`. */
+  askKey: string | null;
   phone: boolean;
   chat: NeedsYouChat;
   questions: ReturnType<typeof listBoardQuestions>;
@@ -1190,13 +1221,19 @@ function RoundBody({
   const client = useHostRuntimeClient(chat.serverId);
   const failure = useBoardPlace((state) => findSendFailure(state.sendFailures, chat));
   const hasCards = questions.length > 0 || chat.permissions.length > 0;
+  const askRef = (key: string) => (key === askKey ? room.ask : null);
   return (
-    <View style={styles.cards}>
+    <View ref={room.content} onLayout={room.measure} style={styles.cards} collapsable={false}>
       {failure ? (
         <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />
       ) : null}
       {chat.permissions.map((permission) => (
-        <View key={permission.key} style={styles.permission}>
+        <View
+          key={permission.key}
+          ref={askRef(permission.key)}
+          style={styles.permission}
+          collapsable={false}
+        >
           <Engraved>{t("board.permission")}</Engraved>
           {/* The shared permission card, in the dark theme so it sits on the board. */}
           <ScopedTheme name="dark">
@@ -1212,14 +1249,19 @@ function RoundBody({
         </Text>
       ) : null}
       {bigRuns.length > 0 ? (
-        <View style={styles.bigRuns} testID="board-big-runs">
+        <View
+          ref={askRef(`${chat.key} runs`)}
+          style={styles.bigRuns}
+          testID="board-big-runs"
+          collapsable={false}
+        >
           {bigRuns.map((run) => (
             <BigRunKey key={run.label} run={run} />
           ))}
         </View>
       ) : null}
       {!hasCards && chat.waitingCommands.length === 0 ? (
-        <View style={styles.proseAsk}>
+        <View ref={askRef(`${chat.key} chat`)} style={styles.proseAsk} collapsable={false}>
           <Text style={[styles.notice, phone ? styles.noticePhone : null]}>
             {t(onOpenChat ? "needsYou.answerInChat" : "board.answerInThisChat")}
           </Text>
@@ -1234,13 +1276,14 @@ function RoundBody({
         </View>
       ) : null}
       {questions.map((entry) => (
-        <BoardQuestionCard
-          key={entry.key}
-          serverId={chat.serverId}
-          agentId={entry.agentId}
-          question={entry.question}
-          answer={answerFor(chat.serverId, entry.agentId, entry.question)}
-        />
+        <View key={entry.key} ref={askRef(entry.key)} collapsable={false}>
+          <BoardQuestionCard
+            serverId={chat.serverId}
+            agentId={entry.agentId}
+            question={entry.question}
+            answer={answerFor(chat.serverId, entry.agentId, entry.question)}
+          />
+        </View>
       ))}
     </View>
   );

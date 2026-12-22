@@ -286,11 +286,14 @@ A waiting person opens that chat's question; any other person, and a shop, opens
 New chat. A shop of chats with no project opens the round.
 
 **Size** (`scene/street-size.ts`, pure). Tablets and wide windows: small (120 px), half or full, by
-the handle or the size key; half is the first size (40 % of the room, 35 % in a tall window, so a
-question still shows its pick), and small or half is kept on the device. A
-phone has a strip and full. The street goes small by itself while answers wait for SEND, a chat is
-open beside the question, or you draw on a picture, and comes back after. A size you pick during
-that stays. While a soft keyboard is up the street is not there at all.
+the handle or the size key; half is the first size (40 % of the room, 35 % in a tall window), and
+small or half is kept on the device. When a question comes up under half, the street gives up what
+the first card to answer needs to show its keys, never less than small (`scene/ask-room.ts` measures
+it). It does that once for each question, so nothing moves while you read; a turned window measures
+again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
+strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
+the question, or you draw on a picture, and comes back after. A size you pick during that stays.
+While a soft keyboard is up the street is not there at all.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
@@ -446,9 +449,10 @@ on the page record as `screen_board`.
   the card away. On a tablet on its side with the chat open, the words beside Next chat stay whole.
   Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
 - Street, e2e: two cases in the same spec. The runner's GPU is software, so Auto leaves the street
-  off there and every other case sees the plain board. At 1180×820: Low, half size, a tapped person
-  opens their question, the first answer makes it small, the size key wins, a tap from full comes
-  back down, the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full, a tap, away and
+  off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
+  pick in view, half by the size key stays over the next question, a tapped person opens their
+  question, the first answer makes it small, the size key wins, a tap from full comes back down,
+  the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full, a tap, away and
   back, Off.
 - Street, on a device: open the board with chats that wait, work and finished. Tap a waiting
   person: their question opens under the street. Tap a shop: its project opens. Drag the handle;

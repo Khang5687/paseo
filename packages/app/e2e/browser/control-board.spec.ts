@@ -574,16 +574,16 @@ test.describe("iPad landscape", () => {
       await expectNoStreet(page);
 
       await pickGraphics(page, "low", false);
-      await expect(page.getByTestId("board-street-half")).toBeVisible();
       await expectStreetLive(page);
       await expect(page.getByTestId("board-scene")).toHaveAttribute("aria-label", /\b2\b/);
-      // A size picked outside a round does not hold against the round's own shrink below.
-      await page.getByTestId("board-street-size").click();
-      await expect(page.getByTestId("board-street-full")).toBeVisible();
-      await page.getByTestId("board-street-size").click();
-      await expect(page.getByTestId("board-street-small")).toBeVisible();
+      // The street gave the question the room its keys need.
+      const alphaKeys = page.getByTestId("board-question-Q400-pick");
+      await expect(alphaKeys).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath("board-street-question.png") });
+      // His own size wins over that, but not over the round's own shrink below.
       await page.getByTestId("board-street-size").click();
       await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await expect(alphaKeys).not.toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: test.info().outputPath("board-street-half.png") });
 
       await tapPerson(page, seeded.beta);

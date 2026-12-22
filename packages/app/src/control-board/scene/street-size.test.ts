@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  keepOwnPick,
   nextStreetSize,
+  ownPickOf,
   snapStreetSize,
   STREET_BAR_HEIGHT,
   STREET_SMALL_HEIGHT,
   streetHeight,
+  streetHeightOver,
   streetSize,
   type StreetSizeInput,
 } from "./street-size";
@@ -14,7 +17,7 @@ const TABLET: StreetSizeInput = {
   saved: "half",
   full: false,
   busy: false,
-  hisOwn: false,
+  own: null,
 };
 
 describe("streetSize", () => {
@@ -25,8 +28,10 @@ describe("streetSize", () => {
   });
 
   it("leaves the size he picks himself during a round alone", () => {
-    expect(streetSize({ ...TABLET, busy: true, hisOwn: true })).toBe("half");
-    expect(streetSize({ ...TABLET, busy: true, hisOwn: true, full: true })).toBe("full");
+    expect(streetSize({ ...TABLET, busy: true, own: "round" })).toBe("half");
+    expect(streetSize({ ...TABLET, busy: true, own: "round", full: true })).toBe("full");
+    // Picked before the round, it does not hold against the round.
+    expect(streetSize({ ...TABLET, busy: true, own: "question" })).toBe("small");
   });
 
   it("is a strip on a phone, or the whole screen", () => {
@@ -34,6 +39,52 @@ describe("streetSize", () => {
     expect(streetSize({ ...TABLET, phone: true, full: true })).toBe("full");
     expect(nextStreetSize("small", true)).toBe("full");
     expect(nextStreetSize("full", true)).toBe("small");
+  });
+});
+
+describe("streetHeightOver", () => {
+  const room = { height: 710, tall: false };
+  const half = streetHeight("half", room);
+
+  it("gives up only the room the question's keys need", () => {
+    // 340 of the card and 8 of air do not fit in 270: the street gives 78.
+    expect(streetHeightOver({ street: half, view: 270, needed: 340 }, room)).toBe(half - 78);
+  });
+
+  it("stays half over a short question and never gets under the strip", () => {
+    expect(streetHeightOver({ street: half, view: 270, needed: 200 }, room)).toBe(half);
+    expect(streetHeightOver({ street: half, view: 270, needed: 2000 }, room)).toBe(
+      STREET_SMALL_HEIGHT,
+    );
+  });
+
+  it("lands on the same height wherever the street was when it was measured", () => {
+    const wanted = streetHeightOver({ street: half, view: 270, needed: 340 }, room);
+    for (const street of [STREET_SMALL_HEIGHT, 200, 400]) {
+      const view = 270 + half - street;
+      expect(streetHeightOver({ street, view, needed: 340 }, room)).toBe(wanted);
+    }
+  });
+});
+
+describe("his own pick", () => {
+  it("holds against the question's need for room until no chat waits", () => {
+    const own = ownPickOf("half", false);
+    expect(own).toBe("question");
+    expect(keepOwnPick(own, { busy: false, waiting: true })).toBe("question");
+    expect(keepOwnPick(own, { busy: false, waiting: false })).toBeNull();
+  });
+
+  it("made in a round outlives the round while chats still wait", () => {
+    const own = ownPickOf("half", true);
+    expect(own).toBe("round");
+    expect(keepOwnPick(own, { busy: true, waiting: true })).toBe("round");
+    expect(keepOwnPick(own, { busy: false, waiting: true })).toBe("question");
+    expect(keepOwnPick(own, { busy: false, waiting: false })).toBeNull();
+  });
+
+  it("is not made by a look at the whole street", () => {
+    expect(ownPickOf("full", false)).toBeNull();
   });
 });
 
