@@ -11,9 +11,12 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import { getStatusDotColor } from "@/utils/status-dot-color";
 
+/** Brings the pill's 37 px up to a 44 px target. */
+const TOUCH_SLOP = 4;
+
 /**
- * The phone's answer to Cmd+J: opens the next workspace waiting on you, in any project, and
- * closes the sidebar. It shows only while some other workspace is waiting.
+ * The touch answer to Cmd+J, on a phone and on a tablet's docked sidebar: opens the next workspace
+ * waiting on you, in any project. It shows only while some other workspace is waiting.
  */
 export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
   const { t } = useTranslation();
@@ -34,6 +37,7 @@ export function NextWaitingButton({ onNavigate }: { onNavigate: () => void }) {
       <PressHighlight
         accessibilityRole="button"
         accessibilityLabel={label}
+        hitSlop={TOUCH_SLOP}
         highlightStyle={styles.buttonPressed}
         onPress={handlePress}
         style={styles.button}

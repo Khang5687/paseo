@@ -5,6 +5,7 @@ import { ScreenTitle } from "./screen-title";
 import { CompactHeader } from "./compact-header";
 import { SidebarMenuToggle } from "./sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 
 interface MenuHeaderProps {
   title?: string;
@@ -23,6 +24,7 @@ export function MenuHeader({ title, rightContent, borderless, testID }: MenuHead
       left={
         <>
           <SidebarMenuToggle />
+          <VisitHistoryButtons />
           {title && <ScreenTitle>{title}</ScreenTitle>}
         </>
       }

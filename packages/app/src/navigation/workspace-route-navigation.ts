@@ -64,6 +64,8 @@ export function getFocusedWorkspaceSelection(): { serverId: string; workspaceId:
 interface MountedRouteStack {
   key: string;
   focusedRouteName: string | null;
+  /** Mounted routes, bottom first. */
+  routeNames: string[];
 }
 
 function findStackWithMountedRouteName(
@@ -106,6 +108,11 @@ function findStackWithMountedRouteName(
     return {
       key: candidate.key,
       focusedRouteName: typeof focusedRouteName === "string" ? focusedRouteName : null,
+      routeNames: candidate.routes.flatMap((route: unknown) =>
+        route && typeof route === "object" && "name" in route && typeof route.name === "string"
+          ? [route.name]
+          : [],
+      ),
     };
   }
 
@@ -163,6 +170,39 @@ function dispatchHostWorkspacePopTo(
   };
   navigation.dispatch(action);
   return true;
+}
+
+interface NavigateToRootPageDeps {
+  dismissTo(route: string): void;
+  push(route: string): void;
+}
+
+const defaultNavigateToRootPageDeps: NavigateToRootPageDeps = {
+  dismissTo: (route) => router.dismissTo(route as Href),
+  push: (route) => router.push(route as Href),
+};
+
+/**
+ * Opens an app-wide page that sits over the host route (the Board, a project page). Returns to it
+ * when it is still in the stack, so going back and forth never stacks copies. It pushes when the
+ * page is not there, since popping to a missing route replaces the current screen, and when a host
+ * route sits above it, since popping that would unmount the workspace deck.
+ */
+export function navigateToRootPage(
+  routeName: "board" | "project",
+  route: string,
+  deps: NavigateToRootPageDeps = defaultNavigateToRootPageDeps,
+): void {
+  const stack = findStackWithMountedRouteName(
+    rootNavigationRef?.current?.getRootState(),
+    routeName,
+  );
+  const page = stack?.routeNames.lastIndexOf(routeName) ?? -1;
+  if (stack && page > stack.routeNames.lastIndexOf(ROOT_HOST_ROUTE_NAME)) {
+    deps.dismissTo(route);
+    return;
+  }
+  deps.push(route);
 }
 
 export function navigateToHostWorkspaceRoute(

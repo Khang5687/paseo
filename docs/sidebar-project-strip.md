@@ -83,7 +83,7 @@ A collapsed project row in the list has its own aggregate: the most urgent statu
 
 One key moves to a workspace waiting on you across projects, whatever the strip shows. Its combo is in [the binding table](keyboard-shortcuts.md#jump-keys), next to upstream's recent-workspace switcher.
 
-- **Next waiting.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps. The phone has no key, so the compact sidebar shows a Next waiting button with the count, only while some other workspace is waiting.
+- **Next waiting.** `resolveWaitingWorkspaces` lists every `needs_input` workspace from the unfiltered entries (`allWorkspaceEntriesByKey`), the longest wait first, so a filter never hides one. The key opens the one after the open workspace and wraps. A touch screen may have no keyboard, so the phone's sidebar and an iPad's docked one show a Next waiting button with the count at the top of the list, only while some other workspace is waiting. With a mouse the sidebar leaves it out.
 
 ## Quiet projects
 

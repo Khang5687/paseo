@@ -117,6 +117,7 @@ import {
   useSettingsRouteEntry,
 } from "@/navigation/settings-presentation";
 import { AppRootStack } from "@/navigation/root-stack";
+import { VisitHistoryHost } from "@/navigation/visit-history/host";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
 import { EditCommandListener } from "@/desktop/edit-command-listener";
@@ -590,6 +591,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <PluginCommandCenterActions />
         <PluginNeedsYouCounters />
         <TapRecorderHost />
+        <VisitHistoryHost />
         <PluginShortcuts plugins={pluginRegistry} />
         <WorkspacePinShortcutHandler />
         <WorkspaceRenameHost />
