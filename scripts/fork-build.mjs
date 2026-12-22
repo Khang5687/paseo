@@ -82,9 +82,15 @@ import {
   MIN_FREE_GB,
   planBuilds,
   GITHUB_CHECK_WORKFLOW,
+  CHECKED_SET,
 } from "./fork-build-lib.mjs";
 import { ANDROID_RELEASE_TAG, androidAssetName } from "./fork-android-publish.mjs";
-import { startGithubCheck, waitGithubCheck } from "./fork-check-github.mjs";
+import {
+  findTreeRuns,
+  planNextBuild,
+  startGithubCheck,
+  waitGithubCheck,
+} from "./fork-check-github.mjs";
 import { IOS_RELEASE_TAG, iosAssetName } from "./fork-ios-publish.mjs";
 import { loadFeatures } from "./fork-lib.mjs";
 import { MAC_RELEASE_TAG, macAssetName } from "./fork-mac-publish.mjs";
@@ -94,13 +100,13 @@ import {
   dropIosBranch,
   iosBranch,
   deleteAssets,
+  discardStage,
   iosRun,
   openPrs,
   readJson,
   RETRY_STAGE,
   skipReason,
   STAGE_FILE,
-  wasCancelled,
   stageKey,
   takeStage,
   writeJson,
@@ -224,7 +230,7 @@ const key = stageKey({ base: git(["rev-parse", "origin/main"]).out, prs, open })
 // A build made ahead is a whole one, so a run that leaves something out never uses it.
 const whole = Object.entries(args).every(([name, value]) => !name.startsWith("no-") || !value);
 const staged = args.stage || dryRun ? null : await takeStage({ key: whole ? key : null, log });
-if (dryRun && readJson(STAGE_FILE)?.key === key) {
+if (dryRun && readJson(STAGE_FILE)?.keys.includes(key)) {
   summary.push("- Built ahead: these PRs are ready made; a real run only publishes them.");
 }
 
@@ -308,6 +314,8 @@ if (staged) {
 
 // 3. PRs.
 let last = synced ? "the upstream sync" : null;
+const wouldMerge = [];
+const mergedPrs = [];
 for (const pr of staged ? [] : prs) {
   const info = open.get(pr);
   const reason = skipReason(info);
@@ -322,8 +330,10 @@ for (const pr of staged ? [] : prs) {
     const probe = git(["merge-tree", "--write-tree", "origin/main", ref], {
       allowFail: true,
     });
-    if (probe.ok) merged.push(`#${pr} ${info.title} (would merge ${ref})`);
-    else skipped.push(`#${pr} ${info.headRefName}: conflicts with main as it is now`);
+    if (probe.ok) {
+      merged.push(`#${pr} ${info.title} (would merge ${ref})`);
+      wouldMerge.push({ pr, title: info.title, head: ref });
+    } else skipped.push(`#${pr} ${info.headRefName}: conflicts with main as it is now`);
     continue;
   }
   const merge = timer.run(`merge #${pr}`, () =>
@@ -341,6 +351,7 @@ for (const pr of staged ? [] : prs) {
     continue;
   }
   merged.push(`#${pr} ${info.title}`);
+  mergedPrs.push(pr);
   last = `#${pr}`;
 }
 
@@ -542,7 +553,7 @@ async function pushMain() {
  * The end of --stage: writes the record a later "build it" takes. Returns the exit code; anything
  * short of a whole build is thrown away.
  */
-async function saveStage({ commit, report }) {
+async function saveStage({ commit, report, runUrl }) {
   const results = await builds.results;
   const iphone = await builds.iphone;
   const failed = results.filter((result) => !result.ok);
@@ -557,9 +568,14 @@ async function saveStage({ commit, report }) {
   for (const [name, { tag, done }] of uploads) if (await done) assets.push({ tag, name });
   if (iosAhead) assets.push({ tag: IOS_RELEASE_TAG, name: iosAssetName(stamp) });
   const ipa = path.join(iphoneDir, "Paseo.ipa");
+  const base = git(["rev-parse", "origin/main"]).out;
+  const older = readJson(STAGE_FILE);
+  if (older) discardStage(older);
   kept = true;
   writeJson(STAGE_FILE, {
-    key,
+    // The second is the same build asked for without the PRs that conflict.
+    keys: [key, stageKey({ base, prs: mergedPrs, open })],
+    base,
     id: stamp,
     dir: logDir,
     commit,
@@ -572,6 +588,7 @@ async function saveStage({ commit, report }) {
     files: [macApp, macApp.replace(/tgz$/, "json"), stagedApk, ...(iphone.ok ? [ipa] : [])],
     assets,
   });
+  writeJson(CHECKED_SET, { base, prs: mergedPrs, runUrl });
   summary.push("- Built ahead: ready for `build it` with exactly these PRs.");
   return 0;
 }
@@ -580,7 +597,8 @@ for (const line of skipped) summary.push(`- Skipped ${line}.`);
 
 // 4. One check, then push. The check runs on GitHub Actions (fork-check.yml) while fork-prepare runs
 // here for the builds in step 5; any reason it cannot run there falls back to the local fork-check,
-// as before. A merged tree that already passed there is not checked again. --no-e2e and --no-github
+// as before. A merged tree that already passed there (fork-check-ahead.mjs checks it as PRs turn
+// ready) is not checked again, and a check of it that still runs is joined. --no-e2e and --no-github
 // check locally.
 const changed = synced || last !== null;
 const checkReport = path.join(logDir, "fork-check.md");
@@ -589,9 +607,7 @@ if (dryRun) {
   step("prepare", "node", ["scripts/fork-prepare.mjs", "--dry-run"]);
   let plan = "would run locally (no e2e)";
   if (!args["no-e2e"]) {
-    plan = useGithub
-      ? `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, e2e) unless this tree already passed there, delete the branch; local fork-check --e2e if GitHub cannot run it`
-      : "would run locally with e2e (--no-github)";
+    plan = useGithub ? githubPlan() : "would run locally with e2e (--no-github)";
   }
   timer.record("fork-check", 0, plan);
   summary.push(`- Check: ${plan}.`);
@@ -608,7 +624,15 @@ if (dryRun) {
 } else {
   const mergedSha = git(["rev-parse", "HEAD"]).out;
   const githubStart = useGithub
-    ? await startGithubCheck({ root, repo, sha: mergedSha, stamp, log })
+    ? await startGithubCheck({
+        root,
+        repo,
+        sha: mergedSha,
+        // Nobody waits for a build made ahead, so its check makes way for the others.
+        stamp: args.stage ? `ahead-${stamp}` : stamp,
+        log,
+        first: !args.stage,
+      })
     : null;
   // The throwaway branch and a running check never outlive this process, whatever finish() does.
   if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);
@@ -647,7 +671,7 @@ if (dryRun) {
       head: git(["log", "-1", "--format=%h %s"]).out,
     });
     timer.record("fork-check (GitHub)", (Date.now() - waitStart) / 1000, result.runUrl ?? "");
-    if (args.stage && !result.ok && wasCancelled(githubStart.handle.runId)) {
+    if (args.stage && result.cancelled) {
       // Says nothing about the files, so the same list may be tried again.
       await discardBuilds();
       summary.push("- Not kept: the check was stopped. The next look starts over.");
@@ -691,9 +715,30 @@ if (dryRun) {
     );
     finish(1);
   }
-  if (args.stage) finish(await saveStage({ commit: mergedSha, report }));
+  if (args.stage) {
+    const runUrl = githubStart.runUrl ?? githubStart.handle.runUrl;
+    finish(await saveStage({ commit: mergedSha, report, runUrl }));
+  }
   await pushMain();
 }
+
+/** What the GitHub step would do now, for a dry run: the same merge and the same lookup. */
+function githubPlan() {
+  const lookupStart = Date.now();
+  const { sha } = planNextBuild({
+    root,
+    base: "origin/main",
+    upstream: "upstream/main",
+    prs: wouldMerge,
+  });
+  const tree = git(["rev-parse", `${sha}^{tree}`]).out;
+  const { passed, going } = findTreeRuns({ repo, tree, log });
+  const took = `looked up in ${((Date.now() - lookupStart) / 1000).toFixed(1)} s`;
+  if (passed) return `skipped: these exact files passed in ${passed.url} (${took})`;
+  if (going) return `would wait for the check of these exact files in ${going.url} (${took})`;
+  return `would push fork-check/${stamp}, run ${GITHUB_CHECK_WORKFLOW} on GitHub (typecheck, lint, unit, e2e), delete the branch; local fork-check --e2e if GitHub cannot run it (no earlier check of these files, ${took})`;
+}
+
 const headSha = git(["rev-parse", "--short", "HEAD"]).out;
 if ((changed || staged) && !dryRun) summary.push(`- Pushed: origin main is now ${headSha}.`);
 

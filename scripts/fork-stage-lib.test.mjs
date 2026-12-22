@@ -4,48 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import {
-  readJson,
-  readyPrs,
-  skipReason,
-  stageKey,
-  takeStage,
-  writeJson,
-} from "./fork-stage-lib.mjs";
-
-const entry = (pr, lines) =>
-  `### #${pr} feat/x-${pr}\n\n${lines.map((l) => `- ${l}`).join("\n")}\n`;
-const handoff = (...entries) =>
-  `# Handoff\n\n## Open\n\n${entries.join("\n")}\n## Merged\n\n${entry(1, ["status: ready"])}`;
-
-test("ready PRs come by number, after the ones they are stacked on or say they follow", () => {
-  const text = handoff(
-    entry(9, ["status: ready", "stacked on: none", "note: merge after #12, both edit CLAUDE.md"]),
-    entry(12, ["status: ready", "stacked on: #15"]),
-    entry(15, ["status: ready"]),
-    entry(7, ["status: wip"]),
-    entry(8, ["status: blocked: conflicts with main after #6"]),
-  );
-  assert.deepEqual(readyPrs(text), [15, 12, 9]);
-});
-
-test("a PR stacked on one that is not ready waits; one that only follows it does not", () => {
-  const text = handoff(
-    entry(3, ["status: wip"]),
-    entry(4, ["status: ready", "stacked on: #3 (needs its RPC)"]),
-    entry(5, ["status: ready", "stacked on: #2", "note: merge after #3"]),
-  );
-  // #2 has no entry: it is on main already.
-  assert.deepEqual(readyPrs(text), [5]);
-});
-
-test("a circle in the notes still lists both PRs once", () => {
-  const text = handoff(
-    entry(3, ["status: ready", "note: merge after #4"]),
-    entry(4, ["status: ready", "note: merge after #3"]),
-  );
-  assert.deepEqual(readyPrs(text).toSorted(), [3, 4]);
-});
+import { readJson, skipReason, stageKey, takeStage, writeJson } from "./fork-stage-lib.mjs";
 
 const pr = (overrides = {}) => ({
   number: 5,
@@ -102,7 +61,7 @@ function stageSetup(t) {
       poll: 20,
     });
   const save = () =>
-    writeJson(stageFile, { key: "k", id: "1", files: [app], assets, iosRun: true });
+    writeJson(stageFile, { keys: ["k", "less"], id: "1", files: [app], assets, iosRun: true });
   return { app, stageFile, tryFile, removed, cancelled, take, save, stops: () => stops };
 }
 
@@ -113,6 +72,8 @@ test("the build made ahead is taken once, with its files and uploads left alone"
   assert.equal(existsSync(app), true);
   assert.deepEqual([removed, cancelled], [[], []]);
   assert.equal(await take("k"), null);
+  save();
+  assert.equal((await take("less")).id, "1");
 });
 
 test("a build made ahead of something else goes, with its uploads", async (t) => {

@@ -27,40 +27,6 @@ export function writeJson(file, value) {
   renameSync(`${file}.partial`, file);
 }
 
-/**
- * The PRs whose `## Open` entry in the handoff file is `ready`, in merge order: by number, but a PR
- * comes after the ones its entry names in "stacked on: #N" or "merge after #N". A PR stacked on one
- * that is open and not ready is left out.
- */
-export function readyPrs(handoff) {
-  const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(handoff)?.[1] ?? "";
-  const entries = new Map();
-  for (const entry of open.split(/^(?=### )/m)) {
-    const pr = Number(/^### #(\d+) /.exec(entry)?.[1]);
-    if (!pr) continue;
-    const stacked = /^- stacked on: *#(\d+)/im.exec(entry)?.[1];
-    entries.set(pr, {
-      ready: /^- status: *ready *$/m.test(entry),
-      stacked: stacked ? Number(stacked) : null,
-      after: [...entry.matchAll(/merge after #(\d+)/gi)].map((match) => Number(match[1])),
-    });
-  }
-  const order = [];
-  const visit = (pr, seen) => {
-    const entry = entries.get(pr);
-    if (!entry) return true; // Merged already, or never listed.
-    if (!entry.ready || seen.includes(pr)) return false;
-    if (order.includes(pr)) return true;
-    const above = [...seen, pr];
-    for (const other of entry.after) visit(other, above);
-    if (entry.stacked !== null && !visit(entry.stacked, above)) return false;
-    order.push(pr);
-    return true;
-  };
-  for (const pr of [...entries.keys()].toSorted((a, b) => a - b)) visit(pr, []);
-  return order;
-}
-
 /** Every open PR by number, in one GitHub call. */
 export function openPrs({ repo, cwd }) {
   const fields = "number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable";
@@ -107,11 +73,6 @@ export function deleteAssets(assets) {
 
 /** How `fork-build.mjs --stage` ends when its check was stopped, not red. */
 export const RETRY_STAGE = 5;
-export function wasCancelled(runId) {
-  const view = ["run", "view", String(runId), "--repo", REPO, "--json", "conclusion"];
-  const { status, stdout } = spawnSync("gh", view, { encoding: "utf8" });
-  return status === 0 && JSON.parse(stdout).conclusion === "cancelled";
-}
 
 /** The iPhone build of fork build `id` on GitHub (the workflow's run-name), or null. */
 export function iosRun(id) {
@@ -182,7 +143,7 @@ export async function takeStage({
   const staged = readJson(stageFile);
   if (staged === null) return null;
   const missing = staged.files.filter((file) => !existsSync(file));
-  if (staged.key !== key || missing.length > 0) {
+  if (!staged.keys.includes(key) || missing.length > 0) {
     if (missing.length > 0) log(`the build made ahead lost ${missing.join(", ")}`);
     discardStage(staged, { stageFile, remove, cancel });
     return null;

@@ -6,7 +6,6 @@
 //
 //   node scripts/fork-stage.mjs              one look: build ahead when the ready PRs are new
 //   node scripts/fork-stage.mjs --now        the same, without waiting for the list to settle
-//   node scripts/fork-stage.mjs list         the ready PRs in merge order, as fork-build arguments
 //   node scripts/fork-stage.mjs install      write the timer and service units and enable the timer
 //   node scripts/fork-stage.mjs uninstall    disable and remove them
 //
@@ -15,8 +14,8 @@
 // is memory and disk for it. The build is `fork-build.mjs --stage` in ../paseo-stage, a worktree of
 // its own that keeps its node_modules, on a detached commit: it merges, checks and builds
 // everything, and pushes, publishes and switches nothing. When the list changes meanwhile it is
-// stopped, and the next look starts over. A list that failed is not tried again; "build it" then
-// builds as always.
+// stopped, and the next look starts over; the last finished build stays until a newer one is done or
+// main moves. A list that failed is not tried again; "build it" then builds as always.
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -31,13 +30,12 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
-import { freeGb } from "./fork-build-lib.mjs";
+import { activeForkBuild, freeGb, readyPrs } from "./fork-build-lib.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import {
   discardStage,
   openPrs,
   readJson,
-  readyPrs,
   RETRY_STAGE,
   STAGE_FILE,
   STAGE_TRY_FILE,
@@ -67,15 +65,18 @@ const mainCheckout = path.dirname(
 );
 const stageCheckout = path.join(path.dirname(mainCheckout), "paseo-stage");
 
-const commands = { run, list, install, uninstall };
+const commands = { run, install, uninstall };
 const command = commands[positionals[0] ?? "run"];
 if (!command) {
-  process.stderr.write("usage: fork-stage.mjs [run [--now] | list | install | uninstall]\n");
+  process.stderr.write("usage: fork-stage.mjs [run [--now] | install | uninstall]\n");
   process.exit(2);
 }
 await command();
 
-/** The ready PRs that main does not have yet, and the key of a build of them. Null when none. */
+/**
+ * The ready PRs that main does not have yet, and the key of a build of them; `stale` is the finished
+ * build of an older main. Null when there is no such PR, or when that build is finished.
+ */
 function wanted() {
   const listed = readyPrs(readFileSync(handoff, "utf8"));
   if (listed.length === 0) return null;
@@ -84,14 +85,12 @@ function wanted() {
   const inMain = (sha) =>
     spawnSync("git", ["merge-base", "--is-ancestor", sha, base], { cwd: mainCheckout }).status ===
     0;
-  const prs = listed.filter((pr) => open.has(pr) && !inMain(open.get(pr).headRefOid));
-  return prs.length === 0 ? null : { prs, key: stageKey({ base, prs, open }) };
-}
-
-function list() {
-  git(mainCheckout, ["fetch", "--quiet", "origin"]);
-  const next = wanted();
-  process.stdout.write(`${next ? next.prs.map((pr) => `--pr ${pr}`).join(" ") : ""}\n`);
+  const wants = (info) => info && !info.isDraft && !inMain(info.headRefOid);
+  const prs = listed.filter((pr) => wants(open.get(pr)));
+  const key = stageKey({ base, prs, open });
+  const finished = readJson(STAGE_FILE);
+  if (prs.length === 0 || finished?.keys.includes(key)) return null;
+  return { prs, key, stale: finished && finished.base !== base ? finished : null };
 }
 
 async function run() {
@@ -107,8 +106,7 @@ async function run() {
   const busy = busyReason();
   if (busy) return log(`not now: ${busy}`);
 
-  const stale = readJson(STAGE_FILE);
-  if (stale) discardStage(stale);
+  if (next.stale) discardStage(next.stale);
   prepareCheckout();
   log(`building ${next.prs.map((pr) => `#${pr}`).join(", ")} ahead in ${stageCheckout}`);
   writeJson(STAGE_TRY_FILE, { key: next.key, tried: true, pid: process.pid });
@@ -152,12 +150,7 @@ async function run() {
 }
 
 function busyReason() {
-  const builds = spawnSync(
-    "systemctl",
-    ["--user", "list-units", "paseo-fork-build-*", "--state=active,activating", "--no-legend"],
-    { encoding: "utf8" },
-  ).stdout.trim();
-  if (builds) return "a fork build is running";
+  if (activeForkBuild()) return "a fork build is running";
   const available = /^MemAvailable:\s+(\d+) kB/m.exec(readFileSync("/proc/meminfo", "utf8"));
   const memory = Number(available[1]) / 1024 ** 2;
   if (memory < MIN_MEMORY_GB) return `${memory.toFixed(1)} GB of memory free`;

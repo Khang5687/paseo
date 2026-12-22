@@ -29,16 +29,16 @@ To compare a swapped app with a full one, build the same commit both ways (`node
 
 A build takes minutes because of the check and the compilers, and all of that can happen before anyone asks. `scripts/fork-stage.mjs` does it on the build host: a user timer looks at the handoff file every 30 seconds, and when the `ready` PRs have not changed since the last look it merges them on top of `main`, checks the merge on GitHub and builds all the apps. It works in `~/git/paseo-stage`, a worktree of its own on a detached commit, and pushes nothing, offers nothing to a device and switches no daemon. "Build it" with the same PRs then only moves `main` to that commit, pushes, and publishes.
 
-- **The same PRs** means the same `main`, the same PRs in the same order, and the same branch heads and titles (`stageKey`). Anything else is a different build: the one made ahead is thrown away and everything runs as before. `node scripts/fork-stage.mjs list` prints the list it uses.
+- **The same PRs** means the same `main`, the same PRs in the same order, and the same branch heads and titles (`stageKey`). `fork-build-bg.mjs --checked` asks for the build that is done, so it always finds it; a PR that turned ready since waits for the next build. Any other list is a different build: the one made ahead is thrown away and everything runs as before.
 - **What is on GitHub early.** Each big file goes to its release as soon as it is built, while GitHub still checks the commit, because uploading takes a minute. A plain "build it" does the same. No feed names the files until the build is published. A build that is thrown away deletes its files there too.
-- **When the list changes** during a build, it stops and starts over at the next look. "Build it" for a build that is still running waits for it; for other PRs it stops it first.
+- **When the list changes** during a build, it stops and starts over at the next look. The last finished build stays until the new one is done or `main` moves. "Build it" for a build that is still running waits for it; for other PRs it stops it first.
 - **It keeps out of the way.** It runs at low CPU and disk priority, starts only with 14 GB of memory and 25 GB of disk free, and never beside a fork build. A list that failed is not tried again: "build it" then runs in full and reports the failure.
 - **Upstream** is merged first when it merges cleanly, as "build it" does. Commits that upstream makes later do not throw the build away; they wait for the nightly sync.
 - **A check that was stopped**, not red, is not a result: the next look tries the same list again.
 
 When native code changed, the iPhone app is built ahead on GitHub's Mac, which takes about half an hour, so it can still be running when you ask. The run uploads the IPA and then looks whether `main` has the commit. "Build it" pushes and then looks for the IPA. Whichever comes second publishes it.
 
-Turn it on once per build host, from the main checkout: `node scripts/fork-stage.mjs install` (`uninstall` removes it). The log is `~/.paseo-fork-build/stage.log`. To check it, set two PRs to `ready`, wait for "ready" in the log, and run `node scripts/fork-build.mjs --dry-run` with the arguments `list` prints: the summary says "Built ahead".
+Turn it on once per build host, from the main checkout: `node scripts/fork-stage.mjs install` (`uninstall` removes it). The log is `~/.paseo-fork-build/stage.log`. To check it, set two PRs to `ready`, wait for "ready" in the log, and run `node scripts/fork-build-bg.mjs --notify <agent> --checked --dry-run`: the summary says "Built ahead".
 
 ## Which build an app is
 
