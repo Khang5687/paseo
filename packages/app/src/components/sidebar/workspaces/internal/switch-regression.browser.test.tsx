@@ -1546,3 +1546,62 @@ describe("arrangement bucket transitions", () => {
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
   });
 });
+
+describe("a long list", () => {
+  it("builds only the first screens at once, then the rest when the app is idle or scrolled", async () => {
+    const idleSteps: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestIdleCallback", (step: IdleRequestCallback) => idleSteps.push(step));
+    vi.stubGlobal("cancelIdleCallback", () => {});
+    const count = 150;
+    const container = await mountSidebarWithCommand({
+      compact: false,
+      hosts: [
+        {
+          serverId: SERVER_A,
+          label: "Host A",
+          workspaces: Array.from({ length: count }, (_, index) =>
+            makeWorkspace({ id: `ws-${index}`, name: `Chat ${index}` }),
+          ),
+        },
+      ],
+      groupMode: "none",
+      command: NOOP_SWITCH_COMMAND,
+      readyTestId: `sidebar-workspace-row-${SERVER_A}:ws-0`,
+    });
+    const builtRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid^="sidebar-workspace-row-"]'),
+      );
+    const scrollEl = container.querySelector<HTMLElement>(
+      '[data-testid^="sidebar-"][data-testid$="-list-scroll"]',
+    )!;
+    act(() =>
+      container
+        .querySelector<HTMLElement>('[data-testid^="sidebar-status-group-show-more-"]')!
+        .click(),
+    );
+    const fullHeight = scrollEl.scrollHeight;
+    const first = builtRows();
+    expect(first.length).toBeLessThan(60);
+    expect(first.at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(
+      scrollEl.getBoundingClientRect().bottom,
+    );
+
+    // The rows a jump brings on screen are there before the next paint.
+    act(() => {
+      scrollEl.scrollTop = scrollEl.scrollHeight / 2;
+      scrollEl.dispatchEvent(new Event("scroll"));
+    });
+    const bottomEdge = scrollEl.getBoundingClientRect().bottom;
+    expect(builtRows().at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(bottomEdge);
+    expect(builtRows().length).toBeLessThan(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
+
+    while (idleSteps.length > 0) {
+      const step = idleSteps.shift()!;
+      act(() => step({ didTimeout: false, timeRemaining: () => 10 }));
+    }
+    expect(builtRows().length).toBe(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
+  });
+});

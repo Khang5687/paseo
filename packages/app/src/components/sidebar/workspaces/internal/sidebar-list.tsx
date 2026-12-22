@@ -13,6 +13,7 @@ import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-
 import { registerSidebarVisibleWorkspaceKeysReader } from "@/sidebar-selection";
 import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./actions";
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
+import { NearRowsArea } from "./near-rows-area";
 import { collectVisibleKeys } from "./projection";
 import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceSwitchProvider } from "./sidebar-workspace-switch-context";
@@ -115,7 +116,7 @@ export function SidebarWorkspaceList({
   return (
     <SidebarWorkspaceSwitchProvider>
       <View style={styles.container}>
-        <View style={styles.listArea}>
+        <NearRowsArea sections={projection.sections} style={styles.listArea}>
           <SidebarListScroll
             leading={leading}
             testID={projection.scrollTestID}
@@ -125,7 +126,7 @@ export function SidebarWorkspaceList({
               <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
             ))}
           </SidebarListScroll>
-        </View>
+        </NearRowsArea>
         <View style={toastAreaStyle} pointerEvents="box-none">
           <SidebarToastStage />
         </View>
