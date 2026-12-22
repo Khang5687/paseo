@@ -5,5 +5,8 @@
     "packages/app/src/shell-layout/solver.test.ts",
     "packages/app/src/shell-layout/shell-layout.browser.test.tsx"
   ],
-  "e2e": ["packages/app/e2e/browser/sidebar-upright-tablet.spec.ts"]
+  "e2e": [
+    "packages/app/e2e/browser/sidebar-upright-tablet.spec.ts",
+    "packages/app/e2e/browser/composer-control-density.spec.ts"
+  ]
 }
