@@ -39,6 +39,7 @@ Needs an Android emulator with a debug build (`docs/android.md`), a test daemon,
 3. Open a file from the tree (Source view) in a tab beside the chat, so the chat is hidden, and do the same on two lines. The message box now holds both notes, a blank line apart, before you type anything.
 4. Swipe the diff and the file with a finger, on the code and on the line numbers: they scroll, no note opens. Tap a diff line: the review comment opens, no note.
 5. On a landscape tablet, tap the note so the keyboard opens: at least two rows of the note and both buttons show above it.
+6. On the same tablet, tap a diff line low in the Changes view: the diff scrolls until the review comment box, with Cancel and Comment, sits above the keyboard. Do it on the last line of the last file too. Scroll away and type: the diff stays where you put it.
 
 `adb shell input swipe` moves at once, which fails the hold. Hold first: `adb shell input motionevent DOWN x y`, wait a second, then `adb shell input motionevent MOVE x y2` and `adb shell input motionevent UP x y2`.
 

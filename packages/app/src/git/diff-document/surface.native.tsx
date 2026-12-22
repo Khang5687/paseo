@@ -29,9 +29,10 @@ import Animated, {
 import { scheduleOnRN } from "react-native-worklets";
 import { CodeCircleLayer } from "@/code-note/circle-layer.native";
 import type { CodeBand, CodeCircle } from "@/code-note/model";
-import { InlineReviewThread } from "@/review";
+import { InlineReviewThread, type InlineReviewActions } from "@/review";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import { DocumentFileHeader } from "./document-file-header";
 import {
   diffInteractionWindowTop,
@@ -40,7 +41,8 @@ import {
 } from "./header-layout";
 import { diffGutterWidth, pickDiffLines } from "./code-note";
 import { hitTestDiffBodyPoint } from "./native-hit-testing";
-import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
+import { useRevealReviewEditor } from "./reveal-review-editor.native";
+import { maxDiffScrollTop, retainDiffViewport, type DocumentSpan } from "./viewport";
 import { HorizontalScroll } from "./horizontal-scroll.native";
 import {
   horizontalOffsetForPath,
@@ -87,11 +89,14 @@ import type {
 const AnimatedScrollView = createAnimatedComponent(ScrollView);
 const SYSTEM_MONO = "monospace";
 const CODE_LEFT_PADDING = 8;
+/** Room kept between an open comment box and the keyboard or the pinned file header. */
+const EDITOR_REVEAL_GAP = 8;
 
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [fileWindowTop, setFileWindowTop] = useState(0);
+  const rootRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const reusableModelRef = useRef<{
@@ -302,6 +307,8 @@ export function DiffSurface(props: DiffSurfaceProps) {
   }, [horizontalOffsets, props.files, syncHorizontalOffsets]);
 
   const mode = props.mode;
+  const editing = mode.kind === "working" && Boolean(mode.reviewActions?.editor);
+  const revealEditor = useRevealReviewEditor({ rootRef, scrollRef, scrollTop, editing });
   const collapsedFilePaths = props.collapsedFilePaths;
   const onToggleFile = props.onToggleFile;
   useEffect(() => {
@@ -327,6 +334,12 @@ export function DiffSurface(props: DiffSurfaceProps) {
       backgroundColor: "transparent",
     }),
     [contentInsetBottom, model.height, viewport.height],
+  );
+  // Everything else in the scroll view is absolute, so the spacer adds scroll room only below
+  // the document's full height; without the margin it hides inside `minHeight`.
+  const keyboardSpacerPlace = useMemo(
+    () => ({ marginTop: contentStyle.minHeight }),
+    [contentStyle.minHeight],
   );
   const scroll = (
     <AnimatedScrollView
@@ -371,12 +384,16 @@ export function DiffSurface(props: DiffSurfaceProps) {
           horizontalOffsets={horizontalOffsets}
         />
       ))}
-      <NativeReviewOverlays model={model} mode={props.mode} />
-      <Animated.View pointerEvents="none" style={keyboardSpacerStyle} />
+      <NativeReviewOverlays model={model} mode={props.mode} onEditorPlaced={revealEditor} />
+      <Animated.View pointerEvents="none" style={[keyboardSpacerPlace, keyboardSpacerStyle]} />
     </AnimatedScrollView>
   );
   return (
-    <View style={[styles.root, { backgroundColor: props.palette.surface }]} onLayout={layout}>
+    <View
+      ref={rootRef}
+      style={[styles.root, { backgroundColor: props.palette.surface }]}
+      onLayout={layout}
+    >
       {props.codeNote ? (
         <DiffCodeCircle model={model} scrollTop={scrollTop} codeNote={props.codeNote}>
           {scroll}
@@ -603,9 +620,11 @@ function NativeFileBody({
 function NativeReviewOverlays({
   model,
   mode,
+  onEditorPlaced,
 }: {
   model: DiffDocumentModel;
   mode: DiffSurfaceProps["mode"];
+  onEditorPlaced: (span: DocumentSpan) => void;
 }) {
   if (mode.kind !== "working" || !mode.reviewActions) return null;
   const reviewActions = mode.reviewActions;
@@ -622,28 +641,76 @@ function NativeReviewOverlays({
         editor.target.lineNumber === cell.reviewTarget.lineNumber;
       if (comments.length === 0 && !hasEditor) return [];
       return [
-        <View
+        <NativeReviewThread
           key={cell.reviewTarget.key}
-          style={inlineUnistylesStyle<ViewStyle>({
-            position: "absolute",
-            top: row.top + row.height - row.reviewHeight,
-            left: index * columnWidth,
-            width: columnWidth,
-            height: row.reviewHeight,
-            zIndex: 6,
-          })}
-        >
-          <InlineReviewThread
-            reviewTarget={cell.reviewTarget}
-            reviewActions={reviewActions}
-            height={row.reviewHeight}
-            viewportWidth={columnWidth}
-            pinToViewport={!model.wrapLines}
-          />
-        </View>,
+          top={row.top + row.height - row.reviewHeight}
+          left={index * columnWidth}
+          width={columnWidth}
+          height={row.reviewHeight}
+          stickyHeaderHeight={model.files[row.fileIndex]?.headerHeight ?? 0}
+          reviewTarget={cell.reviewTarget}
+          reviewActions={reviewActions}
+          pinToViewport={!model.wrapLines}
+          onEditorPlaced={onEditorPlaced}
+        />,
       ];
     });
   });
+}
+
+function NativeReviewThread({
+  top,
+  left,
+  width,
+  height,
+  stickyHeaderHeight,
+  reviewTarget,
+  reviewActions,
+  pinToViewport,
+  onEditorPlaced,
+}: {
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+  stickyHeaderHeight: number;
+  reviewTarget: ReviewableDiffTarget;
+  reviewActions: InlineReviewActions;
+  pinToViewport: boolean;
+  onEditorPlaced: (span: DocumentSpan) => void;
+}) {
+  const placeEditor = useCallback(
+    (event: LayoutChangeEvent) => {
+      const editor = event.nativeEvent.layout;
+      // The file header stays pinned over the first lines, so the box needs its height above it.
+      onEditorPlaced({
+        top: top + editor.y - stickyHeaderHeight - EDITOR_REVEAL_GAP,
+        bottom: top + editor.y + editor.height + EDITOR_REVEAL_GAP,
+      });
+    },
+    [onEditorPlaced, stickyHeaderHeight, top],
+  );
+  return (
+    <View
+      style={inlineUnistylesStyle<ViewStyle>({
+        position: "absolute",
+        top,
+        left,
+        width,
+        height,
+        zIndex: 6,
+      })}
+    >
+      <InlineReviewThread
+        reviewTarget={reviewTarget}
+        reviewActions={reviewActions}
+        height={height}
+        viewportWidth={width}
+        pinToViewport={pinToViewport}
+        onEditorLayout={placeEditor}
+      />
+    </View>
+  );
 }
 
 function NativeCanvasSlabView({

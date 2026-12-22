@@ -3,7 +3,14 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import MicIcon from "lucide-react-native/icons/mic";
 import { FormTextInput } from "@/components/ui/form-field";
-import { toScreen, type Mark, type PinMark, type Size, type Viewport } from "./model";
+import {
+  noteBoxPosition,
+  toScreen,
+  type Mark,
+  type PinMark,
+  type Size,
+  type Viewport,
+} from "./model";
 import type { ListeningPin } from "./point-dictation";
 
 /** The pin whose note box is open; `fresh` while the pin was just dropped. */
@@ -16,13 +23,12 @@ export interface NoteDraft {
 const NOTE_BOX_WIDTH = 220;
 const LABEL_MAX_WIDTH = 180;
 const MIC_RING_SIZE = 52;
-/** The note box stays in the upper part of the canvas, clear of the keyboard. */
-const NOTE_BOX_MAX_TOP_SHARE = 0.42;
 
 interface PinLayerProps {
   marks: readonly Mark[];
   viewport: Viewport;
-  area: Size;
+  /** The part of the canvas the keyboard leaves free. */
+  room: Size;
   noteDraft: NoteDraft | null;
   listening: ListeningPin | null;
   /** Mic level, 0 to 1. */
@@ -36,7 +42,7 @@ interface PinLayerProps {
 
 /**
  * What sits over the photo for pins and only on screen: each note beside its pin, the note box
- * under a pin being written, and the mic ring while a pin listens.
+ * by the pin being written, and the mic ring while a pin listens.
  */
 export function PinLayer(props: PinLayerProps): ReactElement {
   const { marks, viewport, noteDraft, listening } = props;
@@ -64,7 +70,7 @@ export function PinLayer(props: PinLayerProps): ReactElement {
           index={noteDraft.index}
           mark={draftPin}
           viewport={viewport}
-          area={props.area}
+          room={props.room}
           value={noteDraft.value}
           placeholder={props.notePlaceholder(draftPin.number)}
           onChange={props.onNoteChange}
@@ -117,20 +123,15 @@ function NoteBox(props: {
   index: number;
   mark: PinMark;
   viewport: Viewport;
-  area: Size;
+  room: Size;
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
   onDone: (index: number) => void;
 }): ReactElement {
-  const { index, onDone } = props;
+  const { index, mark, viewport, room, onDone } = props;
   const handleDone = useCallback(() => onDone(index), [index, onDone]);
-  const at = toScreen(props.mark.at, props.viewport);
-  const below = at.y + props.mark.radius * props.viewport.scale + 8;
-  const position = {
-    left: Math.max(8, Math.min(at.x - NOTE_BOX_WIDTH / 2, props.area.width - NOTE_BOX_WIDTH - 8)),
-    top: Math.max(8, Math.min(below, props.area.height * NOTE_BOX_MAX_TOP_SHARE)),
-  };
+  const position = noteBoxPosition({ mark, viewport, room, boxWidth: NOTE_BOX_WIDTH });
   return (
     <View style={[styles.noteBox, position]} pointerEvents="box-none">
       <FormTextInput

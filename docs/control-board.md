@@ -29,6 +29,9 @@ The board keeps four promises; every part below follows them:
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
   never answers everything), and Next chat. Once every waiting chat is answered, Next chat reads
   "All answered", goes dark, and the footer says SEND is ready.
+- **Working timers** count from the start of the chat's turn, on the board and in the Watch column.
+  The host keeps its status time per connection, so a reconnect starts that one over at the chat's
+  last activity.
 - **Rail.** The [catch-up line](#catch-up-line), three counts (Need you, READY, Working), To do,
   Next up (tap a row to focus that chat) and Running now. On a tall iPad To do spans the width
   above Next up and Running now.

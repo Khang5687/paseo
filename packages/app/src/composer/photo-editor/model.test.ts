@@ -13,6 +13,7 @@ import {
   dragCropCorner,
   editedFileName,
   fitViewport,
+  heldArea,
   hitCrop,
   hitPin,
   hitText,
@@ -22,6 +23,7 @@ import {
   moveCrop,
   nextMarkNumber,
   normalizeCrop,
+  noteBoxPosition,
   numberedEntries,
   numberedListText,
   pinchTextSize,
@@ -30,6 +32,7 @@ import {
   pressureWidth,
   rotateEdit,
   shownSize,
+  slideIntoView,
   startHistory,
   toScreen,
   toShown,
@@ -415,6 +418,80 @@ describe("pencil zoom", () => {
     const middle = toShown({ x: area.width / 2, y: area.height / 2 }, zoomViewport(base, thrown));
     expect(middle.x).toBeCloseTo(0);
     expect(middle.y).toBeCloseTo(IMAGE.height);
+  });
+});
+
+describe("a pin's note while the keyboard is up", () => {
+  const area = { width: 400, height: 600 };
+  const fitted = fitViewport({ area, shown: IMAGE, crop: null, cropping: false, padding: 0 });
+  const room = { width: 400, height: 260 };
+  const boxHeight = 48;
+
+  it("keeps the photo's size in a container that shrinks for the keyboard", () => {
+    const shrunk = { width: 400, height: 130 };
+    const held = heldArea({ held: area, measured: shrunk, holding: true });
+    expect(held).toBe(area);
+    // The pin still clears the short space, at the size the photo had.
+    const low = { at: { x: 200, y: 290 }, radius: 10 };
+    const slid = slideIntoView(fitted, low, shrunk.height);
+    expect(slid.scale).toBe(fitted.scale);
+    expect(toScreen(low.at, slid).y).toBeLessThan(shrunk.height);
+  });
+
+  it("fits the photo again when the canvas changes for any other reason", () => {
+    const shorter = { width: 400, height: 300 };
+    const turned = { width: 700, height: 200 };
+    const taller = { width: 400, height: 700 };
+    expect(heldArea({ held: area, measured: shorter, holding: false })).toBe(shorter);
+    expect(heldArea({ held: area, measured: turned, holding: true })).toBe(turned);
+    expect(heldArea({ held: area, measured: taller, holding: true })).toBe(taller);
+    expect(heldArea({ held: null, measured: shorter, holding: true })).toBe(shorter);
+  });
+
+  it("slides the photo only as far as the pin needs to clear the keyboard", () => {
+    const high = { at: { x: 200, y: 20 }, radius: 10 };
+    expect(slideIntoView(fitted, high, room.height)).toBe(fitted);
+
+    const low = { at: { x: 200, y: 290 }, radius: 10 };
+    expect(slideIntoView(fitted, low, area.height)).toBe(fitted);
+    const slid = slideIntoView(fitted, low, room.height);
+    expect(slid.scale).toBe(fitted.scale);
+    expect(slid.origin.x).toBe(fitted.origin.x);
+    expect(toScreen(low.at, slid).y + low.radius * slid.scale).toBe(room.height - 8);
+  });
+
+  it("keeps a zoomed-in pin in view too", () => {
+    const zoomed = zoomViewport(fitted, { scale: 4, offset: { x: -600, y: -900 } });
+    const mark = { at: { x: 200, y: 150 }, radius: 3 };
+    const slid = slideIntoView(zoomed, mark, room.height);
+    expect(toScreen(mark.at, slid).y + mark.radius * slid.scale).toBe(room.height - 8);
+    expect(slid.scale).toBe(zoomed.scale);
+  });
+
+  it("puts the box beside the pin, never on it and never past the free part", () => {
+    for (let y = 0; y <= IMAGE.height; y += 10) {
+      const mark = { at: { x: 200, y }, radius: 10 };
+      const viewport = slideIntoView(fitted, mark, room.height);
+      const at = toScreen(mark.at, viewport);
+      const place = noteBoxPosition({ mark, viewport, room, boxWidth: 220 });
+      const top = "top" in place ? place.top : room.height - place.bottom - boxHeight;
+      expect(top).toBeGreaterThanOrEqual(8);
+      expect(top + boxHeight).toBeLessThanOrEqual(room.height - 8);
+      const clearOfPin = top >= at.y + 10 || top + boxHeight <= at.y - 10;
+      expect(clearOfPin).toBe(true);
+    }
+  });
+
+  it("keeps the box inside the sides for a pin at the edge", () => {
+    const left = (x: number) =>
+      noteBoxPosition({
+        mark: { at: { x, y: 0 }, radius: 10 },
+        viewport: fitted,
+        room,
+        boxWidth: 220,
+      }).left;
+    expect(left(0)).toBe(8);
+    expect(left(400)).toBe(400 - 220 - 8);
   });
 });
 

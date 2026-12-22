@@ -71,6 +71,10 @@ test("a changed file opens beside the chat on an iPad on its side", async ({
   await expect(visible(page, "changes-tree-panel")).toBeVisible();
   await expect(visible(page, "sidebar-footer")).toBeVisible();
   await expect(visible(page, "folded-project-rail")).toHaveCount(0);
+  // The list marks the file read last, not the one tapped first.
+  const marked = visible(page, "changes-tree-panel").locator('[aria-selected="true"]');
+  await expect(marked).toHaveCount(1);
+  await expect(marked).toContainText("beta.ts");
 });
 
 test("a changed file still opens as a tab on an upright iPad", async ({ page, withWorkspace }) => {
