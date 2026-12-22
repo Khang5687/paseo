@@ -1444,6 +1444,12 @@ export const ko: TranslationResources = {
           title: "파일로 이동",
         },
         binaryFile: "바이너리 파일",
+        fileReader: {
+          position: "{{current}} / {{total}}",
+          previous: "이전 변경 파일",
+          next: "다음 변경 파일",
+          close: "파일 닫기",
+        },
         tooLarge: "표시하기에 diff가 너무 큽니다",
         previewTooLargeTitle: "Diff가 너무 커서 미리 볼 수 없습니다",
         previewTooLargeDescription: "여기에서 미리 보려면 비교 범위를 좁히세요.",

@@ -3,7 +3,10 @@ export function resolveChangesPresentation(input: {
   inlineDiff: boolean;
   isCompact: boolean;
   isNative: boolean;
+  /** A file picked in the tree opens beside the chat, so the strip needs no diff of its own. */
+  readsBeside: boolean;
 }): "tree" | "diff" | "combined" {
   if (!input.isTree) return "diff";
-  return input.isCompact || input.isNative || input.inlineDiff ? "combined" : "tree";
+  if (input.isCompact || input.inlineDiff) return "combined";
+  return input.isNative && !input.readsBeside ? "combined" : "tree";
 }

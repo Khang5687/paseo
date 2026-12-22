@@ -15,6 +15,10 @@ import { useWorkspaceFileActions } from "@/workspace/file-actions";
 import { ExplorerSidebarDock } from "@/screens/workspace/explorer-sidebar";
 import { ForgeShorthandProvider } from "@/git/forge-shorthand";
 import { ExplorerFrame } from "./explorer-sidebar/frame";
+import { ChangedFileReader } from "@/changed-file-reader/panel";
+import { useFoldedRailShown } from "@/changed-file-reader/shell";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
+import { FoldedProjectRail } from "@/components/sidebar/project-strip";
 import { WorkspaceTabDragScope } from "@/components/workspace-tab-drag-scope";
 import {
   WorkspaceComposerEditingSessionsProvider,
@@ -624,6 +628,8 @@ function WorkspaceScreenContent({
     isCompact: isMobile,
     workspaceKey,
   });
+  const changedFilePath = useChangedFileBeside(workspaceKey);
+  const foldedRailShown = useFoldedRailShown(workspaceKey);
   const hasPullRequest = useWorkspacePullRequestDiscovery({
     workspaceKey,
     serverId: normalizedServerId,
@@ -1096,7 +1102,7 @@ function WorkspaceScreenContent({
   const centerColumnChromeState = resolveCenterColumnChromeState({
     isMobile,
     rendersDesktopSplitContent,
-    isExplorerSidebarShowing,
+    isExplorerSidebarShowing: isExplorerSidebarShowing || changedFilePath !== null,
     desktopFocusModeEnabled,
     compactHeaderFloating: compactHeaderLayout.floating,
   });
@@ -1183,9 +1189,16 @@ function WorkspaceScreenContent({
     [workspaceLayout, explorerSidebarPaneId],
   );
 
+  const changedFileReader = useMemo(
+    () =>
+      changedFilePath === null ? null : (
+        <ChangedFileReader workspace={workspace} path={changedFilePath} />
+      ),
+    [changedFilePath, workspace],
+  );
   const sharedExplorer = useMemo(() => {
-    if (!explorerPane) return null;
-    const dock = (
+    if (!explorerPane && !changedFileReader) return null;
+    const dock = explorerPane ? (
       <ExplorerSidebarDock
         pane={explorerPane}
         uiTabs={uiTabs}
@@ -1204,13 +1217,18 @@ function WorkspaceScreenContent({
         buildPaneContentModel={buildDesktopPaneContentModel}
         headerAction={explorerControls.dockAction}
       />
-    );
+    ) : null;
     return (
-      <ExplorerFrame isWorkspaceActive={isRouteFocused} persistenceKey={workspaceKey}>
+      <ExplorerFrame
+        isWorkspaceActive={isRouteFocused}
+        persistenceKey={workspaceKey}
+        reader={changedFileReader}
+      >
         {dock}
       </ExplorerFrame>
     );
   }, [
+    changedFileReader,
     commands,
     explorerPane,
     workspaceKey,
@@ -1286,6 +1304,7 @@ function WorkspaceScreenContent({
               onSplitPane={commands.panes.split}
             >
               {explorerControls.titlebarAction}
+              {foldedRailShown ? <FoldedProjectRail /> : null}
               {workspaceCenterColumn}
               {sharedExplorer}
             </WorkspaceTabDragScope>

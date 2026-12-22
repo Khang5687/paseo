@@ -1447,6 +1447,12 @@ export const en = {
           title: "Jump to file",
         },
         binaryFile: "Binary file",
+        fileReader: {
+          position: "{{current}} of {{total}}",
+          previous: "Previous changed file",
+          next: "Next changed file",
+          close: "Close file",
+        },
         tooLarge: "Diff too large to display",
         previewTooLargeTitle: "This diff is too large to preview",
         previewTooLargeDescription: "Narrow the comparison to preview it here",

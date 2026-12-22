@@ -17,6 +17,10 @@ import type { ShellIntent } from "@/shell-layout/types";
 import { AddHostProvider, AddHostFlowHost } from "@/hosts/add-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
 import { useActiveWorkspaceExplorerIntent } from "@/shell-layout/use-active-workspace-explorer-intent";
+import {
+  useChangedFileReaderAvailability,
+  useChangedFileShellIntent,
+} from "@/changed-file-reader/shell";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { useUsageInSidebar } from "@/usage";
 import { ComposerEditingSessionsProvider } from "@/composer/editing-session";
@@ -435,7 +439,7 @@ function AppShellLayoutProvider({
   const { inSidebar: leadingUsageItemShown } = useUsageInSidebar();
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
 
-  const intent = useMemo<ShellIntent>(
+  const regionsIntent = useMemo<ShellIntent>(
     () => ({
       chromeEnabled,
       focusMode: isWorkspaceFocusModeEnabled,
@@ -468,6 +472,7 @@ function AppShellLayoutProvider({
       mobilePanelTarget,
     ],
   );
+  const intent = useChangedFileShellIntent(regionsIntent, isWorkspaceRoute);
 
   return <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>;
 }
@@ -490,6 +495,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
       .getState()
       .setLayoutMode(resolveWorkspaceLayoutMode({ canDockSidebars: layout.canDockSidebars }));
   }, [layout.canDockSidebars]);
+  useChangedFileReaderAvailability(layout);
 
   const cycleTheme = useCallback(() => {
     void updateSettings({ theme: getNextThemePreference(settings.theme) });
@@ -630,6 +636,8 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         presentation: sidebarPresentation,
         pathname,
       })}
+      sidebarPresentation={sidebarPresentation}
+      keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     >
       <SheetHostScope enabled={isCompactLayout}>{surface}</SheetHostScope>
     </AppContainerLifetime>
@@ -639,18 +647,62 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 function AppContainerLifetime({
   children,
   sidebarGesturesEnabled,
+  sidebarPresentation,
+  keyboardShortcutsEnabled,
 }: {
   children: ReactNode;
   sidebarGesturesEnabled: boolean;
+  sidebarPresentation: LeftSidebarPresentation;
+  keyboardShortcutsEnabled: boolean;
 }) {
   return (
     <ComposerEditingSessionsProvider>
       <CommandCenterProvider>
         <MobileGestureWrapper chromeEnabled={sidebarGesturesEnabled}>
-          {children}
+          <WorkspaceSidebarModel
+            presentation={sidebarPresentation}
+            keyboardShortcutsEnabled={keyboardShortcutsEnabled}
+          >
+            {children}
+          </WorkspaceSidebarModel>
         </MobileGestureWrapper>
       </CommandCenterProvider>
     </ComposerEditingSessionsProvider>
+  );
+}
+
+function useSidebarActive(presentation: LeftSidebarPresentation): boolean {
+  const isMobileActive = useIsMobilePanelActive("agent-list");
+  return resolveSidebarActivity(
+    presentation !== "hidden",
+    presentation === "overlay",
+    isMobileActive,
+  );
+}
+
+/**
+ * The sidebar's projects and chats, for the sidebar and the workspace beside it: the rail that
+ * stands in for a folded chat list sits at the edge of the workspace.
+ */
+function WorkspaceSidebarModel({
+  presentation,
+  keyboardShortcutsEnabled,
+  children,
+}: {
+  presentation: LeftSidebarPresentation;
+  keyboardShortcutsEnabled: boolean;
+  children: ReactNode;
+}) {
+  const sidebarActive = useSidebarActive(presentation);
+  const folded = usePanelStore((state) => state.agentListFolded);
+  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  return (
+    <SidebarModelProvider
+      active={sidebarActive || folded}
+      keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
+    >
+      {children}
+    </SidebarModelProvider>
   );
 }
 
@@ -663,18 +715,12 @@ function SidebarChrome({
   presentation: LeftSidebarPresentation;
   keyboardShortcutsEnabled: boolean;
 }) {
-  const isMobileActive = useIsMobilePanelActive("agent-list");
-  const overlay = presentation === "overlay";
-  const active = resolveSidebarActivity(presentation !== "hidden", overlay, isMobileActive);
-  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
+  const active = useSidebarActive(presentation);
   return (
-    <SidebarModelProvider
-      active={active}
-      keyboardNavigationActive={keyboardShortcutsEnabled && hardwareKeyboardPresent}
-    >
+    <>
       {mounted ? <LeftSidebar active={active} /> : null}
       <WorkspaceShortcutTargetsSubscriber enabled={keyboardShortcutsEnabled} />
-    </SidebarModelProvider>
+    </>
   );
 }
 

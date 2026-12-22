@@ -1464,6 +1464,12 @@ export const ar: TranslationResources = {
           title: "الانتقال إلى ملف",
         },
         binaryFile: "ملف ثنائي",
+        fileReader: {
+          position: "{{current}} من {{total}}",
+          previous: "الملف المتغير السابق",
+          next: "الملف المتغير التالي",
+          close: "إغلاق الملف",
+        },
         tooLarge: "الفرق كبير جدًا بحيث لا يمكن عرضه",
         previewTooLargeTitle: "هذا الفرق كبير جدًا بحيث لا يمكن معاينته",
         previewTooLargeDescription: "ضيّق نطاق المقارنة لمعاينتها هنا",
