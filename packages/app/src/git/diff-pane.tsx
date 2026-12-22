@@ -34,6 +34,8 @@ import { type ParsedDiffFile } from "@/git/use-diff-query";
 import type { ChangesState } from "@/panels/changes/state";
 import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
+import { CodeNoteSheet } from "@/code-note/sheet";
+import { useCodeNote } from "@/code-note/use-code-note";
 import { DiffDocument, useDiffScrollStateRef, type WorkingDiffMode } from "@/git/diff-document";
 import { ChangedFilesTree } from "@/git/changed-files-tree";
 import { JUMP_TO_FILE_CLEARANCE, JumpToFile } from "@/git/jump-to-file";
@@ -1845,6 +1847,7 @@ export function ChangesSurface({
   const diffScrollStateRef = useDiffScrollStateRef(
     `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}`,
   );
+  const codeNoteFlow = useCodeNote(workspace);
   const workingMode = useChangesWorkingMode({
     workspace,
     cwd,
@@ -1935,6 +1938,7 @@ export function ChangesSurface({
           collapseState={collapseState}
           displayPreferences={sharedDisplayPreferences}
           mode={workingMode}
+          codeNote={codeNoteFlow.circle}
         />
       </DiffBodyContent>
       <ReviewFeedbackAction
@@ -2094,6 +2098,7 @@ export function ChangesSurface({
         reviewActions={reviewActions}
         onChangeBody={reviewActions.onChangeEditorBody}
       />
+      <CodeNoteSheet flow={codeNoteFlow} />
 
       <ChangesCommits
         presentation={presentation}

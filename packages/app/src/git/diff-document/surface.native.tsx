@@ -1,5 +1,13 @@
 import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import {
   ScrollView,
@@ -19,6 +27,8 @@ import Animated, {
   type SharedValue,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { CodeCircleLayer } from "@/code-note/circle-layer.native";
+import type { CodeBand, CodeCircle } from "@/code-note/model";
 import { InlineReviewThread } from "@/review";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -28,6 +38,7 @@ import {
   diffMaterializationWindow,
   resolveVisibleFileSections,
 } from "./header-layout";
+import { codeNoteFromDiffBand, diffGutterWidth } from "./code-note";
 import { hitTestDiffBodyPoint } from "./native-hit-testing";
 import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
 import { HorizontalScroll } from "./horizontal-scroll.native";
@@ -315,54 +326,95 @@ export function DiffSurface(props: DiffSurfaceProps) {
     }),
     [contentInsetBottom, model.height, viewport.height],
   );
-  return (
-    <View style={[styles.root, { backgroundColor: props.palette.surface }]} onLayout={layout}>
-      <AnimatedScrollView
-        ref={scrollRef}
-        style={[StyleSheet.absoluteFill, styles.scroll]}
-        contentContainerStyle={contentStyle}
-        onScroll={scrollHandler}
-        scrollEventThrottle={16}
-        showsVerticalScrollIndicator
-        testID="git-diff-scroll"
-      >
-        <NativeCanvasSlabLayer
-          model={model}
-          viewportHeight={viewport.height}
+  const scroll = (
+    <AnimatedScrollView
+      ref={scrollRef}
+      style={[StyleSheet.absoluteFill, styles.scroll]}
+      contentContainerStyle={contentStyle}
+      onScroll={scrollHandler}
+      scrollEventThrottle={16}
+      showsVerticalScrollIndicator
+      testID="git-diff-scroll"
+    >
+      <NativeCanvasSlabLayer
+        model={model}
+        viewportHeight={viewport.height}
+        scrollTop={scrollTop}
+        textLayout={textLayout}
+        paints={paints}
+        horizontalOffsets={horizontalOffsets}
+      />
+      {interactionFiles.map((file) => (
+        <NativeCanvasFileHeader
+          key={`${file.path}:header`}
+          file={file}
+          viewportWidth={model.viewportWidth}
           scrollTop={scrollTop}
-          textLayout={textLayout}
+          textLayout={headerTextLayout}
           paints={paints}
+          headerSurface={props.palette.headerSurface}
+          headerActiveSurface={props.palette.headerActiveSurface}
+          selectedPath={props.selectedPath}
+          mode={props.mode}
+          onToggleFile={props.onToggleFile}
+          onSelectPath={props.onSelectPath}
+        />
+      ))}
+      {interactionFiles.map((file) => (
+        <NativeFileBody
+          key={`${file.path}:body`}
+          file={file}
+          model={model}
+          mode={props.mode}
           horizontalOffsets={horizontalOffsets}
         />
-        {interactionFiles.map((file) => (
-          <NativeCanvasFileHeader
-            key={`${file.path}:header`}
-            file={file}
-            viewportWidth={model.viewportWidth}
-            scrollTop={scrollTop}
-            textLayout={headerTextLayout}
-            paints={paints}
-            headerSurface={props.palette.headerSurface}
-            headerActiveSurface={props.palette.headerActiveSurface}
-            selectedPath={props.selectedPath}
-            mode={props.mode}
-            onToggleFile={props.onToggleFile}
-            onSelectPath={props.onSelectPath}
-          />
-        ))}
-        {interactionFiles.map((file) => (
-          <NativeFileBody
-            key={`${file.path}:body`}
-            file={file}
-            model={model}
-            mode={props.mode}
-            horizontalOffsets={horizontalOffsets}
-          />
-        ))}
-        <NativeReviewOverlays model={model} mode={props.mode} />
-        <Animated.View pointerEvents="none" style={keyboardSpacerStyle} />
-      </AnimatedScrollView>
+      ))}
+      <NativeReviewOverlays model={model} mode={props.mode} />
+      <Animated.View pointerEvents="none" style={keyboardSpacerStyle} />
+    </AnimatedScrollView>
+  );
+  return (
+    <View style={[styles.root, { backgroundColor: props.palette.surface }]} onLayout={layout}>
+      {props.codeNote ? (
+        <DiffCodeCircle model={model} scrollTop={scrollTop} codeNote={props.codeNote}>
+          {scroll}
+        </DiffCodeCircle>
+      ) : (
+        scroll
+      )}
     </View>
+  );
+}
+
+function DiffCodeCircle({
+  model,
+  scrollTop,
+  codeNote,
+  children,
+}: {
+  model: DiffDocumentModel;
+  scrollTop: SharedValue<number>;
+  codeNote: CodeCircle;
+  children: ReactNode;
+}) {
+  const readScrollTop = useCallback(() => scrollTop.get(), [scrollTop]);
+  const { onCircle } = codeNote;
+  const circle = useCallback(
+    (band: CodeBand) => {
+      const target = codeNoteFromDiffBand(model, band);
+      if (target) onCircle(target);
+    },
+    [model, onCircle],
+  );
+  return (
+    <CodeCircleLayer
+      gutterWidth={diffGutterWidth(model)}
+      scrollOffset={readScrollTop}
+      onCircle={circle}
+      holdStroke={codeNote.open}
+    >
+      {children}
+    </CodeCircleLayer>
   );
 }
 

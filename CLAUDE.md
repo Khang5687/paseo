@@ -55,6 +55,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/offline-files.md](docs/offline-files.md)                       | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](docs/downloads.md)                               | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |
 | [docs/photo-edit.md](docs/photo-edit.md)                             | Photo edit: the composer's crop and markup editor, native-only, shown-pixel marks, output cap, check route                     |
+| [docs/code-notes.md](docs/code-notes.md)                             | Code notes: circling diff or file lines with the Pencil or a held line number, the note text the chat gets, check route        |
 | [docs/fork-updates.md](docs/fork-updates.md)                         | Fork updates: the build host's feed, which builds reach the phone or Mac, the Update card, Restart, check route                |
 | [docs/fork-releases.md](docs/fork-releases.md)                       | Fork releases: the GitHub page, tag, notes, the five attached apps, the Windows workflow, how to rerun                         |
 | [docs/providers.md](docs/providers.md)                               | Adding a new agent provider end-to-end                                                                                         |

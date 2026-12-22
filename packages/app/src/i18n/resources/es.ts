@@ -3709,6 +3709,14 @@ export const es: TranslationResources = {
       save: "Comentario",
       saveAccessibility: "Guardar comentario de revisión",
     },
+    codeNote: {
+      title: "Nota sobre estas líneas",
+      placeholder: "¿Qué debería cambiar aquí?",
+      add: "Añadir al mensaje",
+      addAccessibility: "Añadir las líneas y la nota al mensaje",
+      cancel: "Cancelar",
+      noChat: "No hay un chat al que añadir la nota. Abre un chat primero.",
+    },
   },
   providerUsage: {
     checkUsage: "Consultar uso",

@@ -3778,6 +3778,14 @@ export const ar: TranslationResources = {
       save: "تعليق",
       saveAccessibility: "حفظ تعليق المراجعة",
     },
+    codeNote: {
+      title: "ملاحظة على هذه الأسطر",
+      placeholder: "ما الذي يجب تغييره هنا؟",
+      add: "إضافة إلى الرسالة",
+      addAccessibility: "إضافة الأسطر والملاحظة إلى الرسالة",
+      cancel: "إلغاء",
+      noChat: "لا توجد محادثة لإضافة الملاحظة إليها. افتح محادثة أولاً.",
+    },
   },
   providerUsage: {
     checkUsage: "التحقق من الاستخدام",

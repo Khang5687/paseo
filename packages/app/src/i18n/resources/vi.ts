@@ -3672,6 +3672,14 @@ export const vi: TranslationResources = {
       save: "Bình luận",
       saveAccessibility: "Lưu bình luận review",
     },
+    codeNote: {
+      title: "Ghi chú cho các dòng này",
+      placeholder: "Cần sửa gì ở đây?",
+      add: "Thêm vào tin nhắn",
+      addAccessibility: "Thêm các dòng và ghi chú vào tin nhắn",
+      cancel: "Hủy",
+      noChat: "Chưa có cuộc trò chuyện để thêm ghi chú. Hãy mở một cuộc trò chuyện trước.",
+    },
   },
   providerUsage: {
     checkUsage: "Kiểm tra mức dùng",
