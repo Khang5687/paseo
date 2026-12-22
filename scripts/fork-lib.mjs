@@ -31,7 +31,8 @@ export function loadFeatures(root) {
         problems.push(`${FEATURES_DIR}/${name}: "${field}" must be a list of test files.`);
         feature[field] = [];
       }
-      return problems.length > 0 ? { ...feature, problems } : feature;
+      if (problems.length > 0) feature.problems = problems;
+      return feature;
     })
     .sort((a, b) => a.pr - b.pr);
 }
