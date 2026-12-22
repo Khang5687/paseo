@@ -1,4 +1,5 @@
 import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
 import type { DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
@@ -1344,6 +1345,7 @@ function ChangesTreeRail({
   files,
   mode,
   onSelectFile,
+  shownPath,
   treeWidth,
   onTreeWidthChange,
   collapsedFolderPaths,
@@ -1354,6 +1356,7 @@ function ChangesTreeRail({
   files: DiffFileHeader[];
   mode: WorkingDiffMode;
   onSelectFile: (path: string) => void;
+  shownPath: string | null;
   treeWidth?: number;
   onTreeWidthChange: (width: number) => void;
   collapsedFolderPaths: string[];
@@ -1367,6 +1370,7 @@ function ChangesTreeRail({
         files={files}
         mode={mode}
         onSelectFile={onSelectFile}
+        shownPath={shownPath}
         collapsedFolderPaths={collapsedFolderPaths}
         onCollapsedFolderPathsChange={onCollapsedFolderPathsChange}
       />
@@ -1382,6 +1386,7 @@ function ChangesBody({
   files,
   mode,
   onSelectFile,
+  shownPath,
   treeWidth,
   onTreeWidthChange,
   collapsedFolderPaths,
@@ -1394,6 +1399,7 @@ function ChangesBody({
   files: DiffFileHeader[];
   mode: WorkingDiffMode;
   onSelectFile: (path: string) => void;
+  shownPath: string | null;
   treeWidth?: number;
   onTreeWidthChange: (width: number) => void;
   collapsedFolderPaths: string[];
@@ -1406,6 +1412,7 @@ function ChangesBody({
         files={files}
         mode={mode}
         onSelectFile={onSelectFile}
+        shownPath={shownPath}
         collapsedFolderPaths={collapsedFolderPaths}
         onCollapsedFolderPathsChange={onCollapsedFolderPathsChange}
       />
@@ -1418,6 +1425,7 @@ function ChangesBody({
       files={files}
       mode={mode}
       onSelectFile={onSelectFile}
+      shownPath={shownPath}
       treeWidth={treeWidth}
       onTreeWidthChange={onTreeWidthChange}
       collapsedFolderPaths={collapsedFolderPaths}
@@ -1838,6 +1846,7 @@ export function ChangesSurface({
     enabled: isActive,
   });
   const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
+  const fileBeside = useChangedFileBeside(workspace.key);
   usePublishWorkingDiffAttachment({
     serverId,
     workspaceId,
@@ -2017,6 +2026,7 @@ export function ChangesSurface({
       files={treeFiles}
       mode={workingMode}
       onSelectFile={handleSelectTreeFile}
+      shownPath={fileBeside}
       treeWidth={instanceState.treeWidth}
       onTreeWidthChange={handleChangesTreeWidth}
       collapsedFolderPaths={instanceState.collapsedFolderPaths}
