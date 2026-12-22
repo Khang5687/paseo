@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Builds the board's scene page (three.js and the shop) into one HTML string the app ships.
+// Builds the board's street page (three.js and the street) into one HTML string the app ships.
 // Run `npm run build:scene-runtime --workspace=@getpaseo/app` after changing anything in ./runtime.
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -33,7 +33,7 @@ if (!rawJs) {
 // text inside JS strings and regular expressions.
 const js = rawJs.replace(/<\/script/gi, "<\\/script");
 
-// Nothing leaves the page: the shop paints its own textures on canvases.
+// Nothing leaves the page: the street paints its own textures on canvases.
 const html = `<!doctype html>
 <html>
   <head>
@@ -67,7 +67,7 @@ const html = `<!doctype html>
       #scene {
         position: relative;
       }
-      canvas.shop {
+      canvas.street {
         position: absolute;
         inset: 0;
         width: 100%;
@@ -75,45 +75,27 @@ const html = `<!doctype html>
         display: block;
         opacity: 0;
       }
-      .hud {
+      .edge {
         position: absolute;
-        left: 8px;
-        bottom: 8px;
-        right: 8px;
-        display: flex;
-        flex-wrap: nowrap;
-        gap: 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
-        pointer-events: none;
-      }
-      .hud::-webkit-scrollbar {
-        display: none;
-      }
-      .hud button {
-        flex: none;
-        pointer-events: auto;
+        top: 50%;
         min-width: 44px;
-        min-height: 44px;
-        padding: 0 9px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
+        height: 44px;
+        margin-top: -22px;
+        padding: 0 10px;
+        border: 1px solid rgba(167, 139, 250, 0.7);
         border-radius: 10px;
-        background: rgba(12, 14, 18, 0.62);
-        color: #e8eaee;
+        background: rgba(12, 14, 18, 0.72);
+        color: #d6c9ff;
         font: inherit;
       }
-      .hud button[aria-pressed="true"] {
-        background: rgba(167, 139, 250, 0.34);
-        border-color: rgba(167, 139, 250, 0.7);
+      .edge[hidden] {
+        display: none;
       }
-      .hud button:disabled {
-        color: #a8acb4;
+      .left {
+        left: 8px;
       }
-      .note {
-        position: absolute;
-        inset: auto 12px 12px 12px;
-        margin: 0;
-        color: #e8eaee;
+      .right {
+        right: 8px;
       }
     </style>
   </head>
