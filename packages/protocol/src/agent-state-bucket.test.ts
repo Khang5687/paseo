@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   deriveAgentStateBucket,
@@ -9,6 +18,29 @@ import {
   isAgentWaitingOnlyOnCommands,
 } from "./agent-state-bucket.js";
 import { countWaitingCommandTodos } from "./owner-todo-commands.js";
+
+it("rule: a chat that ended its turn with a question for me waits on me, whatever still runs behind it", () => {
+  const settled = record({
+    status: constantFrom("idle" as const, "closed" as const, "error" as const),
+    backgroundWork: oneof(constant(null), constantFrom({ count: 1 }, { count: 3 })),
+    waitingOn: constantFrom(undefined, 0, 1, 4),
+    attentionReason: constantFrom(null, "finished" as const),
+    requiresAttention: boolean(),
+  });
+  const asks = constantFrom(
+    { requiresAttention: true, awaitingAnswer: true },
+    { openQuestionCount: 1 },
+    { openQuestionCount: 5, awaitingAnswer: true },
+    { waitingCommandCount: 2 },
+    { pendingPermissionCount: 1 },
+  );
+  assertProperty(
+    property(settled, asks, (chat, ask) => {
+      expect(deriveAgentStateBucket({ ...chat, ...ask })).toBe("needs_input");
+      expect(deriveAgentStateBucket(chat)).not.toBe("needs_input");
+    }),
+  );
+});
 
 describe("deriveAgentStateBucket", () => {
   it("shows idle agents with background work as waiting while preserving attention precedence", () => {

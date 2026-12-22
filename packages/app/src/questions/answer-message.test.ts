@@ -46,6 +46,49 @@ const t = (key: "questions.pill" | "questions.pillNotSent", { count }: { count: 
   return en.questions[`${name}_${form}` as const].replace("{{count}}", String(count));
 };
 
+it("rule: an answer I take back is not sent, on any of my devices, and my files stay on the card", () => {
+  const file = { id: "u1", fileName: "order.png", mimeType: "image/png", size: 3, path: "/u1" };
+  const tap = oneof(
+    constant({ does: "pick" as const }),
+    constant({ does: "change" as const }),
+    constantFrom("round", "để sau", "🙂").map((text) => ({ does: "types" as const, text })),
+  );
+  assertProperty(
+    property(array(tap, { minLength: 1, maxLength: 8 }), boolean(), (taps, withFile) => {
+      const files = withFile ? [file] : [];
+      let card: AgentQuestionAnswer = { pick: false, text: "", files, updatedAt: 0 };
+      let answer = "";
+      for (const [index, did] of taps.entries()) {
+        const before = card;
+        const saved = { updatedAt: index + 1 };
+        if (did.does === "types") {
+          card = { pick: false, text: did.text, files: card.files, ...saved };
+          answer = did.text;
+        } else if (did.does === "pick") {
+          card = { ...togglePick(card), ...saved };
+          answer = answer === "the pick" ? "" : "the pick";
+        } else {
+          const cleared = answerAfterChange(card);
+          if (cleared) card = { ...cleared, ...saved };
+          // Typed words stay, to be edited.
+          if (answer === "the pick") answer = "";
+        }
+        expect(card.files).toEqual(files);
+        // This device against the host's older copy, and another device's older copy against it.
+        for (const shown of [card, resolveAnswer(card, before), resolveAnswer(before, card)]) {
+          const lines = buildAnswerMessage([question("Q1", "Shape", "square")], () => shown);
+          if (answer === "") {
+            expect(lines).toBeNull();
+            continue;
+          }
+          expect(lines?.text).toContain(answer === "the pick" ? "square" : answer);
+          expect(lines?.files).toEqual(files);
+        }
+      }
+    }),
+  );
+});
+
 describe("the pill above the composer", () => {
   it("says how many answers nobody sent, then how many questions are open", () => {
     const answers: Record<string, AgentQuestionAnswer> = {
