@@ -54,6 +54,17 @@ previews and paths from that token's push at `packages/server/src/server/push/`
 and keeps only the routing IDs above. Older daemons ignore it, so the app warns
 when a connected host lacks `server_info.features.pushNotificationHidePreviews`.
 
+## Question alerts
+
+A finished reply that asks a `❓` question ([questions.md](questions.md#finding-questions)) is
+announced as one: "Sidebar chat asks: Strip icons", with the question's text as the body. The
+payload carries `question: true`, and the needs-input switch decides whether it alerts, not the
+finished switch. Only the reply that ends the turn is read. A question asked earlier in the turn
+is on Needs you but does not change the alert.
+
+To check it again: `npx vitest run src/server/websocket-server.notifications.test.ts -t "asks him"`
+from `packages/server`.
+
 ## Agent error alerts
 
 An error alert names the chat and says why in a few words: "Wenan chat: ChatGPT

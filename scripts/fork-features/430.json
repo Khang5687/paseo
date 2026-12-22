@@ -1,0 +1,25 @@
+{
+  "pr": 430,
+  "title": "fix(questions): an answer always lands on the question it was given for",
+  "tests": [
+    "packages/server/src/server/agent/text-questions.test.ts",
+    "packages/server/src/server/websocket-server.notifications.test.ts",
+    "packages/server/src/server/push/index.test.ts",
+    "packages/protocol/src/agent-attention-notification.test.ts",
+    "packages/protocol/src/notification-preferences.test.ts",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/app/src/questions/answer-store.test.ts",
+    "packages/app/src/questions/answer-sync.test.ts",
+    "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/app/src/needs-you/model.test.ts",
+    "packages/app/src/needs-you/send-every-chat.test.ts",
+    "packages/app/src/contexts/session-notifications.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/open-questions-bar.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts",
+    "packages/app/e2e/browser/watch-column.spec.ts",
+    "packages/app/e2e/browser/project-peek.spec.ts",
+    "packages/app/e2e/browser/project-page.spec.ts"
+  ]
+}
