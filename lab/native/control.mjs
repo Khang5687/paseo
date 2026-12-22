@@ -42,7 +42,7 @@ const ask = (name, args) =>
 function threads() {
   const pid = shell(`pidof ${APP}`).trim();
   const used = {};
-  for (const line of shell(`cat /proc/${pid}/task/*/stat`).split("\n")) {
+  for (const line of shell(`cat /proc/${pid}/task/*/stat 2>/dev/null || true`).split("\n")) {
     const match = /^(\d+) \((.*)\) (.*)$/.exec(line);
     if (!match) continue;
     const fields = match[3].split(" ");
@@ -118,6 +118,7 @@ async function session(variant, count) {
         hello: helloAt - start,
         drawn: seen.at - start,
         sinceLoad: seen.sinceLoad,
+        react: seen.react,
         cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 100)),
         memory: memory(),
       });
@@ -208,12 +209,12 @@ async function session(variant, count) {
 
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 for (let round = 0; round < Number(rounds); round += 1)
-  for (const variant of variants) {
+  for (const variant of variants.filter((name) => !name.startsWith("prof"))) {
     await session(variant, false).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
     save();
   }
 const timed = [...results];
-for (const variant of variants) {
+for (const variant of variants.filter((name) => rounds === "0" || name.startsWith("prof"))) {
   await session(variant, true).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
   save();
 }
@@ -230,6 +231,7 @@ for (const part of new Set(timed.map((row) => row.part)))
   for (const variant of variants) {
     const rows = timed.filter((row) => row.part === part && row.variant === variant);
     const counted = results.slice(timed.length).filter((row) => row.part === part && row.variant === variant);
+    if (rows.length + counted.length === 0) continue;
     const of = (read) => median(rows.map(read));
     const countOf = (key) => median(counted.map((row) => row.react?.[key] ?? NaN));
     const jsThread = (row) => row.cpu?.["mqt_v_js"] ?? row.cpu?.["mqt_js"] ?? NaN;

@@ -1,4 +1,5 @@
 // Lab only, never shipped. Loaded first in the Android bundle. Presses things and says when the result was drawn.
+const PROFILE = false;
 const hook = {
   supportsFiber: true,
   renderers: new Map(),
@@ -9,7 +10,16 @@ const hook = {
     roots.add(root);
     commits += 1;
     lastCommit = performance.now();
-    if (counting) count(root.current);
+    if (counting) {
+      const { renders } = counting;
+      count(root.current, false, "");
+      const { actualDuration } = root.current;
+      counting.timeline.push([
+        Math.round(lastCommit - counting.start),
+        Math.round(actualDuration ?? 0),
+        counting.renders - renders,
+      ]);
+    }
     if (armed) check(root);
   },
 };
@@ -45,18 +55,70 @@ function nameOf({ type }) {
   const component = type?.render ?? type?.type?.render ?? type?.type ?? type;
   return component?.displayName || component?.name || "(no name)";
 }
-function count(fiber) {
+const newCounts = () => ({
+  start: performance.now(),
+  renders: 0,
+  mounts: 0,
+  views: 0,
+  names: {},
+  self: {},
+  causes: {},
+  timeline: [],
+});
+const add = (table, key, amount) => {
+  table[key] = (table[key] ?? 0) + amount;
+};
+/** Which hook of a component changed, or "context" when none did. */
+function reason(fiber, before) {
+  if (fiber.tag === 1) return fiber.memoizedState !== before.memoizedState ? "state" : "context";
+  const changedHooks = [];
+  let index = 0;
+  for (
+    let now = fiber.memoizedState, then = before.memoizedState;
+    now && then;
+    now = now.next, then = then.next, index += 1
+  )
+    if (now.queue && now.memoizedState !== then.memoizedState) changedHooks.push(index);
+  return changedHooks.length ? `hook ${changedHooks.join("+")}` : "context";
+}
+function count(fiber, parentRan, path) {
   const before = fiber.alternate;
-  if ([0, 1, 11, 14, 15].includes(fiber.tag) && fiber.flags & 1) {
+  const isComponent = [0, 1, 11, 14, 15].includes(fiber.tag);
+  const ran = isComponent && Boolean(fiber.flags & 1);
+  const name = isComponent ? nameOf(fiber) : fiber.tag === 5 ? String(fiber.type) : "";
+  if (ran) {
     counting.renders += 1;
     if (!before) counting.mounts += 1;
-    const name = nameOf(fiber);
-    counting.names[name] = (counting.names[name] ?? 0) + 1;
+    add(counting.names, name, 1);
+    if (before && !parentRan) add(counting.causes, `${path} > ${name} [${reason(fiber, before)}]`, 1);
   }
   if (fiber.tag === 5 && !before) counting.views += 1;
-  if (before && before.child === fiber.child) return;
-  for (let child = fiber.child; child; child = child.sibling) count(child);
+  let inside = 0;
+  if (!before || before.child !== fiber.child) {
+    const nextPath = isComponent ? `${path.split(" > ").slice(-3).join(" > ")} > ${name}` : path;
+    for (let child = fiber.child; child; child = child.sibling) {
+      count(child, isComponent ? ran : parentRan, nextPath);
+      inside += child.actualDuration ?? 0;
+    }
+  }
+  if (name && (ran || fiber.tag === 5)) add(counting.self, name, (fiber.actualDuration ?? 0) - inside);
 }
+const top = (table, size) =>
+  Object.fromEntries(
+    Object.entries(table)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, size)
+      .map(([key, value]) => [key, Math.round(value * 10) / 10]),
+  );
+const summary = ({ renders, mounts, views, names, self, causes, timeline }) => ({
+  renders,
+  mounts,
+  views,
+  names: top(names, 120),
+  self: top(self, 120),
+  causes: top(causes, 120),
+  timeline,
+});
 
 /** Looks only at what the commit changed, so waiting for a result costs the app next to nothing. */
 function changed(fiber, visit) {
@@ -72,7 +134,10 @@ function matches(root, until) {
   if (until.chat) {
     // The panel of the chat is the one on screen, and it has a message in it.
     changed(root.current, (fiber) => {
-      if (testIdOf(fiber) === until.chat && fiber.memoizedProps.active === true) until.panel = fiber;
+      if (testIdOf(fiber) === until.chat && fiber.memoizedProps.active === true) {
+        until.panel = fiber;
+        until.panelAt ??= performance.now();
+      }
       return false;
     });
     const { panel } = until;
@@ -133,7 +198,7 @@ const commands = {
     return [...found];
   },
   measure: async ({ testID, go, until, count: counts }) => {
-    counting = counts ? { renders: 0, mounts: 0, views: 0, names: {} } : null;
+    counting = counts ? newCounts() : null;
     const firstCommit = commits;
     const start = performance.now();
     const seen = watch(until);
@@ -145,10 +210,11 @@ const commands = {
     if (!result) throw new Error(`never saw ${JSON.stringify(until)}`);
     const { committed, drawn } = result;
     await quiet();
-    const react = counting;
+    const react = counting && summary(counting);
     counting = null;
     return {
       handled,
+      panel: until.panelAt && until.panelAt - start,
       committed: committed - start,
       drawn: drawn - start,
       quiet: lastCommit - start,
@@ -175,14 +241,19 @@ const commands = {
 };
 
 const loaded = performance.now();
+if (PROFILE) counting = newCounts();
 const coldSeen = watch({ testID: "assistant-message" });
 function connect() {
   const socket = new WebSocket("ws://localhost:6900");
   socket.onopen = () => {
     socket.send(JSON.stringify({ hello: loaded }));
-    void coldSeen.then(({ committed, drawn }) =>
-      socket.send(JSON.stringify({ cold: { committed, drawn, sinceLoad: drawn - loaded } })),
-    );
+    void coldSeen.then(({ committed, drawn }) => {
+      const react = counting && summary(counting);
+      counting = null;
+      socket.send(
+        JSON.stringify({ cold: { react, sinceLoad: drawn - loaded, committed: committed - loaded } }),
+      );
+    });
   };
   socket.onmessage = async ({ data }) => {
     const { id, name, args } = JSON.parse(data);

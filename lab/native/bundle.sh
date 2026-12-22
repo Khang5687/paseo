@@ -9,6 +9,12 @@ for pair in $VARIANTS; do
   git switch --quiet --detach --force "${pair#*=}"
   NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
   cp /tmp/lab/native/driver.js packages/app/src/speed-driver.js
+  # A build called prof... has React's own timings in it: for finding causes, not for timing the app.
+  export PASEO_WATCHDOG_BUILD=0
+  if [[ $name == prof* ]]; then
+    export PASEO_WATCHDOG_BUILD=1
+    sed -i 's/const PROFILE = false/const PROFILE = true/' packages/app/src/speed-driver.js
+  fi
   sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/speed-driver";/' packages/app/index.ts
   grep -n 'speed-driver' packages/app/index.ts
   rm -rf "/tmp/bundle/$name"
