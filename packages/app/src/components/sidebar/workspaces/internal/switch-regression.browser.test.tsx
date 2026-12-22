@@ -346,6 +346,8 @@ async function mountSidebarWithCommand(input: {
     );
   });
   mounted.push({ root, container });
+  await new Promise((r) => setTimeout(r, 1500));
+  console.log("DEBUG", container.innerHTML.length, container.innerHTML.replace(/ (class|style)="[^"]*"/g, "").slice(0, 1500));
   await expect
     .poll(() => container.querySelector(`[data-testid="${input.readyTestId}"]`))
     .not.toBeNull();
