@@ -373,6 +373,22 @@ describe("closeUpRect", () => {
   });
 });
 
+describe("nextLeaveStep", () => {
+  const drawn = { saving: false, textOpen: false, noteOpen: false, edited: true };
+
+  it("closes an open box first, then leaves a kept drawing without asking", () => {
+    expect(nextLeaveStep({ ...drawn, noteOpen: true, keepsDrawing: true })).toBe("close-note");
+    expect(nextLeaveStep({ ...drawn, textOpen: true, keepsDrawing: true })).toBe("close-text");
+    expect(nextLeaveStep({ ...drawn, keepsDrawing: true })).toBe("leave");
+  });
+
+  it("asks before a drawing that is not kept is thrown away, and never leaves while it saves", () => {
+    expect(nextLeaveStep({ ...drawn, keepsDrawing: false })).toBe("ask");
+    expect(nextLeaveStep({ ...drawn, edited: false, keepsDrawing: false })).toBe("leave");
+    expect(nextLeaveStep({ ...drawn, saving: true, keepsDrawing: true })).toBe("wait");
+  });
+});
+
 describe("pencil zoom", () => {
   const area = { width: 400, height: 600 };
   const base = fitViewport({
@@ -416,22 +432,6 @@ describe("pencil zoom", () => {
     const middle = toShown({ x: area.width / 2, y: area.height / 2 }, zoomViewport(base, thrown));
     expect(middle.x).toBeCloseTo(0);
     expect(middle.y).toBeCloseTo(IMAGE.height);
-  });
-});
-
-describe("nextLeaveStep", () => {
-  const drawn = { saving: false, textOpen: false, noteOpen: false, edited: true };
-
-  it("closes an open box first, then leaves a kept drawing without asking", () => {
-    expect(nextLeaveStep({ ...drawn, noteOpen: true, keepsDrawing: true })).toBe("close-note");
-    expect(nextLeaveStep({ ...drawn, textOpen: true, keepsDrawing: true })).toBe("close-text");
-    expect(nextLeaveStep({ ...drawn, keepsDrawing: true })).toBe("leave");
-  });
-
-  it("asks before a drawing that is not kept is thrown away, and never leaves while it saves", () => {
-    expect(nextLeaveStep({ ...drawn, keepsDrawing: false })).toBe("ask");
-    expect(nextLeaveStep({ ...drawn, edited: false, keepsDrawing: false })).toBe("leave");
-    expect(nextLeaveStep({ ...drawn, saving: true, keepsDrawing: true })).toBe("wait");
   });
 });
 
