@@ -215,7 +215,7 @@ const browser = await chromium.launch();
 const wanted = (part) => !only || only.has(part);
 
 // The bundle holds one limit per platform, the phone's first (resource-budget-tables.ts).
-const CHAT_LIMITS = /workspaceDeckRetentionLimit:(\d+)/g;
+const CHAT_LIMITS = /workspaceDeckRetentionLimit: ?(\d+)/g;
 async function applyNativeBudgets(context) {
   await context.route(/\/_expo\/static\/js\/web\/.*\.js/, async (route) => {
     const response = await route.fetch();
