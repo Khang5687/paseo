@@ -1525,7 +1525,7 @@ describe("arrangement bucket transitions", () => {
     expect(scrollEl().scrollTop).toBeGreaterThan(0);
 
     // Switch project -> status: collapses Show more and resets scroll to 0.
-    act(() => useSidebarViewStore.getState().setGroupMode("status"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("status"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
 
@@ -1536,12 +1536,12 @@ describe("arrangement bucket transitions", () => {
     const scrollBeforeNone = scrollEl().scrollTop;
     expect(scrollBeforeNone).toBeGreaterThan(0);
 
-    act(() => useSidebarViewStore.getState().setGroupMode("none"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("none"));
     await expect.poll(() => lastPinnedRow()).not.toBeNull();
     expect(scrollEl().scrollTop).toBe(scrollBeforeNone);
 
     // Switch none -> project: collapses Show more and resets scroll to 0 again.
-    act(() => useSidebarViewStore.getState().setGroupMode("project"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("project"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
   });
