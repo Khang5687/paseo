@@ -1,6 +1,9 @@
 {
   "pr": 434,
-  "title": "test(app): find the photo editor flag in the exported app too",
+  "title": "test(app): make two phone specs hold on the exported app",
   "tests": [],
-  "e2e": ["packages/app/e2e/browser/phone-chat-room.spec.ts"]
+  "e2e": [
+    "packages/app/e2e/browser/phone-chat-room.spec.ts",
+    "packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts"
+  ]
 }
