@@ -7,6 +7,8 @@ import {
   pickAskingAgent,
   resolveBoardRound,
   settleQuestionSheet,
+  sheetBarClearance,
+  typingScrollTop,
   type BoardChatTarget,
 } from "./chat-side";
 import {
@@ -157,6 +159,30 @@ describe("the agent shown for a waiting chat", () => {
   test("the chat's own agent when it asks in its reply, with no card", () => {
     expect(pickAskingAgent(chat("alpha", []), "root")).toBe("root");
     expect(pickAskingAgent(chat("alpha", []), null)).toBeNull();
+  });
+});
+
+describe("the room the keyboard leaves", () => {
+  test("the phone's bar of keys counts without the safe area, and never below zero", () => {
+    expect(sheetBarClearance(100, 24)).toBe(76);
+    expect(sheetBarClearance(0, 24)).toBe(0);
+  });
+
+  test("a card that fits shows from its top", () => {
+    const top = typingScrollTop({ cardTop: 200, boxBottom: 440, viewHeight: 300 });
+    expect(top).toBeLessThanOrEqual(200);
+    expect(top + 300).toBeGreaterThan(440);
+  });
+
+  test("a card too tall keeps the whole answer box, down to its bottom edge", () => {
+    const top = typingScrollTop({ cardTop: 200, boxBottom: 700, viewHeight: 220 });
+    expect(top).toBeGreaterThan(200);
+    expect(top + 220).toBeGreaterThan(700);
+    expect(top + 220).toBeLessThan(720);
+  });
+
+  test("the first card never scrolls over the top", () => {
+    expect(typingScrollTop({ cardTop: 0, boxBottom: 200, viewHeight: 400 })).toBe(0);
   });
 });
 

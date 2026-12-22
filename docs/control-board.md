@@ -71,7 +71,12 @@ Rules:
   `PictureStage` ([Photo edit](photo-edit.md#agent-pictures)); a linked file and the code changes
   open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
 - **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
-  Board key, only for the chat the board sent you to, that comes back to the same round.
+  Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
+  the board sent you to, that comes back to the same round.
+- **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
+  330 points, so the question's head, the picks and Next chat step aside until it closes, and the
+  card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
+  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it.
 - **Android's Back** closes the picture or page first, then lowers the phone's question, then
   closes the chat, and only then leaves the board.
 - **The lists keep the big area.** While the review, READY, a project, a log or the pad is open the
@@ -367,7 +372,10 @@ on the page record as `screen_board`.
   and a reload. 390×844 by tapping: the bar, the sheet, SEND, Full chat and back. Each case writes
   its shots to `packages/app/test-results/`.
 - Chat beside the question, on a device (a web page cannot show these): tap the chat's message box
-  with the soft keyboard up, the box stays visible above it and the question does not jump; open a
+  with the soft keyboard up, the box stays visible above it and the question does not jump; tap
+  "Or your own words" and type, on the phone and on a tablet both ways up: the question and the
+  whole box show right above the keyboard with no empty strip, and the keys are back once it
+  closes; with the phone's question down, only its bar shows down to the screen's edge; open a
   picture, press Mark up, draw and press Done, the editor stays in the chat's half and the picture
   lands in the message box; on Android press Back step by step.
 - Scene, e2e: two cases in the same spec. At 1180×820: switch on, the page goes live, a mouse pan

@@ -1093,6 +1093,9 @@ test.describe("the chat beside its question, phone width", () => {
       await expect(page.getByTestId("board-screen")).toHaveCount(0);
       const back = page.getByTestId("workspace-back-to-board").filter({ visible: true });
       await expect(back).toBeVisible({ timeout: 30_000 });
+      // Two icons, no words: the header's width is for the chat's title.
+      await expect(back).toHaveText("");
+      expect((await boxOf(back)).width).toBeLessThan(64);
       await shootTo(page, "phone-390x844-full-chat");
       await back.tap();
       await expectInvoicesChat(side);

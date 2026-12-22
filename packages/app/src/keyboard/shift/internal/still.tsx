@@ -1,6 +1,17 @@
-import { useMemo, type ReactNode } from "react";
-import Animated, { useAnimatedStyle, useSharedValue } from "react-native-reanimated";
+import { useMemo, useState, type ReactNode } from "react";
+import Animated, {
+  useAnimatedReaction,
+  useAnimatedStyle,
+  useSharedValue,
+} from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { KeyboardShiftContext, KeyboardTargetShiftContext, useKeyboardShift } from "./context";
+import { resolveKeyboardLift } from "./policy";
+
+function roomOver(shift: number, below: number): number {
+  "worklet";
+  return resolveKeyboardLift({ shift, enabled: true, bottomClearance: below, keyboardGap: 0 });
+}
 
 /**
  * A region that ignores the keyboard because the layout around it already shrinks for it
@@ -31,9 +42,20 @@ export function KeyboardStillRegion({ children }: { children: ReactNode }) {
  */
 export function KeyboardRoom({ below }: { below: number }) {
   const { layoutShift } = useKeyboardShift();
-  const room = useAnimatedStyle(
-    () => ({ height: Math.max(0, layoutShift.value - below) }),
+  const room = useAnimatedStyle(() => ({ height: roomOver(layoutShift.value, below) }), [below]);
+  return <Animated.View style={room} />;
+}
+
+/** The keyboard takes room from a block that ends in `KeyboardRoom`, given the same `below`. */
+export function useKeyboardIsOver(below: number): boolean {
+  const { layoutShift } = useKeyboardShift();
+  const [isOver, setIsOver] = useState(false);
+  useAnimatedReaction(
+    () => roomOver(layoutShift.value, below) > 0,
+    (now, before) => {
+      if (now !== before) scheduleOnRN(setIsOver, now);
+    },
     [below],
   );
-  return <Animated.View style={room} />;
+  return isOver;
 }

@@ -7,6 +7,7 @@ import { FormTextInput } from "@/components/ui/form-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
+import { useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
@@ -34,6 +35,8 @@ export function BoardQuestionCard({
   const answered = isQuestionAnswered(answer);
   // Typing keeps the card open until Set, Enter or the pick key, as on Needs you.
   const [editing, setEditing] = useState(!answered);
+  const folded = answered && !editing;
+  const field = useAnswerField(!folded);
   const files = answer?.files ?? NO_FILES;
   const save = useCallback(
     (next: Omit<AgentQuestionAnswer, "updatedAt">) =>
@@ -68,7 +71,7 @@ export function BoardQuestionCard({
   const tag = question.label ?? "?";
   const testId = `board-question-${question.id}`;
 
-  if (answered && !editing) {
+  if (folded) {
     return (
       <FoldedCard
         question={question}
@@ -81,7 +84,12 @@ export function BoardQuestionCard({
   }
 
   return (
-    <View style={[styles.card, isCompact ? styles.cardCompact : null]} testID={testId}>
+    <View
+      ref={field.card}
+      style={[styles.card, isCompact ? styles.cardCompact : null]}
+      testID={testId}
+      collapsable={false}
+    >
       <View style={styles.head}>
         <Text style={styles.tag}>{tag}</Text>
         <Text style={[styles.title, isCompact ? styles.titleCompact : null]}>{question.title}</Text>
@@ -97,7 +105,11 @@ export function BoardQuestionCard({
           </Text>
         </View>
       ) : null}
-      <View style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}>
+      <View
+        ref={field.row}
+        style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}
+        collapsable={false}
+      >
         {question.pick ? (
           <Key
             label={t("board.takePick")}
@@ -114,6 +126,8 @@ export function BoardQuestionCard({
             initialValue={fieldText}
             onChangeText={handleChangeText}
             onSubmitEditing={handleSet}
+            onFocus={field.onFocus}
+            onBlur={field.onBlur}
             placeholder={t("board.ownWords")}
             returnKeyType="done"
             size="md"

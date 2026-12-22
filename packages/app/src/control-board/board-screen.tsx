@@ -44,6 +44,7 @@ import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-
 import { useSessionStore } from "@/stores/session-store";
 import { buildHostRootRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { AlertEdge, useBoardAlert, WashLayer } from "./alert-view";
+import { AnswerScrollView, useTypingInLittleRoom } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -500,11 +501,13 @@ function BoardContent(): ReactElement {
           topInset={insets.top}
           bottomInset={insets.bottom}
         >
-          <SheetQuestion>{big}</SheetQuestion>
-          <Panel style={[styles.sheetBar, { paddingBottom: 8 + insets.bottom }]}>
-            {newChatKey}
-            {sendKey}
-          </Panel>
+          <SheetQuestion bottomInset={insets.bottom}>
+            {big}
+            <Panel style={[styles.sheetBar, { paddingBottom: 8 + insets.bottom }]}>
+              {newChatKey}
+              {sendKey}
+            </Panel>
+          </SheetQuestion>
         </BoardChatPhone>
         {overlays}
       </View>
@@ -1057,77 +1060,82 @@ function RoundView({
       onOpenChat={chatOpen ? null : handleOpenChat}
     />
   );
+  // Beside or under its chat the keyboard leaves about 330 points: while he types they all go to
+  // the card. The chat's own head still names it, and everything is back with the keyboard down.
+  // The phone's question scrolls as one page, so nothing has to go there.
+  const typingInLittleRoom = useTypingInLittleRoom();
+  const onlyCards = !phone && typingInLittleRoom;
 
   return (
     <View style={phone ? null : styles.flex} testID={`board-chat-${chat.workspaceId}`}>
-      <View
-        ref={headRef}
-        onLayout={handleHeadLayout}
-        style={[styles.head, phone ? styles.headPhone : null]}
-      >
-        <View style={styles.headText}>
-          <View style={styles.crumb}>
-            <ProjectLink
-              serverId={chat.serverId}
-              projectId={chat.projectId}
-              name={chat.projectName}
-              textStyle={[styles.crumbText, phone ? styles.crumbTextPhone : null]}
-              testID="board-crumb-project"
-            />
-            <Text
-              style={[styles.crumbText, styles.crumbTitle, phone ? styles.crumbTextPhone : null]}
-            >
-              {chat.title}
-            </Text>
-            <HostChip label={hostLabel} />
-          </View>
-          {questions.length > 0 ? (
-            <View style={styles.meta}>
-              <Text style={styles.metaText}>
-                {t("board.questions", { count: questions.length })}
-                {answeredCount > 0 ? (
-                  <Text style={styles.metaAnswered}>
-                    {`  ·  ${t("board.answered", { count: answeredCount })}`}
-                  </Text>
-                ) : null}
+      {onlyCards ? null : (
+        <View
+          ref={headRef}
+          onLayout={handleHeadLayout}
+          style={[styles.head, phone ? styles.headPhone : null]}
+        >
+          <View style={styles.headText}>
+            <View style={styles.crumb}>
+              <ProjectLink
+                serverId={chat.serverId}
+                projectId={chat.projectId}
+                name={chat.projectName}
+                textStyle={[styles.crumbText, phone ? styles.crumbTextPhone : null]}
+                testID="board-crumb-project"
+              />
+              <Text
+                style={[styles.crumbText, styles.crumbTitle, phone ? styles.crumbTextPhone : null]}
+              >
+                {chat.title}
               </Text>
-              <QuestionLamps chat={chat} answerFor={answerFor} />
+              <HostChip label={hostLabel} />
             </View>
-          ) : null}
-        </View>
-        <View style={[styles.headSide, phone ? styles.headSidePhone : null]}>
-          <View style={styles.waitBox}>
-            <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
-            <WaitTimer since={chat.waitingSince} large={!phone} />
+            {questions.length > 0 ? (
+              <View style={styles.meta}>
+                <Text style={styles.metaText}>
+                  {t("board.questions", { count: questions.length })}
+                  {answeredCount > 0 ? (
+                    <Text style={styles.metaAnswered}>
+                      {`  ·  ${t("board.answered", { count: answeredCount })}`}
+                    </Text>
+                  ) : null}
+                </Text>
+                <QuestionLamps chat={chat} answerFor={answerFor} />
+              </View>
+            ) : null}
           </View>
-          {chatOpen ? null : (
-            <Key
-              label={t("board.openChat")}
-              small
-              onPress={handleOpenChat}
-              testID="board-open-chat"
-            />
-          )}
+          <View style={[styles.headSide, phone ? styles.headSidePhone : null]}>
+            <View style={styles.waitBox}>
+              <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
+              <WaitTimer since={chat.waitingSince} large={!phone} />
+            </View>
+            {chatOpen ? null : (
+              <Key
+                label={t("board.openChat")}
+                small
+                onPress={handleOpenChat}
+                testID="board-open-chat"
+              />
+            )}
+          </View>
         </View>
-      </View>
+      )}
       {phone ? (
         <View style={styles.bodyPhone}>{body}</View>
       ) : (
-        <ScrollView
-          style={styles.body}
-          contentContainerStyle={styles.bodyContent}
-          keyboardShouldPersistTaps="handled"
-        >
+        <AnswerScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
           {body}
-        </ScrollView>
+        </AnswerScrollView>
       )}
-      <RoundFoot
-        phone={phone}
-        chat={chat}
-        chats={chats}
-        hasQuestions={questions.length > 0}
-        answerFor={answerFor}
-      />
+      {onlyCards ? null : (
+        <RoundFoot
+          phone={phone}
+          chat={chat}
+          chats={chats}
+          hasQuestions={questions.length > 0}
+          answerFor={answerFor}
+        />
+      )}
     </View>
   );
 }

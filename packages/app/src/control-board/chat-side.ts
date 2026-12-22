@@ -42,6 +42,31 @@ export function settleQuestionSheet(input: {
   return input.height > (input.barHeight + input.fullHeight) / 2;
 }
 
+/**
+ * What the phone's bar of keys under the question leaves for the keyboard to fill before it reaches
+ * the question. The bar's height includes the bottom safe area, which the keyboard's own does not.
+ */
+export function sheetBarClearance(barHeight: number, bottomInset: number): number {
+  return Math.max(0, barHeight - bottomInset);
+}
+
+/** Around the card typed in, so its border and the box's ring show too. */
+const TYPING_GAP = 8;
+
+/**
+ * Where the question scrolls to while an answer is typed: its card from the top, or, when that is
+ * more than the keyboard leaves, the whole answer box with as much of the card as fits over it.
+ */
+export function typingScrollTop(input: {
+  cardTop: number;
+  boxBottom: number;
+  viewHeight: number;
+}): number {
+  const cardFromTop = input.cardTop - TYPING_GAP;
+  const boxAtBottom = input.boxBottom + TYPING_GAP - input.viewHeight;
+  return Math.max(0, cardFromTop, boxAtBottom);
+}
+
 /** The chat on the chat side: enough to show it after it stopped waiting. */
 export interface BoardChatTarget {
   /** `serverId:workspaceId`, as on every board row. */

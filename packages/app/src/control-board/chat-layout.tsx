@@ -7,7 +7,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Keyboard, ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
+import { Keyboard, Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
@@ -17,11 +17,13 @@ import { ResizeHandle } from "@/components/resize-handle";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import { AnswerScrollView, AnswerTypingArea } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import {
   BOARD_CHAT_LAYOUT,
   clampChatShare,
   settleQuestionSheet,
+  sheetBarClearance,
   type BoardChatTarget,
 } from "./chat-side";
 import { BoardChatSide } from "./chat-side-view";
@@ -60,15 +62,16 @@ export function BoardChatSplit({
   /** What the board draws under the split, down to the safe area; the keyboard may cover it. */
   belowHeight: number;
 }): ReactElement {
+  const question = <AnswerTypingArea below={belowHeight}>{children}</AnswerTypingArea>;
   return (
     <View style={styles.flex}>
       {tall ? (
         <TallSplit target={target} onHeadBottom={onHeadBottom}>
-          {children}
+          {question}
         </TallSplit>
       ) : (
         <View style={styles.wide}>
-          <View style={styles.wideQuestion}>{children}</View>
+          <View style={styles.wideQuestion}>{question}</View>
           <Panel style={[styles.chatPanel, styles.wideChat]}>
             <BoardChatSide
               key={mountKey(target)}
@@ -202,6 +205,11 @@ export function BoardChatPhone({
     [barHeight, dragFrom, fullHeight, settle, sheetHeight],
   );
   const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }));
+  // Down, the bottom safe area would show the question's top edge under the bar.
+  const questionStyle = useAnimatedStyle(
+    () => ({ opacity: sheetHeight.value > barHeight ? 1 : 0 }),
+    [barHeight],
+  );
   const accessibilityState = useMemo(() => ({ expanded: raised }), [raised]);
 
   return (
@@ -237,15 +245,19 @@ export function BoardChatPhone({
             </PressHighlight>
           </View>
         </GestureDetector>
-        <View
-          style={inlineUnistylesStyle({ height: Math.max(0, fullHeight - phoneBarHeight) })}
+        <Animated.View
+          style={[
+            styles.sheetQuestion,
+            inlineUnistylesStyle({ height: Math.max(0, fullHeight - phoneBarHeight) }),
+            questionStyle,
+          ]}
           accessibilityElementsHidden={!raised}
           importantForAccessibility={raised ? "auto" : "no-hide-descendants"}
           aria-hidden={!raised}
           testID="board-chat-question-sheet"
         >
           {children}
-        </View>
+        </Animated.View>
       </Animated.View>
     </View>
   );
@@ -275,19 +287,32 @@ function BarWords({
   );
 }
 
-/** The question inside the phone's sheet: it scrolls, and gives way to its own keyboard. */
-export function SheetQuestion({ children }: { children: ReactNode }): ReactElement {
+/**
+ * The question inside the phone's sheet: it scrolls, and gives way to its own keyboard. The
+ * keyboard covers the bar of keys under it first.
+ */
+export function SheetQuestion({
+  bottomInset,
+  children: [question, bar],
+}: {
+  bottomInset: number;
+  /** The question, then the bar of keys, which pads itself for the bottom safe area. */
+  children: [ReactElement, ReactElement];
+}): ReactElement {
+  const [barHeight, setBarHeight] = useState(0);
+  const handleBarLayout = useCallback(
+    (event: LayoutChangeEvent) => setBarHeight(event.nativeEvent.layout.height),
+    [],
+  );
+  const below = sheetBarClearance(barHeight, bottomInset);
   return (
-    <>
-      <ScrollView
-        style={styles.flex}
-        contentContainerStyle={styles.sheetContent}
-        keyboardShouldPersistTaps="handled"
-      >
-        {children}
-      </ScrollView>
-      <KeyboardRoom below={0} />
-    </>
+    <AnswerTypingArea below={below}>
+      <AnswerScrollView style={styles.flex} contentContainerStyle={styles.sheetContent}>
+        {question}
+      </AnswerScrollView>
+      <KeyboardRoom below={below} />
+      <View onLayout={handleBarLayout}>{bar}</View>
+    </AnswerTypingArea>
   );
 }
 
@@ -363,7 +388,7 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     borderTopWidth: 1,
     borderTopColor: "#34353d",
-    backgroundColor: BOARD.background,
+    backgroundColor: BOARD.panelFace,
     boxShadow: "0 -6px 18px rgba(0,0,0,0.5)",
   },
   bar: {
@@ -393,6 +418,9 @@ const styles = StyleSheet.create({
   barText: {
     color: BOARD.muted,
     fontSize: 13,
+  },
+  sheetQuestion: {
+    backgroundColor: BOARD.background,
   },
   sheetContent: {
     paddingTop: 10,
