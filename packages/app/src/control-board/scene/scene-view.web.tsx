@@ -41,7 +41,7 @@ export function SceneView({ sendRef, onMessage }: SceneViewProps) {
         const loaded = await loadSceneHtml();
         if (!cancelled) setHtml(loaded);
       } catch {
-        // Leaves the still in place; the next mount tries again.
+        // Leaves the street's window dark; the next mount tries again.
       }
     }
     void load();
@@ -74,6 +74,8 @@ export function SceneView({ sendRef, onMessage }: SceneViewProps) {
     <iframe
       ref={iframeRef}
       title=""
+      tabIndex={-1}
+      aria-hidden
       data-testid="board-scene-frame"
       sandbox="allow-scripts"
       srcDoc={html}
