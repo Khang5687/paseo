@@ -428,6 +428,7 @@ function startIosRun({ sha, id, ahead = false }) {
     { cwd: root, encoding: "utf8" },
   );
   if (dispatch.status === 0) return null;
+  if (ahead) spawnSync("gh", dropIosBranch(id));
   return dispatchFailureReason(`${dispatch.stderr ?? ""}${dispatch.error ?? ""}`, IOS_IPA_WORKFLOW);
 }
 
