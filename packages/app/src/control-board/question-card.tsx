@@ -266,21 +266,24 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 19,
     lineHeight: 27,
   },
+  // Where the card is narrow (the chat open beside it) the field and Set take their own line.
   answerRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "flex-start",
     gap: 10,
     marginTop: 12,
   },
   answerRowCompact: {
-    flexWrap: "wrap",
     marginTop: 10,
   },
   takeCompact: {
     flexBasis: "100%",
   },
   field: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 220,
     minWidth: 0,
     height: 56,
     borderWidth: 1,
@@ -290,6 +293,7 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
   },
   fieldCompact: {
+    flexBasis: 0,
     height: 48,
   },
   fieldText: {

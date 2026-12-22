@@ -2,15 +2,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { deleteAttachments } from "@/attachments/service";
 import type { AttachmentMetadata } from "@/attachments/types";
-import { carryPinNumber } from "@/composer/photo-editor/pin-numbers";
-import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
+import type { PhotoEditorDictation } from "@/composer/photo-editor/types";
 import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
 import {
   useHostRuntimeAgentDirectoryStatus,
   useHostRuntimeClient,
   useHostRuntimeIsConnected,
 } from "@/runtime/host-runtime";
-import { rememberMarkedPhoto } from "./store";
 
 // What the chat's Mark up (host.tsx) and the board pad (pad.tsx) share around the photo editor.
 
@@ -69,10 +67,4 @@ export function useEditorDictation(serverId: string, agentId: string): PhotoEdit
   const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
   const ready = useIsDictationReady({ serverId, isConnected, agentDirectoryStatus });
   return useMemo(() => ({ client, agentId, ready }), [agentId, client, ready]);
-}
-
-/** Keeps what an edit numbered, for a later edit of the same photo and for the checklist. */
-export function keepEdit(result: PhotoEditResult): void {
-  carryPinNumber({ to: result.photo.id, next: result.nextNumber });
-  rememberMarkedPhoto({ photo: result.photo, numbered: result.numbered, marked: result.marked });
 }

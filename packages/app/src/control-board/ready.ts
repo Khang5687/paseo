@@ -109,6 +109,17 @@ export function lastReplyText(entries: readonly TimelineEntryInput[]): string | 
   return null;
 }
 
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\((?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))*))[^)]*\)/g;
+
+/** A reply for the READY row's plain text: a picture reads as its name, not as Markdown. */
+export function plainReplyText(reply: string): string {
+  return reply.replace(
+    MARKDOWN_IMAGE,
+    (whole, name: string, quotedSource?: string, source?: string) =>
+      name.trim() || (quotedSource ?? source)?.split(/[\\/]/).pop() || whole,
+  );
+}
+
 /** True when a reply shows a picture, so the READY row lights Mark up (the mark-up pad). */
 export function replyHasPicture(reply: string): boolean {
   return prepareMarkdownSource(reply).images.length > 0;

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { ACCESS_PERMISSION_PRESETS, type AccessInvitationRequest } from "@getpaseo/protocol/access";
 import { composeInviteLinks } from "@getpaseo/protocol/invite-links";
+import { DaemonRpcError } from "@getpaseo/client";
 import {
   INVITE_EXPIRES_IN_MS,
+  inviteAccountErrorOf,
   openInviteForm,
   type InviteEndpoints,
   type InviteFormModel,
@@ -311,6 +313,51 @@ describe("loading", () => {
     harness.model.applyEndpoints(EVERYTHING);
     harness.model.applyCurrentAccount(null);
     expect(harness.model.getState()).toMatchObject({ loading: true, canSubmit: false });
+  });
+
+  it("shows why instead of spinning when this connection has no account", async () => {
+    const harness = openForm({ currentAccountId: null, endpoints: null });
+    harness.model.applyAccountError(
+      inviteAccountErrorOf(
+        new DaemonRpcError({
+          requestId: "req_1",
+          requestType: "access.status.get.request",
+          code: "permission_denied",
+          error: "Authenticated daemon account is required",
+        }),
+      ),
+    );
+    expect(harness.model.getState()).toMatchObject({
+      loading: false,
+      accountError: { kind: "noAccount" },
+      canSubmit: false,
+    });
+    // The host refuses every invite from such a connection, so someone else is blocked too.
+    harness.model.setAudience("other");
+    harness.model.setName("Sam");
+    harness.model.applyEndpoints(EVERYTHING);
+    expect(harness.model.getState()).toMatchObject({
+      accountError: { kind: "noAccount" },
+      canSubmit: false,
+    });
+    await harness.model.submit();
+    expect(harness.requests).toEqual([]);
+
+    harness.model.applyAccountError(null);
+    expect(harness.model.getState()).toMatchObject({ accountError: null, canSubmit: true });
+  });
+
+  it("keeps the host's words for any other failure and blocks only My device", () => {
+    const harness = openForm({ currentAccountId: null });
+    harness.model.applyAccountError(inviteAccountErrorOf(new Error("Host disconnected")));
+    expect(harness.model.getState()).toMatchObject({
+      loading: false,
+      accountError: { kind: "failed", message: "Host disconnected" },
+      canSubmit: false,
+    });
+    harness.model.setAudience("other");
+    harness.model.setName("Sam");
+    expect(harness.model.getState()).toMatchObject({ accountError: null, canSubmit: true });
   });
 
   it("does not need to know who is signed in to invite someone else", () => {

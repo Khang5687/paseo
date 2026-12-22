@@ -5,6 +5,7 @@ import {
   createReadyActions,
   lastReplyText,
   listReadyChats,
+  plainReplyText,
   replyHasPicture,
   type ReadyChat,
 } from "./ready";
@@ -176,6 +177,18 @@ describe("READY", () => {
       ]),
     ).toBe("Done: yes\nAll green.");
     expect(lastReplyText([{ item: { type: "tool_call" } }])).toBeNull();
+  });
+
+  it("names a reply's pictures instead of showing their Markdown", () => {
+    expect(plainReplyText("Done.\n\n![Login page](/tmp/shots/login.png)\n\nNext?")).toBe(
+      "Done.\n\nLogin page\n\nNext?",
+    );
+    expect(plainReplyText("![](/tmp/shots/login.png) and ![a](</tmp/my shot.png>)")).toBe(
+      "login.png and a",
+    );
+    expect(plainReplyText('![Login (new)](/tmp/a(1).png "After"), ok')).toBe("Login (new), ok");
+    // Links and everything else stay as written.
+    expect(plainReplyText("See [the shot](/tmp/shot.png)!")).toBe("See [the shot](/tmp/shot.png)!");
   });
 
   it("lights Mark up only for a reply that shows a picture", () => {

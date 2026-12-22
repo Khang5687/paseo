@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useMarkdownSource } from "@/components/markdown/images";
 import { resolveSendNowBehavior } from "@/composer/input/state";
-import { firstPinNumber } from "@/composer/photo-editor/pin-numbers";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditResult } from "@/composer/photo-editor/types";
 import { useToast } from "@/contexts/toast-context";
@@ -12,8 +11,9 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { makeBlankPage } from "@/markup/blank-page";
 import { copyImageForMarkUp } from "@/markup/copy-image";
 import { sendMarkedPicture } from "@/markup/deliver";
-import { keepEdit, useEditorDictation, useEditorPhoto } from "@/markup/editor-parts";
+import { useEditorDictation, useEditorPhoto } from "@/markup/editor-parts";
 import { askShowMe } from "@/markup/show-me";
+import { rememberMarkedPhoto } from "@/markup/store";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { Key } from "./keycap";
@@ -109,7 +109,7 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
   );
   const handleSaved = useCallback(
     (result: PhotoEditResult) => {
-      keepEdit(result);
+      rememberMarkedPhoto({ ...result, sketch: blank });
       showRound();
       const chat = { serverId: pad.serverId, agentId: pad.agentId };
       sendMarkedPicture(chat, result, resolveSendNowBehavior(settings)).then(
@@ -120,7 +120,7 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
         },
       );
     },
-    [pad.agentId, pad.serverId, pad.title, settings, t, toast],
+    [blank, pad.agentId, pad.serverId, pad.title, settings, t, toast],
   );
   const handleSaveFailed = useCallback((message: string) => toast.error(message), [toast]);
   const title = t("markup.padTitle", { title: pad.title });
@@ -143,16 +143,17 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
       </View>
     );
   }
+  // A phone's top bar has room for the chat's name or the words around it, not both.
   return (
     <View style={phone ? null : styles.pad} testID="board-pad">
       <PhotoEditor
         metadata={photo}
-        title={title}
+        title={phone ? pad.title : title}
         presentation={phone ? "modal" : "inline"}
         cancelLabel={t("board.close")}
-        doneLabel={t("markup.sendToAgent")}
+        doneLabel={phone ? t("board.send") : t("markup.sendToAgent")}
         extraAction={blankAction}
-        firstNumber={firstPinNumber(photo.id)}
+        firstNumber={1}
         dictation={dictation}
         onCancel={showRound}
         onSaved={handleSaved}

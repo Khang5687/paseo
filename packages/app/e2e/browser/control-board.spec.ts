@@ -755,6 +755,13 @@ async function openChatSide(page: Page, chat: MockAgentWorkspace, tap: boolean):
   return side;
 }
 
+/** The invoices chat fills the chat side: its own first message shows there. */
+async function expectInvoicesChat(side: Locator): Promise<void> {
+  await expect(side.getByTestId("user-message").first()).toContainText("Plan Invoices.", {
+    timeout: 30_000,
+  });
+}
+
 async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error("Expected the element to have a box");
@@ -801,6 +808,8 @@ test.describe("the chat beside its question, iPad on its side", () => {
       await expect(loginBig.getByTestId("board-question-Q901-answered")).toBeVisible();
       await expect(picture).toBeVisible();
       await shootTo(page, "side-1180x820-picture");
+      // With a mouse the picture's keys show only while it is over the picture.
+      await picture.hover();
       await page.getByTestId("attachment-lightbox-close").click();
       await expect(picture).toHaveCount(0);
 
@@ -819,10 +828,7 @@ test.describe("the chat beside its question, iPad on its side", () => {
       // Next chat takes both sides along.
       await page.getByTestId("board-next-chat").click();
       await expect(page.getByTestId(`board-chat-${invoices.workspaceId}`)).toBeVisible();
-      await expect(side.getByTestId("board-chat-side-title")).toHaveText("Invoices");
-      await expect(side.getByTestId("user-message")).toContainText("Plan Invoices.", {
-        timeout: 30_000,
-      });
+      await expectInvoicesChat(side);
 
       // Its own composer answers it. The chat stays, unread, until Mark read.
       const composer = side.getByRole("textbox", { name: "Message agent..." });
@@ -833,7 +839,7 @@ test.describe("the chat beside its question, iPad on its side", () => {
       ).toBeVisible({ timeout: 30_000 });
       const held = page.getByTestId(`board-held-${invoices.workspaceId}`);
       await expect(held).toContainText("This chat finished.", { timeout: 30_000 });
-      await expect(side.getByTestId("board-chat-side-title")).toHaveText("Invoices");
+      await expectInvoicesChat(side);
       await shootTo(page, "side-1180x820-held");
       await held.getByTestId("board-held-mark-read").click();
       await expect(held).toContainText("This chat waits on nothing.", { timeout: 30_000 });
@@ -883,9 +889,7 @@ test.describe("the chat beside its question, iPad on its side", () => {
       await shootTo(page, "full-1180x820-back-to-board");
       await back.click();
 
-      await expect(side.getByTestId("board-chat-side-title")).toHaveText("Invoices", {
-        timeout: 30_000,
-      });
+      await expectInvoicesChat(side);
       await expect(page.getByTestId(`board-chat-${round.invoices.workspaceId}`)).toBeVisible();
       await expect(side.getByRole("textbox", { name: "Message agent..." })).toHaveValue(
         "half a message",
@@ -1001,7 +1005,7 @@ test.describe("the chat beside its question, phone width", () => {
       await bar.tap();
       await page.getByTestId("board-next-chat").tap();
       await expect(page.getByTestId(`board-chat-${invoices.workspaceId}`)).toBeVisible();
-      await expect(side.getByTestId("board-chat-side-title")).toHaveText("Invoices");
+      await expectInvoicesChat(side);
 
       // SEND keeps its place under the question.
       await expect(page.getByTestId("board-send-review")).toContainText("1 answer");
@@ -1016,9 +1020,7 @@ test.describe("the chat beside its question, phone width", () => {
       await expect(back).toBeVisible({ timeout: 30_000 });
       await shootTo(page, "phone-390x844-full-chat");
       await back.tap();
-      await expect(side.getByTestId("board-chat-side-title")).toHaveText("Invoices", {
-        timeout: 30_000,
-      });
+      await expectInvoicesChat(side);
       await side.getByTestId("board-chat-close").tap();
       await expect(side).toHaveCount(0);
       await expect(page.getByTestId(`board-chat-${invoices.workspaceId}`)).toBeVisible();

@@ -6,6 +6,7 @@ import {
   isAgentBusy,
   isAgentRunning,
   isAgentTurnRunning,
+  isAgentWaitingOnlyOnCommands,
 } from "./agent-state-bucket.js";
 import { countWaitingCommandTodos } from "./owner-todo-commands.js";
 
@@ -186,6 +187,34 @@ describe("deriveAgentStateBucket", () => {
       ]),
     ).toBe(2);
     expect(countWaitingCommandTodos(undefined)).toBe(0);
+  });
+
+  it("tells an agent that waits only on commands from one that asks a question or permission", () => {
+    expect(isAgentWaitingOnlyOnCommands({ status: "idle", waitingCommandCount: 2 })).toBe(true);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        openQuestionCount: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        pendingPermissionCount: 1,
+      }),
+    ).toBe(false);
+    expect(
+      isAgentWaitingOnlyOnCommands({
+        status: "idle",
+        waitingCommandCount: 1,
+        requiresAttention: true,
+        awaitingAnswer: true,
+      }),
+    ).toBe(false);
+    expect(isAgentWaitingOnlyOnCommands({ status: "running", waitingCommandCount: 1 })).toBe(false);
+    expect(isAgentWaitingOnlyOnCommands({ status: "idle" })).toBe(false);
   });
 
   it("keeps a settled agent that asks the user in needs_input while its background jobs run", () => {

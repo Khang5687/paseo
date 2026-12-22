@@ -12,19 +12,19 @@ import type { SidebarNavItem, SidebarPlace } from "@/sidebar-nav";
 import { sidebarNavItemIcon, sidebarNavItemLabel } from "@/sidebar-nav/item-presentation";
 import { settingsStyles } from "@/styles/settings";
 
-interface PhoneButtonsSheetState {
+interface SidebarNavButtonsSheetState {
   open: boolean;
   setOpen: (open: boolean) => void;
 }
 
-const usePhoneButtonsSheetStore = create<PhoneButtonsSheetState>()((set) => ({
+const useSidebarNavButtonsSheetStore = create<SidebarNavButtonsSheetState>()((set) => ({
   open: false,
   setOpen: (open) => set({ open }),
 }));
 
-/** Opens "Buttons to show", from the More sheet's row. */
-export function openPhoneButtonsSheet(): void {
-  usePhoneButtonsSheetStore.getState().setOpen(true);
+/** Opens "Buttons to show": the phone's More sheet row, or Choose shortcuts on a wide screen. */
+export function openSidebarNavButtonsSheet(): void {
+  useSidebarNavButtonsSheetStore.getState().setOpen(true);
 }
 
 /**
@@ -32,17 +32,19 @@ export function openPhoneButtonsSheet(): void {
  * click; swallowing it keeps that click off the sheet's rows. A tap must not arm this: its click
  * has already fired, so the swallow would eat the next tap instead.
  */
-export function openPhoneButtonsSheetFromLongPress(): void {
+export function openSidebarNavButtonsSheetFromLongPress(): void {
   swallowTouchRelease();
-  openPhoneButtonsSheet();
+  openSidebarNavButtonsSheet();
 }
 
 /**
- * Fork: the phone's "Buttons to show" sheet. It lists what the Plugins group and the More sheet
- * hold, each with a checkbox, so the phone's own items can be hidden without Settings. A phone
- * sheet renders outside the app's providers, so the owner passes the places and the command in.
+ * Fork: the "Buttons to show" sheet. It lists the places the owner passes in, each item with a
+ * checkbox, so shortcuts can be hidden without Settings: the phone's Plugins group and More sheet,
+ * or the wide sidebar's shortcuts. One sidebar layout is mounted at a time, so one store serves
+ * both. A phone sheet renders outside the app's providers, so the owner passes the places and the
+ * command in.
  */
-export function PhoneButtonsSheet({
+export function SidebarNavButtonsSheet({
   places,
   setVisible,
 }: {
@@ -50,8 +52,8 @@ export function PhoneButtonsSheet({
   setVisible: (place: SidebarPlace, item: SidebarNavItem, visible: boolean) => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const visible = usePhoneButtonsSheetStore((state) => state.open);
-  const setOpen = usePhoneButtonsSheetStore((state) => state.setOpen);
+  const visible = useSidebarNavButtonsSheetStore((state) => state.open);
+  const setOpen = useSidebarNavButtonsSheetStore((state) => state.setOpen);
   const handleClose = useCallback(() => setOpen(false), [setOpen]);
   const header = useMemo(() => ({ title: t("sidebar.navButtons.title") }), [t]);
   return (

@@ -31,6 +31,10 @@ navigator paints its own container under every screen.
   popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, status
   rings, overlays that cover other content, and fades. Several call sites append alpha hex to
   surface tokens or use them as text colors, so those tokens never carry alpha.
+- A fade that dissolves a page's own content into that page's background (the desktop sidebar's
+  top scroll edge) uses the page's canvas token, not its surface token. The surface color is
+  opaque, so over art it draws a dark band; the canvas color is transparent then, and the fade
+  draws nothing.
 
 Skin parameters such as the image, blur, and visibility live in the skins store, not in the
 Unistyles theme. `AppearanceStyleBoundary` remounts screens when its key tokens change, so a value

@@ -12,6 +12,7 @@ import type {
   McpToolIdentity,
 } from "@getpaseo/protocol/agent-types";
 import { timelineItemIdentity } from "@getpaseo/protocol/timeline-identity";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import type { AgentAttachment, AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { OverviewSummary } from "@/tool-calls/detail-level/overview/model";
@@ -382,6 +383,16 @@ export function upsertUserMessage(
 
 type UserMessagePresentationPolicy = "existing" | "incoming";
 
+/**
+ * The host appended the to-do Run results that waited in the composer to the owner's words
+ * (`features.runResultChips`), so the host's text says more than the local copy of the send.
+ */
+function hostAddedRunResults(existingText: string, incomingText: string): boolean {
+  if (existingText === incomingText) return false;
+  const { text, runs } = splitTodoRunResults(incomingText);
+  return runs.length > 0 && text.trimEnd() === existingText.trimEnd();
+}
+
 interface UserMessageProductionResult {
   items: StreamItem[];
   index: number;
@@ -435,6 +446,7 @@ function produceUserMessage(
   const fallback = presentationPolicy === "incoming" ? existing : incoming;
   const merged = createUserMessage({
     ...presentation,
+    text: hostAddedRunResults(existing.text, incoming.text) ? incoming.text : presentation.text,
     images: presentation.images ?? fallback.images,
     author: presentation.author ?? fallback.author,
     clientMessageId: incoming.clientMessageId ?? existing.clientMessageId,

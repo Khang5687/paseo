@@ -4,14 +4,15 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { deleteAttachments } from "@/attachments/service";
 import { useAndroidBack } from "@/components/picture-stage";
-import { firstPinNumber } from "@/composer/photo-editor/pin-numbers";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditResult } from "@/composer/photo-editor/types";
+import { MODAL_HANDOFF_MS } from "@/constants/modal-handoff";
 import { useToast } from "@/contexts/toast-context";
 import { copyImageForMarkUp } from "./copy-image";
 import { putInMessageBox } from "./deliver";
-import { keepEdit, useEditorDictation, useEditorPhoto } from "./editor-parts";
+import { useEditorDictation, useEditorPhoto } from "./editor-parts";
 import { closeMarkUp, useMarkUpSession, type MarkUpRequest } from "./session";
+import { rememberMarkedPhoto } from "./store";
 
 /**
  * The editor for an agent's picture marked in the chat (Mark up, Show me). One at the root of the
@@ -28,10 +29,6 @@ export function MarkUpHost({ stage = null }: { stage?: string | null }): ReactEl
     </View>
   );
 }
-
-// The lightbox fades out before the editor's modal comes in; iOS cannot show one modal while
-// another is still leaving.
-const MODAL_HANDOFF_MS = 350;
 
 function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | null {
   const { t } = useTranslation();
@@ -56,7 +53,7 @@ function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | 
   const dictation = useEditorDictation(serverId, agentId);
   const handleSaved = useCallback(
     (result: PhotoEditResult) => {
-      keepEdit(result);
+      rememberMarkedPhoto(result);
       close();
       putInMessageBox({ serverId, agentId }, result, t).then(
         () => toast.show(t("markup.inMessageBox")),
@@ -77,7 +74,7 @@ function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | 
       metadata={photo}
       title={request.title}
       presentation={staged ? "inline" : "modal"}
-      firstNumber={firstPinNumber(photo.id)}
+      firstNumber={1}
       dictation={dictation}
       onCancel={close}
       onSaved={handleSaved}

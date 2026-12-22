@@ -10,7 +10,8 @@ export type AttachmentLead =
 /** What tapping an attachment does. Images open in the viewer the attachment views own. */
 export type AttachmentOpen =
   | { type: "image"; metadata: AttachmentMetadata }
-  | { type: "call"; run: () => void };
+  // `opensModal`: what it opens is a modal, so it waits for the list to leave first.
+  | { type: "call"; run: () => void; opensModal?: boolean };
 
 /** What the summary counts an attachment as: images together, files by type, the rest by name. */
 export type AttachmentKind =
@@ -36,4 +37,6 @@ export interface AttachmentEntry {
   onRemove: (() => void) | null;
   removeLabel: string;
   testID?: string;
+  /** A chip that reports a failure, such as a run that did not end with exit 0, reads red. */
+  tone?: "danger";
 }

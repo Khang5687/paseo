@@ -1,0 +1,6 @@
+{
+  "pr": 399,
+  "title": "feat(app): show a chat beside its question on the control board",
+  "tests": ["packages/app/src/control-board/chat-side.test.ts"],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

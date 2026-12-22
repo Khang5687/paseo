@@ -12,7 +12,7 @@ import { PluginSidebarItem } from "@/plugins/sidebar-items";
 import { builtinSidebarNavIcon, builtinSidebarNavLabelKey } from "@/sidebar-nav";
 import type { PluginSidebarNavItem } from "@/sidebar-nav";
 import { useOpenSidebarUsage } from "@/usage";
-import { openPhoneButtonsSheetFromLongPress } from "./buttons-sheet";
+import { openSidebarNavButtonsSheetFromLongPress } from "@/components/sidebar/nav-buttons-sheet";
 
 /**
  * Fork: the phone's icon row. Usage (when it is on in the sidebar) and the plugin header items, one
@@ -40,7 +40,7 @@ export function PhoneIconRow({
         testID="sidebar-phone-icon-scroll"
       >
         <SidebarIconRowContext.Provider value>
-          <SidebarRowLongPressContext.Provider value={openPhoneButtonsSheetFromLongPress}>
+          <SidebarRowLongPressContext.Provider value={openSidebarNavButtonsSheetFromLongPress}>
             {showUsage ? <UsageIconButton /> : null}
             {items.map((item) => (
               <PluginSidebarItem

@@ -3,7 +3,7 @@ import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { MessageAuthor, MessagePreview, MessageSender } from "@/components/user-message";
 import { TodoRunOutput } from "@/components/user-message/todo-run-output";
-import { parseTodoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useUserMessageFiles } from "@/attachments/use-user-message-files";
 import type { AttachmentMetadata } from "@/attachments/types";
@@ -550,9 +550,16 @@ export const UserMessage = memo(function UserMessage({
   const { t } = useTranslation();
   const [isHovered, setIsHovered] = useState(false);
   const resolvedDisableOuterSpacing = useDisableOuterSpacing(disableOuterSpacing);
+  // To-do Run results the message carries (`ran C19, exit 0` and the end of the output) show
+  // folded under the owner's own words.
+  const { text: ownText, runs } = useMemo(() => splitTodoRunResults(message), [message]);
+  // Results never reorder inside a sent message, so the place names one.
+  const todoRuns = useMemo(
+    () => runs.map((run, place) => ({ run, id: `${itemId}:run:${place}` })),
+    [itemId, runs],
+  );
   const hasText = message.trim().length > 0;
-  // A to-do Run's `ran C19, exit 0` with the end of its output shows that output folded.
-  const todoRun = useMemo(() => parseTodoRunMessage(message), [message]);
+  const hasOwnText = ownText.trim().length > 0;
   const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
   const handleLightboxClose = useCallback(() => setLightboxMetadata(null), []);
   const lightboxSource = useMemo<ImageLightboxSource | null>(
@@ -681,16 +688,18 @@ export const UserMessage = memo(function UserMessage({
               serverId={serverId}
               availableWidth={attachmentLineWidth}
             />
-            {todoRun ? <TodoRunOutput itemId={itemId} run={todoRun} /> : null}
-            {hasText && !todoRun ? (
+            {hasOwnText ? (
               <AppearanceText
                 selectable
                 style={userMessageStylesheet.text}
                 dataSet={MESSAGE_TEXT_DATASET}
               >
-                {renderInlineRefChips(message, imagesByLabel, openInlineImage, findMark)}
+                {renderInlineRefChips(ownText, imagesByLabel, openInlineImage, findMark)}
               </AppearanceText>
             ) : null}
+            {todoRuns.map(({ run, id }) => (
+              <TodoRunOutput key={id} expansionId={id} run={run} />
+            ))}
           </MessagePreview>
         </View>
         <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />

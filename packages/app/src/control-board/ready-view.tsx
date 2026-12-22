@@ -26,6 +26,7 @@ import {
   createReadyActions,
   findChatAgentId,
   lastReplyText,
+  plainReplyText,
   listReadyChats,
   type ReadyChat,
 } from "./ready";
@@ -186,7 +187,7 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
         numberOfLines={expanded ? undefined : COLLAPSED_LINES}
         testID={`board-ready-text-${chat.workspaceId}`}
       >
-        {text}
+        {plainReplyText(text)}
       </Text>
       <Text style={styles.more}>{expanded ? t("board.showLess") : t("board.showMore")}</Text>
     </PressHighlight>
