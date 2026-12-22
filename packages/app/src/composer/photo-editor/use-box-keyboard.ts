@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Keyboard } from "react-native";
 import { KeyboardController, KeyboardEvents } from "react-native-keyboard-controller";
+import { closeKeyboard } from "@/components/ui/keyboard-dismiss";
 
 /** After the keyboard is gone, the views around the editor take a frame or two to grow back. */
 const GROW_BACK_MS = 100;
@@ -62,10 +62,4 @@ export function useBoxKeyboard(box: string | null): {
     gaveUpFocus.current = true;
   }, []);
   return { holding: open || lingering, onGaveUpFocus };
-}
-
-/** React Native blurs the input it knows is focused; the controller closes for any native input. */
-function closeKeyboard(): void {
-  Keyboard.dismiss();
-  void KeyboardController.dismiss();
 }
