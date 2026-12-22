@@ -78,6 +78,10 @@ For testing rules, see [testing.md](testing.md).
 
 iOS and Android run Hermes, which has no `Array.prototype.toSorted`. Types and web tests pass and the app throws on the phone, so `npm run lint` rejects it in the app and the packages it imports. Write `items.slice().sort(compare)`. `toReversed`, `toSpliced`, `with`, `findLast` and `findLastIndex` exist there.
 
+## Covering a parent on the phone
+
+Write `...StyleSheet.absoluteFill`. React Native 0.86 has no `StyleSheet.absoluteFillObject`; react-native-web and the Unistyles types still do. Spreading it passes types and web tests, and on iOS and Android the view gets no position or size, so `npm run lint` rejects it.
+
 ## Lucide icons
 
 Import one icon per statement from its file: `import Check from "lucide-react-native/icons/check"`. Import `LucideProvider` from `lucide-react-native/context`; the package does not export that path, so `patches/lucide-react-native+*.patch` adds it. The bare `lucide-react-native` barrel evaluates all 1,858 icons and puts them in the web entry chunk, so lint bans it (type imports such as `LucideIcon` are fine).
