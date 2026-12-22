@@ -167,7 +167,11 @@ export function TodoBlock({
         <Text style={styles.blockCount}>{todos.length}</Text>
       </View>
       {scrolls ? (
-        <ScrollView style={styles.blockScroll} contentContainerStyle={styles.blockRows}>
+        <ScrollView
+          style={styles.blockScroll}
+          contentContainerStyle={styles.blockRows}
+          keyboardShouldPersistTaps="handled"
+        >
           {rows}
         </ScrollView>
       ) : (

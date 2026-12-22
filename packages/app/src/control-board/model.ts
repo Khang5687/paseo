@@ -7,6 +7,7 @@ import {
 } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import type { SendFailure } from "./place-store";
 
 // The control board's model (docs/control-board.md). The board shows the chats Needs you lists
 // (`listNeedsYouChats`) and answers through the same answer store, so everything here is a view
@@ -123,6 +124,24 @@ export function nextChatKey(
 /** Every waiting chat holds all its answers: the board says so and SEND is the one key left. */
 export function allChatsAnswered(chats: readonly NeedsYouChat[], answerFor: AnswerFor): boolean {
   return chats.length > 0 && chats.every((chat) => isChatFullyAnswered(chat, answerFor));
+}
+
+/** The chat's answered questions, which SEND takes. */
+export function listAnsweredKeys(chat: NeedsYouChat, answerFor: AnswerFor): string[] {
+  return listBoardQuestions(chat)
+    .filter((entry) => isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)))
+    .map((entry) => entry.key);
+}
+
+/** The last SEND's failure for this chat, while a question it should have answered is open. */
+export function findSendFailure(
+  failures: Readonly<Record<string, SendFailure>>,
+  chat: NeedsYouChat,
+): SendFailure | null {
+  const failure = failures[chat.key];
+  const open =
+    failure && listBoardQuestions(chat).some(({ key }) => failure.questions.includes(key));
+  return open ? failure : null;
 }
 
 /** A reply that waits for SEND, as SEND counts it. */

@@ -90,3 +90,30 @@ export async function gateNextAgentMessage(page: Page) {
     },
   };
 }
+
+/** The daemon refuses the app's next message with `error`; the ones after it go through. */
+export async function refuseNextAgentMessage(page: Page, error: string): Promise<void> {
+  let refused = false;
+  await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const request = refused ? null : readSendRequest(message);
+      if (!request) {
+        server.send(message);
+        return;
+      }
+      refused = true;
+      const { requestId, agentId } = request;
+      ws.send(
+        JSON.stringify({
+          type: "session",
+          message: {
+            type: "send_agent_message_response",
+            payload: { requestId, agentId, accepted: false, error },
+          },
+        }),
+      );
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+}

@@ -7,18 +7,24 @@ import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
-import { sendEveryChat } from "@/needs-you/send-every-chat";
+import { readFailureReason, sendEveryChat } from "@/needs-you/send-every-chat";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
-import { takeOutBoardReply, type BoardReply } from "./place-store";
+import { listAnsweredKeys } from "./model";
+import {
+  setSendFailures,
+  takeOutBoardReply,
+  type BoardReply,
+  type SendFailure,
+} from "./place-store";
 
 // The board's one SEND (docs/control-board.md): the answers Needs you sends (`sendEveryChat`),
 // plus the replies typed on READY rows, each as a plain message to its chat. A chat that fails
-// keeps its answers or reply; the others still go.
+// keeps its answers or reply and says so on its card (`sendFailures`); the others still go.
 
 async function sendReply(reply: BoardReply, activeTurnBehavior: ActiveTurnBehavior) {
   const client = getHostRuntimeStore().getClient(reply.serverId);
-  if (!client) return false;
+  if (!client) throw new Error();
   await dispatchComposerAgentMessage({
     client,
     agentId: reply.agentId,
@@ -28,7 +34,6 @@ async function sendReply(reply: BoardReply, activeTurnBehavior: ActiveTurnBehavi
     activeTurnBehavior,
   });
   takeOutBoardReply(reply.key);
-  return true;
 }
 
 export function useBoardSend(answerFor: AnswerFor) {
@@ -41,20 +46,30 @@ export function useBoardSend(answerFor: AnswerFor) {
       recordTap("needs_you_answer");
       setSending(true);
       const activeTurnBehavior = resolveSendNowBehavior(settings);
+      const failures: Record<string, SendFailure> = {};
+      const fail = (chat: { key: string; title: string }, failure: SendFailure) => {
+        failures[chat.key] = failure;
+        toast.error(t("needsYou.sendFailed", { title: chat.title }));
+      };
+      setSendFailures({});
       try {
         const [answers, replyResults] = await Promise.all([
           sendEveryChat({
             chats,
             answerFor,
             activeTurnBehavior,
-            onFailed: (chat) => toast.error(t("needsYou.sendFailed", { title: chat.title })),
+            onFailed: (chat, reason) =>
+              fail(chat, { questions: listAnsweredKeys(chat, answerFor), reason }),
           }),
           Promise.all(
             replies.map((reply) =>
-              sendReply(reply, activeTurnBehavior).catch(() => {
-                toast.error(t("needsYou.sendFailed", { title: reply.title }));
-                return false;
-              }),
+              sendReply(reply, activeTurnBehavior).then(
+                () => true,
+                (error: unknown) => {
+                  fail(reply, { questions: [], reason: readFailureReason(error) });
+                  return false;
+                },
+              ),
             ),
           ),
         ]);
@@ -63,6 +78,7 @@ export function useBoardSend(answerFor: AnswerFor) {
         if (sentChats > 0) toast.show(t("needsYou.sent", { count: sentChats }));
         return answers;
       } finally {
+        setSendFailures(failures);
         setSending(false);
       }
     },

@@ -1,6 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { refuseNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { createSmallAssistantPng } from "../support/helpers/assistant-images";
 import { expect, test, type Page } from "../support/fixtures";
 import {
@@ -82,6 +83,22 @@ async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Pr
   await expect(big).toBeVisible();
   await expectNoKeyInKey(page);
   return big;
+}
+
+/** On a phone the big area is above the list: a tapped row has to bring him up to its chat. */
+async function expectRowTapScrollsUp(page: Page, { alpha, beta }: Seeded): Promise<void> {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Expected a viewport");
+  // Short enough that the list and the top of the page never show together.
+  await page.setViewportSize({ width: viewport.width, height: 560 });
+  const alphaBig = await focusChat(page, alpha, true);
+  const row = page.getByTestId(`board-next-${beta.workspaceId}`);
+  await row.scrollIntoViewIfNeeded();
+  await expect(alphaBig.getByTestId("board-crumb-project")).not.toBeInViewport();
+  await row.tap();
+  const betaBig = page.getByTestId(`board-chat-${beta.workspaceId}`);
+  await expect(betaBig.getByTestId("board-crumb-project")).toBeInViewport();
+  await page.setViewportSize(viewport);
 }
 
 async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean, shot: string) {
@@ -749,6 +766,7 @@ test.describe("phone width", () => {
       ).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath("board-pill.png") });
       await button.tap();
+      await expectRowTapScrollsUp(page, seeded);
       await answerAndSend(page, seeded, true, "board-phone");
       await page.getByTestId("board-back").tap();
       await expect(page.getByTestId("board-screen")).toHaveCount(0);
@@ -873,10 +891,21 @@ test.describe("the chat beside its question, iPad on its side", () => {
       expect(chat.width).toBeGreaterThan(question.width);
       await shootTo(page, "side-1180x820-open");
 
-      // A picture opens inside the chat's half; the question can be answered while it shows.
-      await side.getByRole("button", { name: PICTURE_ALT }).first().click();
+      // The note beside Next chat keeps its words whole, on a line of its own when it has to.
+      const note = page.getByText(/^\d+ other chats? waiting$/);
+      expect((await boxOf(note)).height).toBeLessThan(24);
+
+      // A picture opens inside the chat's half and lets go of the keyboard; the question can be
+      // answered while it shows.
+      const typing = loginBig.getByTestId("board-question-Q902-text");
+      await typing.focus();
+      await expect(typing).toBeFocused();
+      const pictureButton = side.getByRole("button", { name: PICTURE_ALT }).first();
+      // A finger leaves the cursor where it is; a mouse click takes it away by itself.
+      await pictureButton.evaluate((element: HTMLElement) => element.click());
       const picture = page.getByTestId("attachment-lightbox-canvas");
       await expect(picture).toBeVisible();
+      await expect(typing).not.toBeFocused();
       await expectInside(picture, side);
       await loginBig.getByTestId("board-question-Q902-text").fill("12 letters");
       await loginBig.getByTestId("board-question-Q901-pick").click();
@@ -940,6 +969,71 @@ test.describe("the chat beside its question, iPad on its side", () => {
       const sent = page.getByTestId("user-message").filter({ hasText: "Q901" });
       await expect(sent).toContainText("Q901 (Button color) yes: blue", { timeout: 30_000 });
       await expect(sent).toContainText("12 letters");
+    } finally {
+      await cleanChatRound(round);
+    }
+  });
+
+  test("a question answered elsewhere while he types keeps its box and his words", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const round = await seedChatRound("board-closed-");
+    try {
+      const { login } = round;
+      await openBoard(page, round.idle);
+      const side = await openChatSide(page, login, false);
+      const big = page.getByTestId(`board-chat-${login.workspaceId}`);
+      const box = big.getByTestId("board-question-Q902-text");
+      await box.click();
+      await box.pressSequentially("12 let");
+      await login.client.sendAgentMessage(login.agentId, "Q901 yes\nQ902 8 letters");
+      await expect(big.getByTestId("board-question-Q902-closed")).toContainText(
+        "Your words were not sent.",
+        { timeout: 30_000 },
+      );
+      await expect(big.getByTestId("board-question-Q901")).toHaveCount(0);
+      // The cursor never left: the next keys land in the same box, and nothing in the chat.
+      await expect(box).toBeFocused();
+      await page.keyboard.type("ters");
+      await expect(box).toHaveValue("12 letters");
+      await expect(side.getByRole("textbox", { name: "Message agent..." })).toHaveText("");
+      await shootTo(page, "closed-1180x820-kept");
+      await big.getByTestId("board-question-Q902-copy").click();
+      await expect(big.getByTestId("board-question-Q902-copy")).toContainText("Copied");
+      await big.getByTestId("board-question-Q902-close").click();
+      await expect(big).toHaveCount(0);
+      await expect(page.getByTestId(`board-held-${login.workspaceId}`)).toBeVisible();
+    } finally {
+      await cleanChatRound(round);
+    }
+  });
+
+  test("a chat SEND did not reach says so on its card, and the next SEND takes the same answers", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await refuseNextAgentMessage(page, "The disk is full");
+    const round = await seedChatRound("board-refused-");
+    try {
+      const { login } = round;
+      await openBoard(page, round.idle);
+      const big = await focusChat(page, login, false);
+      await big.getByTestId("board-question-Q901-pick").click();
+      await big.getByTestId("board-question-Q902-pick").click();
+      await page.getByTestId("board-send").click();
+      const note = page.getByTestId(`board-not-sent-${login.workspaceId}`);
+      await expect(note).toContainText("Not sent. Nothing is lost", { timeout: 30_000 });
+      await expect(note).toContainText("The disk is full");
+      await expect(big.getByTestId("board-question-Q902-answered")).toBeVisible();
+      await expect(page.getByTestId("board-send-review")).toContainText("2 answers");
+      // Answered, chat closed, another chat waits: the note beside the keys keeps its words whole.
+      const others = page.getByText("1 other chat waiting", { exact: true });
+      expect((await boxOf(others)).height).toBeLessThan(24);
+      await shootTo(page, "refused-1180x820");
+      await page.getByTestId("board-send").click();
+      await expect(note).toHaveCount(0);
+      await expect(big).toHaveCount(0, { timeout: 30_000 });
     } finally {
       await cleanChatRound(round);
     }
@@ -1078,12 +1172,19 @@ test.describe("the chat beside its question, phone width", () => {
       await bar.tap();
       await expect(bar).toContainText("Password rule");
       await bar.tap();
+      // Both answered: SEND is what is left, inside the pulled-up question.
+      await big.getByTestId("board-question-Q902-pick").tap();
+      await bar.tap();
+      await expect(bar).toContainText("Answered, tap SEND");
+      await expect(bar).toContainText("Pull up to send");
+      await shootTo(page, "phone-390x844-answered");
+      await bar.tap();
       await page.getByTestId("board-next-chat").tap();
       await expect(page.getByTestId(`board-chat-${invoices.workspaceId}`)).toBeVisible();
       await expectInvoicesChat(side);
 
       // SEND keeps its place under the question.
-      await expect(page.getByTestId("board-send-review")).toContainText("1 answer");
+      await expect(page.getByTestId("board-send-review")).toContainText("2 answers");
       await page.getByTestId("board-send").tap();
       await expect(page.getByTestId("board-send-review")).toHaveCount(0, { timeout: 30_000 });
 

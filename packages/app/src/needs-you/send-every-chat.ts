@@ -43,6 +43,11 @@ export function countAnswers(chats: readonly NeedsYouChat[], answerFor: AnswerFo
   return { total, answered };
 }
 
+/** Why a send failed, in the error's own words; null when it has none. */
+export function readFailureReason(error: unknown): string | null {
+  return (error instanceof Error && error.message.trim()) || null;
+}
+
 export interface SendEveryChatResult {
   /** Chats that got a message. */
   sentChats: number;
@@ -58,13 +63,17 @@ export async function sendEveryChat(input: {
   chats: readonly NeedsYouChat[];
   answerFor: AnswerFor;
   activeTurnBehavior: ActiveTurnBehavior;
-  onFailed: (chat: NeedsYouChat) => void;
+  /** The host is away, or it did not take the message; `reason` is the error's own words. */
+  onFailed: (chat: NeedsYouChat, reason: string | null) => void;
 }): Promise<SendEveryChatResult> {
   const runtime = getHostRuntimeStore();
   const results = await Promise.all(
     input.chats.map(async (chat): Promise<string[] | null> => {
       const client = runtime.getClient(chat.serverId);
-      if (!client) return null;
+      if (!client) {
+        if (countAnswers([chat], input.answerFor).answered > 0) input.onFailed(chat, null);
+        return null;
+      }
       try {
         const sent = await Promise.all(
           chat.questionGroups.map(async (group) => {
@@ -85,8 +94,8 @@ export async function sendEveryChat(input: {
         );
         const keys = sent.flat();
         return keys.length > 0 ? keys : null;
-      } catch {
-        input.onFailed(chat);
+      } catch (error) {
+        input.onFailed(chat, readFailureReason(error));
         return null;
       }
     }),

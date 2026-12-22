@@ -59,7 +59,8 @@ and answer without leaving the round. It is the app's own conversation and compo
 - **iPad upright:** the chat on top, the question under it, a handle between them. The split is
   kept on the device (`chat-split-store.ts`); neither half goes under a quarter.
 - **Phone:** the chat fills the screen, the question is a bar at the bottom naming the first card
-  still open. Tap it or pull it up to answer; SEND sits under the question there.
+  still open. Tap it or pull it up to answer; SEND sits under the question there, so once every card
+  has its answer the bar says "Answered, tap SEND" (`question-bar.ts`).
 
 Rules:
 
@@ -83,6 +84,11 @@ Rules:
 - **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
   the next one on screen, the chat's message box, and the next words land in the chat. Every key
   that takes an answer box away goes through `afterTyping` (`typing-gate.ts`).
+- **A question that closes while you type in it keeps its card.** It was answered on another device,
+  or its agent dropped it. The card says so, your words stay in the box with Copy my words, and it
+  goes when you press Close (`closed-question.ts`). Those words are never sent. While the cursor is
+  in a box, another device's half answer waits; when you leave the box, the words you typed there win.
+- **A picture opened in the chat's half closes the keyboard,** which would cover it.
 - **Android's Back** closes the picture or page first, then lowers the phone's question, then
   closes the chat, and only then leaves the board.
 - **The lists keep the big area.** While the review, READY, a project, a log or the pad is open the
@@ -320,6 +326,9 @@ from it.
   so a chat whose questions were all sent drops out and a skipped card stays. The hidden set prunes
   itself when the host closes the question. Send itself is Needs you's
   (`needs-you/send-every-chat.ts`): the same message per agent, the same toasts.
+- **A SEND that fails says so on the card.** The chat keeps its answers and shows "Not sent" with the
+  host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
+  The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
   cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
   the chat: board cards have no attach.
@@ -381,10 +390,11 @@ on the page record as `screen_board`.
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
   opens READY, Mark read removes the row, a project opens, its project page's Back returns to
   the same chat with the typed answer.
-- Chat beside the question, e2e: four describes in the same spec, each opening the chat with Open
+- Chat beside the question, e2e: the describes in the same spec, each opening the chat with Open
   chat. 1180×820: a picture, a file and the changes open in the chat's half while the question is
   answered, Next chat moves both sides, the chat's own composer answers, Mark read, Close, SEND;
-  Full chat and its Board key. 1920×1080: no empty band. 820×1180: the dragged split after Close
+  Full chat and its Board key; a question answered from another client while its box has the cursor;
+  a message the host refuses once. 1920×1080: no empty band. 820×1180: the dragged split after Close
   and a reload. 390×844 by tapping: the bar, the sheet, SEND, Full chat and back. Each case writes
   its shots to `packages/app/test-results/`.
 - Chat beside the question, on a device (a web page cannot show these): tap the chat's message box
@@ -393,7 +403,11 @@ on the page record as `screen_board`.
   whole box show right above the keyboard with no empty strip, and the keys are back once it
   closes; with the phone's question down, only its bar shows down to the screen's edge; open a
   picture, press Mark up, draw and press Done, the editor stays in the chat's half and the picture
-  lands in the message box; on Android press Back step by step.
+  lands in the message box; on Android press Back step by step. With the keyboard up in the message
+  box tap a picture: the keyboard goes at once. Type in an answer box and answer the same question
+  from another device: the keyboard stays up, the next letters land in the same box, and Close takes
+  the card away. On a tablet on its side with the chat open, the words beside Next chat stay whole.
+  Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
 - Scene, e2e: two cases in the same spec. At 1180×820: switch on, the page goes live, a mouse pan
   fills the touch number, Test 20 s fills the run line, then off and the shared flow. At 390×844 by
   tapping, the shared flow: switch on, live and cold, Back to the chat and Board again, live and

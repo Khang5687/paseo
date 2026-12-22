@@ -20,6 +20,7 @@ import {
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { afterTyping } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved } from "./parts";
@@ -141,7 +142,7 @@ export function ProjectLink({
   const viewKeyFor = useContext(ProjectLinksContext);
   const viewKey = viewKeyFor({ serverId, projectId });
   const handlePress = useCallback(() => {
-    if (viewKey) setBoardView({ kind: "project", viewKey });
+    if (viewKey) afterTyping(() => setBoardView({ kind: "project", viewKey }));
   }, [viewKey]);
   if (!name) return null;
   if (!viewKey) {

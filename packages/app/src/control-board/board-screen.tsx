@@ -15,7 +15,6 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-import type { TFunction } from "i18next";
 import { useIsFocused } from "expo-router/react-navigation";
 import { router, type Href } from "expo-router";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
@@ -61,6 +60,7 @@ import {
   countReadyToSend,
   formatElapsed,
   hideSentQuestions,
+  findSendFailure,
   isChatFullyAnswered,
   listBoardQuestions,
   listPicksToTake,
@@ -103,6 +103,9 @@ import { BoardSettingsPanel } from "./settings-panel";
 import { SceneReadout, SceneSlot } from "./scene/scene-slot";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
+import { describeAsk, describeQuestionBar } from "./question-bar";
+import { SendFailureNote } from "./send-failure-note";
+import { useBoardChats } from "./use-board-chats";
 import { useBoardRound, waitingChatTarget } from "./use-board-round";
 import { useBoardKeepAwake, useNow } from "./use-now";
 import { BoardMarkUpPad } from "./markup-pad";
@@ -183,20 +186,6 @@ function useBoardToastClearance(headBottom: number | null, insetTop: number): vo
 
 const ALL_HOSTS: readonly string[] = [];
 
-/** The waiting chats less what a SEND just answered; the sent set drops what the host closed. */
-function useBoardChats(): NeedsYouChat[] {
-  const waiting = useNeedsYouChats();
-  const sent = useBoardPlace((state) => state.sent);
-  // A sent question leaves the set once the host closes it, so the set never grows.
-  useEffect(() => {
-    if (sent.size === 0) return;
-    const open = new Set(waiting.flatMap((chat) => listBoardQuestions(chat).map((q) => q.key)));
-    const stillOpen = [...sent].filter((key) => open.has(key));
-    if (stillOpen.length !== sent.size) setBoardSent(new Set(stillOpen));
-  }, [sent, waiting]);
-  return useMemo(() => hideSentQuestions(waiting, sent), [sent, waiting]);
-}
-
 function useBoardTodos(): BoardTodo[] {
   const ownerTodos = useOwnerTodos();
   const runningHostsKey = useSessionStore(selectHostsRunningTodoCommands);
@@ -246,7 +235,7 @@ function openReview(): void {
 }
 
 function openScriptLog(key: string): void {
-  setBoardView({ kind: "script", key });
+  afterTyping(() => setBoardView({ kind: "script", key }));
 }
 
 /** Shows the chat in focus beside its question. */
@@ -270,7 +259,7 @@ function stepBackFromChat(): void {
 }
 
 function runTodo(focus: TodoRunFocus): void {
-  setBoardView({ kind: "todo", key: focus.key, label: focus.label });
+  afterTyping(() => setBoardView({ kind: "todo", key: focus.key, label: focus.label }));
 }
 
 function BoardContent(): ReactElement {
@@ -301,6 +290,7 @@ function BoardContent(): ReactElement {
     [answerFor, chats, replies],
   );
   const { sending, send } = useBoardSend(answerFor);
+  const sendFailures = useBoardPlace((state) => state.sendFailures);
   const working = useWorkingChats();
   const readyChats = useReadyChats();
   const hostLabels = useHostLabels();
@@ -325,13 +315,15 @@ function BoardContent(): ReactElement {
   );
 
   const scrollRef = useRef<ScrollView>(null);
-  // A new view in the big area starts at its top; on the phone the big area is the page's top.
-  const shownView = useRef(view);
+  // A new view in the big area starts at its top, and so does another chat he picked: on the phone
+  // the big area is the page's top, out of sight from the Next up row he tapped.
+  const focusKey = useBoardPlace((state) => state.focusKey);
+  const shown = useRef({ view, focusKey });
   useEffect(() => {
-    if (shownView.current === view) return;
-    shownView.current = view;
+    if (shown.current.view === view && shown.current.focusKey === focusKey) return;
+    shown.current = { view, focusKey };
     scrollRef.current?.scrollTo({ y: 0, animated: true });
-  }, [view]);
+  }, [focusKey, view]);
 
   const [headBottom, setHeadBottom] = useState<number | null>(null);
   // Measured in the window: add the scroll, so the toast clears the head where it sits unscrolled.
@@ -497,7 +489,13 @@ function BoardContent(): ReactElement {
         <BoardChatPhone
           target={side}
           onHeadBottom={setHeadBottom}
-          {...describeQuestionBar({ focus: queue.focus, held, answerFor, t })}
+          {...describeQuestionBar({
+            focus: queue.focus,
+            held: t(heldLine(held)),
+            notSent: queue.focus !== null && findSendFailure(sendFailures, queue.focus) !== null,
+            answerFor,
+            t,
+          })}
           topInset={insets.top}
           bottomInset={insets.bottom}
         >
@@ -1183,9 +1181,13 @@ function RoundBody({
 }): ReactElement {
   const { t } = useTranslation();
   const client = useHostRuntimeClient(chat.serverId);
+  const failure = useBoardPlace((state) => findSendFailure(state.sendFailures, chat));
   const hasCards = questions.length > 0 || chat.permissions.length > 0;
   return (
     <View style={styles.cards}>
+      {failure ? (
+        <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />
+      ) : null}
       {chat.permissions.map((permission) => (
         <View key={permission.key} style={styles.permission}>
           <Engraved>{t("board.permission")}</Engraved>
@@ -1449,7 +1451,11 @@ function RailBlock({
         <Text style={styles.blockCount}>{count}</Text>
       </View>
       {scrolls ? (
-        <ScrollView style={styles.blockScroll} contentContainerStyle={styles.blockRows}>
+        <ScrollView
+          style={styles.blockScroll}
+          contentContainerStyle={styles.blockRows}
+          keyboardShouldPersistTaps="handled"
+        >
           {rows}
         </ScrollView>
       ) : (
@@ -1505,7 +1511,8 @@ function NextUpRow({
 }): ReactElement {
   const { t } = useTranslation();
   const handlePress = useCallback(() => afterTyping(() => focusBoardChat(chat.key)), [chat.key]);
-  const kind = describeAsk(chat, t);
+  const notSent = useBoardPlace((state) => findSendFailure(state.sendFailures, chat) !== null);
+  const kind = notSent ? t("board.notSent") : describeAsk(chat, t);
   // The row's key lies under its words, beside the project's key and not around it: a button inside
   // a button is invalid HTML. The words let presses through to it.
   return (
@@ -1535,7 +1542,7 @@ function NextUpRow({
           />
           <View style={styles.rowSubWords} pointerEvents="none">
             <HostChip label={hostLabel} small />
-            <Text style={styles.rowSubText} numberOfLines={1}>
+            <Text style={[styles.rowSubText, notSent ? styles.notSent : null]} numberOfLines={1}>
               {kind}
             </Text>
           </View>
@@ -1547,45 +1554,6 @@ function NextUpRow({
       </View>
     </View>
   );
-}
-
-/** The phone's question bar: the first question still open, and what pulling it up is for. */
-function describeQuestionBar({
-  focus,
-  held,
-  answerFor,
-  t,
-}: {
-  focus: NeedsYouChat | null;
-  /** Where the open chat stands when it waits on nothing. */
-  held: HeldChat;
-  answerFor: AnswerFor;
-  t: TFunction;
-}): { waiting: boolean; barTitle: string; barText: string } {
-  if (!focus)
-    return { waiting: false, barTitle: t(heldLine(held)), barText: t("board.pullUpNext") };
-  const questions = listBoardQuestions(focus);
-  const open =
-    questions.find(
-      (entry) => !isQuestionAnswered(answerFor(focus.serverId, entry.agentId, entry.question)),
-    ) ?? questions[0];
-  const ask = describeAsk(focus, t);
-  const pullUp = t("board.pullUpAnswer");
-  if (!open) return { waiting: true, barTitle: ask, barText: pullUp };
-  return {
-    waiting: true,
-    barTitle: open.question.title || ask,
-    barText: `${ask}  ·  ${pullUp}`,
-  };
-}
-
-/** What a waiting chat asks for, in the few words a Next up row has room for. */
-function describeAsk(chat: NeedsYouChat, t: TFunction): string {
-  const questionCount = listBoardQuestions(chat).length;
-  if (questionCount > 0) return t("board.questions", { count: questionCount });
-  if (chat.permissions.length > 0) return t("board.permissionShort");
-  if (chat.waitingCommands.length > 0) return chat.waitingCommands.join(", ");
-  return t("board.inReply");
 }
 
 function RunningBlock({
@@ -1980,11 +1948,18 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
   },
   othersLabel: {
-    flex: 1,
+    // Its own words' width, so with too little room beside the keys it takes the next line whole.
+    // It may not shrink: Android would squeeze it to a letter per line instead of moving it down.
+    flexGrow: 1,
+    flexShrink: 0,
+    maxWidth: "100%",
     alignSelf: "center",
     textAlign: "right",
     color: BOARD.muted,
     fontSize: 12.5,
+  },
+  notSent: {
+    color: BOARD.red,
   },
   allAnswered: {
     color: BOARD.greenText,
@@ -2128,7 +2103,8 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
   rowKey: {
-    ...StyleSheet.absoluteFillObject,
+    // Not absoluteFillObject: React Native 0.86 dropped it, so on a phone the key had no size.
+    ...StyleSheet.absoluteFill,
     borderRadius: 9,
   },
   rowKeyPressed: {
