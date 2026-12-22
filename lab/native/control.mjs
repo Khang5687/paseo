@@ -1,0 +1,242 @@
+// Lab only. control.mjs <out> <rounds> <variant...>: drives the app on the emulator through driver.js and prints a table.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { WebSocketServer } from "ws";
+
+const [out, rounds, ...variants] = process.argv.slice(2);
+const APP = "sh.paseo.debug";
+const world = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const { serverId, made: chats, big } = world;
+const deck = (workspaceId) => ({ chat: `workspace-deck-entry-${serverId}:${workspaceId}` });
+const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
+const shell = (command) => adb("shell", command);
+
+const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
+let phone = null;
+let onHello = () => {};
+let onCold = () => {};
+const answers = new Map();
+server.on("connection", (socket) => {
+  phone = socket;
+  socket.on("message", (data) => {
+    const message = JSON.parse(String(data));
+    if (message.hello !== undefined) return onHello(performance.now());
+    if (message.cold) return onCold(performance.now(), message.cold);
+    const answer = answers.get(message.id);
+    answers.delete(message.id);
+    if (message.error) answer.reject(new Error(message.error));
+    else answer.resolve(message.value);
+  });
+});
+let nextId = 1;
+const ask = (name, args) =>
+  new Promise((resolve, reject) => {
+    const id = nextId++;
+    answers.set(id, { resolve, reject });
+    phone.send(JSON.stringify({ id, name, args }));
+    setTimeout(() => answers.delete(id) && reject(new Error(`${name}: no answer`)), 60_000);
+  });
+
+/** Processor time each of the app's threads has used, in ms (one tick is 10 ms). */
+function threads() {
+  const pid = shell(`pidof ${APP}`).trim();
+  const used = {};
+  for (const line of shell(`cat /proc/${pid}/task/*/stat`).split("\n")) {
+    const match = /^(\d+) \((.*)\) (.*)$/.exec(line);
+    if (!match) continue;
+    const fields = match[3].split(" ");
+    const name = match[1] === pid ? "main" : match[2].replace(/[\d-]+$/, "");
+    used[name] = (used[name] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+  }
+  return used;
+}
+const memory = () =>
+  Number(/TOTAL PSS:\s+(\d+)/.exec(shell(`dumpsys meminfo ${APP}`))?.[1] ?? NaN) / 1024;
+
+const results = [];
+function record(variant, part, sample) {
+  results.push({ variant, part, ...sample });
+  const { react, ...rest } = sample;
+  console.log(variant, part, JSON.stringify({ ...rest, renders: react?.renders, mounts: react?.mounts }));
+}
+async function launch() {
+  shell(`am force-stop ${APP}`);
+  await sleep(1500);
+  adb("reverse", "tcp:6900", "tcp:6900");
+  adb("reverse", "tcp:6812", "tcp:6812");
+  const hello = new Promise((resolve) => (onHello = resolve));
+  const cold = new Promise((resolve) => (onCold = (at, detail) => resolve({ at, ...detail })));
+  const start = performance.now();
+  shell(`am start -n ${APP}/.MainActivity`);
+  const helloAt = await Promise.race([hello, sleep(90_000)]);
+  if (!helloAt) throw new Error("the app never said hello");
+  return { start, helloAt, cold };
+}
+async function measured(variant, part, args) {
+  const before = threads();
+  const sample = await ask("measure", args);
+  const after = threads();
+  const cpu = Object.fromEntries(
+    Object.entries(after)
+      .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
+      .filter(([, ms]) => ms >= 30)
+      .sort((a, b) => b[1] - a[1]),
+  );
+  record(variant, part, { ...sample, cpu });
+  return sample;
+}
+async function attempt(variant, part, run) {
+  try {
+    await run();
+  } catch (error) {
+    console.log(variant, part, "FAILED", error.message.slice(0, 600));
+    writeFileSync(`${out}/${variant}-${part}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  }
+}
+
+async function session(variant, count) {
+  adb("install", "-r", "-g", `/tmp/apk/${variant}.apk`);
+  shell(`pm clear ${APP}`);
+  shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS || true`);
+  await launch();
+  await sleep(4000);
+  await ask("addHost", { serverId, endpoint: "localhost:6812" });
+  await sleep(6000);
+  const home = chats[3];
+  await ask("go", { serverId, workspaceId: home.workspaceId });
+  await sleep(8000);
+  writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+
+  await attempt(variant, "cold", async () => {
+    for (let time = 0; time < (count ? 1 : 3); time += 1) {
+      const { start, helloAt, cold } = await launch();
+      const seen = await Promise.race([cold, sleep(60_000)]);
+      if (!seen) throw new Error("no chat after a cold start");
+      await sleep(5000);
+      record(variant, "cold", {
+        hello: helloAt - start,
+        drawn: seen.at - start,
+        sinceLoad: seen.sinceLoad,
+        cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 100)),
+        memory: memory(),
+      });
+    }
+  });
+
+  const measure = (part, args) => measured(variant, part, { ...args, count });
+  const drawer = async () => {
+    await ask("press", { testID: "menu-button" });
+    await sleep(1200);
+    await ask("quiet", { ms: 500 });
+  };
+  const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
+  const opened = [];
+  await attempt(variant, "open-short", async () => {
+    await drawer();
+    const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+    console.log(variant, "rows built", rows.length);
+    const known = new Set(chats.map((chat) => chat.workspaceId));
+    const targets = rows.filter((id) => known.has(id) && id !== home.workspaceId).slice(0, 4);
+    if (targets.length < 3) throw new Error(`only ${targets.length} rows to open`);
+    for (const [index, workspaceId] of targets.entries()) {
+      if (index > 0) await drawer();
+      await measure("open-short", {
+        testID: `sidebar-workspace-row-${serverId}:${workspaceId}`,
+        until: deck(workspaceId),
+      });
+      opened.push(workspaceId);
+      record(variant, "memory", { memory: memory() });
+    }
+  });
+  await attempt(variant, "switch-back", async () => {
+    for (const workspaceId of [opened.at(-2), opened.at(-1), opened.at(-2)]) {
+      await drawer();
+      await measure("switch-back", {
+        testID: `sidebar-workspace-row-${serverId}:${workspaceId}`,
+        until: deck(workspaceId),
+      });
+    }
+  });
+  await attempt(variant, "open-long", async () => {
+    await measure("open-long", {
+      go: { serverId, workspaceId: big.workspaceId },
+      until: deck(big.workspaceId),
+    });
+    record(variant, "memory", { memory: memory() });
+  });
+  await attempt(variant, "scroll", async () => {
+    await sleep(1000);
+    shell(`dumpsys gfxinfo ${APP} reset`);
+    const js = ask("frames", { ms: 5000 });
+    for (let time = 0; time < 6; time += 1) shell("input swipe 500 700 500 1900 220");
+    const info = shell(`dumpsys gfxinfo ${APP}`);
+    const read = (label) => Number(new RegExp(`${label}: (\\d+)`).exec(info)?.[1] ?? NaN);
+    record(variant, "scroll", {
+      js: await js,
+      frames: read("Total frames rendered"),
+      janky: read("Janky frames"),
+      p90: read("90th percentile"),
+      p99: read("99th percentile"),
+    });
+  });
+  await attempt(variant, "changes", async () => {
+    await measure("changes", { testID: "workspace-explorer-toggle", until: { testID: "diff-file-" } });
+  });
+  await launch();
+  await sleep(6000);
+  await attempt(variant, "search", async () => {
+    await drawer();
+    await measure("search", { testID: "sidebar-search", until: { testID: "command-center-input" } });
+  });
+  await launch();
+  await sleep(6000);
+  await attempt(variant, "board", async () => {
+    await drawer();
+    await measure("board", { testID: "sidebar-board", until: { testID: "board-screen" } });
+  });
+  await launch();
+  await sleep(6000);
+  await attempt(variant, "needs-you", async () => {
+    await drawer();
+    await measure("needs-you", {
+      testID: "sidebar-project-chip-needs-you",
+      until: { testID: "needs-you-chat-" },
+    });
+  });
+}
+
+const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
+for (let round = 0; round < Number(rounds); round += 1)
+  for (const variant of variants) {
+    await session(variant, false).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
+    save();
+  }
+const timed = [...results];
+for (const variant of variants) {
+  await session(variant, true).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
+  save();
+}
+
+const median = (list) => {
+  const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
+  return sorted.length ? Math.round(sorted[sorted.length >> 1]) : "-";
+};
+const lines = [
+  "| part | build | n | drawn ms | committed ms | handled ms | quiet ms | JS thread ms | main thread ms | MB | renders | mounts | views |",
+  "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+];
+for (const part of new Set(timed.map((row) => row.part)))
+  for (const variant of variants) {
+    const rows = timed.filter((row) => row.part === part && row.variant === variant);
+    const counted = results.slice(timed.length).filter((row) => row.part === part && row.variant === variant);
+    const of = (read) => median(rows.map(read));
+    const countOf = (key) => median(counted.map((row) => row.react?.[key] ?? NaN));
+    const jsThread = (row) => row.cpu?.["mqt_v_js"] ?? row.cpu?.["mqt_js"] ?? NaN;
+    lines.push(
+      `| ${part} | ${variant} | ${rows.length} | ${of((row) => row.drawn ?? NaN)} | ${of((row) => row.committed ?? NaN)} | ${of((row) => row.handled ?? NaN)} | ${of((row) => row.quiet ?? NaN)} | ${of(jsThread)} | ${of((row) => row.cpu?.main ?? NaN)} | ${of((row) => row.memory ?? NaN)} | ${countOf("renders")} | ${countOf("mounts")} | ${countOf("views")} |`,
+    );
+  }
+writeFileSync(`${out}/table.md`, `${lines.join("\n")}\n`);
+console.log(lines.join("\n"));
+process.exit(0);
