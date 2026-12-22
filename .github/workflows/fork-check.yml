@@ -52,25 +52,25 @@ jobs:
       matrix:
         job:
           - static
-          - unit 1/6
-          - unit 2/6
-          - unit 3/6
-          - unit 4/6
-          - unit 5/6
-          - unit 6/6
-          - e2e 1/13
-          - e2e 2/13
-          - e2e 3/13
-          - e2e 4/13
-          - e2e 5/13
-          - e2e 6/13
-          - e2e 7/13
-          - e2e 8/13
-          - e2e 9/13
-          - e2e 10/13
-          - e2e 11/13
-          - e2e 12/13
-          - e2e 13/13
+          - unit 1/4
+          - unit 2/4
+          - unit 3/4
+          - unit 4/4
+          - e2e 1/15
+          - e2e 2/15
+          - e2e 3/15
+          - e2e 4/15
+          - e2e 5/15
+          - e2e 6/15
+          - e2e 7/15
+          - e2e 8/15
+          - e2e 9/15
+          - e2e 10/15
+          - e2e 11/15
+          - e2e 12/15
+          - e2e 13/15
+          - e2e 14/15
+          - e2e 15/15
     steps:
       - uses: actions/checkout@v4
         with:

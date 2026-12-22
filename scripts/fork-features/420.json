@@ -1,6 +1,7 @@
 {
   "pr": 420,
   "title": "run the fork check in a fraction of the time",
+  "e2e": ["packages/app/e2e/browser/sidebar-phone-icon-row.spec.ts"],
   "tests": [
     "scripts/fork-build-lib.test.mjs",
     "scripts/fork-check-github.test.mjs",

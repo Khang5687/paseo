@@ -21,7 +21,8 @@
 //    PRs and conflicting ones are skipped and listed.
 // 4. The check on the merged result: typecheck, lint, unit tests and e2e specs run on GitHub Actions
 //    (fork-check-github.mjs, .github/workflows/fork-check.yml: the merged commit goes to a throwaway
-//    branch fork-check/<time>, deleted afterwards) while fork-prepare runs here. Actions off, the
+//    branch fork-check/<time>, deleted afterwards) while fork-prepare runs here. A merged tree that
+//    already passed there is not checked again. Actions off, the
 //    workflow missing from main, GitHub unreachable or the run too slow fall back to the local
 //    `fork-check --e2e`, and the summary says so. Main is pushed only when it passes; when it fails
 //    nothing is pushed and the merges stay on local main for inspection.

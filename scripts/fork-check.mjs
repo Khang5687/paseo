@@ -81,9 +81,7 @@ const job = parseJob(args.shard === undefined ? args.job : `e2e ${args.shard}`);
 const UNTIMED_SECONDS = { unit: 1, e2e: 30 };
 const times = JSON.parse(process.env.FORK_CHECK_TIMES || "{}");
 const jobFiles = (files) =>
-  job === null
-    ? files
-    : planShards(files, times, job.count, UNTIMED_SECONDS[job.kind])[job.index - 1];
+  planShards(files, times, job.count, UNTIMED_SECONDS[job.kind])[job.index - 1];
 
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).stdout.trim();
 const logDir = path.join(os.tmpdir(), `fork-check-${Date.now()}`);
@@ -192,9 +190,21 @@ async function staticStep() {
 // One job has its machine to itself; a check beside other work keeps to two.
 const vitestWorkers = job === null ? 2 : os.availableParallelism();
 
-// The unit tests, one package at a time.
+// The unit tests, one package at a time. A job runs the server's beside the rest: that suite takes
+// its files one by one and leaves most of the machine idle. Each half is split over the jobs alone,
+// so every job gets its share of both.
 async function unitStep() {
-  for (const [index, testRun] of planTestRuns(jobFiles(listedFiles("tests"))).entries()) {
+  const files = listedFiles("tests");
+  if (job === null) return runTests("", files);
+  const isServer = (file) => file.startsWith("packages/server/");
+  await Promise.all([
+    runTests("server-", jobFiles(files.filter(isServer))),
+    runTests("rest-", jobFiles(files.filter((file) => !isServer(file)))),
+  ]);
+}
+
+async function runTests(prefix, testFiles) {
+  for (const [index, testRun] of planTestRuns(testFiles).entries()) {
     if (testRun.kind === "node-test") {
       for (const file of testRun.files) {
         const nodeTest = await run(`node-test-${path.basename(file)}`, "node", ["--test", file]);
@@ -204,7 +214,7 @@ async function unitStep() {
       continue;
     }
     if (testRun.project === "browser") await installBrowser();
-    const name = `vitest-${index}-${path.basename(testRun.cwd)}${testRun.project ? `-${testRun.project}` : ""}`;
+    const name = `vitest-${prefix}${index}-${path.basename(testRun.cwd)}${testRun.project ? `-${testRun.project}` : ""}`;
     const vitest = async (attempt, files) => {
       const jsonPath = path.join(logDir, `${attempt}.json`);
       const { seconds } = await run(
@@ -271,7 +281,8 @@ function chooseE2eWorkers(reserveGb) {
 }
 
 async function e2eStep({ reserveGb }) {
-  const specs = jobFiles(listedFiles("e2e"));
+  const listed = listedFiles("e2e");
+  const specs = job === null ? listed : jobFiles(listed);
   if (specs.length === 0) return;
   if (!(await installBrowser()).ok) {
     progress("e2e: not run (playwright install chromium failed); every spec counts as failed");
