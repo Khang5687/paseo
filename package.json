@@ -143,6 +143,7 @@
     "electron": "44.12.2",
     "electron-builder": "26.18.0",
     "expo-module-scripts": "5.0.8",
+    "fast-check": "4.10.0",
     "get-port-cli": "3.0.0",
     "js-yaml": "4.3.2",
     "knip": "5.86.0",
