@@ -21,6 +21,7 @@ import {
   type AttachmentEntryActions,
 } from "@/components/compact-attachments/entries";
 import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
+import { canEditPhoto } from "@/composer/photo-editor/can-edit";
 import { getWorkspaceFileAttachmentKey } from "@/attachments/workspace-file";
 import { getAttachmentKey } from "@/composer/attachments/workspace-cleanup";
 import { getPluginResourcePillContent } from "@/plugins/attachments/pill";
@@ -209,7 +210,9 @@ function describeComposerAttachment(input: DescribeComposerAttachmentInput): Att
       fileName: metadata.fileName,
       mimeType: metadata.mimeType,
       untitled: t("composer.attachments.untitledImage"),
-      open: { type: "image", metadata },
+      open: canEditPhoto(metadata)
+        ? { type: "call", run: open, opensModal: true }
+        : { type: "image", metadata },
       openLabel: labels.openImage,
       onRemove: remove,
       removeLabel: labels.removeImage,

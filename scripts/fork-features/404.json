@@ -1,0 +1,9 @@
+{
+  "pr": 404,
+  "title": "feat(app): slide the chat list over the chat on an upright tablet",
+  "tests": [
+    "packages/app/src/shell-layout/solver.test.ts",
+    "packages/app/src/shell-layout/shell-layout.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-upright-tablet.spec.ts"]
+}

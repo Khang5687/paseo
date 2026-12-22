@@ -14,6 +14,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { FloatingHeaderLayout } from "@/components/floating-header";
+import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { LeftSidebar, SidebarFooter } from "@/components/left-sidebar";
 import { EditingTextInput } from "@/components/ui/text-input";
 import { SidebarModelProvider } from "@/components/sidebar/workspaces";
@@ -916,6 +917,42 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     });
     expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
     expect(usePanelStore.getState().mobilePanel.revision).toBeGreaterThan(openedRevision);
+  });
+
+  it("opens the list over the chat from the menu button on an upright touch tablet", async () => {
+    await setBrowserViewport(820, 1180);
+    const queryClient = new QueryClient();
+    const initialPanelState = usePanelStore.getState();
+    const touchTablet = makeIntent({ touchPrimaryPointer: true });
+    try {
+      act(() => {
+        usePanelStore.getState().openDesktopAgentList();
+        usePanelStore.getState().showMobileAgent();
+      });
+      await act(async () => {
+        root.render(
+          <TabRailProviders queryClient={queryClient}>
+            <ViewportProvider>
+              <ShellLayoutProvider intent={touchTablet} reconcileOverlayStore={false}>
+                <WindowChromeProvider>
+                  <SidebarMenuToggle />
+                </WindowChromeProvider>
+              </ShellLayoutProvider>
+            </ViewportProvider>
+          </TabRailProviders>,
+        );
+      });
+
+      await page.getByRole("button", { name: "Open menu" }).click();
+
+      expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+      expect(usePanelStore.getState().desktop.agentListOpen).toBe(true);
+    } finally {
+      act(() => {
+        usePanelStore.setState(initialPanelState, true);
+      });
+      queryClient.clear();
+    }
   });
 
   it("adds no file panel listeners for agent tabs and keeps Open with on the file tab", async () => {

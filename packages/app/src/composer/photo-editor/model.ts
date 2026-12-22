@@ -519,25 +519,33 @@ export function closeUpRect(points: readonly Point[], kept: Rect): Rect | null {
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** One numbered mark as the message lists it: a pin's note, or a close-up's line. */
+export interface NumberedEntry {
+  number: number;
+  text: string;
+}
+
 /**
- * The numbered list that goes into the message, in number order: "1: note" per pin and
- * "2: Close-up of 2 (attached)" per close-up. Empty when the photo has neither.
+ * The numbered marks in number order: the note per pin and "Close-up of 2 (attached)" per
+ * close-up. Empty when the photo has neither.
  */
-export function numberedListText(input: {
+export function numberedEntries(input: {
   marks: readonly Mark[];
   closeUpLine: (number: number) => string;
-}): string {
-  const entries: { number: number; text: string }[] = [];
+}): NumberedEntry[] {
+  const entries: NumberedEntry[] = [];
   for (const mark of input.marks) {
     if (mark.kind === "pin") entries.push({ number: mark.number, text: mark.note.trim() });
     if (mark.kind === "closeup") {
       entries.push({ number: mark.number, text: input.closeUpLine(mark.number) });
     }
   }
-  if (entries.length === 0) return "";
-  entries.sort((a, b) => a.number - b.number);
-  const lines = entries.map(({ number, text }) => (text ? `${number}: ${text}` : `${number}:`));
-  return lines.join("\n");
+  return entries.sort((a, b) => a.number - b.number);
+}
+
+/** The numbered list that goes into the message: "1: note" per entry, one per line. */
+export function numberedListText(entries: readonly NumberedEntry[]): string {
+  return entries.map(({ number, text }) => (text ? `${number}: ${text}` : `${number}:`)).join("\n");
 }
 
 /** Text size after a pinch, kept between readable and screen-filling at the current zoom. */

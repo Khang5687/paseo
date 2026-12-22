@@ -11,6 +11,7 @@ import {
   navigateToWorkspace,
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
+import { useAgentListOverlays } from "@/shell-layout/provider";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
@@ -37,6 +38,7 @@ export function useAppShellActions({
   const router = useRouter();
   const openProjectPicker = useOpenAddProject();
   const activeWorkspaceSelection = useActiveWorkspaceSelection();
+  const listOverlays = useAgentListOverlays();
   // The workspace the last jump went to, ahead of the route catching up, so
   // repeated next/previous presses step from it.
   const jumpedWorkspaceRef = useRef<ActiveWorkspaceSelection | null>(null);
@@ -78,7 +80,7 @@ export function useAppShellActions({
     toggleAgentList,
     showSidebarProject: (projectViewKey) => {
       useSidebarViewStore.getState().showOnlyProject(projectViewKey);
-      usePanelStore.getState().openAgentListForLayout({ isCompact: isMobile });
+      usePanelStore.getState().openAgentListForLayout({ isCompact: listOverlays });
     },
     cycleTheme,
     dispatch: (actionId) => actions.dispatch(actionId),

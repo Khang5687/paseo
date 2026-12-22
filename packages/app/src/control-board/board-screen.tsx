@@ -90,6 +90,7 @@ import { SceneReadout, SceneSlot } from "./scene/scene-slot";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
 import { useBoardKeepAwake, useNow } from "./use-now";
+import { BoardMarkUpPad } from "./markup-pad";
 import { BigViewHead, KeptScrollView, ProjectLink, ProjectLinksContext } from "./view-parts";
 
 // The control board (docs/control-board.md): a full-screen cockpit for the iPad and the phone.
@@ -759,6 +760,7 @@ function BigListView(props: BigAreaProps & { phone: boolean }): ReactElement | n
     );
   }
   if (view.kind === "project") return <ProjectBig {...props} viewKey={view.viewKey} />;
+  if (view.kind === "markup") return <BoardMarkUpPad pad={view.pad} phone={phone} />;
   if (view.kind === "script") {
     const job = props.jobs.find((entry) => entry.key === view.key);
     return job ? (
