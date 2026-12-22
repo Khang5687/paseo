@@ -75,11 +75,16 @@ async function startAgent(
 }
 
 async function tops(locators: readonly Locator[]): Promise<number[]> {
-  const boxes = await Promise.all(locators.map((locator) => locator.boundingBox()));
-  return boxes.map((box) => {
-    if (!box) throw new Error("expected a laid-out element");
-    return Math.round(box.y);
-  });
+  let ys: number[] = [];
+  // The opening sidebar can replace a button between finding it and measuring it.
+  await expect(async () => {
+    const boxes = await Promise.all(locators.map((locator) => locator.boundingBox()));
+    ys = boxes.map((box) => {
+      if (!box) throw new Error("expected a laid-out element");
+      return Math.round(box.y);
+    });
+  }).toPass({ timeout: 10_000 });
+  return ys;
 }
 
 /** A held touch, as a finger does it: touch start, wait, touch end. */

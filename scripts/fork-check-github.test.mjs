@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { findCheckRun } from "./fork-check-github.mjs";
+import { findCheckRun, findGreenRun, practiceMerge } from "./fork-check-github.mjs";
 
 const stamp = "2026-12-20T162858Z";
 const dispatchedAt = Date.parse("2026-12-20T16:29:53Z");
@@ -76,4 +80,70 @@ test("a run the polls never matched is still found by the last lookup by title",
 test("no run with the stamp means null, never another build's run", async () => {
   const { runGh } = fakeGh([[olderRun]]);
   assert.equal(await find(runGh, []), null);
+});
+
+test("when GitHub does not answer, no earlier pass is assumed", () => {
+  const { runGh } = fakeGh([new Error("HTTP 502: Bad Gateway")]);
+  const logs = [];
+  const tree = "a".repeat(40);
+  assert.equal(findGreenRun({ repo: "o/r", tree, log: (line) => logs.push(line), runGh }), null);
+  assert.deepEqual(logs, ["could not look for an earlier pass: HTTP 502: Bad Gateway"]);
+});
+
+/** A repo with main and one branch per entry of `branches`, each changing files off main. */
+function repoWithBranches(t, branches) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const commit = (files, message) => {
+    for (const [file, content] of Object.entries(files)) {
+      writeFileSync(path.join(root, file), content);
+    }
+    git("add", "-A");
+    git("commit", "--quiet", "-m", message);
+  };
+  git("init", "--quiet", "-b", "main");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@t");
+  commit({ "a.txt": "1\n2\n3\n4\n5\n6\n7\n8\n" }, "base");
+  for (const [branch, files] of Object.entries(branches)) {
+    git("checkout", "--quiet", "-b", branch, "main");
+    commit(files, branch);
+  }
+  git("checkout", "--quiet", "main");
+  return { root, git };
+}
+
+test("the practice merge has the tree and the history the build's own merges get", (t) => {
+  const { root, git } = repoWithBranches(t, {
+    one: { "a.txt": "ONE\n2\n3\n4\n5\n6\n7\n8\n" },
+    two: { "a.txt": "1\n2\n3\n4\n5\n6\n7\nTWO\n", "b.txt": "b" },
+  });
+  const prs = ["one", "two"].map((branch, index) => ({
+    pr: String(index + 1),
+    title: branch,
+    head: git("rev-parse", branch),
+  }));
+  const { sha } = practiceMerge({ root, base: git("rev-parse", "main"), prs });
+  for (const { pr, title } of prs)
+    git("merge", "--quiet", "--no-ff", title, "-m", `Merge #${pr}: ${title}`);
+  assert.equal(git("rev-parse", `${sha}^{tree}`), git("rev-parse", "HEAD^{tree}"));
+  assert.equal(
+    git("log", "--first-parent", "--format=%s", sha),
+    git("log", "--first-parent", "--format=%s", "HEAD"),
+  );
+});
+
+test("a PR that conflicts is named and nothing is made", (t) => {
+  const { root, git } = repoWithBranches(t, {
+    one: { "a.txt": "ONE\n" },
+    two: { "a.txt": "TWO\n" },
+  });
+  const prs = [
+    { pr: "1", title: "one", head: git("rev-parse", "one") },
+    { pr: "2", title: "two", head: git("rev-parse", "two") },
+  ];
+  const result = practiceMerge({ root, base: git("rev-parse", "main"), prs });
+  assert.equal(result.sha, undefined);
+  assert.match(result.conflict, /#2 does not merge: .*a\.txt/s);
 });

@@ -6,6 +6,10 @@
 //
 //   node scripts/fork-prepare.mjs            install and build what changed (in the cwd's checkout)
 //   node scripts/fork-prepare.mjs --dry-run  say what would run; change nothing
+//   node scripts/fork-prepare.mjs --keys     print install=<hash> and packages=<hash>, the inputs of
+//                                            the two parts below; fork-check.yml keys its caches by
+//                                            them, and the stamps inside a restored cache make the
+//                                            normal run skip that part
 //
 // install   npm ci, when package-lock.json, patches/, the postinstall script, Node or npm differ
 //           from the last install. Stamp: node_modules/.fork-install-stamp (npm ci deletes it).
@@ -23,7 +27,10 @@ import { parseArgs } from "node:util";
 import { acquireLock, createTimer, gitRoot, hashInputs, readStamp } from "./fork-build-lib.mjs";
 
 const { values: args } = parseArgs({
-  options: { "dry-run": { type: "boolean", default: false } },
+  options: {
+    "dry-run": { type: "boolean", default: false },
+    keys: { type: "boolean", default: false },
+  },
 });
 
 const log = (message) => process.stderr.write(`[fork-prepare] ${message}\n`);
@@ -60,21 +67,22 @@ function run(command, commandArgs) {
 const installStamp = path.join(root, "node_modules", ".fork-install-stamp");
 const packagesStamp = path.join(root, "node_modules", ".fork-packages-stamp");
 
-const release = args["dry-run"]
-  ? () => {}
-  : acquireLock(
-      path.join(
-        path.resolve(
-          root,
-          spawnSync("git", ["rev-parse", "--git-dir"], {
-            cwd: root,
-            encoding: "utf8",
-          }).stdout.trim(),
+const release =
+  args["dry-run"] || args.keys
+    ? () => {}
+    : acquireLock(
+        path.join(
+          path.resolve(
+            root,
+            spawnSync("git", ["rev-parse", "--git-dir"], {
+              cwd: root,
+              encoding: "utf8",
+            }).stdout.trim(),
+          ),
+          "fork-prepare.lock",
         ),
-        "fork-prepare.lock",
-      ),
-      log,
-    );
+        log,
+      );
 
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const installKey = timer.run("hash install inputs", () =>
@@ -84,16 +92,6 @@ const installKey = timer.run("hash install inputs", () =>
     [`node ${process.version} ${process.platform}-${process.arch}`, `npm ${npmVersion}`],
   ),
 );
-const installFresh = readStamp(installStamp) === installKey;
-if (installFresh) {
-  timer.record("npm ci", 0, "skipped: lockfile and Node unchanged");
-} else if (args["dry-run"]) {
-  timer.record("npm ci", 0, "would run");
-} else {
-  timer.run("npm ci", () => run("npm", ["ci", "--no-audit", "--no-fund"]));
-  writeFileSync(installStamp, installKey);
-}
-
 const packagesKey = timer.run("hash package sources", () =>
   hashInputs(
     root,
@@ -101,6 +99,22 @@ const packagesKey = timer.run("hash package sources", () =>
     [installKey],
   ),
 );
+if (args.keys) {
+  process.stdout.write(`install=${installKey}\npackages=${packagesKey}\n`);
+  process.exit(0);
+}
+const installFresh = readStamp(installStamp) === installKey;
+if (installFresh) {
+  timer.record("npm ci", 0, "skipped: lockfile and Node unchanged");
+} else if (args["dry-run"]) {
+  timer.record("npm ci", 0, "would run");
+} else {
+  timer.run("npm ci", () =>
+    run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
+  );
+  writeFileSync(installStamp, installKey);
+}
+
 const missingOutputs = Object.entries(PACKAGES)
   .map(([name, out]) => `packages/${name}/${out}`)
   .filter((dir) => !existsSync(path.join(root, dir)));
