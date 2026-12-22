@@ -6,7 +6,9 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   ANDROID_MIN_FREE_GB,
+  buildBeforePush,
   buildMessage,
+  checkedSet,
   checkoutProblem,
   dispatchFailureReason,
   githubCheckOutcome,
@@ -497,6 +499,30 @@ test("only ready entries under Open are in the next build", () => {
     `### #${pr} feat/x\n\n- status: ${status}\n- note: status: ready\n\n`;
   const handoff = `# Handoff\n\n## Open\n\n${entry(12, "ready")}${entry(7, "ready")}${entry(9, "wip")}${entry(8, "blocked: ready soon")}## Merged\n\n${entry(3, "ready")}`;
   assert.deepEqual(readyPrs(handoff), [7, 12]);
+});
+
+test("a --checked build takes the checked PRs only while main and the ready list still hold them", () => {
+  const entry = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
+  const handoff = `## Open\n\n${entry(12)}${entry(7)}${entry(9)}## Merged\n`;
+  const passed = { base: "aaa", prs: [7, 12], runUrl: "u" };
+  assert.deepEqual(checkedSet({ passed, base: "aaa", handoff }), {
+    prs: [7, 12],
+    runUrl: "u",
+    waiting: [9],
+  });
+  assert.match(checkedSet({ passed, base: "bbb", handoff }).problem, /main moved/);
+  assert.match(checkedSet({ passed: null, base: "aaa", handoff }).problem, /no merge/);
+  const blocked = `## Open\n\n${entry(7)}## Merged\n`;
+  assert.match(checkedSet({ passed, base: "aaa", handoff: blocked }).problem, /#12/);
+});
+
+test("a build holds the check ahead until its PRs are merged, and its app builds do not", () => {
+  const units =
+    "paseo-fork-build-1.service active bash fork-build-bg.mjs --notify a --pr 20 --pr 23\n" +
+    "paseo-fork-build-2-99.service active fork-remote-daemon-host.sh build";
+  assert.equal(buildBeforePush(units, new Map([[23, {}]])), true);
+  assert.equal(buildBeforePush(units, new Map([[2, {}]])), false);
+  assert.equal(buildBeforePush("", new Map([[23, {}]])), false);
 });
 
 test("the times input keeps the longest files and stays under GitHub's limit", () => {

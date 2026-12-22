@@ -15,8 +15,9 @@
 //                           counts only runs of main's file
 //
 // A pass runs when the handoff file changes (a PR turned ready, a build moved its entries) and every
-// two minutes for what that file does not show: main moved, the check ended. While a fork build runs
-// it does nothing: that build moves main, and it may be waiting for the check started here. A tree
+// two minutes for what that file does not show: main moved, the check ended. Until a running fork
+// build has pushed it does nothing: that build moves main, and it may be waiting for the check
+// started here. The last merge that passed is kept for `fork-build-bg.mjs --checked`. A tree
 // whose check failed is not checked again; the Paseo manager gets one message with the report.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,7 +25,13 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { activeForkBuild, readyPrs, tellManager } from "./fork-build-lib.mjs";
+import {
+  activeForkBuild,
+  buildBeforePush,
+  CHECKED_SET,
+  readyPrs,
+  tellManager,
+} from "./fork-build-lib.mjs";
 import {
   featuresOf,
   findTreeRuns,
@@ -37,7 +44,7 @@ import { REPO } from "./fork-release-lib.mjs";
 
 const HANDOFF = path.join(os.homedir(), "git/paseo-HANDOFF.md");
 const DIR = path.join(os.homedir(), ".paseo-fork-build", "ahead");
-// The check started last: `{ runId, runUrl, tree, sha, branch, prs }`, until its result is read.
+// The check started last: `{ runId, runUrl, tree, base, sha, branch, prs }`, until its result is read.
 const STATE = path.join(DIR, "running.json");
 const UNIT = "paseo-fork-check-ahead";
 const log = (line) => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
@@ -68,7 +75,10 @@ async function collect({ root, running, dryRun }) {
     return true;
   }
   log(`${result.ok ? "passed" : "FAILED"}: ${running.runUrl}`);
-  if (result.ok) return true;
+  if (result.ok) {
+    keepPassed(running);
+    return true;
+  }
   const report = path.join(logDir, "report.md");
   writeFileSync(report, result.report);
   const list = running.prs.map((pr) => `#${pr}`).join(", ");
@@ -86,6 +96,10 @@ async function collect({ root, running, dryRun }) {
   return true;
 }
 
+function keepPassed({ base, prs, runUrl }) {
+  writeFileSync(CHECKED_SET, JSON.stringify({ base, prs, runUrl }));
+}
+
 function dropBranch(root, branch) {
   const dropped = spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], {
     cwd: root,
@@ -100,8 +114,8 @@ function runGit(root, ...gitArgs) {
   return result.stdout.trim();
 }
 
-/** The next build as things are now: `{ sha, tree, included, what }`, `tree` null without a PR. */
-function fetchNextBuild(root) {
+/** The open PRs against fork main, by number. */
+function openPulls() {
   const listed = gh([
     "pr",
     "list",
@@ -115,7 +129,11 @@ function fetchNextBuild(root) {
     "number,title,headRefOid,isDraft",
   ]);
   if (!listed.ok) throw new Error(`gh pr list: ${listed.err.trim()}`);
-  const open = new Map(JSON.parse(listed.out).map((pull) => [pull.number, pull]));
+  return new Map(JSON.parse(listed.out).map((pull) => [pull.number, pull]));
+}
+
+/** The next build as things are now: `{ base, sha, tree, included, what }`, `tree` null without a PR. */
+function fetchNextBuild(root, open) {
   const prs = readyPrs(readFileSync(HANDOFF, "utf8")).flatMap((pr) => {
     const pull = open.get(pr);
     return pull && !pull.isDraft ? [{ pr, title: pull.title, head: pull.headRefOid }] : [];
@@ -129,13 +147,15 @@ function fetchNextBuild(root) {
     ...prs.map(({ pr }) => `refs/pull/${pr}/head`),
   );
   runGit(root, "fetch", "--quiet", "upstream", "main");
+  const base = runGit(root, "rev-parse", "origin/main");
   const { sha, included, left } = planNextBuild({
     root,
-    base: runGit(root, "rev-parse", "origin/main"),
+    base,
     upstream: runGit(root, "rev-parse", "upstream/main"),
     prs,
   });
   return {
+    base,
     sha,
     // Upstream alone is the nightly sync's to check, not the next build's.
     tree: included.length > 0 ? runGit(root, "rev-parse", `${sha}^{tree}`) : null,
@@ -147,15 +167,15 @@ function fetchNextBuild(root) {
 }
 
 async function pass({ root, dryRun, workflowRef }) {
-  const building = activeForkBuild();
-  if (building) {
-    log(`nothing to do until the fork build ends: ${building}`);
+  const open = openPulls();
+  if (buildBeforePush(activeForkBuild(), open)) {
+    log("nothing to do until the running fork build has pushed");
     return;
   }
   let running = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : null;
   if (running && (await collect({ root, running, dryRun }))) running = null;
 
-  const next = fetchNextBuild(root);
+  const next = fetchNextBuild(root, open);
   if (next.tree !== null && running?.tree === next.tree) return;
   const known = next.tree && findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef });
   const seen = known && (known.passed ?? known.going ?? known.failed);
@@ -164,14 +184,19 @@ async function pass({ root, dryRun, workflowRef }) {
     log(next.tree === null ? "no ready PR to check" : `${next.what}: ${fate}`);
     return;
   }
-  if (running) {
-    // Its tree is not the next build's any more; its 20 machines are.
-    log(`the ready list or main changed; stopping ${running.runUrl}`);
-    gh(["run", "cancel", String(running.runId), "--repo", REPO]);
-    dropBranch(root, running.branch);
-    rmSync(STATE, { force: true });
+  if (running) stop(root, running);
+  if (known?.passed) {
+    keepPassed({ base: next.base, prs: next.included, runUrl: known.passed.url });
   }
   if (next.tree !== null && !seen) await start({ root, next, workflowRef });
+}
+
+/** Its tree is not the next build's any more; its 20 machines are. */
+function stop(root, running) {
+  log(`the ready list or main changed; stopping ${running.runUrl}`);
+  gh(["run", "cancel", String(running.runId), "--repo", REPO]);
+  dropBranch(root, running.branch);
+  rmSync(STATE, { force: true });
 }
 
 async function start({ root, next, workflowRef }) {
@@ -192,8 +217,8 @@ async function start({ root, next, workflowRef }) {
     return;
   }
   const { runId, runUrl, branch } = started.handle;
-  const { tree, sha, included } = next;
-  writeFileSync(STATE, JSON.stringify({ runId, runUrl, tree, sha, branch, prs: included }));
+  const { tree, base, sha, included } = next;
+  writeFileSync(STATE, JSON.stringify({ runId, runUrl, tree, base, sha, branch, prs: included }));
   log(`${next.what}: checking in ${runUrl}`);
 }
 

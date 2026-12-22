@@ -6,7 +6,9 @@
 //
 //   node scripts/fork-build-bg.mjs --notify <agent-id> --pr 81 --pr 83
 //
-// Every other argument (--pr, --no-e2e, --no-android, --dry-run) goes to fork-build.mjs. The build
+// `--checked` in place of --pr takes the newest merge of ready PRs that already passed its check
+// (fork-check-ahead.mjs), so the build does not wait for one; a PR that turned ready since waits for
+// the next build. Every other argument (--pr, --no-e2e, --no-android, --dry-run) goes to fork-build.mjs. The build
 // runs as a transient systemd user service (paseo-fork-build-<time>), so it survives the asking
 // agent, its turn, and the daemon restarting it. A second build is refused while one runs. Logs,
 // the result file and the message go to ~/.paseo-fork-build/bg-<time>/. The woken agent gets the
@@ -19,6 +21,8 @@ import path from "node:path";
 import {
   activeForkBuild,
   buildMessage,
+  CHECKED_SET,
+  checkedSet,
   checkoutProblem,
   gitRoot,
   paseoCli,
@@ -36,15 +40,37 @@ const workerDir = takeFlag("--worker");
 const notifyId = takeFlag("--notify");
 if (!notifyId) {
   process.stderr.write(
-    "usage: node scripts/fork-build-bg.mjs --notify <agent-id> [--pr N]... [--no-e2e] [--no-android] [--dry-run]\n",
+    "usage: node scripts/fork-build-bg.mjs --notify <agent-id> [--checked | --pr N...] [--no-e2e] [--no-android] [--dry-run]\n",
   );
   process.exit(2);
 }
-const buildArgs = argv;
+const buildArgs = argv.flatMap((arg) => (arg === "--checked" ? checkedArgs() : [arg]));
 const prs = buildArgs.flatMap((arg, i) => (buildArgs[i - 1] === "--pr" ? [arg] : []));
 
 if (workerDir) process.exit(await runWorker());
 launch();
+
+function checkedArgs() {
+  const listed = spawnSync("git", ["ls-remote", "origin", "refs/heads/main"], {
+    cwd: gitRoot(),
+    encoding: "utf8",
+  });
+  const set = checkedSet({
+    passed: existsSync(CHECKED_SET) ? JSON.parse(readFileSync(CHECKED_SET, "utf8")) : null,
+    base: listed.stdout.split("\t")[0],
+    handoff: readFileSync(path.join(os.homedir(), "git/paseo-HANDOFF.md"), "utf8"),
+  });
+  if (set.problem) {
+    process.stderr.write(`Not starting the build: ${set.problem}. Name the PRs with --pr.\n`);
+    process.exit(1);
+  }
+  const list = (numbers) => numbers.map((pr) => `#${pr}`).join(", ");
+  process.stdout.write(`Building ${list(set.prs)}, checked in ${set.runUrl}\n`);
+  if (set.waiting.length > 0) {
+    process.stdout.write(`Ready but not checked yet, for the next build: ${list(set.waiting)}\n`);
+  }
+  return set.prs.flatMap((pr) => ["--pr", String(pr)]);
+}
 
 function launch() {
   const root = gitRoot();

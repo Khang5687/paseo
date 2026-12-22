@@ -275,6 +275,33 @@ export function activeForkBuild() {
   ).stdout.trim();
 }
 
+/**
+ * Whether a fork build is still before its push: one of the PRs it was started with is open. After
+ * the push `main` stays put, and only its apps are being built.
+ */
+export function buildBeforePush(units, openPrs) {
+  return [...units.matchAll(/--pr (\d+)/g)].some(([, pr]) => openPrs.has(Number(pr)));
+}
+
+// The newest merge that passed its check ahead (fork-check-ahead.mjs writes it).
+export const CHECKED_SET = path.join(os.homedir(), ".paseo-fork-build/ahead/passed.json");
+
+/**
+ * The PRs a `--checked` build takes: `{ prs, runUrl, waiting }`, `waiting` the ready ones that are
+ * not in it, or `{ problem }` when the last checked merge is not on today's `main`.
+ */
+export function checkedSet({ passed, base, handoff }) {
+  if (!passed) return { problem: "no merge was checked ahead yet" };
+  if (passed.base !== base) return { problem: "main moved since the last merge was checked ahead" };
+  const ready = readyPrs(handoff);
+  const gone = passed.prs.filter((pr) => !ready.includes(pr));
+  if (gone.length > 0) {
+    return { problem: `no longer ready: ${gone.map((pr) => `#${pr}`).join(", ")}` };
+  }
+  const waiting = ready.filter((pr) => !passed.prs.includes(pr));
+  return { prs: passed.prs, runUrl: passed.runUrl, waiting };
+}
+
 /** Sends the Paseo manager one message, kept in `file` too. Returns whether it was sent. */
 export function tellManager({ message, file, log, env }) {
   const cli = paseoCli();
