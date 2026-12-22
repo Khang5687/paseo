@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ViewStyle } from "react-native";
+import invariant from "tiny-invariant";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import {
   ContextMenu,
@@ -14,7 +15,7 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { InlineReviewAddButton, InlineReviewThread } from "@/review";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
-import { useWorkspaceScreenModel } from "@/workspace/context";
+import { useWorkspaceScreenModelIfAny } from "@/workspace/context";
 import { DocumentFileHeader } from "./document-file-header";
 import {
   diffInteractionWindowTop,
@@ -50,6 +51,7 @@ import {
   requiresShaping,
 } from "./text-measurement";
 import { maxDiffScrollTop, retainDiffViewport } from "./viewport";
+import { createDiffDocumentWorkspaceCache } from "./workspace-cache";
 import type {
   DiffCell,
   DiffCharacterPosition,
@@ -93,7 +95,11 @@ function emptyStickyHeaderCanvasSlot(): StickyHeaderCanvasSlot {
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
   const toast = useToast();
-  const workspaceCache = useWorkspaceScreenModel().diffDocuments;
+  const screenModel = useWorkspaceScreenModelIfAny();
+  // Outside a workspace screen (a chat open on the control board) the surface keeps its own.
+  const [ownCache] = useState(() => (screenModel ? null : createDiffDocumentWorkspaceCache()));
+  const workspaceCache = screenModel?.diffDocuments ?? ownCache;
+  invariant(workspaceCache, "A diff surface never leaves its workspace screen");
   const rootRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stickyHeaderSlotsRef = useRef<[StickyHeaderCanvasSlot, StickyHeaderCanvasSlot]>([

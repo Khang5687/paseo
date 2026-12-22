@@ -78,8 +78,9 @@ export function HeldView({
   const handleMarkRead = useCallback(() => {
     if (ready) actions.markRead(ready);
   }, [actions, ready]);
+  // The folded rail lists no chats, so a chat that is answered but not sent is reached from here too.
   const nextKey = useMemo(
-    () => nextChatKey(chats, target.key, answerFor),
+    () => nextChatKey(chats, target.key, answerFor) ?? chats[0]?.key ?? null,
     [answerFor, chats, target.key],
   );
   const handleNext = useCallback(() => {

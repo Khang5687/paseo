@@ -824,7 +824,7 @@ test.describe("the chat beside its question, iPad on its side", () => {
       await side.getByTestId("board-chat-detail-back").click();
       await expect(detail).toHaveCount(0);
       await side.getByTestId("board-chat-changes").click({ timeout: 30_000 });
-      await expect(detail).toContainText("notes.md", { timeout: 30_000 });
+      await expect(detail.getByLabel(/^notes\.md, \+1/).first()).toBeVisible({ timeout: 30_000 });
       await shootTo(page, "side-1180x820-changes");
       await side.getByTestId("board-chat-detail-back").click();
 
