@@ -420,7 +420,7 @@ function startIosRun({ sha, id, ahead = false }) {
 }
 
 /** Starts every build of HEAD. `pushed` is false while the check still runs. */
-function startBuilds({ pushed }) {
+function startBuilds({ pushed, onGithub = false }) {
   buildsStarted = Date.now();
   // On Linux the Mac app tarball goes beside this run's logs; the Mac's fork-update.sh fetches it
   // and takes only builds of a pushed main. PASEO_FORK_BUILD_ID is baked into the apps, so each
@@ -447,8 +447,7 @@ function startBuilds({ pushed }) {
         env: id,
         notes: IPHONE_NOTES,
       });
-  if (args.stage) {
-    // GitHub still has the commit: it is on the check's throwaway branch.
+  if (args.stage && onGithub) {
     iphone = iphone.then((result) => {
       if (result.code === 6 && !stopped) {
         const sha = git(["rev-parse", "HEAD"]).out;
@@ -604,8 +603,12 @@ if (dryRun) {
     summary.push("- Stopped: fork-prepare failed (see above). Nothing pushed.");
     finish(1);
   }
-  // GitHub checks, so this machine is free to build. planBuilds' stop is reported after the push.
-  if (githubStart?.kind === "started" && !buildPlan.stop) builds = startBuilds({ pushed: false });
+  // GitHub checks, so this machine is free to build, and GitHub has the commit (on the throwaway
+  // branch) for an iPhone build. A tree that passed earlier starts no check: "build it" pushes right
+  // away and builds then. planBuilds' stop is reported after the push.
+  const onGithub = githubStart?.kind === "started";
+  const early = onGithub || (args.stage && githubStart?.kind === "proven");
+  if (early && !buildPlan.stop) builds = startBuilds({ pushed: false, onGithub });
 
   let status = null;
   let report = null;
