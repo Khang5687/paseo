@@ -42,8 +42,8 @@ const questions = [
 // The real English words, filled in the way i18next does.
 const t = (key: "questions.pill" | "questions.pillNotSent", { count }: { count: number }) => {
   const name = key === "questions.pill" ? "pill" : "pillNotSent";
-  const text = en.questions[count === 1 ? `${name}_one` : `${name}_other`];
-  return text.replace("{{count}}", String(count));
+  const form = count === 1 ? "one" : "other";
+  return en.questions[`${name}_${form}` as const].replace("{{count}}", String(count));
 };
 
 describe("the pill above the composer", () => {

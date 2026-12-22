@@ -84,9 +84,9 @@ export function QuestionCard({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const answered = isQuestionAnswered(answer);
-  // An answered card folds, also when the answer came from another device. Only typing here or
-  // Change keeps it open, until Enter or "Go with pick".
-  const [editing, setEditing] = useState(false);
+  // A card opens folded when it is answered. One that is open stays open when the answer comes
+  // from another device (its pick lights up); Enter or "Go with pick" here folds it.
+  const [editing, setEditing] = useState(!answered);
   const files = answer?.files ?? EMPTY_FILES;
   const cardKey = answerKey(serverId, agentId, question.id);
   const save = useCallback(
