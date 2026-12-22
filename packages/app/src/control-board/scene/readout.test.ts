@@ -24,7 +24,6 @@ describe("sceneCopyLine", () => {
         worstMs: 31.5,
         frames: 1178,
         quality: "high",
-        capMax: false,
       },
       touch: { p95Ms: 14.2, samples: 88 },
       reloads: 1,
@@ -41,7 +40,7 @@ describe("sceneCopyLine", () => {
     expect(line).toContain("entry warm: median 70 ms, last 60 ms, 2 entries");
     expect(line).toContain("entry cold: median 640 ms, last 640 ms, 1 entries");
     expect(line).toContain(
-      "20 s run (high, capped): avg 58.9 fps, 1% low 41.2 fps, worst 31.5 ms, 1178 frames",
+      "20 s run (high): avg 58.9 fps, 1% low 41.2 fps, worst 31.5 ms, 1178 frames",
     );
     expect(line).toContain("screen: 120 Hz");
     expect(line).toContain("touch to motion 95%: 14.2 ms over 88 moves");

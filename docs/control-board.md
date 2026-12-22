@@ -248,31 +248,78 @@ tick with `expo-haptics` (selection), behind `supportsTouchHaptics`.
 
 The Settings key opens a panel. Saved per device in app settings (`controlBoard`):
 
-| Setting      | Values            | Default |
-| ------------ | ----------------- | ------- |
-| Sound        | on, off           | on      |
-| Key click    | on, off           | on      |
-| Volume       | low, medium, high | medium  |
-| Settle after | 3 min, 20 s       | 3 min   |
-| Scene (test) | on, off           | off     |
-| Keep it warm | on, off           | on      |
+| Setting         | Values                       | Default |
+| --------------- | ---------------------------- | ------- |
+| Sound           | on, off                      | on      |
+| Key click       | on, off                      | on      |
+| Volume          | low, medium, high            | medium  |
+| Settle after    | 3 min, 20 s                  | 3 min   |
+| Street graphics | auto, high, medium, low, off | auto    |
+| Moving camera   | on, off                      | on      |
+| Keep it warm    | on, off                      | on      |
 
 Sound off silences the chime and the click; Key click off drops the click and the haptic tick.
-Play sounds the chime at the chosen volume even with Sound off. Keep it warm shows only while the
-scene is on.
+Play sounds the chime at the chosen volume even with Sound off. The rows under Street graphics show
+only while it is not Off. When the device leaves the street off by itself, a line under the levels
+says why.
 
-## Scene (test)
+## The street
 
-A test, behind the Scene switch: the model-compare page's three.js shop drawn in a web view at
-the top of the big area, with its numbers under it. It answers one question: can a web view on
-the board be on screen, live, within 100 ms of the Board press when warm and 500 ms when cold,
-with touch to motion under 50 ms at the 95th percentile (`.agents/briefs/control-board-scene-in-app.md`
-in the main checkout). Not in it: the street, chats in the scene, sound.
+Your projects as a night street over the board's own parts: three.js in a web view, fed by the
+chats the board already counts. Everything you can tap in it is also a key on the board, so a board
+without the street loses nothing, and a screen reader gets the street as one image with the counts.
+
+**What stands for what** (`scene/street-model.ts`, pure):
+
+| On the street          | On the board                                                               |
+| ---------------------- | -------------------------------------------------------------------------- |
+| An open shop, sign lit | A sidebar project with a chat that waits, works, failed or finished unread |
+| A shut shop            | A project this device has seen before, with nothing going on               |
+| A person               | A chat: at the door when it waits, at work inside, by a parcel when done   |
+| A mark over a person   | A manager: `role=main` or `role=manager`, or a chat with running subagents |
+| People at the back     | Running subagents                                                          |
+| A beam over the roof   | How long the first chat has waited: brighter at 10 and at 30 minutes       |
+| A drone                | A scheduled run at work                                                    |
+| Dry, rain, storm       | The 5 hour limit used most: under 50 %, 50 to 79 %, 80 % and up            |
+
+The street reads the lists the board made (`streetSource` in `board-screen.tsx`), never the stores,
+so the two cannot disagree. Two limits: 24 shops and 8 people a shop. Past them, whoever waits gets
+the place first and the rest are on the board's keys only.
+
+**Spots.** A project gets its spot the first time something goes on in it and keeps it, with its
+sign, on this device (`scene/street-memory.ts`). When all 24 are taken, the project shut the
+longest gives its spot up. The sign is the project's first word in A to Z and 0 to 9, 7 letters at
+most. No other text of a chat or project goes to the page.
+
+**Taps.** The page sends an id; the app looks it up in the street it sent and drops anything else.
+A waiting person opens that chat's question; any other person, and a shop, opens the project, with
+New chat. A shop of chats with no project opens the round.
+
+**Size** (`scene/street-size.ts`, pure). Tablets and wide windows: small (120 px), half or full, by
+the handle or the size key; half is the first size (40 % of the room, 35 % in a tall window), and
+small or half is kept on the device. When a question comes up under half, the street gives up what
+the first card to answer needs to show its keys, never less than small (`scene/ask-room.ts` measures
+it). It does that once for each question, so nothing moves while you read; a turned window measures
+again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
+strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
+the question, or you draw on a picture, and comes back after. A size you pick during that stays.
+While a soft keyboard is up, and in a wide board with under 560 px of room (a low window, a phone on
+its side), the street is not there at all.
+
+**Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
+(`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
+it gives up. A device with no WebGL2, a GPU made of software (test runners, some virtual machines),
+that verdict from Auto, or a page that died 3 times in 2 minutes leaves the board as if the setting
+were Off, until you pick a level or the app restarts. Off never loads the page.
+
+**What it costs.** Hidden, it draws nothing. After 2 minutes with no touch and no news it draws at
+most 30 frames a second. On a GPU made of software, with a level you picked, it draws 2, or the
+board's own keys would stop answering. Reduce Motion stops the moving camera whatever the setting says.
 
 **Where the web view lives.** `control-board/scene/scene-host.tsx`, mounted once in
 `app/_layout.tsx` right after the workspace chrome. The board unmounts whenever another screen
 sits on it, and a native view cannot move between React trees, so a page inside the board would
-load again on every visit. The host keeps the one page and places it over the board's scene
+load again on every visit. The host keeps the one page and places it over the board's street
 window (`SceneSlot`, measured with `measureInWindow`, through `scene-store.ts`). It paints above
 the board and below every later root host (sheets, menus, the command center), so the board hides
 it while its own settings panel is open, and the host hides it while the compact sidebar or
@@ -280,29 +327,31 @@ explorer is open. While hidden it stays mounted at opacity 0 and gets `visible: 
 stops its animation frames and draws nothing.
 
 **Warm and cold.** Keep it warm on: the host mounts the page 1.5 s after it starts (so it never
-slows the first screen), the page builds the shop and draws one frame with `gl.finish()` outside
+slows the first screen), the page builds the street and draws one frame with `gl.finish()` outside
 the animation frames (a hidden Android view is not drawn, so its frames do not run), and waits.
 Keep it warm off: the page loads when the board shows and goes when it leaves. Until the page has
-drawn, the board shows the shipped still (`assets/images/control-board-scene-still.jpg`).
+drawn, its window on the board is dark.
 
 **What can kill it.** iOS (`onContentProcessDidTerminate`) and Android (`onRenderProcessGone`)
 may kill a hidden page; the host mounts a new one and counts a page restart. The GPU may drop the
-canvas (`webglcontextlost`); the page makes the shop again on a new canvas and counts a GPU
-rebuild. A device with no WebGL2 says so in the readout.
+canvas (`webglcontextlost`); the page makes the street again on a new canvas and counts a GPU
+rebuild. A new sign also makes a new street, since the signs are part of one merged mesh; the old
+one stays on screen until the new one has drawn.
 
 **The numbers.** Entry: the Board press (`markBoardPress` in `useOpenBoard`; else the
 moment the scene showed) to the page's first live frame arriving in the app, split warm and cold,
 median and count. fps, the screen's rate (the gap between every animation-frame callback, drawn or
 not) and touch to motion (a pointer move's event time to the end of the frame that first draws it)
-are measured inside the page only: they leave out the compositor and the screen. The 20 s run is
-the page's Test 20 s key: a fixed camera path with a storm in the middle. Copy puts every number,
-the device and the layout on one line. Numbers stay in memory for the app's life.
+are measured inside the page only: they leave out the compositor and the screen. Test 20 s in
+Settings closes Settings and runs a fixed camera path with a storm in the middle; the result waits
+in Settings, where Copy puts every number, the device and the layout on one line. Numbers stay in
+memory for the app's life.
 
-**The page.** `scene/runtime/`: `shop.js` and `art.js` are copied from
-`agent-home/demos/paseo/model-compare/three/src/` (the demo's beacon stays out), `entry.ts` is the
-bridge and the HUD (quality, no cap, Test 20 s). `three` is a dev dependency bundled by esbuild
-into the committed `runtime/html.gen.ts` (about 600 KB, 160 KB gzipped). After any change in
-`runtime/` or `stats.ts`, run `npm run build:scene-runtime --workspace=@getpaseo/app`. On web and
+**The page.** `scene/runtime/`: `plan.js` (which building stands on which spot), `art.js` (the
+textures, painted on canvases), `street.js` (the street), `auto.js` and `entry.ts` (the bridge).
+`three` is a dev dependency bundled by esbuild into the committed `runtime/html.gen.ts` (about
+650 KB, 180 KB gzipped). After any change in `runtime/`, `stats.ts`, `software-gpu.ts` or
+`street-model.ts`, run `npm run build:scene-runtime --workspace=@getpaseo/app`. On web and
 the desktop app the page is a sandboxed `srcdoc` iframe loaded through `import()`, so it stays out
 of the web entry chunk.
 
@@ -375,16 +424,18 @@ on the page record as `screen_board`.
   count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
   and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
   when the big Run key shows), and the startup cases in
-  `navigation/host-runtime-bootstrap.test.ts`. The scene test: `scene/stats.test.ts` (fps, 1 % low,
-  the screen's rate under a cap, touch p95), `scene/host-model.test.ts` (warm and cold entries, the
-  press window, a page that dies mid-entry, the still until the first frame), `scene/readout.test.ts`
-  (the copied line).
+  `navigation/host-runtime-bootstrap.test.ts`. The street, in `scene/`: `street-model.test.ts`
+  (0, 1, 15 and 100 projects against the board's counts, spots, seats, signs, what is sent),
+  `street-size.test.ts` (when it makes room, his own size wins), `street-crew.test.ts` (managers,
+  subagents, drones), `runtime/auto.test.ts` (Auto's moves on made-up devices),
+  `runtime/messages.test.ts` (bad messages from the page are ignored), `stats.test.ts` (fps, 1 %
+  low, the screen's rate under a cap, touch p95), `host-model.test.ts` (warm and cold entries, a
+  page that dies mid-entry or too often), `readout.test.ts` (the copied line).
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
-  the board from the rail, at 390×844 from the pill's Board button, by tapping; the scene case
-  comes back in by the footer's Board button on the desk. It takes a pick in one chat, types
-  words in the other, sends once, then checks each chat got only its own lines. Two more cases at
-  1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to wait while
-  the board is open washes it and flashes Need you, and a click ends it. The round case at
+  the board from the rail, at 390×844 from the pill's Board button, by tapping. It takes a pick in
+  one chat, types words in the other, sends once, then checks each chat got only its own lines. Two
+  more cases at 1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to
+  wait while the board is open washes it and flashes Need you, and a click ends it. The round case at
   1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
   and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
@@ -408,13 +459,22 @@ on the page record as `screen_board`.
   from another device: the keyboard stays up, the next letters land in the same box, and Close takes
   the card away. On a tablet on its side with the chat open, the words beside Next chat stay whole.
   Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
-- Scene, e2e: two cases in the same spec. At 1180×820: switch on, the page goes live, a mouse pan
-  fills the touch number, Test 20 s fills the run line, then off and the shared flow. At 390×844 by
-  tapping, the shared flow: switch on, live and cold, Back to the chat and Board again, live and
-  warm, Copy gives the one line, switch off removes the web view.
-- Scene, on a device: Settings → Scene (test) on, Close. Wait for Live. Back, wait 2 s, Board
-  again: the entry line gains a warm number. Pan the shop with a finger; press Test 20 s and wait.
-  Press Copy and paste the line to the agent. Repeat with Keep it warm off for cold numbers.
+- Street, e2e: two cases in the same spec. The runner's GPU is software, so Auto leaves the street
+  off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
+  pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
+  differently from Android, so look there too), half by the size key stays over the next question,
+  a tapped person opens their question, the first answer makes it small, the size key wins, a tap
+  from full comes back down, the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full,
+  a tap, away and back, Off.
+- Street, on a device: open the board with chats that wait, work and finished. Tap a waiting
+  person: their question opens under the street. Tap a shop: its project opens. Drag the handle;
+  answer a question and see the street go small, then SEND and see it come back. Type in "Or your
+  own words": the street is gone while the keyboard is up. Settings → Test 20 s, wait, Settings →
+  Copy, and paste the line to the agent. Leave for a chat and come back: the street is there at
+  once. Turn on the system's Reduce Motion: the camera stands still.
+- Street, the page alone: open `runtime/html.gen.ts`'s HTML in an iframe that answers `bridgeReady`
+  with an `init` message. Headless Chromium needs `--use-angle=gl-egl --ignore-gpu-blocklist` to
+  draw on the real GPU.
 - Mark-up pad, on an Android emulator or iPad with a debug build: have a chat's agent post a
   screenshot as a Markdown image and finish. On the board, READY shows its row with a lit Mark up.
   Tap it: the big area shows the picture with "Mark up · to <chat>". Drop a pin, type a note and

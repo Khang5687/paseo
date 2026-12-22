@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  diesTooOften,
   INITIAL_SCENE_HOST_STATE,
   isSceneOpaque,
   reduceSceneHost,
@@ -33,6 +34,14 @@ describe("shouldMountScene", () => {
     expect(shouldMountScene({ keepWarm: true, settled: true, shown: false })).toBe(true);
     expect(shouldMountScene({ keepWarm: false, settled: true, shown: false })).toBe(false);
     expect(shouldMountScene({ keepWarm: false, settled: false, shown: true })).toBe(true);
+  });
+});
+
+describe("diesTooOften", () => {
+  it("gives up on the third death within two minutes, not on three in a day", () => {
+    expect(diesTooOften([0, 30_000], 30_000)).toBe(false);
+    expect(diesTooOften([0, 30_000, 90_000], 90_000)).toBe(true);
+    expect(diesTooOften([0, 1_000_000, 2_000_000], 2_000_000)).toBe(false);
   });
 });
 
