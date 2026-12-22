@@ -1,0 +1,15 @@
+{
+  "pr": 428,
+  "title": "test: old provider bugs as rules that random input cannot break",
+  "tests": [
+    "packages/app/src/hooks/use-agent-autocomplete.test.tsx",
+    "packages/server/src/server/agent/agent-loading.test.ts",
+    "packages/server/src/server/agent/providers/claude/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.rules.test.ts",
+    "packages/server/src/server/agent/providers/omp/ask.test.ts",
+    "packages/server/src/server/agent/providers/omp/cli-runtime.test.ts",
+    "packages/server/src/server/agent/providers/omp/commands.test.ts",
+    "packages/server/src/server/agent/providers/omp/event-mapper.test.ts",
+    "packages/server/src/server/agent/providers/omp/history-mapper.test.ts"
+  ]
+}
