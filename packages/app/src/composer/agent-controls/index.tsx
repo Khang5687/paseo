@@ -13,6 +13,7 @@ import { useShallow } from "zustand/shallow";
 import Settings2 from "lucide-react-native/icons/settings-2";
 import { readSelectOption, type ComposerOptionControls } from "@/agent-controls/option-controls";
 import { formatThinkingOptionLabel } from "@/agent-controls/labels";
+import { useComfortPart } from "@/appearance/comfort";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import {
   buildProviderSelectorProviders,
@@ -500,7 +501,11 @@ function ControlledAgentControls({
   // Control sizes follow the window layout, as the toolbar's stylesheet does. A narrow pane in a
   // wide window (`isCompactLayout`) changes which labels show, never how large a control is.
   const toolbarSizing = controlSizingForLayout(isCompactFormFactor);
-  const toolbarGeometry = useMemo(() => composerToolbarGeometry(toolbarSizing), [toolbarSizing]);
+  const biggerButtons = useComfortPart("biggerButtons");
+  const toolbarGeometry = useMemo(
+    () => composerToolbarGeometry(toolbarSizing, biggerButtons),
+    [biggerButtons, toolbarSizing],
+  );
   const { fontScale } = useWindowDimensions();
   const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
   const [openSelector, setOpenSelector] = useState<string | null>(null);
@@ -1942,7 +1947,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
   },
   modeIconBadge: {
-    ...toolbarSlot(),
+    ...toolbarSlot(theme),
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 0,

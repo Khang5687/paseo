@@ -1,6 +1,8 @@
 import { UnistylesRuntime } from "react-native-unistyles";
 import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight/themes";
 import {
+  COMFORT_CONTENT_LINE_RATIO,
+  CONTENT_LINE_RATIO,
   DEFAULT_UI_FONT_STACK,
   DOT_COLOR_SWATCHES,
   type DotColors,
@@ -23,6 +25,8 @@ export interface AppearanceInput {
   contentMaxWidth: number | undefined; // undefined fills the available width
   syntaxTheme: SyntaxThemeId;
   dotColors: DotColors;
+  moreLineSpace: boolean; // the Comfort switch's wider lines in chat text
+  biggerButtons: boolean; // the Comfort switch's 44pt targets on touch
 }
 
 /** The dot tokens the Dot colours setting paints, for one scheme (see `DOT_COLOR_KINDS`). */
@@ -83,6 +87,7 @@ export function applyAppearance(input: AppearanceInput): void {
   const mono = input.monoFontFamily.trim() || DEFAULT_MONO_FONT_STACK;
   const diffLineHeight = Math.round(input.codeFontSize * 1.5); // couple to code size
   const contentMaxWidth = themeContentMaxWidth(input.contentMaxWidth);
+  const contentLineRatio = input.moreLineSpace ? COMFORT_CONTENT_LINE_RATIO : CONTENT_LINE_RATIO;
   const activeTheme = UnistylesRuntime.themeName;
   // Unistyles web emits after each registry patch. Updating the mounted theme
   // first ensures subscribers receive its new numeric tokens in this render;
@@ -106,6 +111,8 @@ export function applyAppearance(input: AppearanceInput): void {
           fontFamily,
           fontSize,
           lineHeight,
+          contentLineRatio,
+          biggerButtons: input.biggerButtons,
           contentMaxWidth,
           colors: {
             ...t.colors,
@@ -119,6 +126,8 @@ export function applyAppearance(input: AppearanceInput): void {
         fontFamily,
         fontSize,
         lineHeight,
+        contentLineRatio,
+        biggerButtons: input.biggerButtons,
         contentMaxWidth,
         colors: {
           ...t.colors,

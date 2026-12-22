@@ -33,9 +33,8 @@ import {
 } from "@/stores/sent-message-images-store";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
-import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { MESSAGE_ACTION_GAP, MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
+import { MESSAGE_ACTION_SLOP, messageActionGap, useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
@@ -43,7 +42,7 @@ import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
-import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
@@ -345,12 +344,11 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.content,
-    ...(isWeb
-      ? {
-          lineHeight: Math.round(theme.fontSize.content * 1.4),
-          overflowWrap: "anywhere" as const,
-        }
+    // Native keeps the font's own line height until the reader asks for more.
+    ...(isWeb || theme.contentLineRatio !== CONTENT_LINE_RATIO
+      ? { lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio) }
       : {}),
+    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
   },
   attachmentPreviewContainer: {
     flexDirection: "row",
@@ -370,7 +368,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     height: 24,
-    gap: bySizing(MESSAGE_ACTION_GAP),
+    gap: messageActionGap(theme),
     marginTop: theme.spacing[2],
   },
   trailingRowHidden: {
@@ -767,7 +765,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     height: 24,
     flexDirection: "row",
     alignItems: "center",
-    gap: bySizing(MESSAGE_ACTION_GAP),
+    gap: messageActionGap(theme),
   },
   copyButton: {
     alignSelf: "center",
@@ -1401,7 +1399,7 @@ const speakMessageStylesheet = StyleSheet.create((theme) => ({
   text: {
     fontFamily: theme.fontFamily.ui,
     fontSize: theme.fontSize.content,
-    lineHeight: Math.round(theme.fontSize.content * 1.4),
+    lineHeight: Math.round(theme.fontSize.content * theme.contentLineRatio),
     color: theme.colors.foreground,
   },
 }));

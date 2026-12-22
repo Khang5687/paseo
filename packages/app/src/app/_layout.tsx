@@ -45,6 +45,7 @@ import { KeyboardProvider } from "react-native-keyboard-controller";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { AppearanceProvider, useContributedThemes } from "@/appearance/provider";
 import { resolveWindowChromeAppearance } from "@/appearance/theme-catalog";
+import { RootWarmTint } from "@/appearance/warm-tint";
 import { SkinBackdrop } from "@/skins";
 import { PlainCaptureHost } from "@/plain-capture";
 import { CommandCenter } from "@/command-center/command-center";
@@ -1038,6 +1039,7 @@ function RootAppTree() {
         </IconStrokeProvider>
       </View>
       <LaunchScreen />
+      <RootWarmTint />
     </GestureHandlerRootView>
   );
 }

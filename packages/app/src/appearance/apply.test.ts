@@ -43,6 +43,7 @@ interface FakeTheme {
     "4xl": number;
   };
   lineHeight: { diff: number };
+  contentLineRatio: number;
   contentMaxWidth: Theme["contentMaxWidth"];
   colors: {
     foreground: string;
@@ -69,6 +70,7 @@ function makeFakeTheme(): FakeTheme {
       "4xl": 26,
     },
     lineHeight: { diff: 22 },
+    contentLineRatio: 1.4,
     contentMaxWidth: 820,
     colors: { foreground: "#fff", signature: "#seed", syntax: {} },
   };
@@ -84,6 +86,8 @@ function makeInput(overrides: Partial<AppearanceInput> = {}): AppearanceInput {
     contentMaxWidth: 820,
     syntaxTheme: "one",
     dotColors: DEFAULT_DOT_COLORS,
+    moreLineSpace: false,
+    biggerButtons: false,
     ...overrides,
   };
 }
@@ -125,6 +129,20 @@ describe("applyAppearance", () => {
     applyAppearance(makeInput({ contentMaxWidth }));
 
     expect(runCapturedUpdater().contentMaxWidth).toBe(cssWidth);
+  });
+
+  it("sets chat lines further apart on every theme, and leaves code lines alone", () => {
+    applyAppearance(makeInput({ moreLineSpace: true }));
+
+    for (let call = 0; call < ALL_THEME_KEYS.length; call++) {
+      const theme = runCapturedUpdater(call);
+      expect(theme.contentLineRatio).toBe(1.6);
+      expect(theme.lineHeight.diff).toBe(18);
+    }
+
+    updateTheme.mockClear();
+    applyAppearance(makeInput());
+    expect(runCapturedUpdater().contentLineRatio).toBe(1.4);
   });
 
   it("resolves an empty UI font family to the default stack", () => {
