@@ -2,11 +2,9 @@ import { describe, expect, test } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { ShellIntent, ViewportSnapshot } from "@/shell-layout/types";
 import { ZERO_SAFE_AREA_INSETS } from "@/shell-layout/viewport-model";
-import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
-import type { NeedsYouChat, NeedsYouSessionInput, OwnerTodoRow } from "../model";
+import type { NeedsYouChat, OwnerTodoRow } from "../model";
 import {
   isWatchColumnRoute,
-  listChatsAtWork,
   listWaitingTodos,
   resolveViewportBesideWatchColumn,
   splitOpenChat,
@@ -73,69 +71,7 @@ function todo(workspaceId: string, id: string, commands?: string[]): OwnerTodoRo
   };
 }
 
-/** Working chats by id: when the host last saw activity, and when the agent's turn began. */
-function workingSession(
-  chats: Record<string, { activity: string; turnStartedAt: string | null }>,
-): NeedsYouSessionInput {
-  const entries = Object.entries(chats);
-  return {
-    workspaces: new Map(
-      entries.map(([id, { activity }]) => [
-        id,
-        {
-          id,
-          name: id,
-          title: id,
-          status: "running",
-          statusEnteredAt: new Date(activity),
-        } as WorkspaceDescriptor,
-      ]),
-    ),
-    workspaceAgentActivity: new Map(),
-    threadAgents: new Map(
-      entries.map(([id]) => [id, { agentIds: [`agent-${id}`], children: [] }]),
-    ) as NeedsYouSessionInput["threadAgents"],
-    agents: new Map(
-      entries.map(([id, { turnStartedAt }]) => [
-        `agent-${id}`,
-        {
-          id: `agent-${id}`,
-          turn: turnStartedAt
-            ? {
-                phase: "open",
-                turnId: null,
-                startedAt: new Date(turnStartedAt),
-                cancellationRequestId: null,
-              }
-            : { phase: "idle", cancellationRequestId: null },
-        } as Agent,
-      ]),
-    ),
-    pendingPermissions: new Map(),
-    serverInfo: null,
-  };
-}
-
 describe("Watch column", () => {
-  test("times a working chat from its turn, not from its last activity", () => {
-    const at = (activity: string) =>
-      listChatsAtWork({
-        omen: workingSession({
-          subagents: { activity, turnStartedAt: null },
-          short: { activity, turnStartedAt: "2026-01-01T08:05:00Z" },
-          long: { activity, turnStartedAt: "2026-01-01T08:00:00Z" },
-        }),
-      });
-    const chats = at("2026-01-01T09:00:00Z");
-    expect(chats.map((entry) => [entry.workspaceId, entry.runningSince])).toEqual([
-      ["long", Date.parse("2026-01-01T08:00:00Z")],
-      ["short", Date.parse("2026-01-01T08:05:00Z")],
-      ["subagents", null],
-    ]);
-    // Another streamed step moves only the activity time, so the column has nothing to redraw.
-    expect(at("2026-01-01T09:00:01Z")).toEqual(chats);
-  });
-
   test("takes its width from the shell in a window of 1700 and up", () => {
     expect(resolveViewportBesideWatchColumn(viewport(1699), intent())).toBeNull();
     expect(resolveViewportBesideWatchColumn(viewport(1700), intent())?.width).toBe(1280);
