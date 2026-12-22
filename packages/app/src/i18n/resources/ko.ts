@@ -3457,6 +3457,17 @@ export const ko: TranslationResources = {
       waitingPill: "내 차례: {{commands}}",
       waitingTitle: "내 차례",
     },
+    watch: {
+      title: "지켜보기",
+      needsYou: "응답 필요 · {{total}}",
+      working: "작업 중 · {{total}}",
+      nothingWorking: "작업 중인 채팅이 없습니다.",
+      openNow: "열려 있음",
+      openPage: "응답 필요 열기",
+      close: "지켜보기 닫기",
+      closed: "지켜보기를 닫았습니다. 응답 필요에서 다시 열 수 있습니다.",
+      show: "채팅 옆에 표시",
+    },
     peek: {
       sent: "✓ “{{answer}}” 보냄. 다시 작업 중입니다.",
       more_one: "{{count}}개 더 기다리는 중",

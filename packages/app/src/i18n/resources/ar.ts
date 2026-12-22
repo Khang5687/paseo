@@ -3563,6 +3563,17 @@ export const ar: TranslationResources = {
       waitingPill: "بانتظارك: {{commands}}",
       waitingTitle: "بانتظارك",
     },
+    watch: {
+      title: "المتابعة",
+      needsYou: "بانتظارك · {{total}}",
+      working: "يعمل الآن · {{total}}",
+      nothingWorking: "لا توجد محادثة تعمل.",
+      openNow: "مفتوحة الآن",
+      openPage: "فتح صفحة بانتظارك",
+      close: "إغلاق المتابعة",
+      closed: "أُغلقت المتابعة. يمكنك إعادتها من صفحة بانتظارك.",
+      show: "إظهار بجانب المحادثات",
+    },
     peek: {
       sent: "✓ أُرسل “{{answer}}”. عاد إلى العمل.",
       more_one: "{{count}} آخر بانتظارك",

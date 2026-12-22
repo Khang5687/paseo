@@ -3400,6 +3400,17 @@ export const zhCN: TranslationResources = {
       waitingPill: "等你处理：{{commands}}",
       waitingTitle: "等你处理",
     },
+    watch: {
+      title: "关注",
+      needsYou: "等你处理 · {{total}}",
+      working: "工作中 · {{total}}",
+      nothingWorking: "没有正在工作的对话。",
+      openNow: "已打开",
+      openPage: "打开“等你处理”",
+      close: "关闭关注栏",
+      closed: "关注栏已关闭。可在“等你处理”中重新打开。",
+      show: "显示在对话旁",
+    },
     peek: {
       sent: "✓ 已发送“{{answer}}”。它已重新开始工作。",
       more_one: "还有 {{count}} 个在等待",

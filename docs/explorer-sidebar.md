@@ -9,6 +9,9 @@ contracts.
 | Side pane        | Ordinary workspace content   | Created and closed like any workspace pane |
 | Sheets           | Compact look-ups             | One tab each, on the app-wide sheet stack  |
 
+On a big window the [Watch column](needs-you.md#watch-column) sits right of the Explorer sidebar.
+It gives way first: the column hides when the Explorer needs the room.
+
 ## Panel host contract
 
 Every panel registers its supported `PaneHost` values and presentation. Launchers derive

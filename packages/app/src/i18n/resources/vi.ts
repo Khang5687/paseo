@@ -3461,6 +3461,17 @@ export const vi: TranslationResources = {
       waitingPill: "Đang chờ bạn: {{commands}}",
       waitingTitle: "Đang chờ bạn",
     },
+    watch: {
+      title: "Theo dõi",
+      needsYou: "Cần bạn · {{total}}",
+      working: "Đang làm · {{total}}",
+      nothingWorking: "Không có chat nào đang làm.",
+      openNow: "Đang mở",
+      openPage: "Mở Cần bạn",
+      close: "Đóng Theo dõi",
+      closed: "Đã đóng Theo dõi. Mở lại từ Cần bạn.",
+      show: "Hiện bên cạnh chat",
+    },
     peek: {
       sent: "✓ Đã gửi “{{answer}}”. Agent đang làm tiếp.",
       more_one: "Còn {{count}} đang chờ",
