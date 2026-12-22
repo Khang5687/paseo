@@ -85,6 +85,22 @@ async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Pr
   return big;
 }
 
+/** On a phone the big area is above the list: a tapped row has to bring him up to its chat. */
+async function expectRowTapScrollsUp(page: Page, { alpha, beta }: Seeded): Promise<void> {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("Expected a viewport");
+  // Short enough that the list and the top of the page never show together.
+  await page.setViewportSize({ width: viewport.width, height: 560 });
+  const alphaBig = await focusChat(page, alpha, true);
+  const row = page.getByTestId(`board-next-${beta.workspaceId}`);
+  await row.scrollIntoViewIfNeeded();
+  await expect(alphaBig.getByTestId("board-crumb-project")).not.toBeInViewport();
+  await row.tap();
+  const betaBig = page.getByTestId(`board-chat-${beta.workspaceId}`);
+  await expect(betaBig.getByTestId("board-crumb-project")).toBeInViewport();
+  await page.setViewportSize(viewport);
+}
+
 async function answerAndSend(page: Page, { alpha, beta }: Seeded, tap: boolean, shot: string) {
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 
@@ -750,6 +766,7 @@ test.describe("phone width", () => {
       ).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath("board-pill.png") });
       await button.tap();
+      await expectRowTapScrollsUp(page, seeded);
       await answerAndSend(page, seeded, true, "board-phone");
       await page.getByTestId("board-back").tap();
       await expect(page.getByTestId("board-screen")).toHaveCount(0);
