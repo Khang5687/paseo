@@ -1,0 +1,5 @@
+{
+  "pr": 396,
+  "title": "fix(scripts): find the repo from the script's own path and name bad feature files",
+  "tests": ["scripts/fork-lib.test.mjs", "scripts/fork-update-checkout.test.mjs"]
+}
