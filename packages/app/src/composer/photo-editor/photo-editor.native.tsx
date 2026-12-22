@@ -228,6 +228,10 @@ function isInside(point: Point, rect: Rect): boolean {
 function PhotoEditorScreen({
   metadata,
   title,
+  presentation = "modal",
+  cancelLabel,
+  doneLabel,
+  extraAction,
   firstNumber,
   dictation,
   onCancel,
@@ -939,9 +943,13 @@ function PhotoEditorScreen({
   }, [area, cropping, edit, image, shown, viewport]);
 
   const insets = useSafeAreaInsets();
+  const inline = presentation === "inline";
   const rootStyle = useMemo(
-    () => [styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }],
-    [insets.bottom, insets.top],
+    () =>
+      inline
+        ? styles.root
+        : [styles.root, { paddingTop: insets.top, paddingBottom: insets.bottom }],
+    [inline, insets.bottom, insets.top],
   );
   const canUndo = history.past.length > 0 && !saving;
   const notePlaceholder = useCallback(
@@ -949,144 +957,149 @@ function PhotoEditorScreen({
     [t],
   );
 
-  return (
-    <Modal animationType="fade" statusBarTranslucent visible onRequestClose={handleCancel}>
-      <WindowSafeArea>
-        <View style={rootStyle} testID="photo-editor">
-          <View style={styles.topBar}>
-            <Button variant="ghost" onPress={handleCancel} testID="photo-editor-cancel">
-              {t("composer.photoEditor.cancel")}
+  const body = (
+    <View style={rootStyle} testID="photo-editor">
+      <View style={styles.topBar}>
+        <Button variant="ghost" onPress={handleCancel} testID="photo-editor-cancel">
+          {cancelLabel ?? t("composer.photoEditor.cancel")}
+        </Button>
+        <Text style={styles.title} numberOfLines={1}>
+          {title}
+        </Text>
+        <View style={styles.topActions}>
+          {extraAction ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              onPress={extraAction.onPress}
+              disabled={saving}
+              testID={extraAction.testID}
+            >
+              {extraAction.label}
             </Button>
-            <Text style={styles.title} numberOfLines={1}>
-              {title}
-            </Text>
-            <View style={styles.topActions}>
-              <Button
-                variant="ghost"
-                leftIcon={undoIcon}
-                onPress={handleUndo}
-                disabled={!canUndo}
-                accessibilityLabel={t("composer.photoEditor.undo")}
-                testID="photo-editor-undo"
-              />
-              <Button
-                variant="default"
-                size="sm"
-                onPress={handleDone}
-                loading={saving}
-                disabled={!image || talk.listening !== null}
-                testID="photo-editor-done"
-              >
-                {t("composer.photoEditor.done")}
-              </Button>
-            </View>
-          </View>
-
-          <GestureDetector gesture={gesture}>
-            <View style={styles.canvasArea} onLayout={handleLayout} collapsable={false}>
-              {picture ? (
-                <Canvas style={styles.canvas} testID="photo-editor-canvas">
-                  <Picture picture={picture} />
-                </Canvas>
-              ) : null}
-              {photo.status === "loading" ? <ActivityIndicator style={styles.centered} /> : null}
-              {photo.status === "failed" ? (
-                <Text style={[styles.centered, styles.message]}>
-                  {t("composer.photoEditor.loadFailed")}
-                </Text>
-              ) : null}
-              {textDraft ? (
-                <View style={styles.textDraft} pointerEvents="box-none">
-                  <FormTextInput
-                    autoFocus
-                    initialValue={textDraft.value}
-                    onChangeText={handleTextChange}
-                    onSubmitEditing={finishTextDraft}
-                    onBlur={finishTextDraft}
-                    returnKeyType="done"
-                    submitBehavior="blurAndSubmit"
-                    placeholder={t("composer.photoEditor.textPlaceholder")}
-                    inputStyle={[
-                      styles.textDraftInput,
-                      { color: textDraftColor(textDraft, edit, color) },
-                    ]}
-                    testID="photo-editor-text-input"
-                  />
-                </View>
-              ) : null}
-              {viewport && area && !cropping ? (
-                <PinLayer
-                  marks={edit.marks}
-                  viewport={viewport}
-                  area={area}
-                  noteDraft={noteDraft}
-                  listening={talk.listening}
-                  volume={talk.volume}
-                  listeningLabel={t("composer.photoEditor.listening")}
-                  notePlaceholder={notePlaceholder}
-                  onNoteChange={handleNoteChange}
-                  onNoteDone={finishNoteDraft}
-                />
-              ) : null}
-            </View>
-          </GestureDetector>
-          <PencilDoubleTap onDoubleTap={handleUndo} />
-
-          <View style={styles.optionRow}>
-            <ToolOptions
-              tool={tool}
-              color={color}
-              stampWord={stampWord}
-              onRotate={handleRotate}
-              onColor={handleColor}
-              onStampWord={setStampWord}
-              hint={t("composer.photoEditor.pickTool")}
-              rotateLabel={t("composer.photoEditor.rotate")}
-              colorLabels={colorLabels}
-            />
-          </View>
-
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={styles.toolRow}
-            contentContainerStyle={styles.toolRowContent}
+          ) : null}
+          <Button
+            variant="ghost"
+            leftIcon={undoIcon}
+            onPress={handleUndo}
+            disabled={!canUndo}
+            accessibilityLabel={t("composer.photoEditor.undo")}
+            testID="photo-editor-undo"
+          />
+          <Button
+            variant="default"
+            size="sm"
+            onPress={handleDone}
+            loading={saving}
+            disabled={!image || talk.listening !== null}
+            testID="photo-editor-done"
           >
-            {TOOLS.map((item) => (
-              <ToolButton
-                key={item}
-                tool={item}
-                active={tool === item}
-                label={t(`composer.photoEditor.tools.${item}`)}
-                onSelect={selectTool}
-              />
-            ))}
-          </ScrollView>
+            {doneLabel ?? t("composer.photoEditor.done")}
+          </Button>
+        </View>
+      </View>
 
-          {confirmingDiscard ? (
-            <View style={styles.confirmLayer}>
-              <View style={styles.confirmDim} />
-              <View style={styles.confirmPanel} testID="photo-editor-discard">
-                <Text style={styles.confirmTitle}>{t("composer.photoEditor.discardTitle")}</Text>
-                <Button
-                  variant="destructive"
-                  onPress={onCancel}
-                  testID="photo-editor-discard-confirm"
-                >
-                  {t("composer.photoEditor.discard")}
-                </Button>
-                <Button
-                  variant="secondary"
-                  onPress={keepEditing}
-                  testID="photo-editor-keep-editing"
-                >
-                  {t("composer.photoEditor.keepEditing")}
-                </Button>
-              </View>
+      <GestureDetector gesture={gesture}>
+        <View style={styles.canvasArea} onLayout={handleLayout} collapsable={false}>
+          {picture ? (
+            <Canvas style={styles.canvas} testID="photo-editor-canvas">
+              <Picture picture={picture} />
+            </Canvas>
+          ) : null}
+          {photo.status === "loading" ? <ActivityIndicator style={styles.centered} /> : null}
+          {photo.status === "failed" ? (
+            <Text style={[styles.centered, styles.message]}>
+              {t("composer.photoEditor.loadFailed")}
+            </Text>
+          ) : null}
+          {textDraft ? (
+            <View style={styles.textDraft} pointerEvents="box-none">
+              <FormTextInput
+                autoFocus
+                initialValue={textDraft.value}
+                onChangeText={handleTextChange}
+                onSubmitEditing={finishTextDraft}
+                onBlur={finishTextDraft}
+                returnKeyType="done"
+                submitBehavior="blurAndSubmit"
+                placeholder={t("composer.photoEditor.textPlaceholder")}
+                inputStyle={[
+                  styles.textDraftInput,
+                  { color: textDraftColor(textDraft, edit, color) },
+                ]}
+                testID="photo-editor-text-input"
+              />
             </View>
           ) : null}
+          {viewport && area && !cropping ? (
+            <PinLayer
+              marks={edit.marks}
+              viewport={viewport}
+              area={area}
+              noteDraft={noteDraft}
+              listening={talk.listening}
+              volume={talk.volume}
+              listeningLabel={t("composer.photoEditor.listening")}
+              notePlaceholder={notePlaceholder}
+              onNoteChange={handleNoteChange}
+              onNoteDone={finishNoteDraft}
+            />
+          ) : null}
         </View>
-      </WindowSafeArea>
+      </GestureDetector>
+      <PencilDoubleTap onDoubleTap={handleUndo} />
+
+      <View style={styles.optionRow}>
+        <ToolOptions
+          tool={tool}
+          color={color}
+          stampWord={stampWord}
+          onRotate={handleRotate}
+          onColor={handleColor}
+          onStampWord={setStampWord}
+          hint={t("composer.photoEditor.pickTool")}
+          rotateLabel={t("composer.photoEditor.rotate")}
+          colorLabels={colorLabels}
+        />
+      </View>
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.toolRow}
+        contentContainerStyle={styles.toolRowContent}
+      >
+        {TOOLS.map((item) => (
+          <ToolButton
+            key={item}
+            tool={item}
+            active={tool === item}
+            label={t(`composer.photoEditor.tools.${item}`)}
+            onSelect={selectTool}
+          />
+        ))}
+      </ScrollView>
+
+      {confirmingDiscard ? (
+        <View style={styles.confirmLayer}>
+          <View style={styles.confirmDim} />
+          <View style={styles.confirmPanel} testID="photo-editor-discard">
+            <Text style={styles.confirmTitle}>{t("composer.photoEditor.discardTitle")}</Text>
+            <Button variant="destructive" onPress={onCancel} testID="photo-editor-discard-confirm">
+              {t("composer.photoEditor.discard")}
+            </Button>
+            <Button variant="secondary" onPress={keepEditing} testID="photo-editor-keep-editing">
+              {t("composer.photoEditor.keepEditing")}
+            </Button>
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+  if (inline) return body;
+  return (
+    <Modal animationType="fade" statusBarTranslucent visible onRequestClose={handleCancel}>
+      <WindowSafeArea>{body}</WindowSafeArea>
     </Modal>
   );
 }

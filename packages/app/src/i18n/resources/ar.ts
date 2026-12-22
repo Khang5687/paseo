@@ -3274,6 +3274,11 @@ export const ar: TranslationResources = {
     pinDone: "{{number}} تم",
     pinNeedsYou: "{{number}} يحتاج إليك",
     pinOpen: "{{number}} بانتظار الوكيل",
+    padTitle: "ترميز · إلى {{title}}",
+    blankPage: "صفحة فارغة",
+    sendToAgent: "إرسال إلى الوكيل",
+    sent: "تم الإرسال إلى {{title}}",
+    sendFailed: "تعذّر إرسال الصورة المُرمَّزة إلى {{title}}.",
   },
   sendTo: {
     menuItem: "إرسال إلى…",

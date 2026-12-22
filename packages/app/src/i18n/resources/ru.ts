@@ -3288,6 +3288,11 @@ export const ru: TranslationResources = {
     pinDone: "{{number}} готово",
     pinNeedsYou: "{{number}} нужен ваш ответ",
     pinOpen: "{{number}} ждёт агента",
+    padTitle: "Разметка · для {{title}}",
+    blankPage: "Пустая страница",
+    sendToAgent: "Отправить агенту",
+    sent: "Отправлено в {{title}}",
+    sendFailed: "Не удалось отправить размеченную картинку в {{title}}.",
   },
   sendTo: {
     menuItem: "Отправить на…",

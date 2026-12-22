@@ -1,27 +1,19 @@
-import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { useCallback, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { deleteAttachments } from "@/attachments/service";
-import type { AttachmentMetadata } from "@/attachments/types";
 import { PhotoEditor, photoEditorAvailable } from "@/composer/photo-editor/photo-editor";
-import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
+import type { PhotoEditResult } from "@/composer/photo-editor/types";
 import { MODAL_HANDOFF_MS } from "@/constants/modal-handoff";
 import { useToast } from "@/contexts/toast-context";
-import { useIsDictationReady } from "@/hooks/use-is-dictation-ready";
-import {
-  useHostRuntimeAgentDirectoryStatus,
-  useHostRuntimeClient,
-  useHostRuntimeIsConnected,
-} from "@/runtime/host-runtime";
 import { copyImageForMarkUp } from "./copy-image";
 import { putInMessageBox } from "./deliver";
+import { useEditorDictation, useEditorPhoto } from "./editor-parts";
 import { closeMarkUp, useMarkUpSession, type MarkUpRequest } from "./session";
 import { rememberMarkedPhoto } from "./store";
 
 /**
- * The editor for a picture marked outside the composer: an agent's picture in the chat (Mark up,
- * Show me) and the control board's pad. One per app, mounted at the root. On web there is no
- * editor, so nothing opens one there.
+ * The editor for an agent's picture marked in the chat (Mark up, Show me). One per app, mounted at
+ * the root. On web there is no editor, so nothing opens one there.
  */
 export function MarkUpHost(): ReactElement | null {
   const request = useMarkUpSession((state) => state.request);
@@ -29,58 +21,23 @@ export function MarkUpHost(): ReactElement | null {
   return <MarkUpSession key={request.id} request={request} />;
 }
 
-function useMarkUpCopy(request: MarkUpRequest, onFailed: () => void) {
-  const [photo, setPhoto] = useState<AttachmentMetadata | null>(null);
-  useEffect(() => {
-    let disposed = false;
-    let copy: AttachmentMetadata | null = null;
-    let release: (() => void) | null = null;
-    void (async () => {
-      try {
-        // Executor form: Hermes has no Promise.withResolvers.
-        const handoff = new Promise((resolve) => setTimeout(resolve, MODAL_HANDOFF_MS));
-        const [copied] = await Promise.all([copyImageForMarkUp(request.uri), handoff]);
-        copy = copied;
-        if (disposed) {
-          void deleteAttachments([copied]);
-          return;
-        }
-        // The copy is in no draft yet; keep the attachment clean-up away from it while open.
-        release = retainAttachmentForGarbageCollection(copied.id);
-        setPhoto(copied);
-      } catch (error) {
-        console.warn("[markup] Could not copy the picture", error);
-        if (!disposed) onFailed();
-      }
-    })();
-    return () => {
-      disposed = true;
-      release?.();
-      // The editor made its own file on Done; the copy it read from is no longer needed.
-      if (copy) void deleteAttachments([copy]);
-    };
-  }, [onFailed, request.uri]);
-  return photo;
-}
-
 function MarkUpSession({ request }: { request: MarkUpRequest }): ReactElement | null {
   const { t } = useTranslation();
   const toast = useToast();
-  const { serverId, agentId } = request;
+  const { serverId, agentId, uri } = request;
   const close = useCallback(() => closeMarkUp(request.id), [request.id]);
   const handleCopyFailed = useCallback(() => {
     toast.error(t("markup.openFailed"));
     close();
   }, [close, t, toast]);
-  const photo = useMarkUpCopy(request, handleCopyFailed);
-  const client = useHostRuntimeClient(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
-  const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
-  const ready = useIsDictationReady({ serverId, isConnected, agentDirectoryStatus });
-  const dictation = useMemo<PhotoEditorDictation>(
-    () => ({ client, agentId, ready }),
-    [agentId, client, ready],
-  );
+  const load = useCallback(() => copyImageForMarkUp(uri), [uri]);
+  const photo = useEditorPhoto({
+    key: uri,
+    load,
+    delayMs: MODAL_HANDOFF_MS,
+    onFailed: handleCopyFailed,
+  });
+  const dictation = useEditorDictation(serverId, agentId);
   const handleSaved = useCallback(
     (result: PhotoEditResult) => {
       rememberMarkedPhoto(result);

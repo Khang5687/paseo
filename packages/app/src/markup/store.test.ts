@@ -103,6 +103,18 @@ describe("findBeforeShot", () => {
     );
   });
 
+  it("never compares a new picture with a sketch on a blank page", () => {
+    rememberMarkedPhoto({ photo: photo("shot"), numbered: [], marked: true });
+    rememberMarkedPhoto({ photo: photo("sketch"), numbered: [], marked: true, sketch: true });
+    const store = useMarkupStore.getState();
+    store.markSent({ serverId: "s", agentId: "a", at: 100, imageIds: ["shot"] });
+    store.markSent({ serverId: "s", agentId: "a", at: 200, imageIds: ["sketch"] });
+    const kept = useMarkupStore.getState().photos;
+    expect(findBeforeShot(kept, { serverId: "s", agentId: "a", postedAt: 300 })?.photo.id).toBe(
+      "shot",
+    );
+  });
+
   it("finds nothing before your first marked shot or in another chat", () => {
     expect(findBeforeShot(photos, { serverId: "s", agentId: "a", postedAt: 50 })).toBeNull();
     expect(findBeforeShot(photos, { serverId: "s", agentId: "c", postedAt: 999 })).toBeNull();

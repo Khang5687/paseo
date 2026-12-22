@@ -3232,6 +3232,11 @@ export const ko: TranslationResources = {
     pinDone: "{{number}} 완료",
     pinNeedsYou: "{{number}} 확인 필요",
     pinOpen: "{{number}} 에이전트 대기 중",
+    padTitle: "마크업 · 받는 곳 {{title}}",
+    blankPage: "빈 페이지",
+    sendToAgent: "에이전트에게 보내기",
+    sent: "{{title}}에 보냈습니다",
+    sendFailed: "표시한 그림을 {{title}}에 보내지 못했습니다.",
   },
   sendTo: {
     menuItem: "보내기…",
