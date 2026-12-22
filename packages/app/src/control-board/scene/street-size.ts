@@ -13,6 +13,8 @@ export const STREET_BAR_HEIGHT = 32;
  * question too, so it gives the street less.
  */
 const HALF_SHARE = { wide: 0.4, tall: 0.35 };
+/** Under this the strip alone would push the question's card out of a wide board. */
+const LEAST_ROOM = 560;
 /** Air between the question's card and the edge of what shows of it. */
 const ASK_GAP = 8;
 
@@ -70,6 +72,11 @@ export interface AskRoom {
 export function streetHeightOver(ask: AskRoom, room: StreetRoom): number {
   const free = Math.floor(ask.view - ask.needed - ASK_GAP);
   return Math.max(STREET_SMALL_HEIGHT, Math.min(streetHeight("half", room), ask.street + free));
+}
+
+/** A low window, or a phone on its side, keeps the plain board. A phone upright scrolls instead. */
+export function hasStreetRoom(height: number): boolean {
+  return height >= LEAST_ROOM;
 }
 
 /** Heights of the street itself in a room that also holds its bar. */

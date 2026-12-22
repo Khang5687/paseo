@@ -28,6 +28,7 @@ import { useStreetFeed, type StreetSource } from "./street-feed";
 import { useStreetMemory } from "./street-memory";
 import { findTapped, NO_PROJECT_SHOP } from "./street-model";
 import {
+  hasStreetRoom,
   keepOwnPick,
   nextStreetSize,
   ownPickOf,
@@ -101,7 +102,7 @@ export function StreetStack({ children, ...props }: StreetStackProps): ReactElem
   );
   const typing = useKeyboardIsOver(KEYBOARD_FROM);
   // He came to the keyboard from the board's parts, so they are what he gets.
-  const shows = on && !typing;
+  const shows = on && !typing && (props.phone || room === null || hasStreetRoom(room));
   const hidden = shows && full;
   const slotRef = useRef<View>(null);
   const { asked, report } = useAskedRoom(props.layout);

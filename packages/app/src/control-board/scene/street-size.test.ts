@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  hasStreetRoom,
   keepOwnPick,
   nextStreetSize,
   ownPickOf,
@@ -64,6 +65,13 @@ describe("streetHeightOver", () => {
       const view = 270 + half - street;
       expect(streetHeightOver({ street, view, needed: 340 }, room)).toBe(wanted);
     }
+  });
+});
+
+describe("hasStreetRoom", () => {
+  it("leaves a phone on its side and a low window to the question", () => {
+    // What a 1280×800 tablet, an 800×640 window and an 844×390 phone leave over the bottom bar.
+    expect([637, 533, 283].map(hasStreetRoom)).toEqual([true, false, false]);
   });
 });
 

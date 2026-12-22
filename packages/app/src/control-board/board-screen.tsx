@@ -1134,7 +1134,7 @@ function RoundView({
               </View>
             ) : null}
           </View>
-          <View style={[styles.headSide, phone ? styles.headSidePhone : null]}>
+          <View style={phone ? styles.headSidePhone : styles.headSide}>
             <View style={styles.waitBox}>
               <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
               <WaitTimer since={chat.waitingSince} large={!phone} />
@@ -1674,12 +1674,14 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     gap: 12,
   },
+  // Not 2 to 1 by `flex`: Yoga starts the rail at its minWidth and shares out only what is left,
+  // which makes the two about equal on a tablet.
   wideMain: {
-    flex: 2,
+    flex: 1,
     minWidth: 0,
   },
   wideRail: {
-    flex: 1,
+    width: "33%",
     minWidth: 330,
     gap: 8,
   },
@@ -1907,15 +1909,20 @@ const styles = StyleSheet.create((theme) => ({
     gap: 5,
     flexWrap: "wrap",
   },
+  // The key left of the clock, so the question starts higher; under it when the panel is narrow.
   headSide: {
+    flexDirection: "row-reverse",
+    flexWrap: "wrap",
     alignItems: "flex-end",
-    gap: 10,
+    maxWidth: "55%",
+    gap: 12,
   },
   headSidePhone: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
     alignSelf: "stretch",
+    gap: 10,
     paddingLeft: 2,
   },
   waitBox: {

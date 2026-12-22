@@ -596,11 +596,24 @@ test.describe("iPad landscape", () => {
       const alphaKeys = page.getByTestId("board-question-Q400-pick");
       await expect(alphaKeys).toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: test.info().outputPath("board-street-question.png") });
+      // A 1280×800 tablet less its system bars, the least height a tablet on its side gives.
+      await page.setViewportSize({ width: 1280, height: 744 });
+      await expect(alphaKeys).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath("board-street-question-low.png") });
+      // A phone on its side has no room for both: the question keeps it.
+      await page.setViewportSize({ width: 844, height: 390 });
+      await expect(page.getByTestId("board-street-size")).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath("board-street-none-low.png") });
+      await page.setViewportSize({ width: 1280, height: 744 });
+      await expect(page.getByTestId("board-street-size")).toBeVisible();
+      await expect(alphaKeys).toBeInViewport({ ratio: 1 });
       // His own size wins over that, but not over the round's own shrink below.
       await page.getByTestId("board-street-size").click();
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await expect(alphaKeys).not.toBeInViewport({ ratio: 1 });
       await page.screenshot({ path: test.info().outputPath("board-street-half.png") });
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await expect(alphaKeys).not.toBeInViewport({ ratio: 1 });
 
       await tapPerson(page, seeded.beta);
       await expect(page.getByTestId(`board-chat-${seeded.beta.workspaceId}`)).toBeVisible();

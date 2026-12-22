@@ -293,7 +293,8 @@ it). It does that once for each question, so nothing moves while you read; a tur
 again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
 strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
 the question, or you draw on a picture, and comes back after. A size you pick during that stays.
-While a soft keyboard is up the street is not there at all.
+While a soft keyboard is up, and in a wide board with under 560 px of room (a low window, a phone on
+its side), the street is not there at all.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
@@ -450,10 +451,11 @@ on the page record as `screen_board`.
   Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
 - Street, e2e: two cases in the same spec. The runner's GPU is software, so Auto leaves the street
   off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
-  pick in view, half by the size key stays over the next question, a tapped person opens their
-  question, the first answer makes it small, the size key wins, a tap from full comes back down,
-  the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full, a tap, away and
-  back, Off.
+  pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
+  differently from Android, so look there too), half by the size key stays over the next question,
+  a tapped person opens their question, the first answer makes it small, the size key wins, a tap
+  from full comes back down, the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full,
+  a tap, away and back, Off.
 - Street, on a device: open the board with chats that wait, work and finished. Tap a waiting
   person: their question opens under the street. Tap a shop: its project opens. Drag the handle;
   answer a question and see the street go small, then SEND and see it come back. Type in "Or your
