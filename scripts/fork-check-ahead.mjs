@@ -166,15 +166,20 @@ function fetchNextBuild(root, open) {
   };
 }
 
+/** The check an earlier pass started, or null once it ended and its result is read. */
+async function stillRunning({ root, dryRun }) {
+  if (!existsSync(STATE)) return null;
+  const running = JSON.parse(readFileSync(STATE, "utf8"));
+  return (await collect({ root, running, dryRun })) ? null : running;
+}
+
 async function pass({ root, dryRun, workflowRef }) {
   const open = openPulls();
   if (buildBeforePush(activeForkBuild(), open)) {
     log("nothing to do until the running fork build has pushed");
     return;
   }
-  let running = existsSync(STATE) ? JSON.parse(readFileSync(STATE, "utf8")) : null;
-  if (running && (await collect({ root, running, dryRun }))) running = null;
-
+  const running = await stillRunning({ root, dryRun });
   const next = fetchNextBuild(root, open);
   if (next.tree !== null && running?.tree === next.tree) return;
   const known = next.tree && findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef });
