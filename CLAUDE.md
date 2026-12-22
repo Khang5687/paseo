@@ -199,10 +199,15 @@ Everything else is a short-lived work branch.
 
 ### Finishing a change
 
-1. Typecheck, lint, format, and run the specific test files you touched. Say what you ran in the PR body. Then run `node scripts/fork-check.mjs` (the full fast check: typecheck, lint, and every fork feature's unit tests, no `--e2e`): a PR is ready only after it passes, not just its own tests. If a failure is not yours, say so in the PR body with the failing file. For any change under `packages/app`, also fill in the platform table from [docs/qa.md](docs/qa.md#every-platform-it-affects). The owner's Mac has no iOS simulator or Android emulator, so the mobile check is the web app at phone width (390×844): `useIsCompactFormFactor()` is breakpoint-based, so that renders the compact layout phones get. Reach the change by tapping, not hovering or right-clicking, and attach the screenshot. The iOS and Android rows then read `Not run (no device); phone-width web checked`, plus anything native-only you could not check: `.native` files, the soft keyboard, safe areas.
-   Then add `scripts/fork-features/<N>.json` for your PR number (see "Fork features and fork-check") and run `node scripts/fork-check.mjs --pr <N>`.
-2. Open the PR against fork `main`. Write it upstream-ready from the first draft: what was broken, why, what changed, how it was verified. The same branch is later opened against upstream with the body unchanged, so do not mention fork-only details in it.
-3. Mark the PR ready for review, set your handoff entry to `ready`, and stop. The agent's job ends here. It does not merge, does not touch fork `main`, and does not fold its work into any other branch.
+1. Typecheck, lint, format, and run the specific test files you touched. Say what you ran in the PR body. For any change under `packages/app`, also fill in the platform table from [docs/qa.md](docs/qa.md#every-platform-it-affects). The owner's Mac has no iOS simulator or Android emulator, so the mobile check is the web app at phone width (390×844): `useIsCompactFormFactor()` is breakpoint-based, so that renders the compact layout phones get. Reach the change by tapping, not hovering or right-clicking, and attach the screenshot. The iOS and Android rows then read `Not run (no device); phone-width web checked`, plus anything native-only you could not check: `.native` files, the soft keyboard, safe areas.
+2. Write the PR body to a file, upstream-ready from the first draft: what was broken, why, what changed, how it was verified. The same branch is later opened against upstream with the body unchanged, so do not mention fork-only details in it.
+3. Commit, then run one command in the PR's worktree and end your turn:
+   ```bash
+   node ~/git/paseo/scripts/fork-ready.mjs --notify "$PASEO_AGENT_ID" --title "<PR title>" --body-file <file>
+   ```
+   It pushes, opens or updates the PR, adds the handoff entry, and names everything the PR still lacks in one list (a missing `scripts/fork-features/<N>.json` it writes from the tests you touched: check it, commit, rerun). Then GitHub checks fork `main` with your PR and every other `ready` PR merged in, so two PRs that only break together show up now and not in the build. One message comes when the check ends. Green: the PR is marked ready, gets a comment with the run, and your handoff entry says `ready`. Red: the message names the failed files; fix them on the branch, commit, and run it again.
+   `--draft` stops after the push, for the draft at the start of the work. `--note` and `--stacked` set those handoff lines. `--dry-run` changes nothing. Do these steps by hand only when the command is broken, and then never with `gh pr edit`, which fails on this repo: use `gh api -X PATCH repos/Khang5687/paseo/pulls/<N> -F body=@<file>`.
+   The agent's job ends here. It does not merge, does not touch fork `main`, and does not fold its work into any other branch.
 4. The integrator merges on "build it" (see Build it), with a merge commit, never squash or rebase:
    ```bash
    git merge --no-ff <branch> -m "Merge #N: <PR title>"
@@ -215,7 +220,7 @@ Everything else is a short-lived work branch.
 
 Every agent on the fork reads and writes one file: `~/git/paseo-HANDOFF.md`. It lives outside the repository because each agent works on its own branch in its own worktree; a tracked file would have a different copy on every branch and conflict on every merge. The PR stays the record of what changed; the handoff file records what is ready to build and in what order.
 
-The file has three sections: `## Open`, `## Merged`, `## Builds`. When you open your draft PR, add one entry under `## Open`:
+The file has three sections: `## Open`, `## Merged`, `## Builds`. `fork-ready.mjs` writes your entry under `## Open` (see "Finishing a change"); its shape, for the lines you add by hand:
 
 ```markdown
 ### #7 feat/settle-workspace
@@ -230,7 +235,7 @@ The file has three sections: `## Open`, `## Merged`, `## Builds`. When you open 
 
 - Edit only your own entry, in place. Never rewrite the file, reorder it, or touch another agent's entry, even one that looks stale. Two agents rewriting the whole file at once lose each other's edits.
 - Keep the entry to these lines. Detail goes in the PR body.
-- `status` is `wip`, `ready`, or `blocked: <reason>`. Set `ready` only after the PR is marked ready for review and the checks in "Finishing a change" passed.
+- `status` is `wip`, `ready`, or `blocked: <reason>`. `fork-ready.mjs` sets `ready` when the check passed, with a `check:` line naming the commit, the PRs merged beside it, and the run.
 - `shared surfaces` names anything listed under "While working" as shared ground, so the integrator can expect conflicts.
 - A session that opens with a bare `continue` reads its own entry before asking the owner anything.
 
@@ -283,9 +288,8 @@ Branch: <type>/<area>-<what>, cut from upstream/main (or "stacked on <branch>").
 Worktree: ../paseo-<slug>; if it does not exist yet, `git worktree add ../paseo-<slug> -b <branch> upstream/main`.
 Scope: only this. Note anything else you find in the PR body under "Seen but not fixed".
 Mobile: check the change in the web app at phone width (390×844), reached by tapping, and fill in the docs/qa.md platform table in the PR body.
-Done: draft PR against Khang5687/paseo main, body upstream-ready, marked ready for review. Do not merge.
-Handoff: add your entry to ~/git/paseo-HANDOFF.md when the draft PR opens; set it to ready when done.
-Fork check: add scripts/fork-features/<PR number>.json (a single object: pr, title, tests, optional e2e) with the tests that prove the change.
+Done: PR against Khang5687/paseo main, body upstream-ready, green check, marked ready for review. Do not merge.
+Finish: `node ~/git/paseo/scripts/fork-ready.mjs --notify "$PASEO_AGENT_ID" --title "..." --body-file <file>` (CLAUDE.md "Finishing a change"). It does the feature file, the handoff entry, the GitHub check and the ready mark.
 Read CLAUDE.md "Fork workflow" first.
 ```
 
