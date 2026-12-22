@@ -36,16 +36,27 @@ async function bottomOf(page: Page, testId: string): Promise<number> {
   return box.y + box.height;
 }
 
-/** The photo editor is native only, so the web build has no Show me. This gives the page the phone's. */
+/**
+ * The photo editor is native only, so the web build has no Show me. This gives the page the phone's,
+ * in Metro's bundle and in the exported app, where the constant is a minified getter.
+ */
 async function usePhonePhotoEditor(page: Page): Promise<void> {
-  await page.route(/\.bundle(\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const body = await response.text();
-    await route.fulfill({
-      response,
-      body: body.replace(/photoEditorAvailable = false/g, "photoEditorAvailable = true"),
-    });
-  });
+  await page.route(
+    /\.bundle(\?|$)|\/_expo\/static\/js\/web\/index-[a-f0-9]+\.js/,
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      await route.fulfill({
+        response,
+        body: body
+          .replace(/photoEditorAvailable = false/g, "photoEditorAvailable = true")
+          .replace(
+            /("photoEditorAvailable",\{enumerable:!0,get:function\(\)\{return )[\w$]+/g,
+            "$1!0",
+          ),
+      });
+    },
+  );
 }
 
 test.describe("with a finger", () => {

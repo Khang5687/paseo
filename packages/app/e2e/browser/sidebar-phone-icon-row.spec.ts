@@ -48,10 +48,29 @@ function iconButton(page: Page, itemId: string): Locator {
     .getByTestId(`plugin-sidebar-${PLUGIN_ID}-${itemId}`);
 }
 
+interface Box {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The opening sidebar can replace an element between finding it and measuring it. */
+async function boxes(locators: readonly Locator[]): Promise<Box[]> {
+  let found: Box[] = [];
+  await expect(async () => {
+    const measured = await Promise.all(locators.map((locator) => locator.boundingBox()));
+    found = measured.map((box) => {
+      if (!box) throw new Error("expected a laid-out element");
+      return box;
+    });
+  }).toPass({ timeout: 10_000 });
+  return found;
+}
+
 /** Fails when `inner` is cut off by `outer`'s box (a scroll view clips there). */
 async function expectInside(inner: Locator, outer: Locator): Promise<void> {
-  const [a, b] = await Promise.all([inner.boundingBox(), outer.boundingBox()]);
-  if (!a || !b) throw new Error("expected laid-out elements");
+  const [a, b] = await boxes([inner, outer]);
   expect(a.y).toBeGreaterThanOrEqual(b.y);
   expect(a.x).toBeGreaterThanOrEqual(b.x);
   expect(a.y + a.height).toBeLessThanOrEqual(b.y + b.height);
@@ -75,16 +94,7 @@ async function startAgent(
 }
 
 async function tops(locators: readonly Locator[]): Promise<number[]> {
-  let ys: number[] = [];
-  // The opening sidebar can replace a button between finding it and measuring it.
-  await expect(async () => {
-    const boxes = await Promise.all(locators.map((locator) => locator.boundingBox()));
-    ys = boxes.map((box) => {
-      if (!box) throw new Error("expected a laid-out element");
-      return Math.round(box.y);
-    });
-  }).toPass({ timeout: 10_000 });
-  return ys;
+  return (await boxes(locators)).map((box) => Math.round(box.y));
 }
 
 /** A held touch, as a finger does it: touch start, wait, touch end. */
