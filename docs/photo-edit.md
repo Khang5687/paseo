@@ -9,7 +9,7 @@ One tap on a draft photo in the composer opens a full-screen editor. Done writes
 | Crop            | Crop frame and a 90° turn                                                                                                                       | —                                                                                                |
 | Pen, Arrow, Box | Five colours                                                                                                                                    | —                                                                                                |
 | Text            | A note on the photo; drag to move, pinch to resize                                                                                              | —                                                                                                |
-| Pin             | A tap drops the next circled number and opens a note box under it; a tap on a pin reopens its note                                              | The line `N: note` in the message                                                                |
+| Pin             | A tap drops the next circled number and opens a note box beside it; a tap on a pin reopens its note                                             | The line `N: note` in the message                                                                |
 | Stamp           | Pick a word (Bigger, Smaller, Remove, Align, Spacing, Colour), tap the photo: a pin whose note is that word. The word unselects after each drop | Same as Pin                                                                                      |
 | Close-up        | Draw a loop round an area (yellow by default)                                                                                                   | A full-resolution crop of that area, "Close-up of N", and the line `N: Close-up of N (attached)` |
 
@@ -25,6 +25,14 @@ Close-ups go at the end of the attachment row, never next to their photo: inline
 - **One editor for the app.** `MarkUpHost` is mounted once at the root. The big view closes first and the editor opens about 350 ms later, because iOS cannot show a modal while another is still leaving.
 - **Show me.** When the agent has stopped and its last item is a reply, the message box shows a Show me chip. It sends "Take a screenshot of what you built and send it. Show it in your reply as a Markdown image." The chip goes away once anything is sent. The first picture in a reply written after the ask opens in the editor by itself. The ask lives in memory only, so after an app restart the picture still shows but does not open by itself.
 - Pictures outside a chat (changelog, plugin pages) have no chat to go to and get no button; web has no editor and gets none either. Show me opens only a picture read from the host (a file path in the Markdown image), not an `https` one.
+
+## Keyboard
+
+While a note is typed, the option row and the tools sit on the keyboard, and the photo slides up only as far as the pin needs to stay in view; it does not refit, so its size and zoom hold. The note box goes under a pin in the upper half of what is left and over one in the lower half. The control board's pad ends above the window's bottom, so the editor measures that space and lets the keyboard fill it first (`bottomClearance`). The tool rows take a tap while the keyboard is up: the first tap picks the tool, saves the note and closes the keyboard.
+
+A container may also give up its own height for the keyboard, as the board's chat half does. The canvas then gets shorter, and the photo would be fitted again to a sliver; `heldArea` keeps the size it had until the keyboard is gone. This works in any container, with nothing to pass in.
+
+An inline editor lies over other inputs in the same window. When Android removes an input that has the focus, it gives the focus to the window's first input, and the keyboard stays up for that one: the message box hidden under the editor. So the editor closes the keyboard and drops the focus itself whenever it closes a box, and when it opens (`use-box-keyboard.ts`). It does not when the box lost the focus to an input you tapped, such as the answer beside the chat.
 
 ## After you send
 
@@ -58,13 +66,14 @@ Needs an Android emulator with a debug build (`docs/android.md`) and a test daem
 4. Hold a finger still on the photo: a pin drops, the mic ring shows "Listening…". Speak, lift: the words land in that pin's note.
 5. Edit again, draw, Cancel. "Throw away your edits on this photo?" appears; Throw away keeps the original.
 6. With "Send original size" on, send it to a `mock` provider agent. The file in `$PASEO_HOME/uploads/<date>/` keeps the edited photo's full pixel size; with the switch off it is downscaled.
+7. Edit again: Pin, tap low on the photo. The keyboard opens, the pin and its note box stay above it, and the option row and tools sit right on it. Tap Box: the note is saved, the keyboard goes and Box is on, with one tap. Do the same in the control board's Mark up pad and over a chat opened on the board, on a tablet on its side: the photo keeps its size while you type, and after the tap on Box nothing you type reaches the chat's message box.
 
 Agent pictures, from a chat with an agent that can post a picture (ask it to "send a screenshot as a Markdown image"):
 
-7. Tap the picture: Mark up shows under it. Tap Mark up, drop a pin with a note, Done. The message box holds the picture and `1: <note>`, nothing is sent.
-8. Send it. Ask the agent to answer "1 done". The chip ① gets a tick. With "1 needs you" it gets a purple dot.
-9. Ask for a new screenshot. Tap it: the before and after view opens; drag the knob both ways.
-10. When the agent is done, tap Show me. The chip goes, the message "Take a screenshot…" is sent, and the reply's picture opens in the editor by itself.
+8. Tap the picture: Mark up shows under it. Tap Mark up, drop a pin with a note, Done. The message box holds the picture and `1: <note>`, nothing is sent.
+9. Send it. Ask the agent to answer "1 done". The chip ① gets a tick. With "1 needs you" it gets a purple dot.
+10. Ask for a new screenshot. Tap it: the before and after view opens; drag the knob both ways.
+11. When the agent is done, tap Show me. The chip goes, the message "Take a screenshot…" is sent, and the reply's picture opens in the editor by itself.
 
 Apple Pencil parts need an iPad with a Pencil and an iOS build: draw with the Pencil, then pan and pinch with fingers (they no longer draw); press lightly and firmly (the line thins and thickens); double-tap the Pencil (the last mark goes).
 

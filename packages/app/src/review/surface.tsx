@@ -12,6 +12,7 @@ import Pencil from "lucide-react-native/icons/pencil";
 import Plus from "lucide-react-native/icons/plus";
 import Trash2 from "lucide-react-native/icons/trash";
 import {
+  type LayoutChangeEvent,
   Pressable,
   type PressableStateCallbackType,
   Text,
@@ -264,6 +265,7 @@ export function InlineReviewThread({
   height,
   viewportWidth,
   pinToViewport = false,
+  onEditorLayout,
   testID,
 }: {
   reviewTarget: ReviewableDiffTarget;
@@ -271,6 +273,8 @@ export function InlineReviewThread({
   height: number;
   viewportWidth?: number;
   pinToViewport?: boolean;
+  /** Where the open editor sits inside the thread. */
+  onEditorLayout?: (event: LayoutChangeEvent) => void;
   testID?: string;
 }) {
   const comments = reviewActions.commentsByTarget.get(reviewTarget.key) ?? [];
@@ -288,6 +292,7 @@ export function InlineReviewThread({
       onChangeBody={reviewActions.onChangeEditorBody}
       onCancel={reviewActions.onCancelEditor}
       onSave={reviewActions.onSaveEditor}
+      onLayout={onEditorLayout}
       testID="inline-review-editor"
     />
   ) : null;
@@ -396,12 +401,14 @@ export function InlineReviewEditor({
   onChangeBody,
   onCancel,
   onSave,
+  onLayout,
   testID,
 }: {
   body: string;
   onChangeBody: (body: string) => void;
   onCancel: () => void;
   onSave: (body: string) => void;
+  onLayout?: (event: LayoutChangeEvent) => void;
   testID?: string;
 }) {
   const { t } = useTranslation();
@@ -450,7 +457,7 @@ export function InlineReviewEditor({
   }, [canSave, handleSave, onCancel]);
 
   return (
-    <View style={styles.editorBlock} testID={testID}>
+    <View style={styles.editorBlock} onLayout={onLayout} testID={testID}>
       <FormTextInput
         ref={inputRef}
         accessibilityLabel={t("review.comment.label")}
