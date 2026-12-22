@@ -486,12 +486,14 @@ test.each([
             direction: "tail",
             limit: 50,
           });
-          await ctx.client.fetchAgents();
           expect(page.entries.map(({ item }) => item)).toEqual(
             persistence
               ? [expect.objectContaining({ type: "user_message", text: "saved question" })]
               : [],
           );
+          // The daemon sends an agent's updates in order but behind the page it answers with, so
+          // wait for the last one. A busy status would have come before it.
+          await vi.waitFor(() => expect(statuses).toContain("idle"), { timeout: 10_000 });
           expect([...statuses]).toEqual(["idle"]);
         } finally {
           stop();
