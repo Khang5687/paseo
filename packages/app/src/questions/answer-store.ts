@@ -222,7 +222,7 @@ function schedulePush(serverId: string, agentId: string, questionId: string): vo
     key,
     setTimeout(() => {
       pushTimers.delete(key);
-      pushAnswer(serverId, agentId, questionId);
+      void pushAnswer(serverId, agentId, questionId);
     }, PUSH_DELAY_MS),
   );
 }
@@ -236,14 +236,35 @@ function answerConnection(serverId: string) {
 }
 
 // Away: `syncAnswers` sends it when the host is back.
-function pushAnswer(serverId: string, agentId: string, questionId: string): void {
+async function pushAnswer(serverId: string, agentId: string, questionId: string): Promise<void> {
   const connection = answerConnection(serverId);
   const scope = questionAnswerScopeKey(serverId, agentId);
   const answer = useQuestionAnswerStore.getState().answers[scope]?.[questionId];
   if (!connection || !answer) return;
-  void connection.client
-    .setAgentQuestionAnswer({ agentId, questionId, answer })
-    .catch((error: unknown) => console.warn("[questions] Failed to save answer", error));
+  try {
+    await connection.client.setAgentQuestionAnswer({ agentId, questionId, answer });
+  } catch (error) {
+    console.warn("[questions] Failed to save answer", error);
+  }
+}
+
+/**
+ * Before a message with these answers goes: the host takes the newest words first. It drops the
+ * answer whose words it was sent; holding older words, it would keep those and offer them again.
+ */
+export async function pushAnswersBeforeSend(input: {
+  serverId: string;
+  agentId: string;
+  questionIds: readonly string[];
+}): Promise<void> {
+  const { serverId, agentId, questionIds } = input;
+  const local =
+    useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)] ?? {};
+  const waiting = questionIds.filter((questionId) => {
+    const kept = findOpenQuestion(serverId, agentId, questionId)?.answer;
+    return local[questionId] && local[questionId].updatedAt > (kept?.updatedAt ?? 0);
+  });
+  await Promise.all(waiting.map((questionId) => pushAnswer(serverId, agentId, questionId)));
 }
 
 /** The connection each host last got every waiting answer over. */
@@ -262,7 +283,9 @@ function syncAnswers(): void {
     const connection = answerConnection(serverId);
     if (!connection || syncedEpochs.get(serverId) === connection.epoch) continue;
     returned.set(serverId, connection.epoch);
-    for (const questionId of Object.keys(byQuestion)) pushAnswer(serverId, agentId, questionId);
+    for (const questionId of Object.keys(byQuestion)) {
+      void pushAnswer(serverId, agentId, questionId);
+    }
   }
   for (const [serverId, epoch] of returned) syncedEpochs.set(serverId, epoch);
 }

@@ -453,6 +453,14 @@ describe("a half-written answer on an open question", () => {
     ]);
   });
 
+  it("takes words typed while the message was on its way", () => {
+    const typed = { pick: false, text: "why not both?", updatedAt: 5_000 };
+    const open = setQuestionAnswer(ask("dark"), "Q100", typed) ?? [];
+    const sent = answerTextQuestions(open, "Q100 (Theme) why not both?", new Date(9_000));
+    const later = { pick: false, text: "then dark", updatedAt: 6_000 };
+    expect(setQuestionAnswer(sent, "Q100", later)?.[0]?.answer).toEqual(later);
+  });
+
   it("stays when the message about it was written elsewhere", () => {
     const typed = { pick: false, text: "dark blue", updatedAt: 5_000 };
     const open = setQuestionAnswer(ask("dark"), "Q100", typed) ?? [];

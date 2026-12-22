@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
+  array,
   assert as assertProperty,
   asyncModelRun,
   asyncProperty,
@@ -7,6 +8,7 @@ import {
   constantFrom,
   integer,
   oneof,
+  option,
   string,
   tuple,
   type AsyncCommand,
@@ -16,6 +18,7 @@ import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { answerOnCard } from "./answer-message";
 import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
+import { sendQuestionAnswers } from "./send-answers";
 
 const serverId = "sync-host";
 const agentId = "sync-agent";
@@ -41,11 +44,24 @@ class Host {
   readonly answers = new Map<string, AgentQuestionAnswer>();
   online = false;
   epoch = 0;
+  /** How long an answer takes to get here. */
+  delay = 0;
+  /** What the host held for Q1 when a message arrived. */
+  heldAtMessage: string | undefined;
 
   readonly client = {
     setAgentQuestionAnswer: async (input: { questionId: string; answer: AgentQuestionAnswer }) => {
       if (!this.online) throw new Error("Transport not connected");
+      if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
       this.keep(input.questionId, input.answer);
+    },
+    // The message asks back, so Q1 stays open; like the host, drop the answer it carried.
+    sendAgentMessage: async (_agentId: string, message: string) => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const held = this.answers.get("Q1");
+      this.heldAtMessage = held?.text;
+      if (!held?.text || !message.endsWith(held.text)) return;
+      this.keep("Q1", { pick: false, text: "", updatedAt: held.updatedAt + 1 });
     },
   };
 
@@ -122,6 +138,40 @@ const shownHere = (question: AgentOpenQuestion) =>
     false,
   )?.text;
 
+/** Types each text, pausing after it, taps Send, and maybe types again while the message goes. */
+async function typeAndSend(input: {
+  typed: readonly (readonly [text: string, pause: number])[];
+  delay: number;
+  during: readonly [text: string, after: number] | null;
+}) {
+  const host = new Host();
+  await openApp(host, null);
+  host.setConnection(true);
+  host.delay = input.delay;
+  for (const [text, pause] of input.typed) {
+    typed("Q1", text);
+    await vi.advanceTimersByTimeAsync(pause);
+  }
+  const sending = sendQuestionAnswers({
+    client: host.client,
+    serverId,
+    agentId,
+    questions: host.questions(),
+    answerFor: (question) =>
+      useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.[
+        question.id
+      ],
+    activeTurnBehavior: "steer",
+  });
+  if (input.during) {
+    await vi.advanceTimersByTimeAsync(input.during[1]);
+    typed("Q1", input.during[0]);
+  }
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(await sending).toBe(true);
+  return host;
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date("2026-12-20T00:00:00Z") });
 });
@@ -146,6 +196,44 @@ describe("answers given while the host is away", () => {
     host.setConnection(true);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(host.answers.get("Q1")?.text).toBe("written on the train");
+  });
+});
+
+describe("Send right after typing", () => {
+  it("does not bring back the words he replaced", async () => {
+    const host = await typeAndSend({
+      typed: [
+        ["round chips first", 1_000],
+        ["why not the chips?", 50],
+      ],
+      delay: 30,
+      during: null,
+    });
+    expect(host.heldAtMessage).toBe("why not the chips?");
+    expect(shownHere(host.questions()[0])).toBe("");
+  });
+
+  it("rule: a card shows only words he typed after Send, never the sent or replaced ones", async () => {
+    const words = oneof(
+      constantFrom("why not the chips?", "Đổi màu nhé?", "🙂?"),
+      integer({ min: 0, max: 99 }).map((n) => `why ${n}?`),
+    );
+    const pause = integer({ min: 1, max: 900 });
+    await assertProperty(
+      asyncProperty(
+        array(tuple(words, pause), { minLength: 1, maxLength: 4 }),
+        integer({ min: 0, max: 600 }),
+        // Other words than the sent ones: the same again is what he already said.
+        option(tuple(words, pause).map(([text, after]) => [`and ${text}`, after] as const)),
+        async (steps, delay, during) => {
+          const host = await typeAndSend({ typed: steps, delay, during });
+          // Words typed before the message got there can have replaced the sent ones on the host.
+          if (!during) expect(host.heldAtMessage).toBe(steps.at(-1)?.[0]);
+          expect(shownHere(host.questions()[0]) ?? "").toBe(during ? during[0] : "");
+          expect(host.answers.get("Q1")?.text).toBe(during ? during[0] : "");
+        },
+      ),
+    );
   });
 });
 

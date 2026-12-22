@@ -263,9 +263,9 @@ function withReply(question: AgentOpenQuestion, text: string, now: Date): AgentO
     sentAt: now.toISOString(),
   };
   if (!answer || !sentAnswer) return { ...question, reply };
-  // Empty rather than absent, and newer than what was sent: every device drops its own copy.
-  const updatedAt = Math.max(now.getTime(), answer.updatedAt + 1);
-  return { ...question, reply, answer: { pick: false, text: "", updatedAt } };
+  // Empty rather than absent, and just newer than what was sent: every device drops its own copy
+  // of it, and words typed since stay.
+  return { ...question, reply, answer: { pick: false, text: "", updatedAt: answer.updatedAt + 1 } };
 }
 
 /** One step of a stretch of chat: an agent reply, or a message in the owner's own words. */

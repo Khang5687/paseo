@@ -102,6 +102,8 @@ Copy answers sits left of Send and puts that same text on the clipboard without 
 
 A half-answered set of cards shows the same answers on every device. The app writes each answer to the host with `agent.question.answer.set` once typing pauses, and the host keeps it on the question (`AgentOpenQuestion.answer`) and sends it with the agent. The newer copy wins on `updatedAt`, this device's or the host's (`resolveAnswer`); a cleared answer keeps its time so an older write cannot bring it back. Files are uploaded to the host when you pick them, so the answer carries only their upload record. Hosts without `features.questionAnswers` never see half answers: they stay on the device until sent.
 
+Send gives the host the newest words before the message with them (`pushAnswersBeforeSend`), so the host knows them and clears them. Holding older words, it would keep those, and the card would offer words you replaced. Words typed while the message is on its way stay on the card.
+
 The device keeps its answers on disk until the question closes, 30 days at most. An answer given while the host is away goes to it on the next connection (`syncAnswers` in `answer-store.ts`), once per connection.
 
 ### An answer belongs to one wording
