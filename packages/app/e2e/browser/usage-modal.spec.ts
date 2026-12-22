@@ -1,10 +1,10 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { UsageReport, UsageReportEntry } from "@getpaseo/protocol/messages";
-import { expect, test } from "../support/fixtures";
+import { testWithDaemonUserHome } from "../support/daemon-user-home";
+import { expect } from "../support/fixtures";
 import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
@@ -51,16 +51,16 @@ import {
   usageModal,
 } from "../support/helpers/usage-sidebar-item";
 
-const emptyHome = path.join(tmpdir(), `paseo-usage-empty-${randomUUID()}`);
+// The daemon sees no logins: every harness home is one empty folder.
 // A Codex login is shown by default only while the Codex CLI is installed. CI installs it; a host
 // without it would start the Codex windows hidden, so the daemon gets a stand-in `codex`.
-const fakeCodexBin = path.join(tmpdir(), `paseo-usage-codex-bin-${randomUUID()}`);
-mkdirSync(fakeCodexBin, { recursive: true });
-writeFileSync(path.join(fakeCodexBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.105.0'\n", {
-  mode: 0o755,
-});
-test.use({
-  e2eDaemonEnvironment: {
+const test = testWithDaemonUserHome(async (emptyHome) => {
+  const fakeCodexBin = path.join(emptyHome, "fake-codex-bin");
+  await mkdir(fakeCodexBin, { recursive: true });
+  await writeFile(path.join(fakeCodexBin, "codex"), "#!/bin/sh\necho 'codex-cli 0.105.0'\n", {
+    mode: 0o755,
+  });
+  return {
     PATH: `${fakeCodexBin}${path.delimiter}${process.env.PATH ?? ""}`,
     HOME: emptyHome,
     USERPROFILE: emptyHome,
@@ -83,7 +83,7 @@ test.use({
     GLM_API_KEY: "",
     OPENROUTER_API_KEY: "",
     OPENROUTER_MANAGEMENT_KEY: "",
-  },
+  };
 });
 
 // These tests read the sidebar summary and pin windows, which both need the Usage item on.
