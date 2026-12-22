@@ -1,18 +1,15 @@
-import { mkdtempSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, test, type Page } from "../support/fixtures";
+import { testWithDaemonUserHome } from "../support/daemon-user-home";
+import { expect, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 // Fork #15: a file path in an agent reply has its own menu (copy file name, relative and full
 // path; open in editor and reveal on desktop). On a phone browser the menu opens from the
 // long-press that fires `contextmenu`; actions are reached by tapping.
-test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-
 // A `~/` path is expanded with the daemon's home directory, which the daemon reports.
-const daemonHome = mkdtempSync(path.join(tmpdir(), "paseo-file-link-home-"));
-test.use({ e2eDaemonEnvironment: { HOME: daemonHome, USERPROFILE: daemonHome } });
+const test = testWithDaemonUserHome();
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
 // The reply names the file by basename only, so the menu must act on the daemon-resolved path.
 const FILE_TOKEN = "linked.ts:3";
@@ -121,6 +118,7 @@ test("a file path in an agent reply saves the file for offline use from its menu
 test("a home-relative file path copies its full path under the daemon's home directory", async ({
   context,
   page,
+  daemonUserHome,
 }) => {
   const token = "~/notes/todo.md";
   const workspace = await seedMockAgentWorkspace({
@@ -137,7 +135,7 @@ test("a home-relative file path copies its full path under the daemon's home dir
     await menu.getByTestId("markdown-link-menu-copy-path").tap();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-      .toBe(path.join(daemonHome, "notes", "todo.md"));
+      .toBe(path.join(daemonUserHome, "notes", "todo.md"));
   } finally {
     await workspace.cleanup();
   }
