@@ -74,10 +74,10 @@ test("a changed file opens beside the chat on an iPad on its side", async ({
 });
 
 test("a changed file still opens as a tab on an upright iPad", async ({ page, withWorkspace }) => {
-  await page.setViewportSize(UPRIGHT);
   const workspace = await withWorkspace();
   await changeThreeFiles(workspace.repoPath);
   await workspace.navigateTo();
+  await page.setViewportSize(UPRIGHT);
   await openChangesTreePanel(page);
 
   await changedFileRow(page, "alpha.ts").tap();

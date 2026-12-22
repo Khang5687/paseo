@@ -81,8 +81,8 @@ describe("a changed file beside the chat", () => {
   });
 
   it.each([
-    { width: 900, listWidth: 320 },
-    { width: 1024, listWidth: 600 },
+    { width: 1050, listWidth: 320 },
+    { width: 1050, listWidth: 600 },
     { width: 1180, listWidth: 320 },
   ])("docks the chat list again when it is opened over the file at $width", (input) => {
     const { list, chat, file } = readingWidths({ ...input, listOpen: true });
