@@ -213,8 +213,8 @@ function turnStartedAt(session: NeedsYouSessionInput, workspaceId: string): numb
 /**
  * Every chat whose agent is working, on every host, the one running longest first. Reads the
  * same status the sidebar dots read, so the WORKING lamp and the green dots agree. The time comes
- * from the turn: the status's own time follows the chat's last activity, so it moves with every
- * streamed step and starts over when the app reconnects.
+ * from the turn: the host keeps the status's own time per connection, so a new connection starts
+ * it over at the chat's last activity.
  */
 export function listWorkingChats(
   sessions: Readonly<Record<string, NeedsYouSessionInput>>,
