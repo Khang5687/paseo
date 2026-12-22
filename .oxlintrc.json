@@ -1537,6 +1537,29 @@
       "rules": {
         "no-empty-pattern": "off"
       }
+    },
+    // Code that runs on Hermes (iOS, Android): the app and the workspace packages it imports.
+    {
+      "files": [
+        "packages/{app,client,expo-two-way-audio,highlight,plugin,protocol,relay}/**/*.{ts,tsx,js,jsx}"
+      ],
+      "rules": {
+        "paseo/no-hermes-missing-array-method": "error"
+      }
+    },
+    // Web and Electron files, tests, and Node-side code (daemon, config, scripts) never reach Hermes.
+    {
+      "files": [
+        "**/*.{web,electron}.{ts,tsx}",
+        "**/*.{test,spec}.{ts,tsx,js}",
+        "packages/app/{e2e,maestro,plugins,scripts}/**",
+        "packages/*/scripts/**",
+        "packages/*/*.config.{js,cjs,mjs,ts}",
+        "packages/plugin/src/server/**"
+      ],
+      "rules": {
+        "paseo/no-hermes-missing-array-method": "off"
+      }
     }
   ]
 }
