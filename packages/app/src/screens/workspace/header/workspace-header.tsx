@@ -4,6 +4,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { WorkspaceActions as WorkspaceGitActions } from "@/git/workspace-actions";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
+import { VisitHistoryButtons } from "@/navigation/visit-history/buttons";
 import { PluginHeaderButtons } from "@/plugins";
 import { useAgentTaskUrl } from "@/screens/workspace/agent-task-link";
 import { AgentTaskLinkButton } from "@/screens/workspace/agent-task-link-button";
@@ -79,6 +80,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     () => (
       <>
         <SidebarMenuToggle />
+        <VisitHistoryButtons />
         <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
       </>
     ),

@@ -19,6 +19,7 @@ import { isWeb } from "@/constants/platform";
 import { useAppSettings } from "@/hooks/use-settings";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { formatFileSize } from "@/utils/format-file-size";
+import { parseWorkspaceRef } from "@/workspace/ref";
 import type { Theme } from "@/styles/theme";
 import { FilePanelLoading } from "../loading";
 import type { FileConflictAlertState } from "./conflict-alert";
@@ -175,6 +176,7 @@ function ReadonlyTextFile({
           location={sourceLocation}
           navigationRevision={revision}
           presentation={presentation}
+          workspace={parseWorkspaceRef({ serverId: host.id, workspaceId }) ?? undefined}
         />
       </RetainedView>
     </View>
@@ -312,6 +314,7 @@ function EditableTextFile({
             location={editorLocation}
             navigationRevision={revision}
             presentation={presentation}
+            workspace={parseWorkspaceRef({ serverId: host.id, workspaceId }) ?? undefined}
           />
         )}
       </RetainedView>

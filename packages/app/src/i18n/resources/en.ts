@@ -3717,6 +3717,14 @@ export const en = {
       save: "Comment",
       saveAccessibility: "Save review comment",
     },
+    codeNote: {
+      title: "Note on these lines",
+      placeholder: "What should change here?",
+      add: "Add to message",
+      addAccessibility: "Add the lines and the note to the message",
+      cancel: "Cancel",
+      noChat: "No chat to add the note to. Open a chat first.",
+    },
   },
   providerUsage: {
     checkUsage: "Check usage",

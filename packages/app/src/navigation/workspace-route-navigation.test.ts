@@ -3,6 +3,7 @@ import type { NavigationContainerRefWithCurrent } from "expo-router/react-naviga
 import {
   getFocusedWorkspaceSelection,
   navigateToHostWorkspaceRoute,
+  navigateToRootPage,
   registerWorkspaceRouteNavigationRef,
 } from "./workspace-route-navigation";
 
@@ -218,6 +219,44 @@ describe("navigateToHostWorkspaceRoute", () => {
     registerWorkspaceRouteNavigationRef(replacement.navigationRef);
 
     expect(dismissTo).toHaveBeenCalledWith("/h/server-1/workspace/workspace-a");
+  });
+});
+
+describe("navigateToRootPage", () => {
+  function openBoardOver(...routeNames: string[]) {
+    const { navigationRef } = createNavigationRef({
+      routes: [
+        {
+          name: "__root",
+          state: { key: "root-stack", routes: routeNames.map((name) => ({ key: name, name })) },
+        },
+      ],
+    });
+    registerWorkspaceRouteNavigationRef(navigationRef);
+    const deps = { dismissTo: vi.fn(), push: vi.fn() };
+    navigateToRootPage("board", "/board", deps);
+    return deps;
+  }
+
+  it("returns to a board that is still under the current page", () => {
+    const { dismissTo, push } = openBoardOver("h/[serverId]", "board", "project");
+
+    expect(dismissTo).toHaveBeenCalledWith("/board");
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("pushes when no board is mounted, so the current screen is not replaced", () => {
+    const { dismissTo, push } = openBoardOver("h/[serverId]", "project");
+
+    expect(push).toHaveBeenCalledWith("/board");
+    expect(dismissTo).not.toHaveBeenCalled();
+  });
+
+  it("pushes when a host route sits above the board, so the workspace deck stays mounted", () => {
+    const { dismissTo, push } = openBoardOver("board", "h/[serverId]");
+
+    expect(push).toHaveBeenCalledWith("/board");
+    expect(dismissTo).not.toHaveBeenCalled();
   });
 });
 

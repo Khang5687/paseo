@@ -284,10 +284,12 @@ of the web entry chunk.
 `BoardScreen` unmounts the board when you leave it, so its place lives in an in-memory store
 (`place-store.ts`): the chat in focus, the open list (`view`), what SEND hid, each list's scroll
 place, which READY rows are open, replies, and the chat side (open or not, and which chat). Coming
-back by the Board button or the browser's Back reads it again. The project page and New chat open
-on top of the board, so their Back is `router.back`. Half answers live in the shared answer store,
-not here. A reload or app restart starts the board fresh; the upright iPad's split is saved on the
-device, and a half answer the host already holds comes back from it.
+back by the Board button or the browser's Back reads it again. So does the header's Back arrow on a
+wide screen, which keeps the board among the places you opened ([back-forward.md](back-forward.md)).
+The project page and New chat open on top of the board, so their Back is `router.back`. Half answers
+live in the shared answer store, not here. A reload or app restart starts the board fresh; the
+upright iPad's split is saved on the device, and a half answer the host already holds comes back
+from it.
 
 ## Rules
 

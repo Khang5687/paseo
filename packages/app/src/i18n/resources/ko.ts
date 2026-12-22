@@ -3718,6 +3718,14 @@ export const ko: TranslationResources = {
       save: "댓글",
       saveAccessibility: "리뷰 댓글 저장",
     },
+    codeNote: {
+      title: "이 줄에 대한 메모",
+      placeholder: "여기서 무엇을 바꿔야 하나요?",
+      add: "메시지에 추가",
+      addAccessibility: "줄과 메모를 메시지에 추가",
+      cancel: "취소",
+      noChat: "메모를 추가할 채팅이 없습니다. 먼저 채팅을 여세요.",
+    },
   },
   providerUsage: {
     checkUsage: "사용량 확인",

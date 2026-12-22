@@ -3790,6 +3790,14 @@ export const fr: TranslationResources = {
       save: "Commenter",
       saveAccessibility: "Enregistrer le commentaire de revue",
     },
+    codeNote: {
+      title: "Note sur ces lignes",
+      placeholder: "Que faut-il changer ici ?",
+      add: "Ajouter au message",
+      addAccessibility: "Ajouter les lignes et la note au message",
+      cancel: "Annuler",
+      noChat: "Aucune discussion où ajouter la note. Ouvrez d’abord une discussion.",
+    },
   },
   providerUsage: {
     checkUsage: "Vérifier l’utilisation",

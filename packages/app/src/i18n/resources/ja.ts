@@ -3724,6 +3724,14 @@ export const ja: TranslationResources = {
       save: "コメント",
       saveAccessibility: "レビューコメントを保存",
     },
+    codeNote: {
+      title: "この行へのメモ",
+      placeholder: "ここで何を変えるべきですか？",
+      add: "メッセージに追加",
+      addAccessibility: "行とメモをメッセージに追加",
+      cancel: "キャンセル",
+      noChat: "メモを追加するチャットがありません。先にチャットを開いてください。",
+    },
   },
   providerUsage: {
     checkUsage: "使用状況を確認",

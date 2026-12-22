@@ -3809,6 +3809,14 @@ export const ru: TranslationResources = {
       save: "Сохранить",
       saveAccessibility: "Сохранить комментарий к ревью",
     },
+    codeNote: {
+      title: "Заметка к этим строкам",
+      placeholder: "Что здесь нужно изменить?",
+      add: "Добавить в сообщение",
+      addAccessibility: "Добавить строки и заметку в сообщение",
+      cancel: "Отмена",
+      noChat: "Нет чата для заметки. Сначала откройте чат.",
+    },
   },
   providerUsage: {
     checkUsage: "Проверять использование",

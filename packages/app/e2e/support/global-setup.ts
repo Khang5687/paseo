@@ -4,7 +4,8 @@ import { startStaticWebServer } from "./static-web-server";
 export { startStaticWebServer } from "./static-web-server";
 import { spawn, type ChildProcess } from "node:child_process";
 import { killProcessTree } from "./helpers/spawn-node";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import net from "node:net";
 import dotenv from "dotenv";
@@ -130,6 +131,13 @@ export async function waitForMetro(port: number, options: WaitForServerOptions):
 function startMetro(port: number, buffer: ReturnType<typeof createLineBuffer>): ChildProcess {
   const appDir = path.resolve(__dirname, "../..");
   const expoCli = require.resolve("expo/bin/cli");
+  // Metro caches transforms in os.tmpdir(), shared with every dev server on the machine, and the
+  // cache key leaves out env values app.config.js inlines: a dev server started with a fake
+  // PASEO_FORK_BUILD_SHA left an Update card in later e2e runs. So e2e gets its own folder.
+  // GitHub runners start empty and restore /tmp/metro-cache (ci.yml), so they keep the default.
+  // The check is not on CI: agent shells set CI=true on machines that also run dev servers.
+  const metroTmp = process.env.GITHUB_ACTIONS ? null : path.join(os.tmpdir(), "paseo-e2e-metro");
+  if (metroTmp) mkdirSync(metroTmp, { recursive: true });
   // Spawns Node directly to bypass Windows .cmd shim execution restrictions without shell: true.
   const child = spawn(process.execPath, [expoCli, "start", "--web", "--port", String(port)], {
     cwd: appDir,
@@ -138,6 +146,7 @@ function startMetro(port: number, buffer: ReturnType<typeof createLineBuffer>): 
       BROWSER: "none",
       // Automation never opens native DevTools or installs its desktop shell.
       EXPO_UNSTABLE_HEADLESS: "1",
+      ...(metroTmp ? { TMPDIR: metroTmp } : {}),
       ...(process.env.E2E_DESKTOP_RUNTIME === "1" ? { PASEO_WEB_PLATFORM: "electron" } : {}),
     },
     stdio: ["ignore", "pipe", "pipe"],

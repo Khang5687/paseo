@@ -3661,6 +3661,14 @@ export const zhCN: TranslationResources = {
       save: "评论",
       saveAccessibility: "保存审查评论",
     },
+    codeNote: {
+      title: "关于这些行的备注",
+      placeholder: "这里应该改什么？",
+      add: "添加到消息",
+      addAccessibility: "将这些行和备注添加到消息",
+      cancel: "取消",
+      noChat: "没有可添加备注的聊天。请先打开一个聊天。",
+    },
   },
   providerUsage: {
     checkUsage: "检查用量",

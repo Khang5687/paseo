@@ -244,6 +244,9 @@ export async function startIsolatedHostDaemon(
         // Fork: without this the daemon reads the build host's real feed
         // (~/.paseo-fork-build/updates.json) and the sidebar grows an "Update available" card.
         PASEO_FORK_UPDATES_FEED: path.join(paseoHome, "fork-updates-feed.json"),
+        // Same for the agent usage store: with the real one the More sheet grows an "Agent usage"
+        // row that runners without it do not have, and usage taps land in the owner's file.
+        PASEO_USAGE_DB: path.join(paseoHome, "usage.db"),
         ...options.environment,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,

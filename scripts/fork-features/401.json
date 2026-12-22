@@ -1,0 +1,11 @@
+{
+  "pr": 401,
+  "title": "fix(app): question cards, to-dos and permission requests survive an app reopen",
+  "tests": [
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/runtime/replica-cache/index.sqlite.test.ts",
+    "packages/app/src/runtime/replica-cache/index.browser.test.ts",
+    "packages/app/src/runtime/replica-cache/row-store.web.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

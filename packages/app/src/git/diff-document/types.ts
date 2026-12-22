@@ -1,4 +1,5 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { CodeCircle } from "@/code-note/model";
 import type { InlineReviewActions } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import type { DiffHorizontalOffsets } from "./horizontal-offsets";
@@ -20,6 +21,8 @@ interface DiffDocumentBaseProps {
     codeFontSize: number;
     monoFontFamily: string;
   };
+  /** Circling lines (Pencil, or a finger held on a line number) picks them for a note. Native only. */
+  codeNote?: CodeCircle;
 }
 
 export interface WorkingDiffWorkspaceFileDragScope {

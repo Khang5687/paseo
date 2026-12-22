@@ -39,6 +39,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/menus.md](docs/menus.md)                                       | The menu engine — popover vs sheet, submenu pages, hover intent, when a decision earns a submenu                               |
 | [docs/drag-reorder.md](docs/drag-reorder.md)                         | Drag to reorder — `DraggableList` and its handle, the scroll view that must host the drag, grip placement, testing on a phone  |
 | [docs/expo-router.md](docs/expo-router.md)                           | Expo Router route ownership, startup restore, and native blank-screen gotchas                                                  |
+| [docs/back-forward.md](docs/back-forward.md)                         | Back and Forward in wide headers: what counts as a place, archived places, why not the navigation stack, check route           |
 | [docs/notifications.md](docs/notifications.md)                       | Notification tap ownership, native replay and acknowledgement, startup handoff, and payload QA                                 |
 | [docs/notes.md](docs/notes.md)                                       | Notes on chat/terminal selections: host ownership, waiting-on events, shell integration coverage, the one-alert rule           |
 | [docs/by-the-way.md](docs/by-the-way.md)                             | By the way: side questions to a forked copy of a working chat, topics, the 3-copy limit, Send to chat, Make it a chat          |
@@ -55,6 +56,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/offline-files.md](docs/offline-files.md)                       | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](docs/downloads.md)                               | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |
 | [docs/photo-edit.md](docs/photo-edit.md)                             | Photo edit: the composer's crop and markup editor, native-only, shown-pixel marks, output cap, check route                     |
+| [docs/code-notes.md](docs/code-notes.md)                             | Code notes: circling diff or file lines with the Pencil or a held line number, the note text the chat gets, check route        |
 | [docs/fork-updates.md](docs/fork-updates.md)                         | Fork updates: the build host's feed, which builds reach the phone or Mac, the Update card, Restart, check route                |
 | [docs/fork-releases.md](docs/fork-releases.md)                       | Fork releases: the GitHub page, tag, notes, the five attached apps, the Windows workflow, how to rerun                         |
 | [docs/providers.md](docs/providers.md)                               | Adding a new agent provider end-to-end                                                                                         |

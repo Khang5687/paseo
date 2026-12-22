@@ -37,6 +37,7 @@ Close-ups go at the end of the attachment row, never next to their photo: inline
 
 - **The Pencil draws, fingers move.** The first touch from a stylus (`PointerType.STYLUS` on the gesture event) switches the editor for the rest of the session: Pencil touches mark, one finger pans and two fingers zoom the photo (up to 8×). A finger still drags the crop frame, and pinching a note in the Text tool still resizes it. Without a Pencil nothing changes, so the phone behaves as before.
 - **Pressure sets the pen width.** Gesture Handler's `stylusData.pressure` (iOS force over maximum force) is stored per point as `widths` on the pen mark; a finger stroke has none.
+- **Code views take Pencil loops too.** Circling lines in a diff or file view is a separate feature; see [code notes](code-notes.md).
 - **Double-tap is Undo.** `modules/paseo-pencil` is a local Expo module with one zero-size view that holds a `UIPencilInteraction` (`PencilDoubleTap` in `pencil-double-tap.ios.tsx`). It ignores the tap when the iPad's double-tap setting is Off. An app binary built before the module existed has no view, and the JS side renders nothing.
 
 ## Shape

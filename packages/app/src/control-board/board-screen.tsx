@@ -1498,19 +1498,25 @@ function NextUpRow({
   const { t } = useTranslation();
   const handlePress = useCallback(() => focusBoardChat(chat.key), [chat.key]);
   const kind = describeAsk(chat, t);
+  // The row's key lies under its words, beside the project's key and not around it: a button inside
+  // a button is invalid HTML. The words let presses through to it.
   return (
-    <PressHighlight
-      onPress={handlePress}
-      accessibilityRole="button"
-      testID={`board-next-${chat.workspaceId}`}
-      style={styles.row}
-      highlightStyle={styles.rowPressed}
-    >
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle} numberOfLines={1}>
-          {chat.title}
-        </Text>
-        <View style={styles.rowSub}>
+    <View style={styles.row}>
+      <PressHighlight
+        onPress={handlePress}
+        accessibilityRole="button"
+        accessibilityLabel={[chat.title, chat.projectName, kind].filter(Boolean).join(", ")}
+        testID={`board-next-${chat.workspaceId}`}
+        style={styles.rowKey}
+        highlightStyle={styles.rowKeyPressed}
+      />
+      <View style={styles.rowText} pointerEvents="box-none">
+        <View pointerEvents="none">
+          <Text style={styles.rowTitle} numberOfLines={1}>
+            {chat.title}
+          </Text>
+        </View>
+        <View style={styles.rowSub} pointerEvents="box-none">
           <ProjectLink
             serverId={chat.serverId}
             projectId={chat.projectId}
@@ -1519,17 +1525,19 @@ function NextUpRow({
             compact
             testID={`board-next-project-${chat.workspaceId}`}
           />
-          <HostChip label={hostLabel} small />
-          <Text style={styles.rowSubText} numberOfLines={1}>
-            {kind}
-          </Text>
+          <View style={styles.rowSubWords} pointerEvents="none">
+            <HostChip label={hostLabel} small />
+            <Text style={styles.rowSubText} numberOfLines={1}>
+              {kind}
+            </Text>
+          </View>
         </View>
       </View>
-      <View style={styles.rowSide}>
+      <View style={styles.rowSide} pointerEvents="none">
         <WaitTimer since={chat.waitingSince} />
         <QuestionLamps chat={chat} answerFor={answerFor} />
       </View>
-    </PressHighlight>
+    </View>
   );
 }
 
@@ -2111,9 +2119,19 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.row,
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
-  rowPressed: {
-    transform: [{ scale: 0.985 }],
+  rowKey: {
+    ...StyleSheet.absoluteFillObject,
+    borderRadius: 9,
+  },
+  rowKeyPressed: {
     backgroundColor: "#16161b",
+  },
+  rowSubWords: {
+    flexShrink: 1,
+    minWidth: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
   },
   rowText: {
     flex: 1,
