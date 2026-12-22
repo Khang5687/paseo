@@ -30,6 +30,7 @@ import {
   listReadyChats,
   type ReadyChat,
 } from "./ready";
+import { SendFailureNote } from "./send-failure-note";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
 
@@ -251,6 +252,7 @@ export function ReadyRow({
   const now = useNow();
   const replying = useBoardPlace((state) => state.replying.has(chat.key));
   const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
+  const failure = useBoardPlace((state) => state.sendFailures[chat.key]);
   const lastReply = useLastReply(chat);
   const actions = useReadyActions();
   const handleMarkRead = useCallback(() => actions.markRead(chat), [actions, chat]);
@@ -289,6 +291,9 @@ export function ReadyRow({
         <HostChip label={hostLabel} small />
       </View>
       <ReadyBody chat={chat} />
+      {failure && hasReply ? (
+        <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />
+      ) : null}
       {replying ? <ReplyBox chat={chat} /> : null}
       <View style={styles.keys}>
         <Key

@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import type { BoardChatTarget } from "./chat-side";
+import type { ClosedQuestion } from "./closed-question";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
 // renders nothing while another screen sits on top of it, so everything it must keep across a
@@ -42,6 +43,20 @@ export interface BoardReply {
   text: string;
 }
 
+/** The last SEND did not reach a chat: what it would have sent, and why not. */
+export interface SendFailure {
+  /** The answered questions (`questionKey`), still answered; none for a READY row's reply. */
+  questions: readonly string[];
+  /** The error's own words; null when it had none. */
+  reason: string | null;
+}
+
+/** The question whose answer box has the cursor, and the words in it. */
+export interface TypedIn {
+  key: string;
+  words: string;
+}
+
 interface BoardPlaceState {
   focusKey: string | null;
   view: BoardView;
@@ -63,6 +78,11 @@ interface BoardPlaceState {
   expanded: ReadonlySet<string>;
   replying: ReadonlySet<string>;
   replies: Record<string, BoardReply>;
+  /** Chats the last SEND did not reach, by chat key; the next SEND starts clean. */
+  sendFailures: Record<string, SendFailure>;
+  typedIn: TypedIn | null;
+  /** Questions that closed while he typed in them; each stays until he closes its card. */
+  closedQuestions: readonly ClosedQuestion[];
 }
 
 const ROUND: BoardView = { kind: "round" };
@@ -81,6 +101,9 @@ function initialPlace(): BoardPlaceState {
     expanded: new Set(),
     replying: new Set(),
     replies: {},
+    sendFailures: {},
+    typedIn: null,
+    closedQuestions: [],
   };
 }
 
@@ -156,6 +179,37 @@ export function setQuestionUp(questionUp: boolean): void {
 
 export function setBoardSent(sent: ReadonlySet<string>): void {
   useBoardPlace.setState({ sent });
+}
+
+export function setSendFailures(sendFailures: Record<string, SendFailure>): void {
+  useBoardPlace.setState({ sendFailures });
+}
+
+export function setTypedIn(typedIn: TypedIn): void {
+  useBoardPlace.setState({ typedIn });
+}
+
+/** The box let go of the cursor, or it is gone. The next box can have taken it already. */
+export function clearTypedIn(key: string): void {
+  useBoardPlace.setState((state) => (state.typedIn?.key === key ? { typedIn: null } : state));
+}
+
+export function addClosedQuestion(closed: ClosedQuestion): void {
+  useBoardPlace.setState((state) => ({ closedQuestions: [...state.closedQuestions, closed] }));
+}
+
+export function setClosedQuestionWords(key: string, words: string): void {
+  useBoardPlace.setState((state) => ({
+    closedQuestions: state.closedQuestions.map((entry) =>
+      entry.key === key ? { ...entry, words } : entry,
+    ),
+  }));
+}
+
+export function dropClosedQuestion(key: string): void {
+  useBoardPlace.setState((state) => ({
+    closedQuestions: state.closedQuestions.filter((entry) => entry.key !== key),
+  }));
 }
 
 export function rememberBoardScroll(area: string, y: number): void {
