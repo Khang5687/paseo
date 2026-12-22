@@ -1,0 +1,5 @@
+{
+  "pr": 427,
+  "title": "Check the next build before anyone asks for it",
+  "tests": ["scripts/fork-check-github.test.mjs", "scripts/fork-build-lib.test.mjs"]
+}
