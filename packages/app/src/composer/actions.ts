@@ -217,6 +217,25 @@ export function replaceComposerImage(input: ReplaceComposerImageInput): UserComp
 }
 
 /**
+ * Adds a picture marked outside the composer (an agent's picture, the board's pad) to the end of
+ * the draft, its close-ups after it. Returns the list and where the photo landed.
+ */
+export function appendMarkedPhoto(input: {
+  attachments: readonly UserComposerAttachment[];
+  photo: AttachmentMetadata;
+  closeUps: readonly AttachmentMetadata[];
+}): { attachments: UserComposerAttachment[]; photoIndex: number } {
+  const added: UserComposerAttachment[] = [input.photo, ...input.closeUps].map((metadata) => ({
+    kind: "image",
+    metadata,
+  }));
+  return {
+    attachments: [...input.attachments, ...added],
+    photoIndex: input.attachments.length,
+  };
+}
+
+/**
  * Adds a photo's numbered note list to the draft on a new paragraph. With `heading` (the photo's
  * name, when the draft has several) the list says which photo its numbers belong to.
  */

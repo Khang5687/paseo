@@ -22,6 +22,7 @@ import {
   moveCrop,
   nextMarkNumber,
   normalizeCrop,
+  numberedEntries,
   numberedListText,
   pinchTextSize,
   pinchZoom,
@@ -316,16 +317,18 @@ describe("numberedListText", () => {
       text({ x: 5, y: 5 }, "not listed"),
       pin(1, { x: 2, y: 2 }),
     ];
-    const list = numberedListText({
+    const entries = numberedEntries({
       marks,
       closeUpLine: (number) => `Close-up of ${number} (attached)`,
     });
-    expect(list).toBe("1:\n2: Close-up of 2 (attached)\n3: Remove");
+    expect(entries.map((entry) => entry.number)).toEqual([1, 2, 3]);
+    expect(numberedListText(entries)).toBe("1:\n2: Close-up of 2 (attached)\n3: Remove");
   });
 
   it("is empty for a photo with no pins or close-ups", () => {
-    const list = numberedListText({ marks: [text({ x: 5, y: 5 })], closeUpLine: String });
-    expect(list).toBe("");
+    const entries = numberedEntries({ marks: [text({ x: 5, y: 5 })], closeUpLine: String });
+    expect(entries).toEqual([]);
+    expect(numberedListText(entries)).toBe("");
   });
 });
 

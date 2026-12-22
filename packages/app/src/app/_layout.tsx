@@ -86,6 +86,7 @@ import { FileLinkChooserSheet } from "@/assistant-file-links/file-link-chooser";
 import { SaveBeforeArchiveHost } from "@/workspace/save-before-archive";
 import { HostConfirmationSheet } from "@/hosts/host-confirmation-sheet";
 import { NoteComposerHost } from "@/notes/composer/note-composer-host";
+import { MarkUpHost } from "@/markup/host";
 import { ExternalProtocolPromptSheet } from "@/external-protocol";
 import { PluginExecutionApprovalSheet } from "@/plugins/execution-approval/sheet";
 import { McpServerApprovalPrompts } from "@/mcp-server";
@@ -602,6 +603,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <SaveBeforeArchiveHost />
         <HostConfirmationSheet />
         <NoteComposerHost />
+        <MarkUpHost />
         <ExternalProtocolPromptSheet />
         <PluginExecutionApprovalSheet />
         <McpServerApprovalPrompts />

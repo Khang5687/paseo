@@ -1,0 +1,50 @@
+import type { TFunction } from "i18next";
+import { agentComposer } from "@/composer/agent-composer";
+import { appendMarkedPhoto, appendNoteList } from "@/composer/actions";
+import { inlineRefLabels } from "@/composer/attachments/inline-refs";
+import { numberedListText } from "@/composer/photo-editor/model";
+import type { PhotoEditResult } from "@/composer/photo-editor/types";
+import { buildDraftStoreKey } from "@/stores/draft-keys";
+import { useDraftStore } from "@/stores/draft-store";
+
+interface Chat {
+  serverId: string;
+  agentId: string;
+}
+
+/**
+ * Puts a picture marked outside the composer at the end of the chat's message box, with its
+ * "1: note" list after the text. Nothing is sent. Works whether or not the chat is on screen.
+ */
+export async function putInMessageBox(
+  chat: Chat,
+  result: PhotoEditResult,
+  t: TFunction,
+): Promise<void> {
+  const draftKey = buildDraftStoreKey(chat);
+  const store = useDraftStore.getState();
+  // A saved draft in an older format is read in first, so the box keeps what it had.
+  await store.hydrateDraftInput({ draftKey });
+  // Typing reaches the draft store a frame late; take what is in the box right now.
+  store.flushDraftText(draftKey);
+  const composer = agentComposer(chat.serverId, chat.agentId);
+  const { attachments, photoIndex } = appendMarkedPhoto({
+    attachments: composer.getState().attachments,
+    photo: result.photo,
+    closeUps: result.closeUps,
+  });
+  composer.changeAttachments(() => attachments);
+  if (result.numbered.length === 0) return;
+  const imageCount = attachments.filter((attachment) => attachment.kind === "image").length;
+  const label = inlineRefLabels(attachments).get(photoIndex);
+  const heading =
+    imageCount > result.closeUps.length + 1 && label
+      ? t("composer.photoEditor.title", { number: label.replace(/^\S+ #/, "") })
+      : null;
+  composer.setPrompt(
+    appendNoteList(composer.getState().prompt, {
+      list: numberedListText(result.numbered),
+      heading,
+    }),
+  );
+}

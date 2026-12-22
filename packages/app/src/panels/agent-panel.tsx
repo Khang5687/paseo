@@ -119,6 +119,7 @@ import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
 import { ComposerStatusLine } from "@/composer/status-line";
+import { useShowMeChip } from "@/markup/show-me";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -1350,16 +1351,29 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   // On the phone the tracks and the draft history share one line on the composer's top edge
   // instead of floating over the transcript in two rows.
   const tracksInStatusLine = useIsCompactFormFactor() && hasAgentComposer && showsTrack;
-  const composerTopAccessory = useMemo(
+  const showMeChip = useShowMeChip({ serverId, agentId, enabled: hasAgentComposer });
+  const composerChips = useMemo(
     () =>
-      tracksInStatusLine ? (
-        <ComposerStatusLine trailing={draftHistoryControl}>
-          <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
-        </ComposerStatusLine>
+      showMeChip ? (
+        <View style={styles.composerChips}>
+          {showMeChip}
+          {draftHistoryControl}
+        </View>
       ) : (
         draftHistoryControl
       ),
-    [agentId, draftHistoryControl, parentPillAgentId, tracksInStatusLine],
+    [draftHistoryControl, showMeChip],
+  );
+  const composerTopAccessory = useMemo(
+    () =>
+      tracksInStatusLine ? (
+        <ComposerStatusLine trailing={composerChips}>
+          <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
+        </ComposerStatusLine>
+      ) : (
+        composerChips
+      ),
+    [agentId, composerChips, parentPillAgentId, tracksInStatusLine],
   );
   // Stabilize the agentInputDraft object identity so that memo(AgentComposerSection) can bail out
   // when only toast state changes (which does not affect any draft field).
@@ -2349,6 +2363,11 @@ const animatedStaticStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
+  composerChips: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
   root: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
