@@ -1,0 +1,10 @@
+{
+  "pr": 400,
+  "title": "feat(app): give chat names the row on touch, and make small buttons easier to tap",
+  "tests": [
+    "packages/app/src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
+    "packages/app/src/components/sidebar/sidebar-workspace-title.test.ts",
+    "packages/app/src/agent-stream/turn-footer.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/sidebar-workspace-copy-agent-id.spec.ts"]
+}

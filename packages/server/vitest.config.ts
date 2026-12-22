@@ -20,6 +20,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     setupFiles: [path.resolve(__dirname, "./src/test-utils/vitest-setup.ts")],
+    globalSetup: [path.resolve(__dirname, "./src/test-utils/vitest-temp-root.ts")],
     pool: "forks",
     fileParallelism: false,
     // On 4-CPU CI runners: non-Windows uses 100% of cores; Windows caps at 2 fork workers

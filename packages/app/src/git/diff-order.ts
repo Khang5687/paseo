@@ -1,11 +1,11 @@
-import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { DiffFileHeader } from "@/git/diff-snapshot";
 import { buildDiffTree, flattenDiffTree } from "@/git/diff-tree";
 
 // The Changes tree is the single ordering authority: `sortTree` (diff-tree.ts)
 // ranks directories before files within a level, then compares names. Surfaces
 // that render the flat file list — the scrolling diff — derive their order from
 // the tree here instead of reimplementing the rule, so the two cannot disagree.
-export function orderCheckoutDiffFiles(files: ParsedDiffFile[]): ParsedDiffFile[] {
+export function orderCheckoutDiffFiles<F extends DiffFileHeader>(files: F[]): F[] {
   if (files.length < 2) {
     return files;
   }

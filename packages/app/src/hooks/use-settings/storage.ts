@@ -6,6 +6,7 @@ import {
   type NotificationPreferences,
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
+import { DEFAULT_COMFORT_SETTINGS, type ComfortSettings } from "@/appearance/comfort/settings";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
 import type { SidebarNavPreference } from "@/sidebar-nav";
@@ -197,6 +198,8 @@ export interface AppSettings {
   startInBoard: boolean;
   /** Fork builds (docs/control-board.md): what the control board does by itself on this device. */
   controlBoard: ControlBoardSettings;
+  /** The Comfort switch and its parts, for this device. */
+  comfort: ComfortSettings;
 }
 
 export type SidebarShortcutsStyle = "icons" | "list";
@@ -299,6 +302,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   recordTaps: true,
   startInBoard: false,
   controlBoard: DEFAULT_CONTROL_BOARD_SETTINGS,
+  comfort: DEFAULT_COMFORT_SETTINGS,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -487,6 +491,16 @@ const StoredAppSettingsSchema = z
         sceneWarm: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sceneWarm),
       })
       .catch(DEFAULT_CONTROL_BOARD_SETTINGS),
+    comfort: z
+      .object({
+        enabled: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.enabled),
+        biggerButtons: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.biggerButtons),
+        lineSpace: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.lineSpace),
+        softerDark: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.softerDark),
+        warmTint: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.warmTint),
+        lessMotion: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.lessMotion),
+      })
+      .catch(DEFAULT_COMFORT_SETTINGS),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.

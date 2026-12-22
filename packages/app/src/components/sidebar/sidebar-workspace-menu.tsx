@@ -37,7 +37,7 @@ import {
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { resolveSidebarWorkspaceAccessibilityLabel } from "@/components/sidebar/sidebar-workspace-title";
 import { bySizing } from "@/components/ui/control-geometry";
-import { trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
+import { TRAILING_GLYPH_INSET, trailingRailMargin } from "@/components/sidebar/sidebar-metrics";
 import {
   workspaceServiceLabelKey,
   type WorkspaceServiceSummary,
@@ -52,6 +52,8 @@ const foregroundMutedColorMapping = (theme: Theme) => ({
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 /** Larger on touch so the kebab is an easy tap target. */
 const KEBAB_BOX = { touch: 32, pointer: 18 };
+/** What the touch kebab takes from the title: its box, less what hangs past the content's end. */
+export const KEBAB_TOUCH_SLOT_WIDTH = KEBAB_BOX.touch / 2 + TRAILING_GLYPH_INSET;
 /** Trimmed top slop prevents overlap with the touch project '+' button immediately above. */
 const KEBAB_HIT_SLOP = { top: 4, bottom: 8, left: 8, right: 8 } as const;
 const ThemedArchive = withUnistyles(Archive);

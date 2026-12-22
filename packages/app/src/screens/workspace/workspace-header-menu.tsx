@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/icon-button-chrome";
 import { Shortcut } from "@/components/ui/shortcut";
 import { TerminalProfileIcon } from "@/components/terminal-profile-icon";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import { useAgentListOverlays } from "@/shell-layout/provider";
 import { useToast } from "@/contexts/toast-context";
 import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -201,7 +201,7 @@ function WorkspaceHeaderChatMenuItems({
   const { t } = useTranslation();
   const toast = useToast();
   const actions = useActionRegistry();
-  const isCompact = useIsCompactFormFactor();
+  const listOverlays = useAgentListOverlays();
   const workspaceKey = `${serverId}:${workspaceId}`;
   const fields = useWorkspaceFields(serverId, workspaceId, (workspace) => ({
     pinnedAt: workspace.pinnedAt ?? null,
@@ -237,8 +237,8 @@ function WorkspaceHeaderChatMenuItems({
 
   const handleSelectChats = useCallback(() => {
     useSidebarSelectionStore.getState().enter(workspaceKey);
-    usePanelStore.getState().openAgentListForLayout({ isCompact });
-  }, [isCompact, workspaceKey]);
+    usePanelStore.getState().openAgentListForLayout({ isCompact: listOverlays });
+  }, [listOverlays, workspaceKey]);
   const handleRenameWorkspace = useCallback(() => {
     actions.dispatch("paseo/workspace.rename");
   }, [actions]);

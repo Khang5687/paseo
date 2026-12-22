@@ -75,6 +75,9 @@ export interface PanelState {
 
   // Desktop: independent sidebar toggles
   desktop: DesktopSidebarState;
+  // The docked list is closed only to make room for a file beside the chat. Opening or closing it by
+  // hand ends the fold. Never saved: storage keeps the list as open.
+  agentListFolded: boolean;
 
   // File explorer settings (shared between mobile/desktop)
   expandedPathsByWorkspace: Record<string, string[]>;
@@ -105,6 +108,8 @@ export interface PanelState {
   openDesktopAgentList: () => void;
   closeDesktopAgentList: () => void;
   toggleDesktopAgentList: () => void;
+  foldAgentList: () => void;
+  unfoldAgentList: () => void;
   openAgentListForLayout: (input: PanelLayoutInput) => void;
   closeAgentListForLayout: (input: PanelLayoutInput) => void;
   toggleAgentListForLayout: (input: PanelLayoutInput) => void;
@@ -136,11 +141,21 @@ function setMobilePanelTargetPatch(
   return mobilePanel === state.mobilePanel ? state : { mobilePanel };
 }
 
-function dockAgentListPatch(state: PanelState): Pick<PanelState, "desktop" | "mobilePanel"> {
+function dockAgentListPatch(
+  state: PanelState,
+): Pick<PanelState, "desktop" | "agentListFolded" | "mobilePanel"> {
   return {
     desktop: { ...state.desktop, agentListOpen: true },
+    agentListFolded: false,
     mobilePanel: dropOverlayAgentList(state.mobilePanel),
   };
+}
+
+function closeDesktopAgentListPatch(
+  state: PanelState,
+): PanelState | Pick<PanelState, "desktop" | "agentListFolded"> {
+  if (!state.desktop.agentListOpen && !state.agentListFolded) return state;
+  return { desktop: { ...state.desktop, agentListOpen: false }, agentListFolded: false };
 }
 
 export const usePanelStore = create<PanelState>()(
@@ -154,6 +169,7 @@ export const usePanelStore = create<PanelState>()(
         agentListOpen: DEFAULT_DESKTOP_OPEN,
         focusModeEnabled: false,
       },
+      agentListFolded: false,
 
       // File explorer defaults
       expandedPathsByWorkspace: {},
@@ -212,20 +228,24 @@ export const usePanelStore = create<PanelState>()(
       openDesktopAgentList: () =>
         set((state) => (state.desktop.agentListOpen ? state : dockAgentListPatch(state))),
 
-      closeDesktopAgentList: () =>
-        set((state) => {
-          if (!state.desktop.agentListOpen) {
-            return state;
-          }
-          return { desktop: { ...state.desktop, agentListOpen: false } };
-        }),
+      closeDesktopAgentList: () => set(closeDesktopAgentListPatch),
 
       toggleDesktopAgentList: () =>
         set((state) =>
           state.desktop.agentListOpen
-            ? { desktop: { ...state.desktop, agentListOpen: false } }
+            ? closeDesktopAgentListPatch(state)
             : dockAgentListPatch(state),
         ),
+
+      foldAgentList: () =>
+        set((state) =>
+          state.desktop.agentListOpen
+            ? { desktop: { ...state.desktop, agentListOpen: false }, agentListFolded: true }
+            : state,
+        ),
+
+      unfoldAgentList: () =>
+        set((state) => (state.agentListFolded ? dockAgentListPatch(state) : state)),
 
       openAgentListForLayout: ({ isCompact }) =>
         set((state) => {
@@ -240,9 +260,7 @@ export const usePanelStore = create<PanelState>()(
           if (isCompact) {
             return setMobilePanelTargetPatch(state, "agent");
           }
-          return state.desktop.agentListOpen
-            ? { desktop: { ...state.desktop, agentListOpen: false } }
-            : state;
+          return closeDesktopAgentListPatch(state);
         }),
 
       toggleAgentListForLayout: ({ isCompact }) =>
@@ -254,7 +272,7 @@ export const usePanelStore = create<PanelState>()(
             );
           }
           return state.desktop.agentListOpen
-            ? { desktop: { ...state.desktop, agentListOpen: false } }
+            ? closeDesktopAgentListPatch(state)
             : dockAgentListPatch(state);
         }),
 
@@ -310,7 +328,7 @@ export const usePanelStore = create<PanelState>()(
       storage: createValidatedPersistStorage(AsyncStorage, PanelPersistedStateSchema),
       migrate: (persistedState, version) => migratePanelState(persistedState, version),
       partialize: (state) => ({
-        desktop: state.desktop,
+        desktop: state.agentListFolded ? { ...state.desktop, agentListOpen: true } : state.desktop,
         expandedPathsByWorkspace: state.expandedPathsByWorkspace,
         diffCollapsedFoldersByWorkspace: state.diffCollapsedFoldersByWorkspace,
         collapsedFilePathsByWorkspace: state.collapsedFilePathsByWorkspace,

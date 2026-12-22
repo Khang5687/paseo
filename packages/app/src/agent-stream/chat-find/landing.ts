@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useReducedMotion } from "react-native-reanimated";
+import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { subscribeMessageJumps, takeMessageJump } from "@/message-search";
 import type { ChatFindModel } from "./model";
 

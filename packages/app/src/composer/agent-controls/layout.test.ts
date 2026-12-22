@@ -6,8 +6,8 @@ import {
   resolveModelTriggerLabels,
 } from "./layout";
 
-const POINTER = composerToolbarGeometry("pointer");
-const TOUCH = composerToolbarGeometry("touch");
+const POINTER = composerToolbarGeometry("pointer", false);
+const TOUCH = composerToolbarGeometry("touch", false);
 
 describe("composer control layout", () => {
   it("removes labels, then folds controls, then drops the model label as the toolbar narrows", () => {

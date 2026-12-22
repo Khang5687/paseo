@@ -21,6 +21,7 @@ import {
 import { clickNewChat, gotoWorkspace } from "../support/helpers/launcher";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
+import { ensureExplorerSidebar } from "../support/helpers/workspace-tabs";
 
 const SETTLE_MS = 300;
 const TRAILING_ACTION_SETTLE_MS = 200;
@@ -173,13 +174,15 @@ test.describe("Composer controls folding on a touch device", () => {
     });
     try {
       await openAgentRoute(page, session);
+      await ensureExplorerSidebar(page);
       const thinking = page.getByTestId("agent-thinking-selector").filter({ visible: true });
       const thinkingMenu = page.getByTestId("combobox-desktop-container");
 
       await thinking.click();
       await expect(thinkingMenu).toBeVisible();
 
-      // Still a wide layout, but too narrow for separate controls: they fold into the model control.
+      // Still a wide layout, but the Explorer leaves the chat too narrow for separate controls: they
+      // fold into the model control.
       await page.setViewportSize({ width: 640, height: 834 });
       await expect(thinking).toHaveCount(0);
 
@@ -205,6 +208,7 @@ test.describe("Composer controls folding on a touch device", () => {
       await page.setViewportSize({ width: 640, height: 960 });
       await openAgentRoute(page, session);
       await expectComposerVisible(page);
+      await ensureExplorerSidebar(page);
 
       const trigger = page.getByTestId("combined-model-selector").filter({ visible: true }).first();
       await expect(trigger).toBeVisible({ timeout: 30_000 });

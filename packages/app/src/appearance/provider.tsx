@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { useColorScheme } from "react-native";
+import { ReduceMotion, ReducedMotionConfig } from "react-native-reanimated";
 import { UnistylesRuntime } from "react-native-unistyles";
 import {
   DEFAULT_THEME_PREFERENCE,
@@ -30,7 +31,10 @@ import { useSkinSurfaces } from "@/skins/active";
 import { applySkinSurfaces } from "@/skins/apply-surfaces";
 import { resolveActiveScheme, SkinSchemeContext } from "@/skins/scheme";
 import { applyAppearance } from "./apply";
+import { setComfortParts } from "./comfort";
+import { resolveComfortParts } from "./comfort/settings";
 import { AppearanceSystemBars } from "./system-bars";
+import { WarmTintClock } from "./warm-tint";
 
 interface ContributedThemes {
   options: PluginThemeOption[];
@@ -41,11 +45,18 @@ interface ContributedThemes {
 interface ApplyThemeInput {
   preference: AppSettings["theme"];
   contributedTheme: PluginThemeOption | null;
+  /** Paint Nikus, cream on dark grey, over the chosen theme, which stays the setting. */
+  softenDark: boolean;
 }
 
 const ContributedThemesContext = createContext<ContributedThemes | null>(null);
 
-function applyTheme({ preference, contributedTheme }: ApplyThemeInput): void {
+function applyTheme({ preference, contributedTheme, softenDark }: ApplyThemeInput): void {
+  if (softenDark) {
+    UnistylesRuntime.setAdaptiveThemes(false);
+    UnistylesRuntime.setTheme(THEME_TO_UNISTYLES.nikus);
+    return;
+  }
   if (contributedTheme) {
     const themeName = PLUGIN_THEME_NAMES[contributedTheme.theme.colorScheme];
     UnistylesRuntime.updateTheme(themeName, () => contributedTheme.theme);
@@ -110,6 +121,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     systemScheme,
   });
   const skinSurfaces = useSkinSurfaces(scheme);
+  const comfort = useMemo(() => resolveComfortParts(settings.comfort), [settings.comfort]);
+  const softenDark = comfort.softerDark && scheme === "dark";
 
   useEffect(() => {
     if (snapshot) rememberPluginThemeHost(snapshot);
@@ -120,10 +133,15 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     void updateSettings({ pluginThemeSnapshot: snapshot });
   }, [isLoading, snapshot, settings.pluginThemeSnapshot, updateSettings]);
 
+  // Before the effect that lets the screens mount, so their first render reads the right parts.
+  useEffect(() => {
+    if (!isLoading) setComfortParts(comfort);
+  }, [comfort, isLoading]);
+
   const contentMaxWidth = resolveContentMaxWidth(settings);
   useEffect(() => {
     if (isLoading) return;
-    applyTheme({ preference: settings.theme, contributedTheme: selected });
+    applyTheme({ preference: settings.theme, contributedTheme: selected, softenDark });
     applyAppearance({
       uiFontFamily: settings.uiFontFamily,
       monoFontFamily: settings.monoFontFamily,
@@ -133,11 +151,16 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       contentMaxWidth,
       syntaxTheme: settings.syntaxTheme,
       dotColors: settings.dotColors,
+      moreLineSpace: comfort.lineSpace,
+      biggerButtons: comfort.biggerButtons,
     });
     setHasAppliedAppearance(true);
   }, [
     isLoading,
     selected,
+    softenDark,
+    comfort.lineSpace,
+    comfort.biggerButtons,
     settings.theme,
     settings.uiFontFamily,
     settings.monoFontFamily,
@@ -158,6 +181,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   }, [
     isLoading,
     selected,
+    softenDark,
+    comfort.lineSpace,
+    comfort.biggerButtons,
     settings.theme,
     settings.uiFontFamily,
     settings.monoFontFamily,
@@ -191,6 +217,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     <ContributedThemesContext.Provider value={value}>
       <SkinSchemeContext.Provider value={scheme}>
         <AppearanceSystemBars />
+        {comfort.warmTint ? <WarmTintClock /> : null}
+        {/* Reaches every Reanimated animation; `useReducedMotion` covers the rest. */}
+        {comfort.lessMotion ? <ReducedMotionConfig mode={ReduceMotion.Always} /> : null}
         {children}
       </SkinSchemeContext.Provider>
     </ContributedThemesContext.Provider>

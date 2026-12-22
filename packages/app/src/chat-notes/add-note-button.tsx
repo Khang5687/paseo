@@ -6,6 +6,7 @@ import Clock from "lucide-react-native/icons/clock";
 import StickyNote from "lucide-react-native/icons/sticky-note";
 import StickyNotePlus from "lucide-react-native/icons/sticky-note-plus";
 import { ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { isNative } from "@/constants/platform";
 import type { NoteHighlightKind } from "@/notes/model";
 import { ICON_SIZE } from "@/styles/theme";
@@ -33,16 +34,24 @@ function NoteKindIcon({ kind }: { kind: NoteHighlightKind }) {
 /** Message-level "Add note", the touch path where a selection menu cannot offer it. */
 const AddNoteButton = memo(function AddNoteButton({ onPress, marker }: AddNoteButtonProps) {
   const { t } = useTranslation();
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
   const label = marker
     ? `${t("notes.addNote")}. ${t(`notes.marker.${marker.kind}`, { count: marker.count })}`
     : t("notes.addNote");
   return (
-    <ToolbarButton label={label} onPress={onPress} compact testID="message-add-note">
+    <ToolbarButton
+      label={label}
+      onPress={onPress}
+      compact
+      hitSlop={touchSlop.hitSlop}
+      testID="message-add-note"
+    >
       {marker ? (
         <NoteKindIcon kind={marker.kind} />
       ) : (
         <StickyNotePlus size={ICON_SIZE.sm} color={styles.idle.color} />
       )}
+      {touchSlop.area}
     </ToolbarButton>
   );
 });
@@ -57,14 +66,17 @@ const WaitingNoteMarker = memo(function WaitingNoteMarker({
   marker: MessageNoteMarker;
 }) {
   const { t } = useTranslation();
+  const touchSlop = useTouchSlop(MESSAGE_ACTION_SLOP);
   return (
     <ToolbarButton
       label={t("notes.marker.waiting", { count: marker.count })}
       onPress={marker.openNote}
       compact
+      hitSlop={touchSlop.hitSlop}
       testID="message-note-waiting"
     >
       <NoteKindIcon kind="waiting" />
+      {touchSlop.area}
     </ToolbarButton>
   );
 });

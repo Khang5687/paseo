@@ -84,6 +84,8 @@ afterEach(() => {
     contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
     syntaxTheme: "github",
     dotColors: DEFAULT_DOT_COLORS,
+    moreLineSpace: false,
+    biggerButtons: false,
   });
 });
 
@@ -173,6 +175,8 @@ describe("plugin theme.fontSize", () => {
         contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
         syntaxTheme: "github",
         dotColors: DEFAULT_DOT_COLORS,
+        moreLineSpace: false,
+        biggerButtons: false,
       });
     });
 
