@@ -381,7 +381,7 @@ const styles = StyleSheet.create((theme) => ({
     textAlign: "center",
   },
   pendingOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(0, 0, 0, 0.35)",

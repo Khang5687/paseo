@@ -2128,7 +2128,8 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
   rowKey: {
-    ...StyleSheet.absoluteFillObject,
+    // Not absoluteFillObject: React Native 0.86 dropped it, so on a phone the key had no size.
+    ...StyleSheet.absoluteFill,
     borderRadius: 9,
   },
   rowKeyPressed: {
