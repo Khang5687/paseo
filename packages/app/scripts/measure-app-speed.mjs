@@ -4,8 +4,7 @@
 //     [--size phone|ipad] [--runs 3] [--only cold,open-short,...] [--rtt 80] [--budgets native|web] [--renders]
 //     [--profile <dir>] [--json <file>]
 //
-// `world.json` names a host filled with test chats: { serverId, made: [{ workspaceId, title, agentId }], big: {...},
-// streaming: [agentId, ...] }. `streaming` chats get a prompt that streams while the typing is measured.
+// seed-app-speed.mjs fills a throwaway host with test chats and writes `world.json`.
 //
 // Two clocks, because a busy machine lies: `seen` is wall time from the tap to the frame that shows the result, `work`
 // is CPU time of the page's main thread until the page is quiet again. Compare `work` and the counts between builds
@@ -215,17 +214,20 @@ function record(part, sample) {
 const browser = await chromium.launch();
 const wanted = (part) => !only || only.has(part);
 
-const BUDGET_CHOICE =
-  /return (\w+)\.isNative\?(\w+):\w+(?=\};const \w+=\{workspaceDeckRetentionLimit)/g;
+// The bundle holds one limit per platform, the phone's first (resource-budget-tables.ts).
+const CHAT_LIMITS = /workspaceDeckRetentionLimit:(\d+)/g;
 async function applyNativeBudgets(context) {
   await context.route(/\/_expo\/static\/js\/web\/.*\.js/, async (route) => {
     const response = await route.fetch();
     const body = await response.text();
     if (!body.includes("workspaceDeckRetentionLimit")) return route.fulfill({ response });
-    const matches = [...body.matchAll(BUDGET_CHOICE)];
-    if (matches.length !== 1)
-      throw new Error(`expected one budget choice in the bundle, found ${matches.length}`);
-    return route.fulfill({ response, body: body.replace(BUDGET_CHOICE, "return $1.isNative,$2") });
+    const limits = [...body.matchAll(CHAT_LIMITS)].map((match) => match[1]);
+    if (limits.length < 2) throw new Error(`the bundle has ${limits.length} chat limits, not 2`);
+    const limit = limits[args.size === "ipad" ? limits.length - 2 : 0];
+    return route.fulfill({
+      response,
+      body: body.replace(CHAT_LIMITS, `workspaceDeckRetentionLimit:${limit}`),
+    });
   });
 }
 
@@ -550,9 +552,7 @@ for (let run = 0; run < runs; run += 1) {
         `meter.shown('[data-testid^="diff-file-"]') || meter.shown('[data-testid="git-diff-scroll"] canvas')`,
         () => tap(page, "workspace-explorer-toggle"),
       );
-      await tap(page, compact ? "workspace-explorer-close" : "workspace-explorer-toggle").catch(
-        () => page.goBack(),
-      );
+      await tap(page, "workspace-explorer-toggle");
       await settle(page);
     }
     if (wanted("search")) {
