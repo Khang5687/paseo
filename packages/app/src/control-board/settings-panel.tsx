@@ -1,14 +1,21 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 // oxlint-disable-next-line paseo/no-raw-pressable -- Toggle switches and step keys draw their own press, like the keycaps.
-import { Pressable, Text, View } from "react-native";
+import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useAppSettings } from "@/hooks/use-settings";
-import type { ControlBoardSettings, ControlBoardVolume } from "@/hooks/use-settings/storage";
+import type {
+  ControlBoardGraphics,
+  ControlBoardSettings,
+  ControlBoardVolume,
+} from "@/hooks/use-settings/storage";
 import { BOARD } from "./board-colors";
 import { boardKeyPress, playBoardSound } from "./feedback";
 import { Key } from "./keycap";
 import { Engraved, Lamp, Panel } from "./parts";
+import { gpuProblem } from "./scene/gpu";
+import { useSceneStore } from "./scene/scene-store";
+import { StreetReadout } from "./scene/street-readout";
 
 // Board settings (docs/control-board.md): per device, behind the strip's settings key. The two
 // switches are toggle switches with a bat lever, ON up and OFF down, like the mock-up's.
@@ -116,6 +123,73 @@ function StepKey<T extends string | number>({
   );
 }
 
+/** The street's part of the settings: how it looks, or why this device leaves it off. */
+function StreetSettings({
+  board,
+  update,
+  onClose,
+}: {
+  board: ControlBoardSettings;
+  update: (patch: Partial<ControlBoardSettings>) => void;
+  onClose: () => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { graphics } = board;
+  const levels = useMemo(
+    () =>
+      (["auto", "high", "medium", "low", "off"] as const).map((value) => ({
+        value,
+        label: t(`board.graphicsLevels.${value}`),
+      })),
+    [t],
+  );
+  const gaveUp = useSceneStore((state) => state.blocked);
+  const blocked = graphics === "off" ? null : (gaveUp ?? gpuProblem(graphics));
+  const handleGraphics = useCallback(
+    (next: ControlBoardGraphics) => {
+      // His pick is a new try, also when he picks the level that gave up.
+      useSceneStore.setState({ blocked: null });
+      update({ graphics: next });
+    },
+    [update],
+  );
+  const handleMoving = useCallback((movingCamera: boolean) => update({ movingCamera }), [update]);
+  const handleWarm = useCallback((sceneWarm: boolean) => update({ sceneWarm }), [update]);
+  return (
+    <>
+      <Engraved style={styles.groupLabel}>{t("board.graphicsLabel")}</Engraved>
+      <StepKeys
+        options={levels}
+        value={graphics}
+        onChange={handleGraphics}
+        testID="board-settings-graphics"
+      />
+      <Text style={styles.groupHint} testID="board-settings-graphics-hint">
+        {blocked ? t(`board.graphicsBlocked.${blocked}`) : t("board.graphicsHint")}
+      </Text>
+      {graphics === "off" || blocked ? null : (
+        <>
+          <ToggleSwitch
+            label={t("board.movingCamera")}
+            hint={t("board.movingCameraHint")}
+            on={board.movingCamera}
+            onChange={handleMoving}
+            testID="board-settings-moving-camera"
+          />
+          <ToggleSwitch
+            label={t("board.sceneWarm")}
+            hint={t("board.sceneWarmHint")}
+            on={board.sceneWarm}
+            onChange={handleWarm}
+            testID="board-settings-scene-warm"
+          />
+          <StreetReadout onRun={onClose} />
+        </>
+      )}
+    </>
+  );
+}
+
 export function BoardSettingsPanel({
   phone,
   bottomInset,
@@ -127,6 +201,7 @@ export function BoardSettingsPanel({
 }): ReactElement {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
+  const dimensions = useWindowDimensions();
   const board = settings.controlBoard;
   const update = useCallback(
     (patch: Partial<ControlBoardSettings>) =>
@@ -157,8 +232,6 @@ export function BoardSettingsPanel({
   );
   const handleSound = useCallback((sound: boolean) => update({ sound }), [update]);
   const handleKeyClick = useCallback((keyClick: boolean) => update({ keyClick }), [update]);
-  const handleScene = useCallback((scene: boolean) => update({ scene }), [update]);
-  const handleSceneWarm = useCallback((sceneWarm: boolean) => update({ sceneWarm }), [update]);
   const handlePlay = useCallback(() => playBoardSound("chime", { force: true }), []);
   return (
     <View style={styles.overlay} testID="board-settings">
@@ -173,6 +246,7 @@ export function BoardSettingsPanel({
         style={[
           styles.sheet,
           phone ? styles.sheetPhone : styles.sheetWide,
+          { maxHeight: dimensions.height - (phone ? 60 : SHEET_BOTTOM + 40) },
           phone ? { paddingBottom: 18 + bottomInset } : null,
         ]}
       >
@@ -180,61 +254,60 @@ export function BoardSettingsPanel({
           <Text style={styles.sheetTitle}>{t("board.settingsTitle")}</Text>
           <Key label={t("board.close")} small onPress={onClose} testID="board-settings-close" />
         </View>
-        <ToggleSwitch
-          label={t("board.sound")}
-          hint={t("board.soundHint")}
-          on={board.sound}
-          onChange={handleSound}
-          testID="board-settings-sound"
-        />
-        <ToggleSwitch
-          label={t("board.keyClick")}
-          hint={t("board.keyClickHint")}
-          on={board.keyClick}
-          onChange={handleKeyClick}
-          testID="board-settings-click"
-        />
-        <Engraved style={styles.groupLabel}>{t("board.volumeLabel")}</Engraved>
-        <View style={styles.volumeRow}>
-          <View style={styles.flex}>
-            <StepKeys
-              options={volumes}
-              value={board.volume}
-              onChange={handleVolume}
-              testID="board-settings-volume"
-            />
-          </View>
-          <Key label={t("board.play")} small onPress={handlePlay} testID="board-settings-play" />
-        </View>
-        <Engraved style={styles.groupLabel}>{t("board.settleLabel")}</Engraved>
-        <StepKeys
-          options={settles}
-          value={board.settleMs}
-          onChange={handleSettle}
-          testID="board-settings-settle"
-        />
-        <ToggleSwitch
-          label={t("board.scene")}
-          hint={t("board.sceneHint")}
-          on={board.scene}
-          onChange={handleScene}
-          testID="board-settings-scene"
-        />
-        {board.scene ? (
+        <ScrollView style={styles.sheetScroll}>
           <ToggleSwitch
-            label={t("board.sceneWarm")}
-            hint={t("board.sceneWarmHint")}
-            on={board.sceneWarm}
-            onChange={handleSceneWarm}
-            testID="board-settings-scene-warm"
+            label={t("board.sound")}
+            hint={t("board.soundHint")}
+            on={board.sound}
+            onChange={handleSound}
+            testID="board-settings-sound"
           />
-        ) : null}
+          <ToggleSwitch
+            label={t("board.keyClick")}
+            hint={t("board.keyClickHint")}
+            on={board.keyClick}
+            onChange={handleKeyClick}
+            testID="board-settings-click"
+          />
+          <Engraved style={styles.groupLabel}>{t("board.volumeLabel")}</Engraved>
+          <View style={styles.volumeRow}>
+            <View style={styles.flex}>
+              <StepKeys
+                options={volumes}
+                value={board.volume}
+                onChange={handleVolume}
+                testID="board-settings-volume"
+              />
+            </View>
+            <Key label={t("board.play")} small onPress={handlePlay} testID="board-settings-play" />
+          </View>
+          <Engraved style={styles.groupLabel}>{t("board.settleLabel")}</Engraved>
+          <StepKeys
+            options={settles}
+            value={board.settleMs}
+            onChange={handleSettle}
+            testID="board-settings-settle"
+          />
+          <StreetSettings board={board} update={update} onClose={onClose} />
+        </ScrollView>
       </Panel>
     </View>
   );
 }
 
+const SHEET_BOTTOM = 96;
+
 const styles = StyleSheet.create({
+  sheetScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  groupHint: {
+    color: BOARD.muted,
+    fontSize: 12,
+    paddingLeft: 4,
+    paddingTop: 6,
+  },
   flex: {
     flex: 1,
     minWidth: 0,
@@ -265,7 +338,7 @@ const styles = StyleSheet.create({
   },
   sheetWide: {
     left: 14,
-    bottom: 96,
+    bottom: SHEET_BOTTOM,
     width: 420,
   },
   sheetPhone: {

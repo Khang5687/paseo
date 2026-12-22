@@ -9,6 +9,7 @@ import {
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import { readReplicaCache } from "../support/helpers/replica-cache-storage";
+import { getServerId } from "../support/helpers/server-id";
 
 // Control board: two chats end with ❓ questions. The board shows one chat at a time; the owner
 // answers a card in each, one SEND sends each chat only its own answers, the fully answered chat
@@ -181,53 +182,38 @@ async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<v
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
 }
 
-/**
- * The scene test (docs/control-board.md, "Scene (test)"): the switch puts the shop on the board,
- * the first visit is cold, a second visit after leaving is warm, the readout fills and copies as
- * one line, and the switch takes it all away again.
- */
-async function sceneFlow(page: Page, tap: boolean, shot: string) {
-  const toggleScene = async () => {
-    await press(page.getByTestId("board-settings-key"), tap);
-    await press(page.getByTestId("board-settings-scene"), tap);
-    await press(page.getByTestId("board-settings-close"), tap);
-  };
-  await toggleScene();
-  await expect(page.getByTestId("board-scene")).toBeVisible();
-  await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
-  // Entries stay in memory for the app's life: count them, whatever came before.
-  await expect(page.getByTestId("board-scene-entry")).toContainText(/cold \d+ ms \(\d+\)/);
-  // The screen's rate needs 10 frames a second; software WebGL on a test runner may draw fewer.
-  await expect(page.getByTestId("board-scene-now")).toContainText(/Now [\d.]+ fps/, {
-    timeout: 10_000,
+/** The street (docs/control-board.md, "The street"). Auto leaves it off on a runner's software GPU. */
+async function pickGraphics(page: Page, level: "low" | "off", tap: boolean): Promise<void> {
+  await press(page.getByTestId("board-settings-key"), tap);
+  await press(page.getByTestId(`board-settings-graphics-${level}`), tap);
+  await press(page.getByTestId("board-settings-close"), tap);
+}
+
+async function expectStreetLive(page: Page): Promise<void> {
+  await expect(page.getByTestId("board-scene-view")).toHaveCSS("opacity", "1", {
+    timeout: 60_000,
   });
-  await expect(page.getByTestId("board-scene-readout")).not.toContainText("no WebGL2");
+}
 
-  // Away and back: the page stayed loaded, so the board opens on it warm.
-  await press(page.getByTestId("board-back"), tap);
-  await expect(page.getByTestId("board-screen")).toHaveCount(0);
-  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
-  await page.waitForTimeout(2_000);
-  if (tap) {
-    await page.getByRole("button", { name: "Open menu", exact: true }).tap();
-    await boardButton(page).tap();
-  } else {
-    // The way back in on the desk: the Board button at the footer's end.
-    await boardButton(page).click();
-  }
-  await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
-  await expect(page.getByTestId("board-scene-entry")).toContainText(/warm \d+ ms \(1\)/);
-  await page.screenshot({ path: test.info().outputPath(`${shot}-scene.png`) });
-
-  await press(page.getByTestId("board-scene-copy"), tap);
-  await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toMatch(/^Paseo scene test \| device: .* \| entry warm: median \d+ ms/);
-
-  await toggleScene();
+async function expectNoStreet(page: Page): Promise<void> {
   await expect(page.getByTestId("board-scene")).toHaveCount(0);
   await expect(page.getByTestId("board-scene-view")).toHaveCount(0);
-  await expect(page.getByTestId("board-scene-readout")).toHaveCount(0);
+  await expect(page.getByTestId("board-street-size")).toHaveCount(0);
+}
+
+function readClipboard(page: Page): Promise<string> {
+  return page.evaluate(() => navigator.clipboard.readText());
+}
+
+/** What the page says when he taps a person. Where they stand on the canvas is the street's own. */
+async function tapPerson(page: Page, chat: MockAgentWorkspace): Promise<void> {
+  const id = `${getServerId()}:${chat.workspaceId}`;
+  await page
+    .frameLocator('[data-testid="board-scene-frame"]')
+    .locator("body")
+    .evaluate((_, person) => {
+      window.parent.postMessage({ type: "tap", target: "chat", id: person }, "*");
+    }, id);
 }
 
 /** A waiting chat with ❓ questions, settled before the next one so the queue order is fixed. */
@@ -571,47 +557,69 @@ test.describe("iPad landscape", () => {
     }
   });
 
-  test("the scene test opens cold, then warm, runs 20 s and copies its numbers", async ({
+  test("the street opens a tapped person's question, makes room, and Off takes it away", async ({
     page,
     context,
   }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const chat = await seedIdleChat("board-scene-wide-");
+    const seeded = await seedTwoWaitingChats("board-street-");
     try {
-      await openBoard(page, chat);
-      await page.getByTestId("board-settings-key").click();
-      await page.getByTestId("board-settings-scene").click();
-      await page.getByTestId("board-settings-close").click();
-      await expect(page.getByTestId("board-scene-status")).toHaveText("Live", { timeout: 30_000 });
-      // A pan with the mouse reads the touch delay; the 20 s run fills the run line.
-      const frame = page.getByTestId("board-scene-view");
-      const box = await frame.boundingBox();
-      if (!box) throw new Error("The scene has no box");
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.down();
-      for (let step = 1; step <= 12; step++) {
-        await page.mouse.move(box.x + box.width / 2 + step * 8, box.y + box.height / 2);
-      }
-      await page.mouse.up();
-      await expect(page.getByTestId("board-scene-now")).toContainText(/touch 95% [\d.]+ ms/, {
-        timeout: 10_000,
+      await openBoard(page, seeded.alpha);
+      await expect(page.getByTestId(`board-next-${seeded.beta.workspaceId}`)).toBeVisible({
+        timeout: 30_000,
       });
-      await page
-        .frameLocator('[data-testid="board-scene-frame"]')
-        .getByRole("button", { name: "Test 20 s" })
-        .click();
-      await expect(page.getByTestId("board-scene-run")).toContainText(/20 s run: [\d.]+ fps/, {
-        timeout: 45_000,
-      });
-      // Off again, so the flow below starts from the switch.
+      // Auto on a software GPU: today's board.
+      await expectNoStreet(page);
+
+      await pickGraphics(page, "low", false);
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await expectStreetLive(page);
+      await expect(page.getByTestId("board-scene")).toHaveAttribute("aria-label", /\b2\b/);
+      // A size picked outside a round does not hold against the round's own shrink below.
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-small")).toBeVisible();
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("board-street-half.png") });
+
+      await tapPerson(page, seeded.beta);
+      await expect(page.getByTestId(`board-chat-${seeded.beta.workspaceId}`)).toBeVisible();
+
+      // The first answer of a round makes room; the size he then picks himself stays.
+      await takeEveryPick(page, seeded.beta, ["Q500"]);
+      await expect(page.getByTestId("board-street-small")).toBeVisible();
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await expect(page.getByTestId("board-big")).toBeHidden();
+      // From the full street a tap comes back down to the question.
+      await tapPerson(page, seeded.alpha);
+      await expect(page.getByTestId(`board-chat-${seeded.alpha.workspaceId}`)).toBeVisible();
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+
+      // The 20 s test runs on the street and leaves its result in Settings.
       await page.getByTestId("board-settings-key").click();
-      await page.getByTestId("board-settings-scene").click();
+      await page.getByTestId("board-street-test").click();
+      await expect(page.getByTestId("board-settings-close")).toHaveCount(0);
+      const testing = page.getByText("Testing 20 s", { exact: false });
+      await expect(testing).toBeVisible();
+      await expect(testing).toHaveCount(0, { timeout: 60_000 });
+      await page.getByTestId("board-settings-key").click();
+      await expect(page.getByTestId("board-street-run")).toContainText(/20 s run: [\d.]+ fps/);
+      await page.getByTestId("board-street-copy").click();
+      await expect.poll(() => readClipboard(page)).toMatch(/^Paseo street test \| device: /);
       await page.getByTestId("board-settings-close").click();
-      await expect(page.getByTestId("board-scene-view")).toHaveCount(0);
-      await sceneFlow(page, false, "board-wide");
+
+      await pickGraphics(page, "off", false);
+      await expectNoStreet(page);
+      await expect(page.getByTestId(`board-chat-${seeded.alpha.workspaceId}`)).toBeVisible();
     } finally {
-      await chat.cleanup();
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
     }
   });
 
@@ -715,20 +723,41 @@ test.describe("phone width", () => {
     }
   });
 
-  test("the scene test opens cold, then warm, and copies its numbers by tapping", async ({
+  test("the street is a strip on a phone, opens full, and is still there after a chat", async ({
     page,
-    context,
   }) => {
-    test.setTimeout(120_000);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const chat = await seedIdleChat("board-scene-phone-");
-    const other = await seedIdleChat("board-scene-phone-other-");
+    test.setTimeout(180_000);
+    const seeded = await seedTwoWaitingChats("board-street-phone-");
     try {
-      await openBoardOnPhone(page, chat);
-      await sceneFlow(page, true, "board-phone");
+      await openBoardOnPhone(page, seeded.alpha);
+      await expect(page.getByTestId(`board-next-${seeded.beta.workspaceId}`)).toBeVisible({
+        timeout: 30_000,
+      });
+      await pickGraphics(page, "low", true);
+      await expect(page.getByTestId("board-street-small")).toBeVisible();
+      await expectStreetLive(page);
+
+      await page.getByTestId("board-street-size").tap();
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await expect(page.getByTestId("board-send")).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("board-street-phone-full.png") });
+      await tapPerson(page, seeded.beta);
+      await expect(page.getByTestId("board-street-small")).toBeVisible();
+      await expect(page.getByTestId(`board-chat-${seeded.beta.workspaceId}`)).toBeVisible();
+
+      // Away and back: the page stayed loaded.
+      await page.getByTestId("board-back").tap();
+      await expect(page.getByTestId("board-screen")).toHaveCount(0);
+      await expect(page.getByTestId("board-scene-view")).toHaveCSS("opacity", "0");
+      await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+      await boardButton(page).tap();
+      await expectStreetLive(page);
+
+      await pickGraphics(page, "off", true);
+      await expectNoStreet(page);
     } finally {
-      await chat.cleanup();
-      await other.cleanup();
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
     }
   });
 

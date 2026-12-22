@@ -205,6 +205,7 @@ export interface AppSettings {
 export type SidebarShortcutsStyle = "icons" | "list";
 
 export type ControlBoardVolume = "low" | "medium" | "high";
+export type ControlBoardGraphics = "auto" | "high" | "medium" | "low" | "off";
 
 export interface ControlBoardSettings {
   /** The chime for a new ask and the key click's sound. */
@@ -214,9 +215,11 @@ export interface ControlBoardSettings {
   volume: ControlBoardVolume;
   /** How long a new ask washes the board before it settles to a breathing edge. */
   settleMs: 180_000 | 20_000;
-  /** The scene test (docs/control-board.md, "Scene (test)"): a three.js shop in a web view on the board. */
-  scene: boolean;
-  /** Keep the scene's page loaded and drawn off the board, so the board opens on it at once. */
+  /** The street (docs/control-board.md, "The street"): Auto finds what this device can draw. */
+  graphics: ControlBoardGraphics;
+  /** The street's camera glides to whoever just asked or finished. */
+  movingCamera: boolean;
+  /** Keep the street's page loaded and drawn off the board, so the board opens on it at once. */
   sceneWarm: boolean;
 }
 
@@ -225,7 +228,8 @@ export const DEFAULT_CONTROL_BOARD_SETTINGS: ControlBoardSettings = {
   keyClick: true,
   volume: "medium",
   settleMs: 180_000,
-  scene: false,
+  graphics: "auto",
+  movingCamera: true,
   sceneWarm: true,
 };
 
@@ -487,7 +491,10 @@ const StoredAppSettingsSchema = z
         settleMs: z
           .union([z.literal(180_000), z.literal(20_000)])
           .catch(DEFAULT_CONTROL_BOARD_SETTINGS.settleMs),
-        scene: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.scene),
+        graphics: z
+          .enum(["auto", "high", "medium", "low", "off"])
+          .catch(DEFAULT_CONTROL_BOARD_SETTINGS.graphics),
+        movingCamera: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.movingCamera),
         sceneWarm: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sceneWarm),
       })
       .catch(DEFAULT_CONTROL_BOARD_SETTINGS),

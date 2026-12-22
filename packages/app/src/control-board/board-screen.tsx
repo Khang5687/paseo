@@ -100,7 +100,7 @@ import {
   type BoardScriptJob,
 } from "./script-jobs";
 import { BoardSettingsPanel } from "./settings-panel";
-import { SceneReadout, SceneSlot } from "./scene/scene-slot";
+import { StreetStack } from "./scene/street-stack";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
 import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
 import { useBoardRound, waitingChatTarget } from "./use-board-round";
@@ -380,15 +380,30 @@ function BoardContent(): ReactElement {
   }, [hosts, lastSelection?.serverId]);
 
   const phone = mode === "phone";
-  // The scene test (docs/control-board.md, "Scene (test)"): its window sits at the top of the big area.
-  const sceneSlot = boardSettings.scene ? (
-    <SceneSlot
+  // The street (docs/control-board.md, "The street") sits over the board's own parts.
+  const streetSource = useMemo(
+    () => ({
+      projects: projects.projects,
+      loading: projects.isInitialLoad,
+      waiting: chats,
+      working,
+      ready: readyChats,
+      gauges,
+    }),
+    [chats, gauges, projects.isInitialLoad, projects.projects, readyChats, working],
+  );
+  const underStreet = (parts: ReactElement) => (
+    <StreetStack
+      source={streetSource}
+      phone={phone}
       covered={settingsOpen}
+      busy={ready.answers > 0 || side !== null || view.kind === "markup"}
       layout={`${mode} ${Math.round(viewport.width)}x${Math.round(viewport.height)}`}
-      style={phone ? styles.scenePhone : styles.sceneWide}
-    />
-  ) : null;
-  const sceneReadout = boardSettings.scene ? <SceneReadout /> : null;
+      below={phone ? PHONE_BAR + insets.bottom : 0}
+    >
+      {parts}
+    </StreetStack>
+  );
   const held = describeHeldChat(side?.key, readyChats, working);
   const big = (
     <BigArea
@@ -528,26 +543,26 @@ function BoardContent(): ReactElement {
           {settingsKey}
           <ClockReadout style={styles.topClock} />
         </View>
-        {sceneSlot}
-        <KeptScrollView
-          area={PHONE_SCROLL}
-          scrollRef={scrollRef}
-          style={styles.flex}
-          contentContainerStyle={[styles.phoneContent, { paddingBottom: 96 + insets.bottom }]}
-        >
-          {sceneReadout}
-          {big}
-          {counts}
-          {hasStrip ? (
-            <Panel style={styles.stripPhone} testID="board-strip">
-              {gaugeViews}
-              <ScriptJobReadout jobs={jobs} onOpen={openScriptLog} />
-            </Panel>
-          ) : null}
-          {todoBlock}
-          {nextUp}
-          {running}
-        </KeptScrollView>
+        {underStreet(
+          <KeptScrollView
+            area={PHONE_SCROLL}
+            scrollRef={scrollRef}
+            style={styles.flex}
+            contentContainerStyle={[styles.phoneContent, { paddingBottom: 96 + insets.bottom }]}
+          >
+            {big}
+            {counts}
+            {hasStrip ? (
+              <Panel style={styles.stripPhone} testID="board-strip">
+                {gaugeViews}
+                <ScriptJobReadout jobs={jobs} onOpen={openScriptLog} />
+              </Panel>
+            ) : null}
+            {todoBlock}
+            {nextUp}
+            {running}
+          </KeptScrollView>,
+        )}
         <Panel style={[styles.bottomBar, { paddingBottom: 8 + insets.bottom }]}>
           {newChatKey}
           {sendKey}
@@ -593,11 +608,7 @@ function BoardContent(): ReactElement {
     } else if (mode === "tall") {
       main = (
         <>
-          <View style={[styles.flex, styles.sceneColumn]}>
-            {sceneSlot}
-            {sceneReadout}
-            {big}
-          </View>
+          {big}
           {counts}
           {todoBlock}
           <View style={styles.tallRail}>
@@ -609,11 +620,7 @@ function BoardContent(): ReactElement {
     } else {
       main = (
         <View style={styles.wideRow}>
-          <View style={[styles.wideMain, styles.sceneColumn]}>
-            {sceneSlot}
-            {sceneReadout}
-            {big}
-          </View>
+          <View style={styles.wideMain}>{big}</View>
           <View style={styles.wideRail}>
             {counts}
             {todoBlock}
@@ -630,7 +637,7 @@ function BoardContent(): ReactElement {
         onStartShouldSetResponderCapture={handleTouchCapture}
       >
         <WashLayer on={washing} />
-        {main}
+        {underStreet(main)}
         <View onLayout={handleStripLayout}>{strip}</View>
         {overlays}
       </View>
@@ -644,6 +651,8 @@ function BoardContent(): ReactElement {
 }
 
 const PHONE_SCROLL = "phone";
+/** The keys that sit over the bottom of the phone's board. */
+const PHONE_BAR = 76;
 const BOARD_GAP = 12;
 const BOARD_BOTTOM = 10;
 // With the chat on top, its head is the one toasts have to clear.
@@ -1657,18 +1666,6 @@ const styles = StyleSheet.create((theme) => ({
   wideMain: {
     flex: 2,
     minWidth: 0,
-  },
-  sceneColumn: {
-    gap: 8,
-  },
-  sceneWide: {
-    flex: 0.8,
-    minHeight: 120,
-  },
-  scenePhone: {
-    height: 176,
-    marginTop: 8,
-    marginHorizontal: 10,
   },
   wideRail: {
     flex: 1,
