@@ -1,4 +1,5 @@
 import { shouldMountExplorerContent } from "@/mobile-panels/model";
+import { WarmDiffCanvas } from "@/git/diff-document/warm-canvas";
 import { warmDiffText } from "@/git/diff-document/warm";
 import { isNative } from "@/constants/platform";
 import { usePanelStore } from "@/stores/panel-store";
@@ -67,6 +68,7 @@ function ExplorerFrameBase({
   });
   return (
     <RetainedPanelActivity active={active}>
+      {previewReady ? <WarmDiffCanvas /> : null}
       <FileExplorerCloseGestureContext value={gestureRef}>
         <MobilePanelOverlay
           panel="file-explorer"
