@@ -95,6 +95,17 @@ async function attempt(variant, part, run) {
   }
 }
 
+const FILES = `/data/data/${APP}/files`;
+/** Samples the JS thread while `run` goes, into <variant>-<part>.cpuprofile. Only for prof variants: it slows the app. */
+async function sampled(variant, part, run) {
+  shell(`mkdir -p ${FILES}; touch ${FILES}/profile-on; chmod 777 ${FILES} ${FILES}/profile-on`);
+  await sleep(300);
+  await run();
+  shell(`touch ${FILES}/profile-dump; chmod 777 ${FILES}/profile-dump`);
+  await sleep(5000);
+  adb("pull", `${FILES}/profile.json`, `${out}/${variant}-${part}.cpuprofile`);
+}
+
 async function session(variant, count) {
   adb("install", "-r", "-g", `/tmp/apk/${variant}.apk`);
   shell(`pm clear ${APP}`);
@@ -124,6 +135,15 @@ async function session(variant, count) {
       });
     }
   });
+
+  if (count)
+    await attempt(variant, "cold-profile", () =>
+      sampled(variant, "cold", async () => {
+        const { cold } = await launch();
+        await Promise.race([cold, sleep(60_000)]);
+        await sleep(500);
+      }),
+    );
 
   const measure = (part, args) => measured(variant, part, { ...args, count });
   const drawer = async () => {
@@ -159,6 +179,19 @@ async function session(variant, count) {
       });
     }
   });
+  if (count)
+    await attempt(variant, "open-profile", async () => {
+      await drawer();
+      const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+      const fresh = rows.filter((id) => !opened.includes(id) && id !== home.workspaceId).at(5);
+      await sampled(variant, "open-short", () =>
+        ask("measure", {
+          testID: `sidebar-workspace-row-${serverId}:${fresh}`,
+          until: deck(fresh),
+          count: false,
+        }),
+      );
+    });
   // The drawer has opened and closed several times by now: rows must still drag.
   await attempt(variant, "drag", async () => {
     await drawer();

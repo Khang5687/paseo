@@ -13,6 +13,7 @@ emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshad
   > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
 adb root; sleep 3; adb wait-for-device
+adb shell setenforce 0
 adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true
 adb shell wm dismiss-keyguard

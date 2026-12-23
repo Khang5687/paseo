@@ -20,9 +20,15 @@ for pair in $VARIANTS; do
   rm -rf "/tmp/bundle/$name"
   mkdir -p "/tmp/bundle/$name/assets" "/tmp/bundle/$name/res"
   (cd packages/app && APP_VARIANT=development NODE_ENV=production npx expo export:embed --platform android --dev false \
-    --minify false --entry-file index.ts --bundle-output "/tmp/bundle/$name/index.js" --assets-dest "/tmp/bundle/$name/res")
-  node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -w -O -emit-binary \
+    --minify false --entry-file index.ts --bundle-output "/tmp/bundle/$name/index.js" --assets-dest "/tmp/bundle/$name/res" \
+    --sourcemap-output "/tmp/bundle/$name/index.js.map")
+  node_modules/hermes-compiler/hermesc/linux64-bin/hermesc -w -O -emit-binary -output-source-map \
     -out "/tmp/bundle/$name/assets/index.android.bundle" "/tmp/bundle/$name/index.js"
+  if [[ $name == prof* ]]; then
+    mkdir -p /tmp/out
+    gzip -c "/tmp/bundle/$name/index.js.map" > "/tmp/out/$name.metro.map.gz"
+    gzip -c "/tmp/bundle/$name/assets/index.android.bundle.map" > "/tmp/out/$name.hermes.map.gz"
+  fi
   cp /tmp/apk/base.apk "/tmp/bundle/$name/raw.apk"
   (cd "/tmp/bundle/$name" && zip -q -0 raw.apk assets/index.android.bundle)
   "$tools/zipalign" -f -p 4 "/tmp/bundle/$name/raw.apk" "/tmp/apk/$name.apk"
