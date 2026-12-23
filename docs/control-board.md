@@ -76,7 +76,8 @@ Rules:
   open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
 - **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
   Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
-  the board sent you to, that comes back to the same round.
+  the board sent you to, that comes back to the same round. Android's Back does the same there,
+  after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
 - **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
   330 points, so the question's head, the picks and Next chat step aside until it closes, and the
   card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
