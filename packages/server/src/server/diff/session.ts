@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import { encodeDiffFrame } from "@getpaseo/protocol/binary-frames/index";
+import { DiffOpcode, encodeDiffFrame } from "@getpaseo/protocol/binary-frames/index";
 import type {
   DiffSubscribeRequest,
   SessionOutboundMessage,
@@ -50,9 +50,11 @@ export class DiffSession {
     if (!owner.signal.aborted) {
       releaseDemand = this.retainWorkspaceDemand(`diff:${owner.id}`, msg.cwd);
     }
+    let hasFirstFile = false;
     try {
       subscription = await this.subscriptions.subscribe(msg, async (frame) => {
-        if (owner.signal.aborted) return;
+        if (owner.signal.aborted || (msg.firstFileOnly && hasFirstFile)) return;
+        hasFirstFile ||= frame.opcode === DiffOpcode.Bodies;
         const bytes = encodeDiffFrame({ ...frame, slot });
         try {
           await owner.emitBinaryAndWait(bytes);

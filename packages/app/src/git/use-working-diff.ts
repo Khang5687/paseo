@@ -10,6 +10,7 @@ import {
   useReviewFeedback,
 } from "@/review";
 import { useSessionStore } from "@/stores/session-store";
+import { useRetainedPanelOpensNext } from "@/components/retained-panel";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { diffEntryHeaders } from "./diff-snapshot";
 import { useCheckoutDiffQuery } from "@/git/use-diff-query";
@@ -66,6 +67,16 @@ export function useWorkingDiff({
   const selectAll = useCallback(() => selectComparison("all"), [selectComparison]);
   const selectBase = useCallback(() => selectComparison("base"), [selectComparison]);
 
+  const opensNext = useRetainedPanelOpensNext();
+  const aheadFor = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    if (!opensNext || !isGit || !session?.serverInfo?.features?.diffFirstFileOnly) return null;
+    const stat = session.workspaces.get(workspaceId)?.diffStat;
+    return stat && stat.additions + stat.deletions > 0
+      ? `${stat.additions}:${stat.deletions}`
+      : null;
+  });
+
   const {
     files,
     entries,
@@ -80,6 +91,7 @@ export function useWorkingDiff({
     ignoreWhitespace,
     enabled: enabled && isGit,
     queryScope,
+    aheadFor,
   });
   const treeFiles = useMemo(() => (entries ? diffEntryHeaders(entries) : files), [entries, files]);
   const reviewDraftKey = useMemo(
