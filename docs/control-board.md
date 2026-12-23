@@ -348,8 +348,9 @@ that verdict from Auto, or a page that died 3 times in 2 minutes leaves the boar
 were Off, until you pick a level or the app restarts. Off never loads the page.
 
 **What it costs.** Hidden, it draws nothing. After 2 minutes with no touch and no news it draws at
-most 30 frames a second. On a GPU made of software, with a level you picked, it draws 2, or the
-board's own keys would stop answering. Reduce Motion stops the moving camera whatever the setting says.
+most 30 frames a second. On a GPU made of software, with a level you picked, it draws 2, and
+after a frame that held the screen up it rests three times as long, or the board's own keys would
+stop answering. Reduce Motion stops the moving camera whatever the setting says.
 
 **Where the web view lives.** `control-board/scene/scene-host.tsx`, mounted once in
 `app/_layout.tsx` right after the workspace chrome. The board unmounts whenever another screen
@@ -526,7 +527,7 @@ on the page record as `screen_board`.
   from another device: the keyboard stays up, the next letters land in the same box, and Close takes
   the card away. On a tablet on its side with the chat open, the words beside Next chat stay whole.
   Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
-- Street, e2e: two cases in the same spec. The runner's GPU is software, so Auto leaves the street
+- Street, e2e: three cases in the same spec. The runner's GPU is software, so Auto leaves the street
   off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
   pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
   differently from Android, so look there too), half by the size key stays over the next question,

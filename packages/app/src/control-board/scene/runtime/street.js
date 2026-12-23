@@ -72,7 +72,10 @@ const SEATS = 8,
 const STATE = { work: 1, ask: 2, done: 3, fail: 4 };
 const IDLE_MS = 120000,
   IDLE_FPS = 30, // nobody touched it and nothing happened for this long: fewer frames
-  SOFTWARE_FPS = 2; // a GPU made of software takes the processor from the board's own keys
+  SOFTWARE_FPS = 2, // a GPU made of software takes the processor from the board's own keys,
+  SOFTWARE_HELD_MS = 100, // and where one frame holds the screen up for longer than this,
+  SOFTWARE_REST = 3, // the street then rests that many times as long,
+  SOFTWARE_HAND_MS = 1000; // but not this soon after a hand on it
 const SHUT = 0.28; // the light a closed shop leaves on its wall and pavement
 
 // oxlint-disable-next-line complexity -- the street-2 demo's scene, kept whole in one function so the page can make it again.
@@ -2635,6 +2638,7 @@ void main(){
       strip = cssH < STRIP;
     }
     if (!userMoved && !test.on) Object.assign(view, wide);
+    undrawn = true;
     if (auto) auto.settle(performance.now());
   }
   // while his handle moves, the last size is stretched over the window; new buffers are made once it stands still
@@ -3214,9 +3218,26 @@ void main(){
     last = 0;
     if (auto) autoSays(auto.probed(now, idle, fps));
   }
+  let restUntil = 0,
+    undrawn = false; // the canvas has a new size and nothing on it
+  /** A frame of a software GPU shows as a late tick, its own or the next one's. */
+  function resting(now, tick) {
+    if (tick > SOFTWARE_HELD_MS) restUntil = now + tick * SOFTWARE_REST;
+    return now < restUntil && now - touched > SOFTWARE_HAND_MS;
+  }
   function frameRate() {
     if (hooks.software) return SOFTWARE_FPS;
     return calm ? Math.min(IDLE_FPS, QUALITY[qName].fps) : QUALITY[qName].fps;
+  }
+  function drawsNow(now, tick) {
+    const rests = hooks.software && resting(now, tick);
+    if (undrawn) {
+      undrawn = false;
+      return true;
+    }
+    if (rests) return false;
+    if (tick < 60) tickAvg += (tick - tickAvg) * 0.05;
+    return paced(now, frameRate());
   }
   function loop(now) {
     raf = 0;
@@ -3235,8 +3256,7 @@ void main(){
       stepProbe(now, tick);
       return;
     }
-    if (tick < 60) tickAvg += (tick - tickAvg) * 0.05;
-    if (!paced(now, frameRate())) return;
+    if (!drawsNow(now, tick)) return;
     const fresh = !last,
       dt = fresh ? 16.7 : now - last;
     last = now;
