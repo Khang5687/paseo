@@ -24,13 +24,16 @@ const draftSyncMedia: AgentDraftSyncMedia = {
     persistAttachmentFromBytes({ bytes: base64ToUint8Array(base64), mimeType, fileName }),
 };
 
-function createDraftStoreLocal(
+export function createDraftStoreLocal(
   draftKey: string,
   showRemoteText: (text: string) => void,
 ): AgentDraftSyncLocal {
   const store = useDraftStore;
   return {
     read: () => {
+      // On web, typed text reaches the store a frame later. Without it here, another device's
+      // draft would look newer than the words just typed and replace them.
+      store.getState().flushDraftText(draftKey);
       const record = store.getState().drafts[draftKey];
       if (!record) return null;
       return {
