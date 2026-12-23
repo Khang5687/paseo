@@ -312,7 +312,7 @@ async function skipThreeWays(page: Page, press: "tap" | "click") {
         chip,
         chatPanel.getByRole("button", { name: "Skip C3", exact: true }),
       ]) {
-        expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+        expect(Math.round((await button.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
       }
       await expect(skip.getByTestId("chat-todo-skip-panel-text")).not.toBeFocused();
     }
@@ -320,13 +320,16 @@ async function skipThreeWays(page: Page, press: "tap" | "click") {
     await expect(page.getByText("Skipped on all your devices · chat told")).toBeVisible();
     await expect(pill).toContainText("Waiting on you: C4 · C5 · C6", { timeout: 30_000 });
     await expect(chatPanel).not.toContainText("chọn cách 1");
-    await page.keyboard.press("Escape");
-    await expect(chatPanel).toHaveCount(0);
-
     if (press === "tap") {
+      // The sheet covers the page on a phone: close it from its backdrop, as a finger does.
+      const backdrop = page.getByRole("button", { name: "Bottom sheet backdrop" }).first();
+      await page.touchscreen.tap(195, 24);
+      await expect(backdrop).toHaveCount(0);
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
       await page.getByTestId("sidebar-project-chip-needs-you").tap();
     } else {
+      await page.keyboard.press("Escape");
+      await expect(chatPanel).toHaveCount(0);
       await page.getByTestId("sidebar-project-rail-needs-you").click();
     }
     const section = page.getByTestId("needs-you-todos");

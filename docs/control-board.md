@@ -410,7 +410,7 @@ from it.
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card does not: on web a scoped
+  Skip panel, the text field) sit inside `ScopedTheme name="dark"`. The to-do Run card does not: on web a scoped
   theme reaches only what renders together with it, and the card re-renders alone as its output
   streams, so part of it would fall back to the app theme. It shows in the app's own theme.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a

@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactElement } from "react";
 import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { chatLabel } from "@/needs-you/model";
@@ -150,7 +150,9 @@ function TodoRow({
         </View>
       </View>
       {skip.available && skip.open ? (
-        <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+        <ScopedTheme name="dark">
+          <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+        </ScopedTheme>
       ) : null}
     </View>
   );
