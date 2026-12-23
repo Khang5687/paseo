@@ -9854,14 +9854,19 @@ describe("agent snapshot MCP serialization", () => {
         answers: { Database: ["SQLite, embedded"], Extras: ["Backups", "Metrics"] },
       });
 
-      expect(respondToPermission).toHaveBeenCalledWith("asker", "perm-question", {
-        behavior: "allow",
-        updatedInput: {
-          ...questionRequest.input,
-          answers: { Database: "SQLite, embedded", Extras: "Backups, Metrics" },
-          answerLists: { Database: ["SQLite, embedded"], Extras: ["Backups", "Metrics"] },
+      expect(respondToPermission).toHaveBeenCalledWith(
+        "asker",
+        "perm-question",
+        {
+          behavior: "allow",
+          updatedInput: {
+            ...questionRequest.input,
+            answers: { Database: "SQLite, embedded", Extras: "Backups, Metrics" },
+            answerLists: { Database: ["SQLite, embedded"], Extras: ["Backups", "Metrics"] },
+          },
         },
-      });
+        { caller: expect.anything() },
+      );
     });
 
     it("names the real headers when an answer uses an unknown one", async () => {
@@ -10410,7 +10415,7 @@ describe("agent history MCP tools", () => {
       const published: string[] = [];
       const unsubscribe = harness.manager.subscribe(
         (event) => {
-          if (event.type === "agent_state") published.push(event.agent.id);
+          if (event.type === "stored_agent_updated") published.push(event.record.id);
         },
         { replayState: false },
       );

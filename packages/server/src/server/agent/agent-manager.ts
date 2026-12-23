@@ -4502,7 +4502,9 @@ export class AgentManager {
       await this.cancelRunningProviderSubagents(agentId);
       this.clearProviderBackgroundWork(agentId);
       closedExisting = await this.prepareAgentForClosure(existing, "agent reloaded");
-      await this.persistSnapshot(closedExisting);
+      await this.persistSnapshot(closedExisting, {
+        messages: (await this.getSearchableMessages(agentId)) ?? undefined,
+      });
       this.assertAcceptingAgentRegistrations();
 
       this.paseoToolPolicies.set(agentId, paseoToolPolicy);
@@ -4850,7 +4852,9 @@ export class AgentManager {
       canClose,
       beforeRelease: async (closed) => {
         try {
-          await this.persistSnapshot(closed);
+          await this.persistSnapshot(closed, {
+            messages: (await this.getSearchableMessages(agentId)) ?? undefined,
+          });
         } catch (error) {
           persistError = error;
         }
@@ -9588,10 +9592,18 @@ export class AgentManager {
     if (agent.internal) {
       return;
     }
-    await this.registry.applySnapshot(agent, {
-      ...options,
-      messages: (await this.getSearchableMessages(agent.id)) ?? undefined,
-    });
+    await this.registry.applySnapshot(agent, options);
+  }
+
+  /**
+   * Stores the chat text that search reads for a chat that is not open. It waits for the timeline,
+   * so a state write never carries it: a slow history write must not hold back a title or an error.
+   */
+  private async storeSearchableMessages(agentId: string): Promise<void> {
+    const messages = await this.getSearchableMessages(agentId);
+    const agent = this.agents.get(agentId);
+    if (!messages || !agent) return;
+    await this.writeSnapshot(agent, { messages });
   }
 
   private requireRegistry(): AgentStorage {
@@ -10893,11 +10905,14 @@ export class AgentManager {
       this.replyReadThrough.set(agent.id, this.readReplyCursor(agent.id));
     }
 
-    if (previousStatus !== "error" && currentStatus === "error") {
+    const failed = previousStatus !== "error" && currentStatus === "error";
+    const finished = previousStatus === "running" && currentStatus === "idle";
+    if (failed || finished) {
+      this.enqueueSearchableMessages(agent);
+    }
+    if (failed) {
       return this.raiseErrorAttention(agent);
     }
-
-    const finished = previousStatus === "running" && currentStatus === "idle";
     if (finished) {
       this.settleFinishedTurn(agent);
     }
@@ -11073,6 +11088,14 @@ export class AgentManager {
   private enqueueBackgroundPersist(agent: ManagedAgent): void {
     const task = this.writeSnapshot(agent).catch((err) => {
       this.logger.error({ err, agentId: agent.id }, "Failed to persist agent snapshot");
+    });
+    this.trackBackgroundTask(task);
+  }
+
+  private enqueueSearchableMessages(agent: ManagedAgent): void {
+    if (!this.registry || agent.internal) return;
+    const task = this.storeSearchableMessages(agent.id).catch((err) => {
+      this.logger.error({ err, agentId: agent.id }, "Failed to store chat text for search");
     });
     this.trackBackgroundTask(task);
   }

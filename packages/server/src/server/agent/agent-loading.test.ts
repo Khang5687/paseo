@@ -475,6 +475,8 @@ test.each([
       );
       const ctx = await createDaemonTestContext({
         paseoHomeRoot: root,
+        // The background search reader would open the chat first, before the client listens.
+        messageSearchBackfill: false,
         agentClients: createTestAgentClients({
           historyEvents: [
             {
@@ -663,9 +665,9 @@ test.each(["mode", "thinking", "rewind"])(
         expect(resumedLaunches[0]?.thinkingOptionId).toBe("high");
       }
       expect(manager.getAgent(agentId)?.currentModeId).toBe("full");
-      const resumedSession = runtime
-        .allSessions()
-        .find((session) => session.state.sessionFile === sessionFile);
+      // Found by launch: a rewound session has moved on to the file its branch made.
+      const resumedSession =
+        runtime.allSessions()[runtime.recordedLaunches.indexOf(resumedLaunches[0])];
       expect(resumedSession).toBeDefined();
       if (!resumedSession) throw new Error("Expected resumed OMP session");
       // The run reads its timeline before the provider starts the turn.

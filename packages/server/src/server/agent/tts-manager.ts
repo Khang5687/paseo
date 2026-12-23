@@ -201,12 +201,13 @@ export class TTSManager {
     abortSignal: AbortSignal,
   ): Promise<void> {
     if (abortSignal.aborted) return;
-    await this.emitPreparedSegment({
+    const { played } = await this.emitPreparedSegment({
       prepared: { index: 0, text: "", format, stream: Readable.from([audio]) },
       emitMessage,
       abortSignal,
       isVoiceMode: true,
     });
+    await played;
   }
 
   /**

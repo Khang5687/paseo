@@ -727,7 +727,11 @@ describe("AgentSubscriptions durable lifecycle", () => {
 
     h.setRootWork("child", true);
     for (const subscriberAgentId of ["parent", "peer", "hidden-sibling"]) {
-      await subs.subscribe({ subscriberAgentId, targetAgentId: "child", initiallyActive: true });
+      await subs.subscribe({
+        subscriberAgentId,
+        targetAgentId: "child",
+        initialState: { kind: "active" },
+      });
     }
     await subs.onAgentHidden({
       agentId: "child",
@@ -751,7 +755,11 @@ describe("AgentSubscriptions durable lifecycle", () => {
 
     // An idle target's subscribers lose the subscription silently, as on archive.
     h.delivered.length = 0;
-    await subs.subscribe({ subscriberAgentId: "a", targetAgentId: "b", initiallyActive: false });
+    await subs.subscribe({
+      subscriberAgentId: "a",
+      targetAgentId: "b",
+      initialState: { kind: "idle", settled: { lastSettledTurnId: "t0" } },
+    });
     await subs.onAgentHidden({
       agentId: "b",
       title: "Idle B",

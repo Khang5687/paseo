@@ -2443,7 +2443,10 @@ describe("ClaudeAgentSession features", () => {
       });
       const session = await client.createSession({ provider: "claude", cwd: process.cwd(), model });
 
-      expect(session.controls?.map((control) => control.key)).toEqual(["ultracode"]);
+      expect(session.controls?.map((control) => control.key)).toEqual([
+        "ultracode",
+        "output_style",
+      ]);
       await session.setThinkingOption?.("off");
       await session.startTurn("hello");
       expect(launches.at(-1)?.options.thinking).toEqual({ type: "disabled" });
