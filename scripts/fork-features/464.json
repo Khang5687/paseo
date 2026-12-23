@@ -1,0 +1,9 @@
+{
+  "pr": 464,
+  "title": "perf(app): build the chat you are likely to open next while the phone's list is open",
+  "tests": [
+    "packages/app/src/screens/workspace/likely-next-workspace.test.ts",
+    "packages/app/src/screens/workspace/sync/workspace-sync.browser.test.tsx",
+    "packages/app/src/screens/workspace/use-likely-next-workspace.browser.test.tsx"
+  ]
+}
