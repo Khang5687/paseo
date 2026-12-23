@@ -7,7 +7,7 @@
 #
 #   scripts/fork-remote-daemon.sh <ssh-host> build                build origin/main on the host
 #   scripts/fork-remote-daemon.sh local build --head              build this checkout's commit, not pushed yet
-#   scripts/fork-remote-daemon.sh local build --head <built.tar.zst> [<modules.tar.zst>]
+#   scripts/fork-remote-daemon.sh local build --head <built.tar.zst> [<modules>]
 #                                                                 the same out of what GitHub built
 #                                                                 (fork-apps.mjs)
 #   scripts/fork-remote-daemon.sh <ssh-host> restart [--now]      switch the host daemon to the newest build
@@ -29,7 +29,8 @@
 # they match the commit (fork-prepare.mjs decides). --head builds and leaves `next` alone, so
 # fork-build can build before the check is green; after the push a plain build finds it done. With
 # what GitHub built, nothing is compiled here: the built files are unpacked over a fresh checkout of
-# the commit, and node_modules is linked as above or, for a lockfile no build here has, unpacked too.
+# the commit, and node_modules is linked as above or, for a lockfile no build here has, unpacked too
+# (or moved in, when <modules> is the folder fork-modules.mjs put together).
 #
 # nightly on installs a systemd user timer (paseo-fork-nightly.timer) that, at 04:00 host time,
 # starts the same waiting switch as restart when a build waits (next differs from current) and no
@@ -55,7 +56,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <ssh-host|local> build [--head [<built.tar.zst> [<modules.tar.zst>]]] | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
+  echo "usage: $0 <ssh-host|local> build [--head [<built.tar.zst> [<modules>]]] | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
   exit 2
 }
 
