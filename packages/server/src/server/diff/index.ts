@@ -298,11 +298,8 @@ export class DiffSubscriptions {
       ...target.resolved,
       entries,
     });
-    const bodies: DiffBody[] = [];
-    for (const entry of entries) {
-      const cached = target.cache.get(entry.path);
-      if (entry.body && cached) bodies.push(cached.body);
-    }
+    // The cache holds one body per sent file, in the order they were sent.
+    const bodies = [...target.cache.values()].map((record) => record.body);
     for await (const files of packBodies(bodies, target.committed)) {
       await listener.emit({
         opcode: DiffOpcode.Bodies,
@@ -429,11 +426,11 @@ export class DiffSubscriptions {
     comparison.selectBodies(
       new Set(entries.filter((entry) => entry.body).map((entry) => entry.path)),
     );
-    for (let index = 0; index < comparison.files.length; index++) {
+    const entriesByPath = new Map(entries.map((entry) => [entry.path, entry]));
+    for (const file of comparison.sendOrder) {
       if (isInterrupted(target)) return;
-      const file = comparison.files[index];
-      const entry = entries[index];
-      if (entry.content === "binary") continue;
+      const entry = entriesByPath.get(file.entry.path);
+      if (!entry || entry.content === "binary") continue;
       let record = target.cache.get(entry.path);
       if (entry.body || !record) {
         const read = await comparison.read(file, {

@@ -1,5 +1,5 @@
-import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import type { CodeCircle } from "@/code-note/model";
+import type { ChangedFile } from "@/git/diff-snapshot";
 import type { InlineReviewActions } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import type { DiffHorizontalOffsets } from "./horizontal-offsets";
@@ -10,7 +10,7 @@ export interface DiffScrollState {
 }
 
 interface DiffDocumentBaseProps {
-  files: ParsedDiffFile[];
+  files: ChangedFile[];
   /** For a surface that names its one file in a header of its own. */
   hideFileHeaders?: boolean;
   /** Scrollable space kept below the last line so a floating control never traps content. */
@@ -162,7 +162,7 @@ export interface DiffStatusRow {
 export type DiffRow = DiffLineRow | DiffStatusRow;
 
 export interface DiffFileSection {
-  file: ParsedDiffFile;
+  file: ChangedFile;
   fileIndex: number;
   path: string;
   top: number;
@@ -196,7 +196,7 @@ export interface TextMeasurer {
 }
 
 export interface BuildDiffDocumentModelInput {
-  files: readonly ParsedDiffFile[];
+  files: readonly ChangedFile[];
   hideFileHeaders?: boolean;
   collapsedFilePaths: ReadonlySet<string>;
   layout: "unified" | "split";
@@ -206,7 +206,7 @@ export interface BuildDiffDocumentModelInput {
   measureText: TextMeasurer;
   palette: DiffPalette;
   reviewActions?: InlineReviewActions;
-  labels: { binary: string; tooLarge: string };
+  labels: { arriving: string; binary: string; tooLarge: string };
   materializationWindow?: { top: number; height: number };
   /** Also measure the anchored row so relayout can restore its exact fragment. */
   materializationAnchor?: DiffScrollAnchor | null;

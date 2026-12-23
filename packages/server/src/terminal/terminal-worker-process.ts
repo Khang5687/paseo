@@ -616,6 +616,7 @@ function runWorker(argv: string[]): void {
               start: message.start,
               end: message.end,
               stripAnsi: message.stripAnsi,
+              joinWrapped: message.joinWrapped,
             })
           : { lines: [], totalLines: 0 };
         const result: TerminalWorkerCaptureResult =

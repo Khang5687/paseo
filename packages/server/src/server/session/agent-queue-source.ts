@@ -1,3 +1,4 @@
+import { OWNER_RELAY_SENDER } from "@getpaseo/protocol/agent-message";
 import type { QueuedAgentMessagePayload, QueuedMessageSender } from "@getpaseo/protocol/messages";
 import { AgentQueueCollection } from "@getpaseo/protocol/sync/resources";
 import type {
@@ -21,6 +22,13 @@ function toQueuedMessageSender(source: PersistedQueuedMessage["source"]): Queued
         agentId: source.agentId,
         ...(source.serverId ? { serverId: source.serverId } : {}),
         ...(source.title ? { title: source.title } : {}),
+      };
+    case "owner-relay":
+      return {
+        kind: "agent_message",
+        agentId: OWNER_RELAY_SENDER.id,
+        title: OWNER_RELAY_SENDER.title,
+        ownerRelay: source.agentId ? { agentId: source.agentId } : {},
       };
     case "agent-notification":
       return {

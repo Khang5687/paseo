@@ -157,6 +157,8 @@ export type TerminalWorkerRequest =
       start?: number;
       end?: number;
       stripAnsi?: boolean;
+      /** A worker without it answers with the screen's rows. */
+      joinWrapped?: boolean;
     }
   | {
       type: "listTerminals";

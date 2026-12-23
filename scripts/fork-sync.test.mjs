@@ -107,3 +107,22 @@ test("fork-sync --discard-local resets hand-made work", (t) => {
   assert.doesNotMatch(git(sync, "log", "--format=%s", "HEAD"), /fix what upstream broke/);
   assert.equal(readFileSync(path.join(sync, "a.txt"), "utf8"), "base\n");
 });
+
+test("fork-sync keeps a hand resolution whose --resume run failed", (t) => {
+  const { root, sync, git, run } = forkRepos();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run().status, 0);
+  writeFileSync(path.join(sync, "a.txt"), "resolved by hand\n");
+  git(sync, "commit", "--quiet", "-am", "fix what upstream broke");
+  const hand = git(sync, "rev-parse", "HEAD");
+  // --resume without --no-check: the prepare step fails in this bare repo, like a red fork-check.
+  const resumed = spawnSync("node", [script, "--worktree", sync, "--resume"], {
+    cwd: path.join(root, "main"),
+    env: { ...process.env, HOME: path.join(root, "home") },
+    encoding: "utf8",
+  });
+  assert.equal(resumed.status, 1, resumed.stdout + resumed.stderr);
+  const nightly = run();
+  assert.equal(nightly.status, 3, nightly.stdout + nightly.stderr);
+  assert.equal(git(sync, "rev-parse", "HEAD"), hand);
+});

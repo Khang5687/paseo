@@ -191,9 +191,10 @@ export const AgentTracks = memo(function AgentTracks({
 
   return (
     <ComposerTrackBar trackViewportRef={trackViewportRef}>
-      <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
-      <WaitingCommandsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
-      <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics} />
+      <SideTopicsChip serverId={serverId} agentId={agentId} onPress={handleOpenSideTopics}>
+        <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+        <WaitingCommandsTrack serverId={serverId} workspaceId={workspaceId} agentId={agentId} />
+      </SideTopicsChip>
       <BackgroundWorkTrack
         model={backgroundModel}
         summary={backgroundWork}

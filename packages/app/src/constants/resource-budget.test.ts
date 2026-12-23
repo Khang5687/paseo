@@ -5,7 +5,11 @@ import * as gpuiBudget from "./resource-budget.gpui";
 describe("resource budget per target", () => {
   it("resolves mobile and desktop resource budget limits for iOS, Android, web, and Electron", () => {
     expect(resolveResourceBudgets({ isNative: true })).toEqual({
-      workspaceDeckRetentionLimit: 1,
+      workspaceDeckRetentionLimit: 2,
+      sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
+    });
+    expect(resolveResourceBudgets({ isNative: true, isTablet: true })).toEqual({
+      workspaceDeckRetentionLimit: 3,
       sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
     });
     expect(resolveResourceBudgets({ isNative: false })).toEqual({

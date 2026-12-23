@@ -956,6 +956,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   message={item.text}
                   findMark={findMark}
                   sender={item.sender}
+                  ownerRelay={item.ownerRelay}
                   author={attribution.author}
                   images={item.images}
                   attachments={item.attachments}
@@ -1295,6 +1296,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         isTurnActive || bottomTurnFooterHost ? (
           <TurnFooter
             isRunning={isTurnActive}
+            isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
             waitingOn={waitingOn}
             host={bottomTurnFooterHost}
@@ -1309,6 +1311,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         handleForkInFlightTurn,
         readOnly,
         isTurnActive,
+        effectiveTurnPresentation.isAwaitingMessages,
         baseRenderModel.turnTiming.runningStartedAt,
         waitingOn,
         bottomTurnFooterHost,

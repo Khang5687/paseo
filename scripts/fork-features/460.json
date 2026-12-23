@@ -1,0 +1,5 @@
+{
+  "pr": 460,
+  "title": "fix(scripts): fork-sync keeps a hand-made merge whose checks failed",
+  "tests": ["scripts/fork-sync.test.mjs"]
+}

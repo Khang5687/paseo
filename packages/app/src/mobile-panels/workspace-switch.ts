@@ -273,6 +273,8 @@ export interface WorkspaceSwitchCommandDeps {
   dismissKeyboard(): void;
   closeWorkspaceSidebar(): number;
   workspaceExists(destination: ActiveWorkspaceSelection): boolean;
+  /** The workspace is still mounted, so showing it builds nothing. */
+  isWorkspaceBuilt(destination: ActiveWorkspaceSelection): boolean;
   navigateToWorkspace(destination: ActiveWorkspaceSelection): void;
 }
 
@@ -296,6 +298,17 @@ export function createWorkspaceSwitchCommand(
           current.workspaceId === destination.workspaceId;
         if (isSameWorkspace || !deps.workspaceExists(destination)) {
           controller.cancel();
+          deps.closeWorkspaceSidebar();
+          return;
+        }
+        // Building a chat waits for the slide, because its commits make the slide stutter. A chat
+        // that is still built shows at once, and the slide uncovers it.
+        if (deps.isWorkspaceBuilt(destination)) {
+          controller.cancel();
+          deps.navigateToWorkspace({
+            serverId: destination.serverId,
+            workspaceId: destination.workspaceId,
+          });
           deps.closeWorkspaceSidebar();
           return;
         }

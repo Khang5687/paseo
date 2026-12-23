@@ -910,6 +910,29 @@ it("presents received agent messages as attributed bubbles with the original tur
   });
 });
 
+it("keeps the hidden chat behind an owner relay on its bubble, which is never the owner's own", () => {
+  const call = toolCall("relayed", "agent_message");
+  if (call.payload.source !== "agent") throw new Error("Expected agent tool");
+  call.payload.data.agentMessage = {
+    event: "message",
+    sender: { id: "owner", title: "The owner, passed on by a helper" },
+    text: "Ship it",
+    ownerRelay: { agentId: "coach" },
+  };
+  const result = createStreamPresentation()({
+    ...presentationOptions,
+    transform: undefined,
+    tail: [call],
+    head: [],
+  });
+  expect(result.tail[0]).toMatchObject({
+    kind: "user_message",
+    text: "Ship it",
+    sender: { id: "owner" },
+    ownerRelay: { agentId: "coach" },
+  });
+});
+
 it("presents a finished notification as a compact tool call, not a received message", () => {
   const call = toolCall("notice", "agent_finished");
   if (call.payload.source !== "agent") throw new Error("Expected agent tool");

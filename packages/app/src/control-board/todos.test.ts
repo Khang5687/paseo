@@ -35,6 +35,18 @@ describe("buildBoardTodos", () => {
     ]);
   });
 
+  it("puts old ones last, even one with a command", () => {
+    const todos = buildBoardTodos(
+      [
+        row({ id: "old", old: true, commands: [{ label: "C1", code: "ls", info: "bash" }] }),
+        row({ id: "plain" }),
+        row({ id: "cmd", commands: [{ label: "C2", code: "ls", info: "bash" }] }),
+      ],
+      allHosts,
+    );
+    expect(todos.map((todo) => todo.row.todo.id)).toEqual(["cmd", "plain", "old"]);
+  });
+
   it("shows a failed run from lastRun", () => {
     const [todo] = buildBoardTodos(
       [

@@ -2,10 +2,15 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActiveTurnBehavior, AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { isTransientSendError } from "@/composer/outbox/model";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
-import { buildAnswerMessage, isQuestionAnswered, resolveAnswer } from "@/questions/answer-message";
-import { questionAnswerScopeKey, useQuestionAnswerStore } from "@/questions/answer-store";
+import { answerOnCard, buildAnswerMessage, isQuestionAnswered } from "@/questions/answer-message";
+import {
+  answerKey,
+  questionAnswerScopeKey,
+  useQuestionAnswerStore,
+} from "@/questions/answer-store";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
@@ -18,13 +23,15 @@ import { questionKey, type AnswerFor, type NeedsYouChat } from "./model";
 /** The answer a card shows: this device's newer half answer, else the host's. */
 export function useAnswerFor(): AnswerFor {
   const local = useQuestionAnswerStore((state) => state.answers);
+  const typing = useQuestionAnswerStore((state) => state.typing);
   return useCallback(
     (serverId, agentId, question) =>
-      resolveAnswer(
+      answerOnCard(
+        question,
         local[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
-        question.answer,
+        answerKey(serverId, agentId, question.id) in typing,
       ),
-    [local],
+    [local, typing],
   );
 }
 
@@ -63,15 +70,18 @@ export async function sendEveryChat(input: {
   chats: readonly NeedsYouChat[];
   answerFor: AnswerFor;
   activeTurnBehavior: ActiveTurnBehavior;
-  /** The host is away, or it did not take the message; `reason` is the error's own words. */
-  onFailed: (chat: NeedsYouChat, reason: string | null) => void;
+  /**
+   * The host is away (`offline`), or it did not take the message; `reason` is the error's own
+   * words.
+   */
+  onFailed: (chat: NeedsYouChat, reason: string | null, offline: boolean) => void;
 }): Promise<SendEveryChatResult> {
   const runtime = getHostRuntimeStore();
   const results = await Promise.all(
     input.chats.map(async (chat): Promise<string[] | null> => {
       const client = runtime.getClient(chat.serverId);
       if (!client) {
-        if (countAnswers([chat], input.answerFor).answered > 0) input.onFailed(chat, null);
+        if (countAnswers([chat], input.answerFor).answered > 0) input.onFailed(chat, null, true);
         return null;
       }
       try {
@@ -95,7 +105,7 @@ export async function sendEveryChat(input: {
         const keys = sent.flat();
         return keys.length > 0 ? keys : null;
       } catch (error) {
-        input.onFailed(chat, readFailureReason(error));
+        input.onFailed(chat, readFailureReason(error), isTransientSendError(error));
         return null;
       }
     }),
@@ -104,7 +114,10 @@ export async function sendEveryChat(input: {
   return { sentChats: sentKeys.length, sentQuestions: sentKeys.flat() };
 }
 
-/** Send with the page's toasts: "Sent to 2 chats", or one error per chat that failed. */
+/**
+ * Send with the page's toasts: "Sent to 2 chats", one error per chat that failed, and one line
+ * for every chat whose host is away: their answers are kept on this device.
+ */
 export function useSendEveryChat(answerFor: AnswerFor) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -114,13 +127,18 @@ export function useSendEveryChat(answerFor: AnswerFor) {
     async (chats: readonly NeedsYouChat[]): Promise<SendEveryChatResult> => {
       recordTap("needs_you_answer");
       setSending(true);
+      let anyOffline = false;
       try {
         const result = await sendEveryChat({
           chats,
           answerFor,
           activeTurnBehavior: resolveSendNowBehavior(settings),
-          onFailed: (chat) => toast.error(t("needsYou.sendFailed", { title: chat.title })),
+          onFailed: (chat, _reason, offline) => {
+            if (offline) anyOffline = true;
+            else toast.error(t("needsYou.sendFailed", { title: chat.title }));
+          },
         });
+        if (anyOffline) toast.error(t("questions.notConnected"));
         if (result.sentChats > 0) toast.show(t("needsYou.sent", { count: result.sentChats }));
         return result;
       } finally {

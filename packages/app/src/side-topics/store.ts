@@ -18,12 +18,23 @@ export interface SideTopicsHostSnapshot {
 
 interface SideTopicsState {
   hosts: Record<string, SideTopicsHostSnapshot>;
+  /** Topics closed on this device whose Undo is still on offer; the host still has them. */
+  closing: ReadonlySet<string>;
+  setClosing: (topicId: string, closing: boolean) => void;
   setHost: (host: SideTopicsHostSnapshot) => void;
   updateTopics: (serverId: string, update: (topics: SideTopic[]) => SideTopic[]) => void;
 }
 
 export const useSideTopicsStore = create<SideTopicsState>((set) => ({
   hosts: {},
+  closing: new Set<string>(),
+  setClosing: (topicId, closing) =>
+    set((state) => {
+      const next = new Set(state.closing);
+      if (closing) next.add(topicId);
+      else next.delete(topicId);
+      return { closing: next };
+    }),
   setHost: (host) => set((state) => ({ hosts: { ...state.hosts, [host.serverId]: host } })),
   updateTopics: (serverId, update) =>
     set((state) => {
@@ -217,7 +228,8 @@ const EMPTY_TOPICS: SideTopic[] = [];
 export function useAgentSideTopics(serverId: string, agentId: string): SideTopic[] {
   useSideTopicsDemand(serverId);
   const topics = useSideTopicsStore((state) => state.hosts[serverId]?.topics ?? EMPTY_TOPICS);
-  return useMemo(() => topicsForAgent(topics, agentId), [topics, agentId]);
+  const closing = useSideTopicsStore((state) => state.closing);
+  return useMemo(() => topicsForAgent(topics, agentId, closing), [topics, agentId, closing]);
 }
 
 /**

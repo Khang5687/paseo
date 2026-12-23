@@ -61,6 +61,37 @@ it("returns timeout error when provider times out", async () => {
 });
 ```
 
+## Property tests
+
+A property test states a rule that holds for every input and lets [fast-check](https://fast-check.dev) make up the inputs. Write one when you fix a bug that a certain input or a certain order of events set off: the example test holds the case you saw, the property holds the cases you did not. `packages/server/src/server/agent/providers/omp/agent.history-purpose.test.ts` has both side by side.
+
+```typescript
+import { assert as assertProperty, asyncProperty } from "fast-check";
+
+test("rule: every row of an old chat keeps the time it happened", async () => {
+  await assertProperty(
+    asyncProperty(chat, async (messages) => {
+      expect(await replayedTimes(messages)).toEqual(messages.map((message) => message.time));
+    }),
+  );
+});
+```
+
+- Import by name, as above. Lint refuses `fc.assert`.
+- Put the `expect` inside braces. `(list) => expect(list).toEqual([])` returns the assertion, and fast-check counts any returned value but `true` as a failure.
+- Name the test `rule: <one sentence>`, about what the user sees or what the daemon promises.
+- Take the expected value from the rule. A test that computes it the way the code does passes when both are wrong.
+- Let the generator reach the bug by itself: mix the odd values in with `oneof` and leave `examples:` out. Put the bug back and check that the property fails; a green property that never could fail looks the same as a good one.
+- For a bug about order (a double tap, a late reply, two devices), let `commands` or `scheduler` pick the order, on fake timers.
+
+The inputs are the same on every run: `scripts/property-tests.mjs` fixes the seed and 100 runs, and Vitest sends every `fast-check` import there. Tests outside Vitest (`scripts/*.test.mjs`, Playwright specs) import that file by path. Give a slow property fewer runs with `{ numRuns: 25 }` as the second argument of `assertProperty`; `PROPERTY_RUNS` still wins over it.
+
+A failure prints the smallest input it found as `Counterexample:`, and above it `{ seed, path }`. To run only that input again, pass both as that second argument, and take them out when it is fixed. To look further than the fixed inputs:
+
+```bash
+PROPERTY_SEED=7 PROPERTY_RUNS=1000 npx vitest run <file> -t "rule: "
+```
+
 ## Flaky tests are a bug
 
 Never remove a test because it's flaky. Find the variance source (time, randomness, race condition, shared state, non-deterministic output, environment drift) and fix it.

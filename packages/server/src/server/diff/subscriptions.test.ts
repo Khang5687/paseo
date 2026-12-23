@@ -88,6 +88,39 @@ test("a cold worktree diff over existing files is complete at its first revision
   }
 }, 30_000);
 
+test("the file the Changes list shows first is sent first, alone, to every reader", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-first-file-");
+  try {
+    await writeFile(join(fixture.cwd, "AGENTS.md"), "rules\n");
+    await writeFile(join(fixture.cwd, "docs", "0.ts"), "export const value = 999;\n");
+    const open = async () => {
+      const listed: string[] = [];
+      const sent: string[][] = [];
+      const subscription = await fixture.subscriptions.subscribe(fixture.compare, async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin)
+          listed.push(...frame.entries.map((entry) => entry.path));
+        if (frame.opcode === DiffOpcode.Bodies) sent.push(frame.files.map((file) => file.path));
+      });
+      await subscription.start();
+      return { listed, sent, release: subscription.release };
+    };
+    const first = await open();
+    const fromCache = await open();
+    expect(first.sent).toHaveLength(2);
+    expect(first.sent[0]).toEqual(["docs/0.ts"]);
+    expect(first.sent[1]?.at(0)).toBe("src/0.ts");
+    expect(first.sent[1]?.at(-1)).toBe("AGENTS.md");
+    // The list keeps its own order, for a reader that shows it as it comes.
+    expect(first.listed.slice(0, 2)).toEqual(["AGENTS.md", "docs/0.ts"]);
+    expect(fromCache.sent).toEqual(first.sent);
+    expect(fromCache.listed).toEqual(first.listed);
+    await first.release();
+    await fromCache.release();
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
 test("a cold diff finishes ahead of a queued background Git burst", async () => {
   const fixture = await createObservedWorktreeDiff("diff-cold-burst-");
   // The suite lifts the start-rate cap; the burst needs the daemon's real one.

@@ -201,6 +201,29 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     vi.unstubAllGlobals();
   });
 
+  it("does no work when the panel is hidden or shown while the sheet was never opened", () => {
+    const onRender = vi.fn();
+    const sheet = (
+      <React.Profiler id="sheet" onRender={onRender}>
+        <AdaptiveModalSheet visible={false} onClose={vi.fn()} contextBridge={null}>
+          <Text>Body</Text>
+        </AdaptiveModalSheet>
+      </React.Profiler>
+    );
+    const show = (active: boolean) =>
+      act(() =>
+        root.render(<RetainedPanelActivity active={active}>{sheet}</RetainedPanelActivity>),
+      );
+
+    show(true);
+    expect(onRender).toHaveBeenCalled();
+    onRender.mockClear();
+
+    show(false);
+    show(true);
+    expect(onRender).not.toHaveBeenCalled();
+  });
+
   it("defers presentation mount until visible, unmounts on dismiss, and supports reopen", () => {
     const onClose = vi.fn();
     const onDismiss = vi.fn();

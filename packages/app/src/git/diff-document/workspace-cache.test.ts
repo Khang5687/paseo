@@ -142,7 +142,7 @@ describe("diff document workspace cache", () => {
     const first = cache.buildModel(createTestDiffModelInput(files, measureText));
     const second = cache.buildModel(
       createTestDiffModelInput(files, measureText, {
-        labels: { binary: "Binary blob", tooLarge: "Too large" },
+        labels: { arriving: "Loading", binary: "Binary blob", tooLarge: "Too large" },
       }),
     );
 

@@ -195,7 +195,7 @@ function input(
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
     // What the surfaces pass at scrollTop 0: five viewports tall.
     materializationWindow: { top: 0, height: options.viewport.height * 5 },
   };

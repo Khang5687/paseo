@@ -10,13 +10,12 @@ import { useOpenProjectPage } from "@/project-page/open";
 import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
-import { formatElapsed, type WorkingChat } from "./model";
+import type { WorkingChat } from "./model";
 import { openFullChat } from "./open";
-import { Engraved, HostChip, Lamp, Readout, type LampTone } from "./parts";
+import { ElapsedReadout, Engraved, HostChip, Lamp, type LampTone } from "./parts";
 import { focusBoardChat } from "./place-store";
 import type { BoardProjectChats } from "./projects";
 import { ReadyRow } from "./ready-view";
-import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
 // A project in the big area (docs/control-board.md): its chats in four groups (need you, working,
@@ -64,7 +63,6 @@ function ChatRow({
   onPress: () => void;
   testID: string;
 }): ReactElement {
-  const now = useNow();
   return (
     <PressHighlight
       onPress={onPress}
@@ -80,9 +78,7 @@ function ChatRow({
         <HostChip label={hostLabel} small />
       </View>
       {since === null ? null : (
-        <Readout tone={tone} textStyle={styles.timer}>
-          {formatElapsed(now - since)}
-        </Readout>
+        <ElapsedReadout since={since} tone={tone} textStyle={styles.timer} />
       )}
     </PressHighlight>
   );

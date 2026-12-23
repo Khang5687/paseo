@@ -16,7 +16,6 @@ import type {
 } from "../agent/agent-sdk-types.js";
 import { AgentStorage } from "../agent/agent-storage.js";
 import { createPaseoToolCatalog } from "../agent/tools/paseo-tools.js";
-import { OWNER_DRAFT_GUIDANCE } from "./owner-drafts.js";
 
 const CAPS: AgentCapabilityFlags = {
   supportsStreaming: false,
@@ -232,44 +231,54 @@ describe("agent tools and hidden chats", () => {
     expect(h.enqueued).toEqual([childId]);
   });
 
-  it("a hidden chat's message to a visible chat waits as an owner draft", async () => {
+  it("a hidden chat's message to a visible chat goes through the queue, not into a draft", async () => {
     const h = await createHarness();
     const visible = await h.spawn();
     const hidden = await h.spawn({ hidden: true });
-    const tools = h.catalogFor(hidden.id);
 
-    const first = await tools.executeTool("send_agent_prompt", {
+    await h.catalogFor(hidden.id).executeTool("send_agent_prompt", {
       agentId: visible.id,
       prompt: "one",
     });
-    await tools.executeTool("send_agent_prompt", { agentId: visible.id, prompt: "two" });
-    expect(h.enqueued).toEqual([]);
-    expect(first.structuredContent).toMatchObject({ guidance: OWNER_DRAFT_GUIDANCE });
-    const drafts = h.agentManager.getAgent(visible.id)?.ownerDrafts ?? [];
-    expect(drafts.map((draft) => draft.text)).toEqual(["one", "two"]);
-    expect((await h.agentStorage.get(visible.id))?.ownerDrafts).toHaveLength(2);
-
-    await h.agentManager.takeOwnerDrafts(visible.id, [drafts[0].id]);
-    expect(h.agentManager.getAgent(visible.id)?.ownerDrafts?.map((draft) => draft.text)).toEqual([
-      "two",
-    ]);
+    expect(h.enqueued).toEqual([visible.id]);
+    expect(h.agentManager.getAgent(visible.id)?.ownerDrafts).toBeUndefined();
   });
 
-  it("a hidden chat's answer to a visible chat's prompt waits as an owner draft", async () => {
+  it("drafts saved before owner relays still show until the app takes them", async () => {
+    const h = await createHarness();
+    const chat = await h.spawn();
+    const draft = (id: string) => ({ id, text: id, createdAt: "2026-12-20T00:00:00.000Z" });
+    await h.agentManager.flush();
+    await h.agentManager.closeAgent(chat.id);
+    const record = await h.agentStorage.get(chat.id);
+    await h.agentStorage.upsert({ ...record!, ownerDrafts: [draft("one"), draft("two")] });
+
+    expect(await h.agentManager.takeOwnerDrafts(chat.id, ["one"])).toBe(true);
+    expect((await h.agentStorage.get(chat.id))?.ownerDrafts).toEqual([draft("two")]);
+    expect(await h.agentManager.takeOwnerDrafts(chat.id, ["one"])).toBe(false);
+  });
+
+  it("a hidden chat cannot answer a visible chat's prompt", async () => {
     const h = await createHarness();
     const visible = await h.spawn();
     const hidden = await h.spawn({ hidden: true });
     const session = h.client.sessions[0];
     session.requestPermission("perm-1");
 
-    await h.catalogFor(hidden.id).executeTool("respond_to_permission", {
+    await expect(
+      h.catalogFor(hidden.id).executeTool("respond_to_permission", {
+        agentId: visible.id,
+        requestId: "perm-1",
+        response: { behavior: "allow" },
+      }),
+    ).rejects.toThrow("Only the owner can answer this");
+    expect(session.responded).toEqual([]);
+
+    await h.catalogFor(visible.id).executeTool("respond_to_permission", {
       agentId: visible.id,
       requestId: "perm-1",
       response: { behavior: "allow" },
     });
-    expect(session.responded).toEqual([]);
-    expect(h.agentManager.getAgent(visible.id)?.ownerDrafts?.map((draft) => draft.text)).toEqual([
-      "Allow",
-    ]);
+    expect(session.responded).toHaveLength(1);
   });
 });
