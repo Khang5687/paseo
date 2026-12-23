@@ -4,7 +4,7 @@ import { View } from "react-native";
 import { ROW_HEIGHTS } from "@/styles/density";
 import { createNearRows, shownRowKeys } from "./near-rows";
 import type { NearRowsAreaProps } from "./near-rows-area";
-import { NearRowsContext, whenIdle } from "./near-rows-context";
+import { NearRowsContext, useBuildRestLater, whenIdle } from "./near-rows-context";
 
 /**
  * The web list has no virtual list under it, so it builds its far rows later: `near-rows.ts`.
@@ -24,7 +24,7 @@ export function NearRowsArea({ sections, style, children }: NearRowsAreaProps) {
     nearRows.setOrder(shownRowKeys(sections));
   }, [nearRows, sections]);
 
-  useEffect(() => nearRows.start(), [nearRows]);
+  useBuildRestLater(nearRows);
 
   useEffect(() => {
     const area = areaRef.current as unknown as HTMLElement | null;

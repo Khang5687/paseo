@@ -14,8 +14,9 @@ export interface NearRows {
   scrolled(input: { top: number; height: number }): void;
   isNear(key: string): boolean;
   subscribe(listener: () => void): () => void;
-  /** Starts building the rest while nothing else runs; returns how to stop. */
-  start(): () => void;
+  /** Starts building the rest while nothing else runs. */
+  start(): void;
+  stop(): void;
 }
 
 /**
@@ -81,11 +82,11 @@ export function createNearRows(input: {
     start() {
       running = true;
       schedule();
-      return () => {
-        running = false;
-        unschedule?.();
-        unschedule = null;
-      };
+    },
+    stop() {
+      running = false;
+      unschedule?.();
+      unschedule = null;
     },
   };
 }
