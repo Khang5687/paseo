@@ -102,6 +102,16 @@ vi.mock("@xterm/addon-ligatures", () => ({
 
 const RouterPassthrough = ({ children }: { children?: React.ReactNode }) => children;
 
+vi.mock("expo-router/react-navigation", () => ({
+  NavigationContainerRefContext: React.createContext(undefined),
+  useIsFocused: vi.fn(() => true),
+  useNavigation: vi.fn(() => ({
+    setParams: vi.fn(),
+    addListener: vi.fn(() => () => {}),
+    dispatch: vi.fn(),
+  })),
+}));
+
 vi.mock("expo-router", () => ({
   DefaultTheme: { dark: false, colors: {}, fonts: {} },
   ThemeProvider: RouterPassthrough,
@@ -113,6 +123,7 @@ vi.mock("expo-router", () => ({
   router: {
     back: vi.fn(),
     canGoBack: vi.fn(() => false),
+    dismissTo: vi.fn(),
     navigate: vi.fn(),
     push: vi.fn(),
     replace: vi.fn(),
@@ -120,6 +131,13 @@ vi.mock("expo-router", () => ({
   },
   useGlobalSearchParams: vi.fn(() => ({})),
   useLocalSearchParams: vi.fn(() => ({})),
+  useNavigationContainerRef: vi.fn(() => ({
+    current: null,
+    isReady: () => false,
+    getRootState: () => undefined,
+    getState: () => undefined,
+    addListener: () => () => {},
+  })),
   usePathname: vi.fn(() => "/"),
   useRootNavigationState: vi.fn(() => ({ key: "root" })),
   useRouter: vi.fn(() => ({

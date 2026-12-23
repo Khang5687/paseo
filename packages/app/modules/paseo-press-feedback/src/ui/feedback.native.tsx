@@ -1,5 +1,13 @@
 import { requireNativeView } from "expo";
-import { useContext, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import {
+  useContext,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useSyncExternalStore,
+  type Ref,
+} from "react";
+import { createPressReset } from "../press-reset";
 import { SettledPanelContext } from "@/mobile-panels/settled-panel";
 import { withUnistyles } from "react-native-unistyles";
 import { View, StyleSheet, type ViewProps } from "react-native";
@@ -25,34 +33,25 @@ export function RowFeedback({
   ref?: Ref<RowFeedbackHandle>;
   selected: boolean;
 }) {
-  const native = useRef<RowFeedbackHandle>(null);
-  const settledPanel = useContext(SettledPanelContext);
-  const stopWaiting = useRef<(() => void) | null>(null);
-  const [resetRevision, setResetRevision] = useState(0);
-  useEffect(() => () => stopWaiting.current?.(), []);
+  const panel = useContext(SettledPanelContext);
+  const nativeRef = useRef<RowFeedbackHandle>(null);
+  const reset = useMemo(() => createPressReset(panel), [panel]);
+  const revision = useSyncExternalStore(reset.subscribe, reset.getSnapshot);
   useImperativeHandle(
     ref,
     () => ({
       async acknowledge() {
-        // Only a pressed row waits for the panels to settle. With every row listening, each open
-        // and close of the drawer rendered all of them.
-        stopWaiting.current?.();
-        const stop = settledPanel.subscribe(({ revision }) => {
-          stop();
-          setResetRevision(revision);
-        });
-        stopWaiting.current = stop;
-        await native.current?.acknowledge();
+        reset.arm();
+        await nativeRef.current?.acknowledge();
       },
     }),
-    [settledPanel],
+    [reset],
   );
-  // Reset after motion. Updating a row during the slide stalls Fabric commits.
-  const resetKey = `${selected}:${resetRevision}`;
+  const resetKey = `${selected}:${revision}`;
   return (
     <View pointerEvents="none" style={styles.overlay}>
       <NativeFeedback
-        ref={native}
+        ref={nativeRef}
         resetKey={resetKey}
         pointerEvents="none"
         style={styles.fill}

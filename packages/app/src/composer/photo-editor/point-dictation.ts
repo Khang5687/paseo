@@ -64,6 +64,7 @@ export function usePointDictation(input: {
   const canStart = useCallback(() => ready && (client?.isConnected ?? false), [client, ready]);
 
   const voice = useDictation({
+    targetKey: `photo-pins:${agentId ?? ""}`,
     client,
     agentId,
     onTranscript: handleTranscript,

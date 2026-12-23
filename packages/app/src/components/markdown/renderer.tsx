@@ -292,7 +292,7 @@ type ReadMarkdownLink =
   | { kind: "source"; source: AssistantFileLinkSource }
   | { kind: "inert" };
 
-/** The text view, with the long press its menu needs on native. */
+/** The text view, with the link menu's native gestures. */
 function MarkdownText({
   onSavedCopyLongPress,
   ...props
@@ -301,16 +301,16 @@ function MarkdownText({
   /** Handles a long press for a link with a saved copy; false leaves it to the link menu. */
   onSavedCopyLongPress?: (event: LinkLongPressEvent) => boolean;
 }) {
-  const longPress = useLinkMenuLongPress(props.markdown);
+  const linkMenuGestures = useLinkMenuLongPress(props.markdown);
   const onLinkLongPress = useStableEvent((event: LinkLongPressEvent) => {
     if (onSavedCopyLongPress?.(event)) return;
-    longPress?.onLinkLongPress(event);
+    linkMenuGestures?.onLinkLongPress(event);
   });
   return (
     <ThemedMarkdown
       {...props}
-      onTouchStart={longPress?.onTouchStart}
-      onLinkLongPress={longPress ? onLinkLongPress : undefined}
+      {...linkMenuGestures}
+      onLinkLongPress={linkMenuGestures ? onLinkLongPress : undefined}
     />
   );
 }
@@ -393,7 +393,7 @@ const MarkdownPart = memo(function MarkdownPart({
         destinations,
       },
       imageOccurrence,
-      { ephemeral: ephemeralOccurrence },
+      { ephemeral: ephemeralOccurrence, streaming },
     );
   const markText = findMark?.text ?? null;
   const markOpacity = findMark?.opacity ?? 0;

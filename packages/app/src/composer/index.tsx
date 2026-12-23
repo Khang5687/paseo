@@ -12,6 +12,9 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { PromptReplaceOptions } from "@/rich-text";
+import { buildComposerTargetKey } from "@/composer/target-key";
+import { useCommittedKeyGuard } from "@/hooks/use-committed-key-guard";
+import { parseWorkspaceRef } from "@/workspace/ref";
 import {
   beginStagedProviderSwitch,
   clearStagedProviderSwitch,
@@ -207,6 +210,7 @@ import {
   applySendOriginalToImages,
   resolveComposerAttachmentSubmitFormat,
 } from "@/composer/attachments/submit";
+import { useChatChoices } from "@/composer/chat-choices";
 import { ComposerInputProvider, type ComposerInput } from "@/composer/session";
 import type { ComposerFocusOptions } from "@/composer/model";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -240,6 +244,8 @@ import {
   resolveClientSlashCommand,
   type ClientSlashCommand,
 } from "@/client-slash-commands";
+import { useKeyedObject, useKeyedState } from "@/hooks/use-keyed-state";
+import { AfterWorkspaceSwitch } from "@/mobile-panels/switch-cover";
 import { appendWorkspaceFileAttachment } from "@/attachments/workspace-file";
 import { recordTap } from "@/usage-store/taps";
 import {
@@ -416,9 +422,20 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
   );
 }
 
+const createCursorStore = () => createStore<number>(() => 0);
+const createRecall = () => new ComposerRecall();
+
+/** `items` without the first occurrence of `item`. */
+function withoutOne(items: readonly string[], item: string): string[] {
+  const index = items.indexOf(item);
+  return items.filter((_, position) => position !== index);
+}
+
 interface PendingFileAttachment {
   id: number;
   file: SelectedFile;
+  /** The composer target that started the upload; only its tray shows it. */
+  targetKey: string;
 }
 
 interface RenderAttachmentTrayArgs {
@@ -587,6 +604,12 @@ function resolveMessageInputPassthroughAction(
   }
 }
 
+/** A message for the composer's error slot, with the way to clear it from whoever holds it. */
+export interface ComposerError {
+  message: string;
+  dismiss: () => void;
+}
+
 interface ComposerProps {
   agentId: string;
   serverId: string;
@@ -665,7 +688,7 @@ interface ComposerProps {
   /** Quiet controls drawn just above the input, inside the composer's width (hidden in fullscreen). */
   topAccessory?: React.ReactNode;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
-  error?: string | null;
+  error?: ComposerError | null;
   /**
    * Offers the Voice mode disc before the agent exists (the new-chat screen). The tap calls this,
    * and the caller makes the chat and starts voice in it.
@@ -986,6 +1009,11 @@ function ComposerContentImpl({
 }: ComposerContentProps) {
   const mode = resolveComposerInputMode(inputMode);
   const { t } = useTranslation();
+  // The composer stays mounted while its agent changes, so whatever it holds for one agent is
+  // keyed by this, and async work started for an earlier one must not reach the current one.
+  const targetKey = buildComposerTargetKey(serverId, agentId);
+  const isTargetShown = useCommittedKeyGuard(targetKey);
+  const [sendError, setSendError] = useKeyedState<string | null>(targetKey, null);
   const client = useHostRuntimeClient(serverId);
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
@@ -1049,17 +1077,17 @@ function ComposerContentImpl({
   const handleCancelStagedSwitch = useCallback(() => {
     clearStagedProviderSwitch(serverId, agentId);
     setSendError(null);
-  }, [agentId, serverId]);
+  }, [agentId, serverId, setSendError]);
 
   const handleRetryFailedStartupSettings = useCallback(() => {
-    setSendError(null);
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "retry");
   }, [agentId, serverId]);
 
   const handleDismissFailedStartupSettings = useCallback(() => {
-    setSendError(null);
     void getHostRuntimeStore().recoverFailedStartupSettings(serverId, agentId, "discard");
   }, [agentId, serverId]);
+
+  const dismissSendError = useCallback(() => setSendError(null), [setSendError]);
 
   const isCompactFormFactor = useIsCompactFormFactor();
   const { width: viewportWidth } = useViewportSnapshot();
@@ -1086,6 +1114,8 @@ function ComposerContentImpl({
     completeSubmit,
     resetSuppression,
   } = composerWorkspaceAttachment.useBinding({
+    // What is left out of the next message is a choice about this workspace's attachments.
+    scopeKey: parseWorkspaceRef({ serverId, workspaceId })?.key ?? serverId,
     normalAttachments: attachments,
     workspaceAttachments,
     onOpenWorkspaceAttachment,
@@ -1126,19 +1156,39 @@ function ComposerContentImpl({
       onForgeChangeRequestAutoAttach,
     ],
   );
-  const cursor = useMemo(() => createStore<number>(() => 0), []);
+  const cursor = useKeyedObject(targetKey, createCursorStore);
   const cursorPublication = useMemo(
     () => new AfterPaintPublication<number>((position) => cursor.setState(position)),
     [cursor],
   );
   useEffect(() => () => cursorPublication.cancel(), [cursorPublication]);
   const autocompleteRef = useRef<ComposerAutocompleteHandle>(null);
-  const recall = useMemo(() => new ComposerRecall(), []);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [pendingFiles, setPendingFiles] = useState<PendingFileAttachment[]>([]);
+  const recall = useKeyedObject(targetKey, createRecall);
+  // Sends, uploads and pastes outlive a switch, so each is tracked under the target that began it.
+  const [processingTargets, setProcessingTargets] = useState<ReadonlySet<string>>(() => new Set());
+  const isProcessing = processingTargets.has(targetKey);
+  const setIsProcessing = useCallback(
+    (processing: boolean) => {
+      setProcessingTargets((current) => {
+        const next = new Set(current);
+        if (processing) next.add(targetKey);
+        else next.delete(targetKey);
+        return next;
+      });
+    },
+    [targetKey],
+  );
+  const [uploads, setUploads] = useState<PendingFileAttachment[]>([]);
+  const pendingFiles = useMemo(
+    () => uploads.filter((upload) => upload.targetKey === targetKey),
+    [targetKey, uploads],
+  );
   const nextPendingFileId = useRef(0);
   const isUploadingFile = pendingFiles.length > 0;
-  const [pendingNativeImagePastes, setPendingNativeImagePastes] = useState(0);
+  const [imagePasteTargets, setImagePasteTargets] = useState<readonly string[]>([]);
+  const pendingNativeImagePastes = imagePasteTargets.filter(
+    (target) => target === targetKey,
+  ).length;
   const editingSession = useComposerEditingSession(inputMode, providedEditingSession);
   const isFullscreen = useComposerFullscreen(editingSession);
   const trayOccupied =
@@ -1147,15 +1197,26 @@ function ComposerContentImpl({
     editingSession.setAttachmentTrayOccupied(trayOccupied);
     return () => editingSession.setAttachmentTrayOccupied(false);
   }, [editingSession, trayOccupied]);
-  const [sendError, setSendError] = useState<string | null>(null);
-  const [isGithubPickerOpen, setIsGithubPickerOpen] = useState(false);
-  const [githubSearchQuery, setGithubSearchQuery] = useState("");
-  const [lightboxMetadata, setLightboxMetadata] = useState<AttachmentMetadata | null>(null);
-  const [editingPhoto, setEditingPhoto] = useState<AttachmentMetadata | null>(null);
+  const [isGithubPickerOpen, setIsGithubPickerOpen] = useKeyedState(targetKey, false);
+  const [githubSearchQuery, setGithubSearchQuery] = useKeyedState(targetKey, "");
+  const [lightboxMetadata, setLightboxMetadata] = useKeyedState<AttachmentMetadata | null>(
+    targetKey,
+    null,
+  );
+  const {
+    editingPhoto,
+    setEditingPhoto,
+    sendOriginalImages,
+    setSendOriginalImages,
+    isEditingQueuedMessage,
+    setIsEditingQueuedMessage,
+  } = useChatChoices(targetKey);
+
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
   const pluginAttachments = usePluginAttachmentPicker({
     serverId,
+    targetKey,
     attachments,
     onChangeAttachments: setSelectedAttachments,
     anchorRef: attachButtonRef,
@@ -1188,20 +1249,27 @@ function ComposerContentImpl({
   // Pills are part of the same affordance as the menu: a prompt sent as written shows none.
   const tokenize = mode.showAutocomplete ? promptTokenizer : undefined;
 
+  // The input shows whichever target is current. Work asked for an earlier one finds no input, so
+  // a failed send putting its text back reaches that target's draft alone.
+  const boundInput = useCallback(
+    () => (isTargetShown() ? messageInputRef.current : null),
+    [isTargetShown],
+  );
   const replaceUserInput = useCallback(
     (text: string, selection?: PromptSelection, options?: PromptReplaceOptions) => {
-      if (messageInputRef.current) {
-        messageInputRef.current.replaceText(text, selection, options);
+      const input = boundInput();
+      if (input) {
+        input.replaceText(text, selection, options);
         return;
       }
       onChangeText(text);
     },
-    [onChangeText],
+    [boundInput, onChangeText],
   );
 
   const insertUserInput = useCallback(
     (text: string) => {
-      const input = messageInputRef.current;
+      const input = boundInput();
       if (!input) {
         onChangeText(textSource.getSnapshot() + text);
         return;
@@ -1209,7 +1277,7 @@ function ComposerContentImpl({
       const inserted = insertAtSelection(input.getInputSnapshot(), text);
       input.replaceText(inserted.text, inserted.selection);
     },
-    [onChangeText, textSource],
+    [boundInput, onChangeText, textSource],
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
@@ -1225,10 +1293,10 @@ function ComposerContentImpl({
   const latestFocusRef = useRef<Promise<void> | null>(null);
   const takeInputFocus = useCallback(
     (options?: ComposerFocusOptions) => {
-      const isFocused = () => messageInputRef.current?.isFocused() ?? false;
+      const isFocused = () => boundInput()?.isFocused() ?? false;
       const place = () => {
-        messageInputRef.current?.focus();
-        if (options?.selection) messageInputRef.current?.setSelection(options.selection);
+        boundInput()?.focus();
+        if (options?.selection) boundInput()?.setSelection(options.selection);
       };
       // The sheets, menus and modals this composer opened would otherwise cover the cursor, or take
       // focus back as they close.
@@ -1256,7 +1324,7 @@ function ComposerContentImpl({
       latestFocusRef.current = request;
       return request;
     },
-    [dismissOverlays],
+    [boundInput, dismissOverlays],
   );
   const isComposerLockedRef = useRef(isComposerLocked);
   isComposerLockedRef.current = isComposerLocked;
@@ -1323,6 +1391,8 @@ function ComposerContentImpl({
       resetSuppression,
       setSelectedAttachments,
       replaceUserInput,
+      setIsProcessing,
+      setSendError,
     ],
   );
 
@@ -1352,7 +1422,15 @@ function ComposerContentImpl({
         },
       });
     },
-    [blurOnSubmit, clearDraft, replaceUserInput, resetSuppression, setSelectedAttachments, t],
+    [
+      blurOnSubmit,
+      clearDraft,
+      replaceUserInput,
+      resetSuppression,
+      setSelectedAttachments,
+      setSendError,
+      t,
+    ],
   );
 
   /** Runs `text` as a client command when it is one; false sends it to the agent. */
@@ -1386,9 +1464,6 @@ function ComposerContentImpl({
   );
 
   const { pickImages } = useImageAttachmentPicker();
-  // "Send original size" from the attach menu: applies to the next message that carries pictures,
-  // then turns itself off. Off by default and never remembered across composers or restarts.
-  const [sendOriginalImages, setSendOriginalImages] = useState(false);
   const { pickFiles } = useFilePicker();
   const agentIdRef = useRef(agentId);
   const sendAgentMessageRef = useRef<
@@ -1414,6 +1489,11 @@ function ComposerContentImpl({
 
   const appendAttachments = useCallback(
     (added: UserComposerAttachment[]) => {
+      // The list and the input below belong to the chat on screen now.
+      if (!isTargetShown()) {
+        setSelectedAttachments((prev) => [...prev, ...added]);
+        return;
+      }
       const before = latestAttachmentsRef.current;
       const after = [...before, ...added];
       const input = messageInputRef.current;
@@ -1428,7 +1508,7 @@ function ComposerContentImpl({
       latestAttachmentsRef.current = after;
       setSelectedAttachments((prev) => [...prev, ...added]);
     },
-    [inlineRefsEnabled, setSelectedAttachments],
+    [inlineRefsEnabled, isTargetShown, setSelectedAttachments],
   );
 
   const addImages = useCallback(
@@ -1544,11 +1624,12 @@ function ComposerContentImpl({
     [sendNowBehavior, cwd, onMessageSent, t],
   );
 
-  useEffect(() => {
+  // Send, Queue and Stop read these, so they move in the same commit as the composer's agent.
+  useLayoutEffect(() => {
     agentIdRef.current = agentId;
   }, [agentId]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     sendAgentMessageRef.current = async (
       targetAgentId: string,
       text: string,
@@ -1595,16 +1676,14 @@ function ComposerContentImpl({
               );
             }
             if (stagedProviderSwitch) {
-              const settled = await settleCommittedProviderSwitch({
+              // A failure is kept as failed startup settings, which the error slot renders.
+              await settleCommittedProviderSwitch({
                 serverId,
                 agentId: targetAgentId,
                 sentDraft: stagedProviderSwitch,
                 committedProvider: agent?.provider ?? null,
                 client,
               });
-              if (!settled.applied) {
-                setSendError(settled.errorMessage);
-              }
             }
           },
           onProviderSwitchQueued: () => {
@@ -1621,9 +1700,17 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [client, onAttentionPromptSend, sendPhotosInBackground, serverId, supportsForgeSearch, t]);
+  }, [
+    client,
+    onAttentionPromptSend,
+    sendPhotosInBackground,
+    serverId,
+    setSendError,
+    supportsForgeSearch,
+    t,
+  ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
   }, [onSubmitMessage]);
 
@@ -1646,9 +1733,6 @@ function ComposerContentImpl({
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
   const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
-  // A queued message taken back with Edit goes back to the queue on Enter while the turn runs,
-  // whatever the send setting says: the user already chose to queue it.
-  const [isEditingQueuedMessage, setIsEditingQueuedMessage] = useState(false);
   const activeSendBehavior = resolveActiveSendBehavior(
     isEditingQueuedMessage ? "queue" : appSettings.sendBehavior,
     hasPendingPermission && !isEditingQueuedMessage,
@@ -1732,7 +1816,7 @@ function ComposerContentImpl({
         setUserInput: (text) => {
           replaceUserInput(text);
           // A failed send hands the words back; sending them again still says they were spoken.
-          if (spoken && text) messageInputRef.current?.markSpoken();
+          if (spoken && text) boundInput()?.markSpoken();
         },
         setAttachments: (nextAttachments) => {
           setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
@@ -1774,6 +1858,10 @@ function ComposerContentImpl({
       supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
+      boundInput,
+      setIsProcessing,
+      setSendError,
+      setSendOriginalImages,
       stagedSwitch,
       submitBehavior,
       submitMessage,
@@ -1808,6 +1896,7 @@ function ComposerContentImpl({
       runComposerClientCommand,
       sendMessageWithContent,
       sendOriginalImages,
+      setIsEditingQueuedMessage,
     ],
   );
 
@@ -1842,7 +1931,7 @@ function ComposerContentImpl({
 
   const handleNativePasteImages = useCallback(
     (files: readonly NativePastedFile[]) => {
-      setPendingNativeImagePastes((pending) => pending + 1);
+      setImagePasteTargets((targets) => [...targets, targetKey]);
       void pickAndPersistImages({
         pickImages: async () => {
           const pasted = normalizeNativePastedImages(files);
@@ -1875,10 +1964,10 @@ function ComposerContentImpl({
           toastErrorRef.current(t("composer.errors.pasteImageFailed"));
         })
         .finally(() => {
-          setPendingNativeImagePastes((pending) => Math.max(0, pending - 1));
+          setImagePasteTargets((targets) => withoutOne(targets, targetKey));
         });
     },
-    [addImages, t],
+    [addImages, t, targetKey],
   );
 
   const uploadSelectedFiles = useCallback(
@@ -1889,8 +1978,12 @@ function ComposerContentImpl({
         return;
       }
 
-      const placeholders = files.map((file) => ({ id: nextPendingFileId.current++, file }));
-      setPendingFiles((pending) => [...pending, ...placeholders]);
+      const placeholders = files.map((file) => ({
+        id: nextPendingFileId.current++,
+        file,
+        targetKey,
+      }));
+      setUploads((pending) => [...pending, ...placeholders]);
       try {
         const uploaded = await uploadFileAttachments({ client, files });
         addFiles(uploaded);
@@ -1900,10 +1993,10 @@ function ComposerContentImpl({
           error instanceof Error ? error.message : t("composer.errors.uploadFailed"),
         );
       } finally {
-        setPendingFiles((pending) => pending.filter((entry) => !placeholders.includes(entry)));
+        setUploads((pending) => pending.filter((entry) => !placeholders.includes(entry)));
       }
     },
-    [addFiles, client, t],
+    [addFiles, client, t, targetKey],
   );
 
   const handlePasteFiles = useCallback(
@@ -2006,7 +2099,7 @@ function ComposerContentImpl({
         },
       });
     },
-    [openAttachment],
+    [openAttachment, setEditingPhoto, setLightboxMetadata],
   );
 
   const handleCancelAgent = useCallback(() => {
@@ -2057,7 +2150,7 @@ function ComposerContentImpl({
   const handleRestoreQueuedMessage = useCallback(
     (message: RestoredQueuedMessage) => {
       replaceUserInput(message.text);
-      if (message.spoken) messageInputRef.current?.markSpoken();
+      if (message.spoken) boundInput()?.markSpoken();
       setSelectedAttachments(message.attachments);
       if (message.providerSwitch) {
         useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
@@ -2065,7 +2158,15 @@ function ComposerContentImpl({
       setIsEditingQueuedMessage(true);
       focusInput();
     },
-    [agentId, focusInput, replaceUserInput, serverId, setSelectedAttachments],
+    [
+      agentId,
+      boundInput,
+      focusInput,
+      replaceUserInput,
+      serverId,
+      setIsEditingQueuedMessage,
+      setSelectedAttachments,
+    ],
   );
   const handleQueuedMessageAlreadySending = useCallback(() => {
     toastErrorRef.current(t("composer.queue.alreadySending"));
@@ -2074,7 +2175,7 @@ function ComposerContentImpl({
     (error: unknown) => {
       setSendError(resolveErrorMessage(error) ?? t("composer.errors.failedToSend"));
     },
-    [t],
+    [setSendError, t],
   );
 
   const handleQueue = useCallback(
@@ -2090,7 +2191,13 @@ function ComposerContentImpl({
         payload.spoken,
       );
     },
-    [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],
+    [
+      attachments,
+      buildOutgoingAttachments,
+      runComposerClientCommand,
+      sendMessageWithContent,
+      setIsEditingQueuedMessage,
+    ],
   );
 
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.
@@ -2272,7 +2379,7 @@ function ComposerContentImpl({
         icon: <ThemedMaximize size={ICON_SIZE.md} uniProps={iconForegroundMutedMapping} />,
         checked: sendOriginalImages,
         onSelect: () => {
-          setSendOriginalImages((current) => !current);
+          setSendOriginalImages(!sendOriginalImages);
         },
       },
       // Not next to Add image, and not among the last rows: on a phone the sheet draws those where
@@ -2306,7 +2413,9 @@ function ComposerContentImpl({
     handlePickImage,
     pluginAttachments.menuItems,
     sendOriginalImages,
+    setSendOriginalImages,
     showMeMenuItem,
+    setIsGithubPickerOpen,
     t,
   ]);
 
@@ -2374,11 +2483,11 @@ function ComposerContentImpl({
 
   const handleLightboxClose = useCallback(() => {
     setLightboxMetadata(null);
-  }, []);
+  }, [setLightboxMetadata]);
 
   const handlePhotoEditCancel = useCallback(() => {
     setEditingPhoto(null);
-  }, []);
+  }, [setEditingPhoto]);
   const editingPhotoTitle = useMemo(() => {
     if (!editingPhoto) return "";
     const index = attachments.findIndex(
@@ -2392,14 +2501,12 @@ function ComposerContentImpl({
       const original = editingPhoto;
       setEditingPhoto(null);
       if (!original) return;
-      const imageCount = latestAttachmentsRef.current.filter(
-        (attachment) => attachment.kind === "image",
-      ).length;
+      const drafted = isTargetShown() ? latestAttachmentsRef.current : attachments;
+      const imageCount = drafted.filter((attachment) => attachment.kind === "image").length;
       const replace = { originalId: original.id, edited: photo, closeUps };
-      latestAttachmentsRef.current = replaceComposerImage({
-        attachments: latestAttachmentsRef.current,
-        ...replace,
-      });
+      if (isTargetShown()) {
+        latestAttachmentsRef.current = replaceComposerImage({ attachments: drafted, ...replace });
+      }
       setSelectedAttachments((prev) => replaceComposerImage({ attachments: prev, ...replace }));
       void deleteAttachments([original]);
       rememberMarkedPhoto({ from: original.id, photo, numbered, marked });
@@ -2411,7 +2518,16 @@ function ComposerContentImpl({
       });
       replaceUserInput(draft, undefined, { undoable: true });
     },
-    [editingPhoto, editingPhotoTitle, replaceUserInput, setSelectedAttachments, textSource],
+    [
+      attachments,
+      editingPhoto,
+      editingPhotoTitle,
+      isTargetShown,
+      replaceUserInput,
+      setEditingPhoto,
+      setSelectedAttachments,
+      textSource,
+    ],
   );
   const handlePhotoEditFailed = useCallback((message: string) => {
     toastErrorRef.current(message);
@@ -2432,7 +2548,7 @@ function ComposerContentImpl({
         setGithubSearchQuery("");
       }
     },
-    [setGithubSearchQuery],
+    [setGithubSearchQuery, setIsGithubPickerOpen],
   );
 
   // Fullscreen fills the dock slot: the chain down to the input stretches and drops
@@ -2546,12 +2662,12 @@ function ComposerContentImpl({
   const restoreFailedOutboxEntry = useCallback(
     (entry: OutboxEntry) => {
       replaceUserInput(entry.text);
-      if (entry.spoken) messageInputRef.current?.markSpoken();
+      if (entry.spoken) boundInput()?.markSpoken();
       setSelectedAttachments(entry.attachments);
       retryableSendErrorRef.current = entry.failure;
       setSendError(entry.failure);
     },
-    [replaceUserInput, setSelectedAttachments],
+    [boundInput, replaceUserInput, setSelectedAttachments, setSendError],
   );
   const sendingPhotos = useChatOutbox({
     serverId,
@@ -2566,8 +2682,14 @@ function ComposerContentImpl({
   const handleRetrySend = useCallback(() => {
     setSendError(null);
     messageInputRef.current?.runKeyboardAction("send");
-  }, []);
-  const displayError = externalError || sendError || failedStartupSettings?.errorMessage;
+  }, [setSendError]);
+  // The message and its buttons come from one source. A command error is shown first; dismissing
+  // it reveals any failed startup settings with their Retry and Dismiss.
+  const commandError = useMemo<ComposerError | null>(
+    () => externalError ?? (sendError ? { message: sendError, dismiss: dismissSendError } : null),
+    [dismissSendError, externalError, sendError],
+  );
+  const displayError = commandError?.message ?? failedStartupSettings?.errorMessage;
   const canRetrySend =
     !externalError && sendError !== null && sendError === retryableSendErrorRef.current;
   const sendErrorNode = useMemo(() => {
@@ -2583,8 +2705,14 @@ function ComposerContentImpl({
       ) : null;
     }
     const alert = (
-      <Alert variant="error" size="sm" description={displayError} testID="composer-error">
-        {failedStartupSettings ? (
+      <Alert
+        variant="error"
+        size="sm"
+        description={displayError}
+        onDismiss={commandError?.dismiss}
+        testID="composer-error"
+      >
+        {!commandError && failedStartupSettings ? (
           <>
             <Button
               variant="secondary"
@@ -2606,7 +2734,7 @@ function ComposerContentImpl({
         ) : null}
       </Alert>
     );
-    if (!canRetrySend || failedStartupSettings) return alert;
+    if (!canRetrySend) return alert;
     // Retry sits outside the alert, so the alert reads as just the error.
     return (
       <View style={styles.sendError}>
@@ -2624,6 +2752,7 @@ function ComposerContentImpl({
     );
   }, [
     canRetrySend,
+    commandError,
     displayError,
     failedStartupSettings,
     handleDismissFailedStartupSettings,
@@ -2697,7 +2826,7 @@ function ComposerContentImpl({
         isReadyForDictation={isDictationReady}
         placeholder={messagePlaceholder}
         autoFocus={messageInputAutoFocus}
-        autoFocusKey={`${serverId}:${agentId}:${autoFocusKey ?? ""}`}
+        autoFocusKey={`${targetKey}:${autoFocusKey ?? ""}`}
         disabled={isSubmitLoading}
         leftContent={leftContent}
         beforeVoiceContent={beforeVoiceContent}
@@ -2752,7 +2881,9 @@ function ComposerContentImpl({
           isFullscreen ? animatedStaticStyles.fullscreenContainer : animatedStaticStyles.container
         }
       >
-        <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+        <AfterWorkspaceSwitch needed={lightboxSource !== null}>
+          <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
+        </AfterWorkspaceSwitch>{" "}
         <PhotoEditor
           metadata={editingPhoto}
           title={editingPhotoTitle}
@@ -2797,6 +2928,7 @@ function ComposerContentImpl({
                 configuration={autocompleteConfiguration}
               >
                 <ComposerForgeBinding
+                  key={targetKey}
                   text={textSource}
                   configuration={forgeConfiguration}
                   ref={forgeAutoAttachRef}

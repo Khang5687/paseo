@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { ResizeHandle } from "@/components/resize-handle";
+import { SplitResizeHandle } from "@/components/resize-handle";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useActionHandler, useActionRegistry } from "@/actions";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { DrawerContent } from "./drawer-content";
 import { clampDesktopDrawerHeight, resolveDrawerToggle } from "./model";
@@ -48,21 +49,25 @@ function DrawerLayout({
 }) {
   const compact = useIsCompactFormFactor();
   const { isInteractive } = usePaneFocus();
-  const [focused, setFocused] = useState(false);
-  const focusedRef = useRef(false);
-  focusedRef.current = focused;
   const actions = useActionRegistry();
   const { show, hide, view, key } = drawer;
+  const [focused, setFocused] = useKeyedState(key, false);
+  const focusedRef = useRef(false);
+  focusedRef.current = focused;
   const open = enabled && view.open;
 
   // A focus request (the header toggle, a new tab) hands the terminal focus once it shows.
   const focusRequest = useTerminalDrawerStore((state) => state.focusRequests[key] ?? 0);
+  // One layout shows many chats in turn, so coming back to a chat does not repeat its last request.
+  const handledRequests = useRef(new Map<string, number>());
   useEffect(() => {
-    if (focusRequest > 0) setFocused(true);
-  }, [focusRequest]);
+    if (focusRequest <= (handledRequests.current.get(key) ?? 0)) return;
+    handledRequests.current.set(key, focusRequest);
+    setFocused(true);
+  }, [focusRequest, key, setFocused]);
   useEffect(() => {
     if (!open) setFocused(false);
-  }, [open]);
+  }, [open, setFocused]);
 
   const handleToggle = useCallback(() => {
     const step = resolveDrawerToggle({ open, focused: focusedRef.current });
@@ -74,14 +79,14 @@ function DrawerLayout({
       hide();
       actions.dispatch("paseo/message-input.focus");
     }
-  }, [actions, hide, open, show]);
+  }, [actions, hide, open, setFocused, show]);
 
   useActionHandler("paseo/workspace.terminal.drawer.toggle", handleToggle, {
     enabled: enabled && isInteractive,
   });
 
-  const handleDrawerFocus = useCallback(() => setFocused(true), []);
-  const handleDrawerBlur = useCallback(() => setFocused(false), []);
+  const handleDrawerFocus = useCallback(() => setFocused(true), [setFocused]);
+  const handleDrawerBlur = useCallback(() => setFocused(false), [setFocused]);
 
   if (compact) {
     return (
@@ -163,7 +168,7 @@ function DesktopTerminalDrawer({
         {children}
       </View>
       {open && !maximized ? (
-        <ResizeHandle
+        <SplitResizeHandle
           direction="vertical"
           groupId="terminal-drawer"
           index={0}

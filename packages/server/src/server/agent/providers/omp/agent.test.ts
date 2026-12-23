@@ -18,7 +18,7 @@ import {
 } from "./rpc-types.js";
 import { OmpHarness } from "./test-utils/omp-harness.js";
 import { AgentManager } from "../../agent-manager.js";
-import { AgentStorage } from "../../agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../../../test-utils/agent-storage.js";
 import { OmpAgentClient } from "./agent.js";
 import { ForkHandleRefusedError } from "../../fork-handle.js";
 import { FakeOmp } from "./test-utils/fake-omp.js";

@@ -6,5 +6,5 @@
     "packages/app/src/omp-account-routing/presentation.test.ts",
     "packages/app/src/omp-account-routing/queries.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/settings-host-page.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/settings.spec.ts"]
 }

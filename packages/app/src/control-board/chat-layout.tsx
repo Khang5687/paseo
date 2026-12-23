@@ -13,7 +13,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ResizeHandle } from "@/components/resize-handle";
+import { SplitResizeHandle } from "@/components/resize-handle";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -112,7 +112,7 @@ function TallSplit({ target, onHeadBottom, children }: ChatLayoutProps): ReactEl
         <BoardChatSide key={mountKey(target)} target={target} onHeadBottom={onHeadBottom} />
       </Panel>
       <View style={styles.handle}>
-        <ResizeHandle
+        <SplitResizeHandle
           testID="board-chat-split-handle"
           direction="vertical"
           groupId={SPLIT_ID}

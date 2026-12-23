@@ -7,5 +7,5 @@
     "packages/app/src/terminal/local-links/terminal-local-link-parsing.test.ts",
     "packages/cli/src/commands/job/index.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/composer-queue.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/composer-controls-and-diff.spec.ts"]
 }

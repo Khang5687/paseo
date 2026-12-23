@@ -5,7 +5,7 @@ import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "../agent/agent-manager.js";
-import { AgentStorage } from "../agent/agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { COPY_BLOCKED_MESSAGE } from "../agent/ask-agent.js";
 import { ProviderSnapshotManager } from "../agent/provider-snapshot-manager.js";
 import { createPaseoToolCatalog } from "../agent/tools/paseo-tools.js";

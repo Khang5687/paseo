@@ -38,7 +38,12 @@ import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
 import { CodeNoteSheet } from "@/code-note/sheet";
 import { useCodeNote } from "@/code-note/use-code-note";
-import { DiffDocument, useDiffScrollStateRef, type WorkingDiffMode } from "@/git/diff-document";
+import {
+  DiffDocument,
+  diffFocusRequestKey,
+  useDiffScrollStateRef,
+  type WorkingDiffMode,
+} from "@/git/diff-document";
 import { ChangedFilesTree } from "@/git/changed-files-tree";
 import { JUMP_TO_FILE_CLEARANCE, JumpToFile } from "@/git/jump-to-file";
 import {
@@ -1545,7 +1550,8 @@ function useDiffDocumentFocusState(input: {
       : externalFocusRequest;
   const pendingFocusRequest =
     documentFocusRequest &&
-    `${documentFocusRequest.revision}:${documentFocusRequest.path}` !== consumedFocusKey
+    diffFocusRequestKey(documentFocusRequest.path, documentFocusRequest.revision) !==
+      consumedFocusKey
       ? documentFocusRequest
       : null;
   const handleSelectTreeFile = useCallback(

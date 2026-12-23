@@ -12,7 +12,7 @@ import {
 import { Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ResizeHandle } from "@/components/resize-handle";
+import { SplitResizeHandle } from "@/components/resize-handle";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useKeyboardIsOver } from "@/keyboard/shift";
@@ -276,7 +276,7 @@ function StreetPart({
       <View style={styles.bar}>
         {phone ? null : (
           <>
-            <ResizeHandle
+            <SplitResizeHandle
               testID="board-street-handle"
               direction="vertical"
               groupId="board-street"

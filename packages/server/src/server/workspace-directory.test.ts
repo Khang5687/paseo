@@ -5,19 +5,18 @@ import {
   constantFrom,
   record as recordOf,
 } from "fast-check";
-import { buildStoredAgentPayload } from "./agent/agent-projections.js";
+import { projectTestStoredAgent } from "./agent/test-utils/agent-projector.js";
 import type { ManagedAgent } from "./agent/agent-manager.js";
 import { Session as InspectorSession } from "node:inspector/promises";
 import type { HeapProfiler } from "node:inspector";
 import {
-  FileBackedWorkspaceRegistry,
   createPersistedWorkspaceRecord,
   resolveWorkspaceDisplayName,
 } from "./workspace-registry.js";
 import { mkdtemp, rm, mkdir, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { AgentStorage } from "./agent/agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "./test-utils/agent-storage.js";
 import { AgentDirectory } from "./agent/directory.js";
 import { describe, expect, test } from "vitest";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
@@ -27,6 +26,7 @@ import { WorkspaceDirectory } from "./workspace-directory.js";
 import type { PersistedProjectRecord, PersistedWorkspaceRecord } from "./workspace-registry.js";
 import type { TerminalActivity } from "@getpaseo/protocol/terminal-activity";
 import type { ProviderSubagentWorkspaceActivity } from "./workspace-directory.js";
+import { createTestWorkspaceRegistry } from "./test-utils/workspace-registry.js";
 
 const NOW = "2026-03-01T12:00:00.000Z";
 
@@ -1751,7 +1751,7 @@ test("prompt recency reads archived records without projecting agents or exposin
       projectLive: unexpectedProjection,
       projectStored: unexpectedProjection,
       isProviderVisible: () => false,
-      isStoredProviderAvailable: () => false,
+      registeredProviders: () => [],
     });
     expect(await directory.workspaceLastUserMessageTimes()).toEqual(
       new Map([["w", "2026-03-04T00:00:00.000Z"]]),
@@ -1779,7 +1779,8 @@ test("scoped descriptor builds allocate independently of archived history", asyn
         archivedAt: i ? NOW : null,
       }),
     );
-    await writeFile(join(home, "workspaces.json"), JSON.stringify(records));
+    await mkdir(join(home, "projects"));
+    await writeFile(join(home, "projects", "workspaces.json"), JSON.stringify(records));
     for (let offset = 0; offset < 10000; offset += 100)
       await Promise.all(
         Array.from({ length: 100 }, (_, i) => {
@@ -1801,7 +1802,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
         }),
       );
     const storage = new AgentStorage(agentsPath, logger);
-    const registry = new FileBackedWorkspaceRegistry(join(home, "workspaces.json"), logger);
+    const registry = createTestWorkspaceRegistry({ paseoHome: home, logger });
     await storage.initialize();
     await storage.upsert({
       id: "parent",
@@ -1829,10 +1830,9 @@ test("scoped descriptor builds allocate independently of archived history", asyn
       projectLive: async () => {
         throw new Error("Unexpected live projection");
       },
-      projectStored: (record) =>
-        buildStoredAgentPayload(record, ["codex"], (_provider, own) => own ?? {}),
+      projectStored: (record) => projectTestStoredAgent(record, { validProviders: ["codex"] }),
       isProviderVisible: () => true,
-      isStoredProviderAvailable: () => true,
+      registeredProviders: () => ["codex"],
     });
     const directory = new WorkspaceDirectory({
       getArchivingAt: () => null,

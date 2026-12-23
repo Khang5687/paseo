@@ -7,8 +7,9 @@ import {
   getVideoMimeTypeFromPath,
   resolveRasterImageMimeType,
 } from "@/attachments/file-types";
+import { uploadSourceFromDesktopPath } from "@/attachments/desktop-upload-source";
 import { uploadSourceFromNativeUri } from "@/attachments/native-upload-source";
-import { uploadSourceFromBlob, uploadSourceFromDesktopPath } from "@/attachments/upload-source";
+import { uploadSourceFromBlob } from "@/attachments/upload-source";
 import {
   deleteAttachments,
   persistAttachmentFromBlob,

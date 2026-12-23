@@ -3,11 +3,12 @@ import { PARENT_AGENT_ID_LABEL, PARENT_SERVER_ID_LABEL } from "@getpaseo/protoco
 
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
-import { buildStoredAgentPayload } from "../agent/agent-projections.js";
-import { AgentStorage, type StoredAgentRecord } from "../agent/agent-storage.js";
+import type { StoredAgentRecord } from "../agent/agent-storage.js";
 import { AgentDirectory } from "../agent/directory.js";
+import { projectTestStoredAgent } from "../agent/test-utils/agent-projector.js";
 import type { AgentMessageDelivery } from "../agent/agent-messages/delivery.js";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { createAgentView, scrubHiddenAgents, type AgentView } from "./agent-view.js";
 import { guardHiddenChatDelivery } from "./delivery-guard.js";
 import {
@@ -144,10 +145,9 @@ describe("agent directory", () => {
       projectLive: () => {
         throw new Error("No live agents in this suite");
       },
-      projectStored: (stored) =>
-        buildStoredAgentPayload(stored, ["codex"], (_provider, own) => own ?? {}),
+      projectStored: (stored, validProviders) => projectTestStoredAgent(stored, { validProviders }),
       isProviderVisible: () => true,
-      isStoredProviderAvailable: () => true,
+      registeredProviders: () => ["codex"],
       view,
     });
   }
