@@ -271,6 +271,12 @@ async function make({ root, app, id, base, out }) {
 function build({ root, app, id, made }) {
   const pack = (name, cwd, ...what) => run("tar", ["-cf", path.join(made, name), ...what], { cwd });
   const timer = createTimer(log);
+  // No install script and no compiler gets to see these: only the files, once they are needed.
+  const secretFiles = Object.entries(APK_SECRETS).map(([name, file]) => {
+    const value = process.env[name];
+    delete process.env[name];
+    return [file, value];
+  });
   // The id sits in every app: the feed record it belongs to.
   const env = { ...process.env, PASEO_FORK_BUILD_ID: id };
   if (app === "mac") {
@@ -305,12 +311,14 @@ function build({ root, app, id, made }) {
   if (app === "apk") {
     const secrets = path.join(root, "packages/app/.secrets");
     mkdirSync(secrets, { recursive: true });
-    for (const [name, file] of Object.entries(APK_SECRETS)) {
-      writeFileSync(path.join(secrets, file), env[name]);
-      delete env[name];
-    }
+    for (const [file, value] of secretFiles) writeFileSync(path.join(secrets, file), value);
     const apk = path.join(os.tmpdir(), "whole.apk");
-    run("node", ["scripts/fork-android-apk.mjs", "--full", "--out", apk], { cwd: root, env });
+    try {
+      run("node", ["scripts/fork-android-apk.mjs", "--full", "--out", apk], { cwd: root, env });
+    } finally {
+      rmSync(secrets, { recursive: true });
+      rmSync(path.join(root, "packages/app/android/app/google-services.json"), { force: true });
+    }
     // What the script keeps for JavaScript-only builds holds the APK and all that checks it.
     pack(APK_SHELL, path.join(os.homedir(), ".cache/paseo-fork-shell/android"), ".");
     return [APK_SHELL];

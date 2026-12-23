@@ -145,8 +145,9 @@ jobs:
           BUILD: ${{ inputs.build }}
           BASE: ${{ fromJSON(inputs.bases)[matrix.app] }}
           GH_TOKEN: ${{ github.token }}
-          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && secrets.FORK_GOOGLE_SERVICES || '' }}
-          FORK_EAS_JSON: ${{ matrix.app == 'apk' && secrets.FORK_EAS_JSON || '' }}
+          # Only the whole APK gets these, and only in a run somebody with write access started.
+          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_GOOGLE_SERVICES || '' }}
+          FORK_EAS_JSON: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_EAS_JSON || '' }}
 
       # First the difference: who sees only the whole app knows there is no difference. Its name and
       # the whole's are the ones fork-artifacts.mjs waits for. Both are packed already.
