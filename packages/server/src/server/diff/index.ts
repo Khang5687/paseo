@@ -27,6 +27,7 @@ import {
   type Compare,
   type Comparison,
   type ComparisonRevisions,
+  type ListedFile,
 } from "./git.js";
 import { DiffDependencyObserver, type DiffDependencySubscription } from "./dependencies.js";
 
@@ -139,6 +140,7 @@ export class DiffSubscriptions {
       compare.mergeBase,
       compare.ignoreWhitespace,
       compare.highlight,
+      compare.firstFileOnly === true,
     ]);
     let target = this.targets.get(key);
     if (!target) {
@@ -289,7 +291,12 @@ export class DiffSubscriptions {
     await setImmediate();
   }
   private async replay(target: Target, listener: Listener): Promise<void> {
-    const entries = target.entries.map((entry) => ({ ...entry, body: entry.content !== "binary" }));
+    const entries = target.entries.map((entry) => ({
+      ...entry,
+      body: target.compare.firstFileOnly
+        ? target.cache.has(entry.path)
+        : entry.content !== "binary",
+    }));
     await listener.emit({
       opcode: DiffOpcode.Begin,
       slot: 0,
@@ -343,11 +350,17 @@ export class DiffSubscriptions {
           mergeBaseSha: comparison.mergeBaseSha,
         };
         const tooManyFiles = comparison.files.length > 10000;
+        const wanted = target.compare.firstFileOnly
+          ? comparison.sendOrder.slice(0, 1)
+          : comparison.sendOrder;
+        const wantedPaths = new Set(wanted.map((file) => file.entry.path));
         const entries = comparison.files.map((file) => ({
           ...file.entry,
-          body: tooManyFiles
-            ? file.entry.content === "text"
-            : needsBody(target, file.entry, file.identity),
+          body:
+            wantedPaths.has(file.entry.path) &&
+            (tooManyFiles
+              ? file.entry.content === "text"
+              : needsBody(target, file.entry, file.identity)),
         }));
         await this.emit(target, {
           opcode: DiffOpcode.Begin,
@@ -361,7 +374,7 @@ export class DiffSubscriptions {
         const cache = new Map<string, RecordCache>();
         const omitted: string[] = [];
         const state = { cache, omitted, total: 0 };
-        const records = this.readBodies(target, comparison, entries, state);
+        const records = this.readBodies(target, comparison, wanted, entries, state);
         for await (const files of packBodies(records, revision)) {
           if (isInterrupted(target)) break;
           await this.emit(target, { opcode: DiffOpcode.Bodies, slot: 0, revision, files });
@@ -416,6 +429,7 @@ export class DiffSubscriptions {
   private async *readBodies(
     target: Target,
     comparison: Comparison,
+    wanted: ListedFile[],
     entries: DiffEntry[],
     state: { cache: Map<string, RecordCache>; omitted: string[]; total: number },
   ): AsyncGenerator<DiffBody> {
@@ -427,7 +441,7 @@ export class DiffSubscriptions {
       new Set(entries.filter((entry) => entry.body).map((entry) => entry.path)),
     );
     const entriesByPath = new Map(entries.map((entry) => [entry.path, entry]));
-    for (const file of comparison.sendOrder) {
+    for (const file of wanted) {
       if (isInterrupted(target)) return;
       const entry = entriesByPath.get(file.entry.path);
       if (!entry || entry.content === "binary") continue;

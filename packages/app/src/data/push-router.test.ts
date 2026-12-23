@@ -616,7 +616,7 @@ describe("server data push router", () => {
       }
     });
 
-    it("gets the first file ready while hidden, stops there, and keeps it when the panel opens", () => {
+    it("keeps the first file current while hidden, and on screen while the open panel loads", () => {
       const fake = createDiffStreamClient();
       const panel = mountChangesPanel(fake);
       const paths = ["a.ts", "b.ts"];
@@ -626,19 +626,15 @@ describe("server data push router", () => {
         const ahead = fake.latest();
         expect(ahead.compare).toMatchObject({ firstFileOnly: true });
         ahead.publish(loadingState(1, [], paths));
-        expect(ahead.isReleased()).toBe(false);
-        ahead.publish(loadingState(1, [a], paths));
-        expect(ahead.isReleased()).toBe(true);
+        ahead.publish(loadingState(1, [diffFile("old a", "a.ts")], paths));
+        vi.runAllTimers();
+        ahead.publish(loadingState(2, [a], paths));
         vi.runAllTimers();
         const ready = panel.diff().files;
         expect(ready).toEqual([a, expect.objectContaining({ path: "b.ts", isArriving: true })]);
 
-        const asked = fake.subscriptions.length;
-        panel.getFirstFileReady();
-        expect(fake.subscriptions).toHaveLength(asked);
-
         panel.show();
-        expect(fake.subscriptions).toHaveLength(asked + 1);
+        expect(ahead.isReleased()).toBe(true);
         expect(fake.latest().compare).not.toHaveProperty("firstFileOnly");
         fake.latest().publish(loadingState(1, [], paths));
         vi.runAllTimers();
@@ -646,6 +642,32 @@ describe("server data push router", () => {
         fake.latest().publish(readyState(1, [a, b]));
         expect(panel.diff().files[0]).toBe(ready[0]);
         expect(panel.diff()).toMatchObject({ isLoading: false, files: [a, b] });
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("drops the whole diff of an earlier visit once it is out of date", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts"];
+      const [a, b] = [diffFile("a", "a.ts"), diffFile("b", "b.ts")];
+      try {
+        fake.latest().publish(readyState(1, [a, b]));
+        panel.hide();
+        const whole = panel.diff().files;
+        panel.getFirstFileReady();
+        fake.latest().publish(loadingState(1, [diffFile("a", "a.ts")], paths));
+        vi.runAllTimers();
+        expect(panel.diff().files).toBe(whole);
+
+        const edited = diffFile("edited", "a.ts");
+        fake.latest().publish(loadingState(2, [edited], paths));
+        vi.runAllTimers();
+        expect(panel.diff()).toMatchObject({
+          isLoading: true,
+          files: [edited, { path: "b.ts", isArriving: true }],
+        });
       } finally {
         panel.unmount();
       }

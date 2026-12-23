@@ -51,7 +51,7 @@ interface CheckoutDiffRoute {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
-  /** Ask for the list and the first file, then stop. */
+  /** Keep the list and the first file current, for a panel that is about to open. */
   firstFileOnly: boolean;
 }
 
@@ -383,7 +383,11 @@ function reconcileCheckoutDiffSubscriptions(input: {
         queryClient: input.queryClient,
         serverId: input.serverId,
         subscriptionId: key,
-        payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
+        payload: {
+          ...snapshot,
+          files: orderCheckoutDiffFiles(snapshot.files),
+          ...(desired.firstFileOnly ? { isFirstFileOnly: true } : {}),
+        },
       });
     };
     let arrivals: DiffState | null = null;
@@ -396,9 +400,6 @@ function reconcileCheckoutDiffSubscriptions(input: {
     };
     subscription.subscribe({
       snapshot: (state) => {
-        // It stays in `active`, so the same first file is not asked for again.
-        if (desired.firstFileOnly && (state.phase !== "loading" || state.files.length > 0))
-          void subscription.release().catch(console.error);
         if (state.phase !== "loading") {
           arrivals = null;
           apply(state);

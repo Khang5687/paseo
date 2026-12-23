@@ -1,7 +1,7 @@
 import { shareCheckoutDiff } from "./diff-sharing";
 import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
 import { useReplicaQuery } from "@/data/query";
 import { useFirstFileAhead } from "./first-file-ahead";
 import { checkoutDiffPushRoute } from "@/data/push-router";
@@ -23,8 +23,8 @@ interface UseCheckoutDiffQueryOptions {
   ignoreWhitespace?: boolean;
   enabled?: boolean;
   queryScope?: string;
-  /** While hidden, the state of the working tree to have the first file ready for. */
-  aheadFor?: string | null;
+  /** Keeps the first file ready while the panel is hidden and opens next. */
+  readsAhead?: boolean;
 }
 
 type CheckoutDiffQueryPayload = CheckoutDiffSnapshot;
@@ -58,7 +58,7 @@ export function useCheckoutDiffQuery({
   ignoreWhitespace,
   enabled = true,
   queryScope,
-  aheadFor = null,
+  readsAhead = false,
 }: UseCheckoutDiffQueryOptions) {
   // COMPAT(checkoutDiffAll): added in v0.12.0, remove after 2027-04-21 once host floor includes All changes.
   const allSupported = useSessionStore(
@@ -87,7 +87,11 @@ export function useCheckoutDiffQuery({
     return normalizedScope ? [...comparisonKey, "scope", normalizedScope] : comparisonKey;
   }, [serverId, cwd, compareMode, compareBaseRef, compareIgnoreWhitespace, queryScope]);
   const subscriptionId = useMemo(() => `checkoutDiff:${JSON.stringify(queryKey)}`, [queryKey]);
-  const isAhead = useFirstFileAhead({ changes: isShown ? null : aheadFor, queryKey });
+  const canReadFirstFile = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.diffFirstFileOnly === true,
+  );
+  const opensNext = useRetainedPanelOpensNext();
+  const isAhead = useFirstFileAhead(readsAhead && enabled && opensNext && canReadFirstFile);
   const queryEnabled = isShown || isAhead;
   const comparisonError =
     queryEnabled && isConnected ? checkoutDiffComparisonError(normalizedCompare) : null;

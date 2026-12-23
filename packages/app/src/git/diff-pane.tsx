@@ -1845,7 +1845,7 @@ export function ChangesSurface({
     workspace,
     cwd,
     ignoreWhitespace: preferences.hideWhitespace,
-    enabled: isActive,
+    enabled: isActive || opensNext,
   });
   const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
   const fileBeside = useChangedFileBeside(workspace.key);

@@ -3904,7 +3904,10 @@ export const DiffSubscribeRequestSchema = z.object({
   mergeBase: z.boolean().optional(),
   ignoreWhitespace: z.boolean().optional(),
   highlight: z.boolean().optional(),
-  /** Sends the list and the first file only. For a reader that gets the first screen ready ahead. */
+  /**
+   * Keeps the list and the lines of the first file current, and sends no other lines. For a reader
+   * that has the first screen ready ahead.
+   */
   firstFileOnly: z.boolean().optional(),
 });
 // Unsubscribe is fire-and-forget; release has no correlated response.
