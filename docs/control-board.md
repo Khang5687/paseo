@@ -207,7 +207,8 @@ a script from its chat.
 
 ## To do
 
-The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first. A row has
+The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
+[old](owner-todos.md#old-asks) ones last, which never get the big Run key. A row has
 the item, its host and chat, the first command's first line, and Run keys, one per command. Run
 keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
 that ticks a row off. Skip shows on rows that name a command and opens its reasons

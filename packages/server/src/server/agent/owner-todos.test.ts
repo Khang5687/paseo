@@ -264,7 +264,12 @@ describe("applyReplyTodos", () => {
       now: LATER,
     });
     expect(next).toEqual([
-      { id: first[1].id, text: "install the phone app by hand once.", listedAt: NOW },
+      {
+        id: first[1].id,
+        text: "install the phone app by hand once.",
+        listedAt: NOW,
+        lastListedAt: LATER,
+      },
     ]);
   });
 

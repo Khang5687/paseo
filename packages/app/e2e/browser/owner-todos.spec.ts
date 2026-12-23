@@ -1,6 +1,11 @@
+import { randomUUID } from "node:crypto";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/fixtures";
 import { fillComposerDraft } from "../support/helpers/composer";
+import { addConnectedHostAndReload } from "../support/helpers/hosts";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
 // Your to-dos (owner decisions Q277, Q278, Q532, Q533): the owner's own items from the `Left to do`
@@ -279,6 +284,123 @@ test.describe("waiting on you line in the chat", () => {
       await expect(page.getByTestId("todo-run-output-toggle")).toHaveCount(0);
     } finally {
       await cleanup();
+    }
+  });
+});
+
+/** Moves every to-do of the stored chat back, as if its last reply was `days` days ago. */
+async function ageStoredTodos(paseoHome: string, agentId: string, days: number): Promise<void> {
+  const root = path.join(paseoHome, "agents");
+  const file = (await readdir(root, { recursive: true })).find(
+    (entry) => path.basename(entry) === `${agentId}.json`,
+  );
+  if (!file) throw new Error(`No stored chat ${agentId} under ${root}`);
+  const record: { ownerTodos: { listedAt: string; lastListedAt?: string }[] } = JSON.parse(
+    await readFile(path.join(root, file), "utf8"),
+  );
+  const then = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+  record.ownerTodos = record.ownerTodos.map((todo) => ({
+    ...todo,
+    listedAt: then,
+    lastListedAt: then,
+  }));
+  await writeFile(path.join(root, file), JSON.stringify(record));
+}
+
+// Old asks fold away (owner decision Q643): 7 days after the last reply that listed them. The host
+// decides, so a phone and a wide window with Needs you open both change with no new message.
+test.describe("old to-dos", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  test.describe.configure({ timeout: 300_000 });
+
+  test("fold away on every device, stop the wait, and come back when listed again", async ({
+    page,
+  }) => {
+    const host = await startIsolatedHostDaemon(
+      `srv_old_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
+    );
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "old-todos-",
+      title: "Demo page",
+      port: host.port,
+      initialPrompt: "Build the demo page.",
+      featureValues: { mockAssistantResponse: TODO_REPLY },
+    });
+    const idle = await seedMockAgentWorkspace({
+      repoPrefix: "idle-old-todos-",
+      title: "Idle chat",
+    });
+    const wide = await page.context().newPage();
+    const screens = [page, wide];
+    const shot = async (name: string) => {
+      await page.screenshot({ path: test.info().outputPath(`old-todos-${name}-phone.png`) });
+      await wide.screenshot({ path: test.info().outputPath(`old-todos-${name}-wide.png`) });
+    };
+    const wideCount = wide
+      .getByTestId("sidebar-project-rail-needs-you")
+      .getByTestId("sidebar-needs-you-count");
+    const phoneChat = page.getByTestId(`needs-you-chat-${chat.workspaceId}`);
+    try {
+      await chat.client.waitForFinish(chat.agentId, 30_000);
+      await page.goto("/needs-you");
+      await addConnectedHostAndReload(page, {
+        serverId: host.serverId,
+        label: "Second box",
+        port: host.port,
+      });
+      await wide.setViewportSize({ width: 1440, height: 900 });
+      await wide.goto("/needs-you");
+      for (const screen of screens) {
+        await expect(screen.getByTestId("needs-you-todos")).toContainText("Your to-dos · 3", {
+          timeout: 60_000,
+        });
+        await expect(screen.getByTestId("needs-you-old-todos")).toHaveCount(0);
+      }
+      await expect(wideCount).toHaveText("1", { timeout: 30_000 });
+      await expect(phoneChat).toBeVisible();
+
+      await host.restart(() => ageStoredTodos(host.paseoHome, chat.agentId, 8));
+      for (const screen of screens) {
+        await expect(screen.getByTestId("needs-you-old-todos")).toHaveText("Older (3)", {
+          timeout: 60_000,
+        });
+        await expect(screen.getByTestId("needs-you-todos")).not.toContainText("Your to-dos");
+        await expect(screen.getByTestId(/^needs-you-todo-done-/)).toHaveCount(0);
+      }
+      await expect(wideCount).toHaveCount(0, { timeout: 30_000 });
+      await expect(phoneChat).toHaveCount(0);
+      await shot("closed");
+
+      const group = page.getByTestId("needs-you-old-todos");
+      expect(Math.round((await group.boundingBox())?.height ?? 0)).toBeGreaterThanOrEqual(44);
+      await group.tap();
+      await wide.getByTestId("needs-you-old-todos").click();
+      for (const screen of screens) {
+        const row = todoRow(screen, "run C1 (prints a hello line)");
+        await expect(row).toContainText("8 days old");
+        await expect(row.getByTestId(/^needs-you-todo-run-t[0-9a-f]+-C1$/)).toBeVisible();
+        await expect(row.getByRole("button", { name: "Skip C1", exact: true })).toBeVisible();
+      }
+      await shot("open");
+
+      // Done works as before and tells the chat, whose next reply lists the other two again.
+      await todoRow(page, "install the phone app by hand once")
+        .getByTestId(/^needs-you-todo-done-/)
+        .tap();
+      for (const screen of screens) {
+        await expect(screen.getByTestId("needs-you-todos")).toContainText("Your to-dos · 2", {
+          timeout: 60_000,
+        });
+        await expect(screen.getByTestId("needs-you-old-todos")).toHaveCount(0);
+      }
+      await expect(wideCount).toHaveText("1", { timeout: 30_000 });
+      await expect(phoneChat).toBeVisible();
+      await shot("back");
+    } finally {
+      await wide.close();
+      await idle.cleanup();
+      await chat.cleanup();
+      await host.close();
     }
   });
 });
