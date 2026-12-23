@@ -20,12 +20,14 @@
 //           not ignored) differs from the last build, or an output directory is missing.
 //           Stamp: node_modules/.fork-packages-stamp.
 //
-// A per-checkout lock makes a second caller wait instead of reinstalling under the first.
+// A per-checkout lock makes a second caller wait instead of reinstalling under the first. With work
+// to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs).
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { acquireLock, createTimer, gitRoot, hashInputs, readStamp } from "./fork-build-lib.mjs";
+import { waitForTurn } from "./fork-heavy.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -69,23 +71,6 @@ function run(command, commandArgs) {
 const installStamp = path.join(root, "node_modules", ".fork-install-stamp");
 const packagesStamp = path.join(root, "node_modules", ".fork-packages-stamp");
 
-const release =
-  args["dry-run"] || args.keys
-    ? () => {}
-    : acquireLock(
-        path.join(
-          path.resolve(
-            root,
-            spawnSync("git", ["rev-parse", "--git-dir"], {
-              cwd: root,
-              encoding: "utf8",
-            }).stdout.trim(),
-          ),
-          "fork-prepare.lock",
-        ),
-        log,
-      );
-
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const installKey = timer.run("hash install inputs", () =>
   hashInputs(
@@ -105,7 +90,32 @@ if (args.keys) {
   process.stdout.write(`install=${installKey}\npackages=${packagesKey}\n`);
   process.exit(0);
 }
-const installFresh = readStamp(installStamp) === installKey;
+const missingOutputs = () =>
+  Object.entries(PACKAGES)
+    .map(([name, out]) => `packages/${name}/${out}`)
+    .filter((dir) => !existsSync(path.join(root, dir)));
+const isInstalled = () => readStamp(installStamp) === installKey;
+const areBuilt = () => readStamp(packagesStamp) === packagesKey && missingOutputs().length === 0;
+
+if (!args["dry-run"] && !(isInstalled() && (args["install-only"] || areBuilt()))) waitForTurn();
+
+const release = args["dry-run"]
+  ? () => {}
+  : acquireLock(
+      path.join(
+        path.resolve(
+          root,
+          spawnSync("git", ["rev-parse", "--git-dir"], {
+            cwd: root,
+            encoding: "utf8",
+          }).stdout.trim(),
+        ),
+        "fork-prepare.lock",
+      ),
+      log,
+    );
+
+const installFresh = isInstalled();
 if (installFresh) {
   timer.record("npm ci", 0, "skipped: lockfile and Node unchanged");
 } else if (args["dry-run"]) {
@@ -117,10 +127,7 @@ if (installFresh) {
   writeFileSync(installStamp, installKey);
 }
 
-const missingOutputs = Object.entries(PACKAGES)
-  .map(([name, out]) => `packages/${name}/${out}`)
-  .filter((dir) => !existsSync(path.join(root, dir)));
-const packagesFresh = readStamp(packagesStamp) === packagesKey && missingOutputs.length === 0;
+const packagesFresh = areBuilt();
 if (args["install-only"]) {
   timer.record("build packages", 0, "skipped: --install-only");
 } else if (packagesFresh) {
@@ -129,7 +136,7 @@ if (args["install-only"]) {
   timer.record(
     "build packages",
     0,
-    `would run${missingOutputs.length > 0 ? ` (missing ${missingOutputs.join(", ")})` : ""}`,
+    `would run${missingOutputs().length > 0 ? ` (missing ${missingOutputs().join(", ")})` : ""}`,
   );
 } else {
   timer.run("build packages", () => {

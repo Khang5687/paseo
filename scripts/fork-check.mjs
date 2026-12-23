@@ -36,6 +36,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { waitForTurn } from "./fork-heavy.mjs";
 import {
   featureVerdicts,
   loadFeatures,
@@ -77,6 +78,7 @@ function parseJob(text) {
   return { name: text, kind, index: Number(index), count: Number(count) };
 }
 const job = parseJob(args.shard === undefined ? args.job : `e2e ${args.shard}`);
+if (job?.kind !== "list") waitForTurn();
 
 // A file nobody has timed yet: about what a middling one of its kind takes.
 const UNTIMED_SECONDS = { unit: 1, e2e: 30 };

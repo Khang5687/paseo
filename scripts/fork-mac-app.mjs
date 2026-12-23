@@ -37,6 +37,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { heavy } from "./fork-heavy.mjs";
 import { createTimer, gitRoot } from "./fork-build-lib.mjs";
 import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
@@ -133,7 +134,8 @@ const webApp = path.join(root, "packages/app/dist");
 rmSync(release, { recursive: true, force: true });
 
 async function buildWebApp() {
-  await runBeside("expo export web", "npx", ["expo", "export", "--platform", "web"], {
+  const metro = heavy("npx", ["expo", "export", "--platform", "web"]);
+  await runBeside("expo export web", ...metro, {
     cwd: path.join(root, "packages/app"),
     env: { ...process.env, TMPDIR: metroTmpDir(root), PASEO_WEB_PLATFORM: "electron" },
   });

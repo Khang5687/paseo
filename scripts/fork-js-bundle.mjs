@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
+import { heavy } from "./fork-heavy.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
 
 // First 8 bytes of every Hermes bytecode file, then its version as a 32-bit number.
@@ -65,7 +66,8 @@ export function bundleApp({ root, platform, out, env, timer, log }) {
         TMPDIR: metroTmpDir(root),
         ...extraEnv,
       };
-      const done = spawnSync(command, args, { cwd: app, env: childEnv, stdio: ["ignore", 2, 2] });
+      const [first, rest] = heavy(command, args, childEnv);
+      const done = spawnSync(first, rest, { cwd: app, env: childEnv, stdio: ["ignore", 2, 2] });
       if (done.status !== 0) throw new Error(`${name} failed (exit ${done.status})`);
     });
 

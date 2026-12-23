@@ -449,7 +449,10 @@ compile_build() {
     # ${run[@]+...}: an empty array under set -u is an error in bash before 4.4 (macOS bash 3.2).
     ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} node scripts/fork-prepare.mjs
     tmp="$(${run[@]+"${run[@]}"} node scripts/fork-metro-cache.mjs)"
-    TMPDIR="$tmp" ${run[@]+"${run[@]}"} npm run build:daemon-web-ui -- --deps-built
+    # One big job at a time on the build host (fork-heavy.mjs); fork-prepare sees to its own turn.
+    turn=()
+    command -v heavy >/dev/null && turn=(heavy)
+    TMPDIR="$tmp" ${turn[@]+"${turn[@]}"} ${run[@]+"${run[@]}"} npm run build:daemon-web-ui -- --deps-built
   ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
 }
 

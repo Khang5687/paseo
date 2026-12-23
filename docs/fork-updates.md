@@ -44,7 +44,7 @@ The compilers need 5 GB of memory each, which the build host does not have besid
 - **Caches.** The jobs read the check's `node_modules` and built packages and never write them. Each keeps Metro's transforms in a cache of its own, saved once a day. A new lockfile keeps that cache unless a package that transforms code changed.
 - **When a job starts.** The run shares GitHub's machines with the check, so a job can wait minutes in the queue; `wait for GitHub` in an app's log holds the queue and the job.
 
-`fork-build.mjs` starts the run while GitHub checks the merged commit. Each app stays in the build's folder, and the daemon stays out of `next`, until the check is green and `main` is pushed. A red check stops the run and deletes what was made. `--no-github` builds everything on the build host.
+`fork-build.mjs` starts the run while GitHub checks the merged commit. Each app stays in the build's folder, and the daemon stays out of `next`, until the check is green and `main` is pushed. A red check stops the run and deletes what was made. `--no-github` builds everything on the build host. There, installs, workspace builds, web exports, Gradle and the check each wait for a turn in `heavy`, so two never run at once (`scripts/fork-heavy.mjs`; a new step above about 2 GB goes through it too).
 
 Try a change to the workflow before it is on `main` by pushing it to a scratch branch with `on: push`; a dispatch always runs the file from `main`.
 
@@ -52,7 +52,7 @@ Try a change to the workflow before it is on `main` by pushing it to a scratch b
 
 When native code changed, the compilers run again, on GitHub: the `apk` job for Android, `fork-ios-ipa.yml` for the iPhone. Each run keeps what they made and the next one starts from it (`scripts/fork-kept.mjs`), so only the changed files compile.
 
-- **What is kept.** `apk-kept`: Gradle's downloads and build cache, and ccache for the C++ part, which Gradle's cache leaves out. `ios-kept`: `node_modules`, CocoaPods' downloads and Xcode's compilation cache. Every one of these finds its entries by the content of the inputs, so an old copy costs time and never gives a wrong app.
+- **What is kept.** `node_modules` with what Gradle built in there, the generated `android/` or `ios/` folder, Xcode's derived data, and the caches: Gradle's, ccache for the C++ part, CocoaPods', Xcode's compilation cache. Gradle and the caches look at a file's content. ninja and Xcode look at its time, and a checkout makes every file new, so `restore` gives the files that are still the same their old time back.
 - **Where.** As artifacts of the run, 1.5 to 2.7 GB, for 30 days. The repo's 10 GB of Actions caches belong to the check. Only a run of the fork's own `main` is read, so no pull request can put compiled code into an app.
 - **Files git tracks are never kept.** Unpacking them would put an old commit's files over the checkout; `fork-kept.mjs` refuses.
 - **R8 is what stays.** It reads the whole app every time: 3 of the APK's 12 minutes.

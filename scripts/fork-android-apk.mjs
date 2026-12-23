@@ -40,6 +40,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { heavy } from "./fork-heavy.mjs";
 import {
   ANDROID_MIN_FREE_GB,
   createTimer,
@@ -380,7 +381,8 @@ function run(name, command, commandArgs, cwd) {
   if (dryRun) return timer.record(name, 0, "would run");
   timer.run(name, () => {
     log(`${command} ${commandArgs.join(" ")}`);
-    const result = spawnSync(command, commandArgs, { cwd, env, stdio: ["ignore", 2, 2] });
+    const [first, rest] = heavy(command, commandArgs, env);
+    const result = spawnSync(first, rest, { cwd, env, stdio: ["ignore", 2, 2] });
     if (result.status !== 0) fail(`${name} failed (exit ${result.status})`);
   });
 }
