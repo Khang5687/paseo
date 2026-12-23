@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactElement } from "react";
 import { Animated, StyleSheet, Text, View } from "react-native";
 import type { ElapsedTextProps } from "./elapsed-text-props";
 import { elapsedSecondDigits, formatElapsedLead, formatElapsedMinutes } from "./model";
@@ -54,15 +54,19 @@ function DigitPlace({
   );
 }
 
-function Seconds({ since, style }: ElapsedTextProps): ReactElement {
+/** The two digits after `lead`, which is the text React has on screen before them. */
+function Seconds({ since, lead, style }: ElapsedTextProps & { lead: string }): ReactElement {
   const [places] = useState(() => {
     const now = elapsedSecondDigits(readTick() - since);
     return { tens: createPlace(now?.tens ?? 0, 6), ones: createPlace(now?.ones ?? 0, 10) };
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const show = () => {
-      const digits = elapsedSecondDigits(readTick() - since);
-      if (!digits) return;
+      const elapsed = readTick() - since;
+      const digits = elapsedSecondDigits(elapsed);
+      // The driver is faster than React's render. When a minute is full the old seconds stay until
+      // the new `lead` is in place, or 17:58:59 reads 17:58:00 first.
+      if (!digits || formatElapsedLead(elapsed) !== lead) return;
       places.tens.show(digits.tens);
       places.ones.show(digits.ones);
     };
@@ -70,7 +74,7 @@ function Seconds({ since, style }: ElapsedTextProps): ReactElement {
     const stop = subscribeSeconds(show);
     show();
     return stop;
-  }, [places, since]);
+  }, [lead, places, since]);
   return (
     <>
       <DigitPlace place={places.tens} style={style} />
@@ -94,7 +98,7 @@ export function ElapsedText({ since, style }: ElapsedTextProps): ReactElement {
       <Text ref={ref} style={style}>
         {lead}
       </Text>
-      {lead.endsWith(":") ? <Seconds since={since} style={style} /> : null}
+      {lead.endsWith(":") ? <Seconds since={since} lead={lead} style={style} /> : null}
     </View>
   );
 }
