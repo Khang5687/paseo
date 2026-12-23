@@ -1,0 +1,8 @@
+{
+  "pr": 436,
+  "title": "perf(app): build closed menus and sheets on their first use",
+  "tests": [
+    "packages/app/src/components/ui/menu/menu-surface-sheet.test.tsx",
+    "packages/app/src/components/adaptive-modal-sheet-lifecycle.test.tsx"
+  ]
+}
