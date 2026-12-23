@@ -1,6 +1,6 @@
 import type { DiffState, OwnedSubscription, SubscriptionObserver } from "@getpaseo/client";
 import { QueryClient, QueryObserver, skipToken } from "@tanstack/react-query";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MutableDaemonConfig, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { deriveCheckoutDiffResult, type CheckoutDiffSnapshot } from "@/git/diff-snapshot";
 import { shareCheckoutDiff } from "@/git/diff-sharing";
@@ -438,14 +438,21 @@ describe("server data push router", () => {
     }
   });
 
-  describe("a diff reopened from a retained panel", () => {
+  describe("the diff the Changes panel shows", () => {
     const serverId = "server-1";
     const cwd = "/repo";
     const queryKey = checkoutDiffQueryKey(serverId, cwd, "uncommitted", undefined, false);
 
-    function diffFile(content: string): DiffFile {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function diffFile(content: string, path = "README.md"): DiffFile {
       return {
-        path: "README.md",
+        path,
         isNew: false,
         isDeleted: false,
         additions: 1,
@@ -462,20 +469,23 @@ describe("server data push router", () => {
       };
     }
 
-    function loadingState(revision: number): DiffState {
+    function loadingState(
+      revision: number,
+      files: DiffFile[] = [],
+      paths = ["README.md"],
+    ): DiffState {
       return {
         phase: "loading",
         revision,
-        entries: [
-          {
-            path: "README.md",
-            oldPath: null,
-            change: "modified",
-            content: "text",
-            additions: 1,
-            deletions: 0,
-          },
-        ],
+        entries: paths.map((path) => ({
+          path,
+          oldPath: null,
+          change: "modified",
+          content: "text",
+          additions: 1,
+          deletions: 0,
+        })),
+        files,
       };
     }
 
@@ -514,6 +524,7 @@ describe("server data push router", () => {
       return {
         hide: () => observer.setOptions(route(false)),
         show: () => observer.setOptions(route(true)),
+        writes: () => queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0,
         // What the Changes pane renders from.
         diff: () =>
           deriveCheckoutDiffResult(
@@ -540,6 +551,7 @@ describe("server data push router", () => {
         expect(fake.subscriptions).toHaveLength(2);
 
         fake.latest().publish(loadingState(1));
+        vi.runAllTimers();
         expect(panel.diff()).toMatchObject({ isLoading: false, entries: null });
         expect(panel.diff().files).toBe(painted);
 
@@ -561,6 +573,7 @@ describe("server data push router", () => {
         panel.hide();
         panel.show();
         fake.latest().publish(loadingState(1));
+        vi.runAllTimers();
         expect(panel.diff().isLoading).toBe(false);
         expect(panel.diff().files).toBe(painted);
 
@@ -580,12 +593,134 @@ describe("server data push router", () => {
         expect(panel.diff().isLoading).toBe(true);
 
         fake.latest().publish(loadingState(1));
-        expect(panel.diff()).toMatchObject({ isLoading: true, files: [] });
+        vi.runAllTimers();
+        expect(panel.diff()).toMatchObject({
+          isLoading: true,
+          files: [{ path: "README.md", additions: 1, isArriving: true }],
+        });
         expect(panel.diff().entries).toHaveLength(1);
 
         fake.latest().publish(readyState(1, [diffFile("first")]));
         expect(panel.diff()).toMatchObject({ isLoading: false, entries: null });
         expect(panel.diff().files).toHaveLength(1);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("lists every file at once and updates the screen once for all that come in one frame", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts", "c.ts"];
+      const [a, b, c] = [diffFile("a", "a.ts"), diffFile("b", "b.ts"), diffFile("c", "c.ts")];
+      try {
+        fake.latest().publish(loadingState(1, [], paths));
+        fake.latest().publish(loadingState(1, [a], paths));
+        fake.latest().publish(loadingState(1, [a, b], paths));
+        vi.runAllTimers();
+        expect(panel.writes()).toBe(1);
+        expect(panel.diff().files).toEqual([
+          a,
+          b,
+          expect.objectContaining({ path: "c.ts", hunks: [], isArriving: true }),
+        ]);
+
+        const [shownA, shownB] = panel.diff().files;
+        fake.latest().publish(readyState(1, [a, b, c]));
+        expect(panel.writes()).toBe(2);
+        expect(panel.diff().isLoading).toBe(false);
+        expect(panel.diff().files[0]).toBe(shownA);
+        expect(panel.diff().files[1]).toBe(shownB);
+        vi.runAllTimers();
+        expect(panel.writes()).toBe(2);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("drops files that wait for the next frame when the load ends or starts over first", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts"];
+      const fresh = diffFile("new", "b.ts");
+      const complete = [diffFile("new", "a.ts"), fresh];
+      try {
+        fake.latest().publish(loadingState(1, [diffFile("old", "a.ts")], paths));
+        fake.latest().publish(loadingState(2, [fresh], paths));
+        vi.runAllTimers();
+        expect(panel.writes()).toBe(1);
+        expect(panel.diff().files).toEqual([
+          expect.objectContaining({ path: "a.ts", hunks: [], isArriving: true }),
+          fresh,
+        ]);
+
+        fake.latest().publish(loadingState(2, complete, paths));
+        fake.latest().publish(readyState(2, complete));
+        vi.runAllTimers();
+        expect(panel.writes()).toBe(2);
+        expect(panel.diff()).toMatchObject({ isLoading: false, files: complete });
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("shows files that arrive while the page is hidden and gets no frames", () => {
+      vi.stubGlobal("requestAnimationFrame", vi.fn());
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const file = diffFile("a", "a.ts");
+      try {
+        fake.latest().publish(loadingState(1, [file], ["a.ts", "b.ts"]));
+        vi.runAllTimers();
+        expect(panel.diff().files[0]).toEqual(file);
+      } finally {
+        panel.unmount();
+        vi.unstubAllGlobals();
+      }
+    });
+
+    it("keeps the files on screen when the load starts over, until it has them again", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts"];
+      try {
+        fake.latest().publish(loadingState(1, [diffFile("old", "a.ts")], paths));
+        vi.runAllTimers();
+        const shown = panel.diff().files;
+
+        fake.latest().publish(loadingState(2, [], paths));
+        vi.runAllTimers();
+        expect(panel.diff().files).toBe(shown);
+        fake.latest().publish(loadingState(2, [diffFile("new", "b.ts")], paths));
+        vi.runAllTimers();
+        expect(panel.diff().files).toBe(shown);
+
+        const next = [diffFile("new", "a.ts"), diffFile("new", "b.ts")];
+        fake.latest().publish(loadingState(2, next, paths));
+        vi.runAllTimers();
+        expect(panel.diff().files).toEqual(next);
+        expect(panel.diff().isLoading).toBe(true);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("shows the error, not files that load for ever, when the stream breaks halfway", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      try {
+        fake.latest().publish(loadingState(1, [diffFile("a", "a.ts")], ["a.ts", "b.ts"]));
+        fake.latest().publish({
+          phase: "error",
+          revision: 1,
+          error: { code: "UNKNOWN", message: "git died" },
+        });
+        vi.runAllTimers();
+        expect(panel.diff()).toMatchObject({
+          isLoading: false,
+          files: [],
+          payloadError: { message: "git died" },
+        });
       } finally {
         panel.unmount();
       }
