@@ -272,3 +272,27 @@ function connect() {
   };
 }
 connect();
+
+/** Which views Reanimated has written to: it writes those again on every React commit. */
+function watchAnimatedViews() {
+  const { runOnUISync } = require("react-native-worklets");
+  require("react-native-reanimated");
+  runOnUISync(() => {
+    "worklet";
+    const write = global._updateProps;
+    global.__animatedViews = new Map();
+    global._updateProps = (operations) => {
+      for (const { shadowNodeWrapper, updates } of operations)
+        global.__animatedViews.set(shadowNodeWrapper, JSON.stringify(updates).slice(0, 160));
+      return write(operations);
+    };
+  });
+}
+if (PROFILE) setTimeout(watchAnimatedViews, 0);
+commands.animatedViews = () => {
+  const { runOnUISync } = require("react-native-worklets");
+  return runOnUISync(() => {
+    "worklet";
+    return [...global.__animatedViews.values()];
+  });
+};

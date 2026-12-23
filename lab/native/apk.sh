@@ -23,9 +23,8 @@ build() {
 build || { sleep 60; build; }
 mkdir -p /tmp/apk
 cp app/build/outputs/apk/release/app-release.apk /tmp/apk/base.apk
-# The same app with Reanimated's settled values handed back to React, for variants named *flag*.
-sed -i 's/"FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS": false/"FORCE_REACT_RENDER_FOR_SETTLED_ANIMATIONS": true/' ../package.json
-build
-cp app/build/outputs/apk/release/app-release.apk /tmp/apk/base-flag.apk
-cmp /tmp/apk/base.apk /tmp/apk/base-flag.apk && { echo "the switch changed nothing"; exit 1; }
+# The native libraries with their names still in them, for the native profile.
+mkdir -p /tmp/apk/symbols
+find app/build/intermediates/merged_native_libs -name '*.so' -path '*x86_64*' -exec cp -n {} /tmp/apk/symbols/ \;
+ls -laS /tmp/apk/symbols | head -20
 ls -la /tmp/apk

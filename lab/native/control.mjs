@@ -1,5 +1,5 @@
 // Lab only. control.mjs <out> <rounds> <variant...>: drives the app on the emulator through driver.js and prints a table.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
@@ -106,6 +106,41 @@ async function sampled(variant, part, run) {
   adb("pull", `${FILES}/profile.json`, `${out}/${variant}-${part}.cpuprofile`);
 }
 
+const NDK = execFileSync("bash", ["-c", 'ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1'], {
+  encoding: "utf8",
+}).trim();
+/** Samples the native code of the JS thread while `run` goes, into <variant>-<part>.folded.txt. */
+async function sampledNative(variant, part, run) {
+  const tool = "/data/local/tmp/simpleperf";
+  adb("push", `${NDK}/simpleperf/bin/android/x86_64/simpleperf`, tool);
+  shell(`chmod 755 ${tool}`);
+  const pid = shell(`pidof ${APP}`).trim();
+  const tid = shell(`grep -l mqt_v_js /proc/${pid}/task/*/comm`).trim().split("/")[4];
+  const data = `/data/local/tmp/${part}.data`;
+  const recording = spawn(
+    "adb",
+    ["shell", `${tool} record -t ${tid} -e cpu-clock -f 1000 --call-graph dwarf --duration 12 -o ${data}`],
+    { stdio: "inherit" },
+  );
+  const ended = new Promise((resolve) => recording.on("exit", resolve));
+  await sleep(2500);
+  await run();
+  await ended;
+  const local = `${out}/${variant}-${part}.data`;
+  adb("pull", data, local);
+  const symbols = `/tmp/symbols-${variant}-${part}`;
+  execFileSync("mkdir", ["-p", symbols]);
+  const python = (script, ...args) =>
+    execFileSync("python3", [`${NDK}/simpleperf/${script}`, "-i", local, ...args], {
+      cwd: symbols,
+      encoding: "utf8",
+      maxBuffer: 1 << 29,
+    });
+  python("binary_cache_builder.py", "-lib", "/tmp/apk/symbols");
+  const folded = python("stackcollapse.py", "--symfs", `${symbols}/binary_cache`);
+  writeFileSync(`${out}/${variant}-${part}.folded.txt`, folded);
+}
+
 async function session(variant, count) {
   adb("install", "-r", "-g", `/tmp/apk/${variant}.apk`);
   shell(`pm clear ${APP}`);
@@ -185,6 +220,22 @@ async function session(variant, count) {
       const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
       const fresh = rows.filter((id) => !opened.includes(id) && id !== home.workspaceId).at(5);
       await sampled(variant, "open-short", () =>
+        ask("measure", {
+          testID: `sidebar-workspace-row-${serverId}:${fresh}`,
+          until: deck(fresh),
+          count: false,
+        }),
+      );
+    });
+  if (count)
+    await attempt(variant, "open-native", async () => {
+      const views = await ask("animatedViews");
+      writeFileSync(`${out}/${variant}-animated-views.json`, JSON.stringify(views, null, 1));
+      console.log(variant, "views Reanimated wrote to", views.length);
+      await drawer();
+      const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+      const fresh = rows.filter((id) => !opened.includes(id) && id !== home.workspaceId).at(7);
+      await sampledNative(variant, "open-native", () =>
         ask("measure", {
           testID: `sidebar-workspace-row-${serverId}:${fresh}`,
           until: deck(fresh),

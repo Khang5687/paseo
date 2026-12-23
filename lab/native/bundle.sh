@@ -29,8 +29,7 @@ for pair in $VARIANTS; do
     gzip -c "/tmp/bundle/$name/index.js.map" > "/tmp/out/$name.metro.map.gz"
     gzip -c "/tmp/bundle/$name/assets/index.android.bundle.map" > "/tmp/out/$name.hermes.map.gz"
   fi
-  apk=base; if [[ $name == *flag* ]]; then apk=base-flag; fi
-  cp "/tmp/apk/$apk.apk" "/tmp/bundle/$name/raw.apk"
+  cp /tmp/apk/base.apk "/tmp/bundle/$name/raw.apk"
   (cd "/tmp/bundle/$name" && zip -q -0 raw.apk assets/index.android.bundle)
   "$tools/zipalign" -f -p 4 "/tmp/bundle/$name/raw.apk" "/tmp/apk/$name.apk"
   "$tools/apksigner" sign --ks /tmp/lab.keystore --ks-pass pass:android "/tmp/apk/$name.apk"
