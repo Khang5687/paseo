@@ -440,6 +440,24 @@ async function session(variant, count) {
       record(variant, "memory", { memory: memory() });
     }
   });
+  if (process.env.LABEL.includes("film")) {
+    // What he sees while a chat opens: one film per chat, no timing.
+    await attempt(variant, "film", async () => {
+      await drawer();
+      const known = new Set(chats.map((chat) => chat.workspaceId));
+      const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+      const targets = rows.filter((id) => known.has(id) && !opened.includes(id) && id !== home.workspaceId).slice(0, 3);
+      for (const [index, workspaceId] of targets.entries()) {
+        if (index > 0) await drawer();
+        const film = spawn("adb", ["shell", "screenrecord", "--time-limit", "7", "/sdcard/film.mp4"]);
+        const ended = new Promise((resolve) => film.on("exit", resolve));
+        await sleep(1500);
+        await measured(variant, "filmed", { ...opening(workspaceId), until: deck(workspaceId), count });
+        await ended;
+        adb("pull", "/sdcard/film.mp4", `${out}/${variant}-film-${index}-${Date.now()}.mp4`);
+      }
+    });
+  }
   await attempt(variant, "switch-back", async () => {
     for (const workspaceId of [opened.at(-2), opened.at(-1), opened.at(-2)]) {
       await drawer();
