@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import type { TurnFailure } from "@/types/turn-failure";
@@ -30,7 +31,8 @@ export function TurnFailureRow({
   const { t } = useTranslation();
   const { retry, isSending } = useTurnRetry({ serverId, agentId, failureId: itemId });
   const [isOpen, setIsOpen] = useState(false);
-  const toggle = useCallback(() => setIsOpen((open) => !open), []);
+  const hold = useDisclosureHold();
+  const toggle = useCallback(() => hold(() => setIsOpen((open) => !open)), [hold]);
   return (
     <View style={styles.container}>
       <Alert
