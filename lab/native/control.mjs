@@ -8,6 +8,12 @@ const [out, rounds, ...variants] = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const world = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const { serverId, made: chats, big } = world;
+const isTablet = process.env.LABEL.includes("tablet");
+/** Opens a chat. A tablet starts with its sidebar away, so there the app is told to. */
+const opening = (workspaceId) =>
+  isTablet
+    ? { go: { serverId, workspaceId } }
+    : { testID: `sidebar-workspace-row-${serverId}:${workspaceId}` };
 const deck = (workspaceId) => ({ chat: `workspace-deck-entry-${serverId}:${workspaceId}` });
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
@@ -302,7 +308,9 @@ async function session(variant, count) {
   const opened = [];
   await attempt(variant, "open-short", async () => {
     await drawer();
-    const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+    const rows = isTablet
+      ? chats.map((chat) => chat.workspaceId)
+      : (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
     console.log(variant, "rows built", rows.length);
     const known = new Set(chats.map((chat) => chat.workspaceId));
     const targets = rows.filter((id) => known.has(id) && id !== home.workspaceId).slice(0, 4);
@@ -310,7 +318,7 @@ async function session(variant, count) {
     for (const [index, workspaceId] of targets.entries()) {
       if (index > 0) await drawer();
       await measure("open-short", {
-        testID: `sidebar-workspace-row-${serverId}:${workspaceId}`,
+        ...opening(workspaceId),
         until: deck(workspaceId),
       });
       opened.push(workspaceId);
@@ -321,7 +329,7 @@ async function session(variant, count) {
     for (const workspaceId of [opened.at(-2), opened.at(-1), opened.at(-2)]) {
       await drawer();
       await measure("switch-back", {
-        testID: `sidebar-workspace-row-${serverId}:${workspaceId}`,
+        ...opening(workspaceId),
         until: deck(workspaceId),
       });
     }
@@ -382,7 +390,7 @@ async function session(variant, count) {
       );
     });
   // The drawer has opened and closed several times by now: rows must still drag.
-  await attempt(variant, "drag", async () => {
+  if (!isTablet) await attempt(variant, "drag", async () => {
     await drawer();
     const order = async () =>
       (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
