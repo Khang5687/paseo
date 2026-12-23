@@ -1,0 +1,27 @@
+{
+  "pr": 485,
+  "title": "feat(app): every stop, removal and restart says what it does first, and Undo brings it all back",
+  "tests": [
+    "packages/app/src/client-slash-commands/archive-chat.test.ts",
+    "packages/app/src/components/rewind/use-rewind-agent-mutation.test.tsx",
+    "packages/app/src/components/rewind/use-rewind-capabilities.test.ts",
+    "packages/app/src/screens/settings/daemon-restart-confirm.test.ts",
+    "packages/app/src/screens/settings/host-restarting.test.ts",
+    "packages/app/src/screens/workspace/workspace-tab-menu.test.ts",
+    "packages/app/src/subagents/detach-subagent.test.ts",
+    "packages/app/src/subagents/use-detach-subagent.test.tsx",
+    "packages/app/src/workspace-tabs/close/internal/command.test.ts",
+    "packages/app/src/workspace/archive-undo/internal/undo-window.test.ts",
+    "packages/server/src/server/agent/lifecycle-command.test.ts",
+    "packages/server/src/server/agent/restart-recovery/index.test.ts",
+    "packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-message-rewind.spec.ts",
+    "packages/app/e2e/browser/destructive-confirmations.spec.ts",
+    "packages/app/e2e/browser/provider-switching.spec.ts",
+    "packages/app/e2e/browser/rewind-menu.ui-contract.spec.ts",
+    "packages/app/e2e/browser/subagent-detach.spec.ts",
+    "packages/app/e2e/browser/workspace-archive-undo.spec.ts"
+  ]
+}
