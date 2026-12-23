@@ -235,7 +235,8 @@ jobs:
           mkdir "$js/files"
           zstd -q -d -c "$js/js.tar.zst" | tar -xf - -C "$js/files"
           app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
-          test ! -e "$app/main.jsbundle" && test ! -e "$app/assets"
+          test ! -e "$app/main.jsbundle"
+          test ! -e "$app/assets"
           cp "$js/files/bundle.hbc" "$app/main.jsbundle"
           # The folder is the app's own root: it holds the app's `assets/`.
           cp -R "$js/files/assets/assets" "$app/assets"
