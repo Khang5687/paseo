@@ -64,6 +64,7 @@ function createRepo(t) {
   write(main, "package-lock.json", "{}");
   write(main, "patches/a.patch", "");
   write(main, "scripts/postinstall-patches.mjs", "");
+  write(main, "packages/protocol/package.json", JSON.stringify({ name: "@x/protocol" }));
   write(main, "packages/protocol/src/index.ts", "export const a = 1;\n");
   write(main, ".gitignore", "node_modules/\ndist/\n.dev/\n");
   git(main, "add", ".");
@@ -142,8 +143,13 @@ test("a new worktree starts at the base when its spare is behind, and two adds g
   const { home, main, git, write, worktree } = createRepo(t);
   const setBase = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
   setBase();
+  assert.ok(worktree("spare").ok);
+  const scriptsFile = path.join(home, ".paseo-spare-upstream-main", SCRIPTS_FILE);
+  mkdirSync(path.dirname(scriptsFile), { recursive: true });
+  writeFileSync(scriptsFile, "older scripts");
   const spares = worktree("spare");
   assert.ok(spares.ok, spares.output);
+  assert.notEqual(readFileSync(scriptsFile, "utf8"), "older scripts");
   write(main, "readme.md", "newer\n");
   git(main, "add", ".");
   git(main, "commit", "-qm", "newer");
@@ -254,10 +260,15 @@ test("the typecheck state comes from a checkout with the same scripts, a killed 
   assert.match(copyTypecheckState(main, target), /none to copy/);
   write(path.join(home, "same"), state, "same");
   write(path.join(home, "same"), SCRIPTS_FILE, typecheckScripts(scripts));
+  // What older scripts saved there goes.
+  write(target, state, "older");
+  write(target, "packages/protocol/.dev/typecheck/older.json", "older");
   const { pid } = spawnSync("true");
   write(path.join(home, "same"), ".dev/typecheck/lock", String(pid));
   assert.equal(copyTypecheckState(main, target), "from same");
   assert.equal(readFileSync(path.join(target, state), "utf8"), "same");
+  assert.deepEqual(readdirSync(path.dirname(path.join(target, state))), ["state.json"]);
+  assert.equal(readFileSync(path.join(target, SCRIPTS_FILE), "utf8"), typecheckScripts(scripts));
 });
 
 test("a worktree with work that exists nowhere else is not removed", (t) => {

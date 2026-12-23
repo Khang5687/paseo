@@ -267,12 +267,16 @@ export function copyTypecheckState(root, worktree) {
     }))
     .sort((a, b) => b.dirs.length - a.dirs.length || a.distance - b.distance)[0];
   if (!closest) return "none to copy: the first typecheck is a full one";
+  for (const dir of closest.dirs)
+    rmSync(path.join(worktree, dir), { recursive: true, force: true });
   copyTree(closest.checkout, worktree, closest.dirs);
   if (busy(closest.checkout)) {
     // A check started there while we copied.
     for (const dir of closest.dirs) rmSync(path.join(worktree, dir), { recursive: true });
     return `${closest.checkout} was busy: the first typecheck is a full one`;
   }
+  mkdirSync(path.join(worktree, TYPECHECK_STATE), { recursive: true });
+  writeFileSync(path.join(worktree, SCRIPTS_FILE), wanted);
   return `from ${path.basename(closest.checkout)}`;
 }
 
@@ -365,6 +369,13 @@ function makeSpares(root) {
   const isOld = ({ base, dir }) =>
     !existsSync(path.join(dir, SPARE_READY)) ||
     git(dir, "rev-parse", "HEAD") !== git(root, "rev-parse", base);
+  // The first check in a worktree could not use what other versions of the scripts saved.
+  const scripts = typecheckScripts(import.meta.dirname);
+  for (const { dir } of spares) {
+    if (readStamp(path.join(dir, SCRIPTS_FILE)) !== scripts) {
+      rmSync(path.join(dir, SPARE_READY), { force: true });
+    }
+  }
   // A base can move, and an `add` can take a spare, while this runs.
   for (let next = spares.find(isOld); next; next = spares.find(isOld)) refresh(root, next);
   release();

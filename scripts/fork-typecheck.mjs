@@ -32,7 +32,7 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
+import { acquireLock, gitRoot, readStamp } from "./fork-build-lib.mjs";
 import { installInputs } from "./fork-typecheck-installs.mjs";
 import {
   contentId,
@@ -527,7 +527,7 @@ async function main() {
   const listing = visibleFiles(root);
   const packages = loadPackages(root);
   if (!options.force) {
-    if (packages.every((pkg) => !existsSync(path.join(root, pkg.dir, STATE_DIR)))) {
+    if (readStamp(path.join(root, SCRIPTS_FILE)) !== typecheckScripts(import.meta.dirname)) {
       const { copyTypecheckState } = await import("./fork-worktree.mjs");
       console.log(`first check here, saved state: ${copyTypecheckState(root, root)}`);
     }
