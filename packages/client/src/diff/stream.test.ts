@@ -122,3 +122,55 @@ test("unchanged entries retain hunks, omissions override cache, removed paths di
   stream.receive(end(3));
   expect(states.at(-1)).toMatchObject({ phase: "ready", files: [] });
 });
+test("a first-screen stream keeps a file until it changes, and stays a load that is not done", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state), true);
+  const other = { ...entry, path: "b.ts", body: false };
+  stream.receive({ ...begin(1), entries: [entry, other] });
+  stream.receive(bodies(1, "a.ts"));
+  stream.receive(end(1));
+  expect(states.at(-1)).toMatchObject({ phase: "loading", files: [{ path: "a.ts" }] });
+
+  const longer = { ...other, additions: 5 };
+  stream.receive({ ...begin(2, 1), entries: [{ ...entry, body: false }, longer] });
+  stream.receive(end(2));
+  expect(states.at(-1)).toMatchObject({
+    phase: "loading",
+    entries: [{ path: "a.ts" }, { path: "b.ts", additions: 5 }],
+    files: [{ path: "a.ts" }],
+  });
+
+  stream.receive({ ...begin(3, 2), entries: [entry, longer] });
+  expect(states.at(-1)).toMatchObject({ phase: "loading", files: [] });
+  stream.receive(bodies(3, "a.ts"));
+  expect(states.at(-1)).toMatchObject({ phase: "loading", files: [{ path: "a.ts" }] });
+});
+test("a first-screen stream takes back the lines of a revision that never ended", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state), true);
+  const line = (content: string) => ({
+    oldStart: 1,
+    oldCount: 0,
+    newStart: 1,
+    newCount: 1,
+    lines: [{ type: "add" as const, content }],
+  });
+  const lines = (revision: number, content: string): DiffFrame => ({
+    opcode: DiffOpcode.Bodies,
+    slot: 0,
+    revision,
+    files: [{ path: "a.ts", hunks: [line(content)] }],
+  });
+  stream.receive(begin(1));
+  stream.receive(lines(1, "before"));
+  stream.receive(end(1));
+  // An edit arrives, and is undone before its revision ends: the host sends the file no third time.
+  stream.receive(begin(2, 1));
+  stream.receive(lines(2, "edit"));
+  stream.receive({ ...begin(3, 1), entries: [{ ...entry, body: false }] });
+  stream.receive(end(3));
+  expect(states.at(-1)).toMatchObject({
+    phase: "loading",
+    files: [{ path: "a.ts", hunks: [line("before")] }],
+  });
+});

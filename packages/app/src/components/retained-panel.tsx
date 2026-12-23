@@ -2,9 +2,17 @@ import React, { createContext, memo, type ReactNode, useContext } from "react";
 import { StyleSheet, View, type StyleProp, type ViewStyle } from "react-native";
 
 export const RetainedPanelActiveContext = createContext(true);
+const RetainedPanelReachContext = createContext(true);
 
 export function useRetainedPanelActive(): boolean {
   return useContext(RetainedPanelActiveContext);
+}
+
+/** Hidden, but on screen as soon as the drawer around it opens. */
+export function useRetainedPanelOpensNext(): boolean {
+  const reach = useContext(RetainedPanelReachContext);
+  const active = useContext(RetainedPanelActiveContext);
+  return reach && !active;
 }
 
 interface RetainedPanelProps {
@@ -16,15 +24,24 @@ interface RetainedPanelProps {
 
 interface RetainedPanelActivityProps {
   active: boolean;
+  /** A closed drawer: what is hidden in it is on screen as soon as it opens. */
+  opensNext?: boolean;
   children: ReactNode;
 }
 
-export function RetainedPanelActivity({ active, children }: RetainedPanelActivityProps) {
+export function RetainedPanelActivity({
+  active,
+  opensNext = false,
+  children,
+}: RetainedPanelActivityProps) {
   const parentActive = useRetainedPanelActive();
+  const parentReach = useContext(RetainedPanelReachContext);
   return (
-    <RetainedPanelActiveContext value={parentActive && active}>
-      {children}
-    </RetainedPanelActiveContext>
+    <RetainedPanelReachContext value={parentReach && (active || opensNext)}>
+      <RetainedPanelActiveContext value={parentActive && active}>
+        {children}
+      </RetainedPanelActiveContext>
+    </RetainedPanelReachContext>
   );
 }
 
