@@ -1,6 +1,6 @@
 // Lab only. control.mjs <out> <rounds> <variant...>: drives the app on the emulator through driver.js and prints a table.
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -513,9 +513,42 @@ async function session(variant, count) {
       ["just-now", longer("mod0.ts"), 100],
       ["quiet", null, 3000],
     ];
-    for (const [name, change, ahead] of cases)
+    const root = src.replace("/src/", "");
+    const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+    const shortFiles = (count) => () => {
+      const files = Array.from({ length: count }, (_, n) => `${src}a${10 + n}.ts`);
+      for (const file of files)
+        writeFileSync(file, "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n");
+      return () => files.forEach((file) => rmSync(file));
+    };
+    // The first screen holds more than one file, or the project has no remote.
+    if (process.env.LABEL.includes("short"))
+      cases.splice(
+        0,
+        cases.length,
+        ["one-short", null, 3000, shortFiles(1)],
+        ["all-short", null, 3000, shortFiles(12)],
+        [
+          "no-remote",
+          null,
+          3000,
+          () => {
+            const url = git("remote", "get-url", "origin");
+            git("remote", "remove", "origin");
+            return () => {
+              git("remote", "add", "origin", url);
+              git("fetch", "--quiet", "origin");
+            };
+          },
+        ],
+        ["quiet", null, 3000],
+      );
+    for (const [name, change, ahead, prepare] of cases)
       for (let time = 0; time < 2; time += 1)
         await attempt(variant, `changes-${name}`, async () => {
+          const restore = prepare?.();
+          // The host waits a second after a change before it looks.
+          if (prepare) await sleep(4000);
           await launch();
           await sleep(9000);
           const film = spawn("adb", [
@@ -538,7 +571,9 @@ async function session(variant, count) {
             `${out}/${variant}.${name}-film-changes-${Date.now()}.mp4`,
           );
           made?.undo();
+          restore?.();
         });
+    if (process.env.LABEL.includes("short")) return;
     // Fingers from 1 to 3 s after a chat opens, which is when the first file is fetched and drawn.
     for (let time = 0; time < 4; time += 1)
       await attempt(variant, "scroll-after-open", async () => {
