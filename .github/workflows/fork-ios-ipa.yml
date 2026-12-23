@@ -35,6 +35,11 @@ on:
         required: false
         type: boolean
         default: false
+      tries:
+        description: "How often this build already gave up waiting for a Mac"
+        required: false
+        type: number
+        default: 0
 
 # One at a time; a newer dispatch waits, and GitHub keeps only the newest waiting one.
 concurrency:
@@ -79,6 +84,38 @@ jobs:
       sha: ${{ inputs.sha }}
       build: ${{ inputs.build || github.run_id }}
       apps: '["ios"]'
+
+  # When GitHub has no Mac at once it looks again only every 5 minutes, and after 15 it gives up and
+  # the build has failed. A new run had one within seconds.
+  again:
+    needs: plan
+    if: needs.plan.outputs.build == 'true' && inputs.tries < 6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start again when there is no Mac
+        run: |
+          sleep 90
+          runs="repos/$GITHUB_REPOSITORY/actions"
+          mac="$(gh api "$runs/runs/$GITHUB_RUN_ID/jobs" --jq '.jobs[] | select(.name == "ipa").status')"
+          echo "the Mac job is $mac"
+          if [ "$mac" != queued ]; then exit 0; fi
+          # A newer build that waits for this one starts when this one stops, and has this commit too.
+          newer="$(gh api "$runs/workflows/fork-ios-ipa.yml/runs?status=pending" --jq .total_count)"
+          if [ "$newer" = 0 ]; then
+            gh workflow run fork-ios-ipa.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+              -f sha="$SHA" -f build="$BUILD" -f force="$FORCE" -f ahead="$AHEAD" -f tries="$((TRIES + 1))"
+          fi
+          gh run cancel "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          BUILD: ${{ inputs.build }}
+          FORCE: ${{ inputs.force }}
+          AHEAD: ${{ inputs.ahead }}
+          TRIES: ${{ inputs.tries }}
 
   ipa:
     needs: plan

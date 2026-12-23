@@ -171,14 +171,9 @@ jobs:
         if: matrix.app == 'apk'
         run: |
           ccache --show-stats
-          # Without its stamp the next job builds the workspace packages, whose output is not kept.
-          rm -f node_modules/.fork-packages-stamp
-          shopt -s nullglob
-          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper} \
-            node_modules packages/*/node_modules packages/app/android \
-            packages/{app/modules/,}*/android/{build,.cxx} \
-            packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/grammars,cpp/highlight/vendor/tree-sitter}
-          df -h /
+          # Not the build folders: with them Gradle runs 64 tasks instead of 1,080, and yet the app is
+          # there no sooner. R8 and the checks run either way, and 4.5 GB take longer to fetch.
+          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper}
       - uses: actions/upload-artifact@v4
         if: matrix.app == 'apk'
         with:

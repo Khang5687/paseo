@@ -53,7 +53,7 @@ export function trackedIn(folders, cwd = process.cwd()) {
   return listed.split("\0").filter(Boolean);
 }
 
-// Travels in node_modules, which both phone apps keep.
+// Travels in node_modules, which the iPhone build keeps.
 const SOURCES = "node_modules/.fork-kept-sources.json";
 
 /** The files under packages/ git tracks, with the id of their content. */
