@@ -986,11 +986,7 @@ function createToolCatalog(
     if (subscriptions.isSubscribed(key)) return undefined;
     await subscriptions.subscribe({
       ...key,
-      initiallyActive: target.initiallyActive,
-      awaitingInitialRun: false,
-      ...(target.initialSettledTurnId !== undefined
-        ? { initialSettledTurnId: target.initialSettledTurnId }
-        : {}),
+      initialState: target.initialState,
     });
     return {
       async rollback() {

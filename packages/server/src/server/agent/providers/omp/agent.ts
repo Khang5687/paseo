@@ -3736,14 +3736,16 @@ export class OmpAgentClient implements AgentClient {
     if (!sourceFile) {
       throw new Error("OMP fork requires a native session file handle");
     }
-    const { cwd, config } = buildResumeConfig(
-      parsePersistenceMetadata(handle.metadata),
-      undefined,
-      this.provider,
-    );
+    const config = resolveResumeSessionConfig({
+      provider: this.provider,
+      metadata: parsePersistenceMetadata(handle.metadata),
+      overrides: undefined,
+      authoritativeConfig: false,
+      fallbackCwd: process.cwd(),
+    });
     const launchMode = this.resolveLaunchMode(OMP_READ_ONLY_MODE_ID, config.providerOptions);
     const runtimeSession = await this.resolveRuntime(config.providerOptions).startSession({
-      cwd,
+      cwd: config.cwd,
       protocolMode: "rpc-ui",
       modeId: launchMode.modeId,
       extraArgs: [

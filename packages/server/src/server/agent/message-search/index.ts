@@ -75,6 +75,7 @@ export interface MessageSearchDeps {
     | "getAgent"
     | "closeAgent"
     | "ensureAgentInitialized"
+    | "isAgentInitializing"
     | "loadAgentFromRecord"
     | "getRegisteredProviderIds"
     | "resumeAgentFromPersistence"
