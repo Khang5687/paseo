@@ -70,7 +70,16 @@ export class HiddenChatWaits {
   }
 }
 
-const INBOUND_AGENT_KEYS = ["agentId", "parentAgentId", "subagentId", "targetAgentId"] as const;
+// The last two say who sends. Nothing on such a socket proves it is that chat, so a hidden chat
+// sends and asks with its agent tools, which the daemon ties to the chat.
+const INBOUND_AGENT_KEYS = [
+  "agentId",
+  "parentAgentId",
+  "subagentId",
+  "targetAgentId",
+  "sourceAgentId",
+  "askerAgentId",
+] as const;
 
 /** The hidden chat an agent-facing request names, if any; the request then answers "not found". */
 export function hiddenAgentInRequest(msg: SessionInboundMessage, view: AgentView): string | null {

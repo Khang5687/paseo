@@ -1791,7 +1791,7 @@ async function assemblePaseoDaemon({
     if (!wsServer) return;
     await wsServer.toolHosts(OWNER_PERMISSIONS).use(ref.serverId, (client) =>
       client.askAgent(ref.agentId, "", {
-        askerAgentId: ref.askerId,
+        askerAgentId: ref.askerIdThere,
         threadId: ref.threadId,
         threadAction: "close",
       }),

@@ -169,7 +169,11 @@ import {
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { TOOL_COMPACTORS, ToolDetailInputSchema, isFullDetail } from "./paseo-tool-compaction.js";
-import { createAgentView, scrubHiddenAgents } from "../../hidden-chats/agent-view.js";
+import {
+  createAgentView,
+  hiddenAskerAlias,
+  scrubHiddenAgents,
+} from "../../hidden-chats/agent-view.js";
 
 /** Fork (docs/hidden-chats.md): a hidden chat's answer to a visible chat's prompt. */
 const OWNER_ONLY_ANSWER = "Only the owner can answer this";
@@ -1045,7 +1049,8 @@ function createToolCatalog(
         subscriberAgentId: callerAgentId,
         targetAgentId,
         targetServerId: destination,
-        boundToParent: !detached,
+        // Fork (docs/hidden-chats.md): a hidden caller's create carries no parent link there.
+        boundToParent: !detached && !callerIsHidden(),
         initiallyActive: hasInitialPrompt,
         awaitingInitialRun: hasInitialPrompt,
       });
@@ -1084,6 +1089,7 @@ function createToolCatalog(
     options.askThreads?.().trackRemoteThread(
       {
         askerId: callerAgentId,
+        askerIdThere: callerIsHidden() ? hiddenAskerAlias(callerAgentId) : callerAgentId,
         serverId: destination,
         agentId: input.agentId as string,
         threadId,
@@ -4889,6 +4895,7 @@ function createToolCatalog(
         cursor,
         askerId: callerAgentId,
         askedBy: callerTitle(),
+        hideAsker: callerIsHidden(),
         signal: context.signal,
       });
       return {

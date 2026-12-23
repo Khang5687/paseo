@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   getParentAgentIdFromLabels,
   PARENT_AGENT_ID_LABEL,
@@ -38,6 +39,15 @@ export function createAgentView(
       );
     },
   };
+}
+
+/**
+ * What another host calls a hidden chat that asks an agent there (ask_agent). That host keeps the
+ * thread under a caller id, so the name must stay the same between asks, and it must not lead back
+ * to the chat.
+ */
+export function hiddenAskerAlias(agentId: string): string {
+  return createHash("sha256").update(`hidden-asker:${agentId}`).digest("hex").slice(0, 32);
 }
 
 /** Labels as an agent sees them: a hidden parent's link is cut. */

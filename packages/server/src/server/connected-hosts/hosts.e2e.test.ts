@@ -2299,7 +2299,12 @@ test(
   { timeout: 30000 },
   async () => {
     const prompts: string[] = [];
-    const a = await daemon();
+    const promptsOnA: string[] = [];
+    const a = await daemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => promptsOnA.push(JSON.stringify(prompt)),
+      }),
+    });
     const b = await daemon({
       agentClients: createTestAgentClients({
         onStartTurn: (prompt) => prompts.push(JSON.stringify(prompt)),
@@ -2345,7 +2350,27 @@ test(
         ownerRelay: {},
       },
     ]);
-    const onB = [...prompts, JSON.stringify(await received())].join("\n");
+    // An agent it starts there carries no link to it, and still reports back to it.
+    const created = await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        serverId: bId,
+        workspaceId: (await destination.client.fetchAgent(recipient.id))!.agent.workspaceId,
+        provider: "claude/claude-test",
+        title: "Helper",
+        initialPrompt: "Look around",
+        settings: { modeId: "full-access" },
+      },
+    });
+    expect(created.isError, JSON.stringify(created)).not.toBe(true);
+    const childId = (created.structuredContent as { agentId: string }).agentId;
+    await expect
+      .poll(() => promptsOnA.join(), { timeout: 10000 })
+      .toContain(`Agent ${childId} (Helper) finished.`);
+    const child = (await destination.client.fetchAgent(childId))!.agent;
+    expect(child.title).toBe("Helper");
+
+    const onB = [...prompts, JSON.stringify([await received(), child])].join("\n");
     expect(onB).not.toContain(sender.id);
     expect(onB).not.toContain("Coach Marvin");
 

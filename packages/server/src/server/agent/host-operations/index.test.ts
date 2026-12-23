@@ -493,6 +493,33 @@ test("a hidden caller's message to a host that cannot take owner relays is refus
   expect(sent).toEqual([]);
 });
 
+test("a hidden caller's ask keeps one thread on the other host, which hears neither its title nor its id", async () => {
+  const { client, socket } = await askHost({ agentAsk: true, agentAskThreads: true });
+  const resolver = createHostResolver({
+    serverId: "origin",
+    callerAgentId: "caller-1",
+    callerIsHidden: () => true,
+    callerTitle: () => "Coach Marvin",
+    caller: () => null,
+    local: {} as HostOperations,
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use: (_serverId, action) => action(client),
+    }),
+  });
+  const ask = (question: string) =>
+    resolver.use("srv_ask", (host) => host.askAgent({ agentId: "agent-9", question }, {} as never));
+
+  await ask("Why?");
+  await ask("And then?");
+
+  expect(socket.asks).toHaveLength(2);
+  expect(socket.asks[0]!.askerAgentId).toBeTruthy();
+  expect(socket.asks[1]!.askerAgentId).toBe(socket.asks[0]!.askerAgentId);
+  expect(JSON.stringify(socket.asks)).not.toContain("caller-1");
+  expect(JSON.stringify(socket.asks)).not.toContain("Coach Marvin");
+});
+
 const createArgs = {
   workspaceId: workspace.id,
   provider: "codex/gpt-5.4",
