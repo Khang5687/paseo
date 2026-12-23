@@ -1,5 +1,0 @@
-{
-  "pr": 449,
-  "title": "Agents' loop: a waiting spare holds up no new worktree, quick typecheck forgets nothing",
-  "tests": ["scripts/fork-typecheck.test.mjs", "scripts/fork-worktree.test.mjs"]
-}
