@@ -1,0 +1,5 @@
+{
+  "pr": 442,
+  "title": "perf(client): build a smaller curve table for the device key",
+  "tests": ["packages/client/src/device-auth.test.ts"]
+}
