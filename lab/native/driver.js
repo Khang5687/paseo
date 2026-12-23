@@ -482,6 +482,61 @@ commands.expect = ({ chat, agentId, ids = [], wanted }) =>
       resolve(found);
     }, 25_000);
   });
+/** Opens a chat, then notes every change of: the chat in front, its text box, what covers it, the focus, the finger. */
+commands.tapTrace = async ({ chat, go, testID, ms }) => {
+  const { TextInput } = require("react-native");
+  const { subscribeNativeUserActivity } = require("./hooks/native-user-activity");
+  const start = Date.now();
+  const log = [];
+  const at = () => Date.now() - start;
+  let boxes = 0;
+  const known = new Map();
+  const read = () => {
+    const panel = inTree((node) => testIdOf(node) === chat && node.memoizedProps.active === true);
+    const root =
+      panel?.child && walk(panel.child, (node) => testIdOf(node) === "message-input-root");
+    // The native text box itself: a new one means a finger on the old one is lost.
+    const box =
+      root &&
+      walk(root.child, (node) => node.tag === 5 && /TextInput/.test(String(node.type)))?.stateNode
+        .canonical?.publicInstance;
+    if (box && !known.has(box)) known.set(box, (boxes += 1));
+    const covers = panel?.child
+      ? [
+          "agent-loading",
+          "agent-initial-fill",
+          "agent-history-overlay",
+          "workspace-loading",
+        ].filter((id) => walk(panel.child, (node) => testIdOf(node) === id))
+      : [];
+    const focused = TextInput.State.currentlyFocusedInput();
+    let focus = "none";
+    if (focused) focus = known.has(focused) ? `box ${known.get(focused)}` : "another box";
+    return JSON.stringify({
+      inFront: Boolean(panel),
+      box: box ? known.get(box) : 0,
+      messages: Boolean(panel && hasMessage(panel)),
+      covers: isSwitchCoverUp() ? [...covers, "switch"] : covers,
+      focus,
+    });
+  };
+  const stop = subscribeNativeUserActivity(() => log.push([at(), "finger"]));
+  if (go) commands.go(go);
+  else press(testID);
+  let last = "";
+  let lastFrame = performance.now();
+  while (at() < ms) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    const now = performance.now();
+    if (now - lastFrame > 100) log.push([at(), `busy ${Math.round(now - lastFrame)}`]);
+    lastFrame = now;
+    const next = read();
+    if (next !== last) log.push([at(), JSON.parse(next)]);
+    last = next;
+  }
+  stop();
+  return { start, log };
+};
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
 const loaded = performance.now();

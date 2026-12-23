@@ -166,6 +166,66 @@ async function sampledNative(variant, part, run, thread = "mqt_v_js") {
  * the first time is Android building its drawing programs. A phone keeps those on disk; this emulator's GL cannot, its
  * Vulkan can.
  */
+/** The finger on the text box at set times after a chat is opened. */
+async function tapSession(variant, drawer) {
+  shell("settings put system show_touches 1");
+  const home = chats[3];
+  let unopened = 60;
+  const tapAfter = (part, chat, delay, how) =>
+    attempt(variant, part, async () => {
+      if (how === "row") await drawer();
+      const recording = spawn("adb", [
+        "shell",
+        "screenrecord",
+        "--time-limit",
+        "6",
+        "/sdcard/tap.mp4",
+      ]);
+      const ended = new Promise((resolve) => recording.on("exit", resolve));
+      await sleep(1000);
+      shell("logcat -c");
+      const { workspaceId } = chat;
+      const traced = ask("tapTrace", {
+        ...deck(workspaceId),
+        ...(how === "row" ? opening(workspaceId) : { go: { serverId, workspaceId } }),
+        ms: 4000,
+      });
+      await sleep(delay);
+      const [before, after] = shell("date +%s%3N; input tap 280 1070; date +%s%3N")
+        .trim()
+        .split(/\s+/)
+        .map(Number);
+      const { start, log } = await traced;
+      const isKeyboardUp = shell("dumpsys input_method").includes("mInputShown=true");
+      const keyboard = shell("logcat -d -s ImeTracker:I ReactNativeJS:V").split("\n").slice(-12);
+      await ended;
+      const film = `${out}/${variant}-${part}-${delay}-${isKeyboardUp ? "ok" : "MISSED"}-${Date.now()}.mp4`;
+      adb("pull", "/sdcard/tap.mp4", film);
+      record(variant, part, {
+        delay,
+        tapped: [before - start, after - start],
+        isKeyboardUp,
+        log,
+        keyboard,
+      });
+      if (isKeyboardUp) shell("input keyevent BACK");
+      await sleep(800);
+      await ask("go", { serverId, workspaceId: home.workspaceId });
+      await sleep(2500);
+    });
+  for (const how of ["go", "row"])
+    for (const delay of [0, 250, 500, 700, 900, 1200, 1800]) {
+      if (how === "go") {
+        // The long chat with nothing of it on the phone, as at the misses of phonebootsoon1typing.
+        shell(`am force-stop ${APP}; find ${FILES} -name 'paseo*.db*' -delete`);
+        await launch();
+        await sleep(9000);
+        await tapAfter("long-first", big, delay, how);
+        await tapAfter("long-again", big, delay, how);
+      }
+      await tapAfter(`short-first-${how}`, chats[unopened++], delay, how);
+    }
+}
 async function drawSession(variant, { measure, drawer }) {
   console.log(
     shell("dumpsys SurfaceFlinger | grep -m3 -iE 'GLES|vulkan|program_binary' || true").slice(
@@ -307,7 +367,7 @@ async function session(variant, count) {
   if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL))
     return bootSession(variant);
 
-  if (!/draw|again/.test(process.env.LABEL))
+  if (!/draw|again|tapsoon/.test(process.env.LABEL))
     await attempt(variant, "cold", async () => {
       for (let time = 0; time < (count ? 1 : 3); time += 1) {
         const { start, helloAt, cold } = await launch();
@@ -341,6 +401,7 @@ async function session(variant, count) {
     await sleep(1200);
     await ask("quiet", { ms: 500 });
   };
+  if (process.env.LABEL.includes("tapsoon")) return tapSession(variant, drawer);
   if (process.env.LABEL.includes("draw")) return drawSession(variant, { measure, drawer });
   if (process.env.LABEL.includes("again")) return againSession(variant, { measure, drawer });
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
