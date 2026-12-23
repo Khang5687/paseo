@@ -77,6 +77,9 @@ jobs:
         run: |
           node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
           echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "metro=fork-apps-metro-${APP/apk/android}-$(basename "$(node scripts/fork-metro-cache.mjs)")" >> "$GITHUB_OUTPUT"
+        env:
+          APP: ${{ matrix.app }}
 
       # The check (fork-check.yml) saves these two; the paths must stay its paths.
       - name: Restore node_modules
@@ -102,14 +105,14 @@ jobs:
           key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
       # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
-      # The first build of a day saves the next copy.
+      # The first build of a day saves the next copy, and so does the first with other transformers.
       - name: Metro cache
         if: matrix.app != 'modules'
         uses: actions/cache@v4
         with:
           path: ~/.cache/paseo-fork-metro
-          key: fork-apps-metro-${{ matrix.app == 'apk' && 'android' || matrix.app }}-${{ steps.keys.outputs.day }}
-          restore-keys: fork-apps-metro-${{ matrix.app == 'apk' && 'android' || matrix.app }}-
+          key: ${{ steps.keys.outputs.metro }}-${{ steps.keys.outputs.day }}
+          restore-keys: ${{ steps.keys.outputs.metro }}-
 
       # The Android compilers' output of the last whole APK. ccache does the C++ part: Gradle's own
       # build cache leaves CMake's output out.

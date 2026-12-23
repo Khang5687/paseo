@@ -99,7 +99,8 @@ export function metroTmpDir(root, base = path.join(os.homedir(), ".cache", "pase
   const applied = patches.filter((file) => list.includes(`"${patchPrefix(file)}"`));
   const { scripts: _scripts, ...manifest } = JSON.parse(read("packages/app/package.json"));
   for (const group of DEPENDENCIES) delete manifest[group];
-  const extra = [process.version, ...packages, ...applied, JSON.stringify(manifest)];
+  const node = `node ${process.versions.node.split(".")[0]}`;
+  const extra = [node, ...packages, ...applied, JSON.stringify(manifest)];
   const name = hashInputs(root, [...KEY_INPUTS, ...patches], extra).slice(0, 16);
   const dir = path.join(base, name);
   mkdirSync(dir, { recursive: true });
