@@ -264,6 +264,7 @@ nav: 配置
 | `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI STT API 密钥和基础 URL 的后备值。                               |
 | `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI TTS API 密钥和基础 URL 的后备值。                               |
 | `ELEVENLABS_API_KEY`、`ELEVENLABS_BASE_URL` | ElevenLabs 语音和 Scribe 收听使用的密钥和端点。只从环境变量读取。                                        |
+| `MISTRAL_VIBE_API_KEY`                      | Voxtral 收听和“整理我的话”使用的 Mistral 密钥。只从环境变量读取。                                        |
 | `ELEVENLABS_VOICE_ID`                       | 在两种路线上覆盖 ElevenLabs 音色。                                                                       |
 | `OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL` | 通过 OpenRouter 使用 ElevenLabs 语音时的密钥和端点（不用于 Scribe）。只从环境变量读取。                  |
 

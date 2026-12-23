@@ -57,6 +57,16 @@ export const SpeechSttSettingsSchema = z.union([
       hasApiKey: z.boolean(),
     })
     .passthrough(),
+  // Mistral Voxtral, with the local model behind it. `hasApiKey` is for MISTRAL_VIBE_API_KEY.
+  z
+    .object({
+      provider: z.literal("mistral"),
+      ...ModelFields,
+      language: z.string().optional(),
+      keyterms: z.array(z.string()).optional(),
+      hasApiKey: z.boolean(),
+    })
+    .passthrough(),
   z.object({ provider: z.string(), ...ModelFields }).passthrough(),
 ]);
 export const SpeechTtsSettingsSchema = z.union([

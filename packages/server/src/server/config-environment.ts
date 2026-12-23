@@ -74,6 +74,7 @@ const CONFIG_CONTEXT_ENV_KEYS = [
   "OPENAI_TTS_API_KEY",
   "ELEVENLABS_API_KEY",
   "OPENROUTER_API_KEY",
+  "MISTRAL_VIBE_API_KEY",
 ] as const;
 
 export function configurationEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

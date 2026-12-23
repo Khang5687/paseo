@@ -4459,6 +4459,7 @@ export const es: TranslationResources = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Igual que el modo de voz",
       },
       voice: "Voz",
@@ -4553,6 +4554,13 @@ export const es: TranslationResources = {
         missingKey: "Falta la clave de API",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatibles con OpenAI. Déjala vacía para usar OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral te escucha en la nube, en inglés o vietnamita. Si falla o tarda demasiado, el modelo local escucha ese turno. Las palabras extra que debe esperar van en config.json, en keyterms.",
+        sttMissingKeyHint:
+          "Define MISTRAL_VIBE_API_KEY en el entorno del host. Mientras tanto escucha el modelo local.",
       },
       elevenlabs: {
         hint: "ElevenLabs lee su clave de API de ELEVENLABS_API_KEY, o de OPENROUTER_API_KEY para llegar a él mediante OpenRouter, en el entorno del host. Si no se puede acceder a ElevenLabs, lee la voz local.",

@@ -38,7 +38,7 @@ export interface InitializedLocalSpeech {
   ttsService: TextToSpeechProvider | null;
   dictationSttService: SpeechToTextProvider | null;
   localVoiceTtsProvider: TextToSpeechProvider | null;
-  // The local models behind ElevenLabs Scribe, or serving directly when local is selected.
+  // The local models behind a cloud speech-to-text, or serving directly when local is selected.
   localVoiceSttProvider: SpeechToTextProvider | null;
   localDictationSttProvider: SpeechToTextProvider | null;
   localModelConfig: {
@@ -130,8 +130,8 @@ function initializeLocalVoiceTts(params: {
 }
 
 /**
- * The local model of one speech-to-text site. With ElevenLabs selected it only stands behind it
- * (see the ElevenLabs runtime), so it is not the site's service.
+ * The local model of one speech-to-text site. With a cloud provider selected it only stands behind
+ * it (see that provider's runtime), so it is not the site's service.
  */
 function initializeLocalSttSite(params: {
   requested: RequestedSpeechProviders["voiceStt"];

@@ -4576,6 +4576,7 @@ export const ru: TranslationResources = {
         local: "Локально",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Как в голосовом режиме",
       },
       voice: "Голос",
@@ -4671,6 +4672,13 @@ export const ru: TranslationResources = {
         baseUrl: "Базовый URL",
         baseUrlHint:
           "Для серверов, совместимых с OpenAI. Оставьте пустым, чтобы использовать OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral слушает вас в облаке, на английском или вьетнамском. Если он не справится или ответит слишком медленно, эту реплику услышит локальная модель. Дополнительные ожидаемые слова задаются в config.json в keyterms.",
+        sttMissingKeyHint:
+          "Задайте MISTRAL_VIBE_API_KEY в окружении хоста. До этого слушает локальная модель.",
       },
       elevenlabs: {
         hint: "ElevenLabs берёт API-ключ из ELEVENLABS_API_KEY (или из OPENROUTER_API_KEY, чтобы работать через OpenRouter) в окружении хоста. Если ElevenLabs недоступен, читает локальный голос.",

@@ -6065,6 +6065,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it accept `features.voiceMode.stt.provider` and
         // `features.dictation.stt.provider` set to "elevenlabs" (Scribe, local model behind it).
         voiceElevenLabsStt: z.boolean().optional(),
+        // COMPAT(voiceMistralStt): added after v0.21.5, remove gate after 2027-12-23.
+        // Hosts with it accept "mistral" as the same two providers (Voxtral realtime, local
+        // model behind it).
+        voiceMistralStt: z.boolean().optional(),
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `features.dictation.stt.provider: "voice"` (dictation uses voice
         // mode's speech-to-text, the default when unset) and report `sttFollowsVoiceMode`.

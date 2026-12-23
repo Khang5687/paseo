@@ -4422,6 +4422,7 @@ export const ja: TranslationResources = {
         local: "ローカル",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "ボイスモードと同じ",
       },
       voice: "ボイス",
@@ -4515,6 +4516,13 @@ export const ja: TranslationResources = {
         missingKey: "API キーがありません",
         baseUrl: "ベース URL",
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral がクラウドで英語かベトナム語を聞き取ります。失敗したり応答が遅すぎたりした場合は、そのターンをローカルモデルが聞き取ります。想定する追加の単語は config.json の keyterms に書きます。",
+        sttMissingKeyHint:
+          "ホストの環境に MISTRAL_VIBE_API_KEY を設定してください。それまではローカルモデルが聞き取ります。",
       },
       elevenlabs: {
         hint: "ElevenLabs の API キーは、ホストの環境変数 ELEVENLABS_API_KEY（OpenRouter 経由の場合は OPENROUTER_API_KEY）から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",

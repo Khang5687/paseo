@@ -94,14 +94,16 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const speechSpeedSupported = useHostFeature(serverId, "voiceSpeechSpeed");
   const elevenLabsTtsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const elevenLabsSttSupported = useHostFeature(serverId, "voiceElevenLabsStt");
+  const mistralSttSupported = useHostFeature(serverId, "voiceMistralStt");
   const followVoiceSupported = useHostFeature(serverId, "dictationSttFollowsVoice");
   const providerSupport = useMemo(
     () => ({
       tts: elevenLabsTtsSupported,
       stt: elevenLabsSttSupported,
+      mistralStt: mistralSttSupported,
       followVoice: followVoiceSupported,
     }),
-    [elevenLabsSttSupported, elevenLabsTtsSupported, followVoiceSupported],
+    [elevenLabsSttSupported, elevenLabsTtsSupported, followVoiceSupported, mistralSttSupported],
   );
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");
@@ -698,6 +700,10 @@ function summaryLabel(t: TFunction, summary: SpeechSiteSummary): string {
       return summary.route === "openrouter"
         ? `${t("settings.voice.providers.elevenlabs")} · ${t("settings.voice.elevenlabs.route.openrouter")}`
         : t("settings.voice.providers.elevenlabs");
+    case "mistral":
+      return summary.missingKey
+        ? `${t("settings.voice.providers.mistral")} · ${t("settings.voice.openai.missingKey")}`
+        : t("settings.voice.providers.mistral");
     case "voice":
       return `${t("settings.voice.providers.voice")} · ${summaryLabel(t, summary.uses)}`;
     case "unknown":

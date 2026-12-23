@@ -59,6 +59,8 @@ export interface SpeechProviderFormState {
   elevenLabsRoute: ElevenLabsRoute | undefined;
   /** The host is set to ElevenLabs but has neither ELEVENLABS_API_KEY nor OPENROUTER_API_KEY. */
   elevenLabsKeyMissing: boolean;
+  /** The host is set to Mistral but has no MISTRAL_VIBE_API_KEY. */
+  mistralKeyMissing: boolean;
   fields: Record<SpeechProviderField, SpeechProviderFieldSource>;
   saving: boolean;
   canSave: boolean;
@@ -91,6 +93,11 @@ interface OpenAiValues {
   baseUrl: string;
   openAiModel: string;
   voice: string;
+}
+
+/** Following voice mode and Voxtral have nothing to fill in. */
+function hasNoFields(provider: SpeechProvider): provider is "voice" | "mistral" {
+  return provider === "voice" || provider === "mistral";
 }
 
 export function openSpeechProviderForm(
@@ -132,6 +139,7 @@ export function openSpeechProviderForm(
     elevenLabsVoice: initialElevenLabsVoice,
     elevenLabsRoute: savedElevenLabs?.route,
     elevenLabsKeyMissing: savedElevenLabs !== undefined && !savedElevenLabs.hasApiKey,
+    mistralKeyMissing: site.provider === "mistral" && !site.hasApiKey,
     ...initialOpenAi,
     language: initialLanguage,
     fields: savedFields,
@@ -149,7 +157,7 @@ export function openSpeechProviderForm(
 
   function isChanged(next: SpeechProviderFormState): boolean {
     if (next.provider !== site.provider) return true;
-    if (next.provider === "voice") return false;
+    if (hasNoFields(next.provider)) return false;
     if (kind === "stt" && next.language.trim() !== initialLanguage) return true;
     if (next.provider === "elevenlabs") {
       return next.elevenLabsVoice.trim() !== initialElevenLabsVoice;
@@ -167,8 +175,9 @@ export function openSpeechProviderForm(
   }
 
   function buildSitePatch(next: SpeechProviderFormState): SpeechSitePatch {
-    // Following voice mode has no fields of its own.
-    if (next.provider === "voice") return { provider: "voice" };
+    // A language typed for another provider is not carried over to Voxtral: it would stop it
+    // picking between its two.
+    if (hasNoFields(next.provider)) return { provider: next.provider };
     const language = next.language.trim();
     const languagePatch: Record<string, string | null> =
       kind === "stt" &&

@@ -15,7 +15,7 @@ import {
  */
 export type ElevenLabsRoute = "direct" | "openrouter";
 /** `voice` is dictation's "Same as voice mode": it uses whatever voice mode listens with. */
-export type SpeechProvider = "voice" | "local" | "openai" | "elevenlabs";
+export type SpeechProvider = "voice" | "local" | "openai" | "elevenlabs" | "mistral";
 export type SpeechModelKind = "stt" | "tts";
 
 export interface SpeechProviderSupport {
@@ -23,6 +23,8 @@ export interface SpeechProviderSupport {
   tts: boolean;
   /** Speech-to-text with ElevenLabs Scribe (`server_info.features.voiceElevenLabsStt`). */
   stt: boolean;
+  /** Speech-to-text with Mistral Voxtral (`server_info.features.voiceMistralStt`). */
+  mistralStt: boolean;
   /** Dictation can follow voice mode (`server_info.features.dictationSttFollowsVoice`). */
   followVoice: boolean;
 }
@@ -51,9 +53,9 @@ export function speechProvidersFor(
   support: SpeechProviderSupport,
 ): readonly SpeechProvider[] {
   const kind = SPEECH_SITE_KIND[siteId];
-  const providers: SpeechProvider[] = support[kind]
-    ? ["local", "openai", "elevenlabs"]
-    : ["local", "openai"];
+  const providers: SpeechProvider[] = ["local", "openai"];
+  if (support[kind]) providers.push("elevenlabs");
+  if (kind === "stt" && support.mistralStt) providers.push("mistral");
   return siteId === "dictation.stt" && support.followVoice ? ["voice", ...providers] : providers;
 }
 
@@ -75,6 +77,7 @@ export type SpeechSite =
       voice?: string;
       language?: undefined;
     }
+  | { provider: "mistral"; hasApiKey: boolean; language?: undefined }
   /** Dictation following voice mode; `uses` is voice mode's speech-to-text. */
   | { provider: "voice"; uses: SpeechSite; language?: undefined }
   | { provider: "unknown"; id: string };
@@ -116,6 +119,9 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
         settings.route === "direct" || settings.route === "openrouter" ? settings.route : undefined,
       voice: text(settings.voice),
     };
+  }
+  if (settings.provider === "mistral") {
+    return { provider: "mistral", hasApiKey: settings.hasApiKey === true };
   }
   return { provider: "unknown", id: settings.provider };
 }
@@ -214,6 +220,7 @@ export type SpeechSiteSummary =
   | { kind: "local"; model: string | null }
   | { kind: "openai"; model: string; missingKey: boolean }
   | { kind: "elevenlabs"; missingKey: boolean; route?: ElevenLabsRoute }
+  | { kind: "mistral"; missingKey: boolean }
   | { kind: "voice"; uses: SpeechSiteSummary }
   | { kind: "unknown"; provider: string };
 
@@ -238,6 +245,8 @@ export function summarizeSpeechSite(input: {
       };
     case "elevenlabs":
       return { kind: "elevenlabs", missingKey: !site.hasApiKey, route: site.route };
+    case "mistral":
+      return { kind: "mistral", missingKey: !site.hasApiKey };
     case "voice":
       return {
         kind: "voice",

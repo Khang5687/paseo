@@ -125,14 +125,36 @@ describe("voice settings", () => {
 
 describe("voice settings with ElevenLabs", () => {
   it("offers ElevenLabs for each kind only on hosts that know it for that kind", () => {
-    const ttsOnly = { tts: true, stt: false, followVoice: false };
-    const both = { tts: true, stt: true, followVoice: false };
+    const ttsOnly = { tts: true, stt: false, mistralStt: false, followVoice: false };
+    const both = { tts: true, stt: true, mistralStt: false, followVoice: false };
     expect(speechProvidersFor("voiceMode.tts", ttsOnly)).toEqual(["local", "openai", "elevenlabs"]);
     expect(
-      speechProvidersFor("voiceMode.tts", { tts: false, stt: true, followVoice: false }),
+      speechProvidersFor("voiceMode.tts", {
+        tts: false,
+        stt: true,
+        mistralStt: true,
+        followVoice: false,
+      }),
     ).toEqual(["local", "openai"]);
     expect(speechProvidersFor("voiceMode.stt", ttsOnly)).toEqual(["local", "openai"]);
     expect(speechProvidersFor("voiceMode.stt", both)).toEqual(["local", "openai", "elevenlabs"]);
+    expect(speechProvidersFor("voiceMode.stt", { ...both, mistralStt: true })).toEqual([
+      "local",
+      "openai",
+      "elevenlabs",
+      "mistral",
+    ]);
+  });
+
+  it("reads a Voxtral site and says when the host has no key", () => {
+    const features = {
+      dictation: { stt: { provider: "local" } },
+      voiceMode: { stt: { provider: "mistral", hasApiKey: false }, tts: { provider: "local" } },
+    } as unknown as Parameters<typeof getSpeechSite>[0];
+    const site = getSpeechSite(features, "voiceMode.stt");
+    expect(
+      summarizeSpeechSite({ siteId: "voiceMode.stt", site, envOverrides: {}, localModels: [] }),
+    ).toEqual({ kind: "mistral", missingKey: true });
   });
 
   it("reads an ElevenLabs site and says when the host has no key", () => {
@@ -176,7 +198,7 @@ describe("voice settings with ElevenLabs", () => {
   });
 
   it("offers Same as voice mode first, for dictation only, on hosts that know it", () => {
-    const support = { tts: true, stt: true, followVoice: true };
+    const support = { tts: true, stt: true, mistralStt: false, followVoice: true };
     expect(speechProvidersFor("dictation.stt", support)).toEqual([
       "voice",
       "local",

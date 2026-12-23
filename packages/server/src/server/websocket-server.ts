@@ -256,9 +256,9 @@ import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
   MistralVoiceCleanup,
-  VOICE_CLEANUP_KEY_ENV,
+  MISTRAL_API_KEY_ENV,
 } from "./session/voice/voice-cleanup.js";
-import { buildElevenLabsKeyterms } from "./speech/providers/elevenlabs/stt-config.js";
+import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
 import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
@@ -1377,13 +1377,12 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => process.env[VOICE_CLEANUP_KEY_ENV],
-      // The words Scribe is told to expect are the names cleanup must spell right.
+      apiKey: () => process.env[MISTRAL_API_KEY_ENV],
+      // The words speech-to-text is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;
-        return buildElevenLabsKeyterms(
-          stt?.provider === "elevenlabs" && Array.isArray(stt.keyterms) ? stt.keyterms : undefined,
-        );
+        const cloud = stt?.provider === "elevenlabs" || stt?.provider === "mistral";
+        return buildSttKeyterms(cloud && Array.isArray(stt.keyterms) ? stt.keyterms : undefined);
       },
       logger: this.logger.child({ component: "voice-cleanup" }),
     });
@@ -3567,6 +3566,8 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabs: true,
         // COMPAT(voiceElevenLabsStt): added after v0.18.1, remove gate after 2027-12-01.
         voiceElevenLabsStt: true,
+        // COMPAT(voiceMistralStt): added after v0.21.5, remove gate after 2027-12-23.
+        voiceMistralStt: true,
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         dictationSttFollowsVoice: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.
