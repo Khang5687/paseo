@@ -22,7 +22,7 @@ import { Key } from "../keycap";
 import { focusBoardChat, setBoardView, showRound } from "../place-store";
 import { AskRoomContext } from "./ask-room";
 import { gpuProblem } from "./gpu";
-import { useLeaveFullStreet } from "./leave-full";
+import { useStepBack } from "../step-back";
 import { SceneSlot } from "./scene-slot";
 import { onSceneTap, useSceneStore, type SceneTap } from "./scene-store";
 import { useStreetFeed, type StreetSource } from "./street-feed";
@@ -230,7 +230,8 @@ function StreetPart({
   const [dragged, setDragged] = useState<number | null>(null);
   const reducedMotion = useReducedMotion();
   const isFull = size === "full";
-  useLeaveFullStreet(isFull && !covered, leaveFull);
+  // Under the settings the press is theirs.
+  useStepBack(isFull && !covered, leaveFull);
   const height = useGlide(dragged ?? restHeight, {
     still: reducedMotion || dragged !== null,
     place: `${room} ${isFull}`,

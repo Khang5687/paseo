@@ -2,8 +2,8 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionRegistryProvider, createActionRegistry, createActionScopeStore } from "@/actions";
 import { KeyboardRoot } from "@/keyboard";
-import { useLeaveFullStreet } from "./leave-full";
-import { sendSceneEscape } from "./scene-store";
+import { sendSceneEscape } from "./scene/scene-store";
+import { useStepBack } from "./step-back";
 
 const back = vi.hoisted(() => ({ listeners: [] as Array<() => boolean> }));
 
@@ -30,40 +30,40 @@ function pressEscape(): boolean {
   return event.defaultPrevented;
 }
 
-const onLeave = vi.fn();
+const onStepBack = vi.fn();
 const scopes = createActionScopeStore();
 const actions = createActionRegistry({ scopes });
 
-function Street({ full }: { full: boolean }): null {
-  useLeaveFullStreet(full, onLeave);
+function Cover({ open }: { open: boolean }): null {
+  useStepBack(open, onStepBack);
   return null;
 }
 
-function show(full: boolean) {
+function show(open: boolean) {
   return (
     <ActionRegistryProvider actions={actions} scopes={scopes}>
       <KeyboardRoot>
-        <Street full={full} />
+        <Cover open={open} />
       </KeyboardRoot>
     </ActionRegistryProvider>
   );
 }
 
-beforeEach(() => onLeave.mockClear());
+beforeEach(() => onStepBack.mockClear());
 afterEach(cleanup);
 
-describe("useLeaveFullStreet", () => {
-  it("takes one Back or Escape while the street is full, and leaves the next to the board", () => {
+describe("useStepBack", () => {
+  it("takes one Back or Escape while something covers the board, and leaves the next to the board", () => {
     const view = render(show(true));
     expect(pressBack()).toBe(true);
     expect(pressEscape()).toBe(true);
     sendSceneEscape();
-    expect(onLeave).toHaveBeenCalledTimes(3);
+    expect(onStepBack).toHaveBeenCalledTimes(3);
 
     view.rerender(show(false));
     expect(pressBack()).toBe(false);
     expect(pressEscape()).toBe(false);
     sendSceneEscape();
-    expect(onLeave).toHaveBeenCalledTimes(3);
+    expect(onStepBack).toHaveBeenCalledTimes(3);
   });
 });

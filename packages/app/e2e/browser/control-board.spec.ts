@@ -670,7 +670,13 @@ test.describe("iPad landscape", () => {
       }).toPass();
       await page.getByTestId("board-street-size").click();
       await expect(page.getByTestId("board-street-full")).toBeVisible();
-      // Escape goes to the size before, also with the keyboard inside the street's own page.
+      // Escape closes the settings first and leaves the street full under them.
+      await page.getByTestId("board-settings-key").click();
+      await expect(page.getByTestId("board-settings")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("board-settings")).toHaveCount(0);
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      // Then it goes to the size before, also with the keyboard inside the street's own page.
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await page.getByTestId("board-street-size").click();
