@@ -255,6 +255,14 @@ if [[ $build == 1 ]]; then
     exit 1
   fi
   timed "prepare" node scripts/fork-prepare.mjs
+  if [[ "$(uname -s)" == "Linux" ]]; then
+    # Cross-build for the Mac (arm64): the steps above with the web app and electron-builder side
+    # by side, natives swapped, signed with rcodesign (the fork's certificate, docs/fork-updates.md
+    # "Mac signing"), packed as a tarball the Mac fetches. The smoke launch runs on the Mac before
+    # it installs.
+    timed "mac app (linux cross-build)" node scripts/fork-mac-app.mjs
+    exit 0
+  fi
   metro_tmp="$(node scripts/fork-metro-cache.mjs)"
   (
     cd packages/app
@@ -263,13 +271,6 @@ if [[ $build == 1 ]]; then
   )
   timed "precompress web assets" node scripts/precompress-assets.mjs packages/app/dist
   timed "desktop build:main" npm run build:main --workspace=@getpaseo/desktop
-  if [[ "$(uname -s)" == "Linux" ]]; then
-    # Cross-build for the Mac (arm64): natives swapped, signed with rcodesign (the fork's
-    # certificate, docs/fork-updates.md "Mac signing"), packed as a tarball the Mac fetches. The
-    # smoke launch runs on the Mac before it installs.
-    timed "mac app (linux cross-build)" node scripts/fork-mac-app.mjs
-    exit 0
-  fi
   # Signing is ad-hoc: never pick up whatever certificate is in the keychain.
   # Hardened runtime must be off: with ad-hoc signatures every binary has no Team ID,
   # so library validation refuses to load Electron Framework and the app cannot open.
