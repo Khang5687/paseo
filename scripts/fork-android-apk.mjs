@@ -24,6 +24,7 @@
 // dependencies, the .secrets files, the variant env), or android/ is missing. Gradle runs with its
 // build cache. Exit 4: not enough free disk.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -31,6 +32,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -38,6 +40,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { heavy } from "./fork-heavy.mjs";
 import {
   ANDROID_MIN_FREE_GB,
   createTimer,
@@ -49,7 +52,7 @@ import {
 import { checkApk } from "./fork-android-r8.mjs";
 import { bundleApp, hermesVersion, treeHash } from "./fork-js-bundle.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
-import { nativeChanges, nativeKey as treeKey, uncommitted } from "./fork-native-key.mjs";
+import { nativeChanges, uncommitted } from "./fork-native-key.mjs";
 import { readEntry, rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
@@ -174,7 +177,8 @@ function verifyApk(apk, mappingPath) {
 }
 
 // The last full build, kept for the builds that change only JavaScript: its APK, R8's mapping, the
-// key it was signed with, and shell.json, written last so a half-made one is never used.
+// key it was signed with, and shell.json, written last so a half-made one is never used. Its key
+// holds what git cannot see: the toolchain, the variant and the secret files.
 const shell = path.join(os.homedir(), ".cache", "paseo-fork-shell", "android");
 const shellFile = (name) => path.join(shell, name);
 const KEYSTORE = ["--ks-pass", "pass:android", "--ks-key-alias", "androiddebugkey"];
@@ -182,8 +186,17 @@ const signer = (apk) =>
   /certificate SHA-256 digest: (\w+)/.exec(
     toolOutput("apksigner", ["verify", "--print-certs", apk]),
   )?.[1];
+/** Signs the way Gradle signs this app: v2 alone (minSdk 29). */
+function sign(from, to, keystore) {
+  const schemes = ["v1", "v3", "v4"].map((scheme) => `--${scheme}-signing-enabled=false`);
+  // It also aligns the entries as it writes them, native libraries to 16 KB pages.
+  toolOutput("apksigner", ["sign", "--ks", keystore, ...KEYSTORE, ...schemes, "--out", to, from]);
+  toolOutput("zipalign", ["-c", "-P", "16", "4", to]);
+}
 const appKey = () =>
-  treeKey(root, "HEAD", [variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps]);
+  createHash("sha256")
+    .update([variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps].join("\0"))
+    .digest("hex");
 
 function saveShell(apk, mappingPath) {
   rmSync(shell, { recursive: true, force: true });
@@ -212,17 +225,17 @@ function fullBuildReason() {
   if (!existsSync(shellFile("shell.json"))) return "no earlier full build is kept";
   if (uncommitted(root)) return "uncommitted changes";
   const meta = JSON.parse(readFileSync(shellFile("shell.json"), "utf8"));
-  if (meta.key === appKey()) return null;
-  let changed = [];
+  if (meta.key !== appKey()) return "the toolchain, the variant or a secret file changed";
+  let changed;
   try {
-    changed = nativeChanges(root, meta.sha, "HEAD");
-  } catch {
-    // The commit is gone from this clone; the key alone decides.
+    changed = nativeChanges(root, meta.sha, "HEAD", "android");
+  } catch (error) {
+    return `the kept build's commit cannot be compared: ${error.message}`;
   }
   const shown = changed.slice(0, 5).join(", ");
   return changed.length > 0
     ? `${changed.length} native input(s) changed since ${meta.sha.slice(0, 9)}: ${shown}`
-    : "the toolchain, the variant or a secret file changed";
+    : null;
 }
 
 /**
@@ -272,21 +285,7 @@ function swapJavaScript() {
           { name: "assets/app.config", data: made.appConfig },
         ],
       });
-      // The scheme Gradle signs this app with: v2 alone (minSdk 29). apksigner also aligns the
-      // entries as it writes them, native libraries to 16 KB pages.
-      toolOutput("apksigner", [
-        "sign",
-        "--ks",
-        shellFile("debug.keystore"),
-        ...KEYSTORE,
-        "--v1-signing-enabled=false",
-        "--v3-signing-enabled=false",
-        "--v4-signing-enabled=false",
-        "--out",
-        signed,
-        unsigned,
-      ]);
-      toolOutput("zipalign", ["-c", "-P", "16", "4", signed]);
+      sign(unsigned, signed, shellFile("debug.keystore"));
       if (signer(signed) !== meta.signer) throw new Error("signed with another key");
       copyFileSync(signed, args.out);
     });
@@ -322,6 +321,14 @@ function takeShell(dir) {
   const meta = JSON.parse(readFileSync(path.join(dir, "shell.json"), "utf8"));
   if (meta.sha !== env.PASEO_FORK_BUILD_SHA) fail(`the full build is of ${meta.sha}`);
   const apk = path.join(dir, "app.apk");
+  // This machine signs, with the key of the last full build.
+  const keystore = existsSync(shellFile("debug.keystore"))
+    ? shellFile("debug.keystore")
+    : path.join(dir, "debug.keystore");
+  const unsigned = path.join(dir, "github.apk");
+  renameSync(apk, unsigned);
+  timer.run("sign", () => sign(unsigned, apk, keystore));
+  copyFileSync(keystore, path.join(dir, "keystore"));
   // Android installs an update only when the same key signed it.
   const last = existsSync(shellFile("shell.json"))
     ? JSON.parse(readFileSync(shellFile("shell.json"), "utf8")).signer
@@ -332,7 +339,8 @@ function takeShell(dir) {
   copyFileSync(apk, args.out);
   rmSync(shell, { recursive: true, force: true });
   mkdirSync(shell, { recursive: true });
-  for (const name of ["app.apk", "mapping.txt", "debug.keystore"]) {
+  copyFileSync(path.join(dir, "keystore"), shellFile("debug.keystore"));
+  for (const name of ["app.apk", "mapping.txt"]) {
     if (existsSync(path.join(dir, name))) copyFileSync(path.join(dir, name), shellFile(name));
   }
   // The key holds this machine's toolchain and secret files, so it is this machine's to write.
@@ -373,7 +381,8 @@ function run(name, command, commandArgs, cwd) {
   if (dryRun) return timer.record(name, 0, "would run");
   timer.run(name, () => {
     log(`${command} ${commandArgs.join(" ")}`);
-    const result = spawnSync(command, commandArgs, { cwd, env, stdio: ["ignore", 2, 2] });
+    const [first, rest] = heavy(command, commandArgs, env);
+    const result = spawnSync(first, rest, { cwd, env, stdio: ["ignore", 2, 2] });
     if (result.status !== 0) fail(`${name} failed (exit ${result.status})`);
   });
 }
@@ -468,6 +477,8 @@ if (!dryRun) {
     rmSync(path.join(android, "app/build", dir), { recursive: true, force: true });
   }
 }
+// The build host has agents beside it; a GitHub machine has nothing else to do.
+const onGithub = process.env.GITHUB_ACTIONS === "true";
 run(
   "gradle assembleRelease",
   "./gradlew",
@@ -475,8 +486,8 @@ run(
     "assembleRelease",
     "--no-daemon",
     "--build-cache",
-    "--max-workers=2",
-    "-Dorg.gradle.parallel=false",
+    `--max-workers=${onGithub ? os.availableParallelism() : 2}`,
+    `-Dorg.gradle.parallel=${onGithub}`,
     "-PreactNativeArchitectures=arm64-v8a",
   ],
   android,

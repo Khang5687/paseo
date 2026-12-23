@@ -29,6 +29,13 @@ on:
         required: false
         default: "{}"
         type: string
+  # fork-ios-ipa.yml takes the JavaScript of a whole iPhone app from here.
+  workflow_call:
+    inputs:
+      sha: { required: true, type: string }
+      build: { required: true, type: string }
+      apps: { required: true, type: string }
+      bases: { required: false, type: string, default: "{}" }
 
 permissions:
   contents: read
@@ -45,9 +52,9 @@ jobs:
       matrix:
         app: ${{ fromJSON(inputs.apps) }}
     env:
-      # These two need every package as npm installs it: the build host runs what `daemon-full`
+      # These two need every package as npm installs it: the build host runs what `modules`
       # ships, and the check's saved node_modules has no native libraries of the phone app.
-      WHOLE: ${{ matrix.app == 'daemon-full' || matrix.app == 'apk' }}
+      WHOLE: ${{ matrix.app == 'modules' || matrix.app == 'apk' }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
@@ -70,6 +77,9 @@ jobs:
         run: |
           node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
           echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "metro=fork-apps-metro-${APP/apk/android}-$(basename "$(node scripts/fork-metro-cache.mjs)")" >> "$GITHUB_OUTPUT"
+        env:
+          APP: ${{ matrix.app }}
 
       # The check (fork-check.yml) saves these two; the paths must stay its paths.
       - name: Restore node_modules
@@ -95,14 +105,33 @@ jobs:
           key: fork-check-packages-${{ steps.keys.outputs.packages }}
 
       # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
-      # The first build of a day saves the next copy.
+      # The first build of a day saves the next copy, and so does the first with other transformers.
       - name: Metro cache
-        if: matrix.app != 'apk'
+        if: matrix.app != 'modules'
         uses: actions/cache@v4
         with:
           path: ~/.cache/paseo-fork-metro
-          key: fork-apps-metro-${{ matrix.app }}-${{ steps.keys.outputs.day }}
-          restore-keys: fork-apps-metro-${{ matrix.app }}-
+          key: ${{ steps.keys.outputs.metro }}-${{ steps.keys.outputs.day }}
+          restore-keys: ${{ steps.keys.outputs.metro }}-
+
+      # The Android compilers' output of the last whole APK. ccache does the C++ part: Gradle's own
+      # build cache leaves CMake's output out.
+      - name: Restore what the last whole APK compiled
+        if: matrix.app == 'apk'
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache > /dev/null
+          node scripts/fork-kept.mjs restore apk-kept
+          {
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            # npm and the SDK manager give every file a new time, so contents decide.
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+            echo "CCACHE_MAXSIZE=2G"
+          } >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Build
         run: |
@@ -116,8 +145,9 @@ jobs:
           BUILD: ${{ inputs.build }}
           BASE: ${{ fromJSON(inputs.bases)[matrix.app] }}
           GH_TOKEN: ${{ github.token }}
-          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && secrets.FORK_GOOGLE_SERVICES || '' }}
-          FORK_EAS_JSON: ${{ matrix.app == 'apk' && secrets.FORK_EAS_JSON || '' }}
+          # Only the whole APK gets these, and only in a run somebody with write access started.
+          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_GOOGLE_SERVICES || '' }}
+          FORK_EAS_JSON: ${{ matrix.app == 'apk' && github.event_name == 'workflow_dispatch' && secrets.FORK_EAS_JSON || '' }}
 
       # First the difference: who sees only the whole app knows there is no difference. Its name and
       # the whole's are the ones fork-artifacts.mjs waits for. Both are packed already.
@@ -135,3 +165,19 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      # After the app, so nobody waits for it.
+      - name: Pack what the compilers made
+        if: matrix.app == 'apk'
+        run: |
+          ccache --show-stats
+          # Not the build folders: with them Gradle runs 64 tasks instead of 1,080, and yet the app is
+          # there no sooner. R8 and the checks run either way, and 4.5 GB take longer to fetch.
+          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper}
+      - uses: actions/upload-artifact@v4
+        if: matrix.app == 'apk'
+        with:
+          name: apk-kept
+          path: ${{ runner.temp }}/apk-kept.tar.zst
+          compression-level: 0
+          retention-days: 30
