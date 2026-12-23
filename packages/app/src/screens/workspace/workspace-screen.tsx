@@ -2,6 +2,14 @@ import {
   AdaptiveWorkspaceChrome,
   type WorkspaceCompactHeaderTabs,
 } from "./adaptive-workspace-chrome";
+import { useQueryClient } from "@tanstack/react-query";
+import { startCheckoutDiff } from "@/git/use-diff-query";
+import { resolveWorkingDiffComparison } from "@/git/working-diff-comparison";
+import {
+  CHANGES_PREFERENCES_QUERY_KEY,
+  DEFAULT_CHANGES_PREFERENCES,
+  type ChangesPreferences,
+} from "@/hooks/use-changes-preferences/storage";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { useHostFeature } from "@/runtime/host-features";
 import {
@@ -665,9 +673,33 @@ function WorkspaceScreenContent({
   const sheets = useWorkspaceLayoutStore(
     (state) => state.sheetsByWorkspace[workspaceKey] ?? NO_SHEETS,
   );
+  const queryClient = useQueryClient();
   const handleToggleExplorerSidebar = useCallback(() => {
+    const status = checkoutQuery.data;
+    const preferences = queryClient.getQueryData<ChangesPreferences>(CHANGES_PREFERENCES_QUERY_KEY);
+    if (!isExplorerSidebarShowing && workspaceDirectory && status?.isGit)
+      startCheckoutDiff(queryClient, {
+        serverId: normalizedServerId,
+        cwd: workspaceDirectory,
+        mode: resolveWorkingDiffComparison({
+          serverId: normalizedServerId,
+          workspaceId: normalizedWorkspaceId,
+          cwd: workspaceDirectory,
+        }),
+        baseRef: status.comparisonBaseRef ?? undefined,
+        ignoreWhitespace: preferences?.hideWhitespace ?? DEFAULT_CHANGES_PREFERENCES.hideWhitespace,
+      });
     commands.explorer.toggle({ isCompact: isMobile });
-  }, [commands, isMobile]);
+  }, [
+    checkoutQuery.data,
+    commands,
+    isExplorerSidebarShowing,
+    isMobile,
+    normalizedServerId,
+    normalizedWorkspaceId,
+    queryClient,
+    workspaceDirectory,
+  ]);
   const focusedPaneTabState = useMemo(
     () =>
       deriveWorkspacePaneState({

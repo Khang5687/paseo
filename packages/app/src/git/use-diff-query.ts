@@ -2,7 +2,8 @@ import { shareCheckoutDiff } from "./diff-sharing";
 import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { useReplicaQuery } from "@/data/query";
+import { QueryObserver, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { replicaQueryOptions, useReplicaQuery } from "@/data/query";
 import { checkoutDiffPushRoute } from "@/data/push-router";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -47,6 +48,70 @@ function normalizeCheckoutDiffCompare(compare: {
     : { mode: compare.mode, ignoreWhitespace };
 }
 
+type CheckoutDiffCompare = ReturnType<typeof normalizeCheckoutDiffCompare>;
+
+function checkoutDiffReplica(input: {
+  queryKey: QueryKey;
+  serverId: string;
+  cwd: string;
+  compare: CheckoutDiffCompare;
+  enabled: boolean;
+}) {
+  const { queryKey, serverId, cwd, compare, enabled } = input;
+  return {
+    queryKey,
+    structuralSharing: shareCheckoutDiff,
+    enabled,
+    pushEvent: "checkout_diff_update",
+    meta: checkoutDiffPushRoute({
+      enabled,
+      serverId,
+      subscriptionId: `checkoutDiff:${JSON.stringify(queryKey)}`,
+      cwd,
+      compare,
+    }),
+  };
+}
+
+/** How long a diff asked for ahead of its panel waits for that panel to take over. */
+const HEAD_START_MS = 5_000;
+
+/**
+ * Ask the host for the diff the Changes panel is about to show, before the panel is built. The
+ * panel joins the same subscription, so the host is asked once.
+ */
+export function startCheckoutDiff(
+  queryClient: QueryClient,
+  input: {
+    serverId: string;
+    cwd: string;
+    mode: "uncommitted" | "base" | "all";
+    baseRef?: string;
+    ignoreWhitespace: boolean;
+  },
+): void {
+  const { serverId, cwd } = input;
+  const compare = normalizeCheckoutDiffCompare(input);
+  if (checkoutDiffComparisonError(compare)) return;
+  const queryKey = checkoutDiffQueryKey(
+    serverId,
+    cwd,
+    compare.mode,
+    compare.baseRef,
+    compare.ignoreWhitespace,
+  );
+  const observer = new QueryObserver(
+    queryClient,
+    replicaQueryOptions<CheckoutDiffQueryPayload>(
+      checkoutDiffReplica({ queryKey, serverId, cwd, compare, enabled: true }),
+    ),
+  );
+  setTimeout(
+    observer.subscribe(() => {}),
+    HEAD_START_MS,
+  );
+}
+
 export function useCheckoutDiffQuery({
   serverId,
   cwd,
@@ -82,30 +147,21 @@ export function useCheckoutDiffQuery({
     const normalizedScope = queryScope?.trim();
     return normalizedScope ? [...comparisonKey, "scope", normalizedScope] : comparisonKey;
   }, [serverId, cwd, compareMode, compareBaseRef, compareIgnoreWhitespace, queryScope]);
-  const subscriptionId = useMemo(() => `checkoutDiff:${JSON.stringify(queryKey)}`, [queryKey]);
   const comparisonError =
     queryEnabled && isConnected ? checkoutDiffComparisonError(normalizedCompare) : null;
   const routeEnabled = Boolean(
     queryEnabled && isConnected && cwd && !requiresUpdate && !comparisonError,
   );
 
-  const query = useReplicaQuery<CheckoutDiffQueryPayload>({
-    queryKey,
-    structuralSharing: shareCheckoutDiff,
-    enabled: routeEnabled,
-    pushEvent: "checkout_diff_update",
-    meta: checkoutDiffPushRoute({
-      enabled: routeEnabled,
+  const query = useReplicaQuery<CheckoutDiffQueryPayload>(
+    checkoutDiffReplica({
+      queryKey,
       serverId,
-      subscriptionId,
       cwd,
-      compare: {
-        mode: compareMode,
-        ...(compareBaseRef ? { baseRef: compareBaseRef } : {}),
-        ignoreWhitespace: compareIgnoreWhitespace,
-      },
+      compare: normalizedCompare,
+      enabled: routeEnabled,
     }),
-  });
+  );
 
   const boundaryError =
     requiresUpdate && isConnected
