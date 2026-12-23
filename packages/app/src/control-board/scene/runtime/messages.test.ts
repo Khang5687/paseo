@@ -7,6 +7,10 @@ describe("parseSceneRuntimeMessage", () => {
     expect(parseSceneRuntimeMessage(tap)).toEqual(tap);
   });
 
+  it("takes the Escape pressed inside the page", () => {
+    expect(parseSceneRuntimeMessage({ type: "escape" })).toEqual({ type: "escape" });
+  });
+
   it.each([
     null,
     "tap",
