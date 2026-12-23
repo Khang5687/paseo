@@ -117,9 +117,9 @@ export function NeedsYouChatSection({
       {chat.permissions.map((permission) => (
         <PermissionRequestCard key={permission.key} permission={permission} client={client} />
       ))}
-      {chat.waitingCommands.length > 0 ? (
+      {chat.waitingCommandNames ? (
         <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>
-          {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+          {t("needsYou.commandsWaiting", { commands: chat.waitingCommandNames.join(" · ") })}
         </Text>
       ) : null}
       {answerable ? null : <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>}

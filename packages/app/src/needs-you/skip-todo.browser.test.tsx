@@ -28,12 +28,15 @@ const host = vi.hoisted(() => ({
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: vi.fn(),
   useHostRuntimeClient: () => host.client,
+  useHosts: () => [],
 }));
 vi.mock("@/contexts/toast-context", () => ({ useToast: () => host.toast }));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));
 // These load the terminal, Markdown and pane stacks, which this harness lacks.
 vi.mock("@/code-run/card", () => ({ CodeRunCard: () => null }));
-vi.mock("@/code-run/fence", () => ({ useCodeRunTarget: () => ({ kind: "unknownHost" }) }));
+vi.mock("@/code-run/fence", () => ({
+  useCodeRunTarget: () => ({ kind: "offline", serverId: "skip-host", hostLabel: "omen" }),
+}));
 vi.mock("@/mobile-panels/gestures", () => ({ usePanelAwareHorizontalScrollGesture: vi.fn() }));
 vi.mock("@/terminal-drawer/reveal", () => ({ revealChatDrawerTerminal: vi.fn() }));
 vi.mock("@/stores/navigation-active-workspace-store", () => ({ navigateToWorkspace: vi.fn() }));
@@ -59,6 +62,11 @@ const ROW: OwnerTodoRow = {
       },
     ],
   },
+};
+
+const UNSAID: OwnerTodoRow = {
+  ...ROW,
+  todo: { ...ROW.todo, commands: [{ ...ROW.todo.commands![0], title: "" }] },
 };
 
 let root: Root;
@@ -110,6 +118,74 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+describe("what a command is for", () => {
+  // The theLink row (2026-12-14), which he saw as "run C4, C5, C6".
+  const STEPS: OwnerTodoRow = {
+    ...ROW,
+    todo: {
+      id: "t2",
+      text: "make the token, then run C4, C5, C6",
+      listedAt: "2026-12-14T00:00:00Z",
+      commands: [
+        {
+          label: "C4",
+          code: "sudo ./install-broker.sh",
+          info: "bash",
+          title: "install the updated broker (needs sudo)",
+          ranAt: "2026-12-14T01:00:00Z",
+        },
+        { label: "C5", code: "stacks add", info: "bash", title: "create the thelink stack" },
+        {
+          label: "C6",
+          code: "token set",
+          info: "bash",
+          title: "store the Cloudflare token in that stack (it will ask you to paste it)",
+        },
+      ],
+    },
+  };
+  const colorOf = (id: string) => getComputedStyle(get(id)).backgroundColor;
+
+  it("lists several commands as steps, and only the next one is strong", async () => {
+    await page.viewport(390, 844);
+    render(
+      <div style={PADDED}>
+        <OwnerTodosSection rows={[STEPS]} />
+      </div>,
+    );
+    expect(get("needs-you-todo-open-t2").textContent).toContain(STEPS.todo.text);
+    expect(get("needs-you-todo-step-t2-C4").textContent).toContain(
+      "Runs on omen · needs your password",
+    );
+    expect(get("needs-you-todo-step-t2-C4").querySelector('[aria-label="Done"]')).not.toBeNull();
+    expect(get("needs-you-todo-step-t2-C6").textContent).toContain(STEPS.todo.commands![2].title);
+    const strong = colorOf("needs-you-todo-run-t2-C5");
+    expect(colorOf("needs-you-todo-run-t2-C4")).not.toBe(strong);
+    expect(colorOf("needs-you-todo-run-t2-C6")).not.toBe(strong);
+    for (const text of get("needs-you-todos").querySelectorAll("*")) {
+      expect(text.getBoundingClientRect().right).toBeLessThanOrEqual(390);
+    }
+  });
+
+  it("offers the chat, or the command itself, when the agent did not say", () => {
+    render(<OwnerTodosSection rows={[UNSAID]} />);
+    expect(get("needs-you-todo-t1").textContent).toContain("The agent did not say what this does");
+    expect(colorOf("needs-you-todo-explain-t1-C3")).not.toBe(colorOf("needs-you-todo-run-t1-C3"));
+    render(<OwnerTodoRowView row={UNSAID} inChat />);
+    expect(find("chat-todo-code-t1-C3")).toBeNull();
+    act(() => get("chat-todo-show-t1-C3").click());
+    expect(get("chat-todo-code-t1-C3").textContent).toBe("git restore phan_tich.py");
+  });
+
+  it("blames no agent for a host or an ask older than titles", () => {
+    render(<OwnerTodosSection rows={[ROW]} />);
+    const row = get("needs-you-todo-t1").textContent;
+    expect(row).toContain(TEXT);
+    expect(row).toContain("C3 · Runs on omen");
+    expect(row).not.toContain("did not say");
+  });
 });
 
 describe("Skip on a to-do that names a command", () => {

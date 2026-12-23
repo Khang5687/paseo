@@ -156,10 +156,10 @@ function PeekBody({
     );
   }
   if (permission) return <PermissionRequestCard permission={permission} client={client} />;
-  if (chat.waitingCommands.length > 0) {
+  if (chat.waitingCommandNames) {
     return (
       <Text style={styles.meta}>
-        {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+        {t("needsYou.commandsWaiting", { commands: chat.waitingCommandNames.join(" · ") })}
       </Text>
     );
   }

@@ -24,7 +24,6 @@ import {
   listNeedsYouChats,
   listOwnerTodos,
   openChatInput,
-  waitingCommandLabels,
   type ChatPlaces,
   type ListedHost,
   type NeedsYouSessionInput,
@@ -271,7 +270,9 @@ describe("Needs you", () => {
     const runC35: AgentOwnerTodo = {
       id: "t-run",
       text: "run C35",
-      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      commands: [
+        { label: "C35", code: "rm -rf ~/tmp/old", info: "bash", title: "deletes the old folder" },
+      ],
       listedAt: "2026-01-01T00:00:00Z",
     };
     const pay: AgentOwnerTodo = { id: "t-pay", text: "pay", listedAt: "2026-01-01T00:00:00Z" };
@@ -292,13 +293,14 @@ describe("Needs you", () => {
 
     const sessions = { omen: host({ ownerTodos: true, ownerTodoCommands: true }) };
     expect(listNeedsYouChats(sessions).map((chat) => chat.waitingCommands)).toEqual([["C35"]]);
+    expect(listNeedsYouChats(sessions)[0].waitingCommandNames).toEqual(["deletes the old folder"]);
     expect(countNeedsYouChats(sessions)).toBe(1);
     expect(
       listNeedsYouChats({ old: host({ ownerTodos: true }) }).map((chat) => chat.waitingCommands),
     ).toEqual([[]]);
   });
 
-  test("the chat's waiting line shows only to-dos with a command, each C-number once", () => {
+  test("the chat's waiting line shows only to-dos with a command", () => {
     const runBoth: AgentOwnerTodo = {
       id: "t-both",
       text: "run C35 then C36",
@@ -329,7 +331,6 @@ describe("Needs you", () => {
       ["t-both", "/agents/a1"],
       ["t-again", "/agents/a1"],
     ]);
-    expect(waitingCommandLabels(rows)).toEqual(["C35", "C36"]);
     // A chat with plain to-dos only never waits, so it shows no line.
     expect(listChatWaitingCommandTodos({ ...base, agent: { ownerTodos: [pay] } })).toEqual([]);
     // A host without command waits, and a hidden chat, show none either.

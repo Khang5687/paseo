@@ -23,10 +23,11 @@ a hidden (`background`) chat never waits.
 ## In the chat
 
 A chat with a waiting command to-do says so above its composer, next to the questions bar:
-"Waiting on you: C35" (several: "C35 · C36"), with the command-colour mark. Tapping it opens
-the same rows as Your to-dos, without the chat name: Run for each command, Skip and Done, acting the
-same way. When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a
-chat wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
+"Waiting on you: install the updated broker", with "+2 more" for the commands after it, and the
+command-colour mark. A command with no title goes by its C-number. Tapping it opens the same rows
+as Your to-dos, without the chat name: Run for each command, Skip and Done, acting the same way.
+When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a chat
+wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
 The line reads the same rule the host uses for the wait (`waitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), so the line and the dot never disagree.
 
@@ -59,9 +60,31 @@ asks to save the chat first: [Save before archive](save-before-archive.md).
 
 An item that names `C19` gets a Run button for the command the agent gave as `C19: what it does`
 with a fenced block (or an inline `` `command` ``) right under it, in this reply or an earlier
-one. An item naming several commands gets one button each, labelled `C19`, `C20`; with one it reads
-"Run". Run opens the same Run card the chat's Run button opens, on the host and folder the block's
+one. Run opens the same Run card the chat's Run button opens, on the host and folder the block's
 `host=`/`cwd=` names, or the chat's own folder.
+
+## What a command is for
+
+A row leads with what the command does, because a C-number means nothing to you. The host keeps the
+words after `C19:` (in the inline form, the words after the code) as `title` on the to-do's command,
+Markdown removed and cut at a word before 200 characters.
+
+- **One command:** the title is the main text, `C19` a small tag beside it. Below: "Runs on omen",
+  with "needs your password" when `sudo` is a command word in it, then the item's own sentence in
+  full.
+- **Several commands:** the item's sentence, then each command as a numbered step with its own
+  title, machine and Run. Only the first step not yet run has the strong button. A step whose
+  command ended with exit 0 shows a tick (`ranAt`).
+- **The agent gave no words:** the row says "The agent did not say what this does". Open chat is
+  the strong button and Run a quiet one. In the chat's own panel it is Show command, which opens
+  the command to read.
+
+An empty `title` means the agent said nothing; no `title` at all means the host, or the ask, is
+older than titles. The second shows the C-number and no complaint, since the agent may well have
+said it.
+
+`packages/app/src/needs-you/command-steps.ts` holds the shared reading of a to-do's commands (title,
+password, ran, current step), for any screen that lists them.
 
 ## Skip
 
@@ -110,7 +133,9 @@ the chat's host with the to-do, the C-number, the exit code and the run's nonce
 own Run button on the same block: the app matches the shell text the card ran against the to-do's
 commands. A command you edited in the card before running matches nothing.
 
-- Exit 0 takes the Done path: the item leaves the list on every device and stays done.
+- Exit 0 ticks the command off (`ranAt`). When every command the item names has ended with 0, the
+  item takes the Done path: it leaves the list on every device and stays done. A later reply that
+  lists the item with the same command keeps its tick.
 - Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
   time); the row shows "C19 ran, exit 1" in red. A rerun that ends with 0 ticks it off.
 - The host ignores a second report with the same nonce, so two devices watching one run leave one
@@ -171,10 +196,10 @@ pasting it. The agent's context is why it is the end and not the whole output.
    provider.
 3. The purple count on the button above **All** (or the first chip at phone width) shows 1: the
    item that names `C1`. Plain items add nothing.
-   In the chat, the pill above the composer reads "Waiting on you: C1"; tapping it shows the C1
-   row with Run and Done.
-4. Open Needs you by tapping that button. The chat is listed with "Waiting on you to run C1", and
-   "Your to-dos · N" has one row per item, Run on the item that names `C1`.
+   In the chat, the pill above the composer reads "Waiting on you: " and the words after `C1:`;
+   tapping it shows the C1 row with Run and Done.
+4. Open Needs you by tapping that button. The chat is listed with the same "Waiting on you: ..."
+   line, and "Your to-dos · N" has one row per item, Run on the item that names `C1`.
 5. Tap Run, then Run in the card. On exit 0 the row goes and the count drops. The chat gets no
    message; its composer shows the chip `C1 · exit 0 · output ▸`, on every device. Tap the chip:
    the output, `[exit 0]` and "Full log on <host>: <path>" show, and that file exists under
@@ -190,5 +215,11 @@ pasting it. The agent's context is why it is the end and not the whole output.
    the toast says "Skipped on all your devices · chat told", the row goes, and the chat shows
    `skipped C2: a`. Do it once more with your own words, and once with the line left empty.
 
+9. Give three commands, list them in one item ("make the token, then run C4, C5, C6"), and give a
+   fourth with no words after its C-number. The item shows three steps with one strong Run; run the
+   second step: it gets a tick and the item stays. The fourth says "The agent did not say what this
+   does", with Show command in the chat and Open chat on Needs you.
+
 The spec runs at desktop width and at 390×844. The board's Skip is in `control-board.spec.ts`, and
-the row's layout and Escape are in `packages/app/src/needs-you/skip-todo.browser.test.tsx`. Screenshots land in `test-results/`.
+the row's layout, its steps and Escape are in
+`packages/app/src/needs-you/skip-todo.browser.test.tsx`. Screenshots land in `test-results/`.

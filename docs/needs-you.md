@@ -29,10 +29,10 @@ still open keeps its red dot, and waits here all the same.
 - Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds
   some gets one gray line at the bottom, "On hold: project › chat · 3 · reason", that opens the
   chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).
-- A chat waiting on command to-dos says "Waiting on you to run C19" in its section; you run it from
-  "Your to-dos", under the questions, which lists your own items from the end of every chat with
-  Run, Skip and Done. A to-do with a command counts in the number like a question; one without never
-  does ([docs/owner-todos.md](owner-todos.md)).
+- A chat waiting on command to-dos says "Waiting on you: " and what the command does in its section;
+  you run it from "Your to-dos", under the questions, which lists your own items from the end of
+  every chat with Run, Skip and Done. A to-do with a command counts in the number like a question;
+  one without never does ([docs/owner-todos.md](owner-todos.md)).
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.

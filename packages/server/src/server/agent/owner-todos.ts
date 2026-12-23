@@ -32,6 +32,7 @@ const COMMAND_MENTION = /\bC\d+\b/g;
 // Skip reasons are buttons: a few short ones.
 const MAX_SKIP_REASONS = 4;
 const MAX_SKIP_REASON_CHARS = 80;
+const MAX_TITLE_CHARS = 200;
 // A chat never lists more to-dos than this.
 const MAX_TODOS = 50;
 // Done items remembered per chat; the oldest are forgotten first.
@@ -170,6 +171,28 @@ function readSkipReasons(
   return skipReasons.length > 0 ? { skipReasons } : {};
 }
 
+/**
+ * What a command does, from the words after `C19:` (after the code, for an inline command). Empty
+ * when the agent wrote none. A long one ends at a word.
+ */
+function readCommandTitle(words: string): string {
+  const title = cleanItemText(
+    words
+      // The next command on the same line is not part of this one's words.
+      .replace(/[*_]*\bC\d+[*_]*\s*:.*$/, "")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1"),
+  )
+    .replace(/^(?:[\s:,;.\-\u2013\u2014]|and\b)+/i, "")
+    .replace(/[\s:.]+$/, "")
+    .replace(/^\(([^()]*)\)$/, "$1")
+    .replace(/^(["'])(.*)\1$/, "$2")
+    .replace(/^\u201c(.*)\u201d$/, "$1")
+    .trim();
+  if (title.length <= MAX_TITLE_CHARS) return title;
+  const cut = title.slice(0, MAX_TITLE_CHARS);
+  return `${cut.replace(/\s+\S*$/, "")}…`;
+}
+
 /** Every `C19: what it does` command a reply gives, with the fenced block right under it. */
 export function parseReplyCommands(
   reply: string | null | undefined,
@@ -197,18 +220,21 @@ export function parseReplyCommands(
           label,
           code: code.join("\n"),
           info: fence[2].trim(),
+          title: readCommandTitle(head[2]),
           ...readSkipReasons(lines, end + 1, label),
         });
       }
       index = end;
       continue;
     }
-    const inline = INLINE_COMMAND.exec(head[2].trim());
+    const words = head[2].trim();
+    const inline = INLINE_COMMAND.exec(words);
     if (inline && inline[1].trim() !== "") {
       commands.set(label, {
         label,
         code: inline[1].trim(),
         info: "",
+        title: readCommandTitle(words.slice(inline[0].length)),
         ...readSkipReasons(lines, index + 1, label),
       });
     }
@@ -263,7 +289,11 @@ export async function applyReplyTodos(input: {
     const key = normalizeTodoText(text);
     if (done.has(key)) continue;
     const id = `t${createHash("sha1").update(key).digest("hex").slice(0, 12)}`;
-    const commands = mentionedLabels(text).flatMap((label) => known.get(label) ?? []);
+    const ran = previous.get(id)?.commands;
+    const commands = mentionedLabels(text).flatMap((label) => {
+      const command = known.get(label);
+      return command ? [keepRanAt(command, ran)] : [];
+    });
     const lastRun = previous.get(id)?.lastRun;
     todos.push({
       id,
@@ -277,6 +307,17 @@ export async function applyReplyTodos(input: {
     });
   }
   return todos.slice(0, MAX_TODOS);
+}
+
+/** A step he already ran stays ticked while its item still names the same command. */
+function keepRanAt(
+  { ranAt: _, ...command }: AgentOwnerTodoCommand,
+  previous: readonly AgentOwnerTodoCommand[] | undefined,
+): AgentOwnerTodoCommand {
+  const ranAt = previous?.find(
+    (entry) => entry.label === command.label && entry.code === command.code,
+  )?.ranAt;
+  return ranAt ? { ...command, ranAt } : command;
 }
 
 /**
@@ -315,12 +356,13 @@ export function isTodoSkipMessage(text: string): boolean {
 
 export type TodoRunResult =
   | { kind: "ticked"; todo: AgentOwnerTodo; todos: AgentOwnerTodo[]; done: string[] }
-  | { kind: "failed"; todo: AgentOwnerTodo; todos: AgentOwnerTodo[] };
+  | { kind: "step" | "failed"; todo: AgentOwnerTodo; todos: AgentOwnerTodo[] };
 
 /**
- * A Run of one of a to-do's commands ended. Exit 0 ticks the to-do off, the same as Done; any
- * other code stays on the row as `lastRun`. Null when the to-do or that command is no longer
- * listed, or when this run was already reported (two devices watching the same run).
+ * A Run of one of a to-do's commands ended. Exit 0 ticks the to-do off, the same as Done, once
+ * every command it names ended so; until then it ticks that step. Any other code stays on the row
+ * as `lastRun`. Null when the to-do or that command is no longer listed, or when this run was
+ * already reported (two devices watching the same run).
  */
 export function recordTodoRun(
   todos: readonly AgentOwnerTodo[],
@@ -331,17 +373,24 @@ export function recordTodoRun(
   const label = run.label.toUpperCase();
   if (!todo?.commands?.some((command) => command.label === label)) return null;
   if (todo.lastRun?.runId === run.runId) return null;
-  if (run.exitCode === 0) {
+  const clean = run.exitCode === 0;
+  const commands = todo.commands.map((command) => {
+    if (command.label !== label) return command;
+    const { ranAt: _, ...rest } = command;
+    return clean ? { ...rest, ranAt: run.at } : rest;
+  });
+  if (clean && commands.every((command) => command.ranAt)) {
     const marked = markTodoDone(todos, done, todo.id);
     return marked ? { kind: "ticked", ...marked } : null;
   }
-  const failed: AgentOwnerTodo = {
-    ...todo,
-    lastRun: { label, exitCode: run.exitCode, runId: run.runId, at: run.at },
-  };
+  const { lastRun, ...rest } = todo;
+  const next: AgentOwnerTodo = { ...rest, commands };
+  if (!clean) next.lastRun = { label, exitCode: run.exitCode, runId: run.runId, at: run.at };
+  // A clean run takes back only its own failure.
+  else if (lastRun && lastRun.label !== label) next.lastRun = lastRun;
   return {
-    kind: "failed",
-    todo: failed,
-    todos: todos.map((entry) => (entry.id === todo.id ? failed : entry)),
+    kind: clean ? "step" : "failed",
+    todo: next,
+    todos: todos.map((entry) => (entry.id === todo.id ? next : entry)),
   };
 }
