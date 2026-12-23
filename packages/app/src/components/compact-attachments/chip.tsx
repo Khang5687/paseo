@@ -120,8 +120,10 @@ const styles = StyleSheet.create((theme) => {
     dangerChip: { ...chip, borderColor: theme.colors.statusDanger },
     title,
     dangerTitle: { ...title, color: theme.colors.statusDanger },
-    // Flex shrinks by weight, so a long name takes the squeeze until it is this narrow.
-    longName: { maxWidth: CHIP_MAX_WIDTH_WITH_END, minWidth: 150, flexShrink: 1000 },
+    // Flex shrinks by weight, so a long name takes the squeeze until it is this narrow. The weight
+    // is this large so a short chip's share rounds to nothing: a tenth of a pixel less and the
+    // browser writes "C…" for "C7".
+    longName: { maxWidth: CHIP_MAX_WIDTH_WITH_END, minWidth: 150, flexShrink: 100_000 },
     titleWithEnd: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center" },
     titleEnd: { ...title, flexShrink: 0 },
     dangerTitleEnd: { ...title, flexShrink: 0, color: theme.colors.statusDanger },

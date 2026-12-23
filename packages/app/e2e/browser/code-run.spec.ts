@@ -382,18 +382,19 @@ async function openCommandsChat(page: Page, repoPrefix: string, reply: string[],
   return agent;
 }
 
-/** Runs the first block that has no card yet; returns its card. */
+/** Runs the chat's next block; returns its card. A `command` is run with the mouse. */
 async function runNext(page: Page, index: number, press: "tap" | "click", command?: string) {
-  const run = page.getByTestId("code-block-run").first();
+  const run = page.getByTestId("code-block-run");
   const card = page.getByTestId("code-run-card").nth(index);
   if (command) {
-    // With a mouse the button shows only over its block, and a new chip moves the chat under it.
+    // With a mouse every block keeps its button and shows it under the pointer, and a new chip
+    // moves the chat away from the pointer.
     await expect(async () => {
       await page.getByText(command, { exact: true }).first().hover({ timeout: 2_000 });
-      await run.click({ timeout: 2_000 });
+      await run.nth(index).click({ timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
   } else {
-    await run[press]();
+    await run.first()[press]();
   }
   await card.getByTestId("code-run-confirm")[press]();
   return card;
