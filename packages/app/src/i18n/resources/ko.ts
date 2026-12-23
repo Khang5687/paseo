@@ -4158,6 +4158,7 @@ export const ko: TranslationResources = {
     thisChat: "이 채팅",
     workspace: "워크스페이스",
     tabsAndTools: "탭 및 도구",
+    find: "이 채팅에서 찾기",
   },
   hiddenChats: {
     hide: "에이전트에게서 숨기기",

@@ -171,6 +171,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
     onFollowingEndChange,
+    onReadingPositionChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -632,6 +633,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     publishNearBottom();
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
+      onReadingPositionChange?.(lastReadingAnchorRef.current?.key ?? null);
     }
 
     evaluateHistoryStart();

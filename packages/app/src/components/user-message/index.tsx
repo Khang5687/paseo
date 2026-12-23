@@ -17,8 +17,9 @@ import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { useUserMessageExpanded } from "./expansion-context";
 
 const PREVIEW_HEIGHT = 240;
-// Show more and show less sit under the text they open and close.
-const TRIGGER_BELOW_CONTENT = { triggerEdge: "bottom" } as const;
+// Show less is pressed at the end of the text: the rows below it stay put. Show more is pressed
+// while reading the start, so opening keeps the default, the top of the message.
+const CLOSE_AT_BOTTOM = { triggerEdge: "bottom" } as const;
 // Native View still clips with "scroll", but Yoga measures its children without
 // the height cap. "hidden" caps the measured body too, hiding the expand control.
 const previewStyle: ViewStyle = {
@@ -47,8 +48,8 @@ export function MessagePreview({ itemId, children }: { itemId: string; children:
   );
   const hold = useDisclosureHold();
   const toggle = useCallback(
-    () => hold(toggleExpanded, TRIGGER_BELOW_CONTENT),
-    [hold, toggleExpanded],
+    () => hold(toggleExpanded, expanded ? CLOSE_AT_BOTTOM : undefined),
+    [expanded, hold, toggleExpanded],
   );
   const accessibilityState = useMemo(() => ({ expanded }), [expanded]);
   return (

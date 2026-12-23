@@ -4273,6 +4273,7 @@ export const ru: TranslationResources = {
     thisChat: "Этот чат",
     workspace: "Рабочее пространство",
     tabsAndTools: "Вкладки и инструменты",
+    find: "Найти в этом чате",
   },
   hiddenChats: {
     hide: "Скрыть от агентов",

@@ -4160,6 +4160,7 @@ export const vi: TranslationResources = {
     thisChat: "Chat này",
     workspace: "Workspace",
     tabsAndTools: "Tab và công cụ",
+    find: "Tìm trong chat này",
   },
   hiddenChats: {
     hide: "Ẩn khỏi agent",

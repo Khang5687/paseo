@@ -142,6 +142,7 @@ import {
 } from "@/workspace/file-open";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
+import { useReadingPlace } from "@/agent-stream/reading-place/use-reading-place";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { isWeb } from "@/constants/platform";
@@ -1361,12 +1362,39 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       return itemById;
     }, [streamLayout.liveHead]);
 
+    const findItems = useMemo(
+      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
+      [effectiveStreamItems, effectiveStreamHead],
+    );
+    const readingPlace = useReadingPlace({
+      serverId: resolvedServerId,
+      agentId,
+      epoch: timelineEpoch,
+      items: findItems,
+      followingEnd: turnCollapse.followingEnd,
+      viewportRef,
+      shownMessageIds: mountedMessageIds,
+      revealLoadedMessage,
+    });
+    // Not a stable event: a listener that arrives late hears the state by its new identity
+    // (`useInitialHistoryVisibilityReport`).
+    const { onShown } = readingPlace;
+    const handleInitialHistoryVisibilityChange = useCallback(
+      (visible: boolean) => {
+        onInitialHistoryVisibilityChange?.(visible);
+        onShown(visible);
+      },
+      [onInitialHistoryVisibilityChange, onShown],
+    );
+
     const handleReadingPositionChange = useStableEvent((rowId: string | null) => {
       const row =
         rowId === null
           ? undefined
           : (layoutHistoryItemById.get(rowId) ?? layoutLiveHeadItemById.get(rowId));
-      chatOutline.reportReadingPosition(row?.item.timelineCursor?.seq ?? null);
+      const seq = row?.item.timelineCursor?.seq ?? null;
+      chatOutline.reportReadingPosition(seq);
+      readingPlace.report(seq);
     });
 
     const renderHistoryRow = useCallback(
@@ -1467,10 +1495,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const findItems = useMemo(
-      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
-      [effectiveStreamItems, effectiveStreamHead],
-    );
     const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
     // A withdrawn question's gray line jumps to the question that replaced it.
     const jumpToQuestion = useStableEvent((label: string) => {
@@ -1498,6 +1522,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        bottomInset={scrollToBottomOffset}
       >
         <ChatScopes
           jumpToQuestion={jumpToQuestion}
@@ -1525,7 +1550,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       isAuthoritativeHistoryReady,
                       isInitialHistoryLoading,
                       revealInitialHistory,
-                      onInitialHistoryVisibilityChange,
+                      onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
                       onNearBottomChange: nearBottom.set,
                       onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,

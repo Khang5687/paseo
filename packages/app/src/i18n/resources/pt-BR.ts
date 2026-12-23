@@ -4175,6 +4175,7 @@ export const ptBR: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espaço de trabalho",
     tabsAndTools: "Abas e ferramentas",
+    find: "Buscar neste chat",
   },
   hiddenChats: {
     hide: "Ocultar dos agentes",

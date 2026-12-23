@@ -4163,6 +4163,7 @@ export const ja: TranslationResources = {
     thisChat: "このチャット",
     workspace: "ワークスペース",
     tabsAndTools: "タブとツール",
+    find: "このチャット内を検索",
   },
   hiddenChats: {
     hide: "エージェントから隠す",

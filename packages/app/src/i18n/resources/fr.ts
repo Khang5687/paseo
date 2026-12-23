@@ -4232,6 +4232,7 @@ export const fr: TranslationResources = {
     thisChat: "Ce chat",
     workspace: "Espace de travail",
     tabsAndTools: "Onglets et outils",
+    find: "Rechercher dans ce chat",
   },
   hiddenChats: {
     hide: "Masquer aux agents",

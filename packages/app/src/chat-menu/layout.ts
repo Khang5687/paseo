@@ -10,6 +10,7 @@ export const CHAT_MENU_GROUPS = [
       "pause",
       "sideTopics",
       "openTask",
+      "find",
       "markRead",
       "pin",
       "labels",

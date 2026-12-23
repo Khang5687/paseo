@@ -4158,6 +4158,7 @@ export const en = {
     thisChat: "This chat",
     workspace: "Workspace",
     tabsAndTools: "Tabs and tools",
+    find: "Find in this chat",
   },
   hiddenChats: {
     hide: "Hide from agents",
