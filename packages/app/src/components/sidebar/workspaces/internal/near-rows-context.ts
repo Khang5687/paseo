@@ -1,4 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { registerBeforeNavigateToWorkspaceListener } from "@/stores/navigation-active-workspace-store";
 import { useSidebarModelStores } from "./model-provider";
 import type { NearRows } from "./near-rows";
@@ -21,24 +28,30 @@ const REST_DELAY_MS = 10_000;
 /**
  * Builds the rest of the rows once the app is up. Sooner, each small step would cut in between the
  * steps that load the open chat, and make the views it is added to a longer list to commit. A chat
- * that is opened meanwhile stops them for as long again.
+ * that is opened meanwhile stops them for as long again. The answer sets another wait.
  */
-export function useBuildRestLater(nearRows: NearRows): void {
-  useEffect(() => {
-    let timer = setTimeout(nearRows.start, REST_DELAY_MS);
-    const pause = () => {
-      clearTimeout(timer);
+export function useBuildRestLater(nearRows: NearRows): (delayMs: number) => void {
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const buildRestIn = useCallback(
+    (delayMs: number) => {
+      clearTimeout(timer.current);
       nearRows.stop();
-    };
-    const stopListening = registerBeforeNavigateToWorkspaceListener(() => {
-      pause();
-      timer = setTimeout(nearRows.start, REST_DELAY_MS);
-    });
+      timer.current = setTimeout(nearRows.start, delayMs);
+    },
+    [nearRows],
+  );
+  useEffect(() => {
+    buildRestIn(REST_DELAY_MS);
+    const stopListening = registerBeforeNavigateToWorkspaceListener(() =>
+      buildRestIn(REST_DELAY_MS),
+    );
     return () => {
       stopListening();
-      pause();
+      clearTimeout(timer.current);
+      nearRows.stop();
     };
-  }, [nearRows]);
+  }, [buildRestIn, nearRows]);
+  return buildRestIn;
 }
 
 /** The open chat's row counts as near: a folded or cut list still shows it. */
