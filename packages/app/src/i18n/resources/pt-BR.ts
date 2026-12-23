@@ -478,6 +478,11 @@ export const ptBR: TranslationResources = {
       question: "Como você quer prosseguir?",
       proposedPlan: "Plano proposto",
     },
+    failure: {
+      stopped: "O agente parou: {{reason}}",
+      retry: "Tentar novamente",
+      retryFailed: "Não foi possível enviar a mensagem de novo",
+    },
   },
   agentPanel: {
     states: {

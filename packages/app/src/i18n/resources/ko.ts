@@ -476,6 +476,11 @@ export const ko: TranslationResources = {
       question: "어떻게 진행할까요?",
       proposedPlan: "제안된 계획",
     },
+    failure: {
+      stopped: "에이전트가 중단되었습니다: {{reason}}",
+      retry: "다시 시도",
+      retryFailed: "메시지를 다시 보내지 못했습니다",
+    },
   },
   agentPanel: {
     states: {

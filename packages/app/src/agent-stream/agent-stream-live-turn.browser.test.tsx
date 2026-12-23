@@ -289,6 +289,29 @@ describe("AgentStreamView flat live turn", () => {
     }
   });
 
+  it("shows a failed turn as an error with its reason, and offers to try again", async () => {
+    const agentId = "agent-failed-turn";
+    const items = [
+      userPrompt("u1", "Fix webhook timeout"),
+      assistantReply("half", "Reading the webhook"),
+      assistantReply("failure", "[System Error] You've hit your usage limit\n\ncode: 429"),
+    ];
+    useSessionStore.getState().initializeSession("host-a", {} as DaemonClient);
+    useSessionStore.getState().setAgentStreamState("host-a", agentId, { tail: items, head: [] });
+    try {
+      mountStream(<AgentStreamView {...baseProps(agentId, items, [], false)} />);
+      const failure = page.getByRole("alert");
+      await expect
+        .element(failure)
+        .toHaveTextContent("The agent stopped: You've hit your usage limit");
+      await expect.element(failure).toHaveTextContent("code: 429");
+      await expect.element(failure.getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(container.textContent).not.toContain("[System Error]");
+    } finally {
+      act(() => useSessionStore.getState().clearSession("host-a"));
+    }
+  });
+
   it("folds a finished turn once, from the same flat rows it ran as", async () => {
     const agentId = "agent-flat-fold";
     const prompt = userPrompt("u1", "Fix webhook timeout");

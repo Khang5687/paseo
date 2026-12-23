@@ -10,6 +10,7 @@ import {
   type TimelinePosition,
   type TodoEntry,
 } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { stampTimelineTurnMetrics, type TimelineMetricsEntry } from "@/timeline/turn-metrics";
 import {
@@ -802,7 +803,12 @@ function mergePrependedCanonicalTail(olderTail: StreamItem[], currentTail: Strea
   const identityMerge = mergeTimelineIdentityBoundary(olderTail, currentTail);
   if (identityMerge) return identityMerge;
 
-  if (olderLast?.kind !== "assistant_message" || currentFirst?.kind !== "assistant_message") {
+  if (
+    olderLast?.kind !== "assistant_message" ||
+    currentFirst?.kind !== "assistant_message" ||
+    readTurnFailure(olderLast.text) ||
+    readTurnFailure(currentFirst.text)
+  ) {
     return [...olderTail, ...currentTail];
   }
 

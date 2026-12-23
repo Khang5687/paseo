@@ -480,6 +480,11 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    failure: {
+      stopped: "El agente se detuvo: {{reason}}",
+      retry: "Reintentar",
+      retryFailed: "No se pudo enviar el mensaje de nuevo",
+    },
   },
   agentPanel: {
     states: {

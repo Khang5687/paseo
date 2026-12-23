@@ -189,7 +189,8 @@ it("rule: no message leaves the chat while he reads above the end, and finished 
     property(
       commands(
         steps.map((command) => constant(command)),
-        { maxCommands: 30 },
+        // The default size stops at about ten steps, too few to write, scroll up and end a turn often.
+        { maxCommands: 30, size: "max" },
       ),
       (run) => {
         modelRun(() => ({ model: { isTurnActive: true, reading: null }, real: new Chat() }), run);

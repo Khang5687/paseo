@@ -495,6 +495,11 @@ export const ar: TranslationResources = {
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
     },
+    failure: {
+      stopped: "توقف الوكيل: {{reason}}",
+      retry: "إعادة المحاولة",
+      retryFailed: "تعذر إرسال الرسالة مرة أخرى",
+    },
   },
   agentPanel: {
     states: {

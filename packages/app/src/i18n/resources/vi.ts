@@ -475,6 +475,11 @@ export const vi: TranslationResources = {
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
     },
+    failure: {
+      stopped: "Agent đã dừng: {{reason}}",
+      retry: "Thử lại",
+      retryFailed: "Không gửi lại được tin nhắn",
+    },
   },
   agentPanel: {
     states: {

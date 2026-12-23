@@ -475,6 +475,11 @@ export const zhCN: TranslationResources = {
       question: "你想如何继续？",
       proposedPlan: "建议计划",
     },
+    failure: {
+      stopped: "代理已停止：{{reason}}",
+      retry: "重试",
+      retryFailed: "无法重新发送消息",
+    },
   },
   agentPanel: {
     states: {

@@ -480,6 +480,11 @@ export const ja: TranslationResources = {
       question: "どのように続けますか？",
       proposedPlan: "提案されたプラン",
     },
+    failure: {
+      stopped: "エージェントが停止しました: {{reason}}",
+      retry: "再試行",
+      retryFailed: "メッセージを再送信できませんでした",
+    },
   },
   agentPanel: {
     states: {

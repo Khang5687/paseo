@@ -473,6 +473,11 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
     },
+    failure: {
+      stopped: "The agent stopped: {{reason}}",
+      retry: "Try again",
+      retryFailed: "Could not send the message again",
+    },
   },
   agentPanel: {
     states: {

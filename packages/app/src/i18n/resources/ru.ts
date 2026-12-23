@@ -488,6 +488,11 @@ export const ru: TranslationResources = {
       question: "Как бы вы хотели продолжить?",
       proposedPlan: "Предлагаемый план",
     },
+    failure: {
+      stopped: "Агент остановился: {{reason}}",
+      retry: "Повторить",
+      retryFailed: "Не удалось отправить сообщение ещё раз",
+    },
   },
   agentPanel: {
     states: {

@@ -45,6 +45,7 @@ import {
 } from "@/components/message";
 import { PlanCard } from "@/components/plan-card";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
@@ -94,6 +95,7 @@ import {
 } from "./turn-collapse/disclosure";
 import type { LiveTurnInfo } from "./turn-collapse/model";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
+import { TurnFailureRow } from "./turn-failure/row";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
 import { resolveStreamRenderStrategy } from "./strategy-resolver";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
@@ -1186,8 +1188,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "user_message":
             return renderUserMessageItem(layoutItem, item);
 
-          case "assistant_message":
+          case "assistant_message": {
+            const failure = readTurnFailure(item.text);
+            if (failure) {
+              return (
+                <TurnFailureRow
+                  failure={failure}
+                  itemId={item.id}
+                  serverId={resolvedServerId}
+                  agentId={agentId}
+                  readOnly={readOnly}
+                />
+              );
+            }
             return renderAssistantMessageItem(layoutItem, item);
+          }
 
           case "thought":
             return renderToolCallItem(layoutItem, item);
@@ -1236,6 +1251,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         agentId,
+        readOnly,
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
