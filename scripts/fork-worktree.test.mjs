@@ -220,6 +220,44 @@ mkdir -p packages/expo-two-way-audio/build`,
   });
 });
 
+test("a spare that installed itself is brought up to date when only the packages change", (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree } = repo;
+  repo.env.PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac
+mkdir -p node_modules/lib
+[ -e node_modules/lib/index.js ] || echo new > node_modules/lib/index.js
+[ -e node_modules/.package-lock.json ] || echo '{}' > node_modules/.package-lock.json
+mkdir -p packages/protocol/dist
+cp packages/protocol/src/index.ts packages/protocol/dist/index.js
+for name in highlight client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build`,
+  );
+  write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
+  // Nothing in the store has this lockfile: the first spare installs and fills the store.
+  write(main, "package-lock.json", '{ "new": true }');
+  const spareWith = (source) => {
+    write(main, "packages/protocol/src/index.ts", source);
+    git(main, "add", ".");
+    git(main, "commit", "-qm", "newer");
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    const made = worktree("spare");
+    assert.ok(made.ok, made.output);
+  };
+  const spare = path.join(home, ".paseo-spare-upstream-main");
+  spareWith("one\n");
+  for (const own of [".fork-packages-stamp", ".fork-install-stamp", ".package-lock.json"]) {
+    assert.notEqual(statSync(path.join(spare, "node_modules", own)).mode & 0o200, 0, own);
+  }
+  assert.equal(statSync(path.join(spare, "node_modules/lib/index.js")).mode & 0o222, 0);
+  // As the version before this one left it.
+  chmodSync(path.join(spare, "node_modules/.fork-packages-stamp"), 0o444);
+  spareWith("two\n");
+  assert.equal(readFileSync(path.join(spare, "packages/protocol/dist/index.js"), "utf8"), "two\n");
+});
+
 test("a new worktree that is cancelled stops its install", async (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, start } = repo;
