@@ -52,6 +52,16 @@ frame: a long message measured there paints capped with no fade or show more, th
 control's height a frame later. `onLayout` still tracks later size changes. A zero height comes from
 a hidden panel and is ignored.
 
+## Finished turns
+
+With "Collapse turns" on, a turn that ends folds under its summary line only while the list follows
+the end. A turn that ends while you are scrolled up stays open, since folding it would take the text
+under your eyes away, and folds when you return to the end (`turn-collapse/disclosure.ts`). The test
+is the follow state, not the distance to the end: a list 40 px short of the end is still being read.
+
+The summary line counts the replies it folded beside the commands, so a turn of only text says how
+much is under it.
+
 ## Web
 
 `holdRow` pins the row's trigger edge in the reading anchor and runs `apply`; the next reading

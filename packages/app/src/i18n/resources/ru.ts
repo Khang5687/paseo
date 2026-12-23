@@ -488,6 +488,11 @@ export const ru: TranslationResources = {
       question: "Как бы вы хотели продолжить?",
       proposedPlan: "Предлагаемый план",
     },
+    failure: {
+      stopped: "Агент остановился: {{reason}}",
+      retry: "Повторить",
+      retryFailed: "Не удалось отправить сообщение ещё раз",
+    },
   },
   agentPanel: {
     states: {
@@ -3793,6 +3798,10 @@ export const ru: TranslationResources = {
     sentByAnotherAgent: "Отправлено другим агентом",
     showMore: "Показать больше",
     showLess: "Свернуть",
+    messages: {
+      one: "{{count}} сообщение",
+      other: "сообщения ({{count}})",
+    },
   },
   toolCallGroup: {
     thought: "Обдумал",
@@ -3821,6 +3830,12 @@ export const ru: TranslationResources = {
       other: "выполнены вызовы Paseo ({{count}})",
     },
     and: "и",
+    state: {
+      running: "Выполняется",
+      completed: "Готово",
+      failed: "Ошибка",
+      canceled: "Остановлено",
+    },
   },
   renameModal: {
     rename: "Переименовать",

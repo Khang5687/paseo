@@ -1,0 +1,232 @@
+import {
+  type Command,
+  commands,
+  constant,
+  assert as assertProperty,
+  modelRun,
+  property,
+} from "fast-check";
+import { expect, it } from "vitest";
+import { createStreamPresentation } from "@/agent-stream/presentation";
+import type { StreamItem } from "@/types/stream";
+import {
+  createTurnDisclosure,
+  getUnfoldedHostIds,
+  returnToEnd,
+  syncLiveTurn,
+  type TurnDisclosure,
+} from "./disclosure";
+
+const at = new Date("2026-01-01T00:00:00.000Z");
+
+function prompt(id: string): StreamItem {
+  return { kind: "user_message", id, text: id, timestamp: at };
+}
+
+function reply(id: string): StreamItem {
+  return { kind: "assistant_message", id, text: id, timestamp: at };
+}
+
+function shell(id: string): StreamItem {
+  return {
+    kind: "tool_call",
+    id,
+    timestamp: at,
+    payload: {
+      source: "agent",
+      data: {
+        provider: "claude",
+        callId: id,
+        name: "Bash",
+        status: "completed",
+        error: null,
+        detail: { type: "shell", command: "ls" },
+      },
+    },
+  };
+}
+
+/** One chat as the view drives it: the presentation, and the turn disclosure it feeds. */
+class Chat {
+  private readonly items: StreamItem[] = [prompt("m0")];
+  private readonly present = createStreamPresentation();
+  private disclosure: TurnDisclosure = createTurnDisclosure("agent");
+  private isTurnActive = true;
+  private isFollowingEnd = true;
+
+  constructor() {
+    this.render();
+  }
+
+  write(kind: "reply" | "call") {
+    const id = `m${this.items.length}`;
+    this.items.push(kind === "reply" ? reply(id) : shell(id));
+    this.render();
+  }
+
+  endTurn() {
+    this.isTurnActive = false;
+    this.render();
+  }
+
+  startTurn() {
+    this.items.push(prompt(`m${this.items.length}`));
+    this.isTurnActive = true;
+    this.render();
+  }
+
+  scrollUp() {
+    this.isFollowingEnd = false;
+  }
+
+  scrollToEnd() {
+    this.isFollowingEnd = true;
+    this.disclosure = returnToEnd(this.disclosure, () => false);
+    this.render();
+  }
+
+  messagesOnScreen(): string[] {
+    return this.project()
+      .tail.filter((item) => item.kind === "assistant_message" || item.kind === "user_message")
+      .map((item) => item.id);
+  }
+
+  /** For each finished turn, how many of its replies are on screen. */
+  repliesPerFinishedTurn(): number[] {
+    const counts: number[] = [];
+    for (const id of this.messagesOnScreen()) {
+      const item = this.items.find((candidate) => candidate.id === id)!;
+      if (item.kind === "user_message") counts.push(0);
+      else counts[counts.length - 1]! += 1;
+    }
+    return this.isTurnActive ? counts.slice(0, -1) : counts;
+  }
+
+  private render() {
+    this.disclosure = syncLiveTurn(this.disclosure, {
+      agentId: "agent",
+      liveTurn: this.project().turns.liveTurn,
+      hasOpenDisclosure: () => false,
+      isFollowingEnd: this.isFollowingEnd,
+    });
+  }
+
+  private project() {
+    return this.present({
+      tail: [...this.items],
+      head: [],
+      transform: undefined,
+      display: "collapseTurns",
+      expandedTurnHostIds: this.disclosure.expandedHostIds,
+      unfoldedTurnHostIds: getUnfoldedHostIds(this.disclosure),
+      isTurnActive: this.isTurnActive,
+    });
+  }
+}
+
+interface Reader {
+  isTurnActive: boolean;
+  /** The messages the reader could scroll to when they left the end, and those added since. */
+  reading: string[] | null;
+}
+
+function step(
+  name: string,
+  options: {
+    check?: (reader: Readonly<Reader>) => boolean;
+    run: (reader: Reader, chat: Chat) => void;
+  },
+): Command<Reader, Chat> {
+  return {
+    check: options.check ?? (() => true),
+    run: (reader, chat) => {
+      options.run(reader, chat);
+      const shown = chat.messagesOnScreen();
+      if (reader.reading) {
+        expect(shown).toEqual(expect.arrayContaining(reader.reading));
+        reader.reading = shown;
+      } else {
+        expect(Math.max(0, ...chat.repliesPerFinishedTurn())).toBeLessThanOrEqual(1);
+      }
+    },
+    toString: () => name,
+  };
+}
+
+const running = (reader: Readonly<Reader>) => reader.isTurnActive;
+const steps = [
+  step("agent writes", { check: running, run: (_, chat) => chat.write("reply") }),
+  step("agent runs a command", { check: running, run: (_, chat) => chat.write("call") }),
+  step("turn ends", {
+    check: running,
+    run: (reader, chat) => {
+      reader.isTurnActive = false;
+      chat.endTurn();
+    },
+  }),
+  step("next turn starts", {
+    run: (reader, chat) => {
+      reader.isTurnActive = true;
+      chat.startTurn();
+    },
+  }),
+  step("scroll up", {
+    run: (reader, chat) => {
+      reader.reading ??= chat.messagesOnScreen();
+      chat.scrollUp();
+    },
+  }),
+  step("back to the end", {
+    run: (reader, chat) => {
+      reader.reading = null;
+      chat.scrollToEnd();
+    },
+  }),
+];
+
+it("rule: no message leaves the chat while he reads above the end, and finished turns fold once he is back", () => {
+  assertProperty(
+    property(
+      commands(
+        steps.map((command) => constant(command)),
+        // The default size stops at about ten steps, too few to write, scroll up and end a turn often.
+        { maxCommands: 30, size: "max" },
+      ),
+      (run) => {
+        modelRun(() => ({ model: { isTurnActive: true, reading: null }, real: new Chat() }), run);
+      },
+    ),
+  );
+});
+
+it("keeps the text he is reading when the turn ends, then folds it at the end", () => {
+  const chat = new Chat();
+  chat.write("reply");
+  chat.write("call");
+  chat.write("reply");
+  chat.scrollUp();
+  chat.endTurn();
+  expect(chat.messagesOnScreen()).toEqual(["m0", "m1", "m3"]);
+  chat.scrollToEnd();
+  expect(chat.messagesOnScreen()).toEqual(["m0", "m3"]);
+});
+
+it("leaves a turn open at the end when a call inside it was opened while reading", () => {
+  const liveTurn = { hostId: "m0", callIds: ["c1"] };
+  const live = syncLiveTurn(createTurnDisclosure("agent"), {
+    agentId: "agent",
+    liveTurn,
+    hasOpenDisclosure: () => false,
+    isFollowingEnd: true,
+  });
+  const ended = syncLiveTurn(live, {
+    agentId: "agent",
+    liveTurn: null,
+    hasOpenDisclosure: () => false,
+    isFollowingEnd: false,
+  });
+  expect(getUnfoldedHostIds(returnToEnd(ended, (ids) => ids.includes("c1")))).toEqual(
+    new Set(["m0"]),
+  );
+  expect(getUnfoldedHostIds(returnToEnd(ended, () => false))).toEqual(new Set());
+});

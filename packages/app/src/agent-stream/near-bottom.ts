@@ -4,6 +4,9 @@ import { useState, useSyncExternalStore } from "react";
  * Whether the reader is at the end of the timeline. The viewport writes it and only the
  * scroll-to-bottom button reads it, so detaching from the end (a scroll, or a disclosure
  * that opens below its trigger) re-renders the button and not the timeline.
+ *
+ * Turn folding keeps a second one for whether the view follows new output. A reader a few pixels
+ * up is still near the bottom, which hides the button, but no longer follows.
  */
 export interface NearBottom {
   set: (value: boolean) => void;

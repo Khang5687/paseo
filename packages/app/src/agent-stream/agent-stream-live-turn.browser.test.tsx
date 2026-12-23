@@ -26,6 +26,7 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { getHostRuntimeStore, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
@@ -289,6 +290,29 @@ describe("AgentStreamView flat live turn", () => {
     }
   });
 
+  it("shows a failed turn as an error with its reason, and offers to try again", async () => {
+    const agentId = "agent-failed-turn";
+    const items = [
+      userPrompt("u1", "Fix webhook timeout"),
+      assistantReply("half", "Reading the webhook"),
+      assistantReply("failure", "[System Error] You've hit your usage limit\n\ncode: 429"),
+    ];
+    useSessionStore.getState().initializeSession("host-a", {} as DaemonClient);
+    useSessionStore.getState().setAgentStreamState("host-a", agentId, { tail: items, head: [] });
+    try {
+      mountStream(<AgentStreamView {...baseProps(agentId, items, [], false)} />);
+      const failure = page.getByRole("status").filter({ hasText: "The agent stopped" });
+      await expect
+        .element(failure)
+        .toHaveTextContent("The agent stopped: You've hit your usage limit");
+      await expect.element(failure).toHaveTextContent("code: 429");
+      await expect.element(failure.getByRole("button", { name: "Try again" })).toBeVisible();
+      expect(container.textContent).not.toContain("[System Error]");
+    } finally {
+      act(() => useSessionStore.getState().clearSession("host-a"));
+    }
+  });
+
   it("folds a finished turn once, from the same flat rows it ran as", async () => {
     const agentId = "agent-flat-fold";
     const prompt = userPrompt("u1", "Fix webhook timeout");
@@ -533,7 +557,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
 
   const SHELL_COMMAND = "gh pr merge 13145";
 
-  it("collapses the finished turn after the reader scrolled up 100px during the live turn", async () => {
+  it("keeps the finished turn open while the reader is 100px up, and folds it back at the end", async () => {
     const history = historyTurns(12);
     const { prompt, calls, finalReply } = liveTurnItems();
     const agentId = "agent-scrolled-100";
@@ -553,13 +577,14 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     renderStream(baseProps(agentId, [...history, prompt, ...calls, finalReply], [], false));
     await nextFrames();
 
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.querySelector('[data-testid="tool-call-group"]')).not.toBeNull();
     const anchorAfter = viewportTopOfFirstVisibleHistoryRow(scroll);
     expect(anchorAfter.text).toBe(anchorBefore.text);
     expect(Math.abs(anchorAfter.top - anchorBefore.top)).toBeLessThanOrEqual(1);
 
     scrollToBottom(scroll);
     await nextFrames();
+    expect(container.querySelector('[data-testid="tool-call-group"]')).toBeNull();
     expect(container.textContent).not.toContain(SHELL_COMMAND);
     expect(container.textContent).toContain("Merged the release and archived the workspace.");
   });
@@ -609,7 +634,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     for (const sample of samples) expect(Math.abs(sample - baseline)).toBeLessThanOrEqual(1);
   });
 
-  it("holds the history row above the turn still on every frame of the fold while scrolled up", async () => {
+  it("holds the history row above the turn still on every frame of the turn's end while scrolled up", async () => {
     const history = historyTurns(12);
     const { running } = runningTurnWithMidReply();
     const agentId = "agent-fold-scrolled-up";
@@ -632,11 +657,16 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
       measure,
     );
 
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.querySelector('[data-testid="tool-call-group"]')).not.toBeNull();
     for (const sample of samples) expect(Math.abs(sample - anchor.top)).toBeLessThanOrEqual(1);
+
+    scrollToBottom(scroll);
+    await nextFrames();
+    expect(container.querySelector('[data-testid="tool-call-group"]')).toBeNull();
+    expect(container.textContent).not.toContain(SHELL_COMMAND);
   });
 
-  it("lands on the turn's prompt when the fold removes the row the scrolled-up reader was on", async () => {
+  it("holds the message the scrolled-up reader is on when its turn ends", async () => {
     const history = historyTurns(12);
     const { running } = runningTurnWithMidReply();
     const agentId = "agent-fold-reading-folded";
@@ -644,27 +674,24 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
     mountScrollable(baseProps(agentId, [...history, ...running], [], true));
     await nextFrames();
     const scroll = chatScroll();
-    // An intermediate message of the running turn is in view; the fold removes it.
+    // An intermediate message of the running turn is in view. It folds with the turn.
+    const midReply = "The merge needs the archive step first.";
     scrollUpBy(scroll, 120);
     await nextFrames();
-    expect(container.textContent).toContain("The merge needs the archive step first.");
+    const before = viewportRelativeBottom(scroll, midReply);
 
     const samples = await sampleFrames(
       () => renderStream(baseProps(agentId, [...history, ...running], [], false)),
-      () => {
-        const viewport = scroll.getBoundingClientRect();
-        const rect = rectOfText("Ship the release");
-        return { top: rect.top - viewport.top, bottom: rect.bottom - viewport.top };
-      },
+      () => viewportRelativeBottom(scroll, midReply),
     );
+    for (const sample of samples) expect(Math.abs(sample - before)).toBeLessThanOrEqual(1);
 
-    expect(container.textContent).not.toContain("The merge needs the archive step first.");
-    const settled = samples.at(-1)!;
-    expect(settled.top).toBeGreaterThanOrEqual(-1);
-    expect(settled.bottom).toBeLessThanOrEqual(scroll.clientHeight);
+    scrollToBottom(scroll);
+    await nextFrames();
+    expect(container.textContent).not.toContain(midReply);
   });
 
-  it("collapses the finished turn after a 5px upward brush followed by tool calls that push past the scroll-to-bottom threshold", async () => {
+  it("folds the finished turn at the end after a 5px upward brush and tool calls that push past the scroll-to-bottom threshold", async () => {
     const history = historyTurns(12);
     const { prompt, calls, finalReply } = liveTurnItems();
     const midReply = runningTurnWithMidReply().running[3]!;
@@ -685,7 +712,7 @@ describe("AgentStreamView completed turn collapse with a scrolled reader", () =>
 
     renderStream(baseProps(agentId, [...history, prompt, ...work, finalReply], [], false));
     await nextFrames();
-    expect(container.textContent).not.toContain(SHELL_COMMAND);
+    expect(container.textContent).toContain(SHELL_COMMAND);
 
     scrollToBottom(scroll);
     await nextFrames();
@@ -1256,6 +1283,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
 
   it("passes the resolved absolute directory path when opening an inline directory link", async () => {
     const onOpenWorkspaceDirectory = vi.fn();
+    // A folder is told from a file by asking the host.
+    const connection = vi
+      .spyOn(getHostRuntimeStore(), "getSnapshot")
+      .mockReturnValue({ connectionStatus: "online" } as HostRuntimeSnapshot);
     useSessionStore.getState().clearSession("host-a");
     useSessionStore.getState().initializeSession("host-a", {
       listDirectory: async (_cwd: string, path: string) => ({ path, entries: [] }),
@@ -1283,6 +1314,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         expect(onOpenWorkspaceDirectory).toHaveBeenCalledWith("/repo/app/src");
       });
     } finally {
+      connection.mockRestore();
       useSessionStore.getState().clearSession("host-a");
     }
   });

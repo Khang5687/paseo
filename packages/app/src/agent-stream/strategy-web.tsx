@@ -467,6 +467,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     revealInitialHistory,
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
+    onFollowingEndChange,
     onReadingPositionChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
@@ -503,11 +504,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const [followOutput, setFollowOutputr] = useState(true);
   const [rangeProjectionEpoch, setRangeProjectionEpoch] = useState(0);
   const followOutputRef = useRef(followOutput);
-  const setFollowOutput = (value: boolean) => {
+  const setFollowOutput = useStableEvent((value: boolean) => {
     followOutputRef.current = value;
     setFollowOutputr(value);
+    onFollowingEndChange?.(value);
     return value;
-  };
+  });
   const lastKnownScrollTopRef = useRef(0);
   const lastClampedBaselineScrollTopRef = useRef(0);
   const pendingReadingResumeRef = useRef(false);
@@ -565,6 +567,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
 
   isActiveRef.current = isActive;
   followOutputRef.current = followOutput;
+  // A new agent brings a new listener, which starts out following.
+  useLayoutEffect(() => {
+    onFollowingEndChange?.(followOutputRef.current);
+  }, [onFollowingEndChange]);
 
   const hasRouteBottomAnchorRequest = routeBottomAnchorRequest !== null;
   const activationKey = routeBottomAnchorRequest?.requestKey ?? props.agentId;
@@ -1222,6 +1228,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     isJumpSettling,
     readingAnchor,
     rearmHistoryStartFromUserIntent,
+    setFollowOutput,
     stopFollowingOutputFromUserIntent,
     updateScrollMetrics,
   ]);
@@ -1271,6 +1278,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     hasRouteBottomAnchorRequest,
     isActivationReady,
     scheduleStickToBottom,
+    setFollowOutput,
   ]);
 
   // Following output is a layout invariant: rows, footer, and bottom offset must
@@ -1627,6 +1635,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     readingAnchor,
     scheduleStickToBottom,
     scrollToMessage,
+    setFollowOutput,
     viewportRef,
   ]);
 

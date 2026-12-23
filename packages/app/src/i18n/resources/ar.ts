@@ -495,6 +495,11 @@ export const ar: TranslationResources = {
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
     },
+    failure: {
+      stopped: "توقف الوكيل: {{reason}}",
+      retry: "إعادة المحاولة",
+      retryFailed: "تعذر إرسال الرسالة مرة أخرى",
+    },
   },
   agentPanel: {
     states: {
@@ -3818,6 +3823,10 @@ export const ar: TranslationResources = {
     sentByAnotherAgent: "أرسلها وكيل آخر",
     showMore: "عرض المزيد",
     showLess: "عرض أقل",
+    messages: {
+      one: "{{count}} رسالة",
+      other: "{{count}} رسائل",
+    },
   },
   toolCallGroup: {
     thought: "فكّر",
@@ -3846,6 +3855,12 @@ export const ar: TranslationResources = {
       other: "استدعى Paseo {{count}} مرات",
     },
     and: "و",
+    state: {
+      running: "قيد التشغيل",
+      completed: "تم",
+      failed: "فشل",
+      canceled: "أُوقف",
+    },
   },
   renameModal: {
     rename: "إعادة تسمية",

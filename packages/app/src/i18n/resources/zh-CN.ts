@@ -475,6 +475,11 @@ export const zhCN: TranslationResources = {
       question: "你想如何继续？",
       proposedPlan: "建议计划",
     },
+    failure: {
+      stopped: "代理已停止：{{reason}}",
+      retry: "重试",
+      retryFailed: "无法重新发送消息",
+    },
   },
   agentPanel: {
     states: {
@@ -3641,6 +3646,10 @@ export const zhCN: TranslationResources = {
     sentByAnotherAgent: "由另一个智能体发送",
     showMore: "展开",
     showLess: "收起",
+    messages: {
+      one: "{{count}} 条消息",
+      other: "{{count}} 条消息",
+    },
   },
   toolCallGroup: {
     thought: "已思考",
@@ -3669,6 +3678,12 @@ export const zhCN: TranslationResources = {
       other: "调用了 Paseo {{count}} 次",
     },
     and: "并",
+    state: {
+      running: "运行中",
+      completed: "已完成",
+      failed: "失败",
+      canceled: "已停止",
+    },
   },
   renameModal: {
     rename: "重命名",

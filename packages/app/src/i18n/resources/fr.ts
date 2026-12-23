@@ -480,6 +480,11 @@ export const fr: TranslationResources = {
       question: "Comment souhaitez-vous procéder ?",
       proposedPlan: "Plan proposé",
     },
+    failure: {
+      stopped: "L'agent s'est arrêté : {{reason}}",
+      retry: "Réessayer",
+      retryFailed: "Impossible de renvoyer le message",
+    },
   },
   agentPanel: {
     states: {
@@ -3771,6 +3776,10 @@ export const fr: TranslationResources = {
     sentByAnotherAgent: "Envoyé par un autre agent",
     showMore: "Afficher plus",
     showLess: "Afficher moins",
+    messages: {
+      one: "{{count}} message",
+      other: "{{count}} messages",
+    },
   },
   toolCallGroup: {
     thought: "Réfléchi",
@@ -3799,6 +3808,12 @@ export const fr: TranslationResources = {
       other: "{{count}} appels à Paseo",
     },
     and: "et",
+    state: {
+      running: "En cours",
+      completed: "Terminé",
+      failed: "Échec",
+      canceled: "Arrêté",
+    },
   },
   renameModal: {
     rename: "Renommer",

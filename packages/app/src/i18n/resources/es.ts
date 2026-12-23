@@ -480,6 +480,11 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    failure: {
+      stopped: "El agente se detuvo: {{reason}}",
+      retry: "Reintentar",
+      retryFailed: "No se pudo enviar el mensaje de nuevo",
+    },
   },
   agentPanel: {
     states: {
@@ -3740,6 +3745,10 @@ export const es: TranslationResources = {
     sentByAnotherAgent: "Enviado por otro agente",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensaje",
+      other: "{{count}} mensajes",
+    },
   },
   toolCallGroup: {
     thought: "Razonó",
@@ -3768,6 +3777,12 @@ export const es: TranslationResources = {
       other: "llamó a Paseo {{count}} veces",
     },
     and: "y",
+    state: {
+      running: "En curso",
+      completed: "Terminado",
+      failed: "Falló",
+      canceled: "Detenido",
+    },
   },
   renameModal: {
     rename: "Rebautizar",

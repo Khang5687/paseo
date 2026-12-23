@@ -18,6 +18,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import type { OverviewSummary } from "@/tool-calls/detail-level/overview/model";
 import { stampCompletedTurnMetrics } from "@/timeline/turn-metrics";
 import { extractTaskEntriesFromToolCall } from "../utils/tool-call-parsers";
+import { readTurnFailure } from "./turn-failure";
 
 /**
  * Simple hash function for deterministic ID generation
@@ -1177,6 +1178,8 @@ export interface TurnSummaryItem {
    */
   hostId: string;
   expanded: boolean;
+  /** Replies folded with the work, so the line says there was text to read. */
+  messageCount: number;
   tools: OverviewSummary;
 }
 
@@ -1294,6 +1297,18 @@ function normalizeUserMessageText(
   return { chunk: normalized.chunk, hasContent: true };
 }
 
+/**
+ * Whether a chunk belongs to the reply before it. A chunk without a message id continues any reply,
+ * except that a failed turn's reason never joins the reply it cut off.
+ */
+export function continuesAssistantReply(
+  previous: AssistantMessageItem,
+  incoming: Pick<AssistantMessageItem, "messageId" | "text">,
+): boolean {
+  if (incoming.messageId !== undefined) return previous.messageId === incoming.messageId;
+  return !readTurnFailure(incoming.text) && !readTurnFailure(previous.text);
+}
+
 function findContinuedAssistantIndex(
   items: StreamItem[],
   messageId: string,
@@ -1331,10 +1346,7 @@ function appendAssistantMessage(
   const lastIndex = state.length - 1;
   const last = state[lastIndex];
   let index = -1;
-  if (
-    last?.kind === "assistant_message" &&
-    (messageId === undefined || last.messageId === messageId)
-  ) {
+  if (last?.kind === "assistant_message" && continuesAssistantReply(last, { messageId, text })) {
     index = lastIndex;
   } else if (source === "live" && messageId !== undefined) {
     index = findContinuedAssistantIndex(state, messageId, turnId);
@@ -2211,13 +2223,6 @@ function getEventItemKind(event: AgentStreamEventPayload): StreamItem["kind"] | 
   }
 }
 
-function getIncomingAssistantMessageId(event: AgentStreamEventPayload): string | undefined {
-  if (event.type !== "timeline" || event.item.type !== "assistant_message") {
-    return undefined;
-  }
-  return event.item.messageId;
-}
-
 /**
  * Finalize head items before flushing to tail.
  * Marks thoughts as "ready" since they're no longer being streamed.
@@ -2257,17 +2262,14 @@ function getTailResumeIndex(params: {
       ? tail.length - 1
       : -1;
   }
-  if (incomingKind !== "assistant_message") return -1;
+  if (event.type !== "timeline" || event.item.type !== "assistant_message") return -1;
 
-  const messageId = getIncomingAssistantMessageId(event);
+  const { messageId } = event.item;
   const last = tail.at(-1);
-  if (
-    last?.kind === "assistant_message" &&
-    (messageId === undefined || last.messageId === messageId)
-  ) {
+  if (last?.kind === "assistant_message" && continuesAssistantReply(last, event.item)) {
     return tail.length - 1;
   }
-  return source === "live" && event.type === "timeline" && messageId !== undefined
+  return source === "live" && messageId !== undefined
     ? findContinuedAssistantIndex(tail, messageId, event.turnId)
     : -1;
 }
@@ -2341,9 +2343,12 @@ function shouldFlushHead(input: {
   if (incomingKind === "thought" && event.type === "timeline") {
     return lastStreamable.turnId !== event.turnId;
   }
-  if (incomingKind === "assistant_message" && lastStreamable.kind === "assistant_message") {
-    const incomingMessageId = getIncomingAssistantMessageId(event);
-    return incomingMessageId !== undefined && lastStreamable.messageId !== incomingMessageId;
+  if (
+    lastStreamable.kind === "assistant_message" &&
+    event.type === "timeline" &&
+    event.item.type === "assistant_message"
+  ) {
+    return !continuesAssistantReply(lastStreamable, event.item);
   }
 
   return false;

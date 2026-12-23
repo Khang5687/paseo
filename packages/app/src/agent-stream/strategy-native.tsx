@@ -170,6 +170,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     revealInitialHistory,
     onInitialHistoryVisibilityChange,
     onNearBottomChange,
+    onFollowingEndChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -458,6 +459,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   // - Detached: the visible rows. LegendList keeps the first visible row in place, so history loading
   //   above or rows growing below leave what the user is reading where it is.
   const isFollowingEnd = bottomAnchorController.mode === "sticky-bottom";
+  useLayoutEffect(() => {
+    onFollowingEndChange?.(isFollowingEnd);
+  }, [isFollowingEnd, onFollowingEndChange]);
   // An end hold pins the end only while its row's bottom is the end. A reply landing below the row
   // drops the pin in the commit that mounts the reply, so the reply grows below the held row.
   const isEndHeld =

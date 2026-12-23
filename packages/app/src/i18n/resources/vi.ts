@@ -475,6 +475,11 @@ export const vi: TranslationResources = {
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
     },
+    failure: {
+      stopped: "Agent đã dừng: {{reason}}",
+      retry: "Thử lại",
+      retryFailed: "Không gửi lại được tin nhắn",
+    },
   },
   agentPanel: {
     states: {
@@ -3703,6 +3708,10 @@ export const vi: TranslationResources = {
     sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",
     showLess: "Thu gọn",
+    messages: {
+      one: "{{count}} tin nhắn",
+      other: "{{count}} tin nhắn",
+    },
   },
   toolCallGroup: {
     thought: "Suy nghĩ",
@@ -3731,6 +3740,12 @@ export const vi: TranslationResources = {
       other: "đã gọi Paseo {{count}} lần",
     },
     and: "và",
+    state: {
+      running: "Đang chạy",
+      completed: "Xong",
+      failed: "Lỗi",
+      canceled: "Đã dừng",
+    },
   },
   renameModal: {
     rename: "Đổi tên",

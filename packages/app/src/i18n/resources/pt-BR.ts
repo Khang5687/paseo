@@ -478,6 +478,11 @@ export const ptBR: TranslationResources = {
       question: "Como você quer prosseguir?",
       proposedPlan: "Plano proposto",
     },
+    failure: {
+      stopped: "O agente parou: {{reason}}",
+      retry: "Tentar novamente",
+      retryFailed: "Não foi possível enviar a mensagem de novo",
+    },
   },
   agentPanel: {
     states: {
@@ -3716,6 +3721,10 @@ export const ptBR: TranslationResources = {
     sentByAnotherAgent: "Enviado por outro agente",
     showMore: "Mostrar mais",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensagem",
+      other: "{{count}} mensagens",
+    },
   },
   toolCallGroup: {
     thought: "Pensou",
@@ -3744,6 +3753,12 @@ export const ptBR: TranslationResources = {
       other: "chamou o Paseo {{count}} vezes",
     },
     and: "e",
+    state: {
+      running: "Em execução",
+      completed: "Concluído",
+      failed: "Falhou",
+      canceled: "Parado",
+    },
   },
   renameModal: {
     rename: "Renomear",
