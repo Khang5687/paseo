@@ -15,7 +15,7 @@ export function rememberPlainTranslations(i18n: I18n): void {
   i18n.store.on("added", forget);
   i18n.store.on("removed", forget);
 
-  i18n.getFixedT = (...scope) => {
+  i18n.getFixedT = (...scope: Parameters<I18n["getFixedT"]>) => {
     const scopeKey = JSON.stringify(scope);
     const answers = answersByScope.get(scopeKey) ?? new Map<string, string>();
     answersByScope.set(scopeKey, answers);

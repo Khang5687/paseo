@@ -4,9 +4,12 @@ import { rememberPlainTranslations } from "./plain-translations";
 
 async function createTexts() {
   const i18n = createInstance();
+  const lookUp = vi.fn((answer: string) => answer);
+  i18n.use({ type: "postProcessor", name: "lookUp", process: lookUp });
   await i18n.init({
     lng: "en",
     fallbackLng: "en",
+    postProcess: ["lookUp"],
     resources: {
       en: {
         translation: { save: "Save", files_one: "{{count}} file", files_other: "{{count}} files" },
@@ -15,23 +18,22 @@ async function createTexts() {
     },
   });
   rememberPlainTranslations(i18n);
-  return { i18n, lookUps: vi.spyOn(i18n.store, "getResource") };
+  return { i18n, lookUp };
 }
 
 describe("rememberPlainTranslations", () => {
   it("looks a plain text up once for all components", async () => {
-    const { i18n, lookUps } = await createTexts();
+    const { i18n, lookUp } = await createTexts();
     expect(i18n.getFixedT("en", "translation")("save")).toBe("Save");
-    lookUps.mockClear();
     for (let component = 0; component < 200; component += 1) {
       expect(i18n.getFixedT("en", "translation")("save")).toBe("Save");
     }
-    expect(lookUps).not.toHaveBeenCalled();
+    expect(lookUp).toHaveBeenCalledTimes(1);
   });
 
   it("gives the new language after a switch, also to a function made before it", async () => {
     const { i18n } = await createTexts();
-    const t = i18n.getFixedT(null);
+    const t = i18n.getFixedT(null, "translation");
     expect(t("save")).toBe("Save");
     await i18n.changeLanguage("vi");
     expect(t("save")).toBe("Lưu");
