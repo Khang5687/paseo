@@ -3926,6 +3926,11 @@ export const DiffSubscribeRequestSchema = z.object({
   mergeBase: z.boolean().optional(),
   ignoreWhitespace: z.boolean().optional(),
   highlight: z.boolean().optional(),
+  /**
+   * Keeps the list and the lines of the files on the first screen current, and sends no other
+   * lines. For a reader that has the first screen ready ahead.
+   */
+  firstScreenOnly: z.boolean().optional(),
 });
 // Unsubscribe is fire-and-forget; release has no correlated response.
 export const DiffUnsubscribeRequestSchema = z.object({
@@ -6343,6 +6348,9 @@ export const ServerInfoStatusPayloadSchema = z
         providerOptionControls: z.boolean().optional(),
         entityMetadata: z.boolean().optional(),
         diffSubscription: z.boolean().optional(),
+        // COMPAT(diffFirstScreenOnly): added in v0.24.0, remove gate after 2027-06-24.
+        // An older daemon ignores `firstScreenOnly` and would send every file.
+        diffFirstScreenOnly: z.boolean().optional(),
         binaryChunkingV1: z.boolean().optional(),
         // COMPAT(frameCodecs): added in v0.20.0, keep optional while older daemons omit frame codecs.
         frameCodecs: z.array(z.string().min(1)).optional(),
