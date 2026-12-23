@@ -1,13 +1,5 @@
 {
   "pr": 480,
   "title": "fix(app): a picture's box is as high as the picture",
-  "tests": [
-    "packages/app/src/agent-stream/long-words.browser.test.tsx",
-    "packages/app/src/appearance/apply.test.ts",
-    "packages/app/src/components/markdown/fence/mermaid/host.browser.test.tsx",
-    "packages/app/src/components/markdown/images.test.tsx",
-    "packages/app/src/components/markdown/picture-box.browser.test.tsx",
-    "packages/app/src/components/markdown/styles.test.ts",
-    "packages/app/src/components/markdown/table-links.browser.test.tsx"
-  ]
+  "tests": ["packages/app/src/components/markdown/picture-box.browser.test.tsx"]
 }
