@@ -149,7 +149,9 @@ async function sampledNative(variant, part, run) {
 }
 
 async function session(variant, count) {
-  adb("install", "-r", "-g", `/tmp/apk/${variant}.apk`);
+  // Off first: a lower version number does not install over a higher one, and two apps must not share saved data.
+  shell(`pm uninstall ${APP} || true`);
+  adb("install", "-g", `/tmp/apk/${variant}.apk`);
   shell(`pm clear ${APP}`);
   shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS || true`);
   await launch();

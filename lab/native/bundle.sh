@@ -30,8 +30,8 @@ for pair in $VARIANTS; do
     gzip -c "/tmp/bundle/$name/index.js.map" > "/tmp/out/$name.metro.map.gz"
     gzip -c "/tmp/bundle/$name/assets/index.android.bundle.map" > "/tmp/out/$name.hermes.map.gz"
   fi
-  # A run called own... built an app per variant, because their native code differs.
-  own=/tmp/apk/base-$name.apk
+  # A run called own... has an app per name, because their native code differs. up-write runs in the app of up.
+  own=/tmp/apk/base-${name%%-*}.apk
   if [ -f "$own" ]; then cp "$own" "/tmp/bundle/$name/raw.apk"; else cp /tmp/apk/base.apk "/tmp/bundle/$name/raw.apk"; fi
   (cd "/tmp/bundle/$name" && zip -q -0 raw.apk assets/index.android.bundle)
   "$tools/zipalign" -f -p 4 "/tmp/bundle/$name/raw.apk" "/tmp/apk/$name.apk"
