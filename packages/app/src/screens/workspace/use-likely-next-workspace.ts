@@ -1,5 +1,4 @@
 import { startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { isNative } from "@/constants/platform";
 import { subscribeNativeUserActivity } from "@/hooks/native-user-activity";
 import { SettledPanelContext } from "@/mobile-panels/settled-panel";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -52,11 +51,12 @@ async function prepare(workspace: WorkspaceRef): Promise<void> {
  * about it, or gives it focus, because all of that follows the deck's active workspace.
  */
 export function useLikelyNextWorkspace(input: {
+  isEnabled: boolean;
   activeSelection: WorkspaceRef | null;
   /** The keys of the workspaces the deck keeps anyway. */
   retainedKeys: ReadonlySet<string>;
 }): WorkspaceRef | null {
-  const { activeSelection } = input;
+  const { activeSelection, isEnabled } = input;
   const settledPanel = useContext(SettledPanelContext);
   const [likelyNext, setLikelyNext] = useState<WorkspaceRef | null>(null);
   const retainedKeys = useRef(input.retainedKeys);
@@ -87,7 +87,7 @@ export function useLikelyNextWorkspace(input: {
   useLayoutEffect(() => builder.opened(activeSelection), [builder, activeSelection]);
 
   useEffect(() => {
-    if (!isNative) return;
+    if (!isEnabled) return;
     const followPanel = () => builder.setListOpen(settledPanel.getState().target === "agent-list");
     followPanel();
     const stops = [
@@ -100,7 +100,7 @@ export function useLikelyNextWorkspace(input: {
       for (const stop of stops) stop();
       builder.dispose();
     };
-  }, [builder, settledPanel]);
+  }, [builder, isEnabled, settledPanel]);
 
   return likelyNext;
 }

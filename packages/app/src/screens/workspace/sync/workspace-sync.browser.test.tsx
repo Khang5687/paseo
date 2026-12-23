@@ -166,6 +166,23 @@ describe("WorkspaceSync", () => {
     expect(visibleTimelines[WORKSPACE.key]).toEqual([]);
   });
 
+  it("counts a workspace built ahead of its first visit as neither seen nor open", () => {
+    openAgentTab();
+    const { layoutByWorkspace } = useWorkspaceLayoutStore.getState();
+    const view = mount();
+    view.render({
+      isFocused: false,
+      isPaneFocused: false,
+      isContentMounted: true,
+      visibleAgentIds: [],
+    });
+    expect(focusedAgentId()).toBeNull();
+    expect(visibleTimelines[WORKSPACE.key]).toEqual([]);
+    expect(document.title).toBe("Another screen");
+    // The host does not know this agent. A visit would drop its tab; a guess must not.
+    expect(useWorkspaceLayoutStore.getState().layoutByWorkspace).toBe(layoutByWorkspace);
+  });
+
   it("waits for a focused workspace's panes to be on screen before publishing its agent", () => {
     openAgentTab();
     const view = mount();

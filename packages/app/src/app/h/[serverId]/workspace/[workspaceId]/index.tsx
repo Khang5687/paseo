@@ -33,7 +33,7 @@ import {
   stripHostWorkspaceRouteEchoSearchFromBrowserUrlAfterCommit,
 } from "@/utils/host-route-browser";
 import { prepareWorkspaceTab } from "@/utils/prepare-workspace-tab";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import { RenderProfile } from "@/utils/render-profiler";
 
 function getParamValue(value: string | string[] | undefined): string {
@@ -175,7 +175,11 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
     () => new Set(nextRetainedSelections.map((entry) => entry.selection.key)),
     [nextRetainedSelections],
   );
-  const likelyNext = useLikelyNextWorkspace({ activeSelection, retainedKeys });
+  const likelyNext = useLikelyNextWorkspace({
+    isEnabled: isNative,
+    activeSelection,
+    retainedKeys,
+  });
   const renderedSelections = useMemo(() => {
     const selections = nextRetainedSelections.map((entry) => entry.selection);
     if (likelyNext && !retainedKeys.has(likelyNext.key)) selections.push(likelyNext);
