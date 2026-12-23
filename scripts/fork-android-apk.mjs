@@ -32,6 +32,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -184,6 +185,13 @@ const signer = (apk) =>
   /certificate SHA-256 digest: (\w+)/.exec(
     toolOutput("apksigner", ["verify", "--print-certs", apk]),
   )?.[1];
+/** Signs the way Gradle signs this app: v2 alone (minSdk 29). */
+function sign(from, to, keystore) {
+  const schemes = ["v1", "v3", "v4"].map((scheme) => `--${scheme}-signing-enabled=false`);
+  // It also aligns the entries as it writes them, native libraries to 16 KB pages.
+  toolOutput("apksigner", ["sign", "--ks", keystore, ...KEYSTORE, ...schemes, "--out", to, from]);
+  toolOutput("zipalign", ["-c", "-P", "16", "4", to]);
+}
 const appKey = () =>
   createHash("sha256")
     .update([variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps].join("\0"))
@@ -276,21 +284,7 @@ function swapJavaScript() {
           { name: "assets/app.config", data: made.appConfig },
         ],
       });
-      // The scheme Gradle signs this app with: v2 alone (minSdk 29). apksigner also aligns the
-      // entries as it writes them, native libraries to 16 KB pages.
-      toolOutput("apksigner", [
-        "sign",
-        "--ks",
-        shellFile("debug.keystore"),
-        ...KEYSTORE,
-        "--v1-signing-enabled=false",
-        "--v3-signing-enabled=false",
-        "--v4-signing-enabled=false",
-        "--out",
-        signed,
-        unsigned,
-      ]);
-      toolOutput("zipalign", ["-c", "-P", "16", "4", signed]);
+      sign(unsigned, signed, shellFile("debug.keystore"));
       if (signer(signed) !== meta.signer) throw new Error("signed with another key");
       copyFileSync(signed, args.out);
     });
@@ -326,6 +320,14 @@ function takeShell(dir) {
   const meta = JSON.parse(readFileSync(path.join(dir, "shell.json"), "utf8"));
   if (meta.sha !== env.PASEO_FORK_BUILD_SHA) fail(`the full build is of ${meta.sha}`);
   const apk = path.join(dir, "app.apk");
+  // This machine signs, with the key of the last full build.
+  const keystore = existsSync(shellFile("debug.keystore"))
+    ? shellFile("debug.keystore")
+    : path.join(dir, "debug.keystore");
+  const unsigned = path.join(dir, "github.apk");
+  renameSync(apk, unsigned);
+  timer.run("sign", () => sign(unsigned, apk, keystore));
+  copyFileSync(keystore, path.join(dir, "keystore"));
   // Android installs an update only when the same key signed it.
   const last = existsSync(shellFile("shell.json"))
     ? JSON.parse(readFileSync(shellFile("shell.json"), "utf8")).signer
@@ -336,7 +338,8 @@ function takeShell(dir) {
   copyFileSync(apk, args.out);
   rmSync(shell, { recursive: true, force: true });
   mkdirSync(shell, { recursive: true });
-  for (const name of ["app.apk", "mapping.txt", "debug.keystore"]) {
+  copyFileSync(path.join(dir, "keystore"), shellFile("debug.keystore"));
+  for (const name of ["app.apk", "mapping.txt"]) {
     if (existsSync(path.join(dir, name))) copyFileSync(path.join(dir, name), shellFile(name));
   }
   // The key holds this machine's toolchain and secret files, so it is this machine's to write.
