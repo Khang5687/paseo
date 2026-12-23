@@ -418,7 +418,7 @@ async function session(variant, count) {
     // Its project is the one with the 30 changed files.
     await ask("go", { serverId, workspaceId: big.workspaceId });
     await sleep(8000);
-    for (let time = 0; time < 4; time += 1)
+    for (let time = 0; time < (process.env.LABEL.includes("film") ? 1 : 4); time += 1)
       await attempt(variant, "changes", async () => {
         await launch();
         await sleep(6000);
@@ -429,7 +429,7 @@ async function session(variant, count) {
           execFileSync("adb", ["exec-out", "screencap", "-p"]),
         );
       });
-    if (process.env.LABEL.includes("film"))
+    for (let time = 0; time < (process.env.LABEL.includes("film") ? 4 : 0); time += 1)
       await attempt(variant, "changes-film", async () => {
         await launch();
         await sleep(6000);
