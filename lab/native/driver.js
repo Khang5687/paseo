@@ -179,6 +179,29 @@ async function quiet(ms = 700) {
   while (performance.now() - lastCommit < ms && Date.now() < until) await wait(50);
 }
 
+/** Time between the frames of the UI thread, which moves the drawer. The JS thread can be busy meanwhile. */
+function recordUiFrames() {
+  const { runOnUI, runOnUISync } = require("react-native-worklets");
+  runOnUI(() => {
+    "worklet";
+    global.__frameGaps = [];
+    global.__frameLast = 0;
+    global.__frameOn = true;
+    const tick = (at) => {
+      if (global.__frameLast) global.__frameGaps.push(Math.round(at - global.__frameLast));
+      global.__frameLast = at;
+      if (global.__frameOn) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  })();
+  return () =>
+    runOnUISync(() => {
+      "worklet";
+      global.__frameOn = false;
+      return global.__frameGaps;
+    });
+}
+
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");
 const commands = {
@@ -209,11 +232,13 @@ const commands = {
     const firstCommit = commits;
     const start = performance.now();
     const seen = watch(until);
+    const stopFrames = recordUiFrames();
     if (go) commands.go(go);
     else press(testID);
     const handled = performance.now() - start;
     const result = await Promise.race([seen, wait(30000)]);
     armed = null;
+    const uiFrames = stopFrames();
     if (!result) throw new Error(`never saw ${JSON.stringify(until)}`);
     const { committed, drawn } = result;
     await quiet();
@@ -226,6 +251,7 @@ const commands = {
       drawn: drawn - start,
       quiet: lastCommit - start,
       commits: commits - firstCommit,
+      uiFrames,
       react,
     };
   },
