@@ -250,6 +250,17 @@ async function session(variant, count) {
     }
   });
   if (count)
+    await attempt(variant, "switch-profile", async () => {
+      await drawer();
+      await sampled(variant, "switch-back", () =>
+        ask("measure", {
+          testID: `sidebar-workspace-row-${serverId}:${opened.at(-1)}`,
+          until: deck(opened.at(-1)),
+          count: false,
+        }),
+      );
+    });
+  if (count)
     await attempt(variant, "open-profile", async () => {
       await drawer();
       const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
