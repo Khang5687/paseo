@@ -266,14 +266,48 @@ export function listWorkingChats(
   );
 }
 
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function splitElapsed(ms: number): {
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+} {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return {
+    days: Math.floor(total / 86_400),
+    hours: Math.floor(total / 3600) % 24,
+    minutes: Math.floor(total / 60) % 60,
+    seconds: total % 60,
+  };
+}
+
+/** What stands before the seconds of a lit timer: "4:", "1:04:"; from a day on "2d 03h", whole. */
+export function formatElapsedLead(ms: number): string {
+  const { days, hours, minutes } = splitElapsed(ms);
+  if (days > 0) return `${days}d ${pad(hours)}h`;
+  return hours > 0 ? `${hours}:${pad(minutes)}:` : `${minutes}:`;
+}
+
+/** The seconds of a lit timer as its two digits; null from a day on, when it shows none. */
+export function elapsedSecondDigits(ms: number): { tens: number; ones: number } | null {
+  const { days, seconds } = splitElapsed(ms);
+  return days > 0 ? null : { tens: Math.floor(seconds / 10), ones: seconds % 10 };
+}
+
 /** A lit timer: "4:07" under an hour, "1:04:07" under a day, then "2d 03h". */
 export function formatElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const seconds = totalSeconds % 60;
-  const minutes = Math.floor(totalSeconds / 60) % 60;
-  const hours = Math.floor(totalSeconds / 3600);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  if (hours >= 24) return `${Math.floor(hours / 24)}d ${pad(hours % 24)}h`;
-  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
-  return `${minutes}:${pad(seconds)}`;
+  const digits = elapsedSecondDigits(ms);
+  return `${formatElapsedLead(ms)}${digits ? `${digits.tens}${digits.ones}` : ""}`;
+}
+
+/** A timer that does not count seconds: "<1m", "12m", "1h 04m", then "2d 03h". */
+export function formatElapsedMinutes(ms: number): string {
+  const { days, hours, minutes } = splitElapsed(ms);
+  if (days > 0) return `${days}d ${pad(hours)}h`;
+  if (hours > 0) return `${hours}h ${pad(minutes)}m`;
+  return minutes > 0 ? `${minutes}m` : "<1m";
 }
