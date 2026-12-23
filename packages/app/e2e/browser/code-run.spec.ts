@@ -358,7 +358,12 @@ async function openChip(page: Page, label: string) {
 
 async function expectWhole(text: Locator) {
   await expect(text).toBeInViewport({ ratio: 1 });
-  expect(await text.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  // The line measures itself once more after a chip joins it.
+  await expect
+    .poll(() =>
+      text.evaluate((node) => `${node.textContent} cut by ${node.scrollWidth - node.clientWidth}`),
+    )
+    .toMatch(/cut by [01]$/);
 }
 
 const chipOf = (page: Page, label: string) => page.getByTestId(`composer-run-result-${label}`);
@@ -379,10 +384,17 @@ async function openCommandsChat(page: Page, repoPrefix: string, reply: string[],
 
 /** Runs the first block that has no card yet; returns its card. */
 async function runNext(page: Page, index: number, press: "tap" | "click", command?: string) {
-  // With a mouse the button shows only over its block.
-  if (command) await page.getByText(command, { exact: true }).first().hover();
-  await page.getByTestId("code-block-run").first()[press]();
+  const run = page.getByTestId("code-block-run").first();
   const card = page.getByTestId("code-run-card").nth(index);
+  if (command) {
+    // With a mouse the button shows only over its block, and a new chip moves the chat under it.
+    await expect(async () => {
+      await page.getByText(command, { exact: true }).first().hover({ timeout: 2_000 });
+      await run.click({ timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+  } else {
+    await run[press]();
+  }
   await card.getByTestId("code-run-confirm")[press]();
   return card;
 }
@@ -428,6 +440,10 @@ test.describe("send output to agent on a phone", () => {
       await second.getByTestId("code-run-send").tap();
       const chip = chipOf(page, label);
       await expect(chip).toContainText("· exit 0");
+      await shotEverySize(page, "run-output-chips", async () => {
+        await unfold(first);
+        await unfold(second);
+      });
       // The name is cut, the ending is not, and the C chip beside it stays whole.
       for (const ending of [
         chip.getByText("· exit 0"),
@@ -436,10 +452,6 @@ test.describe("send output to agent on a phone", () => {
       ]) {
         await expectWhole(ending);
       }
-      await shotEverySize(page, "run-output-chips", async () => {
-        await unfold(first);
-        await unfold(second);
-      });
 
       await chip.getByRole("button", { name: `Open ${label} output`, exact: true }).tap();
       await expect(page.getByTestId("run-result-command")).toHaveText(command);
