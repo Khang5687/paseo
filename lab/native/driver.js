@@ -10,6 +10,7 @@ const hook = {
     roots.add(root);
     commits += 1;
     lastCommit = performance.now();
+    global.__mark?.("commit");
     if (counting) {
       const { renders } = counting;
       count(root.current, false, "");
@@ -311,6 +312,8 @@ const commands = {
     counting = counts ? newCounts() : null;
     const firstCommit = commits;
     const start = performance.now();
+    const marks = [];
+    global.__mark = (name) => marks.push([Math.round(performance.now() - start), name]);
     const seen = watch(until);
     const stopFrames = recordUiFrames();
     traffic = [];
@@ -323,6 +326,7 @@ const commands = {
     const uiFrames = stopFrames();
     if (!result) throw new Error(`never saw ${JSON.stringify(until)}`);
     const { committed, drawn } = result;
+    global.__mark = undefined;
     await quiet();
     const react = counting && summary(counting);
     counting = null;
@@ -331,6 +335,7 @@ const commands = {
     return {
       handled,
       sent,
+      marks,
       panel: until.panelAt && until.panelAt - start,
       message: until.messageAt && until.messageAt - start,
       listed: until.listedAt && until.listedAt - start,

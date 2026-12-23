@@ -63,7 +63,7 @@ const memory = () =>
 const results = [];
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
-  const { react, sent, uiFrames, ...rest } = sample;
+  const { react, sent, marks, uiFrames, ...rest } = sample;
   console.log(variant, part, JSON.stringify({ ...rest, renders: react?.renders, mounts: react?.mounts }));
 }
 async function launch() {
