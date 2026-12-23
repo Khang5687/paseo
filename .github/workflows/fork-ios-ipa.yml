@@ -268,7 +268,7 @@ jobs:
       - name: Pack what this build made
         run: |
           node scripts/fork-kept.mjs pack ios-kept node_modules packages/*/node_modules \
-            packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor} \
+            packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/grammars,cpp/highlight/vendor/tree-sitter} \
             ~/Library/Caches/CocoaPods ~/Library/Caches/fork-xcode
       - uses: actions/upload-artifact@v4
         with:
