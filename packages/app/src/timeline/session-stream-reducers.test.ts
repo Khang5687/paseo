@@ -8,8 +8,10 @@ import {
   type AgentToolCallItem,
   type StreamItem,
 } from "@/types/stream";
+import { useSessionStore } from "@/stores/session-store";
 import {
   createAgentStreamReducerQueue,
+  createSessionAgentStreamReducerQueue,
   deriveAgentStreamTurnLiveness,
   processTimelineResponse,
   processAgentStreamEvent,
@@ -5299,6 +5301,45 @@ describe("createAgentStreamReducerQueue", () => {
 
     expect(commits).toEqual(["agent-1:queued"]);
     expect(scheduler.size).toBe(0);
+  });
+
+  it("writes the text and the cursor of a streamed update in one store write", () => {
+    const store = useSessionStore.getState();
+    store.initializeSession("server-1", null);
+    store.setAgentStreamState("server-1", "agent-1", {
+      cursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
+    });
+    store.setAgentAuthoritativeHistoryApplied("server-1", "agent-1", true);
+    const queue = createSessionAgentStreamReducerQueue({
+      serverId: "server-1",
+      setAgentStreamState: store.setAgentStreamState,
+      recoverTimelineGap: () => {},
+    });
+    const written: unknown[] = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      const session = state.sessions["server-1"];
+      written.push([
+        session?.agentStreamHead.get("agent-1"),
+        session?.agentTimelineCursor.get("agent-1")?.endSeq,
+      ]);
+    });
+
+    for (const [index, text] of ["one", " two", " three"].entries()) {
+      queue.enqueue("agent-1", makeStreamReducerEvent(makeTimelineEvent(text), index + 2));
+      queue.flushAgent("agent-1");
+    }
+    // An update the cursor already covers moves nothing.
+    queue.enqueue("agent-1", makeStreamReducerEvent(makeTimelineEvent(" three"), 4));
+    queue.flushAgent("agent-1");
+    unsubscribe();
+    queue.dispose();
+    store.clearSession("server-1");
+
+    expect(written).toMatchObject([
+      [[{ text: "one" }], 2],
+      [[{ text: "one two" }], 3],
+      [[{ text: "one two three" }], 4],
+    ]);
   });
 });
 
