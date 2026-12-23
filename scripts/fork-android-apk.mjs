@@ -24,6 +24,7 @@
 // dependencies, the .secrets files, the variant env), or android/ is missing. Gradle runs with its
 // build cache. Exit 4: not enough free disk.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -49,7 +50,7 @@ import {
 import { checkApk } from "./fork-android-r8.mjs";
 import { bundleApp, hermesVersion, treeHash } from "./fork-js-bundle.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
-import { nativeChanges, nativeKey as treeKey, uncommitted } from "./fork-native-key.mjs";
+import { nativeChanges, uncommitted } from "./fork-native-key.mjs";
 import { readEntry, rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
@@ -174,7 +175,8 @@ function verifyApk(apk, mappingPath) {
 }
 
 // The last full build, kept for the builds that change only JavaScript: its APK, R8's mapping, the
-// key it was signed with, and shell.json, written last so a half-made one is never used.
+// key it was signed with, and shell.json, written last so a half-made one is never used. Its key
+// holds what git cannot see: the toolchain, the variant and the secret files.
 const shell = path.join(os.homedir(), ".cache", "paseo-fork-shell", "android");
 const shellFile = (name) => path.join(shell, name);
 const KEYSTORE = ["--ks-pass", "pass:android", "--ks-key-alias", "androiddebugkey"];
@@ -183,7 +185,9 @@ const signer = (apk) =>
     toolOutput("apksigner", ["verify", "--print-certs", apk]),
   )?.[1];
 const appKey = () =>
-  treeKey(root, "HEAD", [variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps]);
+  createHash("sha256")
+    .update([variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps].join("\0"))
+    .digest("hex");
 
 function saveShell(apk, mappingPath) {
   rmSync(shell, { recursive: true, force: true });
@@ -212,17 +216,17 @@ function fullBuildReason() {
   if (!existsSync(shellFile("shell.json"))) return "no earlier full build is kept";
   if (uncommitted(root)) return "uncommitted changes";
   const meta = JSON.parse(readFileSync(shellFile("shell.json"), "utf8"));
-  if (meta.key === appKey()) return null;
-  let changed = [];
+  if (meta.key !== appKey()) return "the toolchain, the variant or a secret file changed";
+  let changed;
   try {
-    changed = nativeChanges(root, meta.sha, "HEAD");
-  } catch {
-    // The commit is gone from this clone; the key alone decides.
+    changed = nativeChanges(root, meta.sha, "HEAD", "android");
+  } catch (error) {
+    return `the kept build's commit cannot be compared: ${error.message}`;
   }
   const shown = changed.slice(0, 5).join(", ");
   return changed.length > 0
     ? `${changed.length} native input(s) changed since ${meta.sha.slice(0, 9)}: ${shown}`
-    : "the toolchain, the variant or a secret file changed";
+    : null;
 }
 
 /**
@@ -468,6 +472,8 @@ if (!dryRun) {
     rmSync(path.join(android, "app/build", dir), { recursive: true, force: true });
   }
 }
+// The build host has agents beside it; a GitHub machine has nothing else to do.
+const onGithub = process.env.GITHUB_ACTIONS === "true";
 run(
   "gradle assembleRelease",
   "./gradlew",
@@ -475,8 +481,8 @@ run(
     "assembleRelease",
     "--no-daemon",
     "--build-cache",
-    "--max-workers=2",
-    "-Dorg.gradle.parallel=false",
+    `--max-workers=${onGithub ? os.availableParallelism() : 2}`,
+    `-Dorg.gradle.parallel=${onGithub}`,
     "-PreactNativeArchitectures=arm64-v8a",
   ],
   android,

@@ -5,6 +5,7 @@
 // `npm ci && npm run build:server && npm run build:plugin`.
 //
 //   node scripts/fork-prepare.mjs            install and build what changed (in the cwd's checkout)
+//   node scripts/fork-prepare.mjs --install-only   leave the packages unbuilt (fork-ios-ipa.yml)
 //   node scripts/fork-prepare.mjs --dry-run  say what would run; change nothing
 //   node scripts/fork-prepare.mjs --keys     print install=<hash> and packages=<hash>, the inputs of
 //                                            the two parts below; fork-check.yml keys its caches by
@@ -29,6 +30,7 @@ import { acquireLock, createTimer, gitRoot, hashInputs, readStamp } from "./fork
 const { values: args } = parseArgs({
   options: {
     "dry-run": { type: "boolean", default: false },
+    "install-only": { type: "boolean", default: false },
     keys: { type: "boolean", default: false },
   },
 });
@@ -119,7 +121,9 @@ const missingOutputs = Object.entries(PACKAGES)
   .map(([name, out]) => `packages/${name}/${out}`)
   .filter((dir) => !existsSync(path.join(root, dir)));
 const packagesFresh = readStamp(packagesStamp) === packagesKey && missingOutputs.length === 0;
-if (packagesFresh) {
+if (args["install-only"]) {
+  timer.record("build packages", 0, "skipped: --install-only");
+} else if (packagesFresh) {
   timer.record("build packages", 0, "skipped: sources unchanged");
 } else if (args["dry-run"]) {
   timer.record(

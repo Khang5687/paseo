@@ -206,7 +206,7 @@ async function waitForArtifact({ runId, app, names, log }) {
 }
 
 /** Downloads the artifact, checks GitHub's sha256 of it, and unpacks the zip into `dir`. */
-async function download({ artifact, dir, run }) {
+export async function download({ artifact, dir, run }) {
   const zip = path.join(dir, "artifact.zip");
   const token = spawnSync("gh", ["auth", "token"], { encoding: "utf8" }).stdout.trim();
   // The address GitHub answers with holds for minutes, so every connection asks for its own.

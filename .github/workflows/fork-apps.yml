@@ -29,6 +29,13 @@ on:
         required: false
         default: "{}"
         type: string
+  # fork-ios-ipa.yml takes the JavaScript of a whole iPhone app from here.
+  workflow_call:
+    inputs:
+      sha: { required: true, type: string }
+      build: { required: true, type: string }
+      apps: { required: true, type: string }
+      bases: { required: false, type: string, default: "{}" }
 
 permissions:
   contents: read
@@ -97,12 +104,30 @@ jobs:
       # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
       # The first build of a day saves the next copy.
       - name: Metro cache
-        if: matrix.app != 'apk'
         uses: actions/cache@v4
         with:
           path: ~/.cache/paseo-fork-metro
-          key: fork-apps-metro-${{ matrix.app }}-${{ steps.keys.outputs.day }}
-          restore-keys: fork-apps-metro-${{ matrix.app }}-
+          key: fork-apps-metro-${{ matrix.app == 'apk' && 'android' || matrix.app }}-${{ steps.keys.outputs.day }}
+          restore-keys: fork-apps-metro-${{ matrix.app == 'apk' && 'android' || matrix.app }}-
+
+      # The Android compilers' output of the last whole APK. ccache does the C++ part: Gradle's own
+      # build cache leaves CMake's output out.
+      - name: Restore what the last whole APK compiled
+        if: matrix.app == 'apk'
+        run: |
+          sudo apt-get install -y --no-install-recommends ccache > /dev/null
+          node scripts/fork-kept.mjs restore apk-kept
+          {
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+            echo "CCACHE_DIR=$HOME/.cache/ccache"
+            # npm and the SDK manager give every file a new time, so contents decide.
+            echo "CCACHE_COMPILERCHECK=content"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros,include_file_mtime,include_file_ctime"
+            echo "CCACHE_MAXSIZE=2G"
+          } >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Build
         run: |
@@ -135,3 +160,17 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
+
+      # After the app, so nobody waits for it.
+      - name: Pack what the compilers made
+        if: matrix.app == 'apk'
+        run: |
+          ccache --show-stats
+          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/caches ~/.gradle/wrapper
+      - uses: actions/upload-artifact@v4
+        if: matrix.app == 'apk'
+        with:
+          name: apk-kept
+          path: ${{ runner.temp }}/apk-kept.tar.zst
+          compression-level: 0
+          retention-days: 30

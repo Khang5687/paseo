@@ -43,6 +43,8 @@ concurrency:
 
 permissions:
   contents: read
+  # To read what the last build kept (scripts/fork-kept.mjs).
+  actions: read
 
 jobs:
   plan:
@@ -68,6 +70,16 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
 
+  # The JavaScript on Linux, beside the Mac: there Metro alone took 4 to 6 minutes.
+  js:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/fork-apps.yml
+    with:
+      sha: ${{ inputs.sha }}
+      build: ${{ inputs.build || github.run_id }}
+      apps: '["ios"]'
+
   ipa:
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -77,6 +89,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -87,7 +100,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Use Xcode 27.1, as the store builds
         run: |
@@ -103,11 +115,15 @@ jobs:
         env:
           BUILD: ${{ inputs.build }}
 
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
+      # The packages, the downloaded pods and what Xcode compiled.
+      - name: Restore what the last build kept
+        run: node scripts/fork-kept.mjs restore ios-kept
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-      - name: Build app dependencies
-        run: npm run build:app-deps
+      # Only installs: the packages' own JavaScript reaches the app through the js job.
+      - name: Install dependencies
+        run: node scripts/fork-prepare.mjs --install-only
 
       - name: Expo prebuild (iOS, Paseo Debug variant)
         working-directory: packages/app
@@ -149,6 +165,8 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/fork-xcode" \
             build > "$log" 2>&1 < /dev/null &
           pid=$!
           SECONDS=0
@@ -200,12 +218,26 @@ jobs:
           NODE_ENV: production
           PASEO_FORK_BUILD_SHA: ${{ inputs.sha }}
           PASEO_FORK_BUILD_ID: ${{ steps.id.outputs.build }}
-          # The "Bundle React Native code and images" phase runs Metro (`expo export:embed`). Its
-          # transform workers need more than the 2 GB heap Node sizes from this runner's 7 GB of
-          # RAM (the generated ws-outbound.aot.js validator is 15 MB); under it Metro sat at 0% CPU
-          # waiting on a worker until the job timed out. With 4 GB it bundles in about 6 minutes.
-          # desktop-release.yml raises the heap for the same file.
-          NODE_OPTIONS: --max-old-space-size=4096
+          # The js job makes the bundle.
+          SKIP_BUNDLING: "1"
+
+      - name: Put the JavaScript in
+        run: |
+          js="$RUNNER_TEMP/js"
+          for attempt in $(seq 60); do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ios --dir "$js" && break
+            sleep 10
+          done
+          test "$(cat "$js/commit")" = "$SHA"
+          mkdir "$js/files"
+          zstd -q -d -c "$js/js.tar.zst" | tar -xf - -C "$js/files"
+          app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
+          test ! -e "$app/main.jsbundle"
+          cp "$js/files/bundle.hbc" "$app/main.jsbundle"
+          cp -R "$js/files/assets" "$app/assets"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
 
       - name: Pack the IPA
         run: |
@@ -228,6 +260,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.id.outputs.build }}
           SHA: ${{ inputs.sha }}
+
+      # After the app is out, so nobody waits for it.
+      - name: Pack what this build made
+        run: |
+          node scripts/fork-kept.mjs pack ios-kept node_modules packages/*/node_modules \
+            ~/Library/Caches/CocoaPods ~/Library/Caches/fork-xcode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-kept
+          path: ${{ runner.temp }}/ios-kept.tar.zst
+          compression-level: 0
+          retention-days: 30
 
       # Also on a cancel or a timeout, which is when the log matters most.
       - name: Upload the build log

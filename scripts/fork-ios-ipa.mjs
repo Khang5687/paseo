@@ -38,7 +38,7 @@ import {
 } from "./fork-ios-publish.mjs";
 import { bundleApp, hermesVersion, readTree } from "./fork-js-bundle.mjs";
 import { runGh } from "./fork-mac-publish.mjs";
-import { nativeChanges, nativeKey, uncommitted } from "./fork-native-key.mjs";
+import { nativeChanges, uncommitted } from "./fork-native-key.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import { sha256File } from "./fork-updates-feed.mjs";
 import { readEntries, readEntry, rewriteZip } from "./fork-zip.mjs";
@@ -114,8 +114,8 @@ const base = previous?.paseoFork?.sha;
 if (!base) fullBuild(plan.reason);
 const known = spawnSync("git", ["cat-file", "-e", `${base}^{commit}`], { cwd: root }).status === 0;
 if (!known) fullBuild(`the published build's commit ${base} is not in this clone`);
-if (nativeKey(root, base) !== nativeKey(root, sha)) {
-  const changed = nativeChanges(root, base, sha);
+const changed = nativeChanges(root, base, sha, "ios");
+if (changed.length > 0) {
   fullBuild(
     `${changed.length} native input(s) changed since ${base.slice(0, 9)}: ${changed.slice(0, 5).join(", ")}`,
   );
