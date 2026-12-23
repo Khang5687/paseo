@@ -45,7 +45,7 @@ export function ControlBoardSceneHost(): ReactElement | null {
   const { settings } = useAppSettings();
   const blocked = useSceneStore((state) => state.blocked);
   const { graphics, movingCamera, sceneWarm } = settings.controlBoard;
-  if (graphics === "off" || blocked) return null;
+  if (graphics) return null;
   return <SceneHost graphics={graphics} movingCamera={movingCamera} keepWarm={sceneWarm} />;
 }
 
