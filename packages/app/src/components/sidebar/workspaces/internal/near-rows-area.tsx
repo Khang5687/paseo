@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useState, type ReactNode } from "react";
 import { Dimensions, View, type StyleProp, type ViewStyle } from "react-native";
 import { ROW_HEIGHTS } from "@/styles/density";
 import { createNearRows, shownRowKeys } from "./near-rows";
-import { NearRowsContext, whenIdle } from "./near-rows-context";
+import { NearRowsContext, useBuildRestLater, whenIdle } from "./near-rows-context";
 import type { SidebarSection } from "./types";
 
 export interface NearRowsAreaProps {
@@ -14,7 +14,7 @@ export interface NearRowsAreaProps {
 /**
  * On a phone the sidebar starts closed, yet its rows are built before the open chat gets its turn.
  * One screen of rows is ready at once, so a drawer pulled open right away is never empty; the rest
- * follow while the app is idle. A finger on the list builds as far as a fling can reach.
+ * follow once the app is up. A finger on the list builds as far as a fling can reach, then the rest.
  */
 export function NearRowsArea({ sections, style, children }: NearRowsAreaProps) {
   const [nearRows] = useState(() =>
@@ -29,10 +29,11 @@ export function NearRowsArea({ sections, style, children }: NearRowsAreaProps) {
     nearRows.setOrder(shownRowKeys(sections));
   }, [nearRows, sections]);
 
-  useEffect(() => nearRows.start(), [nearRows]);
+  useBuildRestLater(nearRows);
 
   const handleTouchStart = useCallback(() => {
     nearRows.scrolled({ top: 0, height: Dimensions.get("window").height });
+    nearRows.start();
   }, [nearRows]);
 
   return (

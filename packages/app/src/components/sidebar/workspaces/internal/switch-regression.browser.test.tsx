@@ -1549,10 +1549,11 @@ describe("arrangement bucket transitions", () => {
 });
 
 describe("a long list", () => {
-  it("builds only the first screens at once, then the rest when the app is idle or scrolled", async () => {
+  it("builds only the first screens at once, more at a scroll, and the rest once the app is up", async () => {
     const idleSteps: IdleRequestCallback[] = [];
     vi.stubGlobal("requestIdleCallback", (step: IdleRequestCallback) => idleSteps.push(step));
     vi.stubGlobal("cancelIdleCallback", () => {});
+    const timeouts = vi.spyOn(window, "setTimeout");
     const count = 150;
     const container = await mountSidebarWithCommand({
       compact: false,
@@ -1598,6 +1599,11 @@ describe("a long list", () => {
     expect(builtRows().length).toBeLessThan(count);
     expect(scrollEl.scrollHeight).toBe(fullHeight);
 
+    // Nothing is built in between while the open chat still loads.
+    expect(idleSteps).toEqual([]);
+    const [startRest] = timeouts.mock.calls.find(([, delay]) => delay === 10_000)!;
+    (startRest as () => void)();
+    expect(idleSteps.length).toBe(1);
     while (idleSteps.length > 0) {
       const step = idleSteps.shift()!;
       act(() => step({ didTimeout: false, timeRemaining: () => 10 }));

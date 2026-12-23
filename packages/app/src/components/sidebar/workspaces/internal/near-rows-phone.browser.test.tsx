@@ -36,7 +36,7 @@ function Row({ rowKey }: { rowKey: string }) {
   return useIsNearRow(rowKey) ? <i data-key={rowKey} /> : null;
 }
 
-it("builds one screen and the open chat's row at once, more at a touch, and the rest when idle", () => {
+it("builds one screen and the open chat's row at once, and the rest from the first touch on", () => {
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const idleSteps: (() => void)[] = [];
@@ -57,6 +57,8 @@ it("builds one screen and the open chat's row at once, more at a touch, and the 
   );
   const built = () => [...container.querySelectorAll("i")].map((row) => row.dataset.key);
   expect(built()).toEqual([...keys.slice(0, screen), "150"]);
+  // Nothing is built in between while the open chat still loads.
+  expect(idleSteps).toEqual([]);
 
   act(() => {
     const target = container.querySelector("i")!;
