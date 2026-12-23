@@ -241,18 +241,19 @@ function TodoStepView({
   const { step, scope, ids, todoId } = input;
   const { buttons, card } = useStep(input);
   return (
-    <View style={styles.step} testID={`${ids}-step-${todoId}-${step.command.label}`}>
-      <StepMark number={number} ran={step.ran} />
-      <View style={styles.stepBody}>
-        <View style={styles.row}>
+    <View style={styles.item} testID={`${ids}-step-${todoId}-${step.command.label}`}>
+      <View style={styles.step}>
+        <StepMark number={number} ran={step.ran} />
+        <View style={[styles.row, styles.stepRow]}>
           <View style={styles.text}>
             <StepTitle step={step} />
             <StepMeta step={step} scope={scope} />
           </View>
           <View style={styles.actions}>{buttons}</View>
         </View>
-        {card}
       </View>
+      {/* Not indented: a phone's Run card needs the row's full width. */}
+      {card}
     </View>
   );
 }
@@ -456,10 +457,9 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     gap: theme.spacing[2],
   },
-  stepBody: {
+  stepRow: {
     flex: 1,
     minWidth: 0,
-    gap: theme.spacing[2],
   },
   itemChat: {
     color: theme.colors.foregroundMuted,
