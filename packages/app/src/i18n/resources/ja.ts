@@ -484,6 +484,8 @@ export const ja: TranslationResources = {
       stopped: "エージェントが停止しました: {{reason}}",
       retry: "再試行",
       retryFailed: "メッセージを再送信できませんでした",
+      showDetails: "詳細を表示",
+      hideDetails: "詳細を隠す",
     },
   },
   agentPanel: {

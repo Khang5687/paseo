@@ -479,6 +479,8 @@ export const zhCN: TranslationResources = {
       stopped: "代理已停止：{{reason}}",
       retry: "重试",
       retryFailed: "无法重新发送消息",
+      showDetails: "显示详情",
+      hideDetails: "隐藏详情",
     },
   },
   agentPanel: {

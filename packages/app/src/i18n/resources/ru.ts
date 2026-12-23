@@ -492,6 +492,8 @@ export const ru: TranslationResources = {
       stopped: "Агент остановился: {{reason}}",
       retry: "Повторить",
       retryFailed: "Не удалось отправить сообщение ещё раз",
+      showDetails: "Показать подробности",
+      hideDetails: "Скрыть подробности",
     },
   },
   agentPanel: {
