@@ -51,8 +51,8 @@ interface CheckoutDiffRoute {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
-  /** Keep the list and the first file current, for a panel that is about to open. */
-  firstFileOnly: boolean;
+  /** Keep the list and the first screen of files current, for a panel that is about to open. */
+  firstScreenOnly: boolean;
 }
 
 interface CheckoutDiffRegistration extends CheckoutDiffRoute {
@@ -145,7 +145,7 @@ export function checkoutDiffPushRoute(input: {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
-  firstFileOnly?: boolean;
+  firstScreenOnly?: boolean;
 }): ServerDataQueryMeta {
   return {
     serverData: {
@@ -155,7 +155,7 @@ export function checkoutDiffPushRoute(input: {
       subscriptionId: input.subscriptionId,
       cwd: input.cwd,
       compare: input.compare,
-      firstFileOnly: input.firstFileOnly === true,
+      firstScreenOnly: input.firstScreenOnly === true,
     },
   };
 }
@@ -371,7 +371,7 @@ function reconcileCheckoutDiffSubscriptions(input: {
       head: mode === "base" ? { kind: "rev", rev: "HEAD" } : { kind: "worktree" },
       mergeBase: mode !== "uncommitted",
       ignoreWhitespace,
-      ...(desired.firstFileOnly ? { firstFileOnly: true } : {}),
+      ...(desired.firstScreenOnly ? { firstScreenOnly: true } : {}),
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
@@ -386,7 +386,7 @@ function reconcileCheckoutDiffSubscriptions(input: {
         payload: {
           ...snapshot,
           files: orderCheckoutDiffFiles(snapshot.files),
-          ...(desired.firstFileOnly ? { isFirstFileOnly: true } : {}),
+          ...(desired.firstScreenOnly ? { isFirstScreenOnly: true } : {}),
         },
       });
     };
@@ -568,7 +568,7 @@ function getActiveServerDataRoute(
 }
 
 function isFirstFileRoute(route: ServerDataRoute): boolean {
-  return route.domain === "checkoutDiff" && route.firstFileOnly;
+  return route.domain === "checkoutDiff" && route.firstScreenOnly;
 }
 
 function getActiveRouteForQueryKey(input: {
@@ -686,7 +686,7 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
       subscriptionId,
       cwd,
       compare,
-      firstFileOnly: value.firstFileOnly === true,
+      firstScreenOnly: value.firstScreenOnly === true,
     };
   }
 
@@ -741,7 +741,7 @@ function areCheckoutDiffRoutesEqual(
     left.compare.mode === right.compare.mode &&
     left.compare.baseRef === right.compare.baseRef &&
     left.compare.ignoreWhitespace === right.compare.ignoreWhitespace &&
-    left.firstFileOnly === right.firstFileOnly
+    left.firstScreenOnly === right.firstScreenOnly
   );
 }
 

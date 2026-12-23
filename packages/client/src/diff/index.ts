@@ -122,7 +122,7 @@ export class DiffStreamRouter {
         const failed = (error: unknown) => {
           if (current === generation) fail(error);
         };
-        stream = new DiffStream(publish, compare.firstFileOnly);
+        stream = new DiffStream(publish, compare.firstScreenOnly);
         if (modern) {
           const observation = this.port.modern(compare);
           backend = observation;

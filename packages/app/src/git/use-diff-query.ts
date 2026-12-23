@@ -3,7 +3,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
 import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
 import { useReplicaQuery } from "@/data/query";
-import { useFirstFileAhead } from "./first-file-ahead";
+import { useFirstScreenAhead } from "./first-screen-ahead";
 import { checkoutDiffPushRoute } from "@/data/push-router";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import {
@@ -23,7 +23,7 @@ interface UseCheckoutDiffQueryOptions {
   ignoreWhitespace?: boolean;
   enabled?: boolean;
   queryScope?: string;
-  /** Keeps the first file ready while the panel is hidden and opens next. */
+  /** Keeps the first screen of files ready while the panel is hidden and opens next. */
   readsAhead?: boolean;
 }
 
@@ -88,10 +88,10 @@ export function useCheckoutDiffQuery({
   }, [serverId, cwd, compareMode, compareBaseRef, compareIgnoreWhitespace, queryScope]);
   const subscriptionId = useMemo(() => `checkoutDiff:${JSON.stringify(queryKey)}`, [queryKey]);
   const canReadFirstFile = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.diffFirstFileOnly === true,
+    (state) => state.sessions[serverId]?.serverInfo?.features?.diffFirstScreenOnly === true,
   );
   const opensNext = useRetainedPanelOpensNext();
-  const isAhead = useFirstFileAhead(readsAhead && enabled && opensNext && canReadFirstFile);
+  const isAhead = useFirstScreenAhead(readsAhead && enabled && opensNext && canReadFirstFile);
   const queryEnabled = isShown || isAhead;
   const comparisonError =
     queryEnabled && isConnected ? checkoutDiffComparisonError(normalizedCompare) : null;
@@ -114,7 +114,7 @@ export function useCheckoutDiffQuery({
         ...(compareBaseRef ? { baseRef: compareBaseRef } : {}),
         ignoreWhitespace: compareIgnoreWhitespace,
       },
-      firstFileOnly: isAhead,
+      firstScreenOnly: isAhead,
     }),
   });
 

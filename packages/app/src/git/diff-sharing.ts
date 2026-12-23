@@ -45,10 +45,10 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
 function keepsShowing(old: DiffPayload, next: DiffPayload): boolean {
   if (!isLoadingSnapshot(next)) return false;
   if (isLoadingSnapshot(old)) return wouldHideArrivedFile(old, next);
-  return !next.isFirstFileOnly || !isOutdated(old, next);
+  return !next.isFirstScreenOnly || !isOutdated(old, next);
 }
 
-/** Whether the list or the first file, once it is here, says something else than a settled diff. */
+/** Whether the list, or a file that is here, says something else than a settled diff. */
 function isOutdated(settled: DiffPayload, ahead: DiffPayload): boolean {
   return (
     settled.files.length !== ahead.files.length ||

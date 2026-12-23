@@ -3,9 +3,9 @@
  */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FIRST_FILE_DELAY_MS, useFirstFileAhead } from "./first-file-ahead";
+import { FIRST_SCREEN_DELAY_MS, useFirstScreenAhead } from "./first-screen-ahead";
 
-describe("useFirstFileAhead", () => {
+describe("useFirstScreenAhead", () => {
   beforeEach(() => {
     vi.useFakeTimers();
   });
@@ -14,11 +14,11 @@ describe("useFirstFileAhead", () => {
   });
 
   it("waits a moment each time the panel becomes the one that opens next", () => {
-    const hook = renderHook((opensNext: boolean) => useFirstFileAhead(opensNext), {
+    const hook = renderHook((opensNext: boolean) => useFirstScreenAhead(opensNext), {
       initialProps: true,
     });
     const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-    wait(FIRST_FILE_DELAY_MS - 1);
+    wait(FIRST_SCREEN_DELAY_MS - 1);
     expect(hook.result.current).toBe(false);
     wait(1);
     expect(hook.result.current).toBe(true);
@@ -27,7 +27,7 @@ describe("useFirstFileAhead", () => {
     expect(hook.result.current).toBe(false);
     hook.rerender(true);
     expect(hook.result.current).toBe(false);
-    wait(FIRST_FILE_DELAY_MS);
+    wait(FIRST_SCREEN_DELAY_MS);
     expect(hook.result.current).toBe(true);
   });
 });

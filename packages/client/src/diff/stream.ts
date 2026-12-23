@@ -10,7 +10,7 @@ import type { DiffEntry, DiffState } from "./index.js";
 /**
  * Owns revision assembly. End, rather than a local body count, commits the snapshot. Until the
  * first commit the files are published as they arrive; a later revision stays private to its End.
- * A stream of the first file only never commits: each revision is published as the start of a load.
+ * A stream of the first screen only never commits: each revision is published as the start of a load.
  */
 export class DiffStream {
   private pending: {
@@ -19,9 +19,11 @@ export class DiffStream {
     files: Map<string, ParsedDiffFile>;
   } | null = null;
   private committed: Extract<DiffState, { phase: "ready" }> | null = null;
+  /** The lines of the last revision that ended, for a stream of the first screen only. */
+  private kept = new Map<string, ParsedDiffFile>();
   constructor(
     private publish: (state: DiffState) => void,
-    private firstFileOnly = false,
+    private firstScreenOnly = false,
   ) {}
   receive(frame: DiffFrame): void {
     if (frame.opcode === DiffOpcode.Begin) return this.begin(frame);
@@ -37,10 +39,14 @@ export class DiffStream {
       this.publishArrivals();
       return;
     }
-    if (this.firstFileOnly && !frame.error) return;
+    if (this.firstScreenOnly && !frame.error) {
+      this.kept = pending.files;
+      return;
+    }
     this.pending = null;
     if (frame.error) {
       this.committed = null;
+      this.kept = new Map();
       this.publish({ phase: "error", revision: frame.revision, error: frame.error });
       return;
     }
@@ -78,7 +84,7 @@ export class DiffStream {
   }
   private begin(frame: DiffBegin): void {
     if (
-      !this.firstFileOnly &&
+      !this.firstScreenOnly &&
       frame.baseRevision !== 0 &&
       frame.baseRevision !== this.committed?.revision
     )
@@ -88,7 +94,7 @@ export class DiffStream {
     this.pending = {
       begin: frame,
       announced: frame.entries.map(({ body: _body, ...entry }) => entry),
-      files: this.firstFileOnly ? this.unchangedFiles(frame) : new Map(),
+      files: this.firstScreenOnly ? this.unchangedFiles(frame) : new Map(),
     };
     this.publishArrivals();
   }
@@ -96,7 +102,7 @@ export class DiffStream {
   private unchangedFiles(begin: DiffBegin): Map<string, ParsedDiffFile> {
     const files = new Map<string, ParsedDiffFile>();
     for (const entry of begin.entries) {
-      const file = entry.body ? undefined : this.pending?.files.get(entry.path);
+      const file = entry.body ? undefined : this.kept.get(entry.path);
       if (file) files.set(entry.path, file);
     }
     return files;

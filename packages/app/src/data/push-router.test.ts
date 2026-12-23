@@ -507,7 +507,7 @@ describe("server data push router", () => {
 
     function mountChangesPanel(fake: ReturnType<typeof createDiffStreamClient>) {
       const queryClient = new QueryClient();
-      const route = (enabled: boolean, firstFileOnly = false) => ({
+      const route = (enabled: boolean, firstScreenOnly = false) => ({
         queryKey,
         queryFn: skipToken as typeof skipToken,
         gcTime: Infinity,
@@ -518,7 +518,7 @@ describe("server data push router", () => {
           cwd,
           subscriptionId: `checkoutDiff:${JSON.stringify(queryKey)}`,
           compare: { mode: "uncommitted", ignoreWhitespace: false },
-          firstFileOnly,
+          firstScreenOnly,
         }),
       });
       const observer = new QueryObserver(queryClient, route(true));
@@ -616,7 +616,7 @@ describe("server data push router", () => {
       }
     });
 
-    it("keeps the first file current while hidden, and on screen while the open panel loads", () => {
+    it("keeps the first screen current while hidden, and on screen while the open panel loads", () => {
       const fake = createDiffStreamClient();
       const panel = mountChangesPanel(fake);
       const paths = ["a.ts", "b.ts"];
@@ -624,7 +624,7 @@ describe("server data push router", () => {
       try {
         panel.getFirstFileReady();
         const ahead = fake.latest();
-        expect(ahead.compare).toMatchObject({ firstFileOnly: true });
+        expect(ahead.compare).toMatchObject({ firstScreenOnly: true });
         ahead.publish(loadingState(1, [], paths));
         ahead.publish(loadingState(1, [diffFile("old a", "a.ts")], paths));
         vi.runAllTimers();
@@ -635,7 +635,7 @@ describe("server data push router", () => {
 
         panel.show();
         expect(ahead.isReleased()).toBe(true);
-        expect(fake.latest().compare).not.toHaveProperty("firstFileOnly");
+        expect(fake.latest().compare).not.toHaveProperty("firstScreenOnly");
         fake.latest().publish(loadingState(1, [], paths));
         vi.runAllTimers();
         expect(panel.diff().files).toBe(ready);

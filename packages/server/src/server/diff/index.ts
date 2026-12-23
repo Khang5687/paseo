@@ -140,7 +140,7 @@ export class DiffSubscriptions {
       compare.mergeBase,
       compare.ignoreWhitespace,
       compare.highlight,
-      compare.firstFileOnly === true,
+      compare.firstScreenOnly === true,
     ]);
     let target = this.targets.get(key);
     if (!target) {
@@ -293,7 +293,7 @@ export class DiffSubscriptions {
   private async replay(target: Target, listener: Listener): Promise<void> {
     const entries = target.entries.map((entry) => ({
       ...entry,
-      body: target.compare.firstFileOnly
+      body: target.compare.firstScreenOnly
         ? target.cache.has(entry.path)
         : entry.content !== "binary",
     }));
@@ -350,8 +350,8 @@ export class DiffSubscriptions {
           mergeBaseSha: comparison.mergeBaseSha,
         };
         const tooManyFiles = comparison.files.length > 10000;
-        const wanted = target.compare.firstFileOnly
-          ? comparison.sendOrder.slice(0, 1)
+        const wanted = target.compare.firstScreenOnly
+          ? firstScreen(comparison.sendOrder, target.cache)
           : comparison.sendOrder;
         const wantedPaths = new Set(wanted.map((file) => file.entry.path));
         const entries = comparison.files.map((file) => ({
@@ -484,6 +484,27 @@ function isInterrupted(target: Target): boolean {
 }
 function exceedsBudget(total: number, bytes: number): boolean {
   return total + bytes > TOTAL_DIFF_MAX_BYTES;
+}
+/** Changed lines that fill the screen of a phone or tablet, with the lines around them left out. */
+const FIRST_SCREEN_LINES = 40;
+/** The title and range of a file take room too. */
+const FILE_HEADER_LINES = 2;
+/** A longer file is not worth its bytes to a reader who may never open the diff. */
+const FIRST_SCREEN_FILE_MAX_LINES = 500;
+
+/**
+ * The files a reader sees before scrolling. One that was sent stays, also once it has moved further
+ * down: the reader keeps its lines, so they have to stay current.
+ */
+function firstScreen(files: ListedFile[], sent: { has(path: string): boolean }): ListedFile[] {
+  let lines = 0;
+  return files.filter(({ entry }) => {
+    const changed = entry.additions + entry.deletions;
+    const isOnScreen = lines < FIRST_SCREEN_LINES && changed <= FIRST_SCREEN_FILE_MAX_LINES;
+    // Nothing after a file that is left out is on screen with what is before it.
+    lines = isOnScreen ? lines + changed + FILE_HEADER_LINES : Infinity;
+    return isOnScreen || sent.has(entry.path);
+  });
 }
 function needsBody(target: Target, entry: DiffEntry, identity: string): boolean {
   return (
