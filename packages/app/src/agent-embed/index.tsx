@@ -31,6 +31,11 @@ export interface AgentEmbedProps {
    * the mark to the host around the embed.
    */
   readsAgent?: boolean;
+  /**
+   * The host shows the agent's pending asks with keys of its own, and its name: the embed leaves
+   * out the permission cards, and draws nothing in place of a `null` composer.
+   */
+  timelineOnly?: boolean;
   /** Opens a file the chat links to; without it the file opens in the agent's workspace. */
   onOpenFile?: (request: WorkspaceFileOpenRequest) => void;
   testID?: string;
@@ -52,6 +57,7 @@ export function AgentEmbed({
   agentId,
   composer,
   readsAgent = true,
+  timelineOnly = false,
   onOpenFile,
   testID,
 }: AgentEmbedProps) {
@@ -67,10 +73,11 @@ export function AgentEmbed({
       id: viewerId,
       composer,
       readsAgent,
+      timelineOnly,
       isActive: isSurfaceActive,
       claimFocus: claim,
     }),
-    [claim, composer, isSurfaceActive, readsAgent, viewerId],
+    [claim, composer, isSurfaceActive, readsAgent, timelineOnly, viewerId],
   );
   const focus = useMemo(
     () => createPaneFocusContextValue({ isWorkspaceFocused: isSurfaceActive, isPaneFocused }),

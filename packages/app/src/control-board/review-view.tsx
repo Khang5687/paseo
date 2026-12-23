@@ -5,7 +5,13 @@ import { useTranslation } from "react-i18next";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
-import { focusBoardChat, setBoardView, setReplying, takeOutBoardReply } from "./place-store";
+import {
+  focusBoardChat,
+  setBoardView,
+  setDock,
+  setReplying,
+  takeOutBoardReply,
+} from "./place-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
@@ -14,7 +20,10 @@ import { BigViewHead, KeptScrollView } from "./view-parts";
 
 function AnswerLine({ group, entry }: { group: ReviewGroup; entry: ReviewAnswer }): ReactElement {
   const { t } = useTranslation();
-  const handleChange = useCallback(() => focusBoardChat(group.key), [group.key]);
+  const handleChange = useCallback(() => {
+    focusBoardChat(group.key);
+    setDock({ chatKey: group.key, ask: entry.key, mode: "ask" });
+  }, [entry.key, group.key]);
   const handleTakeOut = useCallback(
     () =>
       takeOutAnswer({
@@ -122,7 +131,7 @@ export function ReviewView({
 }: {
   groups: readonly ReviewGroup[];
   phone: boolean;
-  onClose: () => void;
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const count = groups.reduce(

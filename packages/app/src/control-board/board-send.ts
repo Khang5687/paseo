@@ -22,18 +22,47 @@ import {
 // plus the replies typed on READY rows, each as a plain message to its chat. A chat that fails
 // keeps its answers or reply and says so on its card (`sendFailures`); the others still go.
 
-async function sendReply(reply: BoardReply, activeTurnBehavior: ActiveTurnBehavior) {
-  const client = getHostRuntimeStore().getClient(reply.serverId);
+async function sendMessage(
+  { serverId, agentId }: { serverId: string; agentId: string },
+  text: string,
+  activeTurnBehavior: ActiveTurnBehavior,
+): Promise<void> {
+  const client = getHostRuntimeStore().getClient(serverId);
   if (!client) throw new Error();
   await dispatchComposerAgentMessage({
     client,
-    agentId: reply.agentId,
-    text: reply.text.trim(),
+    agentId,
+    text,
     attachments: [],
-    submission: createMessageSubmissionWriter(reply.serverId),
+    submission: createMessageSubmissionWriter(serverId),
     activeTurnBehavior,
   });
+}
+
+async function sendReply(reply: BoardReply, activeTurnBehavior: ActiveTurnBehavior) {
+  await sendMessage(reply, reply.text.trim(), activeTurnBehavior);
   takeOutBoardReply(reply.key);
+}
+
+/** A key that says a fixed line to a chat ("Try again"). It goes at once, and a toast says so. */
+export function useBoardMessage(): (
+  chat: { serverId: string; agentId: string; title: string },
+  text: string,
+) => Promise<void> {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const { settings } = useAppSettings();
+  return useCallback(
+    async (chat, text) => {
+      try {
+        await sendMessage(chat, text, resolveSendNowBehavior(settings));
+        toast.show(t("markup.sent", { title: chat.title }));
+      } catch {
+        toast.error(t("needsYou.sendFailed", { title: chat.title }));
+      }
+    },
+    [settings, t, toast],
+  );
 }
 
 export function useBoardSend(answerFor: AnswerFor) {

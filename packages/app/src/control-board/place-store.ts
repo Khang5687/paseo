@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { BoardChatTarget } from "./chat-side";
 import type { ClosedQuestion } from "./closed-question";
+import type { WideTab } from "./wide/model";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
 // renders nothing while another screen sits on top of it, so everything it must keep across a
@@ -57,6 +58,15 @@ export interface TypedIn {
   words: string;
 }
 
+/** What the wide board's answer box shows of one chat; another chat starts at its first open ask. */
+export interface DockPlace {
+  chatKey: string;
+  /** The ask he picked; null for the first one open. */
+  ask: string | null;
+  /** `message`: the chat's own composer. `read`: one line, so the chat has the room. */
+  mode: "ask" | "message" | "read";
+}
+
 interface BoardPlaceState {
   focusKey: string | null;
   view: BoardView;
@@ -83,6 +93,12 @@ interface BoardPlaceState {
   typedIn: TypedIn | null;
   /** Questions that closed while he typed in them; each stays until he closes its card. */
   closedQuestions: readonly ClosedQuestion[];
+  /** Wide board: the list he looks at, and the group of old asks he opened. */
+  tab: WideTab;
+  olderOpen: boolean;
+  /** Wide board: the street over the whole right side. */
+  bigStreet: boolean;
+  dock: DockPlace | null;
 }
 
 const ROUND: BoardView = { kind: "round" };
@@ -104,6 +120,10 @@ function initialPlace(): BoardPlaceState {
     sendFailures: {},
     typedIn: null,
     closedQuestions: [],
+    tab: "need",
+    olderOpen: false,
+    bigStreet: false,
+    dock: null,
   };
 }
 
@@ -114,7 +134,7 @@ export function resetBoardPlace(): void {
 }
 
 export function setBoardView(view: BoardView): void {
-  useBoardPlace.setState({ view });
+  useBoardPlace.setState({ view, bigStreet: false });
 }
 
 export function showRound(): void {
@@ -123,7 +143,15 @@ export function showRound(): void {
 
 /** Brings a waiting chat into the big area; an open chat side goes along. */
 export function focusBoardChat(key: string | null): void {
-  useBoardPlace.setState({ focusKey: key, view: ROUND, chatShown: null, chatReturn: ROUND });
+  useBoardPlace.setState({
+    focusKey: key,
+    view: ROUND,
+    chatShown: null,
+    chatReturn: ROUND,
+    tab: "need",
+    bigStreet: false,
+    dock: null,
+  });
 }
 
 /** Opens the chat of the question in focus beside it. */
@@ -138,14 +166,23 @@ export function openFocusedChat(target: BoardChatTarget): void {
   });
 }
 
-/** Opens a chat from a list (READY). The pick in the round stays: Close goes back to the list. */
-export function openListedChat(target: BoardChatTarget): void {
+/**
+ * Opens a chat from a list (READY). The pick in the round stays: Close goes back to the list. `ask`
+ * is what the wide board's answer box starts on.
+ */
+export function openListedChat(
+  target: BoardChatTarget,
+  { tab, ask = null }: { tab?: WideTab; ask?: string | null } = {},
+): void {
   useBoardPlace.setState((state) => ({
     view: ROUND,
     chatOpen: true,
     chatShown: target,
     chatReturn: state.view,
     questionUp: false,
+    tab: tab ?? state.tab,
+    bigStreet: false,
+    dock: ask === null ? null : { chatKey: target.key, ask, mode: "ask" },
   }));
 }
 
@@ -167,6 +204,22 @@ export function followBoardChat(target: BoardChatTarget): void {
 /** A SEND answered the chat shown: both sides go on to the oldest chat that still waits. */
 export function releaseBoardChat(): void {
   useBoardPlace.setState({ focusKey: null, chatShown: null });
+}
+
+export function setWideTab(tab: WideTab): void {
+  useBoardPlace.setState({ tab });
+}
+
+export function setOlderOpen(olderOpen: boolean): void {
+  useBoardPlace.setState({ olderOpen });
+}
+
+export function setBigStreet(bigStreet: boolean): void {
+  useBoardPlace.setState({ bigStreet });
+}
+
+export function setDock(dock: DockPlace | null): void {
+  useBoardPlace.setState({ dock });
 }
 
 export function leaveBoardFor(chatKey: string | null): void {

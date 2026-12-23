@@ -2,42 +2,22 @@ import { randomUUID } from "node:crypto";
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import {
+  expectInReach,
   expectStreetLive,
   focusChat,
   openBoard,
   pickGraphics,
   press,
 } from "../support/helpers/control-board";
+import { STEPS_REPLY } from "../support/helpers/control-board-chats";
 import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
 import { ageStoredTodos } from "../support/helpers/old-todos";
 
 // The board's card for a chat that waits on commands (docs/control-board.md, "Act where the wait
-// is"): it says what each command does, and the first key to press is in sight.
-
-const STEPS_REPLY = [
-  "The site is built. The rest needs your account.",
-  "",
-  "C4: make the Cloudflare token the site needs and save it for the agents",
-  "```bash",
-  "echo token-saved",
-  "```",
-  "",
-  "C5: let agents publish theLink's site from this machine",
-  "```bash",
-  "sudo systemctl restart agent-broker",
-  "```",
-  "",
-  "C6: check that the site answers, it only reads",
-  "```bash",
-  "curl -sI https://thelink.example",
-  "```",
-  "",
-  "Left to do:",
-  "- **You:** make the token, then run C4, C5, C6",
-  "- **Me:** publish the site.",
-].join("\n");
+// is"): it says what each command does, and the first key to press is in sight. On an iPad the card
+// is the answer box under the chat.
 
 const LONG_SENTENCE =
   "chọn cách 1 (Khánh gửi form, nộp file CSV trước tối 24/12) hoặc cách 2 (chạy C3). Chuyển tin nhắn ở trên cho Khánh, rồi báo lại cho mình biết nhóm chọn cách nào để mình sửa phần kết quả.";
@@ -107,7 +87,7 @@ async function runInBigArea(page: Page, label: string, tap: boolean): Promise<vo
   await press(page.getByTestId(`board-big-run-${label}`), tap);
   await press(view.getByTestId("code-run-confirm"), tap);
   await expect(view).toContainText("exit 0", { timeout: 30_000 });
-  await press(view.getByTestId("board-todo-run-close"), tap);
+  await press(page.getByTestId("board-todo-run-close"), tap);
 }
 
 interface WaitingChats {
@@ -154,7 +134,7 @@ for (const size of [SIDEWAYS, UPRIGHT]) {
         ] as const) {
           const card = page.getByTestId(`board-chat-${chat.workspaceId}`);
           if (chat !== steps) await page.getByTestId("board-next-chat").click();
-          await expect(card.getByTestId(lit)).toBeInViewport({ ratio: 1 });
+          await expectInReach(card.getByTestId(lit));
           await expectOnlyLit(card, card.getByTestId(lit));
           await shoot(page, `${shot}-${name}`);
         }
@@ -197,10 +177,10 @@ test.describe("a chat that waits on commands, iPad", () => {
       await expect(reason).toBeInViewport({ ratio: 1 });
       // Dark in a light app theme, also after the field, which redraws alone, took the focus.
       const panel = single.getByTestId("board-big-skip-panel");
-      const words = panel.getByTestId("board-big-skip-panel-text");
+      const words = single.getByTestId("board-big-skip-panel-text");
+      await expectInReach(words);
       await words.fill("later");
-      await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 22)");
-      await expect(panel.getByTestId("board-big-skip-panel-text-container")).toHaveCSS(
+      await expect(single.getByTestId("board-big-skip-panel-text-container")).toHaveCSS(
         "background-color",
         "rgb(12, 12, 15)",
       );
@@ -209,28 +189,27 @@ test.describe("a chat that waits on commands, iPad", () => {
       await words.fill("");
       // One key says Skip, and the key that opened the panel closes it.
       await expect(single.getByRole("button", { name: /^Skip/ })).toHaveCount(1);
-      await expect(single.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
+      await expect(single.getByRole("button", { name: "I did it myself" })).toHaveCount(0);
       await shoot(page, "skip");
       await single.getByRole("button", { name: "Cancel", exact: true }).click();
       await expect(panel).toHaveCount(0);
       await expect(single.getByTestId("board-big-run-C3")).toBeVisible();
       await single.getByRole("button", { name: "Skip C3", exact: true }).click();
       await reason.click();
-      await expect(page.getByTestId("board-todos")).not.toContainText("chọn cách 1", {
-        timeout: 30_000,
-      });
+      await expect(single.getByTestId("board-big-run-C3")).toHaveCount(0, { timeout: 30_000 });
 
-      // With no words from the agent, the lit key opens the chat; beside it, the command itself.
+      // With no words from the agent, the command itself shows, and the lit key asks what it does.
+      await page.getByTestId(`board-next-${wordless.workspaceId}`).click();
       const silent = page.getByTestId(`board-chat-${wordless.workspaceId}`);
-      if (!(await silent.isVisible())) await page.getByTestId("board-next-chat").click();
       await expect(silent).toContainText("The agent did not say what this does");
-      await silent.getByTestId("board-big-explain-C7").click();
-      await expect(page.getByTestId("board-chat-side")).toBeVisible({ timeout: 30_000 });
-      await page.getByRole("button", { name: "Show command", exact: true }).click();
-      const code = page.getByTestId("board-big-code-C7");
+      const code = silent.getByTestId("board-big-code-C7");
       await expect(code).toHaveText("echo mystery");
       await expect(code).toHaveCSS("background-color", "rgb(8, 8, 10)");
-      await shoot(page, "wordless-beside-chat");
+      await shoot(page, "wordless");
+      await silent.getByTestId("board-big-explain-C7").click();
+      await expect(
+        silent.getByTestId("user-message").filter({ hasText: "What does C7 do?" }),
+      ).toBeVisible({ timeout: 30_000 });
     });
   });
 });
@@ -258,7 +237,7 @@ test.describe("a chat that waits on commands, phone width", () => {
 test.describe("old to-dos on the board", () => {
   test.use({ viewport: SIDEWAYS });
 
-  test("stay in a closed group at the bottom and off the big card", async ({ page }) => {
+  test("stay in a closed group at the bottom and off the other chat's box", async ({ page }) => {
     test.setTimeout(300_000);
     const host = await startIsolatedHostDaemon(
       `srv_old_board_${randomUUID().replaceAll("-", "").slice(0, 12)}`,
@@ -275,36 +254,49 @@ test.describe("old to-dos on the board", () => {
         label: "Second box",
         port: host.port,
       });
-      const todos = page.getByTestId("board-todos");
-      await expect(todos).toContainText("run C9 once", { timeout: 60_000 });
-      await expect(page.getByTestId("board-old-todos")).toHaveCount(0);
+      const oldRow = page.getByTestId(`board-next-${old.workspaceId}`);
+      await expect(oldRow).toContainText("delete the files of the old build server", {
+        timeout: 60_000,
+      });
+      const group = page.getByTestId("board-old-todos");
+      await expect(group).toHaveCount(0);
 
       await host.restart(() => ageStoredTodos(host.paseoHome, old.agentId, 8));
-      const group = page.getByTestId("board-old-todos");
       await expect(group).toHaveText(/Older \(1\)$/, { timeout: 60_000 });
-      await expect(todos).not.toContainText("run C9 once");
+      await expect(oldRow).toHaveCount(0);
       await expect(page.getByTestId("board-count-need-you")).toContainText("1");
-      await expect(page.getByTestId(`board-next-${old.workspaceId}`)).toHaveCount(0);
       const card = await focusChat(page, now, false);
       await expect(card).not.toContainText("C9");
       await shoot(page, "older-closed");
 
+      await group.click();
       for (const size of [SIDEWAYS, UPRIGHT]) {
         await page.setViewportSize(size);
-        const row = todos.locator('[data-testid^="board-todo-row-"]', { hasText: "run C9 once" });
-        const run = row.getByRole("button", { name: "Run C9", exact: true });
-        // Opening it brings its rows into sight, in the low box too.
-        await expect(async () => {
-          if ((await group.getAttribute("aria-expanded")) === "true") await group.click();
-          await group.click();
-          await expect(run).toBeInViewport({ ratio: 1, timeout: 2_000 });
-        }).toPass();
+        await oldRow.click();
+        const box = page.getByTestId(`board-chat-${old.workspaceId}`);
+        await expect(box).toContainText("8 days old");
+        const run = box.getByRole("button", { name: "Run C9", exact: true });
+        await expectInReach(run);
         await expect(run).toHaveCSS("background-color", QUIET);
-        await expect(row).toContainText("8 days old");
-        await expect(row.getByRole("button", { name: "Skip C9", exact: true })).toBeVisible();
-        await expect(row.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+        for (const name of ["Skip C9", "I did it myself", "Ask me again, fresh"]) {
+          await expectInReach(box.getByRole("button", { name, exact: true }));
+        }
         await shoot(page, `older-open-${size.width}x${size.height}`);
       }
+
+      // The phone's board has them in a closed group too, whose rows come into sight.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const row = page
+        .getByTestId("board-todos")
+        .locator('[data-testid^="board-todo-row-"]', { hasText: "run C9 once" });
+      const run = row.getByRole("button", { name: "Run C9", exact: true });
+      await expect(async () => {
+        if ((await group.getAttribute("aria-expanded")) === "true") await group.click();
+        await group.click();
+        await expect(run).toBeInViewport({ ratio: 1, timeout: 2_000 });
+      }).toPass();
+      await expect(row).toContainText("8 days old");
+      await shoot(page, "older-open-phone");
     } finally {
       for (const chat of seeded) await chat.cleanup();
       await host.close();

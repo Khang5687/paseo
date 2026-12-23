@@ -156,7 +156,8 @@ export function ProjectView({
   groups: BoardProjectChats;
   hostLabels: ReadonlyMap<string, string>;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const label = (serverId: string) => hostLabels.get(serverId) ?? serverId;
