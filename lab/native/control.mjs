@@ -477,6 +477,100 @@ async function session(variant, count) {
         });
     return;
   }
+  // Changes while an agent works: files change shortly before the tap. And what the work ahead costs a scroll.
+  if (process.env.LABEL.includes("work")) {
+    const src = execFileSync("bash", ["-c", "ls -d /tmp/speed-projects/*/src/mod29.ts"], {
+      encoding: "utf8",
+    })
+      .trim()
+      .replace("mod29.ts", "");
+    const edit = (file, from, to) =>
+      writeFileSync(
+        `${src}${file}`,
+        readFileSync(`${src}${file}`, "utf8").replace(from, () => to),
+      );
+    await ask("go", { serverId, workspaceId: big.workspaceId });
+    await sleep(8000);
+    const longer = (file) => (n) => {
+      const line = `export const added_${variant}_${n}_${Date.now()} = 1;\n`;
+      return { file, from: /^/, to: line, undo: () => edit(file, line, "") };
+    };
+    const WIDE = "#".repeat(30);
+    const cases = [
+      // An agent edits another file, the first file, or the first file without changing how many lines did.
+      ["other", longer("mod29.ts"), 3000],
+      ["first", longer("mod0.ts"), 3000],
+      [
+        "same",
+        () => ({
+          file: "mod0.ts",
+          from: '"new"',
+          to: `"n${WIDE}w"`,
+          undo: () => edit("mod0.ts", `"n${WIDE}w"`, '"new"'),
+        }),
+        3000,
+      ],
+      ["just-now", longer("mod0.ts"), 100],
+      ["quiet", null, 3000],
+    ];
+    for (const [name, change, ahead] of cases)
+      for (let time = 0; time < 2; time += 1)
+        await attempt(variant, `changes-${name}`, async () => {
+          await launch();
+          await sleep(9000);
+          const film = spawn("adb", [
+            "shell",
+            "screenrecord",
+            "--time-limit",
+            "9",
+            "/sdcard/changes.mp4",
+          ]);
+          const ended = new Promise((resolve) => film.on("exit", resolve));
+          await sleep(1500);
+          const made = change?.(time);
+          if (made) edit(made.file, made.from, made.to);
+          await sleep(ahead);
+          await ask("press", { testID: "workspace-explorer-toggle" });
+          await ended;
+          adb(
+            "pull",
+            "/sdcard/changes.mp4",
+            `${out}/${variant}.${name}-film-changes-${Date.now()}.mp4`,
+          );
+          made?.undo();
+        });
+    // Fingers from 1 to 3 s after a chat opens, which is when the first file is fetched and drawn.
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, "scroll-after-open", async () => {
+        await ask("go", { serverId, workspaceId: chats[7].workspaceId });
+        await sleep(4000);
+        await ask("go", { serverId, workspaceId: big.workspaceId });
+        await sleep(1000);
+        shell(`dumpsys gfxinfo ${APP} reset`);
+        const before = threads();
+        const js = ask("typed", { ms: 2500 });
+        for (let swipe = 0; swipe < 6; swipe += 1) shell("input swipe 250 350 250 850 250");
+        const seen = await js;
+        const after = threads();
+        const info = shell(`dumpsys gfxinfo ${APP}`);
+        const read = (pattern) => Number(pattern.exec(info)?.[1] ?? NaN);
+        record(variant, "scroll-after-open", {
+          pictures: read(/Total frames rendered: (\d+)/),
+          janky: read(/Janky frames: \d+ \(([\d.]+)%\)/),
+          p50: read(/50th percentile: (\d+)/),
+          p90: read(/90th percentile: (\d+)/),
+          p95: read(/95th percentile: (\d+)/),
+          jsLate: seen.late,
+          jsWorst: Math.round(seen.worst),
+          cpu: Object.fromEntries(
+            Object.entries(after)
+              .map(([thread, ms]) => [thread, ms - (before[thread] ?? 0)])
+              .filter(([, ms]) => ms >= 30),
+          ),
+        });
+      });
+    return;
+  }
   if (process.env.LABEL.includes("arrive")) {
     // Its project is the one with the 30 changed files.
     await ask("go", { serverId, workspaceId: big.workspaceId });
