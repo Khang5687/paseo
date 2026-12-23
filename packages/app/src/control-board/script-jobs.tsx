@@ -357,7 +357,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 3,
     overflow: "hidden",
     backgroundColor: "#202026",
-    boxShadow: "inset 0 1px 2px rgba(0,0,0,0.8)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   trackLarge: {
     width: 220,
@@ -367,7 +367,7 @@ const styles = StyleSheet.create((theme) => ({
   fill: {
     height: "100%",
     backgroundColor: BOARD.green,
-    boxShadow: "0 0 6px rgba(52,211,153,0.6)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   fillSlow: {
     backgroundColor: BOARD.amber,

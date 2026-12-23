@@ -442,7 +442,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: BOARD.fieldBorder,
     borderRadius: 10,
     backgroundColor: BOARD.field,
-    boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   fieldText: {
     color: BOARD.text,

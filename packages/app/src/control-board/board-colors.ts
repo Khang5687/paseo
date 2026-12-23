@@ -16,7 +16,7 @@ export const BOARD = {
   panelFace: "#1b1c21",
   panelBorder: "#060607",
   panelShadow:
-    "inset 0 1px 0 rgba(255,255,255,0.08), inset 0 0 0 1px #2a2b32, inset 0 -2px 0 rgba(0,0,0,0.35), 0 3px 10px rgba(0,0,0,0.55)",
+    "inset 0 1px 0 rgba(255,255,255,0.08), inset 0 0 0 1px #2a2b32, inset 0 -2px 0 rgba(0,0,0,0.35)",
   screw: "#4a4b52",
   screwRim: "#09090b",
 
@@ -36,7 +36,7 @@ export const BOARD = {
 
   window: "#08080a",
   windowShadow:
-    "inset 0 2px 7px rgba(0,0,0,0.95), inset 0 0 0 1px #24242a, 0 1px 0 rgba(255,255,255,0.07)",
+    "inset 0 0 0 1px #24242a, 0 1px 0 rgba(255,255,255,0.07)",
   lcd: "#e9e1ff",
   lcdGlow: "rgba(196,180,255,0.55)",
   lcdGreen: "#c9f7e3",

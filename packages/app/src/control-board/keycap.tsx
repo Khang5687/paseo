@@ -245,7 +245,7 @@ const styles = StyleSheet.create((theme) => ({
     marginBottom: WALL,
     borderRadius: 10,
     backgroundColor: BOARD.keyFace,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.17), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 ${WALL}px 0 1px ${BOARD.keyWall}, 0 ${WALL + 3}px 9px rgba(0,0,0,0.65)`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.17), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 ${WALL}px 0 1px ${BOARD.keyWall}`,
   },
   keyCompact: {
     minHeight: 48,
@@ -257,22 +257,22 @@ const styles = StyleSheet.create((theme) => ({
   },
   keyPressed: {
     transform: [{ translateY: 3 }],
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.1), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 1px 0 1px ${BOARD.keyWall}, 0 2px 3px rgba(0,0,0,0.6)`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.1), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 1px 0 1px ${BOARD.keyWall}`,
   },
   keyLit: {
     backgroundColor: theme.colors.signature,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -1px 0 rgba(40,20,100,0.4), 0 0 0 1px #160c33, 0 ${WALL}px 0 1px rgba(20,10,50,0.9), 0 ${WALL + 3}px 9px rgba(0,0,0,0.6), 0 0 22px ${theme.colors.signature}55`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -1px 0 rgba(40,20,100,0.4), 0 0 0 1px #160c33, 0 ${WALL}px 0 1px rgba(20,10,50,0.9)`,
   },
   keyLitPressed: {
     transform: [{ translateY: 3 }],
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.45), 0 0 0 1px #160c33, 0 1px 0 1px rgba(20,10,50,0.9), 0 2px 3px rgba(0,0,0,0.6), 0 0 14px ${theme.colors.signature}4d`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.45), 0 0 0 1px #160c33, 0 1px 0 1px rgba(20,10,50,0.9)`,
   },
   keyDark: {
     backgroundColor: BOARD.keyFaceDark,
   },
   keyOk: {
     backgroundColor: BOARD.keyFaceOk,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.17), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 ${WALL}px 0 1px ${BOARD.keyWallOk}, 0 ${WALL + 3}px 9px rgba(0,0,0,0.65)`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.17), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 ${WALL}px 0 1px ${BOARD.keyWallOk}`,
   },
   legend: {
     color: BOARD.keyInk,
