@@ -165,7 +165,15 @@ function matches(root, until) {
       return false;
     });
     const { panel } = until;
-    return Boolean(panel && (hasMessage(panel) || (panel.alternate && hasMessage(panel.alternate))));
+    if (!panel || !(hasMessage(panel) || (panel.alternate && hasMessage(panel.alternate)))) return false;
+    until.messageAt ??= performance.now();
+    // The app covers the messages with a loading state until the list has placed them, and the
+    // whole chat with a cover while the drawer slides.
+    const now = walk(root.current, (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true);
+    const covers = ["agent-initial-fill", "agent-history-overlay"];
+    const isCovered = !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node))));
+    if (!isCovered) until.shownAt ??= performance.now();
+    return !isCovered;
   }
   return changed(root.current, (fiber) => String(testIdOf(fiber) ?? "").startsWith(until.testID));
 }
@@ -324,6 +332,7 @@ const commands = {
       handled,
       sent,
       panel: until.panelAt && until.panelAt - start,
+      message: until.messageAt && until.messageAt - start,
       listed: until.listedAt && until.listedAt - start,
       first: until.firstAt && until.firstAt - start,
       top: until.topAt && until.topAt - start,

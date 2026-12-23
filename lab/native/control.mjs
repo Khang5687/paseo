@@ -283,13 +283,29 @@ async function session(variant, count) {
     const shownRows = await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` });
     const listed = new Set(shownRows.map(rowOf));
     const pool = chats.filter((chat) => listed.has(chat.workspaceId) && chat !== home);
+    // A chat that ran moves up in its project, and the project hides the ones below its first few.
+    const listedOne = async (visited) => {
+      const now = new Set((await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf));
+      const found = visited.find((chat) => now.has(chat.workspaceId));
+      if (!found) throw new Error("none of these chats is in the list");
+      return found;
+    };
+    const used = new Set();
+    const visited = pool.slice(20, 28);
+    for (const chat of visited) {
+      await ask("go", { serverId, workspaceId: chat.workspaceId });
+      await sleep(3000);
+    }
     try {
       for (let time = 0; time < 4; time += 1) {
         const [a, b, c, d, e] = pool.slice(time * 5);
         for (const chat of [a, b, c, d, e]) {
           await ask("go", { serverId, workspaceId: chat.workspaceId });
           await sleep(3000);
+          visited.push(chat);
         }
+        // Not on the deck any more, and never the guess.
+        const others = visited.filter((chat) => ![a, b, d, e].includes(chat) && !used.has(chat));
         await finish(a);
         await attempt(variant, "list-open", async () => {
           const small = memory();
@@ -326,14 +342,18 @@ async function session(variant, count) {
         await attempt(variant, "open-other", async () => {
           await drawer();
           await sleep(4000);
-          await open("open-other", c);
+          const chat = await listedOne(others);
+          used.add(chat);
+          await open("open-other", chat);
         });
         await sleep(2500);
         await finish(d);
         await attempt(variant, "open-while-building", async () => {
           await ask("press", { testID: "menu-button" });
           await sleep(900 + time * 120);
-          await open("open-while-building", e);
+          const chat = await listedOne(others.filter((other) => !used.has(other)));
+          used.add(chat);
+          await open("open-while-building", chat);
         });
         await sleep(2500);
       }
