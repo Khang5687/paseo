@@ -182,7 +182,9 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
   });
   const renderedSelections = useMemo(() => {
     const selections = nextRetainedSelections.map((entry) => entry.selection);
-    if (likelyNext && !retainedKeys.has(likelyNext.key)) selections.push(likelyNext);
+    if (likelyNext && !retainedKeys.has(likelyNext.workspace.key)) {
+      selections.push(likelyNext.workspace);
+    }
     return orderWorkspaceSelectionsForStableRender(selections);
   }, [likelyNext, nextRetainedSelections, retainedKeys]);
   const renderedEntries = useMemo(
@@ -232,6 +234,7 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
               workspace={workspace}
               model={models.get(workspace)}
               active={active}
+              isLaidOut={likelyNext?.workspace.key === workspace.key && likelyNext.isLaidOut}
               onUnmountInactive={unmountWorkspaceSelection}
             />
           );
@@ -245,11 +248,13 @@ function WorkspaceDeckEntry({
   workspace,
   model,
   active,
+  isLaidOut,
   onUnmountInactive,
 }: {
   workspace: WorkspaceRef;
   model: WorkspaceScreenModel;
   active: boolean;
+  isLaidOut: boolean;
   onUnmountInactive: (selection: WorkspaceRef) => void;
 }) {
   const hasHydratedWorkspaces = useHasHydratedWorkspaces(workspace.serverId);
@@ -278,6 +283,7 @@ function WorkspaceDeckEntry({
   return (
     <RetainedPanel
       active={active}
+      isLaidOut={isLaidOut}
       testID={`workspace-deck-entry-${workspace.serverId}:${workspace.workspaceId}`}
     >
       <ShellLayoutFreezeBoundary frozen={!active}>{workspaceScreen}</ShellLayoutFreezeBoundary>

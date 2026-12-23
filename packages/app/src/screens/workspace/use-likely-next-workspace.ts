@@ -1,4 +1,12 @@
-import { startTransition, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  startTransition,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { subscribeNativeUserActivity } from "@/hooks/native-user-activity";
 import { SettledPanelContext } from "@/mobile-panels/settled-panel";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -49,16 +57,20 @@ async function prepare(workspace: WorkspaceRef): Promise<void> {
  * The workspace the deck builds ahead, hidden, on a phone whose workspace list is open: opening it
  * then only reveals it. It is not open in any other sense. Nothing marks it as seen, tells the host
  * about it, or gives it focus, because all of that follows the deck's active workspace.
+ *
+ * It is laid out unseen until the app is quiet again: a chat's list places its rows only then, and
+ * without them opening the chat would start with a loading state.
  */
 export function useLikelyNextWorkspace(input: {
   isEnabled: boolean;
   activeSelection: WorkspaceRef | null;
   /** The keys of the workspaces the deck keeps anyway. */
   retainedKeys: ReadonlySet<string>;
-}): WorkspaceRef | null {
+}): { workspace: WorkspaceRef; isLaidOut: boolean } | null {
   const { activeSelection, isEnabled } = input;
   const settledPanel = useContext(SettledPanelContext);
   const [likelyNext, setLikelyNext] = useState<WorkspaceRef | null>(null);
+  const [placed, setPlaced] = useState<WorkspaceRef | null>(null);
   const retainedKeys = useRef(input.retainedKeys);
   const [builder] = useState(() =>
     createLikelyNextBuilder({
@@ -84,6 +96,9 @@ export function useLikelyNextWorkspace(input: {
   useLayoutEffect(() => {
     if (likelyNext) builder.finished();
   }, [builder, likelyNext]);
+  useEffect(() => {
+    if (likelyNext) return whenQuiet(() => setPlaced(likelyNext));
+  }, [likelyNext]);
   useLayoutEffect(() => builder.opened(activeSelection), [builder, activeSelection]);
 
   useEffect(() => {
@@ -102,5 +117,8 @@ export function useLikelyNextWorkspace(input: {
     };
   }, [builder, isEnabled, settledPanel]);
 
-  return likelyNext;
+  return useMemo(
+    () => likelyNext && { workspace: likelyNext, isLaidOut: placed !== likelyNext },
+    [likelyNext, placed],
+  );
 }

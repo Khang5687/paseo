@@ -67,8 +67,13 @@ function Deck({ active }: { active: WorkspaceRef }) {
     retainedKeys: RETAINED,
   });
   if (!likelyNext) return null;
+  const { workspace, isLaidOut } = likelyNext;
   return (
-    <RetainedPanel active={likelyNext === active} testID={`deck-${likelyNext.workspaceId}`}>
+    <RetainedPanel
+      active={workspace === active}
+      isLaidOut={isLaidOut}
+      testID={`deck-${workspace.workspaceId}`}
+    >
       <textarea data-testid="box" />
     </RetainedPanel>
   );
@@ -129,9 +134,16 @@ describe("useLikelyNextWorkspace", () => {
     showPanel("agent-list");
     await vi.waitFor(() => expect(built()).toEqual(["deck-waiting"]));
 
-    // No finger, keyboard or screen reader reaches it.
+    // It is laid out for the lists in it, but no eye, finger or screen reader finds it.
     const box = container.querySelector<HTMLElement>("[data-testid=box]")!;
-    expect(box.checkVisibility()).toBe(false);
+    const panel = container.querySelector<HTMLElement>("[data-testid=deck-waiting]")!;
+    expect(box.offsetWidth).toBeGreaterThan(0);
+    expect(panel.checkVisibility({ opacityProperty: true })).toBe(false);
+    expect(getComputedStyle(panel).pointerEvents).toBe("none");
+    expect(panel.getAttribute("aria-hidden")).toBe("true");
+
+    // Then its layout goes too, and no keyboard reaches it either.
+    await vi.waitFor(() => expect(box.checkVisibility()).toBe(false), { timeout: 3000 });
     box.focus();
     expect(document.activeElement).not.toBe(box);
 

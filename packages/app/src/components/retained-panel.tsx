@@ -9,6 +9,8 @@ export function useRetainedPanelActive(): boolean {
 
 interface RetainedPanelProps {
   active: boolean;
+  /** Lays the inactive panel out without drawing it, so the lists in it can place their rows. */
+  isLaidOut?: boolean;
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -36,6 +38,7 @@ export function RetainedPanelActivity({ active, children }: RetainedPanelActivit
  */
 export const RetainedPanel = memo(function RetainedPanel({
   active,
+  isLaidOut = false,
   children,
   style,
   testID,
@@ -43,11 +46,15 @@ export const RetainedPanel = memo(function RetainedPanel({
   const visibleStyle = StyleSheet.compose<ViewStyle, ViewStyle, ViewStyle>(styles.root, style);
   const panelStyle = active
     ? visibleStyle
-    : StyleSheet.compose<ViewStyle, ViewStyle, ViewStyle>(visibleStyle, styles.hidden);
+    : StyleSheet.compose<ViewStyle, ViewStyle, ViewStyle>(
+        visibleStyle,
+        isLaidOut ? styles.laidOut : styles.hidden,
+      );
 
   return (
     <RetainedPanelActivity active={active}>
       <View
+        aria-hidden={isLaidOut && !active ? true : undefined}
         collapsable={false}
         pointerEvents={active ? "auto" : "none"}
         style={panelStyle}
@@ -65,5 +72,9 @@ const styles = StyleSheet.create({
   },
   hidden: {
     display: "none",
+  },
+  laidOut: {
+    ...StyleSheet.absoluteFill,
+    opacity: 0,
   },
 });
