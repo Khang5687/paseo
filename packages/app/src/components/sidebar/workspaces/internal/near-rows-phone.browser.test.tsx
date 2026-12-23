@@ -1,6 +1,8 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import type * as LayoutModule from "@/constants/layout";
+import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { SettledPanelContext, createSettledPanelStore } from "@/mobile-panels/settled-panel";
 // @ts-expect-error -- the extension picks the phone's file; without it the browser gets the web one
 import { NearRowsArea } from "./near-rows-area.tsx";
@@ -19,6 +21,12 @@ vi.mock("./model-provider", () => ({
   useSidebarModelStores: () => ({
     selectionStore: { subscribeKey: () => () => {}, isKeySelected: (key: string) => key === "150" },
   }),
+}));
+
+const layout = vi.hoisted(() => ({ isCompact: true }));
+vi.mock("@/constants/layout", async (importOriginal) => ({
+  ...(await importOriginal<typeof LayoutModule>()),
+  useIsCompactFormFactor: () => layout.isCompact,
 }));
 
 const COUNT = 200;
@@ -45,14 +53,13 @@ function Row({ rowKey }: { rowKey: string }) {
   return useIsNearRow(rowKey) ? <i data-key={rowKey} /> : null;
 }
 
-it("builds one screen and the open chat's row at once, and the rest once the drawer is open", () => {
+function mountList() {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const idleSteps: (() => void)[] = [];
   vi.stubGlobal("requestIdleCallback", (step: () => void) => idleSteps.push(step));
   vi.stubGlobal("cancelIdleCallback", () => idleSteps.pop());
-  const screen = Math.ceil(window.innerHeight / 44);
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -68,7 +75,22 @@ it("builds one screen and the open chat's row at once, and the rest once the dra
       </SettledPanelContext>,
     ),
   );
-  const built = () => [...container.querySelectorAll("i")].map((row) => row.dataset.key);
+  return {
+    container,
+    settledPanel,
+    idleSteps,
+    built: () => [...container.querySelectorAll("i")].map((row) => row.dataset.key),
+    unmount() {
+      act(() => root.unmount());
+      container.remove();
+      vi.useRealTimers();
+    },
+  };
+}
+
+it("builds one screen and the open chat's row at once, and the rest once the drawer is open", () => {
+  const { container, settledPanel, idleSteps, built, unmount } = mountList();
+  const screen = Math.ceil(window.innerHeight / 44);
   expect(built()).toEqual([...keys.slice(0, screen), "150"]);
   // Nothing is built in between while the open chat still loads.
   expect(idleSteps).toEqual([]);
@@ -113,8 +135,37 @@ it("builds one screen and the open chat's row at once, and the rest once the dra
   finger("touchmove", 160);
   while (idleSteps.length > 0) step();
   expect(built()).toEqual(keys);
+  unmount();
+});
 
-  act(() => root.unmount());
-  container.remove();
-  vi.useRealTimers();
+it("builds nothing behind a closed drawer while he types or touches the chat", () => {
+  const { settledPanel, idleSteps, unmount } = mountList();
+  for (let second = 0; second < 30; second += 1) {
+    vi.advanceTimersByTime(1000);
+    reportNativeUserActivity();
+  }
+  expect(idleSteps).toEqual([]);
+
+  vi.advanceTimersByTime(10_000);
+  expect(idleSteps).toHaveLength(1);
+  reportNativeUserActivity();
+  expect(idleSteps).toEqual([]);
+
+  // The open drawer shows the rows, so touching it does not stop them.
+  settledPanel.setState({ target: "agent-list", revision: 1 });
+  vi.advanceTimersByTime(0);
+  reportNativeUserActivity();
+  expect(idleSteps).toHaveLength(1);
+  unmount();
+});
+
+it("keeps building the rows of a list beside the chat while he types", () => {
+  layout.isCompact = false;
+  const { idleSteps, unmount } = mountList();
+  vi.advanceTimersByTime(9000);
+  reportNativeUserActivity();
+  vi.advanceTimersByTime(1000);
+  expect(idleSteps).toHaveLength(1);
+  unmount();
+  layout.isCompact = true;
 });
