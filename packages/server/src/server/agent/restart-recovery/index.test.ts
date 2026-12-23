@@ -14,6 +14,8 @@ import {
   record as recordOf,
 } from "fast-check";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
+import { AgentManager } from "../agent-manager.js";
+import { MockLoadTestAgentClient } from "../providers/mock-load-test-agent.js";
 import { readPersistedConfig } from "../../persisted-config.js";
 import { createRestartRecovery, STOPPED_BY_RESTART_MESSAGE } from "./index.js";
 
@@ -184,6 +186,55 @@ test("rule: a chat a restart cuts off either goes on by itself or says it was st
       },
     ),
   );
+});
+
+test("a provider that cancels its turn as it closes is still cut off, not finished", async () => {
+  const root = await mkdtemp(join(tmpdir(), "restart-recovery-cancel-"));
+  const logger = createTestLogger();
+  const storage = new AgentStorage(join(root, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { mock: new MockLoadTestAgentClient(logger) },
+    registry: storage,
+    logger,
+  });
+  try {
+    const agent = await manager.createAgent(
+      { provider: "mock", cwd: root, model: "five-minute-stream" },
+      undefined,
+      { workspaceId: undefined },
+    );
+    const run = manager.streamAgent(agent.id, "Work for a long time.");
+    await run.next();
+    const drained = (async () => {
+      while (!(await run.next()).done);
+    })();
+    const notes: string[] = [];
+    const recovery = createRestartRecovery({
+      storage,
+      settings: () => ({ enabled: false, prompt: "" }),
+      eligible: async () => true,
+      dispatch: async () => {},
+      noteStopped: async (agentId) => notes.push(agentId),
+      report: () => {},
+    });
+    await expect
+      .poll(async () => (await storage.get(agent.id))?.lastStatus, { timeout: 10_000 })
+      .toBe("running");
+    // The order bootstrap.ts shuts down in.
+    manager.prepareForShutdown();
+    await recovery.captureRunningAgents();
+    await manager.closeAgent(agent.id);
+    await drained;
+    await manager.flushForShutdown();
+    expect((await storage.get(agent.id))?.lastStatus).toBe("closed");
+
+    await recovery.prepareStartup();
+    recovery.resumePending();
+    expect(notes).toEqual([agent.id]);
+    expect((await storage.get(agent.id))?.attentionReason).toBe("error");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("recovery saves intent before normalization, clears before dispatch, and resumes each agent independently", async () => {

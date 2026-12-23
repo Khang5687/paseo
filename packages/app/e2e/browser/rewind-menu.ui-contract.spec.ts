@@ -85,11 +85,11 @@ async function searchRewindActions(page: Page): Promise<Locator> {
 }
 
 const REWIND_ACTIONS = {
-  "Rewind conversation": "Removes your last message and the answer. You cannot undo this.",
+  "Rewind conversation": "You cannot undo this. Removes your last message and the answer.",
   "Rewind files":
-    "Puts the files back as they were before your last message. You cannot undo this.",
+    "You cannot undo this. Puts the files back as they were before your last message.",
   "Rewind conversation and files":
-    "Removes your last message and the answer, and puts the files back. You cannot undo this.",
+    "You cannot undo this. Removes your last message and the answer, and puts the files back.",
 };
 
 function rewindAction(palette: Locator, name: keyof typeof REWIND_ACTIONS): Locator {

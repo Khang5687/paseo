@@ -8652,6 +8652,9 @@ export class AgentManager {
       },
       "agent.manager.enqueue",
     );
+    // Some providers cancel their turn as they close. At shutdown that turn is cut off, not
+    // settled, and restart recovery must still find it unfinished.
+    if (event.type === "turn_canceled" && !this.acceptingAgentRegistrations) return;
     const steerBarrier = this.steerEventBarriers.get(agentId);
     if (steerBarrier) {
       steerBarrier.events.push({ event, delivery });
