@@ -197,6 +197,13 @@ const commands = {
     });
     return [...found];
   },
+  where: ({ testID }) =>
+    new Promise((resolve, reject) => {
+      const host = inTree((fiber) => fiber.tag === 5 && testIdOf(fiber) === testID);
+      const view = host?.stateNode.canonical?.publicInstance;
+      if (!view) return reject(new Error(`no view called ${testID}`));
+      view.measureInWindow((x, y, width, height) => resolve({ x, y, width, height }));
+    }),
   measure: async ({ testID, go, until, count: counts }) => {
     counting = counts ? newCounts() : null;
     const firstCommit = commits;

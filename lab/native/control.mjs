@@ -159,6 +159,30 @@ async function session(variant, count) {
       });
     }
   });
+  // The drawer has opened and closed several times by now: rows must still drag.
+  await attempt(variant, "drag", async () => {
+    await drawer();
+    const order = async () =>
+      (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+    const before = await order();
+    const [, from, , to] = before;
+    const scale = 210 / 160;
+    const point = async (id) => {
+      const box = await ask("where", { testID: `sidebar-workspace-row-${serverId}:${id}` });
+      return `${Math.round((box.x + box.width / 2) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`;
+    };
+    shell(`input draganddrop ${await point(from)} ${await point(to)} 1500`);
+    await sleep(1500);
+    const after = await order();
+    writeFileSync(`${out}/${variant}-drag.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+    record(variant, "drag", {
+      built: before.length,
+      from: before.indexOf(from),
+      to: after.indexOf(from),
+    });
+    shell("input keyevent BACK");
+    await sleep(1000);
+  });
   await attempt(variant, "open-long", async () => {
     await measure("open-long", {
       go: { serverId, workspaceId: big.workspaceId },
@@ -170,7 +194,7 @@ async function session(variant, count) {
     await sleep(1000);
     shell(`dumpsys gfxinfo ${APP} reset`);
     const js = ask("frames", { ms: 5000 });
-    for (let time = 0; time < 6; time += 1) shell("input swipe 500 700 500 1900 220");
+    for (let time = 0; time < 6; time += 1) shell("input swipe 250 350 250 950 220");
     const info = shell(`dumpsys gfxinfo ${APP}`);
     const read = (label) => Number(new RegExp(`${label}: (\\d+)`).exec(info)?.[1] ?? NaN);
     record(variant, "scroll", {
