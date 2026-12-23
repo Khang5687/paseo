@@ -478,6 +478,10 @@ export const en = {
       retry: "Try again",
       retryFailed: "Could not send the message again",
     },
+    pictureNotFound: {
+      named: "Picture not found: {{label}}",
+      unnamed: "Picture not found",
+    },
   },
   agentPanel: {
     states: {

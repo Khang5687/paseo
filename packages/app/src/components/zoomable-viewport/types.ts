@@ -21,4 +21,9 @@ export interface ZoomableViewportProps {
   style?: StyleProp<ViewStyle>;
   testID?: string;
   wheelActivation?: "always" | "modifier";
+  /**
+   * Web only. Gives the canvas this height and puts the buttons in a row of their own above it.
+   * Without it the canvas fills `style` and the buttons lie over its corner.
+   */
+  canvasHeight?: number;
 }

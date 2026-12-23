@@ -483,6 +483,10 @@ export const ptBR: TranslationResources = {
       retry: "Tentar novamente",
       retryFailed: "Não foi possível enviar a mensagem de novo",
     },
+    pictureNotFound: {
+      named: "Imagem não encontrada: {{label}}",
+      unnamed: "Imagem não encontrada",
+    },
   },
   agentPanel: {
     states: {

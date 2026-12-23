@@ -485,6 +485,10 @@ export const es: TranslationResources = {
       retry: "Reintentar",
       retryFailed: "No se pudo enviar el mensaje de nuevo",
     },
+    pictureNotFound: {
+      named: "Imagen no encontrada: {{label}}",
+      unnamed: "Imagen no encontrada",
+    },
   },
   agentPanel: {
     states: {

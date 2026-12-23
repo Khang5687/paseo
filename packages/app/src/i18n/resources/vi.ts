@@ -480,6 +480,10 @@ export const vi: TranslationResources = {
       retry: "Thử lại",
       retryFailed: "Không gửi lại được tin nhắn",
     },
+    pictureNotFound: {
+      named: "Không tìm thấy ảnh: {{label}}",
+      unnamed: "Không tìm thấy ảnh",
+    },
   },
   agentPanel: {
     states: {

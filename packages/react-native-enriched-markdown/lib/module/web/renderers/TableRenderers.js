@@ -1,7 +1,26 @@
 "use strict";
 
 import { tableBodyRowStyle } from "../styles.js";
+import { extractNodeText } from "../utils.js";
 import { jsx as _jsx } from "react/jsx-runtime";
+function longestLinkWord(node) {
+  const words = node.type === 'Link' ? extractNodeText(node).split(/\s+/).map(word => word.length) : node.children?.map(longestLinkWord);
+  return Math.max(0, ...(words ?? []));
+}
+
+/**
+ * A link may break between any two characters, so it asks for no width and the other columns
+ * squeeze it to a few letters a line. Its column keeps the longest word whole, up to 120px; the
+ * table scrolls sideways from there. The widest letters take about 1.6ch.
+ */
+function cellStyle(node, style) {
+  const letters = longestLinkWord(node);
+  if (letters === 0) return style;
+  return {
+    ...style,
+    minWidth: `min(120px, ${letters * 1.6}ch)`
+  };
+}
 function TableRenderer({
   node,
   styles,
@@ -52,7 +71,7 @@ function TableHeaderCellRenderer({
   renderChildren
 }) {
   return /*#__PURE__*/_jsx("th", {
-    style: styles.tableHeaderCell[node.attributes?.align ?? 'default'],
+    style: cellStyle(node, styles.tableHeaderCell[node.attributes?.align ?? 'default']),
     children: renderChildren(node)
   });
 }
@@ -62,7 +81,7 @@ function TableCellRenderer({
   renderChildren
 }) {
   return /*#__PURE__*/_jsx("td", {
-    style: styles.tableCell[node.attributes?.align ?? 'default'],
+    style: cellStyle(node, styles.tableCell[node.attributes?.align ?? 'default']),
     children: renderChildren(node)
   });
 }

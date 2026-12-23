@@ -481,6 +481,10 @@ export const ko: TranslationResources = {
       retry: "다시 시도",
       retryFailed: "메시지를 다시 보내지 못했습니다",
     },
+    pictureNotFound: {
+      named: "이미지를 찾을 수 없음: {{label}}",
+      unnamed: "이미지를 찾을 수 없음",
+    },
   },
   agentPanel: {
     states: {

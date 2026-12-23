@@ -21,6 +21,8 @@ interface ViewportToolbarProps {
   onZoomOut: () => void;
   scale: number;
   visible: boolean;
+  /** Takes its own space instead of floating over the canvas. */
+  row?: boolean;
 }
 
 interface ResolvedViewportAction extends ZoomableViewportAction {
@@ -36,6 +38,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar({
   onZoomOut,
   scale,
   visible,
+  row = false,
 }: ViewportToolbarProps) {
   const { t } = useTranslation();
   const viewportActions: ResolvedViewportAction[] = [
@@ -61,7 +64,7 @@ export const ViewportToolbar = React.memo(function ViewportToolbar({
   ];
 
   return (
-    <View style={styles.cluster} testID="zoomable-viewport-toolbar">
+    <View style={row ? styles.row : styles.cluster} testID="zoomable-viewport-toolbar">
       {viewportActions.map((action) => (
         <ViewportToolbarButton
           key={action.label}
@@ -123,6 +126,12 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     gap: theme.spacing[1],
     pointerEvents: "box-none",
+  },
+  row: {
+    flexDirection: "row",
+    justifyContent: "flex-end",
+    gap: theme.spacing[1],
+    padding: theme.spacing[2],
   },
   button: {
     backgroundColor: theme.colors.surface2,

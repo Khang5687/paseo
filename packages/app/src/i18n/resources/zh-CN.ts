@@ -480,6 +480,10 @@ export const zhCN: TranslationResources = {
       retry: "重试",
       retryFailed: "无法重新发送消息",
     },
+    pictureNotFound: {
+      named: "找不到图片：{{label}}",
+      unnamed: "找不到图片",
+    },
   },
   agentPanel: {
     states: {

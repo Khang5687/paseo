@@ -485,6 +485,10 @@ export const ja: TranslationResources = {
       retry: "再試行",
       retryFailed: "メッセージを再送信できませんでした",
     },
+    pictureNotFound: {
+      named: "画像が見つかりません: {{label}}",
+      unnamed: "画像が見つかりません",
+    },
   },
   agentPanel: {
     states: {

@@ -500,6 +500,10 @@ export const ar: TranslationResources = {
       retry: "إعادة المحاولة",
       retryFailed: "تعذر إرسال الرسالة مرة أخرى",
     },
+    pictureNotFound: {
+      named: "الصورة غير موجودة: {{label}}",
+      unnamed: "الصورة غير موجودة",
+    },
   },
   agentPanel: {
     states: {

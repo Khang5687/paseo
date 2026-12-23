@@ -1,6 +1,7 @@
 import { Image } from "react-native";
 import { isWeb } from "@/constants/platform";
 import { useMemo, useEffect, useId, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import { useFetchQueries } from "@/data/query";
 import { createAssistantImageFileAcquisition } from "@/assistant-image/file-acquisition";
 import {
@@ -55,6 +56,13 @@ export interface MarkdownImageContext {
   itemTimestampMs?: number;
 }
 
+const MAX_READ_RETRIES = 3;
+
+/** The host answers a read of a missing file with Node's own error text. Asking again is no use. */
+function shouldRetryRead(failures: number, error: Error): boolean {
+  return failures < MAX_READ_RETRIES && !error.message.startsWith("ENOENT");
+}
+
 export function useMarkdownSource(
   text: string,
   context: MarkdownImageContext,
@@ -67,6 +75,7 @@ export function useMarkdownSource(
   occurrence?: string,
   options?: { ephemeral?: boolean },
 ) {
+  const { t } = useTranslation();
   const ownOccurrence = useId();
   const occurrenceContext = useMarkdownOccurrenceContext();
   const explicitOccurrence = occurrence ?? occurrenceContext.occurrenceKey;
@@ -126,6 +135,7 @@ export function useMarkdownSource(
       // key doesn't change when the client arrives, so a read that already failed would not run
       // again. Markdown with no host has no client to wait for and falls back to its alt text.
       enabled: acquisition !== null && (context.client != null || !context.serverId),
+      retry: context.client ? shouldRetryRead : false,
       immutableWhen: () => true,
       dataShape: "value",
       gcTime: 0,
@@ -210,8 +220,24 @@ export function useMarkdownSource(
     sources.filter((_source, index) => statuses[index] === "unavailable"),
   );
   const pendingImages = new Set(sources.filter((_source, index) => statuses[index] === "pending"));
+  // An image Paseo tried to show and could not. One it never asks for, such as a path in Markdown
+  // that belongs to no host, stays its alt text.
+  const failedImages = new Set(
+    sources.filter(
+      (_source, index) =>
+        (context.client != null && results[index].isError) ||
+        (!preDecodedFlags[index] && decoded[index].isError),
+    ),
+  );
+  const describeMissing = ({ source, alt }: { source: string; alt: string }) => {
+    if (!failedImages.has(source)) return alt;
+    const label = alt.trim();
+    return label
+      ? t("agentStream.pictureNotFound.named", { label })
+      : t("agentStream.pictureNotFound.unnamed");
+  };
   return {
-    markdown: prepared.render(resolved, unavailableImages, pendingImages),
+    markdown: prepared.render(resolved, unavailableImages, pendingImages, describeMissing),
     linkRecognition: prepared.linkRecognition,
     linkSource: prepared.linkSource,
     imageSources: Object.fromEntries([...resolved].map(([source, url]) => [url, source])),

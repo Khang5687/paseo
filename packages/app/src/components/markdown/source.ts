@@ -555,6 +555,8 @@ export function prepareMarkdownSource(
       urls: ReadonlyMap<string, string> = new Map(),
       unavailableImages: ReadonlySet<string> = new Set(),
       pendingImages: ReadonlySet<string> = new Set(),
+      /** What stands in for an image that is not shown. The default is its alt text alone. */
+      describeMissing: (image: { source: string; alt: string }) => string = ({ alt }) => alt,
     ) {
       const replacements = [...edits];
       for (const image of images) {
@@ -568,7 +570,7 @@ export function prepareMarkdownSource(
           end: image.end,
           text: url
             ? `![${image.alt.replace(/[[\]\\]/g, "\\$&")}](<${url}>${image.title ? ` ${JSON.stringify(image.title)}` : ""})`
-            : escapeMarkdownText(image.alt),
+            : escapeMarkdownText(describeMissing(image)),
         });
       }
       let result = source;

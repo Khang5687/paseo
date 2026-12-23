@@ -493,6 +493,10 @@ export const ru: TranslationResources = {
       retry: "Повторить",
       retryFailed: "Не удалось отправить сообщение ещё раз",
     },
+    pictureNotFound: {
+      named: "Изображение не найдено: {{label}}",
+      unnamed: "Изображение не найдено",
+    },
   },
   agentPanel: {
     states: {
