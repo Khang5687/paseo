@@ -155,14 +155,17 @@ export async function visibleFiles(root) {
   ]);
   const files = new Map();
   for (const line of tracked) {
+    // `<mode> <id> <stage>\t<path>`: without the stage, `git add` does not change the id.
     const tab = line.indexOf("\t");
-    files.set(line.slice(tab + 1), line.slice(7, tab));
+    files.set(line.slice(tab + 1), line.slice(7, tab - 2));
   }
   for (const file of [...edited, ...untracked]) {
     const id = contentId(path.join(root, file));
     if (id === null) files.delete(file);
     else files.set(file, id);
   }
+  // In git's order, which a new file has once it is added.
+  if (untracked.length > 0) return new Map([...files].sort(([a], [b]) => (a < b ? -1 : 1)));
   return files;
 }
 

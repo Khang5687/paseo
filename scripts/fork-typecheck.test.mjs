@@ -359,6 +359,19 @@ test("a type change inside the app is caught two files away", (t) => {
   assert.match(check().output, /src\/c\.ts\(2,\d+\): error TS2339/);
 });
 
+test("a commit does not start another check of what passed", (t) => {
+  const { root, write, check } = createRepo(t);
+  const git = (...args) => spawnSync("git", args, { cwd: root });
+  check();
+  git("add", ".");
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+  write("packages/app/src/a-new.ts", "export const added = 1;\n");
+  write("packages/app/src/other.ts", "export const other = 2;\n");
+  assert.match(check().output, /passed: 1 checked, 1 unchanged/);
+  git("add", ".");
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+});
+
 test("deleting a file and adding one are both noticed", (t) => {
   const { root, write, check } = createRepo(t);
   assert.equal(check().ok, true);
