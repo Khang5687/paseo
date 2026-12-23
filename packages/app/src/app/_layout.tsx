@@ -1,5 +1,5 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
-import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
+import { LaunchScreen, useNativeSplashLaunchCommit, whenLaunched } from "@/native-splash";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -485,6 +485,14 @@ function AppShellLayoutProvider({
   );
 }
 
+function useAfterStart(): boolean {
+  const [isAfter, setIsAfter] = useState(isWeb);
+  useEffect(() => {
+    void whenLaunched.then(() => setTimeout(() => setIsAfter(true), 300));
+  }, []);
+  return isAfter;
+}
+
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
   const daemons = useHosts();
   const { settings, updateSettings } = useAppSettings();
@@ -541,9 +549,11 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
     ? removeWindowChromeCorner(outerCorners, "top-right")
     : outerCorners;
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
+
+  const isAfterStart = useAfterStart();
   const sidebarChrome = (
     <SidebarChrome
-      mounted={hasMountedSidebar}
+      mounted={hasMountedSidebar && isAfterStart}
       presentation={sidebarPresentation}
       keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     />
