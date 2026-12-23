@@ -19,6 +19,7 @@ import { ForegroundPromptStart } from "./agent-run-state.js";
 import type { AgentStorage } from "./agent-storage.js";
 import { ensureAgentLoaded } from "./agent-loading.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
+import { MessageNotSubmittedError } from "../message-receipts/index.js";
 
 export type AgentUnarchiveController = Pick<AgentManager, "notifyAgentState" | "unarchiveSnapshot">;
 
@@ -38,7 +39,7 @@ export type AgentRunController = Pick<
 export class AgentTurnBusyError extends Error {}
 
 /** The turn a steer targeted ended or changed before the provider took the steer. */
-export class AgentTurnChangedError extends Error {}
+export class AgentTurnChangedError extends MessageNotSubmittedError {}
 
 /**
  * Fork (docs/spend.md): the owner paused the chat. Only the owner's own message starts a turn on

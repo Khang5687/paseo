@@ -1594,6 +1594,78 @@ describe("OMP agent client and session", () => {
     ]);
   });
 
+  // Every order of: OMP answers the steer, the turn ends, OMP echoes the message. The echo comes
+  // in the turn that ran the message, a new one when the old turn is over.
+  test.each([
+    ["answer", "echo", "end"],
+    ["answer", "end", "echo"],
+    ["echo", "answer", "end"],
+    ["echo", "end", "answer"],
+    ["end", "answer", "echo"],
+    ["end", "echo", "answer"],
+  ] as const)(
+    "rule: a steer OMP took is accepted and shown once (%s, %s, %s)",
+    async (...order) => {
+      const omp = new OmpHarness();
+      await omp.start();
+      const session = omp.requireSession();
+      const { turnId } = await session.startTurn("first", { clientMessageId: "client-first" });
+      const runtime = omp.runtime();
+      runtime.beginTurn();
+      runtime.acceptPrompt("first", "native-first");
+      let answer = () => {};
+      runtime.steerAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      const steered = session.steerActiveTurn?.("look at this", {
+        expectedTurnId: turnId,
+        clientMessageId: "client-steer",
+      });
+      await vi.waitFor(() => expect(runtime.steerRequests).toHaveLength(1));
+
+      let ended = false;
+      const steps = {
+        answer: async () => {
+          answer();
+          await steered;
+        },
+        end: async () => {
+          runtime.finishTurn();
+          await vi.waitFor(() => expect(omp.completedTurnCount()).toBe(1));
+          ended = true;
+        },
+        echo: async () => {
+          if (ended) runtime.beginTurn();
+          runtime.acceptPrompt("look at this", "native-steer");
+        },
+      };
+      for (const step of order) await steps[step]();
+
+      await expect(steered).resolves.toEqual({ status: "accepted" });
+      expect(omp.timeline().filter((item) => item.type === "user_message")).toEqual([
+        expect.objectContaining({ messageId: "native-first", clientMessageId: "client-first" }),
+        expect.objectContaining({ messageId: "native-steer", clientMessageId: "client-steer" }),
+      ]);
+    },
+  );
+
+  test("reports a steer as not taken when the session closed under it", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const session = omp.requireSession();
+    const { turnId } = await session.startTurn("first");
+    const runtime = omp.runtime();
+    let answer = () => {};
+    runtime.steerAnswer = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const steered = session.steerActiveTurn?.("too late", { expectedTurnId: turnId });
+    await vi.waitFor(() => expect(runtime.steerRequests).toHaveLength(1));
+    await session.close();
+    answer();
+    await expect(steered).resolves.toEqual({ status: "unavailable" });
+  });
+
   test("reports a rejected steer as unavailable", async () => {
     const omp = new OmpHarness();
     await omp.start();
