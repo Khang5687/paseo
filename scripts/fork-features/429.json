@@ -1,6 +1,6 @@
 {
   "pr": 429,
-  "title": "feat(scripts): build the ready PRs before \"build it\"",
+  "title": "feat(scripts): build the fork's apps on GitHub, before \"build it\"",
   "tests": [
     "scripts/fork-stage-lib.test.mjs",
     "scripts/fork-android-publish.test.mjs",

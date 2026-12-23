@@ -392,7 +392,8 @@ async function startBuildsOnGithub() {
     run = await startApps({ root, sha, id: made.id, apps: plan.apps, log });
     if (run.problem) {
       summary.push(
-        `- Stopped: GitHub could not build the apps (${run.problem}). Rerun later, or with` +
+        `- Stopped: GitHub could not build the apps (${run.problem}). Nothing was pushed; local` +
+          " main still has the merges. `git reset --hard origin/main` and rerun later, or with" +
           " `--no-github` to check and build on this machine.",
       );
       finish(1);
