@@ -3524,6 +3524,8 @@ export const en = {
       needsPassword: "needs your password",
       showCommand: "Show command",
       hideCommand: "Hide command",
+      older: "Older ({{total}})",
+      daysOld: "{{total}} days old",
       more: "+{{total}} more",
       waitingPill: "Waiting on you: {{commands}}",
       waitingTitle: "Waiting on you",

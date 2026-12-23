@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
+import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import {
   applyReplyTodos,
+  foldOldTodos,
   formatTodoSkip,
   isTodoSkipMessage,
   markTodoDone,
@@ -378,6 +380,30 @@ describe("recordTodoRun", () => {
     const last = recordTodoRun(again ?? [], [], { ...run, label: "C6", runId: "d" });
     expect(last?.kind).toBe("ticked");
     expect(last?.todos).toEqual([]);
+  });
+
+  it("turns old 7 days after the last reply that listed it, and comes back when listed", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const first = (await apply(RUN_REPLY)) ?? [];
+    // Listed again a day later: the 7 days count from then.
+    const later = new Date(Date.parse(NOW) + DAY).toISOString();
+    const todos = (await apply(RUN_REPLY, { previous: first, now: later })) ?? [];
+    expect(todos[0]).toMatchObject({ listedAt: NOW, lastListedAt: later });
+
+    const due = Date.parse(later) + 7 * DAY;
+    expect(foldOldTodos(todos, due - 1)).toBeNull();
+    const folded = foldOldTodos(todos, due)?.todos ?? [];
+    expect(folded.map((todo) => todo.old)).toEqual([true, true]);
+    expect(waitingCommandTodos(todos)).toHaveLength(1);
+    expect(waitingCommandTodos(folded)).toEqual([]);
+    // Already folded: nothing to send to the devices again.
+    expect(foldOldTodos(folded, due + DAY)).toBeNull();
+
+    const again = await apply(RUN_REPLY, { previous: folded, now: new Date(due).toISOString() });
+    expect(again?.map((todo) => todo.old)).toEqual([undefined, undefined]);
+    // A record from before lastListedAt counts from the first time.
+    const { lastListedAt: _, ...before } = todos[0];
+    expect(foldOldTodos([before], Date.parse(NOW) + 7 * DAY)?.todos[0].old).toBe(true);
   });
 
   it("ignores a run of a command the to-do does not name, or a to-do no longer listed", async () => {

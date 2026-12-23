@@ -69,6 +69,18 @@ const UNSAID: OwnerTodoRow = {
   todo: { ...ROW.todo, commands: [{ ...ROW.todo.commands![0], title: "" }] },
 };
 
+// Last listed nine days and one hour ago.
+const OLD: OwnerTodoRow = {
+  ...ROW,
+  key: "old",
+  todo: {
+    ...ROW.todo,
+    id: "t9",
+    old: true,
+    lastListedAt: new Date(Date.now() - (9 * 24 + 1) * 60 * 60 * 1000).toISOString(),
+  },
+};
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -183,6 +195,17 @@ describe("what a command is for", () => {
     expect(find("chat-todo-code-t1-C3")).toBeNull();
     act(() => get("chat-todo-show-t1-C3").click());
     expect(get("chat-todo-code-t1-C3").textContent).toBe("git restore phan_tich.py");
+  });
+
+  it("folds old to-dos under one closed line, and shows their age when opened", () => {
+    render(<OwnerTodosSection rows={[OLD, STEPS]} />);
+    expect(get("needs-you-todos").textContent).toContain("Your to-dos · 1");
+    expect(get("needs-you-old-todos").textContent).toBe("Older (1)");
+    expect(find("needs-you-todo-t9")).toBeNull();
+    act(() => get("needs-you-old-todos").click());
+    expect(get("needs-you-todo-t9").textContent).toContain("9 days old · rmit-school › Khánh");
+    expect(find("needs-you-todo-run-t9-C3")).not.toBeNull();
+    expect(find("needs-you-todo-done-t9")).not.toBeNull();
   });
 
   it("blames no agent for a host or an ask older than titles", () => {

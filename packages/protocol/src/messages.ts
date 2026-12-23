@@ -1360,6 +1360,12 @@ export const AgentOwnerTodoSchema = z.object({
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons and on to-dos listed before one. When a
+  // reply last listed it.
+  lastListedAt: z.string().optional(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons. True once no reply has listed it for 7
+  // days: it folds away and makes no chat wait. The host sets it, so every device agrees.
+  old: z.boolean().optional(),
   // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. The last run of one of
   // its commands that did not end with exit 0 (a clean run ticks the to-do off instead).
   lastRun: z

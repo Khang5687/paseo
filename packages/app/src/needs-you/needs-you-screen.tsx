@@ -34,7 +34,8 @@ function NeedsYouScreenContent(): ReactElement {
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
-  const empty = chats.length === 0 && todos.length === 0 && pluginCount === 0;
+  // Only old to-dos: nothing waits, and their folded line stays under the notice.
+  const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
 
   return (
     <View style={styles.container} testID="needs-you-screen">

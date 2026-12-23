@@ -3466,6 +3466,8 @@ export const zhCN: TranslationResources = {
       needsPassword: "需要你的密码",
       showCommand: "显示命令",
       hideCommand: "隐藏命令",
+      older: "较早 ({{total}})",
+      daysOld: "{{total}} 天前",
       more: "另有 {{total}} 条",
       waitingPill: "等你处理：{{commands}}",
       waitingTitle: "等你处理",

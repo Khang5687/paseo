@@ -902,6 +902,14 @@ describe("WorkspaceDirectory", () => {
     waiting.hasRootAgent({ id: "parent-agent", status: "idle", ownerTodos: [plain, command] });
     await expect(waiting.workspaceStatus()).resolves.toBe("needs_input");
 
+    const old = new WorkspaceStatus();
+    old.hasRootAgent({
+      id: "parent-agent",
+      status: "idle",
+      ownerTodos: [{ ...command, old: true }],
+    });
+    await expect(old.workspaceStatus()).resolves.toBe("done");
+
     const working = new WorkspaceStatus();
     working.hasRootAgent({ id: "parent-agent", status: "running", ownerTodos: [command] });
     await expect(working.workspaceStatus()).resolves.toBe("running");

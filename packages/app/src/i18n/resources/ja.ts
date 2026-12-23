@@ -3527,6 +3527,8 @@ export const ja: TranslationResources = {
       needsPassword: "パスワードが必要",
       showCommand: "コマンドを表示",
       hideCommand: "コマンドを隠す",
+      older: "以前のもの ({{total}})",
+      daysOld: "{{total}}日前",
       more: "他 {{total}} 件",
       waitingPill: "あなた待ち: {{commands}}",
       waitingTitle: "あなた待ち",

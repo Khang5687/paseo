@@ -3524,6 +3524,8 @@ export const ko: TranslationResources = {
       needsPassword: "비밀번호 필요",
       showCommand: "명령 보기",
       hideCommand: "명령 숨기기",
+      older: "이전 항목 ({{total}})",
+      daysOld: "{{total}}일 전",
       more: "외 {{total}}개",
       waitingPill: "내 차례: {{commands}}",
       waitingTitle: "내 차례",

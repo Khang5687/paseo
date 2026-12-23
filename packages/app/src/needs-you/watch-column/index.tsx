@@ -71,7 +71,10 @@ function WatchColumnContent(): ReactElement {
     () => splitOpenChat(chats, openChatKey),
     [chats, openChatKey],
   );
-  const waitingTodos = useMemo(() => listWaitingTodos(todos, others), [others, todos]);
+  const waitingTodos = useMemo(
+    () => listWaitingTodos(todos, others, openChatKey),
+    [openChatKey, others, todos],
+  );
   const { total, answered } = useMemo(() => countAnswers(others, answerFor), [answerFor, others]);
 
   return (
