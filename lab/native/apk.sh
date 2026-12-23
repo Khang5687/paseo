@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # The Android app once, from the last variant (native changes go there), for the emulator's processor. Only its JS differs between variants (bundle.sh).
 set -euo pipefail
-first=${VARIANTS##* }
 sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
 df -h / | tail -1
-git switch --quiet --detach --force "${first#*=}"
+[[ $LABEL == *own* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
+mkdir -p /tmp/apk
+for pair in $pairs; do
+cd "$GITHUB_WORKSPACE"
+git checkout --quiet -- .
+git switch --quiet --detach --force "${pair#*=}"
 npm ci --no-audit --no-fund
 NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
 
@@ -21,10 +25,13 @@ build() {
 }
 # A download from Gradle's servers fails now and then.
 build || { sleep 60; build; }
-mkdir -p /tmp/apk
 cp app/build/outputs/apk/release/app-release.apk /tmp/apk/base.apk
+cp /tmp/apk/base.apk "/tmp/apk/base-${pair%%=*}.apk"
 # The native libraries with their names still in them, for the native profile.
 mkdir -p /tmp/apk/symbols
 find app/build/intermediates/merged_native_libs -name '*.so' -path '*x86_64*' -exec cp -n {} /tmp/apk/symbols/ \;
+cd "$GITHUB_WORKSPACE"
+rm -rf packages/app/android
+done
 ls -laS /tmp/apk/symbols | head -20
 ls -la /tmp/apk

@@ -154,6 +154,15 @@ function diffArrived(root, until) {
   }
   return Boolean(until.topAt) && files.every(shown);
 }
+let switchCover = null;
+/** The original app covers the whole deck from outside it, and its context holds the chat it waits for. */
+function isSwitchCoverUp() {
+  switchCover ??= inTree(
+    (fiber) => fiber.tag === 10 && typeof fiber.memoizedProps?.value?.present === "function",
+  )?.type;
+  if (!switchCover) return false;
+  return Boolean(inTree((fiber) => fiber.type === switchCover && fiber.memoizedProps.value));
+}
 function matches(root, until) {
   if (until.diff) return diffArrived(root, until);
   if (until.chat) {
@@ -172,7 +181,8 @@ function matches(root, until) {
     // whole chat with a cover while the drawer slides.
     const now = walk(root.current, (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true);
     const covers = ["agent-initial-fill", "agent-history-overlay"];
-    const isCovered = !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node))));
+    const isCovered =
+      !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node)))) || isSwitchCoverUp();
     if (!isCovered) until.shownAt ??= performance.now();
     return !isCovered;
   }
