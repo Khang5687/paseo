@@ -207,7 +207,7 @@ async function session(variant, count) {
         await sleep(2500);
         shell(`dumpsys gfxinfo ${APP} reset`);
         const before = threads();
-        const typing = ask("typed", { ms: 15_000, count });
+        const typing = ask("typed", { ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000, count });
         const start = performance.now();
         for (const letter of letters) shell(`input text ${letter}`);
         const took = performance.now() - start;
