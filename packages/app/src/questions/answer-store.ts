@@ -8,7 +8,7 @@ import {
   type AgentQuestionAnswer,
   type AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
-import { questionVersion } from "@getpaseo/protocol/question-version";
+import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { selectHostFeature } from "@/runtime/host-features";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
@@ -241,6 +241,9 @@ async function pushAnswer(serverId: string, agentId: string, questionId: string)
   const scope = questionAnswerScopeKey(serverId, agentId);
   const answer = useQuestionAnswerStore.getState().answers[scope]?.[questionId];
   if (!connection || !answer) return;
+  // The host refuses an answer to a wording it no longer asks; one too old for versions takes it.
+  const question = findOpenQuestion(serverId, agentId, questionId);
+  if (question && !answersThisWording(question, answer)) return;
   try {
     await connection.client.setAgentQuestionAnswer({ agentId, questionId, answer });
   } catch (error) {
