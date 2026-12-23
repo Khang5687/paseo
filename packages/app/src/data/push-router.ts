@@ -36,7 +36,7 @@ type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
 const FRAME_MS = 16;
 /** How long the list of changed files waits for the first file, to come on screen together. */
-const FIRST_FILE_MS = 100;
+const FIRST_FILE_MS = 500;
 
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";

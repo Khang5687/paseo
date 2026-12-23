@@ -645,7 +645,7 @@ describe("server data push router", () => {
       const [a, b] = [diffFile("a", "a.ts"), diffFile("b", "b.ts")];
       try {
         fake.latest().publish(loadingState(1, [], paths));
-        vi.advanceTimersByTime(50);
+        vi.advanceTimersByTime(400);
         expect(panel.writes()).toBe(0);
         fake.latest().publish(loadingState(1, [a], paths));
         vi.advanceTimersByTime(16);
@@ -667,7 +667,7 @@ describe("server data push router", () => {
       const panel = mountChangesPanel(fake);
       try {
         fake.latest().publish(loadingState(1, [], ["a.ts", "b.ts"]));
-        vi.advanceTimersByTime(100);
+        vi.advanceTimersByTime(500);
         expect(panel.diff().files).toHaveLength(2);
       } finally {
         panel.unmount();
