@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from "react";
+import { registerBeforeNavigateToWorkspaceListener } from "@/stores/navigation-active-workspace-store";
 import { useSidebarModelStores } from "./model-provider";
 import type { NearRows } from "./near-rows";
 
@@ -14,19 +15,28 @@ export function whenIdle(step: () => void): () => void {
   return () => cancelIdleCallback(handle);
 }
 
-/** After an app start this long, the open chat is on screen, on a slow phone too. */
+/** This long after an app start or a tap on a chat, the chat is on screen, on a slow phone too. */
 const REST_DELAY_MS = 10_000;
 
 /**
  * Builds the rest of the rows once the app is up. Sooner, each small step would cut in between the
- * steps that load the open chat, and make the views it is added to a longer list to commit.
+ * steps that load the open chat, and make the views it is added to a longer list to commit. A chat
+ * that is opened meanwhile stops them for as long again.
  */
 export function useBuildRestLater(nearRows: NearRows): void {
   useEffect(() => {
-    const timer = setTimeout(nearRows.start, REST_DELAY_MS);
-    return () => {
+    let timer = setTimeout(nearRows.start, REST_DELAY_MS);
+    const pause = () => {
       clearTimeout(timer);
       nearRows.stop();
+    };
+    const stopListening = registerBeforeNavigateToWorkspaceListener(() => {
+      pause();
+      timer = setTimeout(nearRows.start, REST_DELAY_MS);
+    });
+    return () => {
+      stopListening();
+      pause();
     };
   }, [nearRows]);
 }
