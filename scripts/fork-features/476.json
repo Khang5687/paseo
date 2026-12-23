@@ -1,0 +1,6 @@
+{
+  "pr": 476,
+  "title": "fix(app): the board's street rests on a software GPU so the keys answer",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}
