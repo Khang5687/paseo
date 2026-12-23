@@ -22,6 +22,7 @@ import {
   shouldKeepWorkspaceDeckEntryMounted,
 } from "@/screens/workspace/workspace-deck-retention";
 import { setBuiltWorkspaces } from "@/screens/workspace/built-workspaces";
+import { useLikelyNextWorkspace } from "@/screens/workspace/use-likely-next-workspace";
 import { subscribeWorkspaceDeckMemory } from "@/screens/workspace/workspace-deck-memory";
 import { workspaceDeckRetentionLimit } from "@/constants/resource-budget";
 import { parseWorkspaceOpenIntent, type WorkspaceOpenIntent } from "@/utils/host-routes";
@@ -170,13 +171,16 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
       }),
     [activeSelection, reconciliationNow, retainedSelections],
   );
-  const renderedSelections = useMemo(
-    () =>
-      orderWorkspaceSelectionsForStableRender(
-        nextRetainedSelections.map((entry) => entry.selection),
-      ),
+  const retainedKeys = useMemo(
+    () => new Set(nextRetainedSelections.map((entry) => entry.selection.key)),
     [nextRetainedSelections],
   );
+  const likelyNext = useLikelyNextWorkspace({ activeSelection, retainedKeys });
+  const renderedSelections = useMemo(() => {
+    const selections = nextRetainedSelections.map((entry) => entry.selection);
+    if (likelyNext && !retainedKeys.has(likelyNext.key)) selections.push(likelyNext);
+    return orderWorkspaceSelectionsForStableRender(selections);
+  }, [likelyNext, nextRetainedSelections, retainedKeys]);
   const renderedEntries = useMemo(
     () => resolveWorkspaceDeckEntries({ selections: renderedSelections, activeSelection }),
     [activeSelection, renderedSelections],
@@ -186,10 +190,10 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
     if (!areRetainedWorkspaceSelectionListsEqual(retainedSelections, nextRetainedSelections)) {
       setRetainedSelections(nextRetainedSelections);
     }
-    const keys = new Set(nextRetainedSelections.map((entry) => entry.selection.key));
+    const keys = new Set(renderedSelections.map((selection) => selection.key));
     models.retain(keys);
     setBuiltWorkspaces(keys);
-  }, [models, nextRetainedSelections, retainedSelections]);
+  }, [models, nextRetainedSelections, renderedSelections, retainedSelections]);
   useLayoutEffect(() => () => setBuiltWorkspaces(new Set()), []);
 
   useEffect(() => {
