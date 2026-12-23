@@ -94,6 +94,7 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { useContainerWidthBelow } from "@/hooks/use-container-width";
 import { reconcileMissingAgentStateWithPresentAgent } from "@/panels/agent-panel-load-state";
 import { TimelineSyncStatus } from "@/timeline/sync-status";
+import { resolveTurnPresentation, TURN_LIVENESS_IDLE } from "@/timeline/turn-liveness";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import type { PaneHost } from "@/panels/panel-manifest";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
@@ -1525,7 +1526,13 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         showInitialHistoryOverlay={isInitialHistoryHidden}
       />
 
-      <TimelineSyncStatus sync={timelineSync} toast={toast} onDismiss={dismiss} />
+      <TimelineSyncStatus
+        serverId={serverId}
+        agentId={agentId}
+        sync={timelineSync}
+        toast={toast}
+        onDismiss={dismiss}
+      />
     </>
   );
 
@@ -1795,7 +1802,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
     useShallow((state) =>
       agentId
         ? selectAgentTimelineTurnPresentation(state.sessions[serverId], agentId)
-        : { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+        : resolveTurnPresentation(TURN_LIVENESS_IDLE, false),
     ),
   );
   const streamItems = streamItemsRaw ?? EMPTY_STREAM_ITEMS;

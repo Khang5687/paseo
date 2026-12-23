@@ -2,6 +2,7 @@ import { createInstance, type BackendModule } from "i18next";
 import { initReactI18next } from "react-i18next";
 import { observeI18nInit } from "./init";
 import type { SupportedLocale } from "./locales";
+import { rememberPlainTranslations } from "./plain-translations";
 import { en } from "./resources/en";
 
 // English is the bundled fallback. Every other locale sits behind a literal dynamic
@@ -54,6 +55,8 @@ observeI18nInit(
       },
     }),
 );
+
+rememberPlainTranslations(i18n);
 
 // The app loads a locale itself before selecting it. i18next remembers a failed backend read for
 // the life of the page, so going through it would make one dropped download permanent. A bundle

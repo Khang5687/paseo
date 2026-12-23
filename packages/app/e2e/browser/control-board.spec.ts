@@ -168,6 +168,17 @@ const TODO_REPLY = [
   "- **Me:** start the build.",
 ].join("\n");
 
+// The same with a second command, and the agent's reason not to run it.
+const TWO_COMMANDS_REPLY = [
+  "C2: clears the old cache",
+  "```bash",
+  "echo cleared",
+  "```",
+  "Skip C2 if: the cache is new",
+  "",
+  TODO_REPLY.replace("- **Me:**", "- **You:** run C2 (clears the old cache);\n- **Me:**"),
+].join("\n");
+
 /** A chat that waits on nothing. */
 function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   return seedMockAgentWorkspace({
@@ -328,13 +339,15 @@ async function takeEveryPick(page: Page, chat: MockAgentWorkspace, labels: strin
 test.describe("iPad landscape", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
 
-  test("a to-do with a command runs from the board and ticks off", async ({ page }) => {
+  test("a to-do with a command runs or is skipped from the board and ticks off", async ({
+    page,
+  }) => {
     const idle = await seedIdleChat("board-todo-");
     const chat = await seedMockAgentWorkspace({
       repoPrefix: "board-todo-chat-",
       title: "Demo page",
       initialPrompt: "Build the demo page.",
-      featureValues: { mockAssistantResponses: [TODO_REPLY, "Noted.", "Noted."] },
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted.", "Noted."] },
     });
     try {
       await chat.client.waitForFinish(chat.agentId, 30_000);
@@ -354,6 +367,14 @@ test.describe("iPad landscape", () => {
       // Exit 0 ticks it off: the row goes and the big area returns to the board.
       await expect(todos).not.toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
       await expect(runView).toHaveCount(0);
+
+      // Skip with the agent's own reason, in the row.
+      await todos.getByTestId(/^board-todo-skip-t/).click();
+      const skip = todos.getByTestId("board-todo-skip-panel");
+      await expect(skip).toContainText("Skip C2?");
+      await page.screenshot({ path: test.info().outputPath("board-skip.png") });
+      await skip.getByRole("button", { name: "the cache is new", exact: true }).click();
+      await expect(todos).not.toContainText("run C2 (clears the old cache)", { timeout: 30_000 });
       await expect(todos).toContainText("install the phone app by hand once");
     } finally {
       await chat.cleanup();
@@ -603,7 +624,6 @@ test.describe("iPad landscape", () => {
       // A phone on its side has no room for both: the question keeps it.
       await page.setViewportSize({ width: 844, height: 390 });
       await expect(page.getByTestId("board-street-size")).toHaveCount(0);
-      await page.screenshot({ path: test.info().outputPath("board-street-none-low.png") });
       await page.setViewportSize({ width: 1280, height: 744 });
       await expect(page.getByTestId("board-street-size")).toBeVisible();
       await expect(alphaKeys).toBeInViewport({ ratio: 1 });
@@ -647,6 +667,65 @@ test.describe("iPad landscape", () => {
       await pickGraphics(page, "off", false);
       await expectNoStreet(page);
       await expect(page.getByTestId(`board-chat-${seeded.alpha.workspaceId}`)).toBeVisible();
+    } finally {
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
+    }
+  });
+
+  test("Escape leaves the full street, and a phone on its side shows the whole question", async ({
+    page,
+  }) => {
+    test.setTimeout(240_000);
+    const seeded = await seedTwoWaitingChats("board-street-small-");
+    try {
+      await openBoard(page, seeded.alpha);
+      await pickGraphics(page, "low", false);
+      await expectStreetLive(page);
+      const alphaKeys = page.getByTestId("board-question-Q400-pick");
+      // The street starts small where the question's text is taller, so one press may give half.
+      const half = page.getByTestId("board-street-half");
+      await expect(async () => {
+        if (!(await half.isVisible())) await page.getByTestId("board-street-size").click();
+        await expect(half).toBeVisible({ timeout: 3_000 });
+      }).toPass();
+      await page.getByTestId("board-street-size").click();
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      // Escape closes the settings first and leaves the street full under them.
+      await page.getByTestId("board-settings-key").click();
+      await expect(page.getByTestId("board-settings")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("board-settings")).toHaveCount(0);
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      // Then it goes to the size before, also with the keyboard inside the street's own page.
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await page.getByTestId("board-street-size").click();
+      await page.getByTestId("board-scene-frame").click({ position: { x: 20, y: 20 } });
+      await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("board-street-half")).toBeVisible();
+      await expect(page.getByTestId("board-big")).toBeVisible();
+      // The question keeps a phone's whole side, down to the least height its bars leave, and the
+      // side lists are further down the page.
+      for (const size of [
+        { width: 844, height: 390 },
+        { width: 844, height: 345 },
+        { width: 667, height: 375 },
+      ]) {
+        await page.setViewportSize(size);
+        await expect(page.getByTestId("board-street-size")).toHaveCount(0);
+        const low = [
+          alphaKeys,
+          page.getByTestId("board-next-chat"),
+          page.getByTestId("board-send"),
+        ];
+        for (const key of low) await expect(key).toBeInViewport({ ratio: 1 });
+        await expect(page.getByTestId("board-count-need-you")).not.toBeInViewport();
+        await page.screenshot({
+          path: test.info().outputPath(`board-low-${size.width}x${size.height}.png`),
+        });
+      }
     } finally {
       await seeded.alpha.cleanup();
       await seeded.beta.cleanup();
@@ -1061,8 +1140,9 @@ test.describe("the chat beside its question, iPad on its side", () => {
       const { login } = round;
       await openBoard(page, round.idle);
       const big = await focusChat(page, login, false);
-      await big.getByTestId("board-question-Q901-pick").click();
-      await big.getByTestId("board-question-Q902-pick").click();
+      await page.getByTestId("board-all-picks").click();
+      await expect(big.getByTestId("board-question-Q901-answered")).toBeVisible();
+      await expect(big.getByTestId("board-question-Q902-answered")).toBeVisible();
       await page.getByTestId("board-send").click();
       const note = page.getByTestId(`board-not-sent-${login.workspaceId}`);
       await expect(note).toContainText("Not sent. Nothing is lost", { timeout: 30_000 });
@@ -1134,6 +1214,35 @@ test.describe("the chat beside its question, big screen", () => {
       await shootTo(page, "side-1920x1080-open");
     } finally {
       await cleanChatRound(round);
+    }
+  });
+});
+
+test.describe("a to-do on an iPad held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true });
+
+  // The to-do box is shorter there than one row with its Skip panel open.
+  test("Skip brings its panel into sight", async ({ page }) => {
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "board-skip-tall-",
+      title: "Demo page",
+      initialPrompt: "Build the demo page.",
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted."] },
+    });
+    try {
+      await chat.client.waitForFinish(chat.agentId, 30_000);
+      await page.goto("/board");
+      const todos = page.getByTestId("board-todos");
+      await todos
+        .getByTestId(/^board-todo-skip-t/)
+        .first()
+        .tap();
+      await expect(todos.getByTestId("board-todo-skip-panel-send")).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath("board-skip-tall.png") });
+      await todos.getByTestId("board-todo-skip-panel-send").tap();
+      await expect(todos.getByTestId(/^board-todo-skip-t/)).toHaveCount(1, { timeout: 30_000 });
+    } finally {
+      await chat.cleanup();
     }
   });
 });

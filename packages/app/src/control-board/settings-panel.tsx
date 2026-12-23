@@ -16,6 +16,7 @@ import { Engraved, Lamp, Panel } from "./parts";
 import { gpuProblem } from "./scene/gpu";
 import { useSceneStore } from "./scene/scene-store";
 import { StreetReadout } from "./scene/street-readout";
+import { useStepBack } from "./step-back";
 
 // Board settings (docs/control-board.md): per device, behind the strip's settings key. The two
 // switches are toggle switches with a bat lever, ON up and OFF down, like the mock-up's.
@@ -201,6 +202,7 @@ export function BoardSettingsPanel({
 }): ReactElement {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
+  useStepBack(true, onClose);
   const dimensions = useWindowDimensions();
   const board = settings.controlBoard;
   const update = useCallback(

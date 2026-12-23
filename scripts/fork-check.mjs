@@ -46,6 +46,7 @@ import {
   planTestRuns,
   playwrightFileResults,
   playwrightFileSeconds,
+  playwrightRetried,
   validateFeatures,
   vitestFileResults,
   vitestFileSeconds,
@@ -318,6 +319,7 @@ async function e2eStep({ reserveGb }) {
     results.set(file, passed);
   }
   for (const [file, spent] of playwrightFileSeconds(report, testDir)) fileSeconds.set(file, spent);
+  flaky.push(...playwrightRetried(report, testDir));
   // A non-zero exit with no failing spec to show for it (a broken teardown) still fails a job.
   if (job !== null && !e2e.ok) jobProblems.push(`${job.name}: Playwright exited non-zero.`);
 }
@@ -391,7 +393,7 @@ if (notRun.length > 0 && job === null) {
 }
 const untested = verdicts.filter((v) => v.status === "untested").map((v) => `#${v.pr}`);
 if (untested.length > 0 && job === null) lines.push(`- No tests by design: ${untested.join(" ")}`);
-if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
+if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join("; ")}`);
 lines.push("", `Logs: ${logDir}`);
 
 const report = `${lines.join("\n")}\n`;

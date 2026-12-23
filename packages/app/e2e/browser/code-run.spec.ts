@@ -61,6 +61,12 @@ const ASSISTANT_MARKDOWN = [
   "```sh",
   "printf 'Reset password: type a hint: '; read -r hint; printf '2FA key: '; stty -echo; read -r key; stty echo; echo; echo \"hint=$hint key=${#key}\"",
   "```",
+  "",
+  "A long address:",
+  "",
+  "```sh",
+  "echo \"Open https://example.com/sign-in?state=$(printf 'a%.0s' $(seq 400))&end=1\"",
+  "```",
 ].join("\n");
 
 async function openSeededChat(page: Page, viewport = PHONE) {
@@ -124,8 +130,8 @@ test("runs an untagged one-liner by tap and reattaches after reload", async ({ p
   const agent = await openSeededChat(page);
   try {
     const runButtons = page.getByTestId("code-block-run");
-    // Two untagged commands, three sh and two bash; the output block and the ts fence get no Run.
-    await expect(runButtons).toHaveCount(7);
+    // Two untagged commands, four sh and two bash; the output block and the ts fence get no Run.
+    await expect(runButtons).toHaveCount(8);
     await expect(page.getByTestId("code-run-risk")).toHaveText("Runs as admin");
     const firstRun = await runButtons.first().boundingBox();
     expect(firstRun?.height).toBeGreaterThanOrEqual(44);
@@ -303,6 +309,39 @@ async function answerPassword(page: Page) {
   });
   await expect(password).not.toHaveAttribute("type", "password");
 }
+
+test("copies and opens an address longer than the terminal is wide", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await context.route("https://example.com/**", (route) => route.fulfill({ body: "signed in" }));
+  const address = `https://example.com/sign-in?state=${"a".repeat(400)}&end=1`;
+  const agent = await openSeededChat(page);
+  try {
+    await page.getByTestId("code-block-run").nth(7).click();
+    await page.getByTestId("code-run-confirm").click();
+    const card = page.getByTestId("code-run-card");
+    await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+    const link = card.getByTestId("code-run-output-link");
+    await expect(link).toHaveText(address);
+    await shot(page, "code-run-link-390");
+
+    await card.getByTestId("code-run-copy-output").click();
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(`Open ${address}`);
+
+    // Selecting it to copy a part must not leave the chat.
+    await link.selectText();
+    await link.click({ modifiers: ["Shift"] });
+    expect(context.pages()).toHaveLength(1);
+
+    await page.evaluate(() => window.getSelection()?.removeAllRanges());
+    const opened = context.waitForEvent("page");
+    await link.click();
+    expect((await opened).url()).toBe(address);
+  } finally {
+    await agent.cleanup();
+  }
+});
 
 test("sends several lines from the answer box with Shift+Enter on desktop", async ({ page }) => {
   const agent = await openSeededChat(page, { width: 1280, height: 900 });

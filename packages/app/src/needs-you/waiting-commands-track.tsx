@@ -6,16 +6,16 @@ import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { ComposerTrackPill } from "@/composer/tracks";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
-import { listChatWaitingCommandTodos, waitingCommandLabels } from "./model";
+import { commandName, pendingCommands } from "./command-steps";
+import { listChatWaitingCommandTodos } from "./model";
 import { OwnerTodoRowView } from "./owner-todos";
 
 const EMPTY_TODOS: readonly AgentOwnerTodo[] = [];
 
 /**
- * "Waiting on you: C35" beside the questions bar (owner decision Q577): the chat's to-dos that
- * name a command, the ones that turn its dot the command colour. Its panel holds the same rows as
- * "Your to-dos" on Needs you, with Run and Done; a clean Run or Done takes the row away on every
- * device.
+ * "Waiting on you: install the updated broker" beside the questions bar (owner decision Q577): the
+ * chat's to-dos that name a command, the ones that turn its dot the command colour. Its panel holds
+ * the same rows as "Your to-dos" on Needs you.
  * See docs/owner-todos.md.
  */
 export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
@@ -55,17 +55,20 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
       }),
     [agentId, cwd, hostWaitsOnCommands, serverId, todos, workspace, workspaceId],
   );
-  const labels = useMemo(() => waitingCommandLabels(rows).join(" · "), [rows]);
+  const commands = useMemo(() => pendingCommands(rows.map((row) => row.todo)), [rows]);
 
-  if (rows.length === 0) return null;
-  const text = t("needsYou.todos.waitingPill", { commands: labels });
+  if (commands.length === 0) return null;
+  const text = t("needsYou.todos.waitingPill", { commands: commandName(commands[0]) });
+  const more =
+    commands.length > 1 ? t("needsYou.todos.more", { total: commands.length - 1 }) : undefined;
   return (
     <ComposerTrackPill
-      segments={[{ bucket: "needs_command", text }]}
+      segments={[{ bucket: "needs_command", text, suffix: more }]}
       panelTitle={t("needsYou.todos.waitingTitle")}
-      panelStatus={labels}
+      panelStatus={null}
       testID="waiting-commands-pill"
-      accessibilityLabel={text}
+      accessibilityLabel={more ? `${text} ${more}` : text}
+      roomy
     >
       <View style={styles.panel} testID="waiting-commands-panel">
         {rows.map((row) => (

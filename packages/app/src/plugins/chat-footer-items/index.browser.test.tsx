@@ -329,7 +329,13 @@ describe("PluginChatFooterItems", () => {
       },
       streamItems: [],
       pendingPermissions: new Map(),
-      turnPresentation: { isActive: false, isCancelling: false, startedAt: null, turnId: null },
+      turnPresentation: {
+        isActive: false,
+        isCancelling: false,
+        startedAt: null,
+        turnId: null,
+        isAwaitingMessages: false,
+      },
       isAuthoritativeHistoryReady: true,
     };
 

@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, expect, test } from "vitest";
-import { fingerprintRequest, MessageReceipts } from "./index.js";
+import { fingerprintRequest, MessageNotSubmittedError, MessageReceipts } from "./index.js";
 
 const directories: string[] = [];
 afterEach(async () => {
@@ -52,6 +52,27 @@ test("ambiguous provider delivery is never blindly replayed after restart", asyn
   await expect(new MessageReceipts(directory).send(input)).rejects.toThrow(
     "agent_request_outcome_unknown",
   );
+  expect(deliveries).toBe(1);
+});
+
+test("a message the provider provably did not take can be retried with the same id", async () => {
+  const { requests } = await fixture();
+  let turnChanged = true;
+  let deliveries = 0;
+  const input = {
+    agentId: "agent",
+    messageId: "arrival",
+    request: {},
+    send: async (beforeDispatch: () => Promise<void>) => {
+      await beforeDispatch();
+      if (turnChanged) throw new MessageNotSubmittedError("the turn changed");
+      deliveries++;
+    },
+  };
+  await expect(requests.send(input)).rejects.toThrow("the turn changed");
+  turnChanged = false;
+  await requests.send(input);
+  await requests.send(input);
   expect(deliveries).toBe(1);
 });
 

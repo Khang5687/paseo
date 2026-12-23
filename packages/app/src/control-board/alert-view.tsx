@@ -1,12 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
-import { View } from "react-native";
+import { View, type ViewStyle } from "react-native";
 import Animated, {
-  cancelAnimation,
   Easing,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
-  withRepeat,
   withTiming,
 } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
@@ -27,6 +25,8 @@ import {
 } from "./alert";
 import { listBoardQuestions } from "./model";
 import { playBoardSound, unlockBoardAudio } from "./feedback";
+import { Pulse } from "./pulse";
+import { BREATH } from "./pulse-cycles";
 
 // The new-ask alert on screen (docs/control-board.md): the wash behind the panels, the edge that
 // breathes once it settles, and the touch that ends both. The rules live in `alert.ts`.
@@ -34,7 +34,6 @@ import { playBoardSound, unlockBoardAudio } from "./feedback";
 const WASH_MS = 1200;
 /** The wash is the asking colour at this strength over the board's black, as the mock-up's. */
 const WASH_OPACITY = 0.45;
-const BREATHE_MS = 3600;
 
 function waitStamp(chat: NeedsYouChat): WaitingChatStamp {
   return {
@@ -118,33 +117,29 @@ export function WashLayer({
 
 /** The settled alert: a wide edge in the asking colour that breathes, steady with reduce motion. */
 export function AlertEdge({ phone }: { phone: boolean }): ReactElement {
-  const motion = useIndicatorMotion();
-  const opacity = useSharedValue(1);
-  useEffect(() => {
-    if (motion !== "moving") {
-      cancelAnimation(opacity);
-      opacity.value = 1;
-      return;
-    }
-    opacity.value = 0.45;
-    opacity.value = withRepeat(
-      withTiming(1, { duration: BREATHE_MS, easing: Easing.inOut(Easing.ease) }),
-      -1,
-      true,
-    );
-    return () => cancelAnimation(opacity);
-  }, [motion, opacity]);
-  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const resting = useIndicatorMotion() === "resting";
   return (
-    <Animated.View
+    <Pulse
+      cycle={resting ? null : BREATH}
       pointerEvents="none"
-      style={[styles.edge, phone ? styles.edgePhone : null, animated]}
+      style={EDGE_LAYER}
       testID="board-alert-edge"
     >
-      <View style={[styles.edgeGlow, phone ? styles.edgeGlowPhone : null]} />
-    </Animated.View>
+      <View style={[styles.edge, phone ? styles.edgePhone : null]}>
+        <View style={[styles.edgeGlow, phone ? styles.edgeGlowPhone : null]} />
+      </View>
+    </Pulse>
   );
 }
+
+const EDGE_LAYER: ViewStyle = {
+  position: "absolute",
+  top: 0,
+  right: 0,
+  bottom: 0,
+  left: 0,
+  zIndex: 20,
+};
 
 const styles = StyleSheet.create((theme) => ({
   wash: {
@@ -156,12 +151,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.signature,
   },
   edge: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    zIndex: 20,
+    flex: 1,
     borderWidth: 10,
     borderColor: theme.colors.signature,
   },

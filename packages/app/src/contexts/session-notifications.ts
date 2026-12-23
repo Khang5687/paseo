@@ -132,6 +132,7 @@ export function deliverAgentAttentionOsNotification(input: {
     !shouldDeliverNotification(input.preferences, {
       kind: "agent",
       reason: input.params.reason,
+      question: input.params.notification?.data.question === true,
     })
   ) {
     return false;

@@ -30,6 +30,11 @@ on:
         required: false
         type: boolean
         default: false
+      ahead:
+        description: "Built before main has the commit (fork-stage-lib.mjs): offer it only once main does"
+        required: false
+        type: boolean
+        default: false
 
 # One at a time; a newer dispatch waits, and GitHub keeps only the newest waiting one.
 concurrency:
@@ -218,7 +223,7 @@ jobs:
         run: >
           node scripts/fork-ios-publish.mjs publish
           --ipa "$RUNNER_TEMP/Paseo.ipa" --info "$RUNNER_TEMP/info.json"
-          --build "$BUILD" --sha "$SHA"
+          --build "$BUILD" --sha "$SHA" ${{ inputs.ahead && '--if-pushed' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.id.outputs.build }}

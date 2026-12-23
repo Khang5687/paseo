@@ -1,10 +1,20 @@
-import { useCallback, useState, type ReactElement } from "react";
-import { ScrollView, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import { useCallback, useRef, useState, type ReactElement, type ReactNode } from "react";
+import {
+  ScrollView,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { chatLabel } from "@/needs-you/model";
 import { TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
+import { TodoSkipPanel, useTodoSkip } from "@/needs-you/skip-todo";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
@@ -96,45 +106,117 @@ function TodoRow({
   todo,
   hostLabel,
   onRun,
+  reveal,
 }: {
   todo: BoardTodo;
   hostLabel: string;
   onRun: (focus: TodoRunFocus) => void;
+  /** Scrolls the block to what a row opened under itself. */
+  reveal: (opened: View) => void;
 }): ReactElement {
+  const { t } = useTranslation();
+  const skip = useTodoSkip(todo.row);
+  const panel = useRef<View>(null);
+  const revealPanel = useCallback(() => {
+    if (panel.current) reveal(panel.current);
+  }, [reveal]);
   const first = todo.commands[0];
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle} numberOfLines={2}>
-          {todo.row.todo.text}
-        </Text>
-        <View style={styles.rowSub}>
-          <HostChip label={hostLabel} small />
-          <Text style={styles.rowChat} numberOfLines={1}>
-            {chatLabel(todo.row)}
+      <View style={styles.rowMain}>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle} numberOfLines={2}>
+            {todo.row.todo.text}
           </Text>
+          <View style={styles.rowSub}>
+            <HostChip label={hostLabel} small />
+            <Text style={styles.rowChat} numberOfLines={1}>
+              {chatLabel(todo.row)}
+            </Text>
+          </View>
+          {first ? (
+            <Text style={styles.command} numberOfLines={1}>
+              {`${first.command.label}  ${commandPreview(first.command.code)}`}
+            </Text>
+          ) : null}
+          <FailedLine todo={todo} />
         </View>
-        {first ? (
-          <Text style={styles.command} numberOfLines={1}>
-            {`${first.command.label}  ${commandPreview(first.command.code)}`}
-          </Text>
-        ) : null}
-        <FailedLine todo={todo} />
+        <View style={styles.rowKeys}>
+          {todo.commands.map((entry) => (
+            <RunKey
+              key={entry.command.label}
+              todo={todo}
+              label={entry.command.label}
+              alone={todo.commands.length === 1}
+              onRun={onRun}
+            />
+          ))}
+          {skip.available ? (
+            <Key
+              label={t("needsYou.todos.skip")}
+              small
+              tone="dark"
+              disabled={skip.disabled}
+              onPress={skip.toggle}
+              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              testID={`board-todo-skip-${todo.row.todo.id}`}
+            />
+          ) : null}
+          <DoneKey todo={todo} />
+        </View>
       </View>
-      <View style={styles.rowKeys}>
-        {todo.commands.map((entry) => (
-          <RunKey
-            key={entry.command.label}
-            todo={todo}
-            label={entry.command.label}
-            alone={todo.commands.length === 1}
-            onRun={onRun}
-          />
-        ))}
-        <DoneKey todo={todo} />
-      </View>
+      {skip.available && skip.open ? (
+        // In the app's own theme, for the same reason as the Run card in TodoRunView.
+        <View ref={panel} onLayout={revealPanel} collapsable={false}>
+          <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+        </View>
+      ) : null}
     </View>
   );
+}
+
+/**
+ * The block's rows in their own scroll. The block can be shorter than one open row (820 px wide),
+ * so what a row opens is scrolled in, or the key that opened it seems to do nothing.
+ */
+function useRevealScroll(): {
+  reveal: (opened: View) => void;
+  scrollRows: (rows: ReactNode) => ReactElement;
+} {
+  const scroll = useRef<ScrollView>(null);
+  const content = useRef<View>(null);
+  const offset = useRef(0);
+  const height = useRef(0);
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
+    height.current = event.nativeEvent.layout.height;
+  }, []);
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    offset.current = event.nativeEvent.contentOffset.y;
+  }, []);
+  const reveal = useCallback((opened: View) => {
+    if (!content.current) return;
+    opened.measureLayout(content.current, (_x, top, _width, openedHeight) => {
+      const bottom = top + openedHeight;
+      if (bottom <= offset.current + height.current) return;
+      // Its top wins when it is taller than the block.
+      scroll.current?.scrollTo({ y: Math.min(top, bottom - height.current), animated: false });
+    });
+  }, []);
+  const scrollRows = (rows: ReactNode) => (
+    <ScrollView
+      ref={scroll}
+      style={styles.blockScroll}
+      onLayout={handleLayout}
+      onScroll={handleScroll}
+      scrollEventThrottle={16}
+      keyboardShouldPersistTaps="handled"
+    >
+      <View ref={content} style={styles.blockRows} collapsable={false}>
+        {rows}
+      </View>
+    </ScrollView>
+  );
+  return { reveal, scrollRows };
 }
 
 export function TodoBlock({
@@ -151,6 +233,7 @@ export function TodoBlock({
   style?: StyleProp<ViewStyle>;
 }): ReactElement | null {
   const { t } = useTranslation();
+  const { reveal, scrollRows } = useRevealScroll();
   if (todos.length === 0) return null;
   const rows = todos.map((todo) => (
     <TodoRow
@@ -158,6 +241,7 @@ export function TodoBlock({
       todo={todo}
       hostLabel={hostLabels.get(todo.row.serverId) ?? todo.row.serverId}
       onRun={onRun}
+      reveal={reveal}
     />
   ));
   return (
@@ -166,17 +250,7 @@ export function TodoBlock({
         <Engraved>{t("board.toDo")}</Engraved>
         <Text style={styles.blockCount}>{todos.length}</Text>
       </View>
-      {scrolls ? (
-        <ScrollView
-          style={styles.blockScroll}
-          contentContainerStyle={styles.blockRows}
-          keyboardShouldPersistTaps="handled"
-        >
-          {rows}
-        </ScrollView>
-      ) : (
-        <View style={styles.blockRows}>{rows}</View>
-      )}
+      {scrolls ? scrollRows(rows) : <View style={styles.blockRows}>{rows}</View>}
     </Panel>
   );
 }
@@ -269,8 +343,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: 6,
   },
   row: {
-    flexDirection: "row",
-    alignItems: "center",
+    justifyContent: "center",
     gap: 10,
     minHeight: 64,
     paddingHorizontal: 12,
@@ -280,6 +353,11 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: BOARD.rowBorder,
     backgroundColor: BOARD.row,
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
+  },
+  rowMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   rowText: {
     flex: 1,

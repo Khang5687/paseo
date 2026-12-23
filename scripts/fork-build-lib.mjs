@@ -85,7 +85,7 @@ export function readStamp(file) {
   }
 }
 
-function isAlive(pid) {
+export function isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -264,6 +264,64 @@ export function syncOutcome(code) {
  */
 export function pickManager(agents) {
   return agents.find((agent) => !agent.archivedAt)?.id ?? null;
+}
+
+/** The systemd units of a fork build that runs now, one per line; "" when none does. */
+export function activeForkBuild() {
+  return spawnSync(
+    "systemctl",
+    ["--user", "list-units", "paseo-fork-build-*", "--state=active,activating", "--no-legend"],
+    { encoding: "utf8" },
+  ).stdout.trim();
+}
+
+/**
+ * Whether a fork build is still before its push: one of the PRs it was started with is open. After
+ * the push `main` stays put, and only its apps are being built.
+ */
+export function buildBeforePush(units, openPrs) {
+  return [...units.matchAll(/--pr (\d+)/g)].some(([, pr]) => openPrs.has(Number(pr)));
+}
+
+// The newest merge that passed its check ahead (fork-check-ahead.mjs writes it).
+export const CHECKED_SET = path.join(os.homedir(), ".paseo-fork-build/ahead/passed.json");
+
+/**
+ * The PRs a `--checked` build takes: `{ prs, runUrl, waiting }`, `waiting` the ready ones that are
+ * not in it, or `{ problem }` when the last checked merge is not on today's `main`.
+ */
+export function checkedSet({ passed, base, handoff }) {
+  if (!passed) return { problem: "no merge was checked ahead yet" };
+  if (passed.base !== base) return { problem: "main moved since the last merge was checked ahead" };
+  const ready = readyPrs(handoff);
+  const gone = passed.prs.filter((pr) => !ready.includes(pr));
+  if (gone.length > 0) {
+    return { problem: `no longer ready: ${gone.map((pr) => `#${pr}`).join(", ")}` };
+  }
+  const waiting = ready.filter((pr) => !passed.prs.includes(pr));
+  return { prs: passed.prs, runUrl: passed.runUrl, waiting };
+}
+
+/** Sends the Paseo manager one message, kept in `file` too. Returns whether it was sent. */
+export function tellManager({ message, file, log, env }) {
+  const cli = paseoCli();
+  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-manager", "--json"], {
+    env,
+    encoding: "utf8",
+  });
+  if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
+  const manager = pickManager(JSON.parse(listed.stdout));
+  writeFileSync(file, message);
+  if (!manager) {
+    log(`no unarchived agent labelled topic=paseo-manager; the message is in ${file}`);
+    return false;
+  }
+  const sent = spawnSync(cli, ["send", manager, "--prompt-file", file, "--no-wait"], {
+    env,
+    encoding: "utf8",
+  });
+  log(`send to ${manager}: exit ${sent.status}\n${sent.stdout}${sent.stderr}`);
+  return sent.status === 0;
 }
 
 /**
@@ -456,24 +514,76 @@ export function dispatchFailureReason(stderr, workflow = GITHUB_CHECK_WORKFLOW) 
 const GREEN_TREE_DAYS = 7;
 
 /**
- * The finished check that already passed on `tree` (a git tree id: every file of the checkout), or
- * null. `runs` are GitHub's own successful runs of the workflow file on main (`gh run list`), and a
- * run whose title names a tree failed unless it had that very tree checked out, so any changed file
- * means a different id and no match. Nothing but such a run can make an entry.
+ * What GitHub's own runs of the workflow file on `workflowRef` say about `tree` (a git tree id:
+ * every file of the checkout): the run that `passed`, one still `going`, one that `failed`, each
+ * null when there is none. A run whose title names a tree fails unless it had that very tree checked
+ * out, so any changed file means a different id and no match. Nothing but such a run is proof.
  */
-export function pickGreenRun(runs, tree, now) {
-  if (!/^[0-9a-f]{40}$/.test(tree)) return null;
+export function runsOfTree(runs, tree, now, workflowRef = "main") {
   const oldest = now - GREEN_TREE_DAYS * 24 * 60 * 60 * 1000;
-  return (
-    runs.find(
-      (run) =>
-        run.conclusion === "success" &&
-        run.event === "workflow_dispatch" &&
-        run.headBranch === "main" &&
-        Date.parse(run.createdAt) >= oldest &&
-        run.displayTitle.endsWith(` tree ${tree}`),
-    ) ?? null
-  );
+  const mine = /^[0-9a-f]{40}$/.test(tree)
+    ? runs.filter(
+        (run) =>
+          run.event === "workflow_dispatch" &&
+          run.headBranch === workflowRef &&
+          Date.parse(run.createdAt) >= oldest &&
+          run.displayTitle.endsWith(` tree ${tree}`),
+      )
+    : [];
+  const ended = (conclusion) =>
+    mine.find((run) => run.status === "completed" && run.conclusion === conclusion) ?? null;
+  return {
+    passed: ended("success"),
+    going: mine.find((run) => run.status !== "completed") ?? null,
+    failed: ended("failure"),
+  };
+}
+
+/**
+ * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
+ * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
+ * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
+ */
+export function checksByTurn(runs) {
+  const going = runs.filter((run) => run.status !== "completed");
+  return {
+    build: going.find((run) => /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle)) ?? null,
+    canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
+  };
+}
+
+/**
+ * What the next "build it" merges: the PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md)
+ * says `ready`, in merge order: by number, but a PR comes after the ones its entry names in
+ * "stacked on: #N" or "merge after #N". A PR stacked on one that is open and not ready is left out.
+ */
+export function readyPrs(handoff) {
+  const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(handoff)?.[1] ?? "";
+  const entries = new Map();
+  for (const entry of open.split(/^(?=### )/m)) {
+    const pr = Number(/^### #(\d+) /.exec(entry)?.[1]);
+    if (!pr) continue;
+    const stacked = /^- stacked on: *#(\d+)/im.exec(entry)?.[1];
+    entries.set(pr, {
+      ready: /^- status: *ready *$/m.test(entry),
+      stacked: stacked ? Number(stacked) : null,
+      after: [...entry.matchAll(/merge after #(\d+)/gi)].map((match) => Number(match[1])),
+    });
+  }
+  const order = [];
+  const visit = (pr, seen) => {
+    const entry = entries.get(pr);
+    if (!entry) return true; // Merged already, or never listed.
+    if (!entry.ready || seen.includes(pr)) return false;
+    if (order.includes(pr)) return true;
+    const above = [...seen, pr];
+    for (const other of entry.after) visit(other, above);
+    if (entry.stacked !== null && !visit(entry.stacked, above)) return false;
+    order.push(pr);
+    return true;
+  };
+  for (const pr of [...entries.keys()].toSorted((a, b) => a - b)) visit(pr, []);
+  return order;
 }
 
 // GitHub takes 65,535 characters of dispatch inputs in all.
@@ -564,6 +674,6 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   if (untested.length > 0) {
     lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
   }
-  if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join(", ")}`);
+  if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join("; ")}`);
   return { ok, report: `${lines.join("\n")}\n` };
 }

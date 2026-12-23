@@ -26,6 +26,23 @@ async function bundleProbe(): Promise<string> {
             UnistylesRuntime.setTheme(name);
           },
           useSystemTheme: () => UnistylesRuntime.setAdaptiveThemes(true),
+          sizeReads: () => {
+            const width = window.innerWidth;
+            let reads = 0;
+            Object.defineProperty(window, 'innerWidth', {
+              configurable: true,
+              get: () => { reads += 1; return width; },
+            });
+            StyleSheet.create((theme) => ({ box: { color: theme.colors.surface0 } }));
+            const withoutSize = reads;
+            let seenWidth = 0;
+            StyleSheet.create((theme, rt) => {
+              seenWidth = rt.screen.width;
+              return { box: { width: rt.screen.width } };
+            });
+            delete window.innerWidth;
+            return { withoutSize, sawWindowWidth: seenWidth === width };
+          },
           read: () => ({
             themeName: UnistylesRuntime.themeName,
             rootClass: document.documentElement.className,
@@ -103,6 +120,16 @@ describe("Unistyles web runtime follows the OS color scheme after switching back
     },
   );
 
+  // Reading the window's size makes the browser lay out the whole page again after any change.
+  it("reads the window's size only for a stylesheet that uses it", async () => {
+    await openApp("dark");
+    const result = await page.evaluate(() =>
+      (window as unknown as { probe: { sizeReads(): { withoutSize: number } } }).probe.sizeReads(),
+    );
+
+    expect(result).toEqual({ withoutSize: 0, sawWindowWidth: true });
+    await page.close();
+  });
   it("follows the OS from a cold start in System", async () => {
     await openApp("dark");
     await page.emulateMedia({ colorScheme: "light" });

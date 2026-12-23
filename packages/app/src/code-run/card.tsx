@@ -42,12 +42,15 @@ import {
   resolveComposerSubmitBehavior,
   resolveMessageInputEnterAction,
 } from "@/composer/input/state";
+import { useOptionalToast } from "@/contexts/toast-api-context";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { splitOutputLinks } from "./output-links";
 import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
 import {
@@ -530,9 +533,33 @@ function StatusLine({ status, expanded, collapsible, onToggle }: StatusLineProps
   );
 }
 
+/** A web address in the output. Opens on a tap; dragging over it to copy it does not. */
+function OutputLink({ url }: { url: string }) {
+  const { t } = useTranslation();
+  const toast = useOptionalToast();
+  const open = useCallback(() => {
+    if (isWeb && window.getSelection()?.toString()) return;
+    void openExternalUrl(url).catch((error) => {
+      console.warn("[CodeRunCard] Failed to open a link", error);
+      toast?.error(t("workspace.linkActions.openFailed"));
+    });
+  }, [t, toast, url]);
+  return (
+    <Text
+      style={styles.outputLink}
+      accessibilityRole="link"
+      onPress={open}
+      testID="code-run-output-link"
+    >
+      {url}
+    </Text>
+  );
+}
+
 /** Scrollable tail of the run. Follows new output unless the reader scrolled up. */
 function RunOutput({ lines, running }: { lines: readonly string[]; running: boolean }) {
   const { t } = useTranslation();
+  const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const scroll = useRef<ScrollView>(null);
   const pinned = useRef(true);
   const [copied, setCopied] = useState(false);
@@ -563,7 +590,15 @@ function RunOutput({ lines, running }: { lines: readonly string[]; running: bool
         onContentSizeChange={followOutput}
       >
         <Text style={styles.output} selectable testID="code-run-output">
-          {lines.length > 0 ? lines.join("\n") : empty}
+          {lines.length > 0
+            ? segments.map((segment) =>
+                segment.isUrl ? (
+                  <OutputLink key={segment.start} url={segment.text} />
+                ) : (
+                  segment.text
+                ),
+              )
+            : empty}
         </Text>
       </ScrollView>
       {lines.length > 0 ? (
@@ -950,6 +985,9 @@ const styles = StyleSheet.create((theme) => {
       color: theme.colors.foreground,
       padding: theme.spacing[2],
       paddingRight: theme.spacing[8],
+    },
+    outputLink: {
+      color: theme.colors.accentBright,
     },
     outputCopy: {
       position: "absolute",

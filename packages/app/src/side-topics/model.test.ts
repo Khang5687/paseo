@@ -44,7 +44,8 @@ describe("topicsForAgent", () => {
       topic({ id: "a", createdAt: "2026-12-11T10:01:00.000Z" }),
     ];
 
-    expect(topicsForAgent(topics, "chat-1").map((t) => t.id)).toEqual(["a", "b"]);
+    expect(topicsForAgent(topics, "chat-1", new Set()).map((t) => t.id)).toEqual(["a", "b"]);
+    expect(topicsForAgent(topics, "chat-1", new Set(["a"])).map((t) => t.id)).toEqual(["b"]);
   });
 });
 
@@ -72,5 +73,27 @@ describe("sideTopicAge", () => {
     expect(sideTopicAge(topic({ id: "a", entries, copy: "asleep", sourceTurnsSince: 3 }))).toEqual({
       kind: "asleep",
     });
+  });
+
+  it("rule: a topic that is answering never says its copy is asleep", () => {
+    const question = { id: "e1", kind: "question", text: "q", at: "" } as const;
+    const answer = { id: "e2", kind: "answer", text: "a", at: "" } as const;
+    for (const copy of ["asleep", "live"] as const) {
+      for (const entries of [[], [question], [question, answer, question]]) {
+        for (const sourceTurnsSince of [0, 1, 7]) {
+          for (const copyMadeAt of [null, "2026-12-11T10:00:00.000Z"]) {
+            const answering = topic({
+              id: "a",
+              answering: true,
+              copy,
+              entries,
+              sourceTurnsSince,
+              copyMadeAt,
+            });
+            expect(sideTopicAge(answering).kind).not.toBe("asleep");
+          }
+        }
+      }
+    }
   });
 });

@@ -72,7 +72,7 @@ export function redactPushPayload(payload: PushPayload, kind?: NotificationKind)
   switch (kind.kind) {
     case "agent":
       return withOptionalData(
-        resolveAgentAttentionTitle(kind.reason),
+        resolveAgentAttentionTitle(kind.reason, { question: kind.question }),
         pickStringFields(payload.data, ["serverId", "agentId"]),
       );
     case "terminal":

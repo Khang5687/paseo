@@ -1,0 +1,10 @@
+{
+  "pr": 456,
+  "title": "fix: let chat pass files on a slow link and keep the link open",
+  "tests": [
+    "packages/client/src/daemon-client.test.ts",
+    "packages/protocol/src/frame-transport.test.ts",
+    "packages/server/src/server/daemon-e2e/oversized-message.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/slow-link.e2e.test.ts"
+  ]
+}
