@@ -1218,6 +1218,35 @@ test.describe("the chat beside its question, big screen", () => {
   });
 });
 
+test.describe("a to-do on an iPad held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true });
+
+  // The to-do box is shorter there than one row with its Skip panel open.
+  test("Skip brings its panel into sight", async ({ page }) => {
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "board-skip-tall-",
+      title: "Demo page",
+      initialPrompt: "Build the demo page.",
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted."] },
+    });
+    try {
+      await chat.client.waitForFinish(chat.agentId, 30_000);
+      await page.goto("/board");
+      const todos = page.getByTestId("board-todos");
+      await todos
+        .getByTestId(/^board-todo-skip-t/)
+        .first()
+        .tap();
+      await expect(todos.getByTestId("board-todo-skip-panel-send")).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath("board-skip-tall.png") });
+      await todos.getByTestId("board-todo-skip-panel-send").tap();
+      await expect(todos.getByTestId(/^board-todo-skip-t/)).toHaveCount(1, { timeout: 30_000 });
+    } finally {
+      await chat.cleanup();
+    }
+  });
+});
+
 test.describe("the chat beside its question, iPad upright", () => {
   test.use({ viewport: { width: 820, height: 1180 } });
 
