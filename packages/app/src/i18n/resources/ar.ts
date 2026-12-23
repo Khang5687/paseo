@@ -502,6 +502,10 @@ export const ar: TranslationResources = {
       showDetails: "عرض التفاصيل",
       hideDetails: "إخفاء التفاصيل",
     },
+    pictureNotFound: {
+      named: "الصورة غير موجودة: {{label}}",
+      unnamed: "الصورة غير موجودة",
+    },
   },
   agentPanel: {
     states: {

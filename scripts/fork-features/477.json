@@ -1,0 +1,16 @@
+{
+  "pr": 477,
+  "title": "fix(app): keep pictures, long words, tables, diagrams, links and comments readable",
+  "tests": [
+    "packages/app/src/agent-stream/long-words.browser.test.tsx",
+    "packages/app/src/appearance/apply.test.ts",
+    "packages/app/src/components/markdown/fence/mermaid/host.browser.test.tsx",
+    "packages/app/src/components/markdown/images.test.tsx",
+    "packages/app/src/components/markdown/styles.test.ts",
+    "packages/app/src/components/markdown/table-links.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/mermaid-fullscreen.spec.ts",
+    "packages/app/e2e/browser/mermaid-streaming.spec.ts"
+  ]
+}

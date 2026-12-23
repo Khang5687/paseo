@@ -495,6 +495,10 @@ export const ru: TranslationResources = {
       showDetails: "Показать подробности",
       hideDetails: "Скрыть подробности",
     },
+    pictureNotFound: {
+      named: "Изображение не найдено: {{label}}",
+      unnamed: "Изображение не найдено",
+    },
   },
   agentPanel: {
     states: {

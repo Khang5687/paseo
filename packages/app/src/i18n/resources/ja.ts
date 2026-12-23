@@ -487,6 +487,10 @@ export const ja: TranslationResources = {
       showDetails: "詳細を表示",
       hideDetails: "詳細を隠す",
     },
+    pictureNotFound: {
+      named: "画像が見つかりません: {{label}}",
+      unnamed: "画像が見つかりません",
+    },
   },
   agentPanel: {
     states: {

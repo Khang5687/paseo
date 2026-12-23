@@ -482,6 +482,10 @@ export const zhCN: TranslationResources = {
       showDetails: "显示详情",
       hideDetails: "隐藏详情",
     },
+    pictureNotFound: {
+      named: "找不到图片：{{label}}",
+      unnamed: "找不到图片",
+    },
   },
   agentPanel: {
     states: {

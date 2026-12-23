@@ -458,6 +458,8 @@ function tableWrapperStyle(style) {
   return {
     overflowX: 'auto',
     overflowY: 'hidden',
+    // The page around it may break words anywhere, which would let every column shrink to a letter.
+    overflowWrap: 'break-word',
     marginTop: table.marginTop,
     marginBottom: table.marginBottom,
     ...alignment,
