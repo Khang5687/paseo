@@ -16,7 +16,7 @@ import com.facebook.react.views.scroll.ReactScrollView;
 import com.facebook.react.views.scroll.ReactScrollViewHelper;
 
 /**
- * React Native's vertical scroll view with five corrections. Java, because the content-position
+ * React Native's vertical scroll view with six corrections. Java, because the content-position
  * config type is internal to React Native's Kotlin module.
  */
 final class PaseoScrollView extends ReactScrollView {
@@ -30,6 +30,7 @@ final class PaseoScrollView extends ReactScrollView {
       };
   private @Nullable MaintainVisibleScrollPositionHelper.Config visibleContentPosition = null;
   private boolean isClampPending = false;
+  private boolean hasLaidOutContent = false;
   private boolean isUserDragging = false;
   private boolean isFocusRevealSkipped = false;
 
@@ -197,15 +198,24 @@ final class PaseoScrollView extends ReactScrollView {
     super.onDetachedFromWindow();
   }
 
+  // Content that mounts together with its end pin has no earlier frame for the pin to hold on to, so
+  // it would draw once from its top. Its first frame starts at the end instead. A pin that mounts
+  // later leaves the offset alone.
   private void clampToContentEnd() {
     cancelPendingClamp();
     View content = getChildAt(0);
-    if (content == null || content.getWidth() == 0 || content.getHeight() == 0 || !isShown()) {
+    if (content == null || content.getWidth() == 0 || content.getHeight() == 0) {
       return;
     }
     int viewportHeight = getHeight() - getPaddingTop() - getPaddingBottom();
     int maxScrollY = Math.max(0, content.getHeight() - viewportHeight);
-    if (getScrollY() > maxScrollY) {
+    boolean startsAtEnd = !hasLaidOutContent && isEndPinTheAnchor();
+    hasLaidOutContent = true;
+    if (startsAtEnd) {
+      scrollTo(getScrollX(), maxScrollY);
+      return;
+    }
+    if (isShown() && getScrollY() > maxScrollY) {
       scrollTo(getScrollX(), maxScrollY);
     }
   }
