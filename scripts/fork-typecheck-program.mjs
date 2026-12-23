@@ -710,12 +710,14 @@ export class TypeProgram {
       if (target === null || isInstalled(target) || isOtherPackageType(target)) continue;
       const base = target.replace(/\.([cm]?)jsx?$/, "");
       const found = [
-        target,
+        // The compiler takes a script's types, when it has some beside it, before the script.
+        ...(base === target ? [target] : []),
         ...[
           ".ts",
           ".tsx",
           ".d.ts",
           ".mts",
+          ".d.mts",
           ".js",
           ".jsx",
           ".mjs",
@@ -723,6 +725,7 @@ export class TypeProgram {
           "/index.tsx",
           "/index.js",
         ].map((end) => base + end),
+        target,
       ].find((name) => statSync(path.join(this.root, name), { throwIfNoEntry: false })?.isFile());
       if (!found || this.state.files[found] || added.has(found)) continue;
       if (!SOURCE.test(found) && !found.endsWith(".json")) continue;

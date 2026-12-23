@@ -483,6 +483,23 @@ test("files another package deletes together are missed where they were used", (
   assert.equal(ok, true, output);
 });
 
+test("a new script with its types beside it is read by those types", (t) => {
+  const { root, write, check } = createRepo(t);
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"));
+  const options = { ...compilerOptions, allowJs: true };
+  write("packages/app/tsconfig.json", { include: ["src/**/*.ts"], compilerOptions: options });
+  assert.equal(check().ok, true);
+  write("packages/app/src/scene.js", "export const other = 1;\n");
+  write("packages/app/src/scene.d.ts", "export interface Scene { x: number }\n");
+  const user = 'import type { Scene } from "./scene.js";\nexport type S = Scene;\n';
+  write("packages/app/src/about-scene.ts", user);
+  assert.equal(check().ok, true);
+  write("packages/app/src/about-scene.ts", `${user}export const x = 1;\n`);
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+});
+
 test("--bail stops after the first errors and the next check finds the others", (t) => {
   const { write, check } = createRepo(t);
   assert.equal(check().ok, true);
