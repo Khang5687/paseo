@@ -163,7 +163,7 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
-  if (process.env.LABEL.includes("boot")) return bootSession(variant);
+  if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing")) return bootSession(variant);
 
   await attempt(variant, "cold", async () => {
     for (let time = 0; time < (count ? 1 : 3); time += 1) {
@@ -212,7 +212,7 @@ async function session(variant, count) {
         shell("input tap 280 1070");
         await sleep(2500);
         if (!shell("dumpsys input_method").includes("mInputShown=true")) throw new Error("the box has no focus");
-        shell(`dumpsys gfxinfo ${APP} reset`);
+        shell(`logcat -c; dumpsys gfxinfo ${APP} reset`);
         const before = threads();
         const typing = ask("typed", { ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000, count });
         const start = performance.now();
@@ -233,10 +233,12 @@ async function session(variant, count) {
           p90: read("90th percentile"),
           p99: read("99th percentile"),
         };
+        // Only an app built with boot/patch.mjs writes these.
+        const shown = [...shell("logcat -d -s SPEEDLETTER:I").matchAll(/SPEEDLETTER\s*: (\d+)/g)].map((match) => Number(match[1]));
         if (js.commits < letters.length) throw new Error(`only ${js.commits} draws: the letters did not land`);
-        record(variant, part, { took, js, frames, cpu });
+        record(variant, part, { took, js, frames, cpu, letters: shown });
         const { react, ...plain } = js;
-        console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu }));
+        console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu, letters: shown }));
         const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
         writeFileSync(`${out}/${variant}-${part}.png`, picture);
         if (variant.startsWith("prof")) {
@@ -717,7 +719,7 @@ const median = (list) => {
   const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
   return sorted.length ? Math.round(sorted[sorted.length >> 1]) : "-";
 };
-if (process.env.LABEL.includes("boot")) {
+if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing")) {
   const names = ["process", "app-create", "native-libraries", "app-created", "activity-create", "activity-created", "picture-drawn", "first-frame", "displayed", "js", "modules", "firstCommit", "message", "uncovered", "drawn"];
   const table = [`| part | build | n | ${names.join(" | ")} |`, `|${"---|".repeat(names.length + 3)}`];
   for (const part of new Set(results.map((row) => row.part)))

@@ -40,6 +40,24 @@ edit(activity, [
   ],
   [activityStart, (isPicture ? pause : "") + activityStart + mark("activity-create")],
 ]);
+// How long a letter takes to get on the screen: from the key's own time stamp to the end of the picture that has it.
+const activityClass = "class MainActivity : ReactActivity() {\n";
+edit(activity, [
+  [
+    activityClass,
+    `${activityClass}  override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+    if (event.action == android.view.KeyEvent.ACTION_DOWN && event.isPrintingKey) {
+      val at = event.eventTime
+      window.decorView.viewTreeObserver.registerFrameCommitCallback {
+        android.util.Log.i("SPEEDLETTER", "\${android.os.SystemClock.uptimeMillis() - at}")
+      }
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
+`,
+  ],
+]);
 const splash = "SplashScreenManager.registerOnActivity(this)";
 if (isPicture)
   edit(activity, [[splash, `if (LastPicture.has()) setTheme(R.style.AppTheme) else ${splash}`]]);
