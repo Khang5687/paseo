@@ -8649,6 +8649,9 @@ test("finished attention flags a reply that asks the user a question until it is
   expect((await storage.get(snapshot.id))?.awaitingAnswer).toBeUndefined();
 });
 
+const ownerRelay = (text: string) =>
+  formatAgentMessage({ id: `relay-${text.length}`, source: { kind: "owner-relay" }, text });
+
 test("open questions from replies stay through reading and close when a message answers them", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-open-questions-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -8717,6 +8720,8 @@ test("open questions from replies stay through reading and close when a message 
   await manager.clearAgentAttention(snapshot.id);
   // A message about something else, and a turn that ends without text, leave them open.
   await send("also check the build log");
+  // An owner relay is not the owner answering here.
+  await send(ownerRelay("Q1: Postgres\nQ2: yes"));
   await manager.flush();
   expect(openIds()).toEqual(["Q1", "Q2"]);
   expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual(["Q1", "Q2"]);
@@ -8850,6 +8855,8 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
   // A reply without a Left to do section leaves the list as it was.
   replies.push("Noted for the full report.");
   await send("a note");
+  // An owner relay is not the owner ticking a to-do off here.
+  await send(ownerRelay("done: pay the Maddisons invoice\nran C19, exit 0"));
   await manager.flush();
   expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
 
@@ -18589,6 +18596,41 @@ test("each person's prompt in a queued batch keeps its own author, and agents' a
       expect.objectContaining({ callId: "paseo-system:from-schedule", name: "heartbeat" }),
     ]);
   } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a provider's echo of an owner relay keeps the hidden chat behind it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-relay-echo-"));
+  const prompt = ownerRelay("Ship the build");
+  const manager = new AgentManager({
+    clients: { codex: fakeCodexEmitting({ turnItems: [{ type: "user_message", text: prompt }] }) },
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const rows: AgentTimelineItem[] = [];
+  const stop = manager.subscribe((event) => {
+    if (event.type === "agent_stream" && event.event.type === "timeline")
+      rows.push(event.event.item);
+  });
+  try {
+    for await (const _event of manager.streamAgent(agent.id, prompt, {
+      clientMessageId: "relay-14",
+      authorsByMessageId: new Map([["relay-14", { relayedBy: "coach" }]]),
+    })) {
+    }
+    expect(rows).toEqual(await manager.getTimeline(agent.id));
+    expect(rows).toMatchObject([
+      {
+        callId: "paseo-agent-message:relay-14",
+        agentMessage: { text: "Ship the build", ownerRelay: { agentId: "coach" } },
+      },
+    ]);
+  } finally {
+    stop();
     await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });
   }

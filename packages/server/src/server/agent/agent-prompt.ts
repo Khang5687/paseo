@@ -3,6 +3,7 @@ import {
   prepareAuthoredMessage,
   type AgentMessageDelivery,
   type AgentPromptSource,
+  type MessageStamp,
 } from "./agent-messages/index.js";
 import type { DirectSendResult } from "./agent-messages/delivery.js";
 import type { Logger } from "pino";
@@ -67,8 +68,8 @@ export interface StartAgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Ask the provider to deny permissions blocking this steer. */
   clearPendingPermissions?: boolean;
   /** Exclusive switch reservation token handed off from `switchAgentProvider` into `streamAgent`. */
@@ -374,8 +375,8 @@ export interface SendPromptToAgentParams {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   source?: AgentPromptSource;
   messageId?: string;
   activeTurnBehavior?: ActiveTurnBehavior;
@@ -497,7 +498,9 @@ async function resolvePromptSource(
   manager: Pick<AgentManager, "getAgent">,
   storage: AgentStorage,
 ): Promise<AgentPromptSource | undefined> {
-  if (!source || source.kind === "change-request-update" || source.title) return source;
+  if (!source || source.kind === "change-request-update" || source.kind === "owner-relay")
+    return source;
+  if (source.title) return source;
   const title = resolveAgentTitle(
     await storage.get(source.agentId),
     manager.getAgent(source.agentId),

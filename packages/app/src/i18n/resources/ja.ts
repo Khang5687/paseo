@@ -4166,6 +4166,8 @@ export const ja: TranslationResources = {
     newChatSwitch: "エージェントから非表示",
     newChatSwitchHint: "エージェントは一覧表示、閲覧、メッセージ送信ができません。",
     draftsFailed: "待機中のメッセージをこのチャットに追加できませんでした: {{message}}",
+    relayedBy: "非表示のチャット {{name}} から送信",
+    relayedByUnknown: "非表示のチャットから送信",
   },
   spend: {
     title: "支出",

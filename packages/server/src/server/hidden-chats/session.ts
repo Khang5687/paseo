@@ -12,7 +12,7 @@ type DraftsTakeRequest = Extract<
 export interface HiddenChatsSessionDependencies {
   emit: (msg: SessionOutboundMessage, source?: object) => void;
   agentManager: Pick<AgentManager, "setHiddenFromAgents" | "takeOwnerDrafts">;
-  /** Agent-facing sockets may not hide or show chats, nor take the owner's drafts. */
+  /** Agent-facing sockets may not hide or show chats, nor take the owner's old drafts. */
   isAgentFacing: () => boolean;
   logger: pino.Logger;
 }

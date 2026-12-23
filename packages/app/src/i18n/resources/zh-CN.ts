@@ -4102,6 +4102,8 @@ export const zhCN: TranslationResources = {
     newChatSwitch: "对智能体隐藏",
     newChatSwitchHint: "智能体无法列出、读取它或向它发送消息。",
     draftsFailed: "无法将等待中的消息添加到此对话：{{message}}",
+    relayedBy: "由你的隐藏对话 {{name}} 发送",
+    relayedByUnknown: "由隐藏对话发送",
   },
   spend: {
     title: "花费",

@@ -4339,6 +4339,8 @@ export const ar: TranslationResources = {
     newChatSwitch: "مخفية عن الوكلاء",
     newChatSwitchHint: "لا يستطيع الوكلاء عرضها أو قراءتها أو مراسلتها.",
     draftsFailed: "تعذّر إضافة الرسائل المنتظرة إلى هذه المحادثة: {{message}}",
+    relayedBy: "أرسلتها محادثتك المخفية {{name}}",
+    relayedByUnknown: "أرسلتها محادثة مخفية",
   },
   spend: {
     title: "الإنفاق",

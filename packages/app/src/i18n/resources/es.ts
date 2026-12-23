@@ -4202,6 +4202,8 @@ export const es: TranslationResources = {
     newChatSwitch: "Oculto a los agentes",
     newChatSwitchHint: "Los agentes no pueden listarlo, leerlo ni escribirle.",
     draftsFailed: "No se pudieron añadir los mensajes pendientes a este chat: {{message}}",
+    relayedBy: "Enviado por tu chat oculto {{name}}",
+    relayedByUnknown: "Enviado por un chat oculto",
   },
   spend: {
     title: "Gasto",

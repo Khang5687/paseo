@@ -4235,6 +4235,8 @@ export const fr: TranslationResources = {
     newChatSwitch: "Masqué aux agents",
     newChatSwitchHint: "Les agents ne peuvent ni le lister, ni le lire, ni lui écrire.",
     draftsFailed: "Impossible d’ajouter les messages en attente à ce chat : {{message}}",
+    relayedBy: "Envoyé par votre chat masqué {{name}}",
+    relayedByUnknown: "Envoyé par un chat masqué",
   },
   spend: {
     title: "Dépenses",

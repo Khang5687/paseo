@@ -4,10 +4,11 @@ import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 
 type AgentStatus = AgentSnapshotPayload["status"];
-import type {
-  AgentMessageDelivery,
-  AgentPromptSource,
-  RecipientClosureReason,
+import {
+  queuedMessageSender,
+  type AgentMessageDelivery,
+  type AgentPromptSource,
+  type RecipientClosureReason,
 } from "../agent-messages/index.js";
 import { HostObservationError } from "../host-operations/index.js";
 import {
@@ -1459,10 +1460,11 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
 
     async onQueuedMessageDropped(input) {
       if (closed) return;
-      if (input.source?.kind !== "agent-message") return;
-      if (input.source.serverId && input.source.serverId !== deps.serverId) return;
-      if (input.actorAgentId && input.source.agentId === input.actorAgentId) return;
-      if (!(await deps.callerIsActive(input.source.agentId))) return;
+      const sender = queuedMessageSender(input.source);
+      if (!sender) return;
+      if (sender.serverId && sender.serverId !== deps.serverId) return;
+      if (input.actorAgentId && sender.agentId === input.actorAgentId) return;
+      if (!(await deps.callerIsActive(sender.agentId))) return;
       const reason: SubscriptionNotificationReason =
         input.reason === "deleted" ? "was deleted" : "was archived";
       const resolvedTitle =
@@ -1470,7 +1472,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         (await deps.getLocalTargetInfo(input.recipientId))?.title?.trim() ||
         input.recipientId;
       await deliverNotification({
-        subscriberAgentId: input.source.agentId,
+        subscriberAgentId: sender.agentId,
         targetAgentId: input.recipientId,
         targetServerId: null,
         title: resolvedTitle,

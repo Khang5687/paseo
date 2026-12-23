@@ -4161,6 +4161,8 @@ export const en = {
     newChatSwitch: "Hidden from agents",
     newChatSwitchHint: "Agents can’t list, read or message it.",
     draftsFailed: "Could not add the waiting messages to this chat: {{message}}",
+    relayedBy: "Sent by your hidden chat {{name}}",
+    relayedByUnknown: "Sent by a hidden chat",
   },
   spend: {
     title: "Spend",

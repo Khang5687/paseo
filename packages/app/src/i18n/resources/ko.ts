@@ -4161,6 +4161,8 @@ export const ko: TranslationResources = {
     newChatSwitch: "에이전트에게서 숨김",
     newChatSwitchHint: "에이전트가 목록에서 보거나, 읽거나, 메시지를 보낼 수 없습니다.",
     draftsFailed: "대기 중인 메시지를 이 채팅에 추가하지 못했습니다: {{message}}",
+    relayedBy: "내 숨긴 채팅 {{name}}이(가) 보냄",
+    relayedByUnknown: "숨긴 채팅이 보냄",
   },
   spend: {
     title: "지출",
