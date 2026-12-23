@@ -1,0 +1,9 @@
+{
+  "pr": 467,
+  "title": "fix(server): a message enters a run OMP started by itself",
+  "tests": [
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.test.ts"
+  ]
+}
