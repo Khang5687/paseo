@@ -4007,6 +4007,8 @@ export const ar: TranslationResources = {
     hide: "إخفاء",
     thisChat: "هذه المحادثة",
     closeTopic: "إغلاق الموضوع",
+    topicClosed: "أُغلق الموضوع",
+    undoClose: "تراجع",
     newTopic: "موضوع جديد",
     meta: {
       new: "الموضوع الجديد يسأل نسخة من {{chat}}. النسخة تقرأ فقط ولا تغيّر شيئًا.",

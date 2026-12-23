@@ -3869,6 +3869,8 @@ export const ptBR: TranslationResources = {
     hide: "Ocultar",
     thisChat: "este chat",
     closeTopic: "Fechar tópico",
+    topicClosed: "Tópico fechado",
+    undoClose: "Desfazer",
     newTopic: "Novo tópico",
     meta: {
       new: "Um novo tópico pergunta a uma cópia de {{chat}}. A cópia pode ler, não mudar nada.",

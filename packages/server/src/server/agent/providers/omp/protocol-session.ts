@@ -55,7 +55,14 @@ function waitForReady(
     let settled = false;
     let unsubscribeMessage = (): void => {};
     const timer = setTimeout(
-      () => finish(() => reject(new Error("Timed out waiting for OMP to become ready"))),
+      () =>
+        finish(() =>
+          reject(
+            new Error(
+              `OMP did not start within ${Math.round(readyTimeoutMs / 1000)} seconds, so nothing was sent to it`,
+            ),
+          ),
+        ),
       readyTimeoutMs,
     );
     const finish = (settle: () => void): void => {

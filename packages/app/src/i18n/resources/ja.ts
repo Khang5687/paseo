@@ -3858,6 +3858,8 @@ export const ja: TranslationResources = {
     hide: "隠す",
     thisChat: "このチャット",
     closeTopic: "トピックを閉じる",
+    topicClosed: "トピックを閉じました",
+    undoClose: "元に戻す",
     newTopic: "新しいトピック",
     meta: {
       new: "新しいトピックは {{chat}} のコピーに質問します。コピーは読むだけで、何も変更しません。",

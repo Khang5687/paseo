@@ -11,6 +11,7 @@ import {
   ScrollView,
   Text,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type StyleProp,
@@ -63,12 +64,14 @@ export function KeptScrollView({
   scrollRef,
   style,
   contentContainerStyle,
+  onLayout,
   children,
 }: {
   area: string;
   scrollRef?: RefObject<ScrollView | null>;
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
+  onLayout?: (event: LayoutChangeEvent) => void;
   children: ReactNode;
 }): ReactElement {
   const ownRef = useRef<ScrollView>(null);
@@ -102,6 +105,7 @@ export function KeptScrollView({
       style={style}
       contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
+      onLayout={onLayout}
       onScroll={handleScroll}
       onScrollBeginDrag={handleDrag}
       onContentSizeChange={handleContentSize}

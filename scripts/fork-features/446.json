@@ -1,0 +1,5 @@
+{
+  "pr": 446,
+  "title": "Agents' loop: quick type check, commit hook and worktrees",
+  "tests": ["scripts/fork-typecheck.test.mjs", "scripts/fork-worktree.test.mjs"]
+}

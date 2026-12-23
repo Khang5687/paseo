@@ -18,6 +18,7 @@ import {
   planTestRuns,
   playwrightFileResults,
   playwrightFileSeconds,
+  playwrightRetried,
   riskReport,
   validateFeatures,
   vitestFileResults,
@@ -141,6 +142,25 @@ test("a spec's seconds are its tests' last tries, nested describes included", ()
     ],
   };
   assert.deepEqual([...playwrightFileSeconds(report, "e2e")], [["e2e/a.spec.ts", 6]]);
+});
+
+test("a spec that passed only on its second try is named, with the first try's cost and error", () => {
+  const message = "\u001b[31mTest timeout of 240000ms exceeded.\u001b[39m\nat a.spec.ts:3";
+  const failed = { status: "timedOut", duration: 240_100, errors: [{ message }] };
+  const passed = { status: "passed", duration: 9_000, errors: [] };
+  const spec = (title, ...results) => ({ title, tests: [{ results }] });
+  const report = {
+    suites: [
+      {
+        file: "a.spec.ts",
+        specs: [spec("first try", passed), spec("never", failed, failed)],
+        suites: [{ specs: [spec("second try", failed, passed)] }],
+      },
+    ],
+  };
+  assert.deepEqual(playwrightRetried(report, "e2e"), [
+    'e2e/a.spec.ts "second try" (240 s, Test timeout of 240000ms exceeded.)',
+  ]);
 });
 
 test("the shards hold every file exactly once, for any count and any known times", () => {

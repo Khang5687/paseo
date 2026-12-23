@@ -3852,6 +3852,8 @@ export const en = {
     hide: "Hide",
     thisChat: "this chat",
     closeTopic: "Close topic",
+    topicClosed: "Topic closed",
+    undoClose: "Undo",
     newTopic: "New topic",
     meta: {
       new: "A new topic asks a copy of {{chat}}. The copy can read, not change anything.",
