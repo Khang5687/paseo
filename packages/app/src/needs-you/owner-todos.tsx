@@ -90,11 +90,9 @@ export function OwnerTodoRowView({
   const body = (
     <>
       {titled ? <StepTitle step={only} /> : null}
-      {titled && only.run ? <StepMeta step={only} run={only.run} scope={scope} /> : null}
+      {titled ? <StepMeta step={only} scope={scope} /> : null}
       <Text style={titled ? styles.itemSentence : styles.itemText}>{row.todo.text}</Text>
-      {only?.run && !titled ? (
-        <StepMeta step={only} run={only.run} scope={scope} label={only.command.label} />
-      ) : null}
+      {only && !titled ? <StepMeta step={only} scope={scope} /> : null}
       {inChat ? null : (
         <Text style={styles.itemChat} numberOfLines={1}>
           {chatLabel(row)}
@@ -203,7 +201,7 @@ function TodoStepView({
         <View style={styles.row}>
           <View style={styles.text}>
             <StepTitle step={step} />
-            {step.run ? <StepMeta step={step} run={step.run} scope={scope} /> : null}
+            <StepMeta step={step} scope={scope} />
           </View>
           <View style={styles.actions}>{buttons}</View>
         </View>
@@ -409,7 +407,9 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.destructive,
     fontSize: theme.fontSize.sm,
   },
+  // Never wider than the row, so with big text the buttons wrap instead of running off the screen.
   actions: {
+    maxWidth: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
     alignItems: "center",

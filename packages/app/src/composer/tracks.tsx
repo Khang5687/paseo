@@ -173,7 +173,7 @@ export interface ComposerTrackPillProps {
    * null says the title alone (the panel body carries the status).
    */
   panelStatus?: string | null;
-  /** The text is what he has to read, so a phone gives the pill most of its line. */
+  /** The text is what he has to read, so the pill gets more of the line. */
   roomy?: boolean;
 }
 
@@ -181,7 +181,7 @@ export interface ComposerTrackPillProps {
  * The widest a pill gets. A long label (a held question's reason) ends in "…" instead of filling
  * the row and pushing the next pill out of view; the panel shows the full text.
  */
-const PILL_MAX_WIDTH = { compact: 200, roomy: 320, wide: 320 } as const;
+const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
 
 /**
  * Size of the panel, not the pill: the pill is capped at `PILL_MAX_WIDTH`, the panel is not. The
@@ -282,14 +282,15 @@ function ComposerTrackPillTrigger({
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
   const isCompact = useIsCompactFormFactor();
-  const compactWidth = roomy ? styles.pillRoomy : styles.pillCompact;
+  const compactWidth = roomy ? styles.pillRoomyCompact : styles.pillCompact;
+  const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
-      isCompact ? compactWidth : styles.pillWide,
+      isCompact ? compactWidth : wideWidth,
       (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
-    [pillBody, isCompact, compactWidth],
+    [pillBody, isCompact, compactWidth, wideWidth],
   );
   const labelStyle = useMemo(
     () => [pillStyles.label, styles.segmentLabel, open && pillStyles.labelActive],
@@ -649,7 +650,8 @@ const styles = StyleSheet.create((theme) => {
       gap: theme.spacing[2],
     },
     pillCompact: { maxWidth: PILL_MAX_WIDTH.compact },
-    pillRoomy: { maxWidth: PILL_MAX_WIDTH.roomy },
+    pillRoomyCompact: { maxWidth: PILL_MAX_WIDTH.roomyCompact },
+    pillRoomyWide: { maxWidth: PILL_MAX_WIDTH.roomyWide },
     pillWide: { maxWidth: PILL_MAX_WIDTH.wide },
     // The label gives up width before the mark and progress bar do, so it is what ends in "…".
     segmentLabel: { flexShrink: 1 },

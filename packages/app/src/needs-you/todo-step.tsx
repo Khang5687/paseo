@@ -12,42 +12,41 @@ import type { RunnableCommand } from "./todo-runs";
 
 const RanCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.statusSuccess }));
 
-/** What the command does, with its C-number small beside it. */
+/** What the command does. */
 export function StepTitle({ step }: { step: CommandStep }): ReactElement {
   const { t } = useTranslation();
-  const { label } = step.command;
-  if (step.title.kind === "unknown") return <Text style={styles.title}>{label}</Text>;
-  return (
-    <Text style={styles.title}>
-      {step.title.kind === "said" ? step.title.text : t("needsYou.todos.unsaid")}
-      {/* No break between them: the number never starts a line alone. */}
-      {"\u00a0\u00a0"}
-      <Text style={styles.tag}>{label}</Text>
-    </Text>
-  );
+  let text = t("needsYou.todos.unsaid");
+  if (step.title.kind === "said") text = step.title.text;
+  if (step.title.kind === "unknown") text = step.command.label;
+  return <Text style={styles.title}>{text}</Text>;
 }
 
-/** The machine it runs on, and whether it asks for his password. */
+/** The small line: its C-number, the machine it runs on, and whether it asks for his password. */
 export function StepMeta({
+  step,
+  scope,
+}: {
+  step: CommandStep;
+  scope: CodeRunScope;
+}): ReactElement {
+  if (step.run) return <RunStepMeta step={step} run={step.run} scope={scope} />;
+  return <Text style={styles.meta}>{step.command.label}</Text>;
+}
+
+function RunStepMeta({
   step,
   run,
   scope,
-  label,
 }: {
   step: CommandStep;
   run: RunnableCommand;
   scope: CodeRunScope;
-  /** The C-number, where no title carries it. */
-  label?: string;
 }): ReactElement {
   const { t } = useTranslation();
   const host = useTargetHostLabel(useCodeRunTarget(scope, run.request));
-  const parts = [
-    label,
-    t("needsYou.todos.runsOn", { host }),
-    step.needsPassword ? t("needsYou.todos.needsPassword") : null,
-  ];
-  return <Text style={styles.meta}>{parts.filter(Boolean).join(" · ")}</Text>;
+  const parts = [step.command.label, t("needsYou.todos.runsOn", { host })];
+  if (step.needsPassword) parts.push(t("needsYou.todos.needsPassword"));
+  return <Text style={styles.meta}>{parts.join(" · ")}</Text>;
 }
 
 function useTargetHostLabel(target: CodeRunTarget): string {
@@ -89,22 +88,16 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
   },
-  tag: {
-    color: theme.colors.foregroundMuted,
-    fontFamily: theme.fontFamily.mono,
-    fontSize: theme.fontSize.xs,
-    fontWeight: theme.fontWeight.normal,
-  },
   meta: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
+  // Level with the title, which sits this far down in its press area.
   mark: {
     width: 20,
-    paddingTop: 2,
+    paddingTop: theme.spacing[1],
   },
   number: {
-    paddingTop: 0,
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
   },

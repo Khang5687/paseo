@@ -12,6 +12,7 @@ import { CopyAnswersButton } from "@/questions/copy-answers-button";
 import { QuestionCard } from "@/questions/question-card";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
 import { useSendEveryChat } from "./send-every-chat";
 import { useChatListState } from "./use-needs-you";
@@ -119,7 +120,7 @@ export function NeedsYouChatSection({
       ))}
       {chat.waitingCommandNames ? (
         <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>
-          {t("needsYou.commandsWaiting", { commands: chat.waitingCommandNames.join(" · ") })}
+          {t("needsYou.commandsWaiting", { commands: firstAndMore(t, chat.waitingCommandNames) })}
         </Text>
       ) : null}
       {answerable ? null : <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>}

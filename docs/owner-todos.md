@@ -69,9 +69,8 @@ A row leads with what the command does, because a C-number means nothing to you.
 words after `C19:` (in the inline form, the words after the code) as `title` on the to-do's command,
 Markdown removed and cut at a word before 200 characters.
 
-- **One command:** the title is the main text, `C19` a small tag beside it. Below: "Runs on omen",
-  with "needs your password" when `sudo` is a command word in it, then the item's own sentence in
-  full.
+- **One command:** the title is the main text. Below it, small: "C19 · Runs on omen", with "needs
+  your password" when `sudo` is a command word in it, then the item's own sentence in full.
 - **Several commands:** the item's sentence, then each command as a numbered step with its own
   title, machine and Run. Only the first step not yet run has the strong button. A step whose
   command ended with exit 0 shows a tick (`ranAt`).

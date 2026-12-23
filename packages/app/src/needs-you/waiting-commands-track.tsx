@@ -65,7 +65,7 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
     <ComposerTrackPill
       segments={[{ bucket: "needs_command", text, suffix: more }]}
       panelTitle={t("needsYou.todos.waitingTitle")}
-      panelStatus={commands.map((command) => command.label).join(" · ")}
+      panelStatus={null}
       testID="waiting-commands-pill"
       accessibilityLabel={more ? `${text} ${more}` : text}
       roomy

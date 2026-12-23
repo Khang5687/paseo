@@ -445,6 +445,9 @@ async function commandsSayWhy(page: Page, press: "tap" | "click") {
     const section = page.getByTestId("needs-you-todos");
     await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
     await expect(section.getByRole("img", { name: "Done", exact: true })).toHaveCount(1);
+    await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
+      "Waiting on you: install the updated broker (needs sudo) +2 more",
+    );
     await shot("needs-you");
     await section.getByRole("button", { name: "Open chat", exact: true })[press]();
     await expect(page.getByTestId("waiting-commands-pill")).toBeVisible({ timeout: 30_000 });
@@ -478,7 +481,7 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
     const section = page.getByTestId("needs-you-todos");
     await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
     await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
-      "Waiting on you to run C1",
+      "Waiting on you: prints a hello line",
     );
     await page.screenshot({ path: test.info().outputPath("owner-todos-desktop.png") });
 

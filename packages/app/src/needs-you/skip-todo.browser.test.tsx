@@ -169,6 +169,12 @@ describe("what a command is for", () => {
     }
   });
 
+  it("wraps the buttons when they are wider than the row", async () => {
+    await page.viewport(300, 844);
+    render(<OwnerTodosSection rows={[UNSAID]} />);
+    expect(get("needs-you-todo-done-t1").getBoundingClientRect().right).toBeLessThanOrEqual(300);
+  });
+
   it("offers the chat, or the command itself, when the agent did not say", () => {
     render(<OwnerTodosSection rows={[UNSAID]} />);
     expect(get("needs-you-todo-t1").textContent).toContain("The agent did not say what this does");

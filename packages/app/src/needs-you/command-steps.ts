@@ -1,5 +1,6 @@
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
+import type { TFunction } from "i18next";
 import { commandRisk } from "@/code-run/command";
 import { runnableCommands, type RunnableCommand } from "./todo-runs";
 
@@ -23,6 +24,12 @@ export function commandTitle(command: AgentOwnerTodoCommand): CommandTitle {
 /** A command in one line of text: what it does, else its C-number. */
 export function commandName(command: AgentOwnerTodoCommand): string {
   return command.title || command.label;
+}
+
+/** "install the updated broker +2 more": the first name, and how many wait after it. */
+export function firstAndMore(t: TFunction, names: readonly string[]): string {
+  if (names.length < 2) return names.join("");
+  return `${names[0]} ${t("needsYou.todos.more", { total: names.length - 1 })}`;
 }
 
 /** One command of a to-do, in the order the item names them. */
