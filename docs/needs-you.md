@@ -31,7 +31,8 @@ still open keeps its red dot, and waits here all the same.
   chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).
 - A chat waiting on command to-dos says "Waiting on you: " and what the command does in its section;
   you run it from "Your to-dos", under the questions, which lists your own items from the end of
-  every chat with Run, Skip and Done. A to-do with a command counts in the number like a question;
+  every chat with Run, Skip and Done. The ones no reply has listed for 7 days fold into "Older"
+  ([Old asks](owner-todos.md#old-asks)). A to-do with a command counts in the number like a question;
   one without never does ([docs/owner-todos.md](owner-todos.md)).
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
@@ -92,7 +93,8 @@ tablet or a browser window gets it too.
   (`chat-cards.tsx`), so an answer started in the column is there on the page and on the phone.
 - The chat you are reading is one line, since its questions are already in view. Send covers the
   cards the column shows, never the open chat's half answers.
-- Of your to-dos it lists only the ones with a command that a listed chat waits on. Plain to-dos,
+- Of your to-dos it lists only the ones with a command that a listed chat waits on, and
+  [old](owner-todos.md#old-asks) ones with a command in the closed group. Plain to-dos,
   plugin items and questions on hold stay on the page; the header's inbox button opens it.
 - A card's title opens that chat in the middle, and so does a row under Working.
 - Close hides it on this device until you press **Show beside chats** at the top of this page.

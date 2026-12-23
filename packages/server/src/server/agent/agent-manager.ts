@@ -127,6 +127,7 @@ import {
 } from "./text-questions.js";
 import {
   applyReplyTodos,
+  foldOldTodos,
   isTodoSkipMessage,
   markTodoDone,
   recordTodoRun,
@@ -5510,6 +5511,18 @@ export class AgentManager {
     return this.changeOwnerTodos(agentId, (todos, done) =>
       recordTodoRun(todos, done, { ...run, at }),
     );
+  }
+
+  /**
+   * Folds away every chat's to-dos that no reply has listed for 7 days (owner decision Q643). They
+   * stop making the chat wait on every device, with no new message.
+   */
+  async foldOldOwnerTodos(now = Date.now()): Promise<void> {
+    const stored = await this.requireRegistry().listActive();
+    const agentIds = new Set([...this.agents.keys(), ...stored.map((record) => record.id)]);
+    for (const agentId of agentIds) {
+      await this.changeOwnerTodos(agentId, (todos) => foldOldTodos(todos, now));
+    }
   }
 
   /**

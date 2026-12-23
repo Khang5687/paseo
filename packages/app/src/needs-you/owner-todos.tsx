@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Play from "lucide-react-native/icons/play";
 import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
@@ -12,6 +13,7 @@ import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
 import { useCodeRunStore } from "@/code-run/store";
 import { targetServerId } from "@/code-run/target";
 import { Button } from "@/components/ui/button";
+import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -19,10 +21,14 @@ import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store"
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
 import { commandSteps, type CommandStep } from "./command-steps";
-import { chatLabel, type OwnerTodoRow } from "./model";
+import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
 import { StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
+
+const OlderChevron = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
 
 /**
  * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
@@ -32,14 +38,52 @@ import { StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
  */
 export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
   const { t } = useTranslation();
+  const { current, old } = useMemo(() => splitOldTodos(rows), [rows]);
   return (
     <View style={styles.section} testID="needs-you-todos">
-      <Text style={styles.header}>{t("needsYou.todos.title", { count: rows.length })}</Text>
-      {rows.map((row) => (
+      {current.length > 0 ? (
+        <Text style={styles.header}>{t("needsYou.todos.title", { count: current.length })}</Text>
+      ) : null}
+      {current.map((row) => (
         <OwnerTodoRowView key={row.key} row={row} />
       ))}
+      {old.length > 0 ? <OldTodos rows={old} /> : null}
     </View>
   );
+}
+
+/**
+ * To-dos no reply has listed for 7 days (owner decision Q643): one closed line, since an old
+ * command can be wrong by now. Open, they work as before.
+ */
+function OldTodos({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((value) => !value), []);
+  return (
+    <>
+      <PressHighlight
+        style={styles.older}
+        highlightStyle={styles.textPressed}
+        onPress={toggle}
+        accessibilityRole="button"
+        aria-expanded={open}
+        testID="needs-you-old-todos"
+      >
+        <View style={open ? styles.olderIconOpen : null}>
+          <OlderChevron size={16} />
+        </View>
+        <Text style={styles.olderText}>{t("needsYou.todos.older", { total: rows.length })}</Text>
+      </PressHighlight>
+      {open ? rows.map((row) => <OwnerTodoRowView key={row.key} row={row} />) : null}
+    </>
+  );
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
+  return Math.floor((Date.now() - Date.parse(todo.lastListedAt ?? todo.listedAt)) / DAY_MS);
 }
 
 /**
@@ -95,7 +139,9 @@ export function OwnerTodoRowView({
       {only && !titled ? <StepMeta step={only} scope={scope} /> : null}
       {inChat ? null : (
         <Text style={styles.itemChat} numberOfLines={1}>
-          {chatLabel(row)}
+          {row.todo.old
+            ? `${t("needsYou.todos.daysOld", { total: daysSinceListed(row.todo) })} · ${chatLabel(row)}`
+            : chatLabel(row)}
         </Text>
       )}
       {row.todo.lastRun ? (
@@ -379,6 +425,22 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[2],
     marginHorizontal: -theme.spacing[2],
     borderRadius: theme.borderRadius.md,
+  },
+  older: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: theme.spacing[1],
+    minHeight: bySizing({ touch: TOUCH_TARGET, pointer: 28 }),
+    paddingRight: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+  },
+  olderIconOpen: {
+    transform: [{ rotate: "90deg" }],
+  },
+  olderText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
   },
   textPressed: {
     backgroundColor: theme.colors.surface2,

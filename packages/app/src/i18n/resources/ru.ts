@@ -3616,6 +3616,8 @@ export const ru: TranslationResources = {
       needsPassword: "нужен ваш пароль",
       showCommand: "Показать команду",
       hideCommand: "Скрыть команду",
+      older: "Старые ({{total}})",
+      daysOld: "{{total}} дн. назад",
       more: "ещё {{total}}",
       waitingPill: "Ждёт вас: {{commands}}",
       waitingTitle: "Ждёт вас",

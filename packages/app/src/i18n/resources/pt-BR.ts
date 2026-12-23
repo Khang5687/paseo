@@ -3542,6 +3542,8 @@ export const ptBR: TranslationResources = {
       needsPassword: "precisa da sua senha",
       showCommand: "Mostrar comando",
       hideCommand: "Ocultar comando",
+      older: "Mais antigos ({{total}})",
+      daysOld: "há {{total}} dias",
       more: "+{{total}}",
       waitingPill: "Esperando por você: {{commands}}",
       waitingTitle: "Esperando por você",

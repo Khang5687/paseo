@@ -3529,6 +3529,8 @@ export const vi: TranslationResources = {
       needsPassword: "cần mật khẩu của bạn",
       showCommand: "Hiện lệnh",
       hideCommand: "Ẩn lệnh",
+      older: "Cũ hơn ({{total}})",
+      daysOld: "{{total}} ngày trước",
       more: "+{{total}} lệnh nữa",
       waitingPill: "Đang chờ bạn: {{commands}}",
       waitingTitle: "Đang chờ bạn",

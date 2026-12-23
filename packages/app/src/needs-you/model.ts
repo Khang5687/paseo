@@ -148,6 +148,20 @@ export function listOwnerTodos(
 }
 
 /**
+ * The to-dos in play, and the old ones, which no reply has listed for 7 days and which every list
+ * folds away at its bottom (owner decision Q643). The host decides which are old.
+ */
+export function splitOldTodos(rows: readonly OwnerTodoRow[]): {
+  current: OwnerTodoRow[];
+  old: OwnerTodoRow[];
+} {
+  return {
+    current: rows.filter((row) => !row.todo.old),
+    old: rows.filter((row) => row.todo.old),
+  };
+}
+
+/**
  * The to-dos one chat waits on you to run (owner decision Q577): the ones that name a command, by
  * the same rule the host uses to turn the chat's dot purple. Shown on the chat's "Waiting on you"
  * line; plain to-dos never make a chat wait, so they stay on Needs you only.

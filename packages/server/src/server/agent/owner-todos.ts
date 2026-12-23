@@ -300,6 +300,7 @@ export async function applyReplyTodos(input: {
       text,
       ...(commands.length > 0 ? { commands } : {}),
       listedAt: previous.get(id)?.listedAt ?? input.now,
+      lastListedAt: input.now,
       // A failed run stays on the row while the item still names that command.
       ...(lastRun && commands.some((command) => command.label === lastRun.label)
         ? { lastRun }
@@ -307,6 +308,23 @@ export async function applyReplyTodos(input: {
     });
   }
   return todos.slice(0, MAX_TODOS);
+}
+
+/** How long after the last reply that listed it a to-do turns old (owner decision Q643). */
+const OLD_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Marks the to-dos no reply has listed for 7 days as old. Null when none turned old. The next
+ * reply that lists one writes it anew, which brings it back.
+ */
+export function foldOldTodos(
+  todos: readonly AgentOwnerTodo[],
+  now: number,
+): { todos: AgentOwnerTodo[] } | null {
+  const turnsOld = (todo: AgentOwnerTodo) =>
+    !todo.old && Date.parse(todo.lastListedAt ?? todo.listedAt) + OLD_AFTER_MS <= now;
+  if (!todos.some(turnsOld)) return null;
+  return { todos: todos.map((todo) => (turnsOld(todo) ? { ...todo, old: true } : todo)) };
 }
 
 /** A step he already ran stays ticked while its item still names the same command. */

@@ -7,11 +7,12 @@ command the item names, Skip when it names one, and Done. The buttons go under t
 do not fit beside it.
 
 A to-do that names a C-number command (it has a Run button) waits on you like an open ❓ question:
-its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0 or you
-tap Skip or Done. Its dot takes the command colour (teal by default), not the question purple, when
-commands are all it waits on: the host marks the workspace `commandsOnly` (see the Dot colours
-part of [design.md](design.md)). A to-do with no command never makes a chat wait; it shows
-only in the section header's number ("Your to-dos · 3"). The section is hidden when it is empty.
+its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0, you tap
+Skip or Done, or it gets [old](#old-asks). Its dot takes the command colour (teal by default), not
+the question purple, when commands are all it waits on: the host marks the workspace `commandsOnly`
+(see the Dot colours part of [design.md](design.md)). A to-do with no command never makes a chat
+wait; it shows only in the section header's number ("Your to-dos · 3"). The section is hidden when
+it is empty.
 
 The host decides the wait, in the same place it counts open questions: `deriveAgentStateBucket`
 takes `waitingCommandCount` (`countWaitingCommandTodos` in
@@ -84,6 +85,29 @@ said it.
 
 `packages/app/src/needs-you/command-steps.ts` holds the shared reading of a to-do's commands (title,
 password, ran, current step), for any screen that lists them.
+
+## Old asks
+
+A to-do that no reply of its chat has listed for 7 days is old (owner decision Q643). An old command
+can be wrong by now, so it stops asking: no dot, no Needs you count, no line above the composer, and
+never the board's first card. Nothing is deleted. It sits in a closed group, "Older (12)", at the
+bottom of Your to-dos, the Watch column and the project page's list. Open the group and the row says
+"9 days old", with Run, Skip and Done as before. The section's own number leaves old ones out.
+
+- The time runs from `lastListedAt`, which each reply that lists the item moves. A to-do stored
+  before that field existed counts from `listedAt`.
+- A reply that lists it again brings it back up, with its place from the first `listedAt`.
+- The host decides and stores `old` on the to-do (`foldOldTodos` in `owner-todos.ts`,
+  `owner-todo-fold.ts`): at startup and every 10 minutes, so it can come up to 10 minutes late. The
+  flag reaches every device in the agent snapshot like Done does. The app never compares dates to
+  decide, because two devices with different clocks would disagree. It uses its own clock only for
+  the "9 days old" words.
+- `waitingCommandTodos` leaves old ones out, so the dot, the count and the line follow by themselves.
+- The Watch column lists an old one only when it names a command, and only from a chat that is not
+  the open one, the same as its other to-dos. The chat's own panel shows none.
+- Open ❓ questions never get old.
+
+A screen that lists to-dos splits them with `splitOldTodos` (`packages/app/src/needs-you/model.ts`).
 
 ## Skip
 
@@ -218,6 +242,10 @@ pasting it. The agent's context is why it is the end and not the whole output.
    fourth with no words after its C-number. The item shows three steps with one strong Run; run the
    second step: it gets a tick and the item stays. The fourth says "The agent did not say what this
    does", with Show command in the chat and Open chat on Needs you.
+10. Stop the daemon. In the chat's file under `/tmp/paseo-todos-home/agents/`, set `listedAt` and
+    `lastListedAt` of each to-do 8 days back, then start it again. With no new message, the dot and
+    the count go on every open device, and Needs you shows only "Older (N)". Open it: each row says
+    "8 days old". Send a message whose reply lists one again: it comes back up, and so does its dot.
 
 The spec runs at desktop width and at 390×844. The board's Skip is in `control-board.spec.ts`, and
 the row's layout, its steps and Escape are in

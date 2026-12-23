@@ -3640,6 +3640,8 @@ export const ar: TranslationResources = {
       needsPassword: "يحتاج إلى كلمة مرورك",
       showCommand: "عرض الأمر",
       hideCommand: "إخفاء الأمر",
+      older: "أقدم ({{total}})",
+      daysOld: "العمر بالأيام: {{total}}",
       more: "+{{total}} أخرى",
       waitingPill: "بانتظارك: {{commands}}",
       waitingTitle: "بانتظارك",

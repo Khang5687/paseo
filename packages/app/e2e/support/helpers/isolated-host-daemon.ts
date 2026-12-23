@@ -28,7 +28,8 @@ export interface IsolatedHostDaemon {
   port: number;
   paseoHome: string;
   getPid(): number | undefined;
-  restart(): Promise<void>;
+  /** `whileStopped` runs between the stop and the start, to change the files in `paseoHome`. */
+  restart(whileStopped?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -323,9 +324,10 @@ export async function startIsolatedHostDaemon(
     port,
     paseoHome,
     getPid: () => child?.pid,
-    restart: async () => {
+    restart: async (whileStopped) => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
       await stopDaemon();
+      await whileStopped?.();
       await spawnDaemon();
     },
     close: async () => {

@@ -13,7 +13,13 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import type { SidebarProjectEntry } from "@/hooks/sidebar-workspaces-view-model";
-import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "@/needs-you/model";
+import {
+  chatLabel,
+  openChatInput,
+  splitOldTodos,
+  type AnswerFor,
+  type NeedsYouChat,
+} from "@/needs-you/model";
 import { OwnerTodosSection } from "@/needs-you/owner-todos";
 import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
 import { useProjectIcons } from "@/projects/icons";
@@ -385,7 +391,7 @@ function WaitingSection({ hosts }: { hosts: readonly ProjectPageHost[] }): React
   const { t } = useTranslation();
   const { chats, todos } = useProjectWaiting(hosts);
   const answerFor = useAnswerFor();
-  const count = chats.length + todos.length;
+  const count = chats.length + splitOldTodos(todos).current.length;
   return (
     <Section label={t("projectPage.waiting")} count={count} testID="project-page-waiting">
       {count === 0 ? <Text style={styles.muted}>{t("projectPage.nothingWaiting")}</Text> : null}

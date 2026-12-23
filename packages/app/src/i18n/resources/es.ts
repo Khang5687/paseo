@@ -3566,6 +3566,8 @@ export const es: TranslationResources = {
       needsPassword: "necesita tu contraseña",
       showCommand: "Mostrar comando",
       hideCommand: "Ocultar comando",
+      older: "Anteriores ({{total}})",
+      daysOld: "hace {{total}} días",
       more: "+{{total}} más",
       waitingPill: "Esperando por ti: {{commands}}",
       waitingTitle: "Esperando por ti",
