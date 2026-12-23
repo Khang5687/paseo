@@ -340,6 +340,8 @@ its side), the street is not there at all.
 **Camera.** `wideView` in `street.js`. A street much wider than it is high looks from closer, down
 to where the first floors fill it, and centers on the shops with a project as long as all of them
 fit. The frame stops where the houses stop. With more projects it steps back until they fit.
+The rain is sized to the frame (`uLens`), so it reaches both sides in a wide window too. Check it at
+1180x330, zoomed all the way out, with the 5 hour limit over 50 %.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
