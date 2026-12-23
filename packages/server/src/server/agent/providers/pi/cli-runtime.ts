@@ -174,6 +174,11 @@ class PiCliRuntimeSession implements PiRuntimeSession {
     await this.requestStopWork({ type: "clear_queue" }, canRetire);
   }
 
+  async withdrawSteers(): Promise<boolean> {
+    const cleared = (await this.request({ type: "clear_queue" })) as { steering?: string[] } | null;
+    return (cleared?.steering?.length ?? 0) > 0;
+  }
+
   async compact(customInstructions?: string): Promise<void> {
     await this.waitForCompletion({
       type: "compact",

@@ -4,6 +4,7 @@ import path from "path";
 import fs from "fs";
 import { transformSync } from "@babel/core";
 import { build } from "esbuild";
+import { propertyTests } from "../../vitest.property-tests";
 
 // Set this before Vite resolves dependencies and Vitest starts its workers.
 Object.assign(process.env, { NODE_ENV: "test" });
@@ -31,6 +32,7 @@ function lucideIconStub(file) {
 export default defineConfig({
   ...(process.env.PASEO_VITEST_CACHE_DIR ? { cacheDir: process.env.PASEO_VITEST_CACHE_DIR } : {}),
   plugins: [
+    propertyTests(),
     {
       name: "lucide-icon-stubs",
       enforce: "pre",
@@ -313,6 +315,7 @@ export default defineConfig({
       "react-freeze",
       "@testing-library/dom",
       "@gorhom/portal",
+      "fast-check",
       "fast-deep-equal",
       "zustand",
       "zustand/middleware",

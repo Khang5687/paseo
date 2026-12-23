@@ -11,7 +11,7 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/by-the-way.md](by-the-way.md)                       | By the way: side questions to a forked copy of a working chat, topics, the 3-copy limit, Send to chat, Make it a chat          |
 | [docs/questions.md](questions.md)                         | ❓ questions in agent replies: how the daemon finds them, what answers one, the needs_input rule                               |
 | [docs/needs-you.md](needs-you.md)                         | Needs you: the page of every chat waiting on you, one Send for many chats, the purple count and its plugin items               |
-| [docs/owner-todos.md](owner-todos.md)                     | Your to-dos on Needs you: which `Left to do` items count, Run on their commands, Done that tells the chat                      |
+| [docs/owner-todos.md](owner-todos.md)                     | Your to-dos on Needs you: which `Left to do` items count, Run and Skip on their commands, Done that tells the chat             |
 | [docs/control-board.md](control-board.md)                 | Control board: the full-screen `/board` page, what SEND hides, shared half answers, Start in board mode, check route           |
 | [docs/project-page.md](project-page.md)                   | Project page: one page per project, how it opens, where each part reads from, check route                                      |
 | [docs/save-before-archive.md](save-before-archive.md)     | Save before archive: the "save it first?" box, the host-side save and its 10-minute wait, "Not saved", check route             |

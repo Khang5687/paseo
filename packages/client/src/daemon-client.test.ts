@@ -718,8 +718,8 @@ class FakeDaemon {
     this.daemonAnswersPingsAfter("fast");
   }
 
-  receiveChunk(start: boolean): void {
-    const frame = new Uint8Array(1024 * 1024 + 4);
+  receiveChunk(start: boolean, bytes = 1024 * 1024): void {
+    const frame = new Uint8Array(bytes + 4);
     frame.set([0x31, 1, 0, start ? 1 : 0]);
     frame.fill(32, 4);
     this.onMessage(frame);
@@ -1347,6 +1347,7 @@ test("advertises client capabilities in hello", async () => {
       explicit_event_subscriptions: true,
       owned_subscriptions: true,
       binary_chunking_v1: true,
+      background_output: true,
       compact_provider_snapshots: true,
       custom_mode_icons: true,
       project_updates: true,
@@ -3973,6 +3974,31 @@ test("tears down and reports a liveness timeout after the daemon goes silent for
   });
   expect(session.teardownCount()).toBe(1);
 });
+
+// The pong waits behind the message, so only whole frames show that the link is alive.
+test.each([
+  { frameKb: 64, closes: [] },
+  { frameKb: 512, closes: [{ code: 1001, reason: "Liveness check timed out" }] },
+])(
+  "a big message at 10 KB/s in frames of $frameKb KB leaves closes: $closes",
+  async ({ frameKb, closes }) => {
+    useHeartbeatClock();
+    const daemon = new FakeDaemon();
+    daemon.daemonGoesSilent();
+    const { client } = connectThroughReplacements("slow-frames", [daemon], {
+      reconnect: { enabled: false },
+    });
+    const connection = client.connect();
+    daemon.openConnection();
+    await connection;
+    for (let receivedKb = 0; receivedKb < 1024; receivedKb += frameKb) {
+      await vi.advanceTimersByTimeAsync((frameKb / 10) * 1000);
+      if (daemon.closesFromClient().length > 0) break;
+      daemon.receiveChunk(receivedKb === 0, frameKb * 1024);
+    }
+    expect(daemon.closesFromClient()).toEqual(closes);
+  },
+);
 
 // A socket behind a slow uplink: sent bytes queue in bufferedAmount and leave at the link's
 // rate. The daemon answers a ping only once the bytes queued ahead of it have left.

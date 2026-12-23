@@ -3,6 +3,7 @@
 // under bash with fakes for the macOS tools it calls before it reaches the build host.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
@@ -76,8 +77,8 @@ function pushSecondCommit(ctx) {
   return git(ctx.seed, "rev-parse", "HEAD");
 }
 
-function runInstall(ctx) {
-  return spawnSync("bash", [path.join(ctx.main, "scripts", "fork-update.sh"), "--install"], {
+function runInstall(ctx, mode = "--install") {
+  return spawnSync("bash", [path.join(ctx.main, "scripts", "fork-update.sh"), mode], {
     // Outside any repository: the script finds its checkout from its own path.
     cwd: ctx.root,
     encoding: "utf8",
@@ -150,6 +151,60 @@ test("an install runs from its own checkout when the main checkout is dirty, off
   } finally {
     rmSync(ctx.root, { recursive: true, force: true });
   }
+});
+
+// A build host with one build of main. curl (with `curlStatus`) and scp write the tarball and log
+// their arguments; the tarball is no archive, so the run stops at tar, after the download's checks.
+function runDownload(mode, curlStatus) {
+  const ctx = setup();
+  try {
+    const sha = git(ctx.main, "rev-parse", "HEAD");
+    const record = {
+      sha,
+      dirty: false,
+      version: "1.0.0",
+      builtAt: "2026-01-01T00:00:00.000Z",
+      tarball: "Paseo-mac-arm64.tgz",
+      sha256: createHash("sha256").update("app").digest("hex"),
+    };
+    const recordFile = path.join(ctx.root, "record.json");
+    const log = path.join(ctx.root, "downloads.log");
+    writeFileSync(recordFile, JSON.stringify(record));
+    writeFileSync(log, "");
+    writeExecutable(ctx.bin + "/ssh", "echo /builds/build-1/Paseo-mac-arm64.json");
+    writeExecutable(
+      ctx.bin + "/scp",
+      `dest="\${!#}"\nif [[ $dest == *.json ]]; then cp ${recordFile} "$dest"; exit; fi\necho "scp $*" >> ${log}\nprintf app > "$dest"`,
+    );
+    writeExecutable(
+      ctx.bin + "/curl",
+      `echo "curl $*" >> ${log}\nwhile [[ $1 != -o ]]; do shift; done\n[[ ${curlStatus} == 0 ]] && printf app > "$2"\nexit ${curlStatus}`,
+    );
+    const result = runInstall(ctx, mode);
+    assert.match(result.stderr, /\[fork-update\] download: \d+s/);
+    assert.doesNotMatch(result.stderr, /Download is corrupt/);
+    return readFileSync(log, "utf8").trim().split("\n");
+  } finally {
+    rmSync(ctx.root, { recursive: true, force: true });
+  }
+}
+
+test("the background download leaves the build host's link to the chats", () => {
+  const calls = runDownload("--prefetch", 0);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^curl .*--limit-rate 1M .*\/mac-updates\/Paseo-mac-arm64-build-1\.tgz$/);
+});
+
+test("without the file on GitHub the background download is a slow copy from the build host", () => {
+  const calls = runDownload("--prefetch", 22);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /^scp -q -l 1200 buildhost:\/builds\/build-1\/Paseo-mac-arm64\.tgz /);
+});
+
+test("an install the owner waits for copies from the build host at full speed", () => {
+  const calls = runDownload("--install", 0);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^scp -q buildhost:\/builds\/build-1\/Paseo-mac-arm64\.tgz /);
 });
 
 test("the first install creates the install checkout at origin/main", () => {

@@ -24,6 +24,10 @@ function readTrimmedEnv(key) {
   return trimmed.length > 0 ? trimmed : undefined;
 }
 
+// Fork-only: the build host puts new JavaScript into the iPhone app that GitHub built without
+// ./.secrets (scripts/fork-ios-ipa.mjs), so its app.config must come out as if they were not there.
+const ignoreSecrets = process.env.PASEO_IGNORE_SECRETS === "1";
+
 function resolveSecretFile(params) {
   const fromEnv = readTrimmedEnv(params.envKey);
   if (fromEnv) {
@@ -31,7 +35,7 @@ function resolveSecretFile(params) {
   }
 
   const fallbackAbsolutePath = path.resolve(__dirname, params.fallbackRelativePath);
-  if (fs.existsSync(fallbackAbsolutePath)) {
+  if (!ignoreSecrets && fs.existsSync(fallbackAbsolutePath)) {
     return params.fallbackRelativePath;
   }
 
@@ -131,7 +135,7 @@ function resolveVariant(appVariant, isAndroidNightly) {
 // desktop app's bundle, built with PASEO_WEB_PLATFORM set) never uses push tokens, and would
 // inline the ids into its JS.
 const forkEasProject = (() => {
-  if (process.env.PASEO_WEB_PLATFORM) return null;
+  if (process.env.PASEO_WEB_PLATFORM || ignoreSecrets) return null;
   const file = path.resolve(__dirname, "./.secrets/eas.json");
   if (!fs.existsSync(file)) return null;
   const parsed = JSON.parse(fs.readFileSync(file, "utf8"));

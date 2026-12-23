@@ -12,6 +12,10 @@ function describeSendError(error: unknown, failedToSendMessage: string | undefin
       ? i18n.t("composer.errors.sendConnectionLost")
       : i18n.t("composer.errors.notSentHostReconnecting");
   }
+  // The host's answer to a repeated send whose first try it cannot account for.
+  if (error instanceof Error && error.message === "agent_request_outcome_unknown") {
+    return i18n.t("composer.errors.sendConnectionLost");
+  }
   if (error instanceof Error) return error.message;
   return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");
 }

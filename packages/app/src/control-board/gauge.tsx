@@ -9,7 +9,7 @@ import type { UsageReportEntry } from "@/usage/types";
 import { BOARD } from "./board-colors";
 import { pickBoardGauges, type BoardGauge, type GaugeTone } from "./gauges";
 import { Engraved } from "./parts";
-import { useNow } from "./use-now";
+import { MINUTE_MS, useNow } from "./use-now";
 
 // The plan-limit gauges (docs/control-board.md): twenty segments in a recessed window, tick
 // marks every quarter with the amber and red zones under them, and the percent and reset time.
@@ -80,7 +80,7 @@ export function SegmentGauge({
   large?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const now = useNow();
+  const now = useNow(MINUTE_MS);
   const lit = Math.round(gauge.usedPct / (100 / SEGMENTS));
   const percent = Math.round(gauge.usedPct);
   const reset = formatResetTime(gauge.resetsAt, now);

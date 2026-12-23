@@ -162,10 +162,22 @@ export interface MenuSurfaceProps {
 }
 
 /**
+ * A menu's content. Every sidebar row has a menu and few are ever opened, so nothing below is
+ * built until the first open: a closed surface would run again each time its panel is hidden or
+ * shown. After that it stays, for its closing animation.
+ */
+export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+  const { open } = useMenuContext("MenuSurface");
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  return used ? <UsedMenuSurface {...props} /> : null;
+}
+
+/**
  * The open menu. Reads its presentation from the menu root and renders either an anchored
  * popover (plus one flyout per open submenu) or a bottom sheet showing one page at a time.
  */
-export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+function UsedMenuSurface(props: MenuSurfaceProps): ReactElement | null {
   const { presentation, open, setOpen, path, prunePages } = useMenuContext("MenuSurface");
   const active = useRetainedPanelActive();
   const isSheet = presentation === "sheet";

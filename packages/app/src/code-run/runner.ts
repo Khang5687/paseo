@@ -176,6 +176,7 @@ export function observeCodeRun(input: {
       const result = await client.captureTerminal(record.terminalId, {
         start: -CAPTURE_LINES,
         stripAnsi: true,
+        joinWrapped: true,
       });
       if (disposed) return;
       // A live terminal always has at least its screen rows; none means it is gone.
