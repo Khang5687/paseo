@@ -485,6 +485,15 @@ function AppShellLayoutProvider({
   );
 }
 
+function useAfterStart(): boolean {
+  const [isAfter, setIsAfter] = useState(isWeb);
+  useEffect(() => {
+    const timer = setTimeout(() => setIsAfter(true), 8000);
+    return () => clearTimeout(timer);
+  }, []);
+  return isAfter;
+}
+
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
   const daemons = useHosts();
   const { settings, updateSettings } = useAppSettings();
@@ -515,6 +524,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const isWorkspaceFocusModeEnabled = isWorkspaceRoute && isFocusModeEnabled;
   const chromeEnabled = chromeEnabledOverride ?? daemons.length > 0;
   const hasMountedSidebar = useLatchedBoolean(chromeEnabled);
+  const isAfterStart = useAfterStart();
   const toggleAgentList = layout.canDockLeading ? toggleDesktopAgentList : toggleMobileAgentList;
   // TODO: stop matching pathname here as a branch. `chromeEnabled` should not
   // conflate workspace/project-specific chrome (sidebar, mobile gesture) with
@@ -543,7 +553,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
   const sidebarChrome = (
     <SidebarChrome
-      mounted={hasMountedSidebar}
+      mounted={hasMountedSidebar && isAfterStart}
       presentation={sidebarPresentation}
       keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     />
@@ -598,6 +608,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <DesktopWindowControls />
         <FloatingPanelPortalHost />
       </AppearanceStyleBoundary>
+      {isAfterStart ? (
       <AppearanceStyleBoundary>
         <DownloadBar />
         <RosettaCalloutSource />
@@ -636,6 +647,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
         <QuitConfirmToast />
         <QuittingOverlay />
       </AppearanceStyleBoundary>
+      ) : null}
       {/* Setup changes the theme while it is open, so it stays out of the remount above. Its
           colors are CSS variables and themed props, which update in place, and setup changes no
           font size. */}
