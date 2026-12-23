@@ -31,7 +31,7 @@ const MAX_SENDS = 3;
 // message id, so the host cannot tell it is the same message.
 const unconfirmedSends = new Map<string, UnconfirmedSend>();
 
-function contentOf(input: ConfirmedSendInput<never>): string {
+function contentOf(input: Pick<ConfirmedSendInput<unknown>, "text" | "attachments">): string {
   return JSON.stringify([input.text, input.attachments]);
 }
 
@@ -47,7 +47,7 @@ export async function sendAndConfirm<TClient>(
 ): Promise<"delivered" | "queued"> {
   const earlier = unconfirmedSends.get(input.agentId);
   unconfirmedSends.delete(input.agentId);
-  if (earlier && earlier.content === contentOf(input as ConfirmedSendInput<never>)) {
+  if (earlier && earlier.content === contentOf(input)) {
     // "queued" drops this send's own row: the host shows the message under the earlier id.
     if ((await earlier.delivery()) !== "missing") return "queued";
   }
@@ -69,7 +69,7 @@ export async function sendAndConfirm<TClient>(
     const next = sends < MAX_SENDS ? (input.resendClient?.() ?? null) : null;
     if (!next) {
       unconfirmedSends.set(input.agentId, {
-        content: contentOf(input as ConfirmedSendInput<never>),
+        content: contentOf(input),
         delivery: () => checkDelivery(clientMessageId),
       });
       throw lostAnswer;
