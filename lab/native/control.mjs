@@ -354,6 +354,14 @@ async function session(variant, count) {
         if (time > 0) return;
         writeFileSync(`${out}/${variant}-changes.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
       });
+    if (count)
+      await attempt(variant, "changes-profile", async () => {
+        await launch();
+        await sleep(6000);
+        await sampled(variant, "changes", () =>
+          ask("measure", { testID: "workspace-explorer-toggle", until: { diff: true }, count: false }),
+        );
+      });
     return;
   }
   // Real fingers: the driver's own press never sends touch events.
@@ -594,7 +602,7 @@ for (const variant of variants) {
   if (rows.length > 0)
     lines.push(
       "",
-      `changes, ${variant}, n ${rows.length}: list ${of("listed")} ms, first file ${of("first")} ms, all files ${of("committed")} ms, updates ${of("updates")}`,
+      `changes, ${variant}, n ${rows.length}: top file on screen ${of("topDrawn")} ms (in the tree ${of("top")}), first file ${of("first")} ms, all files ${of("committed")} ms, updates ${of("updates")}`,
     );
 }
 writeFileSync(`${out}/table.md`, `${lines.join("\n")}\n`);

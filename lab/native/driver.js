@@ -146,7 +146,12 @@ function diffArrived(root, until) {
   if (files !== before) until.updates = (until.updates ?? 0) + 1;
   const shown = (file) => file.hunks.length > 0 || file.status === "binary" || file.status === "too_large";
   if (!until.firstAt && shown(files[0])) until.firstAt = performance.now();
-  return files.every(shown);
+  // The header and the lines of the top file are in the same picture.
+  if (until.firstAt && until.listedAt && !until.topAt) {
+    until.topAt = performance.now();
+    void twoFrames().then(() => (until.topDrawnAt = performance.now()));
+  }
+  return Boolean(until.topAt) && files.every(shown);
 }
 function matches(root, until) {
   if (until.diff) return diffArrived(root, until);
@@ -321,6 +326,8 @@ const commands = {
       panel: until.panelAt && until.panelAt - start,
       listed: until.listedAt && until.listedAt - start,
       first: until.firstAt && until.firstAt - start,
+      top: until.topAt && until.topAt - start,
+      topDrawn: until.topDrawnAt && until.topDrawnAt - start,
       updates: until.updates,
       committed: committed - start,
       drawn: drawn - start,
