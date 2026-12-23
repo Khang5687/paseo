@@ -24,7 +24,7 @@
 //                      hand (see below)
 //
 // Before it resets the sync worktree, fork-sync looks for work it did not make there: commits on
-// neither the base nor upstream beyond the HEAD fork-sync itself last left (recorded in
+// neither the base nor upstream beyond the HEAD fork-sync itself last made (recorded in
 // ~/.paseo-fork-sync/own-head.json), and uncommitted changes to tracked files. It refuses with
 // exit 3 instead of wiping them; finish that work with --apply --resume, or pass --discard-local.
 //
@@ -120,12 +120,14 @@ try {
 }
 process.on("exit", () => unlinkSync(lockPath));
 
-// The HEAD fork-sync last left in the sync worktree: base, or a merge it made (checks failed,
-// --no-check, a resumed merge). The next run may reset that; anything beyond it was made by hand.
+// The HEAD fork-sync itself last made in the sync worktree: base, or its own clean merge. The next
+// run may reset that; anything beyond it was made by hand, also after a --resume run checked it.
 const ownHeadPath = path.join(reportDir, "own-head.json");
-// Set once the worktree's state is this run's own (after the reset, or a resume the person asked
-// for), so a refusal never records someone else's HEAD as fork-sync's.
-let ownsWorktree = false;
+
+function recordOwnHead() {
+  const head = git(["rev-parse", "HEAD"], { cwd: worktree }).out;
+  writeFileSync(ownHeadPath, `${JSON.stringify({ worktree, head })}\n`);
+}
 
 function readOwnHead() {
   if (!existsSync(ownHeadPath)) return null;
@@ -179,10 +181,6 @@ function handWorkReport({ dirty, commits }) {
 }
 
 function finish(code, sections) {
-  if (ownsWorktree) {
-    const head = git(["rev-parse", "HEAD"], { cwd: worktree, allowFail: true });
-    if (head.ok) writeFileSync(ownHeadPath, `${JSON.stringify({ worktree, head: head.out })}\n`);
-  }
   const stamp = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const timing = `## Timing\n\n${timer.table()}`;
   const report = `# Fork sync ${stamp}\n\n${[...sections, timing].join("\n\n")}\n`;
@@ -221,7 +219,6 @@ if (args.resume) {
   ) {
     finish(2, [`${worktree} does not contain ${args.upstream}; nothing to resume.`]);
   }
-  ownsWorktree = true;
 } else {
   if (merging) {
     finish(2, [
@@ -239,7 +236,7 @@ if (args.resume) {
   git(["checkout", "--quiet", "-B", "fork-sync", base], { cwd: worktree });
   git(["reset", "--quiet", "--hard", base], { cwd: worktree });
   git(["clean", "--quiet", "-fd"], { cwd: worktree });
-  ownsWorktree = true;
+  recordOwnHead();
 }
 
 const incoming = Number(
@@ -367,6 +364,7 @@ if (!args.resume) {
     if (!args.apply) git(["merge", "--abort"], { cwd: worktree });
     finish(2, [header, conflictSection, riskSection]);
   }
+  recordOwnHead();
 }
 timer.record("attribute + merge", (Date.now() - attributionStarted) / 1000);
 
