@@ -265,5 +265,8 @@ window.addEventListener("message", (event) => {
   if (event.source === window.parent && window.parent !== window) receive(event.data);
 });
 document.addEventListener("visibilitychange", applyVisible);
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") sendToHost({ type: "escape" });
+});
 
 sendToHost({ type: "bridgeReady" });

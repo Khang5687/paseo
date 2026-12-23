@@ -2673,11 +2673,34 @@ void main(){
   // wide: all three shops when the frame is wide enough, the middle shop and its neighbours' edges when it is tall
   // a low strip shows the shop fronts and the people in them, not the whole city as small as ants:
   // from the pavement to just over the neon words, whose tops are at 5.5
+  // a frame much wider than it is high comes closer, down to where the first floors fill it, as long as every shop
+  // that has a project stays in: from further off, few projects left its sides to shut houses and an empty lot
+  const mine = SHOPS.filter((S) => S.word),
+    mineL = mine.length ? mine[0].cx - mine[0].w / 2 : -15,
+    mineR = mine.length ? mine[mine.length - 1].cx + mine[mine.length - 1].w / 2 : 16.5,
+    ROW_L = STREET.closed[0].cx - STREET.closed[0].w / 2; // left of this there are no houses
   function wideView() {
     const a = DW / DH,
-      k = ss(a, 0.6, 1.05);
-    if (cssH < STRIP) return { x: a > 5 ? 0.75 : 0, y: 2.95, d: fit(3, 3.2), p: 0.02 };
-    return { x: 0.75 * k, y: 7.4, d: Math.min(fit(5.8 + 11.7 * k, 9.4), 80), p: -0.04 };
+      k = ss(a, 0.6, 1.05),
+      tv = Math.tan((camera.fov * Math.PI) / 360),
+      half = (mineR - mineL) / 2,
+      row = ((X_END - ROW_L) / 2 - 1.3) / a, // at this height the houses just fill the frame's width
+      low = cssH < STRIP;
+    let d = low
+      ? fit(3, Math.min(3.2, Math.max(2.8, row)))
+      : Math.min(fit(5.8 + 11.7 * k, 9.4), 80);
+    if (!low) d = Math.min(d, fit(Math.max(17.5, half + 1.5), Math.min(6, Math.max(4.5, row))));
+    const hw = d * tv * a,
+      // in the middle of his shops when they fit, else where the street starts
+      start = low ? 0 : 0.75 * k,
+      x = half <= hw * 1.15 ? (mineL + mineR) / 2 : start,
+      y = low ? 2.95 : 7.4 - Math.max(0, 9.4 - d * tv);
+    return {
+      x: Math.max(x, Math.min(ROW_L + hw, (ROW_L + X_END) / 2)),
+      y,
+      d,
+      p: low ? 0.02 : -0.04,
+    };
   }
   const wideAt = (i) => ({ ...wide, x: i < 3 && cssH >= STRIP ? wide.x : SHOPS[i].cx });
   function shopView(i) {
