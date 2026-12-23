@@ -168,6 +168,12 @@ test.describe("a chat that waits on commands, iPad", () => {
 
   test("says what each command is for, ticks what ran, and skips", async ({ page }) => {
     test.setTimeout(120_000);
+    await page.addInitScript(() =>
+      localStorage.setItem(
+        "@paseo:app-settings",
+        JSON.stringify({ theme: "light", chatDisplay: "full" }),
+      ),
+    );
     await withWaitingChats(async ({ steps, one, wordless }) => {
       await openBoard(page, steps);
       const card = await focusChat(page, steps, false);
@@ -189,7 +195,26 @@ test.describe("a chat that waits on commands, iPad", () => {
       await single.getByRole("button", { name: "Skip C3", exact: true }).click();
       const reason = single.getByRole("button", { name: "bạn chọn cách 1", exact: true });
       await expect(reason).toBeInViewport({ ratio: 1 });
+      // Dark in a light app theme, also after the field, which redraws alone, took the focus.
+      const panel = single.getByTestId("board-big-skip-panel");
+      const words = panel.getByTestId("board-big-skip-panel-text");
+      await words.fill("later");
+      await expect(panel).toHaveCSS("background-color", "rgb(18, 18, 22)");
+      await expect(panel.getByTestId("board-big-skip-panel-text-container")).toHaveCSS(
+        "background-color",
+        "rgb(12, 12, 15)",
+      );
+      await expect(words).toHaveCSS("color", "rgb(236, 236, 241)");
+      await expect(reason).toHaveCSS("background-color", "rgb(36, 36, 43)");
+      await words.fill("");
+      // One key says Skip, and the key that opened the panel closes it.
+      await expect(single.getByRole("button", { name: /^Skip/ })).toHaveCount(1);
+      await expect(single.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
       await shoot(page, "skip");
+      await single.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(panel).toHaveCount(0);
+      await expect(single.getByTestId("board-big-run-C3")).toBeVisible();
+      await single.getByRole("button", { name: "Skip C3", exact: true }).click();
       await reason.click();
       await expect(page.getByTestId("board-todos")).not.toContainText("chọn cách 1", {
         timeout: 30_000,
@@ -202,7 +227,9 @@ test.describe("a chat that waits on commands, iPad", () => {
       await silent.getByTestId("board-big-explain-C7").click();
       await expect(page.getByTestId("board-chat-side")).toBeVisible({ timeout: 30_000 });
       await page.getByRole("button", { name: "Show command", exact: true }).click();
-      await expect(page.getByTestId("board-big-code-C7")).toHaveText("echo mystery");
+      const code = page.getByTestId("board-big-code-C7");
+      await expect(code).toHaveText("echo mystery");
+      await expect(code).toHaveCSS("background-color", "rgb(8, 8, 10)");
       await shoot(page, "wordless-beside-chat");
     });
   });

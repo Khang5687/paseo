@@ -16,12 +16,13 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import type { CommandStep } from "@/needs-you/command-steps";
 import { chatLabel } from "@/needs-you/model";
 import { daysSinceListed, TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
-import { TodoSkipPanel, useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
+import { useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved, HostChip, Lamp, Panel } from "./parts";
+import { BoardSkipPanel } from "./skip-panel";
 import { commandPreview, type BoardTodo } from "./todos";
 
 // The To do block on the rail and the run it opens in the big area (docs/control-board.md).
@@ -85,7 +86,7 @@ export function DoneKey({
   );
 }
 
-/** Opens and closes the shared "Skip C4?" panel; nothing on an item that cannot be skipped. */
+/** Opens the "Skip C4?" panel, then cancels it; nothing on an item that cannot be skipped. */
 export function SkipKey({
   skip,
   style,
@@ -99,13 +100,15 @@ export function SkipKey({
   if (!skip.available) return null;
   return (
     <Key
-      label={t("needsYou.todos.skip")}
+      label={t(skip.open ? "common.actions.cancel" : "needsYou.todos.skip")}
       small
       tone={skip.disabled ? "dark" : "plain"}
       disabled={skip.disabled}
       onPress={skip.toggle}
       style={style}
-      accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+      accessibilityLabel={
+        skip.open ? undefined : t("needsYou.todos.skipLabel", { commands: skip.labels })
+      }
       testID={testID}
     />
   );
@@ -173,6 +176,7 @@ function TodoRow({
 }): ReactElement {
   const { t } = useTranslation();
   const skip = useTodoSkip(todo.row);
+  const skipping = skip.available && skip.open;
   const panel = useRef<View>(null);
   const revealPanel = useCallback(() => {
     if (panel.current) reveal(panel.current);
@@ -208,17 +212,18 @@ function TodoRow({
             style={styles.rowKey}
             testID={`board-todo-skip-${todo.row.todo.id}`}
           />
-          <DoneKey
-            todo={todo}
-            style={styles.rowKey}
-            testID={`board-todo-done-${todo.row.todo.id}`}
-          />
+          {skipping ? null : (
+            <DoneKey
+              todo={todo}
+              style={styles.rowKey}
+              testID={`board-todo-done-${todo.row.todo.id}`}
+            />
+          )}
         </View>
       </View>
-      {skip.available && skip.open ? (
-        // In the app's own theme, for the same reason as the Run card in TodoRunView.
+      {skipping ? (
         <View ref={panel} onLayout={revealPanel} collapsable={false}>
-          <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+          <BoardSkipPanel skip={skip} testID="board-todo-skip-panel" />
         </View>
       ) : null}
     </View>

@@ -185,7 +185,8 @@ password", then Skip and Done. A C-number alone says nothing, so it is only in t
   quiet. With the chat already beside the card it is Show command. The board does this also for asks
   older than titles, where Needs you lights Run: here he decides without the chat in sight.
 - **A step that ran** shows a tick, and one whose last run failed shows Run again.
-- **Skip opens in place of the steps**, so its reasons are in sight on a short card.
+- **Skip opens in place of the steps**, so its reasons are in sight on a short card. While it is
+  open the Skip key reads Cancel and Done is gone, in the To do block too.
 
 Run opens the same Run card as To do. The running script on the strip is a key: it
 opens the script's log in the big area (progress, start time, summary, log path and the last
@@ -425,10 +426,10 @@ from it.
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card and Skip panel do not: on web
-  a scoped theme reaches only what renders together with it, and part of them re-renders alone (the
-  card as its output streams, the panel's field on focus), so that part would fall back to the app
-  theme. They show in the app's own theme.
+  text field) sit inside `ScopedTheme name="dark"`. That does not work on
+  web for what re-renders alone: a scoped theme reaches only what renders together with it, and the
+  rest falls back to the app theme. So the Skip panel is drawn from the palette (`skip-panel.tsx`),
+  and the to-do Run card shows in the app's own theme.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 

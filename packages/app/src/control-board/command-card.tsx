@@ -5,10 +5,11 @@ import { useTranslation } from "react-i18next";
 import type { CodeRunScope } from "@/code-run/scope";
 import type { CommandStep } from "@/needs-you/command-steps";
 import { useTodoRunScope } from "@/needs-you/owner-todos";
-import { TodoSkipPanel, useTodoSkip } from "@/needs-you/skip-todo";
+import { useTodoSkip } from "@/needs-you/skip-todo";
 import { StepCode, StepMark, StepMeta, StepTitle } from "@/needs-you/todo-step";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
+import { BoardSkipPanel } from "./skip-panel";
 import { DoneKey, FailedLine, SkipKey, type TodoRunFocus } from "./todo-block";
 import { commandPreview, type BigTodo } from "./todos";
 
@@ -30,6 +31,7 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
   const { phone } = card;
   const scope = useTodoRunScope(row);
   const skip = useTodoSkip(row);
+  const skipping = skip.available && skip.open;
   return (
     <View
       style={[styles.card, phone ? styles.cardPhone : null]}
@@ -37,10 +39,9 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
     >
       <Text style={[styles.sentence, phone ? styles.sentencePhone : null]}>{row.todo.text}</Text>
       <FailedLine todo={todo} />
-      {skip.available && skip.open ? (
-        // In place of the steps, so it opens in sight and not under the card. In the app's own
-        // theme, like the Run card in TodoRunView.
-        <TodoSkipPanel skip={skip} testID="board-big-skip-panel" />
+      {skipping ? (
+        // In place of the steps, so it opens in sight and not under the card.
+        <BoardSkipPanel skip={skip} testID="board-big-skip-panel" />
       ) : (
         steps.map((step, index) => (
           <CardStep
@@ -56,7 +57,7 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
       )}
       <View style={styles.keys}>
         <SkipKey skip={skip} testID={`board-big-skip-${row.todo.id}`} />
-        <DoneKey todo={todo} testID={`board-big-done-${row.todo.id}`} />
+        {skipping ? null : <DoneKey todo={todo} testID={`board-big-done-${row.todo.id}`} />}
       </View>
     </View>
   );
@@ -111,7 +112,9 @@ function CardStep({
   }
   return (
     <View ref={lit ? ask : null} style={styles.step} collapsable={false}>
-      {number === null ? null : <StepMark number={number} ran={step.ran} style={styles.number} />}
+      {number === null ? null : (
+        <StepMark number={number} ran={step.ran} style={styles.number} checkColor={BOARD.green} />
+      )}
       <View style={styles.stepMain}>
         <View style={styles.stepRow}>
           <View style={styles.stepText}>
@@ -147,7 +150,9 @@ function CardStep({
             ) : null}
           </View>
         </View>
-        {showsCode ? <StepCode code={code} testID={`board-big-code-${label}`} /> : null}
+        {showsCode ? (
+          <StepCode code={code} style={styles.shownCode} testID={`board-big-code-${label}`} />
+        ) : null}
       </View>
     </View>
   );
@@ -222,6 +227,10 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.tagText,
     fontFamily: theme.fontFamily.mono,
     fontSize: 13,
+  },
+  shownCode: {
+    backgroundColor: BOARD.window,
+    color: BOARD.text,
   },
   keys: {
     flexDirection: "row",

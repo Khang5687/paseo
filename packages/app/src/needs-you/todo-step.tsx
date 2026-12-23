@@ -72,10 +72,12 @@ export function StepMark({
   number,
   ran,
   style,
+  checkColor,
 }: {
   number: number;
   ran: boolean;
   style?: StyleProp<TextStyle>;
+  checkColor?: string;
 }): ReactElement {
   const { t } = useTranslation();
   if (!ran) return <Text style={[styles.mark, styles.number, style]}>{`${number}.`}</Text>;
@@ -86,15 +88,23 @@ export function StepMark({
       accessibilityRole="image"
       accessibilityLabel={t("needsYou.todos.done")}
     >
-      <RanCheck size={16} />
+      {checkColor ? <Check size={16} color={checkColor} /> : <RanCheck size={16} />}
     </View>
   );
 }
 
 /** The command itself, to read before he decides. */
-export function StepCode({ code, testID }: { code: string; testID: string }): ReactElement {
+export function StepCode({
+  code,
+  style,
+  testID,
+}: {
+  code: string;
+  style?: StyleProp<TextStyle>;
+  testID: string;
+}): ReactElement {
   return (
-    <Text style={styles.code} selectable testID={testID}>
+    <Text style={[styles.code, style]} selectable testID={testID}>
       {code}
     </Text>
   );
