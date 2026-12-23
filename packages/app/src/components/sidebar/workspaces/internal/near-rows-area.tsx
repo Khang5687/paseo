@@ -14,11 +14,13 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { subscribeNativeUserActivity } from "@/hooks/native-user-activity";
 import { SettledPanelContext } from "@/mobile-panels/settled-panel";
 import type { MobilePanelSelection } from "@/stores/panel-store";
 import { ROW_HEIGHTS } from "@/styles/density";
 import { createNearRows, shownRowKeys } from "./near-rows";
-import { NearRowsContext, useBuildRestLater, whenIdle } from "./near-rows-context";
+import { NearRowsContext, REST_DELAY_MS, useBuildRestLater, whenIdle } from "./near-rows-context";
 import type { SidebarSection } from "./types";
 
 /** A finger that moved less than this, in points, may still be a tap. */
@@ -61,6 +63,16 @@ export function NearRowsArea({ sections, style, children }: NearRowsAreaProps) {
     buildWhenOpen(settledPanel.getState());
     return settledPanel.subscribe(buildWhenOpen);
   }, [buildRestIn, settledPanel]);
+
+  // While he types or scrolls a chat, the steps would hold up his letters and frames. An open list
+  // needs its rows, and beside a wide screen the list is always open.
+  const isDrawer = useIsCompactFormFactor();
+  useEffect(() => {
+    if (!isDrawer) return;
+    return subscribeNativeUserActivity(() => {
+      if (settledPanel.getState().target !== "agent-list") buildRestIn(REST_DELAY_MS);
+    });
+  }, [buildRestIn, isDrawer, settledPanel]);
 
   const fingerStart = useRef(0);
   const handleTouchStart = useCallback(

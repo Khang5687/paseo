@@ -23,7 +23,7 @@ export function whenIdle(step: () => void): () => void {
 }
 
 /** This long after an app start or a tap on a chat, the chat is on screen, on a slow phone too. */
-const REST_DELAY_MS = 10_000;
+export const REST_DELAY_MS = 10_000;
 
 /**
  * Builds the rest of the rows once the app is up. Sooner, each small step would cut in between the
