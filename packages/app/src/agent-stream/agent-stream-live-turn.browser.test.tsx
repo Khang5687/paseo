@@ -26,6 +26,7 @@ import {
   type ComposerSendClient,
   type MessageSubmissionWriter,
 } from "@/composer/actions";
+import { getHostRuntimeStore, type HostRuntimeSnapshot } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
@@ -300,7 +301,7 @@ describe("AgentStreamView flat live turn", () => {
     useSessionStore.getState().setAgentStreamState("host-a", agentId, { tail: items, head: [] });
     try {
       mountStream(<AgentStreamView {...baseProps(agentId, items, [], false)} />);
-      const failure = page.getByRole("alert");
+      const failure = page.getByRole("status").filter({ hasText: "The agent stopped" });
       await expect
         .element(failure)
         .toHaveTextContent("The agent stopped: You've hit your usage limit");
@@ -1282,6 +1283,10 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
 
   it("passes the resolved absolute directory path when opening an inline directory link", async () => {
     const onOpenWorkspaceDirectory = vi.fn();
+    // A folder is told from a file by asking the host.
+    const connection = vi
+      .spyOn(getHostRuntimeStore(), "getSnapshot")
+      .mockReturnValue({ connectionStatus: "online" } as HostRuntimeSnapshot);
     useSessionStore.getState().clearSession("host-a");
     useSessionStore.getState().initializeSession("host-a", {
       listDirectory: async (_cwd: string, path: string) => ({ path, entries: [] }),
@@ -1309,6 +1314,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         expect(onOpenWorkspaceDirectory).toHaveBeenCalledWith("/repo/app/src");
       });
     } finally {
+      connection.mockRestore();
       useSessionStore.getState().clearSession("host-a");
     }
   });

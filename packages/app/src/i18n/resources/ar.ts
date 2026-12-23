@@ -3825,7 +3825,7 @@ export const ar: TranslationResources = {
     showMore: "عرض المزيد",
     showLess: "عرض أقل",
     messages: {
-      one: "رسالة واحدة",
+      one: "{{count}} رسالة",
       other: "{{count}} رسائل",
     },
   },

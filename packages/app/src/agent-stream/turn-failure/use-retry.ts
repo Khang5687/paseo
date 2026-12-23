@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useTranslation } from "react-i18next";
 import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
 import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
@@ -24,10 +25,12 @@ interface RetryTarget {
   failureId: string;
 }
 
-async function sendAgain(target: RetryTarget, message: UserMessageItem): Promise<void> {
+async function sendAgain(
+  client: DaemonClient,
+  target: RetryTarget,
+  message: UserMessageItem,
+): Promise<void> {
   const { serverId, agentId } = target;
-  const client = getHostRuntimeStore().getClient(serverId);
-  if (!client) throw new Error("Host is not connected");
   const images = await Promise.all(
     (message.images ?? []).map((image) => acquireUserMessageImage({ image, client, serverId })),
   );
@@ -67,9 +70,14 @@ export function useTurnRetry(target: RetryTarget): {
   });
   const retry = useCallback(async () => {
     if (!message) return;
+    const client = getHostRuntimeStore().getClient(serverId);
+    if (!client) {
+      toast.error(t("agentStream.failure.retryFailed"));
+      return;
+    }
     setIsSending(true);
     try {
-      await sendAgain({ serverId, agentId, failureId }, message);
+      await sendAgain(client, { serverId, agentId, failureId }, message);
     } catch {
       toast.error(t("agentStream.failure.retryFailed"));
     } finally {
