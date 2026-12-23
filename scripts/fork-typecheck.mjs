@@ -244,8 +244,13 @@ class Checker {
       .digest("hex");
     this.bin = path.join(root, "node_modules/.bin");
     // The compiler itself: the script in .bin only finds it, and takes a Node start to do so.
-    const native = `node_modules/@typescript/native-preview-${process.platform}-${process.arch}`;
-    this.tsgo = [path.join(root, native, "lib/tsgo"), path.join(this.bin, "tsgo")].find(existsSync);
+    // A branch cut from upstream may still have the preview.
+    const platform = `${process.platform}-${process.arch}`;
+    this.tsgo = [
+      path.join(root, `node_modules/@typescript/typescript-${platform}/lib/tsc`),
+      path.join(root, `node_modules/@typescript/native-preview-${platform}/lib/tsgo`),
+      path.join(this.bin, "tsgo"),
+    ].find(existsSync);
     // A worktree of a branch without this script is checked with another checkout's.
     this.scriptId = typecheckScripts(import.meta.dirname);
   }
