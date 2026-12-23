@@ -479,6 +479,8 @@ export const vi: TranslationResources = {
       stopped: "Agent đã dừng: {{reason}}",
       retry: "Thử lại",
       retryFailed: "Không gửi lại được tin nhắn",
+      showDetails: "Xem chi tiết",
+      hideDetails: "Ẩn chi tiết",
     },
     pictureNotFound: {
       named: "Không tìm thấy ảnh: {{label}}",

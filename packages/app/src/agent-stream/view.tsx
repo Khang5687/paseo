@@ -1368,7 +1368,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
     const readingPlace = useReadingPlace({
       serverId: resolvedServerId,
+      workspaceId: context.workspaceId,
       agentId,
+      active: isActive,
       epoch: timelineEpoch,
       items: findItems,
       followingEnd: turnCollapse.followingEnd,

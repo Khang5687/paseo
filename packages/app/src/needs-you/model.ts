@@ -82,7 +82,10 @@ export function questionKey(serverId: string, agentId: string, questionId: strin
   return `${serverId}:${agentId}:${questionId}`;
 }
 
-/** Where "Open chat" goes: a chat can hold several agents, so to the one that asks. */
+/**
+ * Where "Open chat" goes: a chat can hold several agents, so to the one that asks, at the end of
+ * its chat, where the question is.
+ */
 export function openChatInput(
   chat: Pick<NeedsYouChat, "serverId" | "workspaceId" | "questionGroups" | "permissions">,
 ): NavigateToWorkspaceInput {
@@ -90,6 +93,7 @@ export function openChatInput(
   return {
     serverId: chat.serverId,
     workspaceId: chat.workspaceId,
+    latest: true,
     ...(agentId ? { target: { kind: "agent", agentId } } : {}),
   };
 }

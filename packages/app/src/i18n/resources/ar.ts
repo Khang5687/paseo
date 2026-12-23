@@ -499,6 +499,8 @@ export const ar: TranslationResources = {
       stopped: "توقف الوكيل: {{reason}}",
       retry: "إعادة المحاولة",
       retryFailed: "تعذر إرسال الرسالة مرة أخرى",
+      showDetails: "عرض التفاصيل",
+      hideDetails: "إخفاء التفاصيل",
     },
     pictureNotFound: {
       named: "الصورة غير موجودة: {{label}}",

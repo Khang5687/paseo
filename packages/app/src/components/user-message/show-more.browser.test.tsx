@@ -56,21 +56,27 @@ interface Chat {
   repliesAfter: number[];
 }
 
+const at = new Date("2026-04-20T00:00:00.000Z");
 let opened = 0;
 async function openChat({ before, lines: count, repliesAfter }: Chat, width: number) {
-  const at = new Date("2026-04-20T00:00:00.000Z");
-  const items: StreamItem[] = [
-    { kind: "assistant_message", id: "a0", text: lines(before, "Old"), timestamp: at },
-    { kind: "user_message", id: "u1", text: lines(count, "Line"), timestamp: at },
-    ...repliesAfter.map((length, index): StreamItem => {
-      return {
-        kind: "assistant_message",
-        id: `a${index + 1}`,
-        text: lines(length, "New"),
-        timestamp: at,
-      };
-    }),
-  ];
+  await openItems(
+    [
+      { kind: "assistant_message", id: "a0", text: lines(before, "Old"), timestamp: at },
+      { kind: "user_message", id: "u1", text: lines(count, "Line"), timestamp: at },
+      ...repliesAfter.map((length, index): StreamItem => {
+        return {
+          kind: "assistant_message",
+          id: `a${index + 1}`,
+          text: lines(length, "New"),
+          timestamp: at,
+        };
+      }),
+    ],
+    width,
+  );
+}
+
+async function openItems(items: StreamItem[], width: number) {
   opened += 1;
   const agentId = `agent-${opened}`;
   Object.assign(container.style, { display: "flex", width: `${width}px`, height: "520px" });
@@ -152,4 +158,35 @@ it("opens a 90 line message at the end of the chat on the line he was reading", 
   const before = messageTop();
   await press("Show more");
   expect(Math.abs(messageTop() - before)).toBeLessThanOrEqual(1);
+});
+
+it("rule: Show details on a failed turn leaves its reason and the button where they were", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 60 }),
+      integer({ min: 1, max: 200 }),
+      integer({ min: 320, max: 1700 }),
+      async (before, count, width) => {
+        await openItems(
+          [
+            { kind: "assistant_message", id: "a0", text: lines(before, "Old"), timestamp: at },
+            { kind: "user_message", id: "u1", text: "Go on", timestamp: at },
+            {
+              kind: "assistant_message",
+              id: "a1",
+              text: `[System Error] The service is busy\n\n${lines(count, "at request")}`,
+              timestamp: at,
+            },
+          ],
+          width,
+        );
+        expect(container.textContent).not.toContain("at request 1");
+        const top = button("Show details")!.getBoundingClientRect().top;
+        await press("Show details");
+        expect(container.textContent).toContain(`at request ${count}`);
+        expect(Math.abs(button("Hide details")!.getBoundingClientRect().top - top)).toBeLessThan(2);
+      },
+    ),
+    { numRuns: 25 },
+  );
 });

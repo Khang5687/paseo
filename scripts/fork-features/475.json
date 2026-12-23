@@ -5,11 +5,13 @@
     "packages/app/src/agent-stream/chat-find/native.test.tsx",
     "packages/app/src/agent-stream/disclosure.browser.test.tsx",
     "packages/app/src/agent-stream/reading-place/model.test.ts",
+    "packages/app/src/agent-stream/reading-place/use-reading-place.test.tsx",
     "packages/app/src/chat-menu/layout.test.ts",
     "packages/app/src/components/user-message/show-more.browser.test.tsx"
   ],
   "e2e": [
     "packages/app/e2e/browser/agent-scroll-return.spec.ts",
-    "packages/app/e2e/browser/chat-find.spec.ts"
+    "packages/app/e2e/browser/chat-find.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts"
   ]
 }

@@ -477,6 +477,8 @@ export const en = {
       stopped: "The agent stopped: {{reason}}",
       retry: "Try again",
       retryFailed: "Could not send the message again",
+      showDetails: "Show details",
+      hideDetails: "Hide details",
     },
     pictureNotFound: {
       named: "Picture not found: {{label}}",

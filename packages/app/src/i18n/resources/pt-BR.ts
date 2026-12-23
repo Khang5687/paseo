@@ -482,6 +482,8 @@ export const ptBR: TranslationResources = {
       stopped: "O agente parou: {{reason}}",
       retry: "Tentar novamente",
       retryFailed: "Não foi possível enviar a mensagem de novo",
+      showDetails: "Mostrar detalhes",
+      hideDetails: "Ocultar detalhes",
     },
     pictureNotFound: {
       named: "Imagem não encontrada: {{label}}",

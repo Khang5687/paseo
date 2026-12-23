@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { hasMessageJump } from "@/message-search";
+import { subscribeLatest, takeLatest } from "@/navigation/open-latest";
 import { useNoteFocusStore } from "@/notes/focus-store";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
@@ -19,12 +20,16 @@ function opensElsewhere(serverId: string, agentId: string): boolean {
 }
 
 /**
- * Returns the chat to where it was being read when the app was closed. `onShown` tells it the first
- * rows are in place, and `report` the row at the top of the screen.
+ * Returns the chat to where it was being read when the app was closed. A chat opened for what came
+ * in it goes to its end instead. `onShown` tells it the first rows are in place, and `report` the
+ * row at the top of the screen.
  */
 export function useReadingPlace(input: {
   serverId: string;
+  workspaceId: string | null | undefined;
   agentId: string;
+  /** The chat is on screen, not kept behind another one. */
+  active: boolean;
   epoch: string | null;
   items: readonly StreamItem[];
   followingEnd: NearBottom;
@@ -32,7 +37,8 @@ export function useReadingPlace(input: {
   shownMessageIds: { has(messageId: string): boolean };
   revealLoadedMessage(messageId: string): boolean;
 }) {
-  const { serverId, agentId, epoch, items, followingEnd, shownMessageIds } = input;
+  const { serverId, workspaceId, agentId, active, epoch, items, followingEnd } = input;
+  const { shownMessageIds } = input;
   const latest = useRef(input);
   latest.current = input;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -61,6 +67,18 @@ export function useReadingPlace(input: {
     if (visit.isOpen || !visit.isShown || !useReadingPlaceStore.persist.hasHydrated()) return;
     visit.isOpen = visit.place.open(epoch, items);
   });
+  // Before the effect that goes back, so an opening chat never moves twice.
+  useEffect(() => {
+    if (!active) return;
+    const goToEnd = () => {
+      if (!takeLatest(serverId, workspaceId, agentId)) return;
+      visit.isOpen = visit.place.stop();
+      // An opening chat follows its end by itself.
+      if (visit.isShown) latest.current.viewportRef.current?.scrollToBottom("jump-to-bottom");
+    };
+    goToEnd();
+    return subscribeLatest(goToEnd);
+  }, [active, agentId, serverId, visit, workspaceId]);
   useEffect(goBack, [epoch, goBack, items, visit, shownMessageIds]);
   useEffect(() => useReadingPlaceStore.persist.onFinishHydration(goBack), [goBack]);
   // The list can report the row at the top before it reports that it stopped following the end.
