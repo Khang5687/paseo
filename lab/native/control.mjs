@@ -129,7 +129,8 @@ async function sampledNative(variant, part, run, thread = "mqt_v_js") {
   adb("push", `${NDK}/simpleperf/bin/android/x86_64/simpleperf`, tool);
   shell(`chmod 755 ${tool}`);
   const pid = shell(`pidof ${APP}`).trim();
-  const tid = shell(`grep -l ${thread} /proc/${pid}/task/*/comm`).trim().split("/")[4];
+  const tid =
+    thread === pid ? pid : shell(`grep -l ${thread} /proc/${pid}/task/*/comm`).trim().split("/")[4];
   const data = `/data/local/tmp/${part}.data`;
   const recording = spawn(
     "adb",
@@ -226,6 +227,60 @@ async function drawSession(variant, { measure, drawer }) {
   });
 }
 
+/** The Board and Needs you again and again in one app: from the second time on Android has its drawing programs. */
+async function againSession(variant, { measure, drawer }) {
+  for (const [part, testID, until] of [
+    ["board", "sidebar-board", "board-screen"],
+    ["needs-you", "sidebar-project-chip-needs-you", "needs-you-chat-"],
+  ]) {
+    const leave = async () => {
+      await sleep(1500);
+      shell("input keyevent BACK");
+      await sleep(2500);
+    };
+    const open = async (time) => {
+      await drawer();
+      await measure(`${part}-${time}`, { testID, until: { testID: until } });
+      await leave();
+    };
+    for (let start = 0; start < 2; start += 1)
+      await attempt(variant, part, async () => {
+        await launch();
+        await sleep(6000);
+        for (const time of ["1st", "2nd", "3rd", "4th"]) await open(time);
+        for (let film = 0; film < 3; film += 1) {
+          await drawer();
+          const recording = spawn("adb", [
+            "shell",
+            "screenrecord --time-limit 5 /sdcard/again.mp4",
+          ]);
+          const ended = new Promise((resolve) => recording.on("exit", resolve));
+          await sleep(1500);
+          await ask("press", { testID });
+          await ended;
+          adb("pull", "/sdcard/again.mp4", `${out}/${variant}-film-${part}-${Date.now()}.mp4`);
+          await leave();
+        }
+      });
+    if (!variant.startsWith("prof")) continue;
+    await attempt(variant, `${part}-profile`, async () => {
+      await drawer();
+      await sampled(variant, part, async () => {
+        await ask("press", { testID });
+        await sleep(2500);
+      });
+      await leave();
+      await drawer();
+      await sampledNative(variant, `${part}-draw`, () => ask("press", { testID }), "RenderThread");
+      await leave();
+      await drawer();
+      const main = shell(`pidof ${APP}`).trim();
+      await sampledNative(variant, `${part}-main`, () => ask("press", { testID }), main);
+      await leave();
+    });
+  }
+}
+
 async function session(variant, count) {
   if (process.env.LABEL.includes("warm") && variant.endsWith("-empty")) {
     shell(`pm uninstall ${APP} || true`);
@@ -247,10 +302,10 @@ async function session(variant, count) {
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
   if (process.env.LABEL.includes("warm")) return warmSession(variant);
-  if (process.env.LABEL.includes("boot") && !/typing|draw/.test(process.env.LABEL))
+  if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL))
     return bootSession(variant);
 
-  if (!process.env.LABEL.includes("draw"))
+  if (!/draw|again/.test(process.env.LABEL))
     await attempt(variant, "cold", async () => {
       for (let time = 0; time < (count ? 1 : 3); time += 1) {
         const { start, helloAt, cold } = await launch();
@@ -285,6 +340,7 @@ async function session(variant, count) {
     await ask("quiet", { ms: 500 });
   };
   if (process.env.LABEL.includes("draw")) return drawSession(variant, { measure, drawer });
+  if (process.env.LABEL.includes("again")) return againSession(variant, { measure, drawer });
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
   if (process.env.LABEL.includes("typing")) {
     const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
@@ -1259,7 +1315,7 @@ const median = (list) => {
   const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
   return sorted.length ? Math.round(sorted[sorted.length >> 1]) : "-";
 };
-if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing")) {
+if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL)) {
   const names = [
     "process",
     "app-create",
