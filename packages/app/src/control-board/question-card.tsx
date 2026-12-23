@@ -116,14 +116,19 @@ export function BoardQuestionCard({
   agentId,
   question,
   answer,
+  low,
 }: {
   serverId: string;
   agentId: string;
   question: AgentOpenQuestion;
   answer: AgentQuestionAnswer | undefined;
+  /** On a phone on its side: a compact card with its keys on one row. */
+  low?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
+  const isNarrow = useIsCompactFormFactor() && !low;
+  const isCompact = isNarrow || low;
+  const keyStyle = low ? styles.keyLow : null;
   const answered = isQuestionAnswered(answer);
   const boxKey = questionKey(serverId, agentId, question.id);
   const [editing, setEditing] = useEditing(boxKey, answer);
@@ -231,11 +236,12 @@ export function BoardQuestionCard({
             label={t("board.takePick")}
             tone="lit"
             onPress={handleTakePick}
-            style={isCompact ? styles.takeCompact : null}
+            style={[keyStyle, isNarrow ? styles.takeNarrow : null]}
             testID={`${testId}-pick`}
           />
         ) : null}
-        {/* The field takes the dark theme so its text, caret and placeholder read on the board. */}
+        {/* The field takes the dark theme so its text, caret and placeholder read on the board.
+            Android otherwise covers a phone on its side with a typing page of its own. */}
         <ScopedTheme name="dark">
           <FormTextInput
             ref={field.box}
@@ -247,6 +253,7 @@ export function BoardQuestionCard({
             onBlur={handleBlur}
             placeholder={t("board.ownWords")}
             returnKeyType="done"
+            disableFullscreenUI
             size="md"
             frameStyle={[styles.field, isCompact ? styles.fieldCompact : null]}
             inputStyle={styles.fieldText}
@@ -257,7 +264,12 @@ export function BoardQuestionCard({
         {closed ? (
           <ClosedKeys boxKey={boxKey} words={closed.words} testId={testId} />
         ) : (
-          <Key label={t("board.set")} onPress={handleSet} testID={`${testId}-set`} />
+          <Key
+            label={t("board.set")}
+            onPress={handleSet}
+            style={keyStyle}
+            testID={`${testId}-set`}
+          />
         )}
       </View>
     </View>
@@ -466,8 +478,11 @@ const styles = StyleSheet.create((theme) => ({
   answerRowCompact: {
     marginTop: 10,
   },
-  takeCompact: {
+  takeNarrow: {
     flexBasis: "100%",
+  },
+  keyLow: {
+    minHeight: 48,
   },
   field: {
     flexGrow: 1,
