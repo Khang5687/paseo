@@ -299,11 +299,13 @@ export function createWorkspaceSwitchCommand(
           deps.closeWorkspaceSidebar();
           return;
         }
+        let revision = 0;
         controller.begin(
           { serverId: destination.serverId, workspaceId: destination.workspaceId },
-          deps.closeWorkspaceSidebar,
+          () => (revision = deps.closeWorkspaceSidebar()),
         );
-        controller.settle(deps.getSettledPanel());
+        // Lab: build during the slide.
+        controller.settle({ target: "agent", revision });
         return;
       }
       deps.navigateToWorkspace({
