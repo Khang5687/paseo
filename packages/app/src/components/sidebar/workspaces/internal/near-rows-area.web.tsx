@@ -1,31 +1,10 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { View } from "react-native";
 import { ROW_HEIGHTS } from "@/styles/density";
-import { useSidebarModelStores } from "./model-provider";
-import { createNearRows, shownRowKeys, type NearRows } from "./near-rows";
+import { createNearRows, shownRowKeys } from "./near-rows";
 import type { NearRowsAreaProps } from "./near-rows-area";
-
-const NearRowsContext = createContext<NearRows | null>(null);
-
-function whenIdle(step: () => void): () => void {
-  // Safari has no idle callback.
-  if (typeof requestIdleCallback !== "function") {
-    const timer = setTimeout(step, 50);
-    return () => clearTimeout(timer);
-  }
-  const handle = requestIdleCallback(step, { timeout: 500 });
-  return () => cancelIdleCallback(handle);
-}
+import { NearRowsContext, whenIdle } from "./near-rows-context";
 
 /**
  * The web list has no virtual list under it, so it builds its far rows later: `near-rows.ts`.
@@ -68,26 +47,4 @@ export function NearRowsArea({ sections, style, children }: NearRowsAreaProps) {
       </View>
     </NearRowsContext>
   );
-}
-
-/** The open chat's row counts as near: a folded or cut list still shows it. */
-export function useIsNearRow(key: string): boolean {
-  const nearRows = useContext(NearRowsContext);
-  const { selectionStore } = useSidebarModelStores();
-  const subscribe = useCallback(
-    (listener: () => void) => {
-      const stopRows = nearRows?.subscribe(listener);
-      const stopSelection = selectionStore.subscribeKey(key, listener);
-      return () => {
-        stopRows?.();
-        stopSelection();
-      };
-    },
-    [key, nearRows, selectionStore],
-  );
-  const getSnapshot = useCallback(
-    () => !nearRows || nearRows.isNear(key) || selectionStore.isKeySelected(key),
-    [key, nearRows, selectionStore],
-  );
-  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
