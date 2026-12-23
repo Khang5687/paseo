@@ -6,6 +6,8 @@ df -h / | tail -1
 [[ $LABEL == *own* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
 mkdir -p /tmp/apk
 for pair in $pairs; do
+# Its own shell: NODE_ENV=production of one app would leave tools out of the next install.
+(
 cd "$GITHUB_WORKSPACE"
 git checkout --quiet -- .
 git switch --quiet --detach --force "${pair#*=}"
@@ -32,6 +34,7 @@ mkdir -p /tmp/apk/symbols
 find app/build/intermediates/merged_native_libs -name '*.so' -path '*x86_64*' -exec cp -n {} /tmp/apk/symbols/ \;
 cd "$GITHUB_WORKSPACE"
 rm -rf packages/app/android
+)
 done
 ls -laS /tmp/apk/symbols | head -20
 ls -la /tmp/apk
