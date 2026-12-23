@@ -295,10 +295,11 @@ async function session(variant, count) {
     const type = (part, workspaceId, pause = 0) =>
       attempt(variant, part, async () => {
         await ask("go", { serverId, workspaceId });
-        await sleep(5000);
+        const isSoon = process.env.LABEL.includes("soon");
+        await sleep(isSoon ? 700 : 5000);
         // By place on the screen: a kept chat behind this one has a view with the same name.
         shell("input tap 280 1070");
-        await sleep(2500);
+        await sleep(isSoon ? 700 : 2500);
         if (!shell("dumpsys input_method").includes("mInputShown=true"))
           throw new Error("the box has no focus");
         shell(`logcat -c; dumpsys gfxinfo ${APP} reset`);
@@ -362,6 +363,15 @@ async function session(variant, count) {
         shell("input keyevent BACK");
         await sleep(1000);
       });
+    // Two chats of the project with the many changes, in turn, so that each opening loads its first screen again.
+    if (process.env.LABEL.includes("soon")) {
+      for (let time = 0; time < 3; time += 1) {
+        await ask("go", { serverId, workspaceId: home.workspaceId });
+        await sleep(3000);
+        await type("type-soon", big.workspaceId, 150);
+      }
+      return;
+    }
     await type("type-idle", home.workspaceId);
     await type("type-long", big.workspaceId);
     // A fast typist: about four letters a second.
