@@ -121,3 +121,74 @@ it("leaves a table of short values as narrow as they are", async () => {
   const wrapper = container.querySelector("table")!.parentElement!;
   expect(wrapper.scrollWidth).toBeLessThanOrEqual(wrapper.clientWidth);
 });
+
+const tableBox = () => container.querySelector("table")!.parentElement!;
+
+/** Which edges of the table fade, read from what the browser draws. */
+function fadedEdges(): string[] {
+  const { maskImage } = getComputedStyle(tableBox());
+  const clear = "rgba(0, 0, 0, 0)";
+  return [
+    ...(maskImage.startsWith(`linear-gradient(to right, ${clear}`) ? ["left"] : []),
+    ...(maskImage.endsWith(`${clear})`) ? ["right"] : []),
+  ];
+}
+
+/** Which edges have more of the table past them. */
+function cutEdges(): string[] {
+  const box = tableBox().getBoundingClientRect();
+  const cells = [...container.querySelectorAll("td, th")].map((cell) =>
+    cell.getBoundingClientRect(),
+  );
+  return [
+    ...(Math.min(...cells.map((cell) => cell.left)) < box.left - 1.5 ? ["left"] : []),
+    ...(Math.max(...cells.map((cell) => cell.right)) > box.right + 1.5 ? ["right"] : []),
+  ];
+}
+
+const nextFrames = async () => {
+  for (let frame = 0; frame < 2; frame++) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+};
+
+it("rule: a table fades at each edge that has more columns past it, and only there", async () => {
+  await assertProperty(
+    asyncProperty(
+      tables,
+      integer({ min: 320, max: 1700 }),
+      array(integer({ min: 0, max: 100 }), { maxLength: 4 }),
+      async ({ columns, cells }, width, stops) => {
+        await showTable([cells.slice(0, columns), cells.slice(columns, columns * 2)], width);
+        await nextFrames();
+        expect(fadedEdges()).toEqual(cutEdges());
+        const box = tableBox();
+        for (const stop of [...stops, 100, 0]) {
+          box.scrollLeft = ((box.scrollWidth - box.clientWidth) * stop) / 100;
+          await nextFrames();
+          expect(fadedEdges()).toEqual(cutEdges());
+        }
+      },
+    ),
+    { numRuns: 25 },
+  );
+});
+
+it("fades a phone table that is cut between two columns, and still takes a tap there", async () => {
+  await showTable(
+    [
+      ["Part", "State", "Where", "What it does", "Pull request"],
+      ["Harbor lights", "on", "docs/lights.md", "Turns the lights on at dusk", "#4711"],
+    ],
+    358,
+  );
+  await nextFrames();
+  expect(fadedEdges()).toEqual(["right"]);
+  const box = tableBox().getBoundingClientRect();
+  expect(document.elementFromPoint(box.right - 4, box.top + 20)?.closest("table")).toBe(
+    container.querySelector("table"),
+  );
+  tableBox().scrollLeft = 10_000;
+  await nextFrames();
+  expect(fadedEdges()).toEqual(["left"]);
+});
