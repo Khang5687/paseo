@@ -27,7 +27,7 @@ export function keepNativeSplash(): void {
     {
       hide: () => {
         launchSurface.leave();
-        setTimeout(markLaunched, 500);
+        requestAnimationFrame(() => markLaunched());
       },
       afterNextFrame: (callback) => {
         requestAnimationFrame(() => callback());
