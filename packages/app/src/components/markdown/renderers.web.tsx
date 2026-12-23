@@ -11,6 +11,7 @@ import {
 import {
   registerKaTeXStyleLoader,
   type CodeBlockRendererProps,
+  type ImageRendererProps,
   type LinkRendererProps,
   type MarkdownRenderers,
 } from "react-native-enriched-markdown";
@@ -30,6 +31,8 @@ import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useOpenLinkMenu } from "./link-menu";
 import { MermaidFence } from "./fence/mermaid";
+import { MarkdownImageSizesContext } from "./image-sizes";
+import { IMAGE_BOX_HEIGHT } from "./styles";
 import { isRecognizedLink, markdownLinkSource } from "./source";
 import { PENDING_MARKDOWN_LINK } from "./streaming";
 import { MarkdownStreamingContext } from "./streaming-context";
@@ -302,8 +305,27 @@ registerKaTeXStyleLoader(async () => {
   mod.ensureKaTeXStyles();
 });
 
+/** A block picture of a known size gets its real height from the first frame, before it loads. */
+function WebImage({ isInline, imageProps }: ImageRendererProps) {
+  const size = useContext(MarkdownImageSizesContext).get(imageProps.src ?? "");
+  const style = useMemo(
+    () =>
+      isInline || !size
+        ? imageProps.style
+        : {
+            ...imageProps.style,
+            height: "auto",
+            aspectRatio: `${size.width} / ${size.height}`,
+            maxHeight: IMAGE_BOX_HEIGHT,
+          },
+    [imageProps.style, isInline, size],
+  );
+  return <img {...imageProps} style={style} />;
+}
+
 export const WEB_RENDERERS: MarkdownRenderers = {
   codeBlock: WebCodeBlock,
+  image: WebImage,
   link: WebLink,
   blockquote: WebBlockquote,
 };

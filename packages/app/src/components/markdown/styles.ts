@@ -6,6 +6,9 @@ import { looksAlike } from "@/utils/color";
 // iOS Safari needs the prefix to override the gesture host's selection suppression.
 const WEB_CONTAINER = { userSelect: "text", WebkitUserSelect: "text" } as const;
 
+/** The height of a picture's box, and the most a picture of a known size takes. */
+export const IMAGE_BOX_HEIGHT = 320;
+
 export function createMarkdownStyles(
   theme: Theme,
   {
@@ -106,7 +109,7 @@ export function createMarkdownStyles(
         borderColor: theme.colors.foregroundMuted,
       },
       inlineImage: { size: paragraph.lineHeight },
-      image: { ...block, height: 320, resizeMode: "contain", borderRadius: 8 },
+      image: { ...block, height: IMAGE_BOX_HEIGHT, resizeMode: "contain", borderRadius: 8 },
       thematicBreak: { ...block, color: theme.colors.border, height: 1 },
       math: {
         fontSize,
