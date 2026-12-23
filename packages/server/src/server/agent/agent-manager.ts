@@ -127,6 +127,7 @@ import {
 } from "./text-questions.js";
 import {
   applyReplyTodos,
+  foldOldTodos,
   isTodoSkipMessage,
   markTodoDone,
   recordTodoRun,
@@ -278,10 +279,15 @@ function applyHiddenChatPatch<
   return target;
 }
 
+// How the owner's scripts (agent-home's watchdog and wake-last hook) open what they send with
+// `paseo send`. It reaches the daemon as the user's own message.
+const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
+
 // Messages other agents send arrive as user messages too; only the user's own words answer. A
-// skipped command's message can carry the agent's own reason, so it answers nothing either.
+// skipped command's message can carry the agent's own reason, so it answers nothing either, and
+// neither does a script's.
 function ownerWords(text: string): string | null {
-  if (isTodoSkipMessage(text)) return null;
+  if (isTodoSkipMessage(text) || SCRIPT_MESSAGE.test(text)) return null;
   const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
   if (message?.source) return null;
   return message?.text ?? text;
@@ -5499,6 +5505,18 @@ export class AgentManager {
     return this.changeOwnerTodos(agentId, (todos, done) =>
       recordTodoRun(todos, done, { ...run, at }),
     );
+  }
+
+  /**
+   * Folds away every chat's to-dos that no reply has listed for 7 days (owner decision Q643). They
+   * stop making the chat wait on every device, with no new message.
+   */
+  async foldOldOwnerTodos(now = Date.now()): Promise<void> {
+    const stored = await this.requireRegistry().listActive();
+    const agentIds = new Set([...this.agents.keys(), ...stored.map((record) => record.id)]);
+    for (const agentId of agentIds) {
+      await this.changeOwnerTodos(agentId, (todos) => foldOldTodos(todos, now));
+    }
   }
 
   /**

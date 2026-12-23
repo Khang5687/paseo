@@ -18,6 +18,7 @@ import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtim
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { recordTap } from "@/usage-store/taps";
+import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type NeedsYouChat } from "./model";
 import { useNeedsYouChats } from "./use-needs-you";
 
@@ -156,10 +157,10 @@ function PeekBody({
     );
   }
   if (permission) return <PermissionRequestCard permission={permission} client={client} />;
-  if (chat.waitingCommands.length > 0) {
+  if (chat.waitingCommandNames) {
     return (
       <Text style={styles.meta}>
-        {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+        {t("needsYou.commandsWaiting", { commands: firstAndMore(t, chat.waitingCommandNames) })}
       </Text>
     );
   }

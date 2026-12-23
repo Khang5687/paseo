@@ -24,10 +24,13 @@ export function buildBoardTodos(
       ? { label: row.todo.lastRun.label, exitCode: row.todo.lastRun.exitCode }
       : null,
   }));
-  // Stable: each group keeps the order the rows came in, the one listed longest ago first.
+  // Stable: each group keeps the order the rows came in, the one listed longest ago first. Old ones
+  // go last, commands or not, so an old command is never the first thing on the board.
+  const current = todos.filter((todo) => !todo.row.todo.old);
   return [
-    ...todos.filter((todo) => todo.commands.length > 0),
-    ...todos.filter((todo) => todo.commands.length === 0),
+    ...current.filter((todo) => todo.commands.length > 0),
+    ...current.filter((todo) => todo.commands.length === 0),
+    ...todos.filter((todo) => todo.row.todo.old),
   ];
 }
 
@@ -48,7 +51,10 @@ export function bigRunCommands(chat: NeedsYouChat, todos: readonly BoardTodo[]):
   if (chat.questionGroups.some((group) => group.questions.length > 0)) return [];
   return todos
     .filter(
-      (todo) => todo.row.serverId === chat.serverId && todo.row.workspaceId === chat.workspaceId,
+      (todo) =>
+        !todo.row.todo.old &&
+        todo.row.serverId === chat.serverId &&
+        todo.row.workspaceId === chat.workspaceId,
     )
     .flatMap((todo) =>
       todo.commands.map((entry) => ({

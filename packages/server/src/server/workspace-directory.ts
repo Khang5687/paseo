@@ -22,7 +22,10 @@ import {
   type WorkspaceStateBucket,
 } from "@getpaseo/protocol/agent-state-bucket";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
-import { countWaitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
+import {
+  countWaitingCommandTodos,
+  waitingCommandTodos,
+} from "@getpaseo/protocol/owner-todo-commands";
 import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { projectSnoozeField } from "./project-snooze.js";
 import { expandUserPath, isSameOrDescendantPath } from "./path-utils.js";
@@ -997,9 +1000,7 @@ export class WorkspaceDirectory {
         // command to-dos since the newest was listed. Held questions do not wait on the user.
         const lastAsked = [
           agent.openQuestions?.findLast((question) => !isQuestionHeld(question))?.askedAt,
-          ...(agent.ownerTodos ?? [])
-            .filter((todo) => (todo.commands?.length ?? 0) > 0)
-            .map((todo) => todo.listedAt),
+          ...waitingCommandTodos(agent.ownerTodos).map((todo) => todo.listedAt),
         ]
           .filter((value): value is string => typeof value === "string")
           .sort()

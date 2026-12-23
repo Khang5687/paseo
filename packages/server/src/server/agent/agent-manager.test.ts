@@ -8757,12 +8757,35 @@ test("open questions from replies stay through reading and close when a message 
   );
   await manager.flush();
   expect(openIds()).toEqual(["Q2"]);
+  await send(
+    formatAgentMessage({
+      id: "m2",
+      source: { kind: "agent-message", agentId: "helper" },
+      text: "Q2 yes: 6768",
+    }),
+  );
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
+  // agent-home's scripts send as the user; their tagged messages answer nothing.
+  for (const text of [
+    "[agent-watchdog] You stopped. Q2 yes: go on.",
+    '<system-agent-home kind="wake-last">Q2 yes: all done.</system-agent-home>',
+  ]) {
+    await send(text);
+    await manager.flush();
+    expect(openIds(), text).toEqual(["Q2"]);
+  }
 
   await send("gwr");
   await manager.flush();
   expect(openIds()).toEqual([]);
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
+
+function oldFlags(agent: { ownerTodos?: { old?: boolean }[] } | null) {
+  return agent?.ownerTodos?.map((todo) => todo.old);
+}
 
 test("owner to-dos follow the newest Left to do and stay ticked off after Done", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-owner-todos-"));
@@ -8862,6 +8885,23 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
   expect(toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos?.[0]?.commands?.[0]?.code).toBe(
     "rm -rf ~/tmp/old",
   );
+
+  // Seven days with no reply that lists them: both fold, live and stored, and the chat stays quiet
+  // about it. Run still works on them.
+  const week = 7 * 24 * 60 * 60 * 1000;
+  await manager.foldOldOwnerTodos(Date.now() + week - 60_000);
+  expect(oldFlags(toAgentPayload(manager.getAgent(snapshot.id)!))).toEqual([undefined, undefined]);
+  const pushed: unknown[] = [];
+  const unsubscribe = manager.subscribe((event) => pushed.push(event.type), {
+    agentId: snapshot.id,
+    replayState: false,
+  });
+  await manager.foldOldOwnerTodos(Date.now() + week);
+  await manager.foldOldOwnerTodos(Date.now() + week);
+  unsubscribe();
+  expect(pushed).toEqual(["agent_state"]);
+  expect(oldFlags(toAgentPayload(manager.getAgent(snapshot.id)!))).toEqual([true, true]);
+  expect(oldFlags(await storage.get(snapshot.id))).toEqual([true, true]);
 
   // A clean rerun ticks it off like Done.
   const cleanRun = { ...failedRun, exitCode: 0, runId: "run-2" };

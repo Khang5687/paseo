@@ -1337,6 +1337,12 @@ export const AgentOwnerTodoCommandSchema = z.object({
   // COMPAT(ownerTodoSkip): fork; absent on older daemons. Why the owner may not want to run it,
   // from the agent's `Skip C19 if: a; b` line right under the command.
   skipReasons: z.array(z.string()).optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons and on to-dos listed before one.
+  // What the command does, in the agent's words after `C19:`; empty when the agent did not say.
+  title: z.string().optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons. When a run of it last ended with
+  // exit 0, on an item that names other commands too.
+  ranAt: z.string().optional(),
 });
 
 export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
@@ -1354,6 +1360,12 @@ export const AgentOwnerTodoSchema = z.object({
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons and on to-dos listed before one. When a
+  // reply last listed it.
+  lastListedAt: z.string().optional(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons. True once no reply has listed it for 7
+  // days: it folds away and makes no chat wait. The host sets it, so every device agrees.
+  old: z.boolean().optional(),
   // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. The last run of one of
   // its commands that did not end with exit 0 (a clean run ticks the to-do off instead).
   lastRun: z
