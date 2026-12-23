@@ -202,6 +202,36 @@ function recordUiFrames() {
     });
 }
 
+/** What went over the app's own sockets: [ms since the press, "<" in or ">" out, size, kind]. */
+let traffic = null;
+let trafficStart = 0;
+const PlainWebSocket = globalThis.WebSocket;
+const kindOf = (data) =>
+  typeof data === "string"
+    ? data
+        .slice(0, 400)
+        .match(/"type":"[^"]+"/g)
+        ?.map((found) => found.slice(8, -1))
+        .join("/")
+    : "binary";
+const note = (direction, data) =>
+  traffic?.push([
+    Math.round(performance.now() - trafficStart),
+    direction,
+    data.length ?? data.byteLength ?? 0,
+    kindOf(data),
+  ]);
+globalThis.WebSocket = class extends PlainWebSocket {
+  constructor(url, ...rest) {
+    super(url, ...rest);
+    if (!String(url).includes(":6900")) this.addEventListener("message", ({ data }) => note("<", data));
+  }
+  send(data) {
+    note(">", data);
+    super.send(data);
+  }
+};
+
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");
 const commands = {
@@ -233,6 +263,8 @@ const commands = {
     const start = performance.now();
     const seen = watch(until);
     const stopFrames = recordUiFrames();
+    traffic = [];
+    trafficStart = start;
     if (go) commands.go(go);
     else press(testID);
     const handled = performance.now() - start;
@@ -244,8 +276,11 @@ const commands = {
     await quiet();
     const react = counting && summary(counting);
     counting = null;
+    const sent = traffic;
+    traffic = null;
     return {
       handled,
+      sent,
       panel: until.panelAt && until.panelAt - start,
       committed: committed - start,
       drawn: drawn - start,
@@ -277,7 +312,7 @@ const loaded = performance.now();
 if (PROFILE) counting = newCounts();
 const coldSeen = watch({ testID: "assistant-message" });
 function connect() {
-  const socket = new WebSocket("ws://localhost:6900");
+  const socket = new PlainWebSocket("ws://localhost:6900");
   socket.onopen = () => {
     socket.send(JSON.stringify({ hello: loaded }));
     void coldSeen.then(({ committed, drawn }) => {
