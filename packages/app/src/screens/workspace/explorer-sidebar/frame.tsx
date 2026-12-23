@@ -1,4 +1,5 @@
 import { shouldMountExplorerContent } from "@/mobile-panels/model";
+import { warmDiffText } from "@/git/diff-document/warm";
 import { isNative } from "@/constants/platform";
 import { usePanelStore } from "@/stores/panel-store";
 import { useCallback, useEffect, useState } from "react";
@@ -35,7 +36,10 @@ function ExplorerFrameBase({
   const [previewReady, setPreviewReady] = useState(false);
   useEffect(() => {
     if (!isNative || !overlay || previewReady) return;
-    const task = requestIdleCallback(() => setPreviewReady(true));
+    const task = requestIdleCallback(() => {
+      setPreviewReady(true);
+      warmDiffText();
+    });
     return () => cancelIdleCallback(task);
   }, [overlay, previewReady]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
