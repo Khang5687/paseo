@@ -1,0 +1,8 @@
+{
+  "pr": 439,
+  "title": "perf(app): keep the sidebar rows still when the drawer opens or closes",
+  "tests": [
+    "packages/app/src/components/sidebar/workspaces/internal/sidebar-open-close.browser.test.tsx",
+    "packages/app/src/components/sidebar/workspaces/internal/row-feedback.browser.test.tsx"
+  ]
+}

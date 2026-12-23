@@ -67,7 +67,7 @@ import {
   useSidebarRowShortcut,
   useSidebarWorkspaceEntry,
 } from "./model-provider";
-import { useIsNearRow } from "./near-rows-area";
+import { useIsNearRow } from "./near-rows-context";
 import { useSidebarWorkspaceSwitch } from "./sidebar-workspace-switch-context";
 import type { SidebarRowPlacement } from "./types";
 
