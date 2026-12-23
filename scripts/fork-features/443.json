@@ -1,0 +1,5 @@
+{
+  "pr": 443,
+  "title": "perf(app): stop the translation hook from subscribing again on every render",
+  "tests": ["packages/app/src/i18n/use-translation.browser.test.tsx"]
+}
