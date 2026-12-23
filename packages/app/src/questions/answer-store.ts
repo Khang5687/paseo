@@ -1,20 +1,74 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { z } from "zod";
 import { create } from "zustand";
-import type { AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { persist } from "zustand/middleware";
+import {
+  AgentQuestionAnswerSchema,
+  type AgentOpenQuestion,
+  type AgentQuestionAnswer,
+  type AgentQuestionAnswerFile,
+} from "@getpaseo/protocol/messages";
+import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { selectHostFeature } from "@/runtime/host-features";
+import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 import { useSessionStore } from "@/stores/session-store";
+import { answerOnCard, MAX_ANSWER_FILES, resolveAnswer, type AnswerDraft } from "./answer-message";
+
+const ANSWER_STORE_VERSION = 1;
+/** An answer to a chat this device never opened again goes after this long. */
+const MAX_ANSWER_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+type AnswersByScope = Record<string, Record<string, AgentQuestionAnswer>>;
 
 /**
- * This device's answers to open questions, keyed by host and agent. The host keeps a copy on
- * the question itself (`AgentOpenQuestion.answer`), so a half-answered set of cards shows the
- * same picks on every device; the newer copy wins (`resolveAnswer`). Hosts without
+ * This device's answers to open questions, keyed by host and agent, kept on disk until the
+ * question closes. The host keeps a copy on the question itself (`AgentOpenQuestion.answer`), so
+ * the same picks show on every device; the newer copy wins (`answerOnCard`). An answer given
+ * while the host is away goes to it when it is back (`startAnswerSync`). Hosts without
  * `features.questionAnswers` never see them, and the answers stay on this device until sent.
  */
 interface QuestionAnswerState {
-  answers: Record<string, Record<string, AgentQuestionAnswer>>;
+  answers: AnswersByScope;
+  /** Cards on this device whose words are being typed right now, by `answerKey`. */
+  typing: Record<string, true>;
+  /** The card whose field has the cursor, by `answerKey`. */
+  focusedCard: string | null;
 }
 
-export const useQuestionAnswerStore = create<QuestionAnswerState>(() => ({ answers: {} }));
+const PersistedSchema = z.strictObject({
+  answers: z.record(z.string(), z.record(z.string(), AgentQuestionAnswerSchema)),
+});
+
+export const useQuestionAnswerStore = create<QuestionAnswerState>()(
+  persist((): QuestionAnswerState => ({ answers: {}, typing: {}, focusedCard: null }), {
+    name: "paseo-question-answers",
+    version: ANSWER_STORE_VERSION,
+    storage: createValidatedPersistStorage(AsyncStorage, PersistedSchema),
+    partialize: ({ answers }) => ({ answers }),
+    merge: (saved, current) => ({
+      ...current,
+      answers: mergeAnswers(
+        (saved as z.infer<typeof PersistedSchema> | undefined)?.answers ?? {},
+        current.answers,
+      ),
+    }),
+  }),
+);
+
+/** Answers read back from disk under the ones given since the app opened; the newer one wins. */
+function mergeAnswers(saved: AnswersByScope, current: AnswersByScope): AnswersByScope {
+  const oldest = Date.now() - MAX_ANSWER_AGE_MS;
+  const merged: AnswersByScope = { ...current };
+  for (const [scope, byQuestion] of Object.entries(saved)) {
+    for (const [questionId, answer] of Object.entries(byQuestion)) {
+      if (answer.updatedAt < oldest) continue;
+      const newest = resolveAnswer(merged[scope]?.[questionId], answer) ?? answer;
+      merged[scope] = { ...merged[scope], [questionId]: newest };
+    }
+  }
+  return merged;
+}
 
 const PUSH_DELAY_MS = 400;
 const pushTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -23,41 +77,114 @@ export function questionAnswerScopeKey(serverId: string, agentId: string): strin
   return `${serverId}\u0000${agentId}`;
 }
 
+/** One question's card on this device, across hosts and agents. */
+export function answerKey(serverId: string, agentId: string, questionId: string): string {
+  return `${questionAnswerScopeKey(serverId, agentId)}\u0000${questionId}`;
+}
+
+function findAgent(serverId: string, agentId: string) {
+  const session = useSessionStore.getState().sessions[serverId];
+  return session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+}
+
+function findOpenQuestion(
+  serverId: string,
+  agentId: string,
+  questionId: string,
+): AgentOpenQuestion | undefined {
+  return findAgent(serverId, agentId)?.openQuestions?.find(
+    (question) => question.id === questionId,
+  );
+}
+
 export function saveQuestionAnswer(input: {
   serverId: string;
   agentId: string;
   questionId: string;
-  answer: Omit<AgentQuestionAnswer, "updatedAt">;
+  answer: AnswerDraft;
+  /** The question as the card showed it; without it, the wording this device holds now. */
+  question?: AgentOpenQuestion;
+  /** Words still being typed: they count here while the card is up and stay a draft elsewhere. */
+  typing?: boolean;
 }): void {
-  const scope = questionAnswerScopeKey(input.serverId, input.agentId);
-  const answer: AgentQuestionAnswer = { ...input.answer, updatedAt: Date.now() };
-  useQuestionAnswerStore.setState((state) => ({
-    answers: {
-      ...state.answers,
-      [scope]: { ...state.answers[scope], [input.questionId]: answer },
-    },
-  }));
-  schedulePush(input.serverId, input.agentId, input.questionId);
-  stopPruning ??= useSessionStore.subscribe(pruneClosedAnswers);
+  const { serverId, agentId, questionId, typing = false } = input;
+  const scope = questionAnswerScopeKey(serverId, agentId);
+  const key = answerKey(serverId, agentId, questionId);
+  const current = findOpenQuestion(serverId, agentId, questionId);
+  const question = input.question ?? current;
+  useQuestionAnswerStore.setState((state) => {
+    // Later than every copy it replaces, also when another device's clock runs ahead.
+    const updatedAt = Math.max(
+      Date.now(),
+      (state.answers[scope]?.[questionId]?.updatedAt ?? 0) + 1,
+      (current?.answer?.updatedAt ?? 0) + 1,
+    );
+    const answer: AgentQuestionAnswer = {
+      ...input.answer,
+      ...(question ? { questionVersion: questionVersion(question) } : {}),
+      ...(typing ? { draft: true } : {}),
+      updatedAt,
+    };
+    return {
+      answers: { ...state.answers, [scope]: { ...state.answers[scope], [questionId]: answer } },
+      typing: typing ? { ...state.typing, [key]: true } : withoutKeys(state.typing, [key]),
+    };
+  });
+  schedulePush(serverId, agentId, questionId);
+  startAnswerSync();
 }
 
-let stopPruning: (() => void) | null = null;
+function withoutKeys<Value>(record: Record<string, Value>, keys: readonly string[]) {
+  if (!keys.some((key) => key in record)) return record;
+  const next = { ...record };
+  for (const key of keys) delete next[key];
+  return next;
+}
 
-// A question that left the agent's open questions (a message answered it, or the agent withdrew it
-// with ✖️) takes this device's answer with it: the answer is never sent or pushed to the host, and
-// the same label asked again starts empty. An agent this device has not loaded keeps its answers.
-function pruneClosedAnswers(): void {
-  const { answers } = useQuestionAnswerStore.getState();
-  const { sessions } = useSessionStore.getState();
-  for (const [scope, byQuestion] of Object.entries(answers)) {
-    const [serverId, agentId] = scope.split("\u0000");
-    const session = sessions[serverId];
-    const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
-    if (!agent) continue;
-    const open = new Set((agent.openQuestions ?? []).map((question) => question.id));
-    const closed = Object.keys(byQuestion).filter((questionId) => !open.has(questionId));
-    if (closed.length > 0) clearQuestionAnswers({ serverId, agentId, questionIds: closed });
-  }
+/** The card went away with words nobody finished: from now on they are a draft here too. */
+export function stopTypingAnswer(key: string): void {
+  useQuestionAnswerStore.setState((state) => ({ typing: withoutKeys(state.typing, [key]) }));
+}
+
+/** The cursor entered (`focused`) or left a card's field. */
+export function setCardFocus(key: string, focused: boolean): void {
+  useQuestionAnswerStore.setState((state) => {
+    if (focused) return { focusedCard: key };
+    return state.focusedCard === key ? { focusedCard: null } : state;
+  });
+}
+
+/**
+ * Changes the files of the answer the card shows now. An upload can take minutes: words typed, a
+ * pick made or files added meanwhile all stay. A question answered or withdrawn during the upload
+ * takes no files.
+ */
+export function changeAnswerFiles(input: {
+  serverId: string;
+  agentId: string;
+  questionId: string;
+  change: (files: readonly AgentQuestionAnswerFile[]) => AgentQuestionAnswerFile[];
+}): void {
+  const { serverId, agentId, questionId } = input;
+  const question = findOpenQuestion(serverId, agentId, questionId);
+  if (!question) return;
+  const { answers, typing } = useQuestionAnswerStore.getState();
+  const isTyping = answerKey(serverId, agentId, questionId) in typing;
+  const local = answers[questionAnswerScopeKey(serverId, agentId)]?.[questionId];
+  const answer = answerOnCard(question, local, isTyping);
+  saveQuestionAnswer({
+    serverId,
+    agentId,
+    questionId,
+    question,
+    typing: isTyping,
+    answer: {
+      pick: answer?.pick ?? false,
+      text: answer?.text ?? "",
+      ...(answer?.draft ? { draft: true } : {}),
+      files: input.change(answer?.files ?? []).slice(0, MAX_ANSWER_FILES),
+    },
+  });
 }
 
 /** Drops this device's copies once a message answered them; the host drops the questions. */
@@ -66,37 +193,138 @@ export function clearQuestionAnswers(input: {
   agentId: string;
   questionIds: readonly string[];
 }): void {
-  const scope = questionAnswerScopeKey(input.serverId, input.agentId);
+  const { serverId, agentId, questionIds } = input;
+  const scope = questionAnswerScopeKey(serverId, agentId);
+  const keys = questionIds.map((questionId) => answerKey(serverId, agentId, questionId));
+  for (const key of keys) {
+    clearTimeout(pushTimers.get(key));
+    pushTimers.delete(key);
+  }
   useQuestionAnswerStore.setState((state) => {
     const current = state.answers[scope];
     if (!current) return state;
-    const next = { ...current };
-    for (const questionId of input.questionIds) {
-      delete next[questionId];
-      const timerKey = `${scope}\u0000${questionId}`;
-      clearTimeout(pushTimers.get(timerKey));
-      pushTimers.delete(timerKey);
-    }
-    return { answers: { ...state.answers, [scope]: next } };
+    const next = withoutKeys(current, questionIds);
+    return {
+      answers:
+        Object.keys(next).length > 0
+          ? { ...state.answers, [scope]: next }
+          : withoutKeys(state.answers, [scope]),
+      typing: withoutKeys(state.typing, keys),
+    };
   });
 }
 
 // Typing writes on every key; the host gets the answer once the typing pauses.
 function schedulePush(serverId: string, agentId: string, questionId: string): void {
-  if (!selectHostFeature(useSessionStore.getState(), serverId, "questionAnswers")) return;
-  const scope = questionAnswerScopeKey(serverId, agentId);
-  const timerKey = `${scope}\u0000${questionId}`;
-  clearTimeout(pushTimers.get(timerKey));
+  const key = answerKey(serverId, agentId, questionId);
+  clearTimeout(pushTimers.get(key));
   pushTimers.set(
-    timerKey,
+    key,
     setTimeout(() => {
-      pushTimers.delete(timerKey);
-      const answer = useQuestionAnswerStore.getState().answers[scope]?.[questionId];
-      const client = getHostRuntimeStore().getClient(serverId);
-      if (!answer || !client) return;
-      void client
-        .setAgentQuestionAnswer({ agentId, questionId, answer })
-        .catch((error) => console.warn("[questions] Failed to save answer", error));
+      pushTimers.delete(key);
+      void pushAnswer(serverId, agentId, questionId);
     }, PUSH_DELAY_MS),
   );
+}
+
+/** The host's connection an answer can go over; null while it is away or cannot keep answers. */
+function answerConnection(serverId: string) {
+  const snapshot = getHostRuntimeStore().getSnapshot(serverId);
+  if (snapshot?.connectionStatus !== "online" || !snapshot.client) return null;
+  if (!selectHostFeature(useSessionStore.getState(), serverId, "questionAnswers")) return null;
+  return { client: snapshot.client, epoch: snapshot.connectionEpoch };
+}
+
+// Away: `syncAnswers` sends it when the host is back.
+async function pushAnswer(serverId: string, agentId: string, questionId: string): Promise<void> {
+  const connection = answerConnection(serverId);
+  const scope = questionAnswerScopeKey(serverId, agentId);
+  const answer = useQuestionAnswerStore.getState().answers[scope]?.[questionId];
+  if (!connection || !answer) return;
+  // The host refuses an answer to a wording it no longer asks; one too old for versions takes it.
+  const question = findOpenQuestion(serverId, agentId, questionId);
+  if (question && !answersThisWording(question, answer)) return;
+  try {
+    await connection.client.setAgentQuestionAnswer({ agentId, questionId, answer });
+  } catch (error) {
+    console.warn("[questions] Failed to save answer", error);
+  }
+}
+
+/**
+ * Before a message with these answers goes: the host takes the newest words first. It drops the
+ * answer whose words it was sent; holding older words, it would keep those and offer them again.
+ */
+export async function pushAnswersBeforeSend(input: {
+  serverId: string;
+  agentId: string;
+  questionIds: readonly string[];
+}): Promise<void> {
+  const { serverId, agentId, questionIds } = input;
+  const local =
+    useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)] ?? {};
+  const waiting = questionIds.filter((questionId) => {
+    const kept = findOpenQuestion(serverId, agentId, questionId)?.answer;
+    return local[questionId] && local[questionId].updatedAt > (kept?.updatedAt ?? 0);
+  });
+  await Promise.all(waiting.map((questionId) => pushAnswer(serverId, agentId, questionId)));
+}
+
+/** The connection each host last got every waiting answer over. */
+const syncedEpochs = new Map<string, number>();
+
+/**
+ * Once per connection, sends the host every answer it does not have yet: the ones given while it
+ * was away or before the app closed. The host keeps the newest and refuses one for a wording it
+ * no longer asks, so sending an old answer again changes nothing there.
+ */
+function syncAnswers(): void {
+  const scopes = Object.entries(useQuestionAnswerStore.getState().answers);
+  const returned = new Map<string, number>();
+  for (const [scope, byQuestion] of scopes) {
+    const [serverId, agentId] = scope.split("\u0000");
+    const connection = answerConnection(serverId);
+    if (!connection || syncedEpochs.get(serverId) === connection.epoch) continue;
+    returned.set(serverId, connection.epoch);
+    for (const questionId of Object.keys(byQuestion)) {
+      void pushAnswer(serverId, agentId, questionId);
+    }
+  }
+  for (const [serverId, epoch] of returned) syncedEpochs.set(serverId, epoch);
+}
+
+// A question that left the agent's open questions (a message answered it, or the agent withdrew it
+// with ✖️) takes this device's answer with it: the answer is never sent or pushed to the host, and
+// the same label asked again starts empty. An agent this device has not loaded keeps its answers,
+// and so does every agent of a host whose list came from this device's cache only: the cache may
+// be older than the question.
+function pruneClosedAnswers(): void {
+  for (const [scope, byQuestion] of Object.entries(useQuestionAnswerStore.getState().answers)) {
+    const [serverId, agentId] = scope.split("\u0000");
+    const snapshot = getHostRuntimeStore().getSnapshot(serverId);
+    if (snapshot && !snapshot.hasEverLoadedAgentDirectory) continue;
+    const agent = findAgent(serverId, agentId);
+    if (!agent) continue;
+    const open = new Set((agent.openQuestions ?? []).map((question) => question.id));
+    const closed = Object.keys(byQuestion).filter((questionId) => !open.has(questionId));
+    if (closed.length > 0) clearQuestionAnswers({ serverId, agentId, questionIds: closed });
+  }
+}
+
+let started = false;
+
+/** Keeps answers in step with the hosts: sent when a host is back, dropped with their question. */
+export function startAnswerSync(): void {
+  if (started) return;
+  started = true;
+  const update = () => {
+    pruneClosedAnswers();
+    syncAnswers();
+  };
+  useSessionStore.subscribe(update);
+  getHostRuntimeStore().subscribeAll(update);
+  useQuestionAnswerStore.persist.onFinishHydration(() => {
+    syncedEpochs.clear();
+    update();
+  });
 }

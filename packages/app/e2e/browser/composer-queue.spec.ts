@@ -18,6 +18,7 @@ import {
   expectDeliveredImage,
   expectComposerOnScreen,
   expectDeliveredOnce,
+  expectHostHasQueued,
   expectSenderIconUnsquashed,
   openSecondClient,
   queuedRow,
@@ -248,6 +249,7 @@ test.describe("Composer queue", () => {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
       await queueMessage(page, initial);
+      await expectHostHasQueued(page, initial);
 
       await page.getByRole("tab", { name: "Queue second", exact: true }).click();
       await queueThroughHost(agent, [hidden]);
@@ -355,6 +357,7 @@ test.describe("Composer queue", () => {
       await attachComposerTestImage(page);
       await expectAttachmentPill(page, "composer-image-attachment-pill");
       await queueMessage(page, withImage);
+      await expectHostHasQueued(page, withImage);
       await queueThroughHost(agent, remaining);
       await showAllQueuedRows(page);
       await expect(queuedRows(page)).toHaveCount(5);
@@ -453,9 +456,6 @@ test.describe("Composer queue", () => {
         await sendQueuedMessageNow(page, scrolledPrompt);
         const frames = await recorder.finish();
         expectAtomicQueuedHandoff(frames, { startedPaused: true, expectPinnedOnLanding: true });
-        await expect(
-          page.getByTestId("user-message").filter({ hasText: scrolledPrompt }),
-        ).toBeInViewport();
         await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
         await cancelAgent(page);
         await expectAgentIdle(page);

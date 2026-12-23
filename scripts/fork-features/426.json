@@ -1,0 +1,5 @@
+{
+  "pr": 426,
+  "title": "test: run property tests with fast-check on fixed inputs",
+  "tests": ["packages/server/src/server/agent/providers/omp/agent.history-purpose.test.ts"]
+}

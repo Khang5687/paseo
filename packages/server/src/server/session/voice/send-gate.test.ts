@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  record,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import {
@@ -82,6 +92,49 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test("rule: hands-free, words I add before a message goes are sent with it, and nothing I say is lost or sent twice", async () => {
+  const talk = array(
+    record({
+      // From the last text to the start of this speech, around the hold as well as far from it.
+      quietMs: oneof(
+        nat({ max: 5000 }),
+        constantFrom(0, VOICE_SEND_HOLD_MS - 1, VOICE_SEND_HOLD_MS, VOICE_SEND_HOLD_MS + 1),
+      ),
+      // Speech to text can come long after the hold would have ended.
+      textMs: nat({ max: 5000 }),
+      words: oneof(
+        { weight: 3, arbitrary: constantFrom("Open fedex.", "and the logs", "yes", "thêm ảnh") },
+        { weight: 1, arbitrary: constant("") },
+      ),
+    }),
+    { minLength: 1, maxLength: 6 },
+  );
+  await assertProperty(
+    asyncProperty(talk, async (parts) => {
+      const { gate, sent } = createGate();
+      const messages: string[][] = [];
+      let now = 0;
+      let goesAt = 0;
+      for (const { quietMs, textMs, words } of parts) {
+        await vi.advanceTimersByTimeAsync(quietMs);
+        now += quietMs;
+        const held = now < goesAt;
+        gate.handleSpeechStarted();
+        await vi.advanceTimersByTimeAsync(textMs);
+        now += textMs;
+        if (!(await gate.settleHeldMessage(words))) await gate.handleUtterance(words);
+        // Noise adds no words and no wait.
+        if (words === "") continue;
+        if (held) messages.at(-1)?.push(words);
+        else messages.push([words]);
+        goesAt = now + VOICE_SEND_HOLD_MS;
+      }
+      await vi.advanceTimersByTimeAsync(VOICE_SEND_HOLD_MS);
+      expect(sent).toEqual(messages.map((said) => said.join(" ")));
+    }),
+  );
 });
 
 describe("auto mode", () => {

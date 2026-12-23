@@ -138,6 +138,11 @@ it parses (`set_event_filter` in `providers/omp/protocol-session.ts`), which dro
 keeps a result of that size under the limit, but a larger one can still crash OMP; recovery covers
 that case.
 
+A running shell command can flood the same pipe. With `display.shellVisualization` on (OMP's
+default), every `tool_execution_update` carries the whole trace of the command, up to 1 MB each. A
+1,500-round loop sent 68.7 MB with it on and 0.3 MB with it off. Paseo turns it off for every OMP it
+starts (`providers/omp/config-overlay.ts`).
+
 Check route: start a daemon from your worktree (`npm run dev`), open an OMP chat, and send a prompt
 that runs `sleep 60`. While it runs, kill the chat's `omp` process (`pgrep -af "omp.*--mode rpc"`,
 then `kill -9 <pid>`; never one another agent owns). The chat shows "The agent's process was stopped

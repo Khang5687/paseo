@@ -1,6 +1,14 @@
 /**
  * @vitest-environment jsdom
  */
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  string,
+} from "fast-check";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -10,6 +18,50 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import { useDraftAgentCreateFlow, type DraftCreateAttempt } from "./create-flow";
+
+it("rule: the first message I dictate in a new chat reaches the agent marked as spoken, a typed one does not, and I see my own words", async () => {
+  const words = oneof(
+    constantFrom("build this", " mở fedex\nand the logs ", "a < b & c", "🙂"),
+    string({ minLength: 1 }).filter((text) => text.trim() !== ""),
+  );
+  let drafts = 0;
+  await assertProperty(
+    asyncProperty(words, boolean(), async (text, spoken) => {
+      const createRequest = vi.fn(async (_ctx: { attempt: DraftCreateAttempt; text: string }) => ({
+        agentId: "agent-1",
+        result: { id: "agent-1" },
+      }));
+      const draftId = `draft-rule-${++drafts}`;
+      const { result, unmount } = renderHook(() =>
+        useDraftAgentCreateFlow({
+          draftId,
+          getPendingServerId: () => "server-1",
+          buildDraftAgent: (attempt) => ({ text: attempt.text }),
+          createRequest,
+          onCreateSuccess: () => undefined,
+        }),
+      );
+      try {
+        await act(async () => {
+          await result.current.handleCreateFromInput({
+            text,
+            attachments: [],
+            cwd: "/repo",
+            spoken,
+          });
+        });
+        const mine = text.trim();
+        expect(createRequest).toHaveBeenCalledTimes(1);
+        expect(createRequest.mock.calls[0][0].text).toBe(
+          spoken ? wrapSpokenInput(mine, "dictation") : mine,
+        );
+        expect(result.current.draftAgent).toEqual({ text: mine });
+      } finally {
+        unmount();
+      }
+    }),
+  );
+}, 60_000);
 
 describe("useDraftAgentCreateFlow", () => {
   beforeEach(() => {

@@ -749,3 +749,20 @@ Always run typecheck after changes:
 ```bash
 npm run typecheck
 ```
+
+It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
+
+- `npm run typecheck -- --force` forgets what it knows and checks everything.
+- `npm run typecheck:full` is the plain compiler run of every package, about 6 GB and most of a minute on a quiet machine. GitHub Actions runs this one, so its answer never depends on the quick check.
+- `npm run typecheck -- --light` fails instead of starting a big first check. Use it where memory is short.
+- `npm run lint -- <files>` remembers the files that passed until something in the checkout changes. Run typecheck and lint before you commit, and the hook has nothing left to do.
+
+The saved state is in `packages/*/.dev/typecheck`. The first check in a worktree starts from a copy of the closest worktree's state. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
+
+The quick check checks one file against the declarations of the others. It can miss an error only in three cases: a type is inferred in a circle through several files; a private member's type changes and another file reads it through a longer path such as `Parameters<typeof f>[0]["member"]`; an installed package lists all members of a global type, such as `keyof Window`, and the file that adds one is not loaded. GitHub's full check catches all three.
+
+## Worktrees for fork work
+
+`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once; `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
+
+Every worktree hardlinks its `node_modules` from one read-only store. `npm ci` and `npm install` are safe, because npm replaces files. To try an edit inside a dependency, make that file your own first: `cp <file> <file>.own && mv -f <file>.own <file> && chmod u+w <file>`.

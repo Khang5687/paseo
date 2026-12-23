@@ -1,9 +1,28 @@
+import {
+  array,
+  assert as assertProperty,
+  constant,
+  constantFrom,
+  integer,
+  nat,
+  oneof,
+  option,
+  property,
+  record,
+  string,
+  tuple,
+  uniqueArray,
+  type Arbitrary,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
+import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
+import { questionVersion } from "@getpaseo/protocol/question-version";
 import {
   answerTextQuestions,
   applyReplyQuestions,
   mergeAskedQuestions,
   parseTextQuestions,
+  setQuestionAnswer,
 } from "./text-questions.js";
 
 const AT = "2026-11-27T01:00:00.000Z";
@@ -193,6 +212,296 @@ describe("pushback on a named question", () => {
       remaining("Q386 I think Usage and this should be merged? idk challenge my idea"),
     ).toEqual(all);
     expect(remaining("Q380 yes, but wait for the benchmark")).toEqual(all);
+  });
+});
+
+describe("answers a card sends", () => {
+  const open = parseTextQuestions(
+    [
+      "❓ **Q12** - **Snooze**: how long?",
+      "➡️ ask again in 5 minutes, or later?",
+      "❓ **Q13** - **Port**: which?",
+      "❓ **Q14** - **Same as Q13 (No ads)**: ok?",
+    ].join("\n"),
+    AT,
+  );
+  const remaining = (message: string) => answerTextQuestions(open, message).map((q) => q.id);
+
+  it("closes a question answered with a pick whose own words read as pushback", () => {
+    expect(remaining("Q12 (Snooze) yes: ask again in 5 minutes, or later?")).toEqual([
+      "Q13",
+      "Q14",
+    ]);
+    expect(remaining("Q14 (Same as Q13 (No ads)) yes: wait for the release")).toEqual([
+      "Q12",
+      "Q13",
+    ]);
+    const smiley = parseTextQuestions("❓ **Q12** - **Is it 5 :) or later?**: ok?", AT);
+    expect(answerTextQuestions(smiley, "Q12 (Is it 5 :) or later?) yes: why not")).toEqual([]);
+    // By hand, "no" with a question of its own is still pushback.
+    expect(remaining("Q12 (Snooze) no: why?")).toEqual(["Q12", "Q13", "Q14"]);
+  });
+
+  it("does not read an attached file's name as pushback", () => {
+    expect(remaining("Q13 (Port) 6768 [files: why.png, later.txt]")).toEqual(["Q12", "Q14"]);
+  });
+
+  it("never closes a question another answer only mentions", () => {
+    expect(remaining("Q14 (Same as Q13 (No ads)) 6768 please")).toEqual(["Q12", "Q13"]);
+    expect(remaining("Q12 (Snooze) yes: the same rule as Q13 yes")).toEqual(["Q13", "Q14"]);
+    expect(remaining("Q12 (Snooze) same as Q13")).toEqual(["Q13", "Q14"]);
+    // A pick that quotes another card with its title, as an agent writes it.
+    expect(remaining("Q12 (Snooze) yes: same as Q13 (Port), dark")).toEqual(["Q13", "Q14"]);
+    const quoted = answerTextQuestions(open, "Q12 (Snooze) yes: A, and leave Q13 (Port) for later");
+    expect(quoted).toEqual(open.slice(1));
+    const withFree = [...open, ...parseTextQuestions("❓ **Free, see Q13**: ok?", AT)];
+    expect(answerTextQuestions(withFree, "(Free, see Q13) yes: go")).toEqual(open);
+  });
+
+  it("still reads several answers written on one line", () => {
+    expect(remaining("Q12 (Snooze) 10 minutes Q13 (Port) 6768")).toEqual(["Q14"]);
+    expect(remaining("Q12 (a) Q13 b")).toEqual(["Q14"]);
+    // Brackets that are not the title are his own shorthand, not a card's line.
+    expect(remaining("Q12 (reminders) yes, Q13 no")).toEqual(["Q14"]);
+    expect(remaining("Q12 (reminders) yes Q13 (the port) no")).toEqual(["Q14"]);
+    expect(remaining("Q12 (like Q13) yes")).toEqual(["Q13", "Q14"]);
+    // A card's line that only mentions Q13 looks the same, so Q13 needs its title here.
+    expect(remaining("Q12 (Snooze) 10 minutes Q13 no")).toEqual(["Q13", "Q14"]);
+  });
+
+  it("closes with an emoji alone", () => {
+    expect(remaining("Q13 (Port) 👍")).toEqual(["Q12", "Q14"]);
+  });
+
+  // Titles, picks and answers as the owner and his agents write them, awkward ones on purpose.
+  const label = integer({ min: 1, max: 30 }).map((number) => `Q${number}`);
+  const words = oneof(
+    constantFrom("dark blue", "yes", "a", "Đổi màu", "square 🙂", "x".repeat(300), "[ok]"),
+    label.map((other) => `the same rule as ${other} no`),
+    label.map((other) => `${other} yes`),
+    string({ unit: constantFrom(..."xz1đ ()[]*_-.,:🙂"), minLength: 1, maxLength: 30 }),
+  );
+  const pushback = constantFrom("why", "ask again later", "wait for the release", "or both?");
+  const title = oneof(
+    words,
+    pushback,
+    label.map((other) => `Same as ${other}?`),
+    constantFrom("Ship #365 (tap recording) now?", "Is it 5 :) or later?", "Quote [x"),
+  )
+    // As the reply parser hands them over: no edge spaces or bold marks, never empty.
+    .map((text) => text.replaceAll("*", "").replace(/^[_\s]+|[_\s]+$/g, "") || "Theme");
+  const file = constantFrom("why.png", "later, wait?.txt", "Q3 no.md", "a.png").map((fileName) => ({
+    id: "f",
+    fileName,
+    mimeType: "",
+    size: 1,
+    path: "/f",
+  }));
+  const files = array(file, { maxLength: 2 });
+  // What a card can hold: nothing, its pick, or typed words, which may push back.
+  const action = oneof(
+    constant({ kind: "skip" as const }),
+    files.map((attached) => ({ kind: "pick" as const, files: attached })),
+    tuple(array(words, { minLength: 1, maxLength: 3 }), constantFrom(" ", "\n", "\n\n"))
+      .map(([lines, gap]) => lines.join(gap))
+      // Marks alone say nothing, so they answer nothing.
+      .map((text) => (/[\p{L}\p{N}🙂]/u.test(text) ? text : `${text} x`))
+      .chain((text) =>
+        files.map((attached) => ({ kind: "typed" as const, text, files: attached })),
+      ),
+    tuple(words, pushback).map((parts) => ({
+      kind: "pushback" as const,
+      text: parts.join(" "),
+      files: [],
+    })),
+  );
+  const card = record({
+    label: option(label, { freq: 6 }),
+    title,
+    pick: option(oneof(words, pushback, constant("one\ntwo\n\nQ4 no"))),
+    // Picks point at each other: "same as Q3 (Theme), dark". Which card, and the words around it.
+    quote: option(tuple(nat({ max: 5 }), constantFrom("", "same as ", "A, and leave "), words)),
+    action,
+  });
+  const cards = uniqueArray(card, {
+    minLength: 1,
+    maxLength: 6,
+    selector: (entry) => entry.label ?? `no label: ${entry.title}`,
+  }).map((entries) =>
+    entries.map((entry) => {
+      const [index, before, after] = entry.quote ?? [entries.length, "", ""];
+      const quoted = entries[index];
+      if (!quoted || quoted === entry) return entry;
+      return { ...entry, pick: `${before}${quoted.label ?? ""} (${quoted.title}) ${after}` };
+    }),
+  );
+  const idOf = (entry: CardValue) => entry.label ?? `no label: ${entry.title}`;
+
+  function send(entries: readonly CardValue[]) {
+    const asked = entries.map((entry) => ({
+      id: idOf(entry),
+      label: entry.label,
+      title: entry.title,
+      body: "",
+      pick: entry.pick,
+      askedAt: AT,
+    }));
+    const lines: string[] = [];
+    let held = asked as ReturnType<typeof parseTextQuestions>;
+    entries.forEach(({ action: did }, index) => {
+      if (did.kind === "skip") return;
+      const answer = {
+        pick: did.kind === "pick",
+        text: did.kind === "pick" ? "" : did.text,
+        files: did.files,
+        updatedAt: 1_000 + index,
+      };
+      held = setQuestionAnswer(held, asked[index].id, answer) ?? held;
+      lines.push(formatAnswerLine(asked[index], answer));
+    });
+    if (lines.length === 0) return { before: held, after: held };
+    return { before: held, after: answerTextQuestions(held, lines.join("\n"), new Date(500)) };
+  }
+  type CardValue = typeof card extends Arbitrary<infer Value> ? Value : never;
+
+  it("rule: Send closes every question he answered, whatever the words, and no other one", () => {
+    const closesWhatHeAnswered = (entries: readonly CardValue[]) => {
+      const sentAny = entries.some((entry) => entry.action.kind !== "skip");
+      const stayOpen = entries.filter(({ label: named, action: did }) => {
+        // Nothing can name a question without a label later, so any message closes it.
+        if (named === null && sentAny) return false;
+        return did.kind === "skip" || did.kind === "pushback";
+      });
+      expect(send(entries).after.map((question) => question.id)).toEqual(stayOpen.map(idOf));
+    };
+    assertProperty(property(cards, closesWhatHeAnswered));
+  });
+
+  it("rule: words that leave a question open show as sent there, and are not ready to send again", () => {
+    // The words he sees, whatever the marks and line breaks around them.
+    const plain = (text: string) => text.match(/[\p{L}\p{N}?🙂]+/gu)?.join(" ");
+    const showsWhatHeSent = (entries: readonly CardValue[]) => {
+      const { before, after } = send(entries);
+      for (const question of after) {
+        const did = entries.find((entry) => idOf(entry) === question.id)?.action;
+        const earlier = before.find((entry) => entry.id === question.id);
+        if (did?.kind !== "pushback") {
+          expect(question).toEqual(earlier);
+          continue;
+        }
+        expect(plain(question.reply?.text ?? "")).toBe(plain(did.text));
+        expect(question.answer).toMatchObject({ pick: false, text: "" });
+        // Every device keeps the newer copy, so the sent words go there too.
+        expect(question.answer?.updatedAt).toBeGreaterThan(earlier?.answer?.updatedAt ?? 0);
+      }
+    };
+    assertProperty(property(cards, showsWhatHeSent));
+  });
+});
+
+const goal = "Goal: ship the login.\nLeft to do: your answer.";
+
+describe("the options of a question without a pick", () => {
+  it("keeps a list of options that follows the question, and nothing after it", () => {
+    const reply = [
+      "❓ **Q880** - **Which login**: how do people sign in?",
+      "",
+      "a) a **link** by mail",
+      "",
+      "b) a code",
+      "   of six digits",
+      "",
+      "c) both",
+      "",
+      goal,
+    ].join("\n");
+    expect(parseTextQuestions(reply, AT)[0]?.body).toBe(
+      "how do people sign in?\n\na) a **link** by mail\n\nb) a code\n   of six digits\n\nc) both",
+    );
+  });
+});
+
+it("rule: a question keeps every option it offers and nothing of the reply after them", () => {
+  const text = oneof(
+    constantFrom("a link", "Đăng nhập bằng mã", "both?", "🙂", "**bold** one", "- x"),
+    // One line with something on it, as an option in a reply is.
+    string({ minLength: 1 }).map((value) => `o${value.replace(/[\r\n]/g, " ").trim()}`),
+  );
+  const marker = constantFrom<(index: number) => string>(
+    (index) => `${index + 1}.`,
+    (index) => `${index + 1})`,
+    (index) => `${"abcdef"[index]})`,
+    (index) => `(${"abcdef"[index]})`,
+    (index) => `**${"ABCDEF"[index]}.**`,
+    () => "-",
+    () => "*",
+  );
+  assertProperty(
+    property(
+      array(array(text, { minLength: 1, maxLength: 3 }), { minLength: 2, maxLength: 6 }),
+      marker,
+      constantFrom("\n", "\n\n"),
+      constantFrom("", "how do people sign in?"),
+      (options, mark, gap, ask) => {
+        const list = options.map((lines, index) => `${mark(index)} ${lines.join("\n   ")}`);
+        const head = `❓ **Q1** - **Login**: ${ask}`.trim();
+        const reply = [head, "", list.join(gap), "", goal].join("\n");
+        const body = parseTextQuestions(reply, AT)[0]?.body ?? "";
+        for (const line of options.flat()) expect(body).toContain(line.trimEnd());
+        expect(body).not.toContain("Goal:");
+      },
+    ),
+  );
+});
+
+describe("a half-written answer on an open question", () => {
+  const ask = (pick: string) =>
+    parseTextQuestions(`❓ **Q100** - **Theme**: which?\n➡️ ${pick}`, AT);
+
+  it("is cleared once a message carried it, and the question shows what was sent", () => {
+    const typed = { pick: false, text: "why not\nboth?", updatedAt: 5_000 };
+    const open = setQuestionAnswer(ask("dark"), "Q100", typed) ?? [];
+    const now = new Date(4_000);
+    expect(answerTextQuestions(open, "Q100 (Theme) why not both?", now)).toEqual([
+      {
+        ...open[0],
+        reply: { text: "why not both?", sentAt: now.toISOString() },
+        answer: { pick: false, text: "", updatedAt: 5_001 },
+      },
+    ]);
+  });
+
+  it("takes words typed while the message was on its way", () => {
+    const typed = { pick: false, text: "why not both?", updatedAt: 5_000 };
+    const open = setQuestionAnswer(ask("dark"), "Q100", typed) ?? [];
+    const sent = answerTextQuestions(open, "Q100 (Theme) why not both?", new Date(9_000));
+    const later = { pick: false, text: "then dark", updatedAt: 6_000 };
+    expect(setQuestionAnswer(sent, "Q100", later)?.[0]?.answer).toEqual(later);
+  });
+
+  it("stays when the message about it was written elsewhere", () => {
+    const typed = { pick: false, text: "dark blue", updatedAt: 5_000 };
+    const open = setQuestionAnswer(ask("dark"), "Q100", typed) ?? [];
+    expect(answerTextQuestions(open, "Q100 what do you mean?")[0]?.answer).toEqual(typed);
+  });
+
+  it("survives the same question asked again word for word, not a new pick", () => {
+    const picked = { pick: true, text: "", updatedAt: 5_000 };
+    const open = setQuestionAnswer(ask("dark"), "Q100", picked) ?? [];
+    expect(mergeAskedQuestions(open, ask("dark"))[0]?.answer).toEqual(picked);
+    expect(mergeAskedQuestions(open, ask("light"))[0]?.answer).toBeUndefined();
+  });
+
+  it("refuses an answer given to an older wording", () => {
+    const [before] = ask("dark");
+    const late = {
+      pick: true,
+      text: "",
+      updatedAt: 9_000,
+      questionVersion: before ? questionVersion(before) : "",
+    };
+    expect(setQuestionAnswer(ask("light"), "Q100", late)).toBeNull();
+    expect(setQuestionAnswer(ask("dark"), "Q100", late)?.[0]?.answer).toEqual(late);
   });
 });
 

@@ -110,6 +110,15 @@ test("first publish creates a prerelease that is not Latest, then uploads the ap
   assert.equal(feed.builds[1].mac, null);
 });
 
+test("a tarball uploaded ahead is not sent again; the feed that names it is", async (t) => {
+  const { feedPath } = setup(t);
+  const { gh, uploaded } = fakeGh([tarName("b2"), tarName("b3"), "mac-updates.json"]);
+  const result = await publishMac({ feedPath, id: "b3", uploaded: true, gh });
+  assert.deepEqual(Object.keys(uploaded), ["mac-updates.json"]);
+  assert.equal(JSON.parse(uploaded["mac-updates.json"].text).builds[0].mac.path, tarName("b3"));
+  assert.deepEqual(result.deleted, []);
+});
+
 test("an existing release is not created again and old tarballs beyond two are deleted", async (t) => {
   const { feedPath } = setup(t);
   const { gh, calls } = fakeGh([tarName("b0"), tarName("b1"), tarName("b2"), "mac-updates.json"]);

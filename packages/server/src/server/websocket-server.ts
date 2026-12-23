@@ -67,6 +67,7 @@ import type {
   AgentAttentionEvent,
   AgentManager,
   AgentMetricsSnapshot,
+  ManagedAgent,
 } from "./agent/agent-manager.js";
 import type { AgentStorage } from "./agent/agent-storage.js";
 import type { DownloadTokenStore } from "./file-download/token-store.js";
@@ -177,6 +178,7 @@ import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-sto
 import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-runtime.js";
 import { VoiceModeAlreadyActiveError } from "./voice-types.js";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "./voice-types.js";
+import { parseTextQuestions } from "./agent/text-questions.js";
 import {
   computeNotificationPlan,
   isPushEligibleAttentionReason,
@@ -186,6 +188,7 @@ import {
 } from "./agent-attention-policy.js";
 import {
   buildAgentAttentionNotificationPayload,
+  type AgentAttentionNotificationPayload,
   findLatestPermissionRequest,
 } from "@getpaseo/protocol/agent-attention-notification";
 import { createGitHubService } from "../services/github-service.js";
@@ -261,17 +264,17 @@ import {
   APPLICATION_SOCKET_LEASE_CHECK_INTERVAL_MS,
   ApplicationSocketLease,
   MAX_PHYSICAL_SOCKET_BUFFERED_BYTES,
+  PROGRESS_FRAME_BYTES,
   outboundFrameByteLength,
   physicalSocketHasCapacity,
   sendBoundedPhysicalFrameAndWait,
   sendBoundedPhysicalFrame,
 } from "./websocket/physical-socket.js";
+import { isBackgroundBinaryFrame, isBackgroundMessage } from "./websocket/background-output.js";
 
 const WS_CLOSE_DAEMON_AUTH_FAILED = 4401;
 const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 const WS_CLOSE_INTERNAL_ERROR = 1011;
-// Give clients intermediate messages that count as progress during large transfers.
-const DIRECT_WEBSOCKET_FRAME_BYTES = 512 * 1024;
 
 export interface ExternalSocketMetadata {
   transport: "relay" | "hub";
@@ -1567,7 +1570,7 @@ export class VoiceAssistantWebSocketServer {
       },
     });
     wss.on("connection", (ws, request) => {
-      const socket = Object.assign(ws, { maxFrameBytes: DIRECT_WEBSOCKET_FRAME_BYTES });
+      const socket = Object.assign(ws, { maxFrameBytes: PROGRESS_FRAME_BYTES });
       void this.attachAuthenticatedSocket(socket, request);
     });
     return wss;
@@ -2039,9 +2042,15 @@ export class VoiceAssistantWebSocketServer {
     const prepared = this.prepareJsonDelivery(sockets, message, reportRejection);
     if (!prepared) return;
     for (const ws of prepared.sockets) {
-      this.sendFrameToClient(ws, prepared.payload, prepared.bytes, () => {
-        this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
-      });
+      this.sendFrameToClient(
+        ws,
+        prepared.payload,
+        prepared.bytes,
+        () => {
+          this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
+        },
+        isBackgroundMessage(message),
+      );
     }
   }
 
@@ -2096,6 +2105,8 @@ export class VoiceAssistantWebSocketServer {
     this.sendToClient(ws, this.createServerInfoMessage(connection));
     const transport = this.frameSocket(ws);
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
+    transport.background =
+      transport.enabled && hello.capabilities?.[CLIENT_CAPS.backgroundOutput] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
     const clientCodecs = hello.capabilities?.[CLIENT_CAPS.frameCodecs];
     transport.codec = Array.isArray(clientCodecs)
@@ -2152,15 +2163,16 @@ export class VoiceAssistantWebSocketServer {
     ws: WebSocketLike,
     frame: string | Uint8Array,
     bytes: number,
-    waitForDrain = false,
+    options: { waitForDrain?: boolean; background: boolean },
   ): Promise<void> {
     const transport = this.frameSocket(ws);
-    const admittedBytes = transport.isWriting
-      ? bytes
-      : Math.min(bytes, ws.maxFrameBytes ?? 32 * 1024 * 1024);
+    let admittedBytes = Math.min(bytes, ws.maxFrameBytes ?? 32 * 1024 * 1024);
+    // Paced output enters the socket piece by piece, as the client confirms the pieces before.
+    if (options.background && transport.background) admittedBytes = 0;
+    else if (transport.isWriting) admittedBytes = bytes;
     if (!this.ensureOutboundCapacity(ws, admittedBytes))
       return Promise.reject(new Error("Source is closed"));
-    return transport.send(frame, { waitForDrain, byteLength: bytes });
+    return transport.send(frame, { ...options, byteLength: bytes });
   }
 
   private async sendMessageToClientAndWait(
@@ -2170,7 +2182,10 @@ export class VoiceAssistantWebSocketServer {
     const prepared = this.prepareJsonDelivery([ws], message, true);
     if (!prepared) throw new Error("Source message delivery unavailable");
     try {
-      await this.sendSocketFrame(ws, prepared.payload, prepared.bytes, true);
+      await this.sendSocketFrame(ws, prepared.payload, prepared.bytes, {
+        waitForDrain: true,
+        background: isBackgroundMessage(message),
+      });
       this.runtimeMetrics.recordOutboundMessage(message, ws.bufferedAmount);
     } catch (err) {
       this.logger.warn({ err }, "ws_send_failed");
@@ -2185,9 +2200,15 @@ export class VoiceAssistantWebSocketServer {
         this.logger.warn({ bytes: frame.byteLength }, "ws_application_binary_delivery_denied");
       return;
     }
-    this.sendFrameToClient(ws, frame, outboundFrameByteLength(frame), () => {
-      this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
-    });
+    this.sendFrameToClient(
+      ws,
+      frame,
+      outboundFrameByteLength(frame),
+      () => {
+        this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
+      },
+      isBackgroundBinaryFrame(frame),
+    );
   }
 
   private async sendBinaryToClientAndWait(ws: WebSocketLike, frame: Uint8Array): Promise<void> {
@@ -2197,7 +2218,10 @@ export class VoiceAssistantWebSocketServer {
       return;
     }
     try {
-      await this.sendSocketFrame(ws, frame, frame.byteLength, true);
+      await this.sendSocketFrame(ws, frame, frame.byteLength, {
+        waitForDrain: true,
+        background: isBackgroundBinaryFrame(frame),
+      });
       this.runtimeMetrics.recordOutboundBinaryFrame(ws.bufferedAmount);
     } catch (err) {
       this.logger.warn({ err }, "ws_send_failed");
@@ -2210,9 +2234,10 @@ export class VoiceAssistantWebSocketServer {
     frame: string | Uint8Array,
     frameBytes: number,
     recordSent: () => void,
+    background: boolean,
   ): void {
     try {
-      void this.sendSocketFrame(ws, frame, frameBytes).then(recordSent, (err) => {
+      void this.sendSocketFrame(ws, frame, frameBytes, { background }).then(recordSent, (err) => {
         this.logger.warn({ err }, "ws_send_failed");
       });
     } catch (err) {
@@ -3447,6 +3472,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodos: true,
         // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.
         ownerTodoCommands: true,
+        // COMPAT(ownerTodoSkip): fork, command to-dos can be skipped, with or without a reason.
+        ownerTodoSkip: true,
         // COMPAT(runResultChips): fork, a Run's result waits on the chat for the next message.
         runResultChips: true,
         // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.
@@ -4992,6 +5019,32 @@ export class VoiceAssistantWebSocketServer {
     return this.agentManager.getLastAssistantMessage(params.agentId, params.finishedTurnId);
   }
 
+  private async agentNotification(
+    params: AgentAttentionEvent,
+    agent: ManagedAgent,
+    workspaceId: string,
+    nowMs: number,
+  ): Promise<AgentAttentionNotificationPayload> {
+    const assistantMessage = await this.finishedAssistantMessage(params);
+    // Read from the reply itself: the agent's open questions are updated after this alert.
+    const [question] = parseTextQuestions(assistantMessage, new Date(nowMs).toISOString());
+    return buildAgentAttentionNotificationPayload({
+      reason: params.reason,
+      serverId: this.serverId,
+      workspaceId,
+      agentId: params.agentId,
+      assistantMessage,
+      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+      question,
+      agentTitle:
+        question || params.reason === "error"
+          ? await this.storedAgentTitle(params.agentId, agent.config.title)
+          : null,
+      errorMessage: agent.lastError,
+      nowMs,
+    });
+  }
+
   private async broadcastAgentAttention(params: AgentAttentionEvent): Promise<void> {
     const agent = this.agentManager.getAgent(params.agentId);
     if (!agent?.workspaceId) {
@@ -5021,18 +5074,7 @@ export class VoiceAssistantWebSocketServer {
     );
     const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
-    const assistantMessage = await this.finishedAssistantMessage(params);
-    const notification = buildAgentAttentionNotificationPayload({
-      reason: params.reason,
-      serverId: this.serverId,
-      workspaceId: agent.workspaceId,
-      agentId: params.agentId,
-      assistantMessage,
-      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
-      agentTitle: await this.errorNotificationTitle(params, agent.config.title),
-      errorMessage: agent.lastError,
-      nowMs,
-    });
+    const notification = await this.agentNotification(params, agent, agent.workspaceId, nowMs);
 
     const plan = this.planOncePerUnreadFinish(
       params,
@@ -5054,7 +5096,11 @@ export class VoiceAssistantWebSocketServer {
     const snoozed = await this.isWorkspaceProjectSnoozed(agent.workspaceId, nowMs);
     if (plan.shouldPush && !snoozed) {
       void this.pushNotificationSender
-        .send(notification, { kind: "agent", reason: params.reason })
+        .send(notification, {
+          kind: "agent",
+          reason: params.reason,
+          question: notification.data.question,
+        })
         .catch((err) => {
           this.logger.warn({ err, agentId: params.agentId }, "Failed to send push notification");
         });
@@ -5332,13 +5378,12 @@ export class VoiceAssistantWebSocketServer {
     return plan;
   }
 
-  // An error notification names the chat by the title the user sees, which lives in storage.
-  private async errorNotificationTitle(
-    params: AgentAttentionEvent,
+  // The chat's title as the user sees it, which lives in storage.
+  private async storedAgentTitle(
+    agentId: string,
     configTitle: string | null | undefined,
   ): Promise<string | null> {
-    if (params.reason !== "error") return null;
-    return (await this.agentStorage.get(params.agentId))?.title ?? configTitle ?? null;
+    return (await this.agentStorage.get(agentId))?.title ?? configTitle ?? null;
   }
 
   private async broadcastTerminalAttention(params: {

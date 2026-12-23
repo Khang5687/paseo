@@ -620,6 +620,16 @@ describe("PiCliRuntime", () => {
     expect(await clearQueueCommand).toMatchObject({ type: "clear_queue" });
   });
 
+  test.each([
+    { steering: ["look at this"], followUp: [], waiting: true },
+    { steering: [], followUp: ["later"], waiting: false },
+  ])("withdrawSteers says whether Pi still held a steer: $waiting", async (queue) => {
+    const child = createPiChild();
+    replyToCommands(child, () => ({ steering: queue.steering, followUp: queue.followUp }));
+    const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+    await expect(session.withdrawSteers()).resolves.toBe(queue.waiting);
+  });
+
   test("falls back to get_state when get_session_stats is unsupported", async () => {
     const child = createPiChild();
     let commandSequence: string[] = [];

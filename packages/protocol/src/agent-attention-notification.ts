@@ -2,6 +2,7 @@ import { describeAgentError } from "./agent-error-reason.js";
 
 const NOTIFICATION_PREVIEW_LIMIT = 220;
 const CHAT_TITLE_LIMIT = 40;
+const QUESTION_TITLE_LIMIT = 80;
 
 export type AgentAttentionReason = "finished" | "error" | "permission";
 
@@ -11,6 +12,8 @@ export interface AgentAttentionNotificationData {
   workspaceId?: string;
   agentId: string;
   reason: AgentAttentionReason;
+  /** The finished reply asks the user something, so it follows the "needs input" switch. */
+  question?: boolean;
 }
 
 export interface AgentAttentionNotificationPayload {
@@ -26,7 +29,9 @@ interface BuildAgentAttentionNotificationPayloadInput {
   agentId: string;
   assistantMessage?: string | null;
   permissionRequest?: NotificationPermissionRequest | null;
-  /** The chat's title, named in an error notification. */
+  /** The first question the finished reply asks. */
+  question?: { title: string; body: string } | null;
+  /** The chat's title, named in an error and a question notification. */
   agentTitle?: string | null;
   /** The agent's raw error text, shortened to a plain reason for an error notification. */
   errorMessage?: string | null;
@@ -59,7 +64,8 @@ const truncateNotificationText = (text: string, limit: number): string => {
   return trimmed.length > 0 ? `${trimmed}...` : text.slice(0, limit);
 };
 
-const stripMarkdownToText = (markdown: string): string => {
+/** The words of a piece of Markdown, without its marks: what one line of plain text can show. */
+export const stripMarkdownToText = (markdown: string): string => {
   let text = markdown.replace(/\r\n/g, "\n");
 
   // Strip fenced code markers but keep the code content itself.
@@ -88,8 +94,8 @@ const stripMarkdownToText = (markdown: string): string => {
   text = text.replace(/!\[([^\]]*)\]\((?:[^()\\]|\\.)*\)/g, "$1");
   text = text.replace(/\[([^\]]+)\]\((?:[^()\\]|\\.)*\)/g, "$1");
 
-  // Angle-bracketed URL autolinks.
-  text = text.replace(/<([^>\n]+)>/g, "$1");
+  // Angle-bracketed URL and mail autolinks; other words in brackets ("<id>") are the text itself.
+  text = text.replace(/<((?:[a-z][a-z0-9+.-]*:|[^\s<>@]+@)[^\s<>]+)>/gi, "$1");
 
   return text;
 };
@@ -187,7 +193,25 @@ export function findLatestPermissionRequest(
   return latest;
 }
 
-export function resolveAgentAttentionTitle(reason: AgentAttentionReason): string {
+function chatTitle(input: BuildAgentAttentionNotificationPayloadInput): string {
+  const title = input.agentTitle ? normalizeNotificationText(input.agentTitle) : "";
+  return truncateNotificationText(title, CHAT_TITLE_LIMIT);
+}
+
+// "Sidebar chat asks: Round or square icons?", so a question does not read as "Agent finished".
+function buildQuestionTitle(
+  input: BuildAgentAttentionNotificationPayloadInput,
+  question: { title: string },
+): string {
+  const title = normalizeNotificationText(stripMarkdownToText(question.title));
+  return `${chatTitle(input) || "Agent"} asks: ${truncateNotificationText(title, QUESTION_TITLE_LIMIT)}`;
+}
+
+export function resolveAgentAttentionTitle(
+  reason: AgentAttentionReason,
+  options: { question?: boolean } = {},
+): string {
+  if (options.question) return "Agent has a question";
   if (reason === "permission") return "Agent needs permission";
   if (reason === "error") return "Agent needs attention";
   return "Agent finished";
@@ -197,7 +221,10 @@ function resolveAgentAttentionPreview(
   input: BuildAgentAttentionNotificationPayloadInput,
 ): string | null {
   if (input.reason === "finished") {
-    return buildNotificationPreview(input.assistantMessage);
+    return (
+      buildNotificationPreview(input.question?.body) ??
+      buildNotificationPreview(input.assistantMessage)
+    );
   }
   if (input.reason === "permission") {
     return buildNotificationPreview(buildPermissionDetails(input.permissionRequest));
@@ -211,11 +238,11 @@ function resolveAgentAttentionPreview(
 // "Wenan: ChatGPT usage limit, back at 18:00", so the user can tell a real problem from noise.
 function buildErrorPreview(input: BuildAgentAttentionNotificationPayloadInput): string | null {
   const reason = describeAgentError(input.errorMessage, input.nowMs ?? Date.now());
-  const title = input.agentTitle ? normalizeNotificationText(input.agentTitle) : "";
+  const title = chatTitle(input);
   if (!title) {
     return reason ? `${reason.charAt(0).toUpperCase()}${reason.slice(1)}` : null;
   }
-  return `${truncateNotificationText(title, CHAT_TITLE_LIMIT)}: ${reason ?? "encountered an error"}`;
+  return `${title}: ${reason ?? "encountered an error"}`;
 }
 
 function resolveAgentAttentionFallbackBody(reason: AgentAttentionReason): string {
@@ -227,7 +254,10 @@ function resolveAgentAttentionFallbackBody(reason: AgentAttentionReason): string
 export function buildAgentAttentionNotificationPayload(
   input: BuildAgentAttentionNotificationPayloadInput,
 ): AgentAttentionNotificationPayload {
-  const title = resolveAgentAttentionTitle(input.reason);
+  const question = input.reason === "finished" ? input.question : null;
+  const title = question
+    ? buildQuestionTitle(input, question)
+    : resolveAgentAttentionTitle(input.reason);
   const preview = resolveAgentAttentionPreview(input);
   const body = preview ?? resolveAgentAttentionFallbackBody(input.reason);
 
@@ -239,6 +269,7 @@ export function buildAgentAttentionNotificationPayload(
       workspaceId: input.workspaceId,
       agentId: input.agentId,
       reason: input.reason,
+      ...(question ? { question: true } : {}),
     },
   };
 }

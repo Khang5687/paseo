@@ -49,6 +49,8 @@ export function useSidebarWorkspaceRename(
   const toast = useToast();
   const setWorkspaceTitle = useSetWorkspaceTitle(workspace);
   const [session, setSession] = useState<RenameSession>(CLOSED);
+  // Every sidebar row holds this hook, so the modal is built on its first use.
+  const [modalUsed, setModalUsed] = useState(false);
   const currentTitle = workspace.title ?? null;
 
   if (
@@ -68,11 +70,12 @@ export function useSidebarWorkspaceRename(
 
   const initialValue = workspaceRenameInitialValue(workspace);
   const begin = useCallback(() => {
-    setSession(
-      resolveWorkspaceRenameSurface() === "inline"
-        ? { kind: "inline", phase: "editing", initialValue }
-        : { kind: "modal" },
-    );
+    if (resolveWorkspaceRenameSurface() === "inline") {
+      setSession({ kind: "inline", phase: "editing", initialValue });
+      return;
+    }
+    setModalUsed(true);
+    setSession({ kind: "modal" });
   }, [initialValue]);
 
   const close = useCallback(() => setSession(CLOSED), []);
@@ -119,14 +122,14 @@ export function useSidebarWorkspaceRename(
       />
     ) : null;
 
-  const modal = (
+  const modal = modalUsed ? (
     <WorkspaceRenameModal
       visible={session.kind === "modal"}
       workspace={workspace}
       onClose={close}
       testID={`sidebar-workspace-rename-modal-${workspace.workspaceKey}`}
     />
-  );
+  ) : null;
 
   return { begin, titleEditor, modal };
 }

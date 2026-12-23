@@ -293,6 +293,19 @@ describe("submitAgentInput", () => {
     );
   });
 
+  it("says delivery is unconfirmed when the host itself cannot tell", async () => {
+    const { composer, submit } = queueingComposer(async () => {
+      throw new Error("agent_request_outcome_unknown");
+    });
+
+    await expect(submit()).resolves.toBe("failed");
+
+    expect(composer).toMatchObject({
+      text: "queued message",
+      error: "Connection lost. Paseo could not confirm that your message was sent.",
+    });
+  });
+
   it("restores the composer when submit fails", async () => {
     const submitError = new Error("No host selected");
     const queueMessage = vi.fn();

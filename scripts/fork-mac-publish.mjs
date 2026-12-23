@@ -5,6 +5,7 @@
 // tarball is written. See "GitHub feed for other Macs" in docs/fork-updates.md.
 //
 //   node scripts/fork-mac-publish.mjs --build <id>   publish that build (an id in updates.json)
+//   --uploaded  the tarball is on the release already (fork-build.mjs --stage sent it ahead)
 //   --dry-run   print the gh commands and the feed; create and upload nothing
 //
 // 1. Create the release once if it is missing: a prerelease that is never Latest, with a tag
@@ -76,7 +77,14 @@ function releaseAssets(gh) {
  * throws when anything fails (fork-build turns that into one summary line). With `dryRun` only
  * read-only gh calls run and `log` gets every write command.
  */
-export async function publishMac({ feedPath, id, gh = runGh, dryRun = false, log = () => {} }) {
+export async function publishMac({
+  feedPath,
+  id,
+  uploaded = false,
+  gh = runGh,
+  dryRun = false,
+  log = () => {},
+}) {
   const feed = readFeed(feedPath);
   const record = feed.builds.find((build) => build.id === id);
   if (!record) throw new Error(`build ${id} is not in ${feedPath}`);
@@ -131,7 +139,9 @@ export async function publishMac({ feedPath, id, gh = runGh, dryRun = false, log
         NOTES,
       ]);
     }
-    write(["release", "upload", MAC_RELEASE_TAG, tarball, "--repo", REPO, "--clobber"]);
+    if (!uploaded || !existing?.includes(name)) {
+      write(["release", "upload", MAC_RELEASE_TAG, tarball, "--repo", REPO, "--clobber"]);
+    }
     write(["release", "upload", MAC_RELEASE_TAG, feedFile, "--repo", REPO, "--clobber"]);
 
     const stale = staleMacAssets([...(existing ?? []), name]);
@@ -149,6 +159,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { values } = parseArgs({
     options: {
       build: { type: "string" },
+      uploaded: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
     },
   });
@@ -160,6 +171,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const result = await publishMac({
       feedPath: defaultFeedPath(os.homedir()),
       id: values.build,
+      uploaded: values.uploaded,
       dryRun: values["dry-run"],
       log: (message) => process.stderr.write(`[fork-mac-publish] ${message}\n`),
     });

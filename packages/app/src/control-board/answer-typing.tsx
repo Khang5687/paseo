@@ -116,18 +116,20 @@ export function useAnswerField(hasBox: boolean): AnswerField & {
   );
 }
 
-/** The scroll view around the cards; it brings the card typed in into what the keyboard leaves. */
-export function AnswerScrollView({
-  style,
-  contentContainerStyle,
-  children,
-}: {
-  style: StyleProp<ViewStyle>;
-  contentContainerStyle: StyleProp<ViewStyle>;
-  children: ReactNode;
-}): ReactElement {
+/**
+ * Scrolls the card typed in into what the keyboard leaves. `contentRef` and `onContentLayout` go on
+ * the one view inside the scroll view. `covered` is how much of the scroll view's foot stays under
+ * the keyboard.
+ */
+export function useTypedCardInView(
+  scrollRef: RefObject<ScrollView | null>,
+  covered = 0,
+): {
+  contentRef: RefObject<View | null>;
+  onLayout: (event: LayoutChangeEvent) => void;
+  onContentLayout: (event: LayoutChangeEvent) => void;
+} {
   const { field } = useContext(AnswerTypingContext);
-  const scrollRef = useRef<ScrollView>(null);
   const contentRef = useRef<View>(null);
   /** The container's padding over the content the cards are measured in. */
   const contentTop = useRef(0);
@@ -142,34 +144,49 @@ export function AnswerScrollView({
           y: typingScrollTop({
             cardTop: contentTop.current + cardTop,
             boxBottom: contentTop.current + rowTop + rowHeight,
-            viewHeight: viewHeight.current,
+            viewHeight: viewHeight.current - covered,
           }),
           animated: false,
         }),
       ),
     );
-  }, [field]);
+  }, [covered, field, scrollRef]);
   useEffect(showField, [showField]);
   // The room settles only after the focus: the keyboard comes up, then the keys step aside.
-  const handleLayout = useCallback(
+  const onLayout = useCallback(
     (event: LayoutChangeEvent) => {
       viewHeight.current = event.nativeEvent.layout.height;
       showField();
     },
     [showField],
   );
-  const handleContentLayout = useCallback((event: LayoutChangeEvent) => {
+  const onContentLayout = useCallback((event: LayoutChangeEvent) => {
     contentTop.current = event.nativeEvent.layout.y;
   }, []);
+  return { contentRef, onLayout, onContentLayout };
+}
+
+/** The scroll view around the cards; it brings the card typed in into what the keyboard leaves. */
+export function AnswerScrollView({
+  style,
+  contentContainerStyle,
+  children,
+}: {
+  style: StyleProp<ViewStyle>;
+  contentContainerStyle: StyleProp<ViewStyle>;
+  children: ReactNode;
+}): ReactElement {
+  const scrollRef = useRef<ScrollView>(null);
+  const { contentRef, onLayout, onContentLayout } = useTypedCardInView(scrollRef);
   return (
     <ScrollView
       ref={scrollRef}
-      onLayout={handleLayout}
+      onLayout={onLayout}
       style={style}
       contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
     >
-      <View ref={contentRef} onLayout={handleContentLayout} collapsable={false}>
+      <View ref={contentRef} onLayout={onContentLayout} collapsable={false}>
         {children}
       </View>
     </ScrollView>

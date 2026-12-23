@@ -255,19 +255,22 @@ if [[ $build == 1 ]]; then
     exit 1
   fi
   timed "prepare" node scripts/fork-prepare.mjs
-  (
-    cd packages/app
-    timed "expo export web" env PASEO_WEB_PLATFORM=electron npx expo export --platform web
-  )
-  timed "precompress web assets" node scripts/precompress-assets.mjs packages/app/dist
-  timed "desktop build:main" npm run build:main --workspace=@getpaseo/desktop
   if [[ "$(uname -s)" == "Linux" ]]; then
-    # Cross-build for the Mac (arm64): natives swapped, signed with rcodesign (the fork's
-    # certificate, docs/fork-updates.md "Mac signing"), packed as a tarball the Mac fetches. The
-    # smoke launch runs on the Mac before it installs.
+    # Cross-build for the Mac (arm64): the steps above with the web app and electron-builder side
+    # by side, natives swapped, signed with rcodesign (the fork's certificate, docs/fork-updates.md
+    # "Mac signing"), packed as a tarball the Mac fetches. The smoke launch runs on the Mac before
+    # it installs.
     timed "mac app (linux cross-build)" node scripts/fork-mac-app.mjs
     exit 0
   fi
+  metro_tmp="$(node scripts/fork-metro-cache.mjs)"
+  (
+    cd packages/app
+    timed "expo export web" env TMPDIR="$metro_tmp" PASEO_WEB_PLATFORM=electron \
+      npx expo export --platform web
+  )
+  timed "precompress web assets" node scripts/precompress-assets.mjs packages/app/dist
+  timed "desktop build:main" npm run build:main --workspace=@getpaseo/desktop
   # Signing is ad-hoc: never pick up whatever certificate is in the keychain.
   # Hardened runtime must be off: with ad-hoc signatures every binary has no Team ID,
   # so library validation refuses to load Electron Framework and the app cannot open.
@@ -340,7 +343,7 @@ pick_build() {
   short="${sha:0:9}"
 }
 
-# --prefetch runs while the owner works: the transfer and checks run at macOS background priority
+# --prefetch runs while the owner works: its download and checks run at macOS background priority
 # (efficiency cores, throttled disk). The smoke launch does not: it starts a whole app under a
 # 60 s deadline, which throttled disk reads could miss.
 taskpolicy="${PASEO_FORK_TASKPOLICY:-/usr/sbin/taskpolicy}"
@@ -366,6 +369,29 @@ smoke_app() {
     "$driver" --app "$app"
 }
 
+# Downloads the picked build's tarball to $1. --prefetch runs beside the owner's chats, which reach
+# the build host over the same link scp uses: a plain scp took nearly all of a slow Tailscale relay
+# and chats stopped loading. So it takes the same file from the GitHub release the build publishes
+# to (scripts/fork-mac-publish.mjs), and only without that a scp slow enough to leave room. The
+# retries cover the minutes between the feed record and the end of the upload.
+mac_release_url="https://github.com/Khang5687/paseo/releases/download/mac-updates"
+download_tarball() {
+  local source tarball
+  source="$build_host:${meta%/*}/$(json_field "$fetch_dir/build.json" tarball)"
+  if [[ $prefetch == 0 ]]; then
+    scp -q "$source" "$1"
+    return
+  fi
+  tarball="Paseo-mac-arm64-$(basename "${meta%/*}").tgz"
+  if low curl -fsSL --limit-rate 1M --connect-timeout 20 --speed-limit 1000 --speed-time 60 \
+    --retry 10 --retry-delay 30 --retry-all-errors -o "$1" "$mac_release_url/$tarball"; then
+    return
+  fi
+  echo "GitHub has no $tarball; copying it from $build_host at 150 KB/s." >&2
+  # scp counts in Kbit/s.
+  low scp -q -l 1200 "$source" "$1"
+}
+
 # Downloads the picked build into $fetch_dir, checks its sha256 and signature, and runs the
 # packaged smoke launch on it. Sets built_app and build_label.
 fetch_dir="${TMPDIR:-/tmp}/paseo-fork-fetch"
@@ -375,7 +401,7 @@ fetch_build() {
   cp "$lock_dir/build.json" "$fetch_dir/build.json"
   echo "Fetching $build_host:$meta (main $short, version $(json_field "$fetch_dir/build.json" version), built $(json_field "$fetch_dir/build.json" builtAt))."
 
-  timed "download" low scp -q "$build_host:${meta%/*}/$(json_field "$fetch_dir/build.json" tarball)" "$fetch_dir/Paseo.tgz"
+  timed "download" download_tarball "$fetch_dir/Paseo.tgz"
   local want got
   want="$(json_field "$fetch_dir/build.json" sha256)"
   got="$(low shasum -a 256 "$fetch_dir/Paseo.tgz" | cut -d' ' -f1)"
