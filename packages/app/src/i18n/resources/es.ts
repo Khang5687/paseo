@@ -4489,7 +4489,7 @@ export const es: TranslationResources = {
         cleanupHint:
           "Quita las muletillas y deja solo lo que quisiste decir cuando te corriges, antes de que tus palabras lleguen al agente. Modo de voz y micrófono del cuadro de mensaje. Usa Mistral.",
         cleanupNoKeyHint:
-          "Quita las muletillas y las correcciones habladas antes de que tus palabras lleguen al agente. Necesita MISTRAL_VIBE_API_KEY en este host; hasta entonces tus palabras van tal cual se oyeron.",
+          "Quita las muletillas y las correcciones habladas antes de que tus palabras lleguen al agente. Necesita OMP en este host; hasta entonces tus palabras van tal cual se oyeron.",
         traceAudio: "Guardar el audio de cada turno",
         traceAudioHint:
           "Guarda lo que oyó el micrófono en cada turno junto al registro de voz en este host, para revisar después un turno perdido. Se guarda 14 días, como máximo 5 GB. Nunca se sube.",

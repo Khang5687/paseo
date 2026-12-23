@@ -251,12 +251,15 @@ import { FileCopySender } from "./file-copies/sender.js";
 import type { Note } from "@getpaseo/protocol/notes/schemas";
 import { parseVoiceSendMode } from "./session/voice/send-words.js";
 import { DEFAULT_REPLY_WINDOW_SECONDS } from "./session/voice/mic-flow.js";
+import {
+  unavailableOmpAuthGateway,
+  type OmpAuthGateway,
+} from "./session/voice/omp-auth-gateway.js";
 import { FileVoiceTraceStore, resolveVoiceTraceDir } from "./session/voice/voice-trace.js";
 import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
   MistralVoiceCleanup,
-  VOICE_CLEANUP_KEY_ENV,
 } from "./session/voice/voice-cleanup.js";
 import { buildElevenLabsKeyterms } from "./speech/providers/elevenlabs/stt-config.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
@@ -373,6 +376,8 @@ interface WebSocketServerConfig {
   suspendGapDetector?: SuspendGapDetector;
   workspaceFileObserver: FileObserver;
   projectConfigStore: ProjectConfigStore;
+  /** Cleanup's OMP route, injected in production and omitted in tests. */
+  ompAuthGateway?: OmpAuthGateway;
 }
 
 interface InflightRequestTracker {
@@ -1007,6 +1012,8 @@ export class VoiceAssistantWebSocketServer {
   private readonly voiceTraceStore: FileVoiceTraceStore;
   /** "Clean up my words" for every voice session (`voice-cleanup.ts`). */
   private readonly voiceCleanup: MistralVoiceCleanup;
+  /** One OMP child for the daemon, started on the first cleanup and closed with the server. */
+  private readonly voiceCleanupGateway: OmpAuthGateway;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
   // Per agent, the unread finish (by its attention timestamp) that a notification was delivered for.
@@ -1363,7 +1370,9 @@ export class VoiceAssistantWebSocketServer {
       audioEnabled: () => daemonConfigStore.get().features?.voiceMode.traceAudio !== false,
       logger: this.logger.child({ component: "voice-trace" }),
     });
+    this.voiceCleanupGateway = wsConfig.ompAuthGateway ?? unavailableOmpAuthGateway();
     this.voiceCleanup = new MistralVoiceCleanup({
+      gateway: this.voiceCleanupGateway,
       // The speech settings read fills in the defaults; no features at all means none stored.
       settings: () =>
         daemonConfigStore.get().features?.voiceMode.cleanup ?? {
@@ -1371,7 +1380,6 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => process.env[VOICE_CLEANUP_KEY_ENV],
       // The words Scribe is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;
@@ -1999,6 +2007,7 @@ export class VoiceAssistantWebSocketServer {
 
     await Promise.all(cleanupPromises);
     this.providerSnapshotManager.destroy();
+    await this.voiceCleanupGateway.close();
     await this.checkoutDiffManager.dispose();
     await this.workspaceGitService.dispose();
     this.pendingConnections.clear();

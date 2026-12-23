@@ -134,8 +134,9 @@ export const SpeechSettingsSchema = z
         // `false` stops saving each voice turn's audio next to the voice trace.
         traceAudio: z.boolean().optional(),
         // COMPAT(voiceCleanup): added after v0.21.5; older daemons omit it.
-        // "Clean up my words" for voice mode and dictation. The key lives in the daemon
-        // environment; `hasApiKey` says whether the daemon found it.
+        // "Clean up my words" for voice mode and dictation. The historical field name
+        // `hasApiKey` now means "the daemon found the OMP executable at startup"; OMP owns the
+        // Mistral subscription login, so it is not a key check or a login-health check.
         cleanup: z
           .object({
             enabled: z.boolean(),

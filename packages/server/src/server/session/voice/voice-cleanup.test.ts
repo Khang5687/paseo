@@ -1,12 +1,13 @@
 import pino from "pino";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 
 import {
-  startFakeMistralServer,
-  type FakeMistralReply,
-  type FakeMistralServer,
-} from "../../../test-utils/fake-mistral-server.js";
+  OmpGatewayFailure,
+  type OmpAuthGateway,
+  type OmpGatewayResponse,
+} from "./omp-auth-gateway.js";
 import {
+  DEFAULT_VOICE_CLEANUP_MODEL,
   MistralVoiceCleanup,
   VOICE_CLEANUP_PROMPT_CACHE_KEY,
   VOICE_CLEANUP_SYSTEM_PROMPT,
@@ -16,7 +17,7 @@ import { VoiceTrace, type VoiceTraceRecord, type VoiceTraceStore } from "./voice
 
 const AGENT = "754c01bc-1111-2222-3333-444455556666";
 
-// Raw text and mistral-medium-2604's answer, from the 2026-12-16 bake-off test set.
+// Raw text and GLM's answer, from the 2026-12-23 bake-off test set.
 const CORRECTION_RAW =
   "um so i want you to uh open the paseo repo and like check the the voice trace for agent john no wait for agent four two eight one and um tell me why the wake word didnt fire, actually i mean why it fired twice";
 const CORRECTION_CLEAN =
@@ -42,22 +43,44 @@ class MemoryTraceStore implements VoiceTraceStore {
   }
 }
 
-let server: FakeMistralServer;
+interface FakeReply {
+  content?: string;
+  status?: number;
+  error?: Error;
+}
+
+class FakeGateway implements OmpAuthGateway {
+  readonly requests: Array<Record<string, unknown>> = [];
+  reply: (request: Record<string, unknown>) => FakeReply = () => ({ content: "" });
+  closed = false;
+
+  async request(body: Record<string, unknown>): Promise<OmpGatewayResponse> {
+    this.requests.push(body);
+    const reply = this.reply(body);
+    if (reply.error) throw reply.error;
+    return {
+      status: reply.status ?? 200,
+      body: { choices: [{ message: { role: "assistant", content: reply.content } }] },
+    };
+  }
+
+  async close(): Promise<void> {
+    this.closed = true;
+  }
+}
+
+let gateway: FakeGateway;
 let store: MemoryTraceStore;
 let trace: VoiceTrace;
 
-beforeEach(async () => {
-  server = await startFakeMistralServer();
+beforeEach(() => {
+  gateway = new FakeGateway();
   store = new MemoryTraceStore();
   trace = new VoiceTrace(store, () => AGENT);
 });
 
-afterEach(async () => {
-  await server.close();
-});
-
 function createCleanup(
-  options: { settings?: Partial<VoiceCleanupSettings>; apiKey?: string; keyterms?: string[] } = {},
+  options: { settings?: Partial<VoiceCleanupSettings>; keyterms?: string[] } = {},
 ) {
   return new MistralVoiceCleanup({
     settings: () => ({
@@ -66,19 +89,18 @@ function createCleanup(
       timeoutMs: 2000,
       ...options.settings,
     }),
-    apiKey: () => ("apiKey" in options ? options.apiKey : "test-key"),
+    gateway,
     keyterms: () => options.keyterms ?? [],
-    baseUrl: server.baseUrl,
     logger: pino({ level: "silent" }),
   });
 }
 
-function answer(reply: FakeMistralReply): void {
-  server.reply = () => reply;
+function answer(reply: FakeReply): void {
+  gateway.reply = () => reply;
 }
 
 describe("MistralVoiceCleanup", () => {
-  test("sends the cleaned words and traces both versions", async () => {
+  test("sends the cleaned words through OMP's subscription model and traces both versions", async () => {
     answer({ content: CORRECTION_CLEAN });
     const cleanup = createCleanup({ keyterms: ["Paseo", "Omen"] });
 
@@ -94,25 +116,62 @@ describe("MistralVoiceCleanup", () => {
       rawText: CORRECTION_RAW,
       cleanText: CORRECTION_CLEAN,
     });
-    const [request] = server.requests;
-    expect(request?.authorization).toBe("Bearer test-key");
-    expect(request?.body).toMatchObject({
-      model: "mistral-medium-2604",
+    const [request] = gateway.requests;
+    expect(request).toMatchObject({
+      model: "mistral-subscription/mistral-medium-2604",
       temperature: 0,
       prompt_cache_key: VOICE_CLEANUP_PROMPT_CACHE_KEY,
       reasoning_effort: "none",
     });
-    expect(request?.body.messages[0]).toEqual({
-      role: "system",
-      content: VOICE_CLEANUP_SYSTEM_PROMPT,
+    expect(request?.messages).toEqual([
+      { role: "system", content: VOICE_CLEANUP_SYSTEM_PROMPT },
+      {
+        role: "user",
+        content: expect.stringContaining("VOCABULARY: paseo, Paseo hands-free, Omen\n"),
+      },
+    ]);
+    expect(request?.messages).toEqual([
+      expect.anything(),
+      {
+        role: "user",
+        content: expect.stringContaining(
+          `<<<RAW_TRANSCRIPTION\n${CORRECTION_RAW}\nRAW_TRANSCRIPTION`,
+        ),
+      },
+    ]);
+  });
+
+  test("uses the new GLM default without a reasoning override", async () => {
+    answer({ content: "Yes." });
+
+    await createCleanup({ settings: { model: DEFAULT_VOICE_CLEANUP_MODEL } }).clean({
+      text: "yes",
+      context: {},
+      trace,
     });
-    // The chat's names go as a spelling list; the workspace name "paseo" repeats "Paseo".
-    expect(request?.body.messages[1]?.content).toContain(
-      "VOCABULARY: paseo, Paseo hands-free, Omen\n",
-    );
-    expect(request?.body.messages[1]?.content).toContain(
-      `<<<RAW_TRANSCRIPTION\n${CORRECTION_RAW}\nRAW_TRANSCRIPTION`,
-    );
+
+    expect(gateway.requests[0]).toMatchObject({ model: "mistral-subscription/zai-glm-5-3" });
+    expect(gateway.requests[0]).not.toHaveProperty("reasoning_effort");
+  });
+
+  test("passes a provider-qualified custom model through and qualifies a legacy one", async () => {
+    answer({ content: "Yes." });
+
+    await createCleanup({ settings: { model: "mistral-small-latest" } }).clean({
+      text: "yes",
+      context: {},
+      trace,
+    });
+    await createCleanup({ settings: { model: "other-provider/custom-model" } }).clean({
+      text: "yes",
+      context: {},
+      trace,
+    });
+
+    expect(gateway.requests[0]?.model).toBe("mistral-subscription/mistral-small-latest");
+    expect(gateway.requests[0]).toHaveProperty("reasoning_effort", "none");
+    expect(gateway.requests[1]?.model).toBe("other-provider/custom-model");
+    expect(gateway.requests[1]).not.toHaveProperty("reasoning_effort");
   });
 
   test("keeps mixed Vietnamese and leaves out an empty vocabulary", async () => {
@@ -121,7 +180,10 @@ describe("MistralVoiceCleanup", () => {
     const text = await createCleanup().clean({ text: VIETNAMESE_RAW, context: {}, trace });
 
     expect(text).toBe(VIETNAMESE_CLEAN);
-    expect(server.requests[0]?.body.messages[1]?.content).not.toContain("VOCABULARY");
+    expect(gateway.requests[0]?.messages).toEqual([
+      expect.anything(),
+      { role: "user", content: expect.not.stringContaining("VOCABULARY") },
+    ]);
   });
 
   test("sends no reasoning field to a model that does not think", async () => {
@@ -133,7 +195,7 @@ describe("MistralVoiceCleanup", () => {
       trace,
     });
 
-    expect(server.requests[0]?.body).not.toHaveProperty("reasoning_effort");
+    expect(gateway.requests[0]).not.toHaveProperty("reasoning_effort");
   });
 
   test("filler only comes back empty", async () => {
@@ -146,7 +208,7 @@ describe("MistralVoiceCleanup", () => {
   });
 
   test("a timeout sends the raw words", async () => {
-    answer({ content: CORRECTION_CLEAN, delayMs: 1000 });
+    answer({ error: new OmpGatewayFailure("timeout after 100 ms") });
 
     const text = await createCleanup({ settings: { timeoutMs: 100 } }).clean({
       text: CORRECTION_RAW,
@@ -168,6 +230,15 @@ describe("MistralVoiceCleanup", () => {
 
     expect(text).toBe(VIETNAMESE_RAW);
     expect(store.only("cleanup.failed")).toMatchObject({ reason: "http 401" });
+  });
+
+  test("an OMP route failure sends the raw words", async () => {
+    answer({ error: new OmpGatewayFailure("gateway exited") });
+
+    const text = await createCleanup().clean({ text: VIETNAMESE_RAW, context: {}, trace });
+
+    expect(text).toBe(VIETNAMESE_RAW);
+    expect(store.only("cleanup.failed")).toMatchObject({ reason: "gateway exited" });
   });
 
   test.each([
@@ -204,19 +275,16 @@ describe("MistralVoiceCleanup", () => {
     const text = await cleanup.clean({ text: CORRECTION_RAW, context: {}, trace });
 
     expect(text).toBe(CORRECTION_RAW);
-    expect(server.requests).toHaveLength(0);
+    expect(gateway.requests).toHaveLength(0);
     expect(store.only("cleanup.skipped")).toMatchObject({ reason: "off" });
     expect(cleanup.budgetMs()).toBe(0);
   });
 
-  test("no key: no call, raw words", async () => {
-    const cleanup = createCleanup({ apiKey: undefined });
+  test("an enabled cleanup reserves its timeout even when the route later fails", async () => {
+    answer({ error: new OmpGatewayFailure("gateway exited") });
+    const cleanup = createCleanup();
 
-    const text = await cleanup.clean({ text: CORRECTION_RAW, context: {}, trace });
-
-    expect(text).toBe(CORRECTION_RAW);
-    expect(server.requests).toHaveLength(0);
-    expect(store.only("cleanup.skipped")).toMatchObject({ reason: "no key" });
-    expect(cleanup.budgetMs()).toBe(0);
+    expect(cleanup.budgetMs()).toBe(2000);
+    expect(await cleanup.clean({ text: VIETNAMESE_RAW, context: {}, trace })).toBe(VIETNAMESE_RAW);
   });
 });
