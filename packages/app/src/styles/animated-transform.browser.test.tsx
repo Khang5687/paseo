@@ -6,7 +6,8 @@ import { expect, it, vi } from "vitest";
 vi.stubGlobal("React", React);
 
 function MovingView({ testID, offset }: { testID: string; offset: SharedValue<number> }) {
-  const style = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }));
+  // The tests run without the Babel plugin that finds the values a style reads, so name it.
+  const style = useAnimatedStyle(() => ({ transform: [{ translateY: offset.value }] }), [offset]);
   return <Animated.View testID={testID} style={style} />;
 }
 
