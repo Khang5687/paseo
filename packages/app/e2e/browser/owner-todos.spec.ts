@@ -141,7 +141,7 @@ test.describe("phone width", () => {
       await chip.tap();
 
       await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
-        "Waiting on you to run C1",
+        "Waiting on you: prints a hello line",
         { timeout: 30_000 },
       );
       const section = page.getByTestId("needs-you-todos");
@@ -215,9 +215,9 @@ async function waitForPanelSettled(panel: Locator, press: "tap" | "click") {
     .toBe(true);
 }
 
-// The chat itself says why its dot is purple (owner decision Q577): "Waiting on you: C1" beside
-// the questions bar, with the same Run and Done as the to-do row on Needs you. Plain to-dos stay
-// off it, since they never make the chat wait.
+// The chat itself says why its dot is purple (owner decision Q577): "Waiting on you: prints a hello
+// line" beside the questions bar, with the same Run and Done as the to-do row on Needs you. Plain
+// to-dos stay off it, since they never make the chat wait.
 test.describe("waiting on you line in the chat", () => {
   test.describe("phone width", () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -227,7 +227,9 @@ test.describe("waiting on you line in the chat", () => {
       try {
         await openAgentRoute(page, workspace);
         const pill = page.getByTestId("waiting-commands-pill");
-        await expect(pill).toContainText("Waiting on you: C1", { timeout: 30_000 });
+        await expect(pill).toContainText("Waiting on you: prints a hello line", {
+          timeout: 30_000,
+        });
         await page.screenshot({ path: test.info().outputPath("waiting-line-phone.png") });
         await pill.tap();
 
@@ -255,7 +257,7 @@ test.describe("waiting on you line in the chat", () => {
     try {
       await openAgentRoute(page, workspace);
       const pill = page.getByTestId("waiting-commands-pill");
-      await expect(pill).toContainText("Waiting on you: C1", { timeout: 30_000 });
+      await expect(pill).toContainText("Waiting on you: prints a hello line", { timeout: 30_000 });
       await pill.click();
       const panel = page.getByTestId("waiting-commands-panel");
       await expect(panel).toContainText("run C1 (prints a hello line)");
@@ -297,7 +299,10 @@ async function skipThreeWays(page: Page, press: "tap" | "click") {
   try {
     await openAgentRoute(page, workspace);
     const pill = page.getByTestId("waiting-commands-pill");
-    await expect(pill).toContainText("Waiting on you: C3 · C4 · C5 · C6", { timeout: 30_000 });
+    await expect(pill).toContainText("Waiting on you: trả mã về bản có ghi rõ", {
+      timeout: 30_000,
+    });
+    await expect(pill).toContainText("+3 more");
     await pill[press]();
     const chatPanel = page.getByTestId("waiting-commands-panel");
     await waitForPanelSettled(chatPanel.locator('[data-testid^="chat-todo-t"]').first(), press);
@@ -318,7 +323,7 @@ async function skipThreeWays(page: Page, press: "tap" | "click") {
     }
     await chip[press]();
     await expect(page.getByText("Skipped on all your devices · chat told")).toBeVisible();
-    await expect(pill).toContainText("Waiting on you: C4 · C5 · C6", { timeout: 30_000 });
+    await expect(pill).toContainText("Waiting on you: clears the old cache", { timeout: 30_000 });
     await expect(chatPanel).not.toContainText("chọn cách 1");
     if (press === "tap") {
       // The sheet covers the page on a phone: close it from its backdrop, as a finger does.
@@ -375,6 +380,94 @@ test("desktop skips with the agent's reason, his own, and none", async ({ page }
   await skipThreeWays(page, "click");
 });
 
+// A command says what it is for (owner, 2026-12-23: "i dont even know what these commands are
+// for"). The reply is the one he saw as "run C4, C5, C6", plus a command with no words.
+const WHY_REPLY = [
+  "C4: install the updated broker (needs sudo)",
+  "```bash",
+  "sudo ./install-broker.sh",
+  "```",
+  "C5: create the `thelink` stack",
+  "```bash",
+  "echo created",
+  "```",
+  "C6: store the Cloudflare token in that stack (it will ask you to paste it)",
+  "```bash",
+  "echo stored",
+  "```",
+  "C7: `echo mystery`",
+  "",
+  "Left to do:",
+  "- **You:** make the token, then run C4, C5, C6",
+  "- **You:** run C7",
+].join("\n");
+
+async function commandsSayWhy(page: Page, press: "tap" | "click") {
+  const { workspace, cleanup } = await seedTodoChat(`why-${press}-`, [WHY_REPLY, ACK_REPLY]);
+  const shot = (name: string) =>
+    page.screenshot({ path: test.info().outputPath(`why-${name}-${press}.png`) });
+  try {
+    await openAgentRoute(page, workspace);
+    const pill = page.getByTestId("waiting-commands-pill");
+    await expect(pill).toContainText("Waiting on you: install the updated broker", {
+      timeout: 30_000,
+    });
+    await expect(pill).toContainText("+3 more");
+    await shot("line");
+    await pill[press]();
+    const panel = page.getByTestId("waiting-commands-panel");
+    await waitForPanelSettled(panel.locator('[data-testid^="chat-todo-t"]').first(), press);
+    await expect(panel).toContainText("make the token, then run C4, C5, C6");
+    const step = (label: string) =>
+      panel.locator(`[data-testid^="chat-todo-step-"][data-testid$="-${label}"]`);
+    await expect(step("C4")).toContainText("install the updated broker (needs sudo)");
+    await expect(step("C4")).toContainText("needs your password");
+    await expect(step("C5")).toContainText("create the thelink stack");
+    await expect(step("C5")).not.toContainText("needs your password");
+    await expect(panel).toContainText("The agent did not say what this does");
+    await shot("chat");
+
+    // In the chat he can read the command that came with no words.
+    await panel.getByRole("button", { name: "Show command", exact: true })[press]();
+    await expect(panel).toContainText("echo mystery");
+
+    // A quiet step runs too. Its clean run ticks the step, and the item stays for the others.
+    await step("C5").getByRole("button", { name: "Run C5", exact: true })[press]();
+    await step("C5").getByTestId("code-run-confirm")[press]();
+    await expect(step("C5").getByRole("img", { name: "Done", exact: true })).toBeVisible({
+      timeout: 30_000,
+    });
+    await expect(step("C4").getByRole("img", { name: "Done", exact: true })).toHaveCount(0);
+    await expect(pill).toContainText("+2 more");
+    await shot("ran");
+
+    await page.goto("/needs-you");
+    const section = page.getByTestId("needs-you-todos");
+    await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
+    await expect(section.getByRole("img", { name: "Done", exact: true })).toHaveCount(1);
+    await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
+      "Waiting on you: install the updated broker (needs sudo) +2 more",
+    );
+    await shot("needs-you");
+    await section.getByRole("button", { name: "Open chat", exact: true })[press]();
+    await expect(page.getByTestId("waiting-commands-pill")).toBeVisible({ timeout: 30_000 });
+  } finally {
+    await cleanup();
+  }
+}
+
+test.describe("what a command is for, at phone width", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("titles, steps and a command with no words", async ({ page }) => {
+    await commandsSayWhy(page, "tap");
+  });
+});
+
+test("desktop says what each command is for", async ({ page }) => {
+  await commandsSayWhy(page, "click");
+});
+
 test("desktop lists to-dos under the questions and Done removes the row", async ({ page }) => {
   const { workspace, cleanup } = await seedTodoChat("owner-todos-desktop-");
   try {
@@ -388,7 +481,7 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
     const section = page.getByTestId("needs-you-todos");
     await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
     await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
-      "Waiting on you to run C1",
+      "Waiting on you: prints a hello line",
     );
     await page.screenshot({ path: test.info().outputPath("owner-todos-desktop.png") });
 

@@ -1,6 +1,7 @@
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
+  AgentOwnerTodoCommand,
   AgentQuestionAnswer,
 } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
@@ -11,6 +12,7 @@ import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-worksp
 import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import { commandName, pendingCommands } from "./command-steps";
 
 /** The parts of a host's session Needs you reads. */
 export type NeedsYouSessionInput = Pick<
@@ -48,6 +50,8 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
+  /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
+  waitingCommandNames?: string[];
   /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
   inHand?: true;
   /** It stopped waiting (its agent went to work) and is listed only because it is in his hand. */
@@ -186,13 +190,6 @@ function toOwnerTodoRow(input: {
   };
 }
 
-/** The C-numbers the rows name, in list order, each once: "C35", "C36". */
-export function waitingCommandLabels(rows: readonly OwnerTodoRow[]): string[] {
-  return [
-    ...new Set(rows.flatMap((row) => (row.todo.commands ?? []).map((command) => command.label))),
-  ];
-}
-
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
   const workspace = session.workspaces.get(workspaceId);
   if (!workspace || workspace.background || workspace.archivingAt) return false;
@@ -207,7 +204,7 @@ function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId:
   return (
     status === "failed" &&
     (openQuestionGroups(session, workspaceId).length > 0 ||
-      waitingCommandLabelsOf(session, workspaceId).length > 0)
+      waitingCommandsOf(session, workspaceId).length > 0)
   );
 }
 
@@ -223,14 +220,16 @@ function openQuestionGroups(
   });
 }
 
-function waitingCommandLabelsOf(session: NeedsYouSessionInput, workspaceId: string): string[] {
+function waitingCommandsOf(
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): AgentOwnerTodoCommand[] {
   if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
-  const labels = (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) =>
-    waitingCommandTodos(session.agents.get(agentId)?.ownerTodos).flatMap((todo) =>
-      (todo.commands ?? []).map((command) => command.label),
+  return pendingCommands(
+    (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap(
+      (agentId) => session.agents.get(agentId)?.ownerTodos ?? [],
     ),
   );
-  return [...new Set(labels)];
 }
 
 /** When the newest of the questions was asked, in ms. */
@@ -281,6 +280,7 @@ export function listNeedsYouChats(
       );
       if (!waiting && !inHand) continue;
       const inChat = new Set(session.threadAgents.get(workspaceId)?.agentIds ?? []);
+      const commands = waitingCommandsOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -295,7 +295,8 @@ export function listNeedsYouChats(
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
-        waitingCommands: waitingCommandLabelsOf(session, workspaceId),
+        waitingCommands: commands.map((command) => command.label),
+        ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
         ...(inHand ? { inHand } : {}),
         ...(waiting ? {} : { kept: true }),
       });

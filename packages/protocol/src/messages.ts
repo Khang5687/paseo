@@ -1337,6 +1337,12 @@ export const AgentOwnerTodoCommandSchema = z.object({
   // COMPAT(ownerTodoSkip): fork; absent on older daemons. Why the owner may not want to run it,
   // from the agent's `Skip C19 if: a; b` line right under the command.
   skipReasons: z.array(z.string()).optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons and on to-dos listed before one.
+  // What the command does, in the agent's words after `C19:`; empty when the agent did not say.
+  title: z.string().optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons. When a run of it last ended with
+  // exit 0, on an item that names other commands too.
+  ranAt: z.string().optional(),
 });
 
 export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
