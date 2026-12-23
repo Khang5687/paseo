@@ -1627,6 +1627,9 @@ function createToolCatalog(
       throw new PaseoToolInputError("Heartbeat operations require an agent-scoped session");
     }
     const schedule = await requireScheduleTarget(id, "agent");
+    if (schedule.target.type === "agent" && agentView.hides(schedule.target.agentId)) {
+      throw new PaseoToolInputError(new ScheduleNotFoundError(id).message);
+    }
     if (schedule.target.type !== "agent" || schedule.target.agentId !== callerAgentId) {
       throw new PaseoToolInputError(`Heartbeat ${id} does not belong to caller ${callerAgentId}`);
     }
