@@ -21,20 +21,25 @@ export function useUserAttribution(
   const accounts = directory?.snapshot?.accounts ?? null;
   const [thread] = useState(createThreadAttribution);
   const { tail, head } = rows;
-  return useMemo(() => {
-    const messages = [...tail, ...head].filter(
-      (item): item is UserMessageItem => item.kind === "user_message",
-    );
-    return thread.read({
-      messages,
-      accounts,
-      self: currentAccount
+  const self = useMemo(
+    () =>
+      currentAccount
         ? {
             accountId: currentAccount.id,
             label: currentAccount.label,
             avatarRevision: currentAccount.avatarRevision,
           }
         : null,
-    });
-  }, [accounts, currentAccount, head, tail, thread]);
+    [currentAccount],
+  );
+  const tailMessages = useMemo(() => tail.filter(isUserMessage), [tail]);
+  return useMemo(
+    () =>
+      thread.read({ messages: [...tailMessages, ...head.filter(isUserMessage)], accounts, self }),
+    [accounts, head, self, tailMessages, thread],
+  );
+}
+
+function isUserMessage(item: StreamItem): item is UserMessageItem {
+  return item.kind === "user_message";
 }

@@ -54,7 +54,26 @@ export interface ThreadAttribution {
 
 export function createThreadAttribution(): ThreadAttribution {
   const authors = new Map<string, ResolvedAuthor>();
-  return { read: (input) => attribute(input, authors) };
+  let latest: { input: UserAttributionInput; attribution: UserAttribution } | null = null;
+  return {
+    read(input) {
+      // Rows render again when the attribution changes, and a streaming reply reads the thread on
+      // every update without touching its prompts.
+      if (!latest || !isSameThread(latest.input, input)) {
+        latest = { input, attribution: attribute(input, authors) };
+      }
+      return latest.attribution;
+    },
+  };
+}
+
+function isSameThread(left: UserAttributionInput, right: UserAttributionInput): boolean {
+  return (
+    left.accounts === right.accounts &&
+    left.self === right.self &&
+    left.messages.length === right.messages.length &&
+    left.messages.every((message, index) => message === right.messages[index])
+  );
 }
 
 /**
