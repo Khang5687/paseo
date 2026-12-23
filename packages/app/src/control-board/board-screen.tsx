@@ -796,7 +796,7 @@ function ClockReadout({ style }: { style?: StyleProp<ViewStyle> }): ReactElement
 
 function WaitTimer({
   since,
-  seconds = false,
+  seconds = true,
   large = false,
   tone = "ask",
 }: {
@@ -1139,7 +1139,7 @@ function RoundView({
           <View style={phone ? styles.headSidePhone : styles.headSide}>
             <View style={styles.waitBox}>
               <Engraved style={styles.waitLabel}>{t("board.waiting")}</Engraved>
-              <WaitTimer since={chat.waitingSince} seconds large={!phone} />
+              <WaitTimer since={chat.waitingSince} large={!phone} />
             </View>
             {chatOpen ? null : (
               <Key
@@ -1603,7 +1603,7 @@ function NextUpRow({
         </View>
       </View>
       <View style={styles.rowSide} pointerEvents="none">
-        <WaitTimer since={chat.waitingSince} />
+        <WaitTimer since={chat.waitingSince} seconds={false} />
         <QuestionLamps chat={chat} answerFor={answerFor} />
       </View>
     </View>
@@ -1650,7 +1650,7 @@ function RunningBlock({
               <HostChip label={hostLabels.get(chat.serverId) ?? chat.serverId} small />
             </View>
           </View>
-          <WaitTimer since={chat.runningSince} tone="green" />
+          <WaitTimer since={chat.runningSince} tone="green" seconds={false} />
         </View>
       ))}
     </RailBlock>
