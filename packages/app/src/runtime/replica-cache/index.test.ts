@@ -1,3 +1,16 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  option,
+  record,
+  string,
+} from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
@@ -1844,6 +1857,76 @@ function agentWithEveryField(): Required<Agent> {
     ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
   };
 }
+
+it("rule: after the app closes and opens, each chat still shows the same questions, to-dos and requests", async () => {
+  const at = constantFrom("2026-12-23T01:00:00.000Z", "2026-12-22T01:00:00.000Z");
+  const words = oneof(string(), constantFrom("Đổi màu 🙂", "one\ntwo", ""));
+  const optional = { nil: undefined };
+  const cardQuestion = record(
+    {
+      id: words,
+      label: option(constantFrom("Q1", "Q12")),
+      title: words,
+      body: words,
+      pick: option(words),
+      askedAt: at,
+      answer: record({ pick: boolean(), text: words, updatedAt: nat() }),
+      hold: record({ reason: words, heldAt: at }),
+      reply: record({ text: words, sentAt: at }),
+    },
+    { requiredKeys: ["id", "label", "title", "body", "pick", "askedAt"] },
+  );
+  const todo = record(
+    {
+      id: words,
+      text: words,
+      listedAt: at,
+      commands: array(record({ label: constant("C1"), code: words, info: words }), {
+        maxLength: 2,
+      }),
+    },
+    { requiredKeys: ["id", "text", "listedAt"] },
+  );
+  const request = record({
+    id: words,
+    provider: constant("codex" as const),
+    name: words,
+    kind: constantFrom("tool" as const, "question" as const, "plan" as const),
+    title: words,
+  });
+  const waitingChat = record({
+    openQuestions: option(array(cardQuestion, { minLength: 1, maxLength: 3 }), optional),
+    ownerTodos: option(array(todo, { minLength: 1, maxLength: 3 }), optional),
+    pendingPermissions: array(request, { maxLength: 2 }),
+  });
+  await assertProperty(
+    asyncProperty(array(waitingChat, { minLength: 1, maxLength: 3 }), async (chats) => {
+      const storage = new MemoryStorage();
+      const writer = createCache(storage);
+      writer.commitDirectoryMutations(
+        SERVER_ID,
+        chats.map((asks, index) => ({
+          kind: "agent",
+          type: "upsert",
+          id: `agent-${index}`,
+          value: { ...agent(`agent-${index}`), ...asks },
+        })),
+      );
+      await writer.flush();
+
+      const { agents } = await createCache(storage).readDirectory(SERVER_ID);
+      const shown = chats.map((_, index) => {
+        const chat = agents.get(`agent-${index}`);
+        return {
+          openQuestions: chat?.openQuestions,
+          ownerTodos: chat?.ownerTodos,
+          pendingPermissions: chat?.pendingPermissions,
+        };
+      });
+      expect(shown).toEqual(chats);
+    }),
+  );
+}, 60_000);
 
 it("restores every agent field it does not name as unsaved", async () => {
   const storage = new MemoryStorage();
