@@ -76,7 +76,8 @@ Rules:
   open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
 - **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
   Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
-  the board sent you to, that comes back to the same round.
+  the board sent you to, that comes back to the same round. Android's Back does the same there,
+  after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
 - **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
   330 points, so the question's head, the picks and Next chat step aside until it closes, and the
   card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
@@ -379,8 +380,9 @@ from it.
   host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
   The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
-  cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
-  the chat: board cards have no attach.
+  cards. Type on the board and Needs you shows it; the reverse too. Words left half-typed elsewhere
+  are a [draft](questions.md): the box shows them, SEND skips them, and Set or Enter finishes them.
+  Files stay on Needs you and in the chat: board cards have no attach.
 - **Toasts stay clear of the timer and SEND.** App toasts sit at the top. With a chat in the big
   area the board registers its head as toast chrome, so a toast drops to just under the head with
   the wait timer. SEND is at the bottom on every layout.

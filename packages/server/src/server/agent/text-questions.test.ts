@@ -4,6 +4,7 @@ import {
   constant,
   constantFrom,
   integer,
+  nat,
   oneof,
   option,
   property,
@@ -249,6 +250,10 @@ describe("answers a card sends", () => {
     expect(remaining("Q14 (Same as Q13 (No ads)) 6768 please")).toEqual(["Q12", "Q13"]);
     expect(remaining("Q12 (Snooze) yes: the same rule as Q13 yes")).toEqual(["Q13", "Q14"]);
     expect(remaining("Q12 (Snooze) same as Q13")).toEqual(["Q13", "Q14"]);
+    // A pick that quotes another card with its title, as an agent writes it.
+    expect(remaining("Q12 (Snooze) yes: same as Q13 (Port), dark")).toEqual(["Q13", "Q14"]);
+    const quoted = answerTextQuestions(open, "Q12 (Snooze) yes: A, and leave Q13 (Port) for later");
+    expect(quoted).toEqual(open.slice(1));
     const withFree = [...open, ...parseTextQuestions("❓ **Free, see Q13**: ok?", AT)];
     expect(answerTextQuestions(withFree, "(Free, see Q13) yes: go")).toEqual(open);
   });
@@ -256,6 +261,10 @@ describe("answers a card sends", () => {
   it("still reads several answers written on one line", () => {
     expect(remaining("Q12 (Snooze) 10 minutes Q13 (Port) 6768")).toEqual(["Q14"]);
     expect(remaining("Q12 (a) Q13 b")).toEqual(["Q14"]);
+    // Brackets that are not the title are his own shorthand, not a card's line.
+    expect(remaining("Q12 (reminders) yes, Q13 no")).toEqual(["Q14"]);
+    expect(remaining("Q12 (reminders) yes Q13 (the port) no")).toEqual(["Q14"]);
+    expect(remaining("Q12 (like Q13) yes")).toEqual(["Q13", "Q14"]);
     // A card's line that only mentions Q13 looks the same, so Q13 needs its title here.
     expect(remaining("Q12 (Snooze) 10 minutes Q13 no")).toEqual(["Q13", "Q14"]);
   });
@@ -310,13 +319,22 @@ describe("answers a card sends", () => {
     label: option(label, { freq: 6 }),
     title,
     pick: option(oneof(words, pushback, constant("one\ntwo\n\nQ4 no"))),
+    // Picks point at each other: "same as Q3 (Theme), dark". Which card, and the words around it.
+    quote: option(tuple(nat({ max: 5 }), constantFrom("", "same as ", "A, and leave "), words)),
     action,
   });
   const cards = uniqueArray(card, {
     minLength: 1,
     maxLength: 6,
     selector: (entry) => entry.label ?? `no label: ${entry.title}`,
-  });
+  }).map((entries) =>
+    entries.map((entry) => {
+      const [index, before, after] = entry.quote ?? [entries.length, "", ""];
+      const quoted = entries[index];
+      if (!quoted || quoted === entry) return entry;
+      return { ...entry, pick: `${before}${quoted.label ?? ""} (${quoted.title}) ${after}` };
+    }),
+  );
   const idOf = (entry: CardValue) => entry.label ?? `no label: ${entry.title}`;
 
   function send(entries: readonly CardValue[]) {

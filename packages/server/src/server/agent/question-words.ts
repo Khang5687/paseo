@@ -159,7 +159,9 @@ function wordsAfterTitle(said: string, title: string | undefined): string | null
  * The labels a line names. A line that opens as a card writes it, "Q5 (title) …", answers Q5
  * alone: its title and its words may mention other questions ("Q5 (Same as Q3?) yes: like Q4 no")
  * without answering them. Another question in such a line counts only with its own title after
- * it, "Q5 (Theme) yes Q6 (Font) no".
+ * it, "Q5 (Theme) yes Q6 (Font) no", and never after a card's "yes:": the pick's own words may
+ * quote it. Brackets that hold something else than the title, "Q1 (icons) yes, Q2 no", are the
+ * owner's own shorthand, so every label after them counts.
  */
 function namedLabels(line: string, open: readonly NamedQuestion[]): RegExpExecArray[] {
   const matches = [...line.matchAll(LABEL)];
@@ -173,10 +175,15 @@ function namedLabels(line: string, open: readonly NamedQuestion[]): RegExpExecAr
   const after = (match: RegExpExecArray) => line.slice(match.index + match[0].length);
   const titleOf = (match: RegExpExecArray) =>
     open.find(({ label }) => label === `Q${match[1]}`)?.title;
-  if (wordsAfterTitle(after(first), titleOf(first)) === null) {
-    const said = withoutLeading(after(first));
-    const length = bracketGroupLength(said);
-    if (length === 0 || isAnswerWord(said.slice(1, length - 1))) return matches;
+  const said = withoutLeading(after(first));
+  const words = wordsAfterTitle(said, titleOf(first));
+  const length = bracketGroupLength(said);
+  if (PICK_ANSWER.test(words ?? withoutLeading(length > 0 ? said.slice(length) : ""))) {
+    return [first];
+  }
+  if (words === null) {
+    const bracketEnd = line.length - said.length + length;
+    return matches.filter((match) => match === first || match.index >= bracketEnd);
   }
   const others = matches.filter(
     (match) => match[1] !== first[1] && wordsAfterTitle(after(match), titleOf(match)) !== null,

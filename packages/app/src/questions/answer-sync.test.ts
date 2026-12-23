@@ -4,6 +4,7 @@ import {
   assert as assertProperty,
   asyncModelRun,
   asyncProperty,
+  boolean,
   commands,
   constantFrom,
   integer,
@@ -15,8 +16,9 @@ import {
 } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { answersThisWording } from "@getpaseo/protocol/question-version";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { answerOnCard } from "./answer-message";
+import { answerOnCard, buildAnswerMessage } from "./answer-message";
 import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
 import { sendQuestionAnswers } from "./send-answers";
 
@@ -46,6 +48,10 @@ class Host {
   epoch = 0;
   /** How long an answer takes to get here. */
   delay = 0;
+  /** From before versions: takes any answer, and hands it back without its version. */
+  knowsVersions = true;
+  /** How often the agent asked Q1 with new words. */
+  asked = 0;
   /** What the host held for Q1 when a message arrived. */
   heldAtMessage: string | undefined;
 
@@ -53,7 +59,9 @@ class Host {
     setAgentQuestionAnswer: async (input: { questionId: string; answer: AgentQuestionAnswer }) => {
       if (!this.online) throw new Error("Transport not connected");
       if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
-      this.keep(input.questionId, input.answer);
+      const { questionVersion: _version, ...unversioned } = input.answer;
+      if (!this.knowsVersions) this.keep(input.questionId, unversioned);
+      else if (this.asks(input.questionId, input.answer)) this.keep(input.questionId, input.answer);
     },
     // The message asks back, so Q1 stays open; like the host, drop the answer it carried.
     sendAgentMessage: async (_agentId: string, message: string) => {
@@ -64,6 +72,18 @@ class Host {
       this.keep("Q1", { pick: false, text: "", updatedAt: held.updatedAt + 1 });
     },
   };
+
+  asks(questionId: string, answer: AgentQuestionAnswer) {
+    const question = this.questions().find(({ id }) => id === questionId);
+    return question !== undefined && answersThisWording(question, answer);
+  }
+
+  /** The agent asks Q1 with a new pick: the host drops the answer to the old one. */
+  askAgain() {
+    this.asked += 1;
+    this.answers.delete("Q1");
+    if (this.online) this.sendAgent();
+  }
 
   keep(questionId: string, answer: AgentQuestionAnswer) {
     const kept = this.answers.get(questionId);
@@ -78,7 +98,7 @@ class Host {
       label,
       title: `Title ${label}`,
       body: "",
-      pick: null,
+      pick: label === "Q1" ? `plan ${this.asked}` : null,
       askedAt: "2026-11-28T00:00:00Z",
       answer: this.answers.get(label),
     }));
@@ -137,6 +157,19 @@ const shownHere = (question: AgentOpenQuestion) =>
     ],
     false,
   )?.text;
+
+const takePick = () =>
+  saveQuestionAnswer({ serverId, agentId, questionId: "Q1", answer: { pick: true, text: "" } });
+
+/** What Send would write for Q1 now, on the card as this device shows it. */
+function messageForQ1(host: Host) {
+  const local =
+    useQuestionAnswerStore.getState().answers[questionAnswerScopeKey(serverId, agentId)]?.Q1;
+  return (
+    buildAnswerMessage([host.questions()[0]], (question) => answerOnCard(question, local, false))
+      ?.text ?? null
+  );
+}
 
 /** Types each text, pausing after it, taps Send, and maybe types again while the message goes. */
 async function typeAndSend(input: {
@@ -235,6 +268,73 @@ describe("Send right after typing", () => {
       ),
     );
   });
+});
+
+describe("a pick taken while the host was away, on a question asked anew meanwhile", () => {
+  it.each([true, false])("is not sent (host knows versions: %s)", async (knowsVersions) => {
+    const host = new Host();
+    host.knowsVersions = knowsVersions;
+    await openApp(host, null);
+    host.setConnection(true);
+    host.setConnection(false);
+    takePick();
+    await vi.advanceTimersByTimeAsync(1_000);
+    host.askAgain();
+    host.setConnection(true);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(messageForQ1(host)).toBeNull();
+  });
+
+  it("does not reach an old host, which would show it on every other device", async () => {
+    const host = new Host();
+    host.knowsVersions = false;
+    await openApp(host, null);
+    host.setConnection(true);
+    takePick();
+    host.askAgain();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.answers.get("Q1")).toBeUndefined();
+  });
+});
+
+it("rule: a pick goes only to the question he read, also when its host is old or was away", async () => {
+  const step = tuple(
+    constantFrom("pick", "pick", "askAgain", "lose", "return", "closeApp"),
+    integer({ min: 1, max: 900 }),
+  );
+  await assertProperty(
+    asyncProperty(array(step, { maxLength: 12 }), boolean(), async (steps, knowsVersions) => {
+      const host = new Host();
+      host.knowsVersions = knowsVersions;
+      await openApp(host, null);
+      host.setConnection(true);
+      // The wording his screen shows, null before the app has its chats; and the one he answered.
+      let onScreen: number | null = host.asked;
+      let answered: number | null = null;
+      for (const [kind, wait] of steps) {
+        if (kind === "pick" && onScreen !== null) {
+          takePick();
+          answered = onScreen;
+        } else if (kind === "askAgain") {
+          host.askAgain();
+        } else if (kind === "lose" && host.online) {
+          host.setConnection(false);
+        } else if (kind === "return" && !host.online) {
+          host.setConnection(true);
+        } else if (kind === "closeApp") {
+          await openApp(host, await AsyncStorage.getItem(STORAGE_KEY));
+          onScreen = null;
+        }
+        if (host.online) onScreen = host.asked;
+        await vi.advanceTimersByTimeAsync(wait);
+      }
+      if (!host.online) host.setConnection(true);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(messageForQ1(host)).toBe(
+        answered === host.asked ? `Q1 (Title Q1) yes: plan ${answered}` : null,
+      );
+    }),
+  );
 });
 
 it("rule: the last answer he gave, on any device, ends up on the host and on this device", async () => {

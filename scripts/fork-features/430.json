@@ -11,6 +11,7 @@
     "packages/app/src/questions/answer-store.test.ts",
     "packages/app/src/questions/answer-sync.test.ts",
     "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/app/src/control-board/question-card.browser.test.tsx",
     "packages/app/src/needs-you/model.test.ts",
     "packages/app/src/needs-you/send-every-chat.test.ts",
     "packages/app/src/contexts/session-notifications.test.ts"

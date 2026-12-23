@@ -125,7 +125,9 @@ export function answerOnCard(
   const answer = resolveAnswer(local, question.answer);
   if (!answer || answer !== local) return answer;
   if (!answersThisWording(question, local)) {
-    return question.answer ?? { ...local, pick: false, draft: true };
+    // A host too old for versions takes this very answer and hands it back without one.
+    const kept = question.answer?.updatedAt === local.updatedAt ? undefined : question.answer;
+    return kept ?? { ...local, pick: false, draft: true };
   }
   if (!typing || !local.draft) return local;
   const { draft: _draft, ...finished } = local;

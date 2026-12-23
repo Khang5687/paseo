@@ -90,6 +90,23 @@ function useAnswerWords({
 }
 
 /**
+ * Whether the card stays open on its answer. Typing keeps it open until Set, Enter or the pick
+ * key, as on Needs you. A pick that arrives from outside the card (All picks, another device)
+ * folds it as its own pick key does, unless he is typing in it. Change opens it again.
+ */
+function useEditing(boxKey: string, answer: AgentQuestionAnswer | undefined) {
+  const typing = useBoardPlace((state) => state.typedIn?.key === boxKey);
+  const [editing, setEditing] = useState(!isQuestionAnswered(answer));
+  const picked = answer?.pick === true;
+  const [wasPicked, setWasPicked] = useState(picked);
+  if (picked !== wasPicked) {
+    setWasPicked(picked);
+    if (picked && !typing) setEditing(false);
+  }
+  return [editing, setEditing] as const;
+}
+
+/**
  * One open ❓ question on the board: the agent's pick on a lit key, or the owner's own words.
  * It writes the same half answer Needs you and the chat's cards write, so all three agree. An
  * answered card folds to one green line with Change. Files stay on Needs you and the chat.
@@ -108,12 +125,11 @@ export function BoardQuestionCard({
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const answered = isQuestionAnswered(answer);
-  // Typing keeps the card open until Set, Enter or the pick key, as on Needs you.
-  const [editing, setEditing] = useState(!answered);
+  const boxKey = questionKey(serverId, agentId, question.id);
+  const [editing, setEditing] = useEditing(boxKey, answer);
   const folded = answered && !editing;
   const field = useAnswerField(!folded);
   const files = answer?.files ?? NO_FILES;
-  const boxKey = questionKey(serverId, agentId, question.id);
   const closed = useBoardPlace((state) =>
     state.closedQuestions.find((entry) => entry.key === boxKey),
   );
@@ -149,7 +165,7 @@ export function BoardQuestionCard({
         save({ pick: true, text: "", files });
         setEditing(false);
       }),
-    [files, save],
+    [files, save, setEditing],
   );
   const handleChangeText = useCallback(
     (text: string) => {
@@ -161,12 +177,23 @@ export function BoardQuestionCard({
       setEditing(true);
       saveWords(text);
     },
-    [boxKey, closed, saveWords, type],
+    [boxKey, closed, saveWords, setEditing, type],
   );
   const handleSet = useCallback(() => {
-    if (answered) afterTyping(() => setEditing(false));
-  }, [answered]);
-  const handleChange = useCallback(() => setEditing(true), []);
+    if (answered) {
+      afterTyping(() => setEditing(false));
+      return;
+    }
+    // Words left half-typed on another screen are a draft: Set finishes the ones he sees here.
+    const { typedIn } = useBoardPlace.getState();
+    const words = typedIn?.key === boxKey ? typedIn.words : fieldText;
+    if (closed || !words.trim()) return;
+    afterTyping(() => {
+      saveWords(words);
+      setEditing(false);
+    });
+  }, [answered, boxKey, closed, fieldText, saveWords, setEditing]);
+  const handleChange = useCallback(() => setEditing(true), [setEditing]);
   const tag = question.label ?? "?";
   const testId = `board-question-${question.id}`;
 
