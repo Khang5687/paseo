@@ -235,11 +235,14 @@ export async function download({ artifact, dir, run }) {
   rmSync(zip);
 }
 
-/** Fills `file` over many connections. A part that breaks off goes on where it stopped. */
+/**
+ * Fills `file` over many connections. A part that breaks off goes on where it stopped. Asking for
+ * the first address is tried again too: GitHub can answer 404 for an artifact it has just listed.
+ */
 export async function downloadParts({ address, bytes, file, connections = CONNECTIONS }) {
   const target = await open(file, "w");
   try {
-    const first = await address();
+    const first = address();
     const size = Math.max(Math.ceil(bytes / connections), 256 * 1024);
     const starts = Array.from({ length: Math.ceil(bytes / size) }, (_, index) => index * size);
     await Promise.all(
@@ -248,7 +251,7 @@ export async function downloadParts({ address, bytes, file, connections = CONNEC
         let at = start;
         for (let attempt = 1; at < end; attempt += 1) {
           try {
-            const url = attempt === 1 ? first : await address();
+            const url = await (attempt === 1 ? first : address());
             const answer = await fetch(url, { headers: { range: `bytes=${at}-${end - 1}` } });
             if (answer.status !== 206) throw new Error(`HTTP ${answer.status}`);
             for await (const chunk of answer.body) {

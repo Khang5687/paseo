@@ -52,6 +52,23 @@ test("a file comes whole over many connections, also when each breaks off once",
   assert.ok(readFileSync(file).equals(content));
 });
 
+test("an address that is not there yet is asked for again", async (t) => {
+  const content = randomBytes(1_000);
+  const url = await serve(t, (request, response) => {
+    const [from, to] = rangeOf(request);
+    response.writeHead(206).end(content.subarray(from, to));
+  });
+  let asked = 0;
+  const address = async () => {
+    asked += 1;
+    if (asked === 1) throw new Error("HTTP 404");
+    return url;
+  };
+  const file = path.join(folder(t), "zip");
+  await downloadParts({ address, bytes: content.length, file });
+  assert.ok(readFileSync(file).equals(content));
+});
+
 test("a server that keeps refusing fails the download", async (t) => {
   let asked = 0;
   const url = await serve(t, (_request, response) => {
