@@ -1,10 +1,32 @@
 import { describe, expect, test, vi } from "vitest";
+import { configurationEnvironment } from "../config-environment.js";
 import { PersistedConfigSchema } from "../persisted-config.js";
 import {
   createSpeechSettingsOwner,
   mergeSpeechSettingsPatch,
   readSpeechSettings,
 } from "./speech-settings.js";
+
+describe("speech settings with Mistral", () => {
+  test("the Mistral key reaches the settings read, for Voxtral and for the word cleanup", () => {
+    const persisted = mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+      voiceMode: { stt: { provider: "mistral" } },
+    });
+    // The daemon reads settings from the filtered environment, not from process.env.
+    const read = readSpeechSettings(
+      persisted,
+      configurationEnvironment({ MISTRAL_VIBE_API_KEY: "mistral-secret" }),
+    );
+
+    expect(read.features.voiceMode.stt).toEqual({ provider: "mistral", hasApiKey: true });
+    expect(read.features.voiceMode.cleanup?.hasApiKey).toBe(true);
+    expect(JSON.stringify(read)).not.toContain("mistral-secret");
+    expect(readSpeechSettings(persisted, {}).features.voiceMode.stt).toEqual({
+      provider: "mistral",
+      hasApiKey: false,
+    });
+  });
+});
 
 describe("speech settings with ElevenLabs", () => {
   test("choosing ElevenLabs for read-back saves the provider and voice, and replaces the old provider's fields", () => {

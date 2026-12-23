@@ -35,7 +35,8 @@ export function describeSttError(error: unknown): string {
  * of it. The final says which provider heard it and, after a fallback, why.
  */
 export class CloudWithLocalFallbackStt implements SpeechToTextProvider {
-  readonly id = "elevenlabs";
+  /** The cloud provider's id: the site still counts as hearing with it. */
+  readonly id: string;
   private retryAt = 0;
   private failing = false;
   private lastReason = "";
@@ -45,7 +46,9 @@ export class CloudWithLocalFallbackStt implements SpeechToTextProvider {
     private readonly local: SpeechToTextProvider,
     private readonly logger: pino.Logger,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.id = cloud.id;
+  }
 
   createSession(params: SessionParams): StreamingTranscriptionSession {
     return new FallbackSttSession(this, this.cloud.createSession(params), () =>
@@ -64,15 +67,15 @@ export class CloudWithLocalFallbackStt implements SpeechToTextProvider {
     if (this.failing) return;
     this.failing = true;
     this.logger.warn(
-      { reason, retryAfterMs: CLOUD_STT_RETRY_AFTER_MS },
-      "ElevenLabs speech-to-text failed; the local model hears until it recovers",
+      { provider: this.id, reason, retryAfterMs: CLOUD_STT_RETRY_AFTER_MS },
+      "Cloud speech-to-text failed; the local model hears until it recovers",
     );
   }
 
   noteSuccess(): void {
     if (!this.failing) return;
     this.failing = false;
-    this.logger.info("ElevenLabs speech-to-text is reachable again");
+    this.logger.info({ provider: this.id }, "Cloud speech-to-text is reachable again");
   }
 }
 
@@ -198,7 +201,7 @@ class FallbackSttSession extends EventEmitter implements StreamingTranscriptionS
     }
     this.pieceByCloudId.delete(event.segmentId);
     this.provider.noteSuccess();
-    this.finish(piece, { ...event, provider: "elevenlabs" });
+    this.finish(piece, { ...event, provider: this.provider.id });
   }
 
   private handleCloudError(error: unknown): void {

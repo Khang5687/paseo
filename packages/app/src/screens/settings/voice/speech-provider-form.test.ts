@@ -211,6 +211,12 @@ describe("speech provider form with ElevenLabs", () => {
     });
   });
 
+  it("switches listening to Voxtral without carrying over the local model's language", async () => {
+    const form = open({ siteId: "voiceMode.stt", site: { provider: "local", language: "en" } });
+    form.setProvider("mistral");
+    expect(await savedPatch(form)).toEqual({ voiceMode: { stt: { provider: "mistral" } } });
+  });
+
   it("flags a host that is set to ElevenLabs but has no key", () => {
     expect(
       open({ ...tts, site: { provider: "elevenlabs", hasApiKey: false } }).getState()

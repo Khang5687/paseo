@@ -143,6 +143,16 @@ export const SpeechSttConfigSchema = z.discriminatedUnion("provider", [
       keyterms: z.array(z.string().trim().min(1).max(50)).max(100).optional(),
     })
     .strict(),
+  // Mistral Voxtral, the same shape. The key comes from MISTRAL_VIBE_API_KEY in the daemon
+  // environment (`providers/mistral/stt-config.ts`).
+  z
+    .object({
+      provider: z.literal("mistral"),
+      model: SpeechModelSchema,
+      language: z.string().trim().min(1).optional(),
+      keyterms: z.array(z.string().trim().min(1).max(50)).max(100).optional(),
+    })
+    .strict(),
 ]);
 
 export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [

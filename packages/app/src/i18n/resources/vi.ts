@@ -4460,6 +4460,7 @@ export const vi: TranslationResources = {
         local: "Cục bộ",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Giống chế độ giọng nói",
       },
       voice: "Giọng",
@@ -4553,6 +4554,13 @@ export const vi: TranslationResources = {
         missingKey: "Thiếu API key",
         baseUrl: "Base URL",
         baseUrlHint: "Dành cho server tương thích OpenAI. Để trống để dùng OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral nghe bạn trên đám mây, bằng tiếng Anh hoặc tiếng Việt. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
+        sttMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
       },
       elevenlabs: {
         hint: "ElevenLabs đọc API key từ ELEVENLABS_API_KEY, hoặc OPENROUTER_API_KEY để kết nối qua OpenRouter, trong môi trường của máy chủ. Nếu không kết nối được ElevenLabs, giọng cục bộ sẽ đọc thay.",

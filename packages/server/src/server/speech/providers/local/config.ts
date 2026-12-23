@@ -84,13 +84,10 @@ export function usesLocalVoiceTts(providers: RequestedSpeechProviders): boolean 
   );
 }
 
-// The local model hears when it is selected, and stands behind ElevenLabs Scribe when that is
-// selected, so both need its model installed.
+// The local model hears when it is selected, and stands behind a cloud speech-to-text (ElevenLabs
+// Scribe, Mistral Voxtral) when that is selected, so all of them need its model installed.
 export function usesLocalStt(requested: RequestedSpeechProviders["voiceStt"]): boolean {
-  return (
-    requested.enabled !== false &&
-    (requested.provider === "local" || requested.provider === "elevenlabs")
-  );
+  return requested.enabled !== false && requested.provider !== "openai";
 }
 
 function shouldIncludeLocalProviderConfig(params: {

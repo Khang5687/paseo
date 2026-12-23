@@ -188,6 +188,8 @@ function ProviderFields({
       ) : (
         <ElevenLabsFields state={state} model={model} />
       );
+    case "mistral":
+      return <MistralSttFields state={state} />;
     case "openai":
       return <OpenAiFields state={state} model={model} />;
   }
@@ -327,6 +329,30 @@ function ElevenLabsSttFields({ state }: Pick<FormProps, "state">) {
           label={t("settings.voice.elevenlabs.sttTitle")}
           hint={t("settings.voice.elevenlabs.sttHint")}
           testID="voice-elevenlabs-stt"
+        />
+      </SettingsCard>
+    </>
+  );
+}
+
+// Voxtral takes no settings in the app either; `keyterms` and `language` live in config.json.
+function MistralSttFields({ state }: Pick<FormProps, "state">) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {state.mistralKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.mistral.sttMissingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.voice.mistral.sttTitle")}
+          hint={t("settings.voice.mistral.sttHint")}
+          testID="voice-mistral-stt"
         />
       </SettingsCard>
     </>

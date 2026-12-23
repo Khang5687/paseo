@@ -6,6 +6,7 @@ import {
   initializeElevenLabsStt,
   initializeElevenLabsVoiceTts,
 } from "./providers/elevenlabs/runtime.js";
+import { initializeMistralStt } from "./providers/mistral/runtime.js";
 import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
@@ -270,6 +271,21 @@ function describeRequestedProviders(providers: RequestedSpeechProviders): {
   };
 }
 
+/** The cloud speech-to-text the site asks for, or null when it asks for none. */
+function initializeCloudStt(params: {
+  requested: RequestedSpeechProviders["voiceStt"];
+  site: "voice" | "dictation";
+  speechConfig: PaseoSpeechConfig | null;
+  localSttProvider: SpeechToTextProvider | null;
+  logger: Logger;
+}): SpeechToTextProvider | null {
+  const { speechConfig, ...common } = params;
+  return (
+    initializeElevenLabsStt({ ...common, config: speechConfig?.elevenlabsStt?.[params.site] }) ??
+    initializeMistralStt({ ...common, config: speechConfig?.mistralStt?.[params.site] })
+  );
+}
+
 function resolveVoiceTtsLabel(
   ttsService: TextToSpeechProvider | null,
   localVoiceTtsProvider: TextToSpeechProvider | null,
@@ -369,6 +385,7 @@ export function createSpeechService(
         availability: {
           openai: getOpenAiSpeechAvailability(openaiConfig),
           elevenlabs: Boolean(speechConfig?.elevenlabs),
+          mistral: Boolean(speechConfig?.mistralStt),
         },
       },
       "Speech provider reconciliation started",
@@ -514,10 +531,10 @@ export function createSpeechService(
     const previousLocalCleanup = localCleanup;
     turnDetectionService = nextOpenAiSpeech.turnDetectionService;
     sttService =
-      initializeElevenLabsStt({
+      initializeCloudStt({
         requested: providers.voiceStt,
         site: "voice",
-        config: speechConfig?.elevenlabsStt?.voice,
+        speechConfig,
         localSttProvider: nextLocalSpeech.localVoiceSttProvider,
         logger,
       }) ?? nextOpenAiSpeech.sttService;
@@ -529,10 +546,10 @@ export function createSpeechService(
         logger,
       }) ?? nextOpenAiSpeech.ttsService;
     dictationSttService =
-      initializeElevenLabsStt({
+      initializeCloudStt({
         requested: providers.dictationStt,
         site: "dictation",
-        config: speechConfig?.elevenlabsStt?.dictation,
+        speechConfig,
         localSttProvider: nextLocalSpeech.localDictationSttProvider,
         logger,
       }) ?? nextOpenAiSpeech.dictationSttService;

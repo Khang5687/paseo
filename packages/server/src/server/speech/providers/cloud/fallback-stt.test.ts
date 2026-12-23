@@ -8,7 +8,7 @@ import type {
   StreamingTranscriptionSession,
 } from "../../speech-provider.js";
 import { CLOUD_STT_RETRY_AFTER_MS, CloudWithLocalFallbackStt } from "./fallback-stt.js";
-import { ElevenLabsSttError } from "./realtime-stt.js";
+import { ElevenLabsSttError } from "../elevenlabs/realtime-stt.js";
 
 /** A session that records what it is given and emits only what the test tells it to. */
 class FakeSession extends EventEmitter implements StreamingTranscriptionSession {

@@ -2,8 +2,8 @@ import type { Logger } from "pino";
 
 import type { SpeechToTextProvider, TextToSpeechProvider } from "../../speech-provider.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
+import { CloudWithLocalFallbackStt } from "../cloud/fallback-stt.js";
 import type { ElevenLabsTtsConfig } from "./config.js";
-import { CloudWithLocalFallbackStt } from "./fallback-stt.js";
 import { CloudWithLocalFallbackTts } from "./fallback-tts.js";
 import { ElevenLabsRealtimeSTT } from "./realtime-stt.js";
 import type { ElevenLabsSttConfig } from "./stt-config.js";
