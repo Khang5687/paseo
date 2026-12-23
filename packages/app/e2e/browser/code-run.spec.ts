@@ -344,6 +344,16 @@ async function unfold(card: Locator) {
   }).toPass({ timeout: 30_000 });
 }
 
+async function unfoldBubble(page: Page) {
+  const command = page.getByTestId("todo-run-command");
+  await expect(async () => {
+    if (!(await command.isVisible())) {
+      await page.getByTestId("todo-run-output-toggle").click({ timeout: 2_000 });
+    }
+    await expect(command).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
 async function openChip(page: Page, label: string) {
   const command = page.getByTestId("run-result-command");
   await expect(async () => {
@@ -479,7 +489,7 @@ test.describe("send output to agent on a phone", () => {
       await toggle.tap();
       await expect(page.getByTestId("todo-run-command")).toHaveText(command);
       await expect(page.getByTestId("todo-run-output")).toHaveText("signed in as agentvault");
-      await shotEverySize(page, "run-output-bubble-open");
+      await shotEverySize(page, "run-output-bubble-open", () => unfoldBubble(page));
     } finally {
       await agent.cleanup();
       await rm(folder, { recursive: true, force: true });
