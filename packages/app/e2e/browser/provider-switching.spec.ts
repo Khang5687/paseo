@@ -234,7 +234,9 @@ async function stageDirectProviderCompact(page: Page): Promise<void> {
 async function rewindConversation(page: Page, userMessage: Locator, prompt: string): Promise<void> {
   await userMessage.getByText(prompt, { exact: true }).hover();
   await userMessage.getByRole("button", { name: "Rewind to this message", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Rewind conversation", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Remove the messages from here on", exact: true })
+    .click();
 }
 
 test.describe.serial("Provider switching in chat", () => {

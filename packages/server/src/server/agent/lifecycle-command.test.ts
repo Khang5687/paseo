@@ -153,7 +153,6 @@ test("rule: unarchiving a chat brings back every subagent its archive took, and 
         expect(result.warning !== null).toBe(refusing.size > 0);
       },
     ),
-    { numRuns: 100, seed: 20261223 },
   );
 });
 

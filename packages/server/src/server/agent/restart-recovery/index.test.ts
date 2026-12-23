@@ -183,7 +183,6 @@ test("rule: a chat a restart cuts off either goes on by itself or says it was st
         }
       },
     ),
-    { numRuns: 100, seed: 20261223 },
   );
 });
 

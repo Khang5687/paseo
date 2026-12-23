@@ -11,7 +11,7 @@ import {
 } from "../support/helpers/new-workspace";
 import { getServerId } from "../support/helpers/server-id";
 import { expectWorkspaceAbsentFromSidebar } from "../support/helpers/sidebar";
-import { buildHostAgentDetailRoute } from "@/utils/host-routes";
+import { buildHostAgentDetailRoute, buildHostWorkspaceRoute } from "@/utils/host-routes";
 import { openArchivedWorkspaceFromSidebar } from "../support/helpers/workspace-recovery";
 import {
   createMockIdleAgent,
@@ -323,6 +323,20 @@ test.describe("Workspace archive undo", () => {
 
     await expect(workspaceRow(page, worktree.workspaceId)).toBeVisible({ timeout: 30_000 });
     await expectDirectoryPresence(worktree.workspaceDirectory, true);
+    await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
+  });
+
+  test("Undo goes back to the workspace the archive closed", async ({ page }) => {
+    const worktree = await seedWorktree(page, "archive-undo-return");
+    const workspacePage = buildHostWorkspaceRoute(getServerId(), worktree.workspaceId);
+    await workspaceRow(page, worktree.workspaceId).click();
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
+
+    await archiveFromRowButton(page, worktree.workspaceId);
+    await expect(page).toHaveURL(/\/new/);
+    await undoButton(page).click();
+
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
     await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
   });
 

@@ -107,7 +107,7 @@ paseo reload
 
 `paseo reload` 会立即应用运行时安全的设置，并列出需要重启 daemon 的更改项（参见[应用配置更改](/docs/configuration#apply-changes)）。如果文件包含无效 JSON 或未通过 schema 校验，Paseo 不会应用任何更改并会输出错误信息，修复后再次运行 `paseo reload` 即可。如果某个设置被启动环境变量或 CLI 参数覆盖，重载输出也会单独说明。
 
-仅在 `paseo reload` 提示需要重启时才重启 daemon。运行 `paseo daemon restart`，或在应用中打开 **设置 → 主机 → 守护进程** 并选择 **重启守护进程**。正在运行的 Agent 会话会继续运行，客户端会自动重新连接。
+仅在 `paseo reload` 提示需要重启时才重启 daemon。运行 `paseo daemon restart`，或在应用中打开 **设置 → 主机 → 守护进程** 并选择 **重启守护进程**。重启会停止正在工作的 Agent。只有在同一设置页面开启了 **重启后恢复智能体** 时，它们才会自动继续。终端保持打开，客户端会自动重新连接。
 
 ## 更多帮助 {#further-help}
 
