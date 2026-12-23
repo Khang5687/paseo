@@ -293,7 +293,7 @@ describe("a question card during an upload", () => {
       ),
       words,
     ).map(([kind, text]) => new Step(kind, text));
-    const files = constantFrom([], [photo("host.png")]);
+    const files = constantFrom<AgentQuestionAnswerFile[]>([], [photo("host.png")]);
     const updatedAt = constant(1);
     const onHost = oneof(
       constant(undefined),
