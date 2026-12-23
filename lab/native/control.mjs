@@ -158,6 +158,74 @@ async function sampledNative(variant, part, run, thread = "mqt_v_js") {
   writeFileSync(`${out}/${variant}-${part}.folded.txt`, folded);
 }
 
+/**
+ * What Android draws at a start and on the Board, the first and the second time in one app. A picture that is slow only
+ * the first time is Android building its drawing programs. A phone keeps those on disk; this emulator's GL cannot, its
+ * Vulkan can.
+ */
+async function drawSession(variant, { measure, drawer }) {
+  console.log(
+    shell("dumpsys SurfaceFlinger | grep -m3 -iE 'GLES|vulkan|program_binary' || true").slice(
+      0,
+      300,
+    ),
+  );
+  for (const pipeline of ["skiagl", "skiavk"]) {
+    shell(`setprop debug.hwui.renderer ${pipeline}`);
+    await attempt(variant, `boot-${pipeline}-first`, async () => {
+      await bootOnce(null);
+      console.log(
+        variant,
+        pipeline,
+        shell(`dumpsys gfxinfo ${APP} | grep -i pipeline || true`).trim(),
+      );
+    });
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, `boot-${pipeline}`, async () =>
+        record(variant, `boot-${pipeline}`, await bootOnce(null)),
+      );
+    console.log(
+      shell(
+        `find /data/data/${APP} /data/user_de/0/${APP} -iname '*shader*' -exec ls -la {} + || true`,
+      ),
+    );
+    const open = async (part) => {
+      await drawer();
+      shell(`dumpsys gfxinfo ${APP} reset`);
+      const sample = await measure(part, {
+        testID: "sidebar-board",
+        until: { testID: "board-screen" },
+      });
+      const info = shell(`dumpsys gfxinfo ${APP}`);
+      const slow = /90th percentile: (\d+)/.exec(info)?.[1];
+      console.log(variant, part, "slow", slow, "drawn", Math.round(sample.drawn));
+      await sleep(1500);
+      shell("input keyevent BACK");
+      await sleep(2500);
+    };
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, `board-${pipeline}`, async () => {
+        await launch();
+        await sleep(6000);
+        await open(`board-${pipeline}-1st`);
+        await open(`board-${pipeline}-2nd`);
+        await open(`board-${pipeline}-3rd`);
+      });
+  }
+  shell("setprop debug.hwui.renderer skiagl");
+  await attempt(variant, "board-draw", async () => {
+    await launch();
+    await sleep(6000);
+    await drawer();
+    await sampledNative(
+      variant,
+      "board-draw",
+      () => measure("board", { testID: "sidebar-board", until: { testID: "board-screen" } }),
+      "RenderThread",
+    );
+  });
+}
+
 async function session(variant, count) {
   if (process.env.LABEL.includes("warm") && variant.endsWith("-empty")) {
     shell(`pm uninstall ${APP} || true`);
@@ -178,47 +246,27 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
-  // What Android's drawing thread does in the first picture of a chat after a start, and of the Board.
-  if (process.env.LABEL.includes("draw")) {
-    for (let time = 0; time < 2; time += 1)
-      await attempt(variant, `boot-draw-${time}`, async () => {
-        const started = launch();
-        await sleep(3300);
-        await sampledNative(variant, `boot-draw-${time}`, () => started, "RenderThread");
-      });
-    await attempt(variant, "board-draw", async () => {
-      await launch();
-      await sleep(6000);
-      await drawer();
-      await sampledNative(
-        variant,
-        "board-draw",
-        () => measure("board", { testID: "sidebar-board", until: { testID: "board-screen" } }),
-        "RenderThread",
-      );
-    });
-    return;
-  }
   if (process.env.LABEL.includes("warm")) return warmSession(variant);
-  if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
+  if (process.env.LABEL.includes("boot") && !/typing|draw/.test(process.env.LABEL))
     return bootSession(variant);
 
-  await attempt(variant, "cold", async () => {
-    for (let time = 0; time < (count ? 1 : 3); time += 1) {
-      const { start, helloAt, cold } = await launch();
-      const seen = await Promise.race([cold, sleep(60_000)]);
-      if (!seen) throw new Error("no chat after a cold start");
-      await sleep(5000);
-      record(variant, "cold", {
-        hello: helloAt - start,
-        drawn: seen.at - start,
-        sinceLoad: seen.sinceLoad,
-        react: seen.react,
-        cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 100)),
-        memory: memory(),
-      });
-    }
-  });
+  if (!process.env.LABEL.includes("draw"))
+    await attempt(variant, "cold", async () => {
+      for (let time = 0; time < (count ? 1 : 3); time += 1) {
+        const { start, helloAt, cold } = await launch();
+        const seen = await Promise.race([cold, sleep(60_000)]);
+        if (!seen) throw new Error("no chat after a cold start");
+        await sleep(5000);
+        record(variant, "cold", {
+          hello: helloAt - start,
+          drawn: seen.at - start,
+          sinceLoad: seen.sinceLoad,
+          react: seen.react,
+          cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 100)),
+          memory: memory(),
+        });
+      }
+    });
 
   if (count)
     await attempt(variant, "cold-profile", () =>
@@ -236,6 +284,7 @@ async function session(variant, count) {
     await sleep(1200);
     await ask("quiet", { ms: 500 });
   };
+  if (process.env.LABEL.includes("draw")) return drawSession(variant, { measure, drawer });
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
   if (process.env.LABEL.includes("typing")) {
     const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
