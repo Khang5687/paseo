@@ -188,6 +188,40 @@ async function session(variant, count) {
     await ask("quiet", { ms: 500 });
   };
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
+  // Real fingers: the driver's own press never sends touch events.
+  if (process.env.LABEL.includes("touch")) {
+    const scale = 210 / 160;
+    const built = async () => (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).length;
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, "first-tap", async () => {
+        await launch();
+        await sleep(4500);
+        await drawer();
+        const before = await built();
+        const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+        const target = rows.filter((id) => id !== home.workspaceId).at(2 + time);
+        const box = await ask("where", { testID: `sidebar-workspace-row-${serverId}:${target}` });
+        const at = `${Math.round((box.x + box.width / 3) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`;
+        const open = measure("first-tap", { until: deck(target) });
+        await sleep(200);
+        shell(`input tap ${at}`);
+        await open;
+        console.log(variant, "tap: rows before", before, "after", await built());
+      });
+    await attempt(variant, "fling", async () => {
+      await launch();
+      await sleep(4500);
+      await drawer();
+      const before = await built();
+      shell("input swipe 200 950 200 250 90");
+      const image = execFileSync("adb", ["exec-out", "screencap", "-p"]);
+      writeFileSync(`${out}/${variant}-fling.png`, image);
+      const soon = await built();
+      await sleep(6000);
+      console.log(variant, "fling: rows before", before, "just after", soon, "6 s later", await built());
+    });
+    return;
+  }
   const opened = [];
   await attempt(variant, "open-short", async () => {
     await drawer();

@@ -285,7 +285,7 @@ const commands = {
     traffic = [];
     trafficStart = start;
     if (go) commands.go(go);
-    else press(testID);
+    else if (testID) press(testID);
     const handled = performance.now() - start;
     const result = await Promise.race([seen, wait(30000)]);
     armed = null;
