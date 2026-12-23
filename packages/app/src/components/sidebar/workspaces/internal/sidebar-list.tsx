@@ -15,6 +15,7 @@ import { persistRowReorder, persistSectionReorder, toggleSidebarFold } from "./a
 import { useSidebarModelStores, useSidebarVisualSnapshot } from "./model-provider";
 import { NearRowsArea } from "./near-rows-area";
 import { collectVisibleKeys } from "./projection";
+import { SidebarDragHostContext } from "./sidebar-drag-sequence";
 import { SidebarSectionView, type SidebarSectionCallbacks } from "./sidebar-section";
 import { SidebarWorkspaceSwitchProvider } from "./sidebar-workspace-switch-context";
 import type { Fold, RowOrder, SectionOrder } from "./types";
@@ -97,10 +98,8 @@ export function SidebarWorkspaceList({
       onAddProject,
       onImportSession,
       parentGestureRef,
-      dragGestureHostActive,
     }),
     [
-      dragGestureHostActive,
       onAddProject,
       onBeforeCreateNavigate,
       onImportSession,
@@ -122,9 +121,11 @@ export function SidebarWorkspaceList({
             testID={projection.scrollTestID}
             scrollResetKey={scrollResetVersion}
           >
-            {projection.sections.map((section) => (
-              <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
-            ))}
+            <SidebarDragHostContext value={dragGestureHostActive}>
+              {projection.sections.map((section) => (
+                <SidebarSectionView key={section.key} section={section} callbacks={callbacks} />
+              ))}
+            </SidebarDragHostContext>
           </SidebarListScroll>
         </NearRowsArea>
         <View style={toastAreaStyle} pointerEvents="box-none">
