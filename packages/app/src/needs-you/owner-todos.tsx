@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Check from "lucide-react-native/icons/check";
 import Play from "lucide-react-native/icons/play";
+import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
 import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
@@ -12,19 +13,20 @@ import { useCodeRunStore } from "@/code-run/store";
 import { targetServerId } from "@/code-run/target";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
 import { chatLabel, type OwnerTodoRow } from "./model";
+import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import { runnableCommands, type RunnableCommand } from "./todo-runs";
 
 /**
  * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
  * every chat, under the questions. Run opens the chat's Run card for a command the item names;
- * Done ticks it off on every device and tells the chat. See docs/owner-todos.md.
+ * Skip leaves that command out and Done ticks the item off, both on every device, and both tell
+ * the chat. See docs/owner-todos.md.
  */
 export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
   const { t } = useTranslation();
@@ -39,9 +41,9 @@ export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): 
 }
 
 /**
- * One to-do with its Run buttons and Done. On Needs you the text opens its chat and names it; in
- * the chat's own "Waiting on you" panel (`inChat`) the chat is already open, so it shows the text
- * alone.
+ * One to-do with its Run buttons, Skip and Done. On Needs you the text opens its chat and names it;
+ * in the chat's own "Waiting on you" panel (`inChat`) the chat is already open, so it shows the
+ * text alone.
  */
 export function OwnerTodoRowView({
   row,
@@ -53,7 +55,6 @@ export function OwnerTodoRowView({
   const { t } = useTranslation();
   const ids = inChat ? "chat-todo" : "needs-you-todo";
   const toast = useToast();
-  const isCompact = useIsCompactFormFactor();
   const client = useHostRuntimeClient(row.serverId);
   const [running, setRunning] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
@@ -78,12 +79,14 @@ export function OwnerTodoRowView({
       .finally(() => setMarking(false));
   }, [agentId, client, row.todo.id, t, toast]);
 
+  const skip = useTodoSkip(row);
+
   // A Run card stays open under its row; one with a run already started opens by itself.
   const scope = useTodoRunScope(row);
 
   const body = (
     <>
-      <Text style={styles.itemText} numberOfLines={isCompact ? 2 : 3}>
+      <Text style={styles.itemText} numberOfLines={4}>
         {row.todo.text}
       </Text>
       {inChat ? null : (
@@ -129,6 +132,21 @@ export function OwnerTodoRowView({
               onRun={setRunning}
             />
           ))}
+          {skip.available ? (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={SkipForward}
+              disabled={skip.disabled}
+              onPress={skip.toggle}
+              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              aria-expanded={skip.open}
+              style={todoButtonStyles.button}
+              testID={`${ids}-skip-${row.todo.id}`}
+            >
+              {t("needsYou.todos.skip")}
+            </Button>
+          ) : null}
           <Button
             variant="outline"
             size="sm"
@@ -136,12 +154,16 @@ export function OwnerTodoRowView({
             loading={marking}
             disabled={!client}
             onPress={handleDone}
+            style={todoButtonStyles.button}
             testID={`${ids}-done-${row.todo.id}`}
           >
             {t("needsYou.todos.done")}
           </Button>
         </View>
       </View>
+      {skip.available && skip.open ? (
+        <TodoSkipPanel skip={skip} testID={`${ids}-skip-panel`} />
+      ) : null}
       {commands.map((entry) => (
         <TodoRunCard
           key={entry.command.label}
@@ -178,6 +200,7 @@ function TodoRunButton({
       leftIcon={Play}
       disabled={running}
       onPress={handlePress}
+      style={todoButtonStyles.button}
       accessibilityLabel={t("needsYou.todos.runLabel", { command: label })}
       testID={testID}
     >
@@ -260,11 +283,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  // The buttons go under the text when it would get less than this beside them.
   text: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 200,
     minWidth: 0,
     gap: theme.spacing[1],
     paddingVertical: theme.spacing[1],
@@ -289,6 +316,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   actions: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[1],
   },

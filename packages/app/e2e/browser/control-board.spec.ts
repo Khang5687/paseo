@@ -168,6 +168,17 @@ const TODO_REPLY = [
   "- **Me:** start the build.",
 ].join("\n");
 
+// The same with a second command, and the agent's reason not to run it.
+const TWO_COMMANDS_REPLY = [
+  "C2: clears the old cache",
+  "```bash",
+  "echo cleared",
+  "```",
+  "Skip C2 if: the cache is new",
+  "",
+  TODO_REPLY.replace("- **Me:**", "- **You:** run C2 (clears the old cache);\n- **Me:**"),
+].join("\n");
+
 /** A chat that waits on nothing. */
 function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   return seedMockAgentWorkspace({
@@ -328,13 +339,15 @@ async function takeEveryPick(page: Page, chat: MockAgentWorkspace, labels: strin
 test.describe("iPad landscape", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
 
-  test("a to-do with a command runs from the board and ticks off", async ({ page }) => {
+  test("a to-do with a command runs or is skipped from the board and ticks off", async ({
+    page,
+  }) => {
     const idle = await seedIdleChat("board-todo-");
     const chat = await seedMockAgentWorkspace({
       repoPrefix: "board-todo-chat-",
       title: "Demo page",
       initialPrompt: "Build the demo page.",
-      featureValues: { mockAssistantResponses: [TODO_REPLY, "Noted.", "Noted."] },
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted.", "Noted."] },
     });
     try {
       await chat.client.waitForFinish(chat.agentId, 30_000);
@@ -354,6 +367,14 @@ test.describe("iPad landscape", () => {
       // Exit 0 ticks it off: the row goes and the big area returns to the board.
       await expect(todos).not.toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
       await expect(runView).toHaveCount(0);
+
+      // Skip with the agent's own reason, in the row.
+      await todos.getByTestId(/^board-todo-skip-t/).click();
+      const skip = todos.getByTestId("board-todo-skip-panel");
+      await expect(skip).toContainText("Skip C2?");
+      await page.screenshot({ path: test.info().outputPath("board-skip.png") });
+      await skip.getByRole("button", { name: "the cache is new", exact: true }).click();
+      await expect(todos).not.toContainText("run C2 (clears the old cache)", { timeout: 30_000 });
       await expect(todos).toContainText("install the phone app by hand once");
     } finally {
       await chat.cleanup();

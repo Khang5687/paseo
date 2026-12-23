@@ -14,7 +14,8 @@ import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/m
  * Every item under a bullet whose label starts with "You" is the owner's: one per sub-bullet, or
  * the bullet's own text when it has none. Any other label (Me, Builder, a subagent) is not.
  * An item that names `C19` links to the command the agent gave as `C19: what it does` with a
- * fenced block under it, in this reply or an earlier one.
+ * fenced block under it, in this reply or an earlier one. A line right under the command gives the
+ * owner reasons not to run it, `Skip C19 if: you pick option 1; the form is already sent`.
  */
 
 const LEFT_TO_DO = /^\s*(?:#{1,6}\s+)?[*_`]*left to do[*_`]*\s*(?::[*_`]*\s*(.*))?$/i;
@@ -26,7 +27,11 @@ const EMPTY_ITEM = /^(?:none|nothing(?: left)?|n\/a|-+)\.?$/i;
 const COMMAND_LINE = /^[\s>*-]*\*{0,2}(C\d+)\*{0,2}\s*:\*{0,2}\s*(.*)$/;
 const INLINE_COMMAND = /^`([^`]+)`/;
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})\s*(.*)$/;
+const SKIP_LINE = /^[\s>*_-]*skip\s+(C\d+)\s+if[*_]*\s*:[*_]*\s*(.*)$/i;
 const COMMAND_MENTION = /\bC\d+\b/g;
+// Skip reasons are buttons: a few short ones.
+const MAX_SKIP_REASONS = 4;
+const MAX_SKIP_REASON_CHARS = 80;
 // A chat never lists more to-dos than this.
 const MAX_TODOS = 50;
 // Done items remembered per chat; the oldest are forgotten first.
@@ -145,6 +150,26 @@ export function parseOwnerTodoTexts(reply: string | null | undefined): string[] 
   return texts;
 }
 
+/**
+ * The reasons on the `Skip C19 if: a; b` line right under C19's command, which starts at `from`
+ * (one blank line may come first). A reason too long for a button is left out, not cut: half a
+ * reason can say something else.
+ */
+function readSkipReasons(
+  lines: readonly string[],
+  from: number,
+  label: string,
+): { skipReasons?: string[] } {
+  const match = SKIP_LINE.exec(lines[lines[from]?.trim() === "" ? from + 1 : from] ?? "");
+  if (match?.[1].toUpperCase() !== label) return {};
+  const reasons = match[2]
+    .split(";")
+    .map(cleanItemText)
+    .filter((reason) => reason !== "" && reason.length <= MAX_SKIP_REASON_CHARS);
+  const skipReasons = [...new Set(reasons)].slice(0, MAX_SKIP_REASONS);
+  return skipReasons.length > 0 ? { skipReasons } : {};
+}
+
 /** Every `C19: what it does` command a reply gives, with the fenced block right under it. */
 export function parseReplyCommands(
   reply: string | null | undefined,
@@ -168,14 +193,24 @@ export function parseReplyCommands(
         end += 1;
       }
       if (code.join("").trim() !== "") {
-        commands.set(label, { label, code: code.join("\n"), info: fence[2].trim() });
+        commands.set(label, {
+          label,
+          code: code.join("\n"),
+          info: fence[2].trim(),
+          ...readSkipReasons(lines, end + 1, label),
+        });
       }
       index = end;
       continue;
     }
     const inline = INLINE_COMMAND.exec(head[2].trim());
     if (inline && inline[1].trim() !== "") {
-      commands.set(label, { label, code: inline[1].trim(), info: "" });
+      commands.set(label, {
+        label,
+        code: inline[1].trim(),
+        info: "",
+        ...readSkipReasons(lines, index + 1, label),
+      });
     }
   }
   return commands;
@@ -261,6 +296,21 @@ export function markTodoDone(
     todos: todos.filter((entry) => entry.id !== todoIdToMark),
     done: [...done.filter((entry) => entry !== key), key].slice(-MAX_DONE),
   };
+}
+
+/** What the chat gets when the owner skips a to-do's commands: never read as "done". */
+export function formatTodoSkip(todo: AgentOwnerTodo, reason: string | undefined): string {
+  const what = (todo.commands ?? []).map((command) => command.label).join(", ") || todo.text;
+  const words = (reason ?? "").replace(/\s+/g, " ").trim();
+  return words ? `skipped ${what}: ${words}` : `skipped ${what}, no reason given`;
+}
+
+/**
+ * Whether a chat message is one `formatTodoSkip` wrote for a command. Its reason may name an open
+ * question ("you said no to Q12") without answering it.
+ */
+export function isTodoSkipMessage(text: string): boolean {
+  return /^skipped C\d+(?:, C\d+)*(?::|, no reason given$)/.test(text);
 }
 
 export type TodoRunResult =

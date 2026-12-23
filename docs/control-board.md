@@ -210,7 +210,8 @@ a script from its chat.
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first. A row has
 the item, its host and chat, the first command's first line, and Run keys, one per command. Run
 keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
-that ticks a row off. Done is always there.
+that ticks a row off. Skip shows on rows that name a command and opens its reasons
+[inside the row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card in the big area (`TodoRunView`); its output streams there. A
 clean run ticks the row off on every device and the big area goes back to the round. A run that
@@ -453,7 +454,7 @@ on the page record as `screen_board`.
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the pill's Board button, by tapping. It takes a pick in
   one chat, types words in the other, sends once, then checks each chat got only its own lines. Two
-  more cases at 1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to
+  more cases at 1180×820: one to-do's Run and another's Skip tick their rows off; a chat that starts to
   wait while the board is open washes it and flashes Need you, and a click ends it. The round case at
   1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
   and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a

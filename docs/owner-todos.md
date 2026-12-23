@@ -3,11 +3,12 @@
 Your to-dos is the part of [Needs you](needs-you.md) that lists the things only you can do, from
 the end of every chat, on every host. It sits under the questions and above the held-question
 lines. Each row has the item, the chat it came from (`project › chat`), a Run button for each
-command the item names, and Done.
+command the item names, Skip when it names one, and Done. The buttons go under the text where they
+do not fit beside it.
 
 A to-do that names a C-number command (it has a Run button) waits on you like an open ❓ question:
 its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0 or you
-tap Done. Its dot takes the command colour (teal by default), not the question purple, when
+tap Skip or Done. Its dot takes the command colour (teal by default), not the question purple, when
 commands are all it waits on: the host marks the workspace `commandsOnly` (see the Dot colours
 part of [design.md](design.md)). A to-do with no command never makes a chat wait; it shows
 only in the section header's number ("Your to-dos · 3"). The section is hidden when it is empty.
@@ -23,8 +24,8 @@ a hidden (`background`) chat never waits.
 
 A chat with a waiting command to-do says so above its composer, next to the questions bar:
 "Waiting on you: C35" (several: "C35 · C36"), with the command-colour mark. Tapping it opens
-the same rows as Your to-dos, without the chat name: Run for each command and Done, acting the same
-way. When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a
+the same rows as Your to-dos, without the chat name: Run for each command, Skip and Done, acting the
+same way. When the last one is ticked off, the line goes with the command dot. Plain to-dos never make a
 chat wait, so they stay off this line. With open ❓ questions too, the questions pill comes first.
 The line reads the same rule the host uses for the wait (`waitingCommandTodos` in
 `packages/protocol/src/owner-todo-commands.ts`), so the line and the dot never disagree.
@@ -61,6 +62,36 @@ with a fenced block (or an inline `` `command` ``) right under it, in this reply
 one. An item naming several commands gets one button each, labelled `C19`, `C20`; with one it reads
 "Run". Run opens the same Run card the chat's Run button opens, on the host and folder the block's
 `host=`/`cwd=` names, or the chat's own folder.
+
+## Skip
+
+Skip is for a command you will not run. It opens "Skip C19?" inside the row: the agent's reasons as
+buttons, a line for your own words, and Skip. A reason button sends at once; an empty line sends no
+reason. Escape, or Skip in the row again, closes it.
+
+`agent.todo.skip.request` takes the [Done](#done) path on the chat's host, so the item goes on every
+device, the chat stops waiting, and a later reply that lists it again does not bring it back. Only
+the message differs, so the agent never reads a skip as done:
+
+- `skipped C19: <reason>`
+- `skipped C19, no reason given`
+- `skipped C19, C20: <reason>` for an item that names several. One skip leaves all of them out.
+
+A reason may name an open question ("you said no to Q12"), and a reason button holds the agent's
+words, not yours. So these messages never answer a ❓ question, unlike everything else you send.
+
+The agent offers reasons with a line right under the command's block:
+
+```
+Skip C19 if: you pick option 1; the form is already sent
+```
+
+Reasons split on `;`. The first 4 count. One over 80 characters gets no button, because half a
+reason can say something else. A line for another C-number, or lower in the reply, counts for
+nothing. The line stays in the chat as plain text, and the reasons travel on the command as
+`skipReasons`.
+
+The button shows only on a host with `features.ownerTodoSkip`. A to-do with no command has no Skip.
 
 ## Done
 
@@ -154,5 +185,10 @@ pasting it. The agent's context is why it is the end and not the whole output.
    the next message carries nothing.
 7. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
    and the chat shows `done: <item>`.
+8. Give a command a `Skip C2 if: a; b` line and list it. Tap Skip in its row, in the chat's panel,
+   on Needs you and on the board: "Skip C2?" opens in the row with the buttons `a` and `b`. Tap `a`:
+   the toast says "Skipped on all your devices · chat told", the row goes, and the chat shows
+   `skipped C2: a`. Do it once more with your own words, and once with the line left empty.
 
-The spec runs at desktop width and at 390×844. Screenshots land in `test-results/`.
+The spec runs at desktop width and at 390×844. The board's Skip is in `control-board.spec.ts`, and
+the row's layout and Escape are in `packages/app/src/needs-you/skip-todo.browser.test.tsx`. Screenshots land in `test-results/`.

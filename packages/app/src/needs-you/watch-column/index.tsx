@@ -82,7 +82,11 @@ function WatchColumnContent(): ReactElement {
       testID="watch-column"
     >
       <WatchHeader />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         <Text style={styles.heading}>{t("needsYou.watch.needsYou", { total: waitingCount })}</Text>
         <ChatListNotice empty={chats.length === 0} />
         {openChat ? <OpenChatLine chat={openChat} /> : null}

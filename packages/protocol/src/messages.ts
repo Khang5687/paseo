@@ -1334,6 +1334,9 @@ export const AgentOwnerTodoCommandSchema = z.object({
   code: z.string(),
   /** The fence's info string, `bash host=srv_x`; empty for an inline command. */
   info: z.string(),
+  // COMPAT(ownerTodoSkip): fork; absent on older daemons. Why the owner may not want to run it,
+  // from the agent's `Skip C19 if: a; b` line right under the command.
+  skipReasons: z.array(z.string()).optional(),
 });
 
 export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
@@ -4533,6 +4536,17 @@ export const AgentTodoDoneRequestSchema = z.object({
   todoId: z.string(),
 });
 
+// COMPAT(ownerTodoSkip): fork, gated on `features.ownerTodoSkip`. The owner will not run a to-do's
+// commands: it leaves the list like Done, and the chat gets `skipped C19: <reason>`.
+export const AgentTodoSkipRequestSchema = z.object({
+  type: z.literal("agent.todo.skip.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  todoId: z.string(),
+  /** The owner's own words or one of the command's `skipReasons`; absent when he gave none. */
+  reason: z.string().optional(),
+});
+
 // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. A Run of a to-do's
 // command ended: exit 0 ticks the to-do off like Done; any other code stays on its row. Either way
 // the chat gets `ran C19, exit <n>`.
@@ -5521,6 +5535,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetRequestSchema,
   AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
+  AgentTodoSkipRequestSchema,
   AgentRunResultDropRequestSchema,
   AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
@@ -6303,6 +6318,9 @@ export const ServerInfoStatusPayloadSchema = z
         // wait (needs_input) like an open question, and a Run reports its exit code
         // (agent.todo.ran). Without it command to-dos stay quiet and Run reports nothing.
         ownerTodoCommands: z.boolean().optional(),
+        // COMPAT(ownerTodoSkip): fork. The owner can skip a command to-do, with or without a
+        // reason (agent.todo.skip). Without it there is no Skip button.
+        ownerTodoSkip: z.boolean().optional(),
         // COMPAT(runResultChips): fork. A to-do Run's result waits on the chat (`runResults`) and
         // goes with the owner's next message instead of being sent at once; agent.run_result.drop
         // drops one. Without it the host sends `ran C19, exit <n>` when the run ends.
@@ -8088,6 +8106,18 @@ export const AgentQuestionCloseResponseSchema = z.object({
 
 export const AgentTodoDoneResponseSchema = z.object({
   type: z.literal("agent.todo.done.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    todoId: z.string(),
+    // False when the to-do is no longer listed.
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTodoSkipResponseSchema = z.object({
+  type: z.literal("agent.todo.skip.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
@@ -10751,6 +10781,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetResponseSchema,
   AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
+  AgentTodoSkipResponseSchema,
   AgentRunResultDropResponseSchema,
   AgentTodoRanResponseSchema,
   AgentPermissionDraftSetResponseSchema,
@@ -11448,6 +11479,7 @@ export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttent
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
 export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
+export type AgentTodoSkipRequest = z.infer<typeof AgentTodoSkipRequestSchema>;
 export type AgentTodoRanRequest = z.infer<typeof AgentTodoRanRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;

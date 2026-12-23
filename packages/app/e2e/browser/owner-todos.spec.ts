@@ -32,7 +32,35 @@ const TODO_REPLY = [
 // Replies without a `Left to do` section leave the list as it was.
 const ACK_REPLY = "Noted.";
 
-async function seedTodoChat(prefix: string) {
+// The owner's own row (2026-12-23): the longest text beside three buttons.
+const LONG_TODO =
+  "chọn cách 1 (Khánh gửi form, nộp file CSV trước tối 24/12) hoặc cách 2 (chạy C3). Chuyển tin nhắn ở trên cho Khánh.";
+
+const SKIP_REPLY = [
+  "C3: trả mã về bản có ghi rõ (chỉ chạy nếu bạn chọn cách 2)",
+  "```bash",
+  "git restore phan_tich.py",
+  "```",
+  "Skip C3 if: bạn chọn cách 1; Khánh has already sent the form to both class groups",
+  "",
+  "C4: clears the old cache",
+  "```bash",
+  "echo cleared",
+  "```",
+  "",
+  "C5: `echo stop`",
+  "",
+  "C6: `echo start`",
+  "",
+  "Left to do:",
+  "- **You:**",
+  `  - ${LONG_TODO}`,
+  "  - run C4 (clears the old cache)",
+  "  - run C5 and C6 (restarts it)",
+  "- **Me:** start the build.",
+].join("\n");
+
+async function seedTodoChat(prefix: string, replies = [TODO_REPLY, ACK_REPLY, ACK_REPLY]) {
   // A second project, because the project strip (rail, chips, Needs you entry) shows from two up.
   const idle = await seedMockAgentWorkspace({
     repoPrefix: `idle-${prefix}`,
@@ -44,7 +72,7 @@ async function seedTodoChat(prefix: string) {
     repoPrefix: prefix,
     title: "Demo page",
     initialPrompt: "Build the demo page.",
-    featureValues: { mockAssistantResponses: [TODO_REPLY, ACK_REPLY, ACK_REPLY] },
+    featureValues: { mockAssistantResponses: replies },
   });
   await workspace.client.waitForFinish(workspace.agentId, 30_000);
   const cleanup = async () => {
@@ -251,6 +279,97 @@ test.describe("waiting on you line in the chat", () => {
       await cleanup();
     }
   });
+});
+
+// Skip (owner, 2026-12-23: "i dont wanna run the command for no reason or for a custom whatever
+// reason i might type in or agent can suggest me options"): a chip sends the agent's reason, the
+// line his own words, and an empty line none. The chat reads which, and the item stays away.
+async function skipThreeWays(page: Page, press: "tap" | "click") {
+  // The last reply lists the same three items again; none may come back.
+  const { workspace, cleanup } = await seedTodoChat(`skip-${press}-`, [
+    SKIP_REPLY,
+    ACK_REPLY,
+    ACK_REPLY,
+    SKIP_REPLY,
+  ]);
+  const shot = (name: string) =>
+    page.screenshot({ path: test.info().outputPath(`skip-${name}-${press}.png`) });
+  try {
+    await openAgentRoute(page, workspace);
+    const pill = page.getByTestId("waiting-commands-pill");
+    await expect(pill).toContainText("Waiting on you: C3 · C4 · C5 · C6", { timeout: 30_000 });
+    await pill[press]();
+    const chatPanel = page.getByTestId("waiting-commands-panel");
+    await waitForPanelSettled(chatPanel.locator('[data-testid^="chat-todo-t"]').first(), press);
+    await chatPanel.getByRole("button", { name: "Skip C3", exact: true })[press]();
+    const skip = chatPanel.getByTestId("chat-todo-skip-panel");
+    await expect(skip).toContainText("Skip C3?");
+    await shot("chat");
+    const chip = skip.getByRole("button", { name: "bạn chọn cách 1", exact: true });
+    if (press === "tap") {
+      // Touch sizes, and no keyboard until he asks for it.
+      for (const button of [
+        chip,
+        chatPanel.getByRole("button", { name: "Skip C3", exact: true }),
+      ]) {
+        expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      }
+      await expect(skip.getByTestId("chat-todo-skip-panel-text")).not.toBeFocused();
+    }
+    await chip[press]();
+    await expect(page.getByText("Skipped on all your devices · chat told")).toBeVisible();
+    await expect(pill).toContainText("Waiting on you: C4 · C5 · C6", { timeout: 30_000 });
+    await expect(chatPanel).not.toContainText("chọn cách 1");
+    await page.keyboard.press("Escape");
+    await expect(chatPanel).toHaveCount(0);
+
+    if (press === "tap") {
+      await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+      await page.getByTestId("sidebar-project-chip-needs-you").tap();
+    } else {
+      await page.getByTestId("sidebar-project-rail-needs-you").click();
+    }
+    const section = page.getByTestId("needs-you-todos");
+    await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
+
+    await section.getByRole("button", { name: "Skip C4", exact: true })[press]();
+    const line = section.getByTestId("needs-you-todo-skip-panel-text");
+    await line.fill("  not today  ");
+    await shot("needs-you");
+    await section.getByTestId("needs-you-todo-skip-panel-send")[press]();
+    await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
+
+    await section.getByRole("button", { name: "Skip C5, C6", exact: true })[press]();
+    await section.getByTestId("needs-you-todo-skip-panel-send")[press]();
+    await expect(section).toHaveCount(0, { timeout: 30_000 });
+
+    await openAgentRoute(page, workspace);
+    for (const text of [
+      "skipped C3: bạn chọn cách 1",
+      "skipped C4: not today",
+      "skipped C5, C6, no reason given",
+    ]) {
+      await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 30_000 });
+    }
+    // Two replies list the items: the first one and the answer to the last skip.
+    await expect(page.getByText(LONG_TODO)).toHaveCount(2, { timeout: 30_000 });
+    await workspace.client.waitForFinish(workspace.agentId, 30_000);
+    await expect(pill).toHaveCount(0);
+  } finally {
+    await cleanup();
+  }
+}
+
+test.describe("Skip at phone width", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("skips with the agent's reason, his own, and none", async ({ page }) => {
+    await skipThreeWays(page, "tap");
+  });
+});
+
+test("desktop skips with the agent's reason, his own, and none", async ({ page }) => {
+  await skipThreeWays(page, "click");
 });
 
 test("desktop lists to-dos under the questions and Done removes the row", async ({ page }) => {

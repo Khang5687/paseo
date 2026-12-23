@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { chatLabel } from "@/needs-you/model";
 import { TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
+import { TodoSkipPanel, useTodoSkip } from "@/needs-you/skip-todo";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
@@ -101,38 +102,56 @@ function TodoRow({
   hostLabel: string;
   onRun: (focus: TodoRunFocus) => void;
 }): ReactElement {
+  const { t } = useTranslation();
+  const skip = useTodoSkip(todo.row);
   const first = todo.commands[0];
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
-      <View style={styles.rowText}>
-        <Text style={styles.rowTitle} numberOfLines={2}>
-          {todo.row.todo.text}
-        </Text>
-        <View style={styles.rowSub}>
-          <HostChip label={hostLabel} small />
-          <Text style={styles.rowChat} numberOfLines={1}>
-            {chatLabel(todo.row)}
+      <View style={styles.rowMain}>
+        <View style={styles.rowText}>
+          <Text style={styles.rowTitle} numberOfLines={2}>
+            {todo.row.todo.text}
           </Text>
+          <View style={styles.rowSub}>
+            <HostChip label={hostLabel} small />
+            <Text style={styles.rowChat} numberOfLines={1}>
+              {chatLabel(todo.row)}
+            </Text>
+          </View>
+          {first ? (
+            <Text style={styles.command} numberOfLines={1}>
+              {`${first.command.label}  ${commandPreview(first.command.code)}`}
+            </Text>
+          ) : null}
+          <FailedLine todo={todo} />
         </View>
-        {first ? (
-          <Text style={styles.command} numberOfLines={1}>
-            {`${first.command.label}  ${commandPreview(first.command.code)}`}
-          </Text>
-        ) : null}
-        <FailedLine todo={todo} />
+        <View style={styles.rowKeys}>
+          {todo.commands.map((entry) => (
+            <RunKey
+              key={entry.command.label}
+              todo={todo}
+              label={entry.command.label}
+              alone={todo.commands.length === 1}
+              onRun={onRun}
+            />
+          ))}
+          {skip.available ? (
+            <Key
+              label={t("needsYou.todos.skip")}
+              small
+              tone="dark"
+              disabled={skip.disabled}
+              onPress={skip.toggle}
+              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              testID={`board-todo-skip-${todo.row.todo.id}`}
+            />
+          ) : null}
+          <DoneKey todo={todo} />
+        </View>
       </View>
-      <View style={styles.rowKeys}>
-        {todo.commands.map((entry) => (
-          <RunKey
-            key={entry.command.label}
-            todo={todo}
-            label={entry.command.label}
-            alone={todo.commands.length === 1}
-            onRun={onRun}
-          />
-        ))}
-        <DoneKey todo={todo} />
-      </View>
+      {skip.available && skip.open ? (
+        <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+      ) : null}
     </View>
   );
 }
@@ -269,8 +288,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: 6,
   },
   row: {
-    flexDirection: "row",
-    alignItems: "center",
+    justifyContent: "center",
     gap: 10,
     minHeight: 64,
     paddingHorizontal: 12,
@@ -280,6 +298,11 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: BOARD.rowBorder,
     backgroundColor: BOARD.row,
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
+  },
+  rowMain: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
   },
   rowText: {
     flex: 1,
