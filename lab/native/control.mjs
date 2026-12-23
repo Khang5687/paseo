@@ -123,13 +123,13 @@ async function sampled(variant, part, run) {
 const NDK = execFileSync("bash", ["-c", 'ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1'], {
   encoding: "utf8",
 }).trim();
-/** Samples the native code of the JS thread while `run` goes, into <variant>-<part>.folded.txt. */
-async function sampledNative(variant, part, run) {
+/** Samples the native code of one thread while `run` goes, into <variant>-<part>.folded.txt. */
+async function sampledNative(variant, part, run, thread = "mqt_v_js") {
   const tool = "/data/local/tmp/simpleperf";
   adb("push", `${NDK}/simpleperf/bin/android/x86_64/simpleperf`, tool);
   shell(`chmod 755 ${tool}`);
   const pid = shell(`pidof ${APP}`).trim();
-  const tid = shell(`grep -l mqt_v_js /proc/${pid}/task/*/comm`).trim().split("/")[4];
+  const tid = shell(`grep -l ${thread} /proc/${pid}/task/*/comm`).trim().split("/")[4];
   const data = `/data/local/tmp/${part}.data`;
   const recording = spawn(
     "adb",
@@ -178,6 +178,27 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
+  // What Android's drawing thread does in the first picture of a chat after a start, and of the Board.
+  if (process.env.LABEL.includes("draw")) {
+    for (let time = 0; time < 2; time += 1)
+      await attempt(variant, `boot-draw-${time}`, async () => {
+        const started = launch();
+        await sleep(3300);
+        await sampledNative(variant, `boot-draw-${time}`, () => started, "RenderThread");
+      });
+    await attempt(variant, "board-draw", async () => {
+      await launch();
+      await sleep(6000);
+      await drawer();
+      await sampledNative(
+        variant,
+        "board-draw",
+        () => measure("board", { testID: "sidebar-board", until: { testID: "board-screen" } }),
+        "RenderThread",
+      );
+    });
+    return;
+  }
   if (process.env.LABEL.includes("warm")) return warmSession(variant);
   if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     return bootSession(variant);
@@ -934,7 +955,7 @@ async function bootOnce(film) {
       "shell",
       "screenrecord",
       "--time-limit",
-      "9",
+      "16",
       "/sdcard/boot.mp4",
     ]);
     ended = new Promise((resolve) => recording.on("exit", resolve));
