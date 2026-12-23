@@ -29,7 +29,9 @@ const rows = vi.hoisted(() => ({ visited: 0 }));
 
 // Phones build the sidebar from the native list and its patched source, so this file runs those in
 // the browser instead of the web list. The package's web entry is the unpatched build.
-vi.mock("react-native-draggable-flatlist", () => import("react-native-draggable-flatlist/src"));
+vi.mock("react-native-draggable-flatlist", () =>
+  vi.importActual("react-native-draggable-flatlist/src"),
+);
 vi.mock("expo-haptics", () => ({ selectionAsync: async () => {}, impactAsync: async () => {} }));
 vi.mock("@/components/draggable-list", async () => {
   const { DraggableList } = await import("@/components/draggable-list.native");
