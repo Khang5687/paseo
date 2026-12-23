@@ -1,0 +1,120 @@
+# Fork-only (Khang5687/paseo); never upstreamed. See "Built on GitHub" in docs/fork-updates.md.
+# Builds the fork's apps for one commit, one machine each, without signing any: that and the rest
+# happens on the build host. scripts/fork-apps.mjs starts it for a fork build, or ahead of one, waits
+# for each job's artifact and finishes the app. What a job does is in `make` there.
+#
+# A dispatch runs the workflow file from `main` and checks out the commit it is given: a change to
+# this file takes effect once it is on main, and the commit must contain the scripts it calls.
+name: Fork Apps
+
+run-name: Fork apps ${{ inputs.build }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit to build (the merged fork main of one build)"
+        required: true
+        type: string
+      build:
+        description: "Fork build id; the run is found by it, and the apps carry it"
+        required: true
+        type: string
+      apps:
+        description: 'JSON list of the jobs, e.g. ["mac","daemon","android","ios"]'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        app: ${{ fromJSON(inputs.apps) }}
+    env:
+      # These two need every package as npm installs it: the build host runs what `daemon-full`
+      # ships, and the check's saved node_modules has no native libraries of the phone app.
+      WHOLE: ${{ matrix.app == 'daemon-full' || matrix.app == 'apk' }}
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+
+      - name: Node, as the check has it
+        if: env.WHOLE == 'false'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Node, as the build host has it
+        if: env.WHOLE == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .tool-versions
+
+      - name: Cache keys
+        id: keys
+        run: |
+          node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      # The check (fork-check.yml) saves these two; the paths must stay its paths.
+      - name: Restore node_modules
+        id: modules
+        if: env.WHOLE == 'false'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - name: Restore built packages
+        if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+
+      # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
+      # The first build of a day saves the next copy.
+      - name: Metro cache
+        if: matrix.app != 'apk'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/paseo-fork-metro
+          key: fork-apps-metro-${{ matrix.app }}-${{ steps.keys.outputs.day }}
+          restore-keys: fork-apps-metro-${{ matrix.app }}-
+
+      - name: Build
+        run: |
+          if [[ "$WHOLE" == false ]]; then export ONNXRUNTIME_NODE_INSTALL=skip; fi
+          if [[ "$APP" == apk ]]; then export JAVA_HOME="$JAVA_HOME_21_X64"; fi
+          # Types are the check's to check; tsc and Metro need more memory than Node takes by itself.
+          export NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs --max-old-space-size=6144"
+          node scripts/fork-apps.mjs make "$APP" --build "$BUILD" --out "$RUNNER_TEMP/out"
+        env:
+          APP: ${{ matrix.app }}
+          BUILD: ${{ inputs.build }}
+          FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && secrets.FORK_GOOGLE_SERVICES || '' }}
+          FORK_EAS_JSON: ${{ matrix.app == 'apk' && secrets.FORK_EAS_JSON || '' }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          # Packed already.
+          compression-level: 0
+          retention-days: 3

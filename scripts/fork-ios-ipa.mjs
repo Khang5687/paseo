@@ -7,6 +7,8 @@
 //
 //   node scripts/fork-ios-ipa.mjs --out <dir>   writes <dir>/Paseo.ipa
 //   --base <dir>   use the IPA and paseo-ios-source.json in this folder instead of the release
+//   --js <dir>     use the JavaScript GitHub made from this commit (fork-apps.mjs)
+//   --plan         only say what it would do, with the exit codes below
 //
 // Exit codes: 0 made, 5 no phone file changed since the published build, 6 it needs a full build
 // (fork-ios-ipa.yml on GitHub's macOS runners; the reason is printed), 1 something failed.
@@ -42,10 +44,15 @@ import { sha256File } from "./fork-updates-feed.mjs";
 import { readEntries, readEntry, rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
-  options: { out: { type: "string" }, base: { type: "string" } },
+  options: {
+    out: { type: "string" },
+    base: { type: "string" },
+    js: { type: "string" },
+    plan: { type: "boolean", default: false },
+  },
 });
-if (!args.out) {
-  process.stderr.write("usage: node scripts/fork-ios-ipa.mjs --out <dir> [--base <dir>]\n");
+if (!args.out && !args.plan) {
+  process.stderr.write("usage: node scripts/fork-ios-ipa.mjs --plan | --out <dir>\n");
   process.exit(2);
 }
 
@@ -117,6 +124,7 @@ if (!args.base) {
   const running = runningOnGithub();
   if (running) fullBuild(running);
 }
+if (args.plan) stop(0, `only JavaScript changed since ${base.slice(0, 9)}`);
 
 const ipa = args.base
   ? path.join(
@@ -142,7 +150,13 @@ try {
     PASEO_FORK_BUILD_SHA: sha,
     PASEO_IGNORE_SECRETS: "1",
   };
-  const made = bundleApp({ root, platform: "ios", out: path.join(work, "js"), env, timer, log });
+  const made = args.js
+    ? {
+        bundle: path.join(args.js, "bundle.hbc"),
+        assets: path.join(args.js, "assets"),
+        appConfig: path.join(args.js, "app.config"),
+      }
+    : bundleApp({ root, platform: "ios", out: path.join(work, "js"), env, timer, log });
   const bundle = readFileSync(made.bundle);
   if (hermesVersion(bundle) !== hermesVersion(readEntry(shell, bundleName))) {
     fullBuild("the bytecode version changed");

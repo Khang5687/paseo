@@ -31,7 +31,7 @@ on:
         type: boolean
         default: false
       ahead:
-        description: "Built before main has the commit (fork-stage.mjs): offer it only once main does"
+        description: "Built before main has the commit (fork-stage-lib.mjs): offer it only once main does"
         required: false
         type: boolean
         default: false

@@ -1,20 +1,52 @@
 // Fork-only (Khang5687/paseo); never upstreamed.
-// What fork-stage.mjs (builds the ready PRs ahead) and fork-build.mjs (uses that build) share: which
-// PRs, in which order, and whether a build made ahead is the one asked for. See "Built before you
-// ask" in docs/fork-updates.md.
+// The build made ahead: GitHub builds the apps of the ready PRs before anyone says "build it"
+// (`stageNext`, from every pass of fork-check-ahead.mjs), and fork-build.mjs uses them (`takeStage`)
+// when they are what it is asked for. See "Built before you ask" in docs/fork-updates.md.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { IOS_IPA_WORKFLOW, isAlive } from "./fork-build-lib.mjs";
+import {
+  activeForkBuild,
+  CHECKED_SET,
+  createTimer,
+  dispatchFailureReason,
+  IOS_IPA_WORKFLOW,
+  isAlive,
+} from "./fork-build-lib.mjs";
+import {
+  appFiles,
+  appsResult,
+  dropApps,
+  IPHONE_NOTES,
+  planApps,
+  startApps,
+  takeApps,
+  uploadApps,
+} from "./fork-apps.mjs";
+import { findTreeRuns } from "./fork-check-github.mjs";
+import { IOS_RELEASE_TAG, iosAssetName } from "./fork-ios-publish.mjs";
+import { createJobs, createUploads } from "./fork-jobs.mjs";
 import { REPO } from "./fork-release-lib.mjs";
+import { defaultFeedPath, planRecord, readFeed } from "./fork-updates-feed.mjs";
 
-export const STAGE_UNIT = "paseo-fork-stage.service";
 const buildsDir = path.join(os.homedir(), ".paseo-fork-build");
 /** The finished build made ahead: written last, removed by the build that uses it. */
 export const STAGE_FILE = path.join(buildsDir, "stage.json");
-/** The build under way, or the last one tried: `{ key, pid }`. */
+/**
+ * The one GitHub makes now, or the last one that failed (`ended`): the build's `key`, its `commit`
+ * and `tree`, the workflow run and its `plan`. `pid` is the pass at work on it.
+ */
 export const STAGE_TRY_FILE = path.join(buildsDir, "stage-try.json");
 
 export function readJson(file) {
@@ -71,8 +103,12 @@ export function deleteAssets(assets) {
   }
 }
 
-/** How `fork-build.mjs --stage` ends when its check was stopped, not red. */
-export const RETRY_STAGE = 5;
+/** The daemon hosts a build makes, from ~/.paseo-fork-remotes; `local` is this machine. */
+export function forkHosts() {
+  const file = path.join(os.homedir(), ".paseo-fork-remotes");
+  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n") : [];
+  return lines.map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+}
 
 /** The iPhone build of fork build `id` on GitHub (the workflow's run-name), or null. */
 export function iosRun(id) {
@@ -95,6 +131,27 @@ export const dropIosBranch = (id) => [
   `repos/${REPO}/git/refs/heads/${iosBranch(id)}`,
 ];
 
+/** Starts the iPhone build on GitHub's Mac. Returns why it did not start, or null. */
+export function startIosRun({ root, sha, id, ahead = false }) {
+  if (ahead) {
+    const ref = `${sha}:refs/heads/${iosBranch(id)}`;
+    const push = spawnSync("git", ["push", "--quiet", "origin", ref], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    if (push.status !== 0) return push.stderr.trim();
+  }
+  const inputs = ["-f", `sha=${sha}`, "-f", `build=${id}`, ...(ahead ? ["-f", "ahead=true"] : [])];
+  const dispatch = spawnSync(
+    "gh",
+    ["workflow", "run", IOS_IPA_WORKFLOW, "--repo", REPO, "--ref", "main", ...inputs],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (dispatch.status === 0) return null;
+  if (ahead) spawnSync("gh", dropIosBranch(id));
+  return dispatchFailureReason(`${dispatch.stderr ?? ""}${dispatch.error ?? ""}`, IOS_IPA_WORKFLOW);
+}
+
 /** Stops an iPhone build nobody will use; it holds the workflow's only place in line. */
 export function cancelIosRun(id) {
   spawnSync("gh", dropIosBranch(id));
@@ -115,39 +172,228 @@ export function discardStage(
   remove(staged.assets);
 }
 
+/** Stops the build GitHub makes ahead and forgets it. */
+function dropTry(state, { tryFile = STAGE_TRY_FILE, drop = dropApps, cancel = cancelIosRun } = {}) {
+  rmSync(tryFile, { force: true });
+  if (state.ended || !state.runId) return;
+  drop(state);
+  if (state.iosRun) cancel(state.id);
+}
+
 /**
- * The build made ahead for exactly `key`, or null. One still being made is waited for; one of
- * something else is stopped, because this build needs the machine, and thrown away, because this
- * build moves main from under it. Taking it removes the record, so it is used once.
+ * What was made ahead for exactly `key`: `{ staged }` when it is finished, `{ going }` when GitHub
+ * still builds it, else `{}`. A pass at work on it is waited for. One of something else is stopped
+ * and thrown away, because this build moves main from under it. Taking either removes its record, so
+ * it is used once and is this build's to clean up.
  */
 export async function takeStage({
   key,
   log,
   stageFile = STAGE_FILE,
   tryFile = STAGE_TRY_FILE,
-  stop = () => spawnSync("systemctl", ["--user", "stop", STAGE_UNIT]),
+  drop = dropApps,
   remove = deleteAssets,
   cancel = cancelIosRun,
   poll = 500,
 }) {
-  const running = readJson(tryFile);
-  if (running && isAlive(running.pid)) {
-    if (running.key === key) {
-      log("this build is being made ahead already; waiting for it");
-      while (isAlive(running.pid)) await sleep(poll);
-    } else {
-      log("stopping the build made ahead: it is of something else");
-      stop();
-    }
-  }
+  await waitForPass({ key, log, tryFile, poll });
+  const state = readJson(tryFile);
+  const usable = state?.key === key && state.runId && !state.ended;
+  if (usable) rmSync(tryFile);
+  else if (state) dropTry(state, { tryFile, drop, cancel });
+
   const staged = readJson(stageFile);
-  if (staged === null) return null;
-  const missing = staged.files.filter((file) => !existsSync(file));
-  if (!staged.keys.includes(key) || missing.length > 0) {
+  if (staged !== null) {
+    const missing = staged.files.filter((file) => !existsSync(file));
+    if (staged.key === key && missing.length === 0) {
+      rmSync(stageFile);
+      return { staged };
+    }
     if (missing.length > 0) log(`the build made ahead lost ${missing.join(", ")}`);
     discardStage(staged, { stageFile, remove, cancel });
+  }
+  return usable ? { going: state } : {};
+}
+
+async function waitForPass({ key, log, tryFile, poll }) {
+  const working = readJson(tryFile);
+  if (!working?.pid || !isAlive(working.pid)) return;
+  // A pass that only finishes files of another build would go on for a minute for nothing. One that
+  // starts a run on GitHub must get to write down which.
+  if (working.key !== key && working.runId) process.kill(working.pid, "SIGTERM");
+  log("waiting for the build made ahead");
+  while (isAlive(working.pid)) await sleep(poll);
+}
+
+/**
+ * One step toward the next build's apps, for a pass of fork-check-ahead.mjs: starts GitHub on them
+ * when the ready PRs are new, and once it is done and the check of the same files is green, takes
+ * them in, so "build it" only has to publish. Everything slow happens on GitHub. `next` is the merge
+ * that pass worked out, `open` the open PRs. A build that failed is not tried again for the same
+ * PRs; "build it" then starts its own.
+ */
+export async function stageNext({ root, next, open, log, workflowRef }) {
+  const key = next.tree === null ? null : stageKey({ base: next.base, prs: next.included, open });
+  const finished = readJson(STAGE_FILE);
+  if (finished && finished.base !== next.base) discardStage(finished);
+  let state = readJson(STAGE_TRY_FILE);
+  // The key leaves upstream out, and the check waits for the tree with its newest commits.
+  if (state && (state.key !== key || state.tree !== next.tree)) {
+    dropTry(state);
+    state = null;
+  }
+  if (key === null || finished?.key === key || state?.ended) return;
+
+  if (!state?.runId) {
+    const { base, sha: commit, tree, included: prs } = next;
+    const wanted = { key, base, commit, tree, prs };
+    writeJson(STAGE_TRY_FILE, { ...wanted, pid: process.pid });
+    // Written first, asked second: a build that starts now either is seen here or sees the pid.
+    const started =
+      !activeForkBuild() && (await startAhead({ root, state: wanted, open, log, workflowRef }));
+    if (started) writeJson(STAGE_TRY_FILE, { ...wanted, ...started, pid: null });
+    else rmSync(STAGE_TRY_FILE);
+    return;
+  }
+  writeJson(STAGE_TRY_FILE, { ...state, pid: process.pid });
+  const outcome = activeForkBuild()
+    ? "going"
+    : await collectAhead({ root, state, log, workflowRef });
+  if (outcome === "going") {
+    writeJson(STAGE_TRY_FILE, { ...state, pid: null });
+  } else if (outcome === "kept") {
+    rmSync(STAGE_TRY_FILE);
+  } else {
+    dropTry(state);
+    writeJson(STAGE_TRY_FILE, { ...state, ended: true, pid: null });
+  }
+}
+
+/** Finishes the build of `state` when GitHub has made and checked it: "going", "failed" or "kept". */
+async function collectAhead({ root, state, log, workflowRef }) {
+  const passed = appsResult(state.runId);
+  if (passed === null) return "going";
+  if (!passed) {
+    log(`not built ahead: ${state.runUrl} failed`);
+    return "failed";
+  }
+  const checked = findTreeRuns({ repo: REPO, tree: state.tree, log, workflowRef });
+  if (!checked.passed && !checked.failed) return "going";
+  if (!checked.passed) {
+    log("not built ahead: its check failed");
+    return "failed";
+  }
+  try {
+    const kept = await finishAhead({ root, state, runUrl: checked.passed.url, log });
+    return kept ? "kept" : "failed";
+  } catch (error) {
+    log(`not built ahead: ${error.message}`);
+    return "failed";
+  }
+}
+
+/** Puts GitHub to work on the build of `state.commit`. Returns what to remember, or null. */
+async function startAhead({ root, state, open, log, workflowRef }) {
+  const { commit, prs } = state;
+  const id = new Date()
+    .toISOString()
+    .replace(/\.\d+Z$/, "Z")
+    .replaceAll(":", "");
+  const checkout = prepareCheckout(root, commit);
+  const plan = planApps({ root: checkout, hosts: forkHosts() });
+  const run = await startApps({ root, sha: commit, id, apps: plan.apps, log, workflowRef });
+  if (run.problem) {
+    log(`not built ahead yet: ${run.problem}`);
     return null;
   }
-  rmSync(stageFile);
-  return staged;
+  const iosRunning =
+    plan.ios.code === 6 && startIosRun({ root, sha: commit, id, ahead: true }) === null;
+  const merged = prs.map((pr) => `#${pr} ${open.get(pr).title}`);
+  return { ...run, id, plan, iosRun: iosRunning, merged };
+}
+
+/** Takes in what GitHub made for `state` and writes the record "build it" takes; false on failure. */
+async function finishAhead({ root, state, runUrl, log }) {
+  const { id, commit, plan } = state;
+  const dir = path.join(buildsDir, id);
+  mkdirSync(dir, { recursive: true });
+  const checkout = prepareCheckout(root, commit);
+  const jobs = createJobs({ root: checkout, logDir: dir, timer: createTimer(log), log });
+  const uploads = createUploads({ jobs, logDir: dir });
+  const { mac, macMeta, apk, iphoneDir, ipa } = appFiles(dir);
+  let kept = false;
+  process.on("exit", () => {
+    if (kept) return;
+    for (const file of [mac, macMeta, apk, iphoneDir])
+      rmSync(file, { recursive: true, force: true });
+    deleteAssets(uploads.all());
+  });
+  // takeStage stops a build of something else.
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
+
+  const apps = takeApps({ jobs, runId: state.runId, id, plan, dir });
+  const wanted = planRecord({ root: checkout, feed: readFeed(defaultFeedPath(os.homedir())) });
+  uploadApps({ uploads, apps, wanted, id, dir });
+  // The pass covers every file; whether each merged PR has its feature file is in the history.
+  const list = jobs.build("list", "node", ["scripts/fork-check.mjs", "--job", "list"]);
+  const android = await apps.android;
+  // Other images came with the JavaScript: "build it" builds the whole APK.
+  const apkHere = plan.android === "here" || android?.code === 6;
+  const results = [await apps.desktop, await apps.daemon, apkHere ? null : android].filter(Boolean);
+  const iphone = await apps.iphone;
+  const failed = [...results, await list].filter((result) => !result.ok);
+  if (!iphone.ok && !IPHONE_NOTES[iphone.code]) failed.push(iphone);
+  if (failed.length > 0) {
+    log(`not built ahead: ${failed.map(({ name, logPath }) => `${name} (${logPath})`).join(", ")}`);
+    return false;
+  }
+  // An upload that failed is left out, so the publish step makes it again.
+  const assets = await uploads.sent();
+  if (state.iosRun) assets.push({ tag: IOS_RELEASE_TAG, name: iosAssetName(id) });
+  const older = readJson(STAGE_FILE);
+  if (older) discardStage(older);
+  kept = true;
+  writeJson(STAGE_FILE, {
+    key: state.key,
+    base: state.base,
+    id,
+    commit,
+    merged: state.merged,
+    report: `## Fork check: PASS (already checked)\n\nThese exact files passed in ${runUrl}`,
+    results,
+    iphone,
+    iosRun: state.iosRun,
+    apkHere,
+    files: [mac, macMeta, ...(apkHere ? [] : [apk]), ...(iphone.ok ? [ipa] : [])],
+    assets,
+  });
+  writeJson(CHECKED_SET, { base: state.base, prs: state.prs, runUrl });
+  dropApps({ id });
+  log(`built ahead: ${state.merged.join(", ")}`);
+  return true;
+}
+
+/** Puts ../paseo-stage, a worktree without node_modules, on `commit` and returns its path. */
+function prepareCheckout(root, commit) {
+  const git = (cwd, ...gitArgs) => {
+    const done = spawnSync("git", gitArgs, { cwd, encoding: "utf8" });
+    if (done.status !== 0) throw new Error(`git ${gitArgs.join(" ")}: ${done.stderr.trim()}`);
+  };
+  const checkout = path.join(path.dirname(root), "paseo-stage");
+  if (!existsSync(checkout)) {
+    git(root, "worktree", "add", "--quiet", "--detach", checkout, commit);
+    spawnSync("mise", ["trust", "--quiet", checkout]);
+  }
+  git(checkout, "checkout", "--quiet", "--force", "--detach", commit);
+  // Links, so the push credentials stay in one place. The folder itself is real: git ignores
+  // `.secrets/`, which a link to a folder does not match, and an untracked file means a full build.
+  const from = path.join(root, "packages/app/.secrets");
+  const to = path.join(checkout, "packages/app/.secrets");
+  mkdirSync(to, { recursive: true });
+  for (const name of readdirSync(from)) {
+    if (!existsSync(path.join(to, name))) {
+      symlinkSync(path.join(from, name), path.join(to, name));
+    }
+  }
+  return checkout;
 }
