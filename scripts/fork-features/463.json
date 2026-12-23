@@ -8,5 +8,5 @@
     "packages/server/src/server/connected-hosts/hosts.e2e.test.ts",
     "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts"
   ],
-  "e2e": []
+  "e2e": ["packages/app/e2e/browser/hidden-chats.spec.ts"]
 }
