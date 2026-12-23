@@ -480,6 +480,7 @@ export const en = {
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting",
       updating: "Updating messages",
+      loadingReplySlow: "Loading the reply. Slow connection.",
       loadingAgent: "Loading agent",
       loadingHistory: "Loading agent history",
       timelineSyncFailed: "Couldn't refresh agent history.",

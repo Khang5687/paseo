@@ -1295,6 +1295,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         isTurnActive || bottomTurnFooterHost ? (
           <TurnFooter
             isRunning={isTurnActive}
+            isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
             waitingOn={waitingOn}
             host={bottomTurnFooterHost}
@@ -1309,6 +1310,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         handleForkInFlightTurn,
         readOnly,
         isTurnActive,
+        effectiveTurnPresentation.isAwaitingMessages,
         baseRenderModel.turnTiming.runningStartedAt,
         waitingOn,
         bottomTurnFooterHost,

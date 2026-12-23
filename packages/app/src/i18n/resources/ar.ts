@@ -502,6 +502,7 @@ export const ar: TranslationResources = {
       failedToLoad: "فشل تحميل الوكيل",
       reconnecting: "جارٍ إعادة الاتصال",
       updating: "جارٍ تحديث الرسائل",
+      loadingReplySlow: "جارٍ تحميل الرد. الاتصال بطيء.",
       loadingAgent: "جارٍ تحميل الوكيل",
       loadingHistory: "جارٍ تحميل سجل الوكيل",
       timelineSyncFailed: "تعذر تحديث سجل الوكيل.",

@@ -140,6 +140,7 @@ function baseProps(
       isCancelling: false,
       startedAt: isActive ? new Date("2026-04-20T00:00:00.000Z") : null,
       turnId: isActive ? "turn-1" : null,
+      isAwaitingMessages: false,
     },
     isAuthoritativeHistoryReady: true,
   };
@@ -995,6 +996,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
           isCancelling: false,
           startedAt: new Date("2026-04-20T00:00:05.000Z"),
           turnId: canonicalTurnId,
+          isAwaitingMessages: false,
         },
       });
       const frame2 = measureRows();
@@ -1117,6 +1119,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         isCancelling: false,
         startedAt: new Date("2026-04-20T00:00:05.000Z"),
         turnId: "turn-2",
+        isAwaitingMessages: false,
       },
     });
     const frame2 = measureRows();
@@ -1242,6 +1245,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
         isCancelling: false,
         startedAt: new Date("2026-04-20T00:00:05.000Z"),
         turnId: canonicalTurnId,
+        isAwaitingMessages: false,
       },
     });
     const frame2 = measureRows();

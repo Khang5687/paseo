@@ -1503,6 +1503,7 @@ describe("the turn footer changes together with its messages", () => {
       isCancelling: false,
       startedAt: OPEN_TURN.startedAt,
       turnId: "turn-1",
+      isAwaitingMessages: true,
     });
     owner.dispose();
   });

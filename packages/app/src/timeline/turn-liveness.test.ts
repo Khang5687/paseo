@@ -73,6 +73,7 @@ describe("turn activity", () => {
       isCancelling: false,
       startedAt: null,
       turnId: null,
+      isAwaitingMessages: false,
     });
   });
 
@@ -150,6 +151,7 @@ describe("turn activity", () => {
       isCancelling: false,
       startedAt: null,
       turnId: null,
+      isAwaitingMessages: false,
     });
 
     // Lagging snapshots or stale stream_open for the closed turn cannot reopen turn-1.

@@ -485,6 +485,7 @@ export const ptBR: TranslationResources = {
       failedToLoad: "Falha ao carregar agente",
       reconnecting: "Reconectando",
       updating: "Atualizando mensagens",
+      loadingReplySlow: "Carregando a resposta. Conexão lenta.",
       loadingAgent: "Carregando agente",
       loadingHistory: "Carregando histórico do agente",
       timelineSyncFailed: "Não foi possível atualizar o histórico do agente.",

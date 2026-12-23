@@ -495,6 +495,7 @@ export const ru: TranslationResources = {
       failedToLoad: "Не удалось загрузить агента",
       reconnecting: "Повторное подключение",
       updating: "Обновление сообщений",
+      loadingReplySlow: "Загрузка ответа. Медленное соединение.",
       loadingAgent: "Загрузка агента",
       loadingHistory: "Загрузка истории агента",
       timelineSyncFailed: "Не удалось обновить историю агента.",

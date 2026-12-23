@@ -482,6 +482,7 @@ export const vi: TranslationResources = {
       failedToLoad: "Không tải được agent",
       reconnecting: "Đang kết nối lại",
       updating: "Đang cập nhật tin nhắn",
+      loadingReplySlow: "Đang tải câu trả lời. Kết nối chậm.",
       loadingAgent: "Đang tải agent",
       loadingHistory: "Đang tải lịch sử agent",
       timelineSyncFailed: "Không làm mới được lịch sử agent.",
