@@ -407,8 +407,11 @@ export class TypeProgram {
     };
   }
 
+  /** A deleted file, which the program still lists while its users are looked up, is empty. */
   sourceOf(file) {
-    return this.unfinished.get(file) ?? readFileSync(path.join(this.root, file), "utf8");
+    const text = this.unfinished.get(file);
+    if (text !== undefined) return text;
+    return this.idOf(file) === null ? "" : readFileSync(path.join(this.root, file), "utf8");
   }
 
   get programFiles() {

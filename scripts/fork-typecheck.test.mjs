@@ -368,6 +368,11 @@ test("deleting a file and adding one are both noticed", (t) => {
   assert.equal(check().ok, true);
   rmSync(path.join(root, "packages/protocol/src/file.ts"));
   assert.match(check().output, /src\/load\.ts\(1,\d+\): error TS2307/);
+  // One of them imports the other, and both are gone.
+  rmSync(path.join(root, "packages/app/src/load.ts"));
+  rmSync(path.join(root, "packages/app/src/use.ts"));
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
 });
 
 test("the type of a private member is known where another file reads it", (t) => {
