@@ -130,7 +130,7 @@ jobs:
 
       - name: Expo prebuild (iOS, Paseo Debug variant)
         working-directory: packages/app
-        run: npx expo prebuild --platform ios --clean --non-interactive
+        run: node ../../scripts/fork-ios-prebuild.mjs "$(xcodebuild -version)" "$APP_VARIANT"
         env:
           APP_VARIANT: development
           NODE_ENV: production
@@ -158,12 +158,14 @@ jobs:
           workspace="$(ls -d *.xcworkspace | head -n 1)"
           scheme="${workspace%.xcworkspace}"
           log="$RUNNER_TEMP/xcodebuild.log"
+          # The kept files are the same ones on another disk.
+          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
           xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -derivedDataPath build \
+            -derivedDataPath "$DERIVED" \
             -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -221,6 +223,7 @@ jobs:
           NODE_ENV: production
           PASEO_FORK_BUILD_SHA: ${{ inputs.sha }}
           PASEO_FORK_BUILD_ID: ${{ steps.id.outputs.build }}
+          DERIVED: /Users/runner/Library/Caches/fork-derived
           # The js job makes the bundle.
           SKIP_BUNDLING: "1"
 
@@ -234,7 +237,10 @@ jobs:
           test "$(cat "$js/commit")" = "$SHA"
           mkdir "$js/files"
           zstd -q -d -c "$js/js.tar.zst" | tar -xf - -C "$js/files"
-          app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
+          # A copy: what Xcode made is kept for the next build.
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R ~/Library/Caches/fork-derived/Build/Products/Release-iphoneos/*.app "$RUNNER_TEMP/ipa/Payload/"
+          app="$(ls -d "$RUNNER_TEMP"/ipa/Payload/*.app)"
           test ! -e "$app/main.jsbundle"
           test ! -e "$app/assets"
           cp "$js/files/bundle.hbc" "$app/main.jsbundle"
@@ -246,9 +252,7 @@ jobs:
 
       - name: Pack the IPA
         run: |
-          app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$(ls -d "$RUNNER_TEMP"/ipa/Payload/*.app)"
           plutil -convert json -o "$RUNNER_TEMP/info.json" "$app/Info.plist"
           (cd "$RUNNER_TEMP/ipa" && zip -qry ../Paseo.ipa Payload)
           ls -l "$RUNNER_TEMP/Paseo.ipa"
@@ -271,7 +275,7 @@ jobs:
         run: |
           node scripts/fork-kept.mjs pack ios-kept node_modules packages/*/node_modules \
             packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/grammars,cpp/highlight/vendor/tree-sitter} \
-            ~/Library/Caches/CocoaPods ~/Library/Caches/fork-xcode
+            packages/app/ios ~/Library/Caches/{CocoaPods,fork-xcode,fork-derived}
       - uses: actions/upload-artifact@v4
         with:
           name: ios-kept

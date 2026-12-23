@@ -171,7 +171,14 @@ jobs:
         if: matrix.app == 'apk'
         run: |
           ccache --show-stats
-          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/caches ~/.gradle/wrapper
+          # Without its stamp the next job builds the workspace packages, whose output is not kept.
+          rm -f node_modules/.fork-packages-stamp
+          shopt -s nullglob
+          node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper} \
+            node_modules packages/*/node_modules packages/app/android \
+            packages/{app/modules/,}*/android/{build,.cxx} \
+            packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/grammars,cpp/highlight/vendor/tree-sitter}
+          df -h /
       - uses: actions/upload-artifact@v4
         if: matrix.app == 'apk'
         with:

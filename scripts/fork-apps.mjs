@@ -311,6 +311,8 @@ function build({ root, app, id, made }) {
   if (app === "apk") {
     const secrets = path.join(root, "packages/app/.secrets");
     mkdirSync(secrets, { recursive: true });
+    // npm ci runs this too, but not when the kept packages fit. It downloads only what is missing.
+    run("node", ["packages/react-native-enriched-markdown/postinstall.mjs"], { cwd: root });
     for (const [file, value] of secretFiles) writeFileSync(path.join(secrets, file), value);
     const apk = path.join(os.tmpdir(), "whole.apk");
     try {

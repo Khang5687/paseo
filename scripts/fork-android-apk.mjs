@@ -458,6 +458,9 @@ const nativeKey = timer.run("hash native config", () => {
 const prebuildStamp = path.join(android, ".fork-prebuild-stamp");
 if (readStamp(prebuildStamp) === nativeKey) {
   timer.record("expo prebuild", 0, "skipped: native config unchanged");
+  // GitHub's job deletes prebuild's copy before it keeps the folder.
+  const google = path.join(android, "app/google-services.json");
+  if (!dryRun) copyFileSync(path.join(app, SECRETS[0]), google);
 } else {
   run(
     "expo prebuild",

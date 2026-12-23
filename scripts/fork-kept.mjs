@@ -9,10 +9,19 @@
 //   node scripts/fork-kept.mjs pack <name> <folder>...
 //       packs the folders into $RUNNER_TEMP/<name>.tar.zst for actions/upload-artifact
 //
-// Every tool that reads a kept folder checks the content of its inputs itself (Gradle's build
-// cache, ccache, Xcode's compilation cache, npm's stamp), so an old one is slow, never wrong.
+// Every tool that reads a kept folder checks its inputs itself: Gradle, ccache and Xcode's
+// compilation cache by content, ninja and Xcode's build system by a file's time. A checkout gives
+// every file a new time, so restore gives the files that are still the same their old one back.
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { download, ghJson, runner } from "./fork-artifacts.mjs";
@@ -44,6 +53,47 @@ export function trackedIn(folders, cwd = process.cwd()) {
   return listed.split("\0").filter(Boolean);
 }
 
+// Travels in node_modules, which both phone apps keep.
+const SOURCES = "node_modules/.fork-kept-sources.json";
+
+/** The files under packages/ git tracks, with the id of their content. */
+function sources(root) {
+  const listed = execFileSync("git", ["ls-files", "-s", "-z", "--", "packages"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  return listed
+    .split("\0")
+    .filter((line) => line.startsWith("100"))
+    .map((line) => ({ file: line.slice(line.indexOf("\t") + 1), blob: line.split(" ")[1] }));
+}
+
+/** Writes down when each source was last changed, for restoreTimes in the next job. */
+export function saveTimes(root) {
+  const times = sources(root).map(({ file, blob }) => {
+    return [file, [blob, Math.floor(statSync(path.join(root, file)).mtimeMs / 1000)]];
+  });
+  writeFileSync(path.join(root, SOURCES), JSON.stringify(Object.fromEntries(times)));
+}
+
+/**
+ * Gives every source the time it had in the kept build when its content is the same, else `now`.
+ * In whole seconds, which survive the trip through JSON. Returns how many are the same.
+ */
+export function restoreTimes(root, now = Math.floor(Date.now() / 1000)) {
+  const file = path.join(root, SOURCES);
+  const old = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : {};
+  let same = 0;
+  for (const { file: name, blob } of sources(root)) {
+    const known = old[name]?.[0] === blob;
+    if (known) same++;
+    const seconds = known ? old[name][1] : now;
+    utimesSync(path.join(root, name), seconds, seconds);
+  }
+  return same;
+}
+
 async function restore(name, { log, run }) {
   const query = `repos/${REPO}/actions/artifacts?name=${name}&per_page=100`;
   const branch = process.env.GITHUB_REF_NAME ?? "main";
@@ -70,10 +120,11 @@ function pack(name, folders, { log, run }) {
   // Restoring would put an old commit's files over the checkout.
   const tracked = trackedIn(found);
   if (tracked.length > 0) throw new Error(`git tracks files in there: ${tracked[0]}`);
+  saveTimes(process.cwd());
   for (const folder of found) run("du", ["-sh", folder]);
   const target = path.join(process.env.RUNNER_TEMP, `${name}.tar.zst`);
   const relative = found.map((folder) => folder.slice(1));
-  const script = `out=$1; shift; tar -cf - -C / "$@" | zstd -q -T0 -3 --long=27 -o "$out"`;
+  const script = `out=$1; shift; tar --format=pax -cf - -C / "$@" | zstd -q -T0 -3 --long=27 -o "$out"`;
   run("sh", ["-c", script, "pack", target, ...relative]);
   run("du", ["-sh", target]);
   log(`packed ${found.length} of ${folders.length} folders`);
@@ -92,6 +143,7 @@ if (isMainModule(import.meta.url)) {
       // Without it the build compiles everything, as the first one did.
       log(`not restored: ${error.message}`);
     }
+    log(`${restoreTimes(process.cwd())} sources are the same as then`);
   } else if (command === "pack" && folders.length > 0) {
     pack(name, folders, tools);
   } else {
