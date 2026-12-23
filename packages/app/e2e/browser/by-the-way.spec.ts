@@ -119,8 +119,10 @@ test.describe("By the way", () => {
 
       await submitMessageWithButton(page, "/btw what is left?");
       await expectAnswered(page, "what is left?");
+      const question = page.getByTestId("btw-talk").getByText("what is left?", { exact: true });
       await page.getByTestId("btw-tab-close").click();
-      await expect(page.getByTestId("btw-talk")).toHaveCount(0);
+      await expect(question).toHaveCount(0);
+      await expect(page.getByTestId("btw-close-toast")).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("by-the-way-undo-phone.png") });
       await page.getByTestId("btw-close-undo").click();
       await expectAnswered(page, "what is left?");
