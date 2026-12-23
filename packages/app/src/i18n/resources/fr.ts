@@ -3917,6 +3917,8 @@ export const fr: TranslationResources = {
     hide: "Masquer",
     thisChat: "ce chat",
     closeTopic: "Fermer le sujet",
+    topicClosed: "Sujet fermé",
+    undoClose: "Annuler",
     newTopic: "Nouveau sujet",
     meta: {
       new: "Un nouveau sujet interroge une copie de {{chat}}. La copie peut lire, rien modifier.",

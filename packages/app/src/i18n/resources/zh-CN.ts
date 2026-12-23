@@ -3785,6 +3785,8 @@ export const zhCN: TranslationResources = {
     hide: "隐藏",
     thisChat: "此对话",
     closeTopic: "关闭话题",
+    topicClosed: "话题已关闭",
+    undoClose: "撤销",
     newTopic: "新话题",
     meta: {
       new: "新话题会询问 {{chat}} 的一个副本。副本只读，不会改动任何东西。",
