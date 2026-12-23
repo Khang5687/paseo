@@ -435,6 +435,8 @@ function connect() {
   socket.onopen = () => {
     socket.send(JSON.stringify({ hello: loaded }));
     void coldSeen.then(({ committed, drawn }) => {
+      // Only means something with the engine's "no garbage collection before this" switch on.
+      global.HermesInternal?.ttiReached?.();
       const react = counting && summary(counting);
       counting = null;
       socket.send(

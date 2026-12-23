@@ -64,6 +64,29 @@ edit(activity, [
 `,
   ],
 ]);
+// For the label word "warm": pushes, the engine's memory switch, and a line per drawn picture.
+if (process.env.LABEL.includes("warm")) {
+  const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
+  const lab = readFileSync(new URL("LabStart.kt", import.meta.url), "utf8");
+  writeFileSync(app.replace("MainApplication.kt", "LabStart.kt"), packageLine + lab);
+  const factory = execFileSync(
+    "node",
+    ["-p", 'require.resolve("expo/package.json").replace("package.json", "android/src/main/java/expo/modules/ExpoReactHostFactory.kt")'],
+    { cwd: android, encoding: "utf8" },
+  ).trim();
+  const copy = readFileSync(factory, "utf8")
+    .replace(/^package .*$/m, packageLine)
+    .replace("import java.lang.ref.WeakReference", "import expo.modules.ExpoModulesPackage\nimport java.lang.ref.WeakReference")
+    .replace("object ExpoReactHostFactory", "object LabReactHostFactory")
+    .replace("= HermesInstance()", "= HermesInstance(LabHost.oldGen)");
+  if (!copy.includes("LabHost.oldGen")) throw new Error("no HermesInstance() in Expo's host factory");
+  writeFileSync(app.replace("MainApplication.kt", "LabReactHostFactory.kt"), copy);
+  edit(app, [["ExpoReactHostFactory.getDefaultReactHost(", "LabHost.make("]]);
+  edit(activity, [[activityCreate, `${activityCreate}    LabFrames.watch(this)\n`]]);
+  edit(`${android}/app/src/main/AndroidManifest.xml`, [
+    ["</application>", '  <receiver android:name=".LabWake" android:exported="true"/>\n  </application>'],
+  ]);
+}
 const splash = "SplashScreenManager.registerOnActivity(this)";
 if (isPicture)
   edit(activity, [[splash, `if (LastPicture.has()) setTheme(R.style.AppTheme) else ${splash}`]]);

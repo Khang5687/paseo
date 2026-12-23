@@ -159,6 +159,11 @@ async function sampledNative(variant, part, run) {
 }
 
 async function session(variant, count) {
+  if (process.env.LABEL.includes("warm") && variant.endsWith("-empty")) {
+    shell(`pm uninstall ${APP} || true`);
+    adb("install", "-g", `/tmp/apk/${variant}.apk`);
+    return plainStarts(variant, APP);
+  }
   // Off first: a lower version number does not install over a higher one, and two apps must not share saved data.
   shell(`pm uninstall ${APP} || true`);
   adb("install", "-g", `/tmp/apk/${variant}.apk`);
@@ -173,6 +178,7 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
+  if (process.env.LABEL.includes("warm")) return warmSession(variant);
   if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     return bootSession(variant);
 
@@ -832,6 +838,101 @@ async function bootOnce(film) {
   };
 }
 const threadsOfSystem = () => shell("cat /proc/loadavg").trim();
+/** Per drawn picture since the last `logcat -c`: ms after `zero`, then what LabFrames.watch writes. */
+const framesSince = (zero) =>
+  [...shell("logcat -d -s SPEEDFRAME:I").matchAll(/SPEEDFRAME\s*: ([\d ]+)/g)].map((match) => {
+    const [due, ...parts] = match[1].trim().split(" ").map(Number);
+    return [Math.round(due - zero), ...parts];
+  });
+/** Starts of an app that has no lab driver in it: only Android's own marks. */
+async function plainStarts(variant, app) {
+  for (let time = 0; time < 5; time += 1)
+    await attempt(variant, "boot", async () => {
+      shell(`input keyevent HOME; am force-stop ${app}`);
+      await sleep(2000);
+      shell(`logcat -c; am start -n ${app}/.MainActivity`);
+      await sleep(5000);
+      const { zero, steps } = startSteps(`${app}/.MainActivity`);
+      record(variant, "boot", { steps, uiFrames: framesSince(zero) });
+      if (time === 0)
+        writeFileSync(
+          `${out}/${variant}-boot.png`,
+          execFileSync("adb", ["exec-out", "screencap", "-p"]),
+        );
+    });
+}
+/** What a push could prepare: the process is made by a broadcast, the tap comes 14 s later. */
+async function pushed(variant, mode, film) {
+  shell(`input keyevent HOME; am force-stop ${APP}`);
+  await sleep(2000);
+  adb("reverse", "tcp:6900", "tcp:6900");
+  adb("reverse", "tcp:6812", "tcp:6812");
+  shell(`logcat -c; am broadcast -f 0x20 -n ${APP}/.LabWake --es mode ${mode}`);
+  await sleep(14_000);
+  const spent = threads();
+  let ended = null;
+  if (film) {
+    const recording = spawn("adb", [
+      "shell",
+      "screenrecord",
+      "--time-limit",
+      "9",
+      "/sdcard/push.mp4",
+    ]);
+    ended = new Promise((resolve) => recording.on("exit", resolve));
+    await sleep(1500);
+  }
+  shell(`am start -n ${APP}/.MainActivity`);
+  await sleep(9000);
+  const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+  if (film) {
+    await ended;
+    adb("pull", "/sdcard/push.mp4", film);
+  }
+  writeFileSync(
+    `${out}/${variant}-push-${mode}.png`,
+    execFileSync("adb", ["exec-out", "screencap", "-p"]),
+  );
+  record(variant, `push-${mode}${film ? "-film" : ""}`, {
+    steps,
+    uiFrames: framesSince(zero),
+    spent: Object.values(spent).reduce((sum, ms) => sum + ms, 0),
+    cpu: Object.fromEntries(Object.entries(spent).filter(([, ms]) => ms >= 30)),
+  });
+}
+async function warmSession(variant) {
+  const starts = async (part, count) => {
+    for (let time = 0; time < count; time += 1)
+      await attempt(variant, part, async () => {
+        const sample = await bootOnce(null);
+        const { zero } = startSteps(`${APP}/.MainActivity`);
+        record(variant, part, { ...sample, memory: memory(), uiFrames: framesSince(zero) });
+      });
+  };
+  const films = (part) =>
+    attempt(variant, part, async () =>
+      record(variant, part, await bootOnce(`${out}/${variant}-${part}-${Date.now()}.mp4`)),
+    );
+  await starts("boot-first", 1);
+  await starts("boot", 5);
+  await films("boot-film");
+  await films("boot-film");
+  if (variant !== "now") return;
+  shell(`touch ${FILES}/oldgen; chmod 777 ${FILES}/oldgen`);
+  await starts("boot-oldgen", 5);
+  shell(`rm -f ${FILES}/oldgen`);
+  for (const mode of ["none", "load", "build"]) {
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, `push-${mode}`, () => pushed(variant, mode, null));
+    await attempt(variant, `push-${mode}`, () =>
+      pushed(variant, mode, `${out}/${variant}-push-${mode}-${Date.now()}.mp4`),
+    );
+  }
+  shell("pm uninstall lab.expo || true");
+  adb("install", "/tmp/apk/expo.apk");
+  await plainStarts("expo", "lab.expo");
+  shell("pm uninstall lab.expo || true");
+}
 async function bootSession(variant) {
   const run = async (part, count) => {
     for (let time = 0; time < count; time += 1)
@@ -957,7 +1058,9 @@ if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     "activity-created",
     "picture-drawn",
     "chat-drawn",
+    "built-before",
     "first-frame",
+    "chat-frame",
     "displayed",
     "js",
     "modules",
@@ -971,7 +1074,7 @@ if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     `|${"---|".repeat(names.length + 3)}`,
   ];
   for (const part of new Set(results.map((row) => row.part)))
-    for (const variant of [...variants, "blank"]) {
+    for (const variant of [...variants, "blank", "expo"]) {
       const rows = results.filter((row) => row.part === part && row.variant === variant);
       if (rows.length)
         table.push(

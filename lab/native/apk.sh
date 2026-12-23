@@ -6,6 +6,8 @@ df -h / | tail -1
 [[ $LABEL == *own* || $LABEL == *boot* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
 mkdir -p /tmp/apk
 for pair in $pairs; do
+# now-empty has the native code of now.
+[[ ${pair%%=*} != *-* ]] || continue
 # Its own shell: NODE_ENV=production of one app would leave tools out of the next install.
 (
 cd "$GITHUB_WORKSPACE"
@@ -38,5 +40,6 @@ rm -rf packages/app/android
 )
 done
 [[ $LABEL != *boot* ]] || bash /tmp/lab/native/blank/build.sh
+[[ $LABEL != *warm* ]] || bash /tmp/lab/native/blank/expo.sh
 ls -laS /tmp/apk/symbols | head -20
 ls -la /tmp/apk

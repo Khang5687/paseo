@@ -16,8 +16,17 @@ for pair in $VARIANTS; do
     export PASEO_WATCHDOG_BUILD=1
     sed -i 's/const PROFILE = false/const PROFILE = true/' packages/app/src/speed-driver.js
   fi
-  sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/speed-driver";/' packages/app/index.ts
-  grep -n 'speed-driver' packages/app/index.ts
+  if [[ $name == *-empty ]]; then
+    # Our whole native app with one line of text as its JavaScript.
+    cat > packages/app/index.ts <<'JS'
+import { createElement } from "react";
+import { AppRegistry, Text } from "react-native";
+AppRegistry.registerComponent("main", () => () => createElement(Text, { style: { marginTop: 200 } }, "Hello"));
+JS
+  else
+    sed -i '0,/install-early";/s//install-early";\nimport ".\/src\/speed-driver";/' packages/app/index.ts
+    grep -n 'speed-driver' packages/app/index.ts
+  fi
   rm -rf "/tmp/bundle/$name"
   mkdir -p "/tmp/bundle/$name/assets" "/tmp/bundle/$name/res"
   (cd packages/app && APP_VARIANT=development NODE_ENV=production npx expo export:embed --platform android --dev false \
