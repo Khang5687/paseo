@@ -11585,6 +11585,9 @@ export class DaemonClientCore {
     this.frameTransport.enabled =
       serverInfo.features?.binaryChunkingV1 === true &&
       this.config.capabilities?.[CLIENT_CAPS.binaryChunkingV1] !== false;
+    this.frameTransport.background =
+      this.frameTransport.enabled &&
+      this.config.capabilities?.[CLIENT_CAPS.backgroundOutput] !== false;
     // COMPAT(frameCodecs): added in v0.20.0; older daemons omit features.frameCodecs and stay uncompressed.
     this.frameTransport.codec = selectFrameCodec(
       serverInfo.features?.frameCodecs,
