@@ -275,10 +275,15 @@ function applyHiddenChatPatch<
   return target;
 }
 
+// How the owner's scripts (agent-home's watchdog and wake-last hook) open what they send with
+// `paseo send`. It reaches the daemon as the user's own message.
+const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
+
 // Messages other agents send arrive as user messages too; only the user's own words answer. A
-// skipped command's message can carry the agent's own reason, so it answers nothing either.
+// skipped command's message can carry the agent's own reason, so it answers nothing either, and
+// neither does a script's.
 function ownerWords(text: string): string | null {
-  if (isTodoSkipMessage(text)) return null;
+  if (isTodoSkipMessage(text) || SCRIPT_MESSAGE.test(text)) return null;
   const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
   if (message?.source) return null;
   return message?.text ?? text;
