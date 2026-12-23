@@ -20,9 +20,10 @@ A toggle that calls `setState` directly skips the hold: on Android the expanded 
 over the next row for a frame before the list learns the new size.
 
 `triggerEdge` names the edge of the row the trigger sits on, and the strategy keeps that edge in
-place. Header triggers sit on the top edge, the default. A long user message's show more sits under
-the text it opens, so `MessagePreview` passes `{ triggerEdge: "bottom" }`: the text grows and shrinks
-above the trigger, and the rows below stay put.
+place. Header triggers sit on the top edge, the default. A long user message's **Show more** keeps the
+top edge too: you read on from the lines above it, and holding the bottom would show the end of the
+message instead. **Show less** is pressed at the end of the text, so `MessagePreview` passes
+`{ triggerEdge: "bottom" }` for it: the text shrinks above the trigger, and the rows below stay put.
 
 Following output:
 

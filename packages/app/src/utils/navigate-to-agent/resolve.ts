@@ -11,6 +11,8 @@ export interface NavigateToAgentInput {
   pin?: boolean;
   /** Opens the agent with its composer, where a compact layout would show a sheet without one. */
   asTab?: boolean;
+  /** Opened for what came in the chat: it shows its end, not where it was being read. */
+  latest?: boolean;
 }
 
 export interface AgentNavTarget {

@@ -479,6 +479,8 @@ export const vi: TranslationResources = {
       stopped: "Agent đã dừng: {{reason}}",
       retry: "Thử lại",
       retryFailed: "Không gửi lại được tin nhắn",
+      showDetails: "Xem chi tiết",
+      hideDetails: "Ẩn chi tiết",
     },
   },
   agentPanel: {
@@ -4159,6 +4161,7 @@ export const vi: TranslationResources = {
     thisChat: "Chat này",
     workspace: "Workspace",
     tabsAndTools: "Tab và công cụ",
+    find: "Tìm trong chat này",
   },
   hiddenChats: {
     hide: "Ẩn khỏi agent",

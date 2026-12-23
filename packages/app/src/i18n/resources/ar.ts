@@ -76,7 +76,7 @@ export const ar: TranslationResources = {
     failed: "فشل البحث: {{message}}",
   },
   paneFind: {
-    connectionFailure: "تعذر البحث في هذه المحادثة. تحقق من الاتصال بالمضيف وأعد المحاولة.",
+    connectionFailure: "تعذر البحث في هذه الدردشة. تحقق من الاتصال بالمضيف وأعد المحاولة.",
     historyChangedFailure: "تغيّرت المحادثة أثناء البحث. أعد البحث.",
     revealFailure: "تعذر عرض هذا التطابق. أعد المحاولة.",
     searching: "جارٍ البحث…",
@@ -499,6 +499,8 @@ export const ar: TranslationResources = {
       stopped: "توقف الوكيل: {{reason}}",
       retry: "إعادة المحاولة",
       retryFailed: "تعذر إرسال الرسالة مرة أخرى",
+      showDetails: "عرض التفاصيل",
+      hideDetails: "إخفاء التفاصيل",
     },
   },
   agentPanel: {
@@ -4335,6 +4337,7 @@ export const ar: TranslationResources = {
     thisChat: "هذه الدردشة",
     workspace: "مساحة العمل",
     tabsAndTools: "علامات التبويب والأدوات",
+    find: "البحث في هذه الدردشة",
   },
   hiddenChats: {
     hide: "إخفاء عن الوكلاء",

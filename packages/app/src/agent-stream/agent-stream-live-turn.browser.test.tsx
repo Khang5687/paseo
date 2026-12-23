@@ -305,6 +305,8 @@ describe("AgentStreamView flat live turn", () => {
       await expect
         .element(failure)
         .toHaveTextContent("The agent stopped: You've hit your usage limit");
+      expect(container.textContent).not.toContain("code: 429");
+      await failure.getByRole("button", { name: "Show details" }).click();
       await expect.element(failure).toHaveTextContent("code: 429");
       await expect.element(failure.getByRole("button", { name: "Try again" })).toBeVisible();
       expect(container.textContent).not.toContain("[System Error]");

@@ -12,6 +12,7 @@ describe("layoutChatMenu", () => {
           "pause",
           "sideTopics",
           "openTask",
+          "find",
           "markRead",
           "pin",
           "labels",

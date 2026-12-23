@@ -480,6 +480,8 @@ export const ko: TranslationResources = {
       stopped: "에이전트가 중단되었습니다: {{reason}}",
       retry: "다시 시도",
       retryFailed: "메시지를 다시 보내지 못했습니다",
+      showDetails: "자세히 보기",
+      hideDetails: "자세히 숨기기",
     },
   },
   agentPanel: {
@@ -4157,6 +4159,7 @@ export const ko: TranslationResources = {
     thisChat: "이 채팅",
     workspace: "워크스페이스",
     tabsAndTools: "탭 및 도구",
+    find: "이 채팅에서 찾기",
   },
   hiddenChats: {
     hide: "에이전트에게서 숨기기",

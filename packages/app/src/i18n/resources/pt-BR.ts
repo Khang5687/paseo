@@ -482,6 +482,8 @@ export const ptBR: TranslationResources = {
       stopped: "O agente parou: {{reason}}",
       retry: "Tentar novamente",
       retryFailed: "Não foi possível enviar a mensagem de novo",
+      showDetails: "Mostrar detalhes",
+      hideDetails: "Ocultar detalhes",
     },
   },
   agentPanel: {
@@ -4174,6 +4176,7 @@ export const ptBR: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espaço de trabalho",
     tabsAndTools: "Abas e ferramentas",
+    find: "Buscar neste chat",
   },
   hiddenChats: {
     hide: "Ocultar dos agentes",

@@ -479,6 +479,8 @@ export const zhCN: TranslationResources = {
       stopped: "代理已停止：{{reason}}",
       retry: "重试",
       retryFailed: "无法重新发送消息",
+      showDetails: "显示详情",
+      hideDetails: "隐藏详情",
     },
   },
   agentPanel: {
@@ -4098,6 +4100,7 @@ export const zhCN: TranslationResources = {
     thisChat: "此聊天",
     workspace: "工作区",
     tabsAndTools: "标签页和工具",
+    find: "在此聊天中查找",
   },
   hiddenChats: {
     hide: "对智能体隐藏",

@@ -484,6 +484,8 @@ export const es: TranslationResources = {
       stopped: "El agente se detuvo: {{reason}}",
       retry: "Reintentar",
       retryFailed: "No se pudo enviar el mensaje de nuevo",
+      showDetails: "Mostrar detalles",
+      hideDetails: "Ocultar detalles",
     },
   },
   agentPanel: {
@@ -4198,6 +4200,7 @@ export const es: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espacio de trabajo",
     tabsAndTools: "Pestañas y herramientas",
+    find: "Buscar en este chat",
   },
   hiddenChats: {
     hide: "Ocultar a los agentes",

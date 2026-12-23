@@ -15,6 +15,8 @@ export interface ChatFindProps {
   viewportRef: RefObject<StreamViewportHandle | null>;
   revealLoadedMessage(messageId: string): boolean;
   visibleMessageIds: MountedMessageIds;
+  /** Room at the bottom of the chat that the composer's floating rows take. */
+  bottomInset: number;
   children: ReactNode;
 }
 /**

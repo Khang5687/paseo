@@ -477,6 +477,8 @@ export const en = {
       stopped: "The agent stopped: {{reason}}",
       retry: "Try again",
       retryFailed: "Could not send the message again",
+      showDetails: "Show details",
+      hideDetails: "Hide details",
     },
   },
   agentPanel: {
@@ -4157,6 +4159,7 @@ export const en = {
     thisChat: "This chat",
     workspace: "Workspace",
     tabsAndTools: "Tabs and tools",
+    find: "Find in this chat",
   },
   hiddenChats: {
     hide: "Hide from agents",
