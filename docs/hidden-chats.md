@@ -46,6 +46,11 @@ chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
   parent's id finds nothing.
 - Agent-facing sockets hear no news about a hidden chat: `agent_update`, `agent_stream` and other
   unrequested messages naming it are dropped.
+- A schedule or heartbeat that prompts a hidden chat answers "Schedule not found: <id>" and is in no
+  list. An agent-facing socket cannot make one: `schedule/create` for a hidden chat answers "Agent
+  not found: <id>", and so does an id nobody has, so trying ids finds no hidden chat. The owner's
+  schedules in the app and a hidden chat's own `create_heartbeat` work; its
+  `paseo schedule create --target self` does not.
 
 Where it is enforced: tool inputs and outputs in `registerTool` (`agent/tools/paseo-tools.ts`),
 `AgentDirectory`'s `view`, and the session's agent-facing view (`session.ts`, inbound guard and

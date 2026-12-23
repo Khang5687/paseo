@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -304,6 +305,75 @@ test("hiding a running chat ends an agent CLI's wait on it and drops it from its
   } finally {
     stop();
   }
+});
+
+test("no agent schedules a prompt into a hidden chat, or learns that it exists by trying", async () => {
+  const visible = await owner.createAgent({ provider: "codex", cwd, title: "Builder" });
+  const hidden = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Coach",
+    hiddenFromAgents: true,
+  });
+  const cadence = { type: "cron", expression: "0 9 1 1 *" } as const;
+  const schedule = (client: DaemonClient, agentId: string, type: "agent" | "self" = "agent") =>
+    client.scheduleCreate({ prompt: "Read the plan", cadence, target: { type, agentId } });
+  /** How a request was refused, with the id it named taken out. */
+  const refusal = async (id: string, request: Promise<unknown>) =>
+    request.then(
+      () => "allowed",
+      (error: Error & { code?: string }) => `${error.code}: ${error.message.replaceAll(id, "ID")}`,
+    );
+
+  // A hidden chat answers what an id nobody has answers.
+  const unknown = randomUUID();
+  for (const type of ["agent", "self"] as const) {
+    const refused = await refusal(hidden.id, schedule(ctx.client, hidden.id, type));
+    expect(refused).toContain("Agent not found: ID");
+    expect(await refusal(unknown, schedule(ctx.client, unknown, type))).toBe(refused);
+  }
+  expect((await schedule(ctx.client, visible.id)).error).toBeNull();
+
+  // The owner's schedule and the hidden chat's own heartbeat stand; an agent's client finds neither.
+  const owners = (await schedule(owner, hidden.id)).schedule!;
+  const own = await callToolAs(hidden.id, "create_heartbeat", {
+    prompt: "Look again",
+    cron: "0 9 1 1 *",
+  });
+  expect(own.isError, JSON.stringify(own)).not.toBe(true);
+  expect((await owner.scheduleList()).schedules).toHaveLength(3);
+  const listed = await ctx.client.scheduleList();
+  expect(listed.schedules.map(({ target }) => target)).toEqual([
+    { type: "agent", agentId: visible.id },
+  ]);
+  const changes = {
+    update: (id: string) => ctx.client.scheduleUpdate({ id, prompt: "Do something else" }),
+    runOnce: (id: string) => ctx.client.scheduleRunOnce({ id }),
+    pause: (id: string) => ctx.client.schedulePause({ id }),
+    resume: (id: string) => ctx.client.scheduleResume({ id }),
+    inspect: (id: string) => ctx.client.scheduleInspect({ id }),
+    logs: (id: string) => ctx.client.scheduleLogs({ id }),
+    delete: (id: string) => ctx.client.scheduleDelete({ id }),
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const refused = await refusal(owners.id, change(owners.id));
+    expect(refused, name).toContain("Schedule not found: ID");
+    expect(await refusal("deadbeef", change("deadbeef")), name).toBe(refused);
+  }
+  // delete_heartbeat, from a visible agent.
+  const deleteAs = async (id: string) =>
+    JSON.stringify(await callToolAs(visible.id, "delete_heartbeat", { id })).replaceAll(id, "ID");
+  expect(await deleteAs(owners.id)).toContain("not found: ID");
+  expect(await deleteAs(owners.id)).toBe(await deleteAs("deadbeef"));
+
+  // The owner's still runs, with the owner's prompt.
+  expect((await owner.scheduleInspect({ id: owners.id })).schedule).toMatchObject({
+    prompt: "Read the plan",
+    status: "active",
+  });
+  await owner.scheduleRunOnce({ id: owners.id });
+  await vi.waitFor(() => expect(prompts.join()).toContain("Read the plan"), 20_000);
+  expect(prompts.join()).not.toContain("Do something else");
 });
 
 test("only the owner's app and a hidden chat's own tools start a hidden chat", async () => {

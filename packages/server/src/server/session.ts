@@ -1676,6 +1676,8 @@ export class Session {
     this.scheduleSession = new ScheduleSession({
       host: { emit: (msg) => this.emit(msg) },
       scheduleService,
+      view: this.agentFacingView,
+      findAgent: (agentId) => this.resolveAgentIdentifier(agentId),
       logger: this.sessionLogger,
     });
     this.providerCatalogSession = new ProviderCatalogSession({
