@@ -38,6 +38,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-visibility";
+import { isWorkspaceBuilt } from "@/screens/workspace/built-workspaces";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { SettledPanelContext } from "./settled-panel";
@@ -243,6 +244,7 @@ export function useWorkspaceSwitchCommand(): WorkspaceSwitchCommand {
       },
       workspaceExists: ({ serverId, workspaceId }) =>
         selectWorkspaceExists(useSessionStore.getState(), serverId, workspaceId),
+      isWorkspaceBuilt: ({ serverId, workspaceId }) => isWorkspaceBuilt(serverId, workspaceId),
       navigateToWorkspace: ({ serverId, workspaceId }) => {
         navigateToWorkspace({ serverId, workspaceId });
       },
