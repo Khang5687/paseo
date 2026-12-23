@@ -37,22 +37,20 @@ afterEach(() => {
   container.remove();
 });
 
-/** The width the longest word of a link takes when nothing breaks it. */
-function longestWord(link: HTMLElement): number {
+/** The width the text takes on one line. */
+function widthOnOneLine(element: HTMLElement): number {
   const ruler = document.createElement("span");
-  const { font, letterSpacing } = getComputedStyle(link);
+  const { font, letterSpacing } = getComputedStyle(element);
   Object.assign(ruler.style, { font, letterSpacing, position: "absolute", whiteSpace: "nowrap" });
+  ruler.textContent = element.textContent;
   document.body.append(ruler);
-  const widths = link.textContent!.split(" ").map((word) => {
-    ruler.textContent = word;
-    return ruler.getBoundingClientRect().width;
-  });
+  const { width } = ruler.getBoundingClientRect();
   ruler.remove();
-  return Math.max(...widths);
+  return width;
 }
 
-function roomFor(link: HTMLElement): number {
-  const cell = link.closest<HTMLElement>("td, th")!;
+function roomFor(element: HTMLElement): number {
+  const cell = element.closest<HTMLElement>("td, th")!;
   const { paddingLeft, paddingRight } = getComputedStyle(cell);
   return cell.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
 }
@@ -85,20 +83,20 @@ const tables = shape({
   cells: array(oneof(link, prose), { minLength: 10, maxLength: 10 }),
 });
 
-it("rule: a link in a table is not squeezed to a few letters a line, however narrow the chat", async () => {
+it("rule: no column of a table is squeezed to a few letters or a word a line, however narrow the chat", async () => {
   await assertProperty(
     asyncProperty(tables, integer({ min: 320, max: 1700 }), async ({ columns, cells }, width) => {
       await showTable([cells.slice(0, columns), cells.slice(columns, columns * 2)], width);
-      for (const anchor of container.querySelectorAll<HTMLElement>("td a, th a")) {
-        const enough = Math.min(120, longestWord(anchor));
-        expect(roomFor(anchor)).toBeGreaterThanOrEqual(enough - 1);
+      for (const cell of container.querySelectorAll<HTMLElement>("td, th")) {
+        const text = cell.querySelector("a") ?? cell;
+        expect(roomFor(cell)).toBeGreaterThanOrEqual(Math.min(120, widthOnOneLine(text)) - 1);
       }
     }),
     { numRuns: 25 },
   );
 });
 
-it("keeps a pull request link whole beside a long description", async () => {
+it("keeps a pull request link and its long descriptions readable on a phone", async () => {
   const long = "What this one changes, in words that go on for a while and take the room.";
   await showTable(
     [
@@ -107,8 +105,9 @@ it("keeps a pull request link whole beside a long description", async () => {
     ],
     358,
   );
-  const anchor = container.querySelector<HTMLElement>("td a")!;
-  expect(roomFor(anchor)).toBeGreaterThanOrEqual(119);
+  for (const cell of container.querySelectorAll<HTMLElement>("td")) {
+    expect(roomFor(cell)).toBeGreaterThanOrEqual(119);
+  }
 });
 
 it("leaves a table of short values as narrow as they are", async () => {

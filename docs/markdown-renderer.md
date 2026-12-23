@@ -12,7 +12,7 @@ The trim after the last block applies only to the nodes that end the document: t
 
 ## Long words on web
 
-The chat list does not scroll sideways, so it sets `overflow-wrap: anywhere` for everything in it. Tables do scroll, and turn that back to `break-word`, or every column could shrink to a letter. A link in a table still breaks anywhere; its column stays wide enough for the link's longest word, up to 120px (`TableRenderers.tsx` in the library).
+The chat list does not scroll sideways, so it sets `overflow-wrap: anywhere` for everything in it. Tables do scroll, and turn that back to `break-word`, or every column could shrink to a letter. A link in a table still breaks anywhere. Every cell asks for room for its text on one line, up to 120px, so no column shrinks to a word or a few letters a line (`TableRenderers.tsx` in the library).
 
 ## Links and images
 

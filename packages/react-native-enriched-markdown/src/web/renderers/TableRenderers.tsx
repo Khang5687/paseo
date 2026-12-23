@@ -14,14 +14,14 @@ function longestLinkWord(node: ASTNode): number {
 }
 
 /**
- * A link may break between any two characters, so it asks for no width and the other columns
- * squeeze it to a few letters a line. Its column keeps the longest word whole, up to 120px; the
- * table scrolls sideways from there. The widest letters take about 1.6ch.
+ * A narrow table squeezes a column to its longest word, and a link, which may break between any two
+ * characters, to a few letters. Every cell asks for room for its text on one line, up to 120px; the
+ * table scrolls sideways from there. A link's longest word stays whole at the widest letters, about
+ * 1.6ch each.
  */
 function cellStyle(node: ASTNode, style: CSSProperties): CSSProperties {
-  const letters = longestLinkWord(node);
-  if (letters === 0) return style;
-  return { ...style, minWidth: `min(120px, ${letters * 1.6}ch)` };
+  const letters = Math.max(extractNodeText(node).length, longestLinkWord(node) * 1.6);
+  return { ...style, minWidth: `min(120px, ${letters}ch)` };
 }
 
 function TableRenderer({ node, styles, renderChildren }: RendererProps) {
