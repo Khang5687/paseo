@@ -13,7 +13,10 @@ const CAP_MS = 5_000;
 const HOSTS_WAIT_CAP_MS = 2_000;
 
 let controller: NativeSplashController | null = null;
-const savedScreen = Promise.withResolvers<void>();
+let stopHostsWait = () => {};
+const hostsWait = new Promise<void>((resolve) => {
+  stopHostsWait = resolve;
+});
 let releaseLaunch: (() => void) | null = null;
 
 /**
@@ -28,7 +31,7 @@ export function keepNativeSplash(): void {
     {
       hide: () => {
         launchSurface.leave();
-        requestAnimationFrame(() => savedScreen.resolve());
+        requestAnimationFrame(letHostsIn);
       },
       afterNextFrame: (callback) => {
         requestAnimationFrame(() => callback());
@@ -40,7 +43,7 @@ export function keepNativeSplash(): void {
     { capMs: CAP_MS },
   );
   releaseLaunch = controller.hold();
-  setTimeout(savedScreen.resolve, HOSTS_WAIT_CAP_MS);
+  setTimeout(letHostsIn, HOSTS_WAIT_CAP_MS);
 }
 
 /**
@@ -49,14 +52,12 @@ export function keepNativeSplash(): void {
  * for later, like those answers, waits for it.
  */
 export function whenSavedScreenShown(): Promise<void> {
-  return isNative && controller ? savedScreen.promise : Promise.resolve();
+  return isNative && controller ? hostsWait : Promise.resolve();
 }
 
-/** For a first screen with nothing saved to show: ends the wait of `whenSavedScreenShown`. */
-export function useSavedScreenNeedsHost(needed: boolean): void {
-  useEffect(() => {
-    if (needed) savedScreen.resolve();
-  }, [needed]);
+/** Ends the wait of `whenSavedScreenShown`: only a host has what this start is for. */
+export function letHostsIn(): void {
+  stopHostsWait();
 }
 
 /** The root navigator's first commit ends the launch hold. Screens committed with it hold first. */

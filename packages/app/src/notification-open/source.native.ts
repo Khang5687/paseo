@@ -1,5 +1,6 @@
 import * as Notifications from "expo-notifications";
 import { i18n } from "@/i18n/i18next";
+import { letHostsIn } from "@/native-splash";
 import { SPEND_WARNING_CATEGORY, SPEND_WARNING_PAUSE_ACTION } from "./model";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
@@ -54,7 +55,10 @@ export function createNotificationOpenSource(): NotificationOpenSource {
     },
     async takeLaunchTap() {
       const response = await Notifications.getLastNotificationResponseAsync();
-      return response ? toTap(response) : null;
+      if (!response) return null;
+      // The reply he tapped is on the host, not on this phone.
+      letHostsIn();
+      return toTap(response);
     },
     acknowledge() {
       Notifications.clearLastNotificationResponse();
