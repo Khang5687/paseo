@@ -284,6 +284,17 @@ describe("a pick taken while the host was away, on a question asked anew meanwhi
     await vi.advanceTimersByTimeAsync(1_000);
     expect(messageForQ1(host)).toBeNull();
   });
+
+  it("does not reach an old host, which would show it on every other device", async () => {
+    const host = new Host();
+    host.knowsVersions = false;
+    await openApp(host, null);
+    host.setConnection(true);
+    takePick();
+    host.askAgain();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(host.answers.get("Q1")).toBeUndefined();
+  });
 });
 
 it("rule: a pick goes only to the question he read, also when its host is old or was away", async () => {

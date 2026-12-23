@@ -121,6 +121,7 @@ it("rule: Set and Enter finish the words he sees in the box, also ones left half
       constantFrom("before the card opens", "while the card is open"),
       arrivesWhileInBox,
       (words, how, when, later) => {
+        unmountCard();
         if (when === "before the card opens") leaveHalfTyped(words);
         mountCard();
         if (when === "while the card is open") leaveHalfTyped(words);
@@ -134,7 +135,6 @@ it("rule: Set and Enter finish the words he sees in the box, also ones left half
         const isAnswer = words.trim() !== "";
         expect(sent()).toBe(isAnswer ? `Q1 (Button color) ${words.trim()}` : null);
         expect(find("board-question-Q1-answered") !== null).toBe(isAnswer);
-        unmountCard();
       },
     ),
     { numRuns: 25 },
