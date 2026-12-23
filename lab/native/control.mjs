@@ -255,6 +255,93 @@ async function session(variant, count) {
     }
     return;
   }
+  if (process.env.LABEL.includes("next")) {
+    const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
+    const client = new DaemonClient({
+      url: "ws://127.0.0.1:6812/ws",
+      clientId: `speed-${Date.now()}`,
+      clientType: "cli",
+      appVersion: "0.99.0",
+      reconnect: { enabled: false },
+    });
+    await client.connect();
+    const finish = async ({ agentId }) => {
+      await client.sendAgentMessage(agentId, "Start.");
+      await client.waitForFinish(agentId, 60_000);
+      await sleep(1500);
+    };
+    const waits = async ({ agentId }) => {
+      const page = await client.fetchAgents({ page: { limit: 200 } });
+      const found = page.entries.find(({ agent }) => agent.id === agentId);
+      return found ? Boolean(found.agent.requiresAttention) : "not in the first 200";
+    };
+    const onDeck = async () => (await ask("ids", { prefix: "workspace-deck-entry-" })).length;
+    const row = ({ workspaceId }) => `sidebar-workspace-row-${serverId}:${workspaceId}`;
+    const open = (part, chat) =>
+      measure(part, { testID: row(chat), until: deck(chat.workspaceId) });
+    await drawer();
+    const shownRows = await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` });
+    const listed = new Set(shownRows.map(rowOf));
+    const pool = chats.filter((chat) => listed.has(chat.workspaceId) && chat !== home);
+    try {
+      for (let time = 0; time < 4; time += 1) {
+        const [a, b, c, d, e] = pool.slice(time * 5);
+        for (const chat of [a, b, c, d, e]) {
+          await ask("go", { serverId, workspaceId: chat.workspaceId });
+          await sleep(3000);
+        }
+        await finish(a);
+        await attempt(variant, "list-open", async () => {
+          const small = memory();
+          const before = threads();
+          await drawer();
+          await sleep(4000);
+          const after = threads();
+          const cpu = Object.fromEntries(
+            Object.entries(after)
+              .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
+              .filter(([, ms]) => ms >= 30),
+          );
+          record(variant, "list-open", { cpu, grew: memory() - small, onDeck: await onDeck() });
+          console.log(variant, "the guess still waits for him:", await waits(a));
+        });
+        if (time === 3) {
+          // Pictures only: taking them slows the app.
+          await attempt(variant, "pictures", async () => {
+            const opened = ask("measure", { testID: row(a), until: deck(a.workspaceId) });
+            for (let shot = 0; shot < 4; shot += 1) {
+              await sleep(60);
+              const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
+              writeFileSync(`${out}/${variant}-reveal-${shot}.png`, picture);
+            }
+            await opened;
+            await sleep(2500);
+            console.log(variant, "once opened it still waits:", await waits(a));
+          });
+          return;
+        }
+        await attempt(variant, "open-guessed", () => open("open-guessed", a));
+        await sleep(2500);
+        await finish(b);
+        await attempt(variant, "open-other", async () => {
+          await drawer();
+          await sleep(4000);
+          await open("open-other", c);
+        });
+        await sleep(2500);
+        await finish(d);
+        await attempt(variant, "open-while-building", async () => {
+          await ask("press", { testID: "menu-button" });
+          await sleep(900 + time * 120);
+          await open("open-while-building", e);
+        });
+        await sleep(2500);
+      }
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   if (process.env.LABEL.includes("arrive")) {
     // Its project is the one with the 30 changed files.
     await ask("go", { serverId, workspaceId: big.workspaceId });
