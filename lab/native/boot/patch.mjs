@@ -1,0 +1,46 @@
+// Lab only. patch.mjs <android dir> <variant>: marks in the log at each step of a native start, and for pic... the picture trial.
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+const [android, variant] = process.argv.slice(2);
+const isPicture = variant.startsWith("pic");
+const find = (name) =>
+  execFileSync("find", [`${android}/app/src/main/java`, "-name", name], { encoding: "utf8" }).trim();
+const mark = (name) => `    android.util.Log.i("SPEEDMARK", "${name}")\n`;
+function edit(path, changes) {
+  let text = readFileSync(path, "utf8");
+  for (const [from, to] of changes) {
+    if (!text.includes(from)) throw new Error(`${path}: no ${from}`);
+    text = text.replace(from, () => to);
+  }
+  writeFileSync(path, text);
+}
+const app = find("MainApplication.kt");
+const activity = find("MainActivity.kt");
+if (isPicture) {
+  const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
+  const source = readFileSync(new URL("LastPicture.kt", import.meta.url), "utf8");
+  writeFileSync(app.replace("MainApplication.kt", "LastPicture.kt"), packageLine + source);
+}
+const create = "    super.onCreate()\n";
+const load = "    loadReactNative(this)\n";
+const expo = "    ApplicationLifecycleDispatcher.onApplicationCreate(this)\n";
+edit(app, [
+  [create, mark("app-create") + (isPicture ? "    LastPicture.load(filesDir)\n" : "") + create],
+  [load, load + mark("native-libraries")],
+  [expo, expo + mark("app-created")],
+]);
+const activityCreate = "    super.onCreate(null)\n";
+const activityStart = "  override fun onCreate(savedInstanceState: Bundle?) {\n";
+const firstFrame = `    window.decorView.viewTreeObserver.registerFrameCommitCallback {\n  ${mark("first-frame")}    }\n`;
+const pause = "  override fun onPause() {\n    LastPicture.save(this)\n    super.onPause()\n  }\n\n";
+edit(activity, [
+  [
+    activityCreate,
+    activityCreate + mark("activity-created") + (isPicture ? "    LastPicture.show(this)\n" : "") + firstFrame,
+  ],
+  [activityStart, (isPicture ? pause : "") + activityStart + mark("activity-create")],
+]);
+const splash = "SplashScreenManager.registerOnActivity(this)";
+if (isPicture)
+  edit(activity, [[splash, `if (LastPicture.has()) setTheme(R.style.AppTheme) else ${splash}`]]);
+console.log(readFileSync(activity, "utf8").split("\n").slice(0, 60).join("\n"));

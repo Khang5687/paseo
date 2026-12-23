@@ -3,7 +3,7 @@
 set -euo pipefail
 sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
 df -h / | tail -1
-[[ $LABEL == *own* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
+[[ $LABEL == *own* || $LABEL == *boot* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
 mkdir -p /tmp/apk
 for pair in $pairs; do
 # Its own shell: NODE_ENV=production of one app would leave tools out of the next install.
@@ -22,6 +22,7 @@ main=$(find app/src/main/java -name MainApplication.kt)
 { grep -m1 '^package' "$main"; cat /tmp/lab/native/SpeedProfile.kt; } > "$(dirname "$main")/SpeedProfile.kt"
 sed -i 's/^    loadReactNative(this)$/    loadReactNative(this)\n    SpeedProfile.start(this)/' "$main"
 grep -n SpeedProfile "$main"
+[[ $LABEL != *boot* ]] || node /tmp/lab/native/boot/patch.mjs "$PWD" "${pair%%=*}"
 build() {
   ./gradlew assembleRelease --no-daemon --max-workers=4 -PreactNativeArchitectures=x86_64 -x lintVitalRelease
 }
@@ -36,5 +37,6 @@ cd "$GITHUB_WORKSPACE"
 rm -rf packages/app/android
 )
 done
+[[ $LABEL != *boot* ]] || bash /tmp/lab/native/blank/build.sh
 ls -laS /tmp/apk/symbols | head -20
 ls -la /tmp/apk

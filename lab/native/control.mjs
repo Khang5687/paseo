@@ -163,6 +163,8 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
+  if (process.env.LABEL.includes("boot")) return bootSession(variant);
+
   await attempt(variant, "cold", async () => {
     for (let time = 0; time < (count ? 1 : 3); time += 1) {
       const { start, helloAt, cold } = await launch();
@@ -619,6 +621,86 @@ async function session(variant, count) {
   });
 }
 
+const blank = "lab.blank/.MainActivity";
+/** Every step of a start on the phone's own clock, in ms after Android was asked for the app. */
+function startSteps(component) {
+  const steps = {};
+  let zero = null;
+  for (const line of shell("logcat -d -v epoch -s ActivityTaskManager:I ActivityManager:I SPEEDMARK:I").split("\n")) {
+    const at = Number(/^\s*(\d+\.\d+)/.exec(line)?.[1]) * 1000;
+    if (line.includes("START u0") && line.includes(component)) zero = at;
+    if (zero === null) continue;
+    if (line.includes("Start proc") && line.includes(component.split("/")[0])) steps.process ??= at - zero;
+    if (line.includes("Displayed") && line.includes(component)) steps.displayed ??= at - zero;
+    const name = /SPEEDMARK\s*: (\S+)/.exec(line)?.[1];
+    if (name) steps[name] ??= at - zero;
+  }
+  return { zero, steps };
+}
+async function bootOnce(film) {
+  shell("input keyevent HOME");
+  await sleep(2500);
+  shell("logcat -c");
+  let ended = null;
+  if (film) {
+    const recording = spawn("adb", ["shell", "screenrecord", "--time-limit", "9", "/sdcard/boot.mp4"]);
+    ended = new Promise((resolve) => recording.on("exit", resolve));
+    await sleep(1500);
+  }
+  const before = threadsOfSystem();
+  const { cold } = await launch();
+  const seen = await Promise.race([cold, sleep(60_000)]);
+  if (!seen) throw new Error("no chat after a cold start");
+  shell(`touch ${FILES}/picture-off; chmod 777 ${FILES}/picture-off`);
+  await sleep(2500);
+  const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+  const js = seen.loadedAtEpoch - zero;
+  Object.assign(steps, {
+    js,
+    modules: js + seen.moduleDone,
+    firstCommit: js + seen.firstCommit,
+    message: js + seen.message,
+    uncovered: js + seen.committed,
+    drawn: js + seen.sinceLoad,
+  });
+  if (film) {
+    await ended;
+    adb("pull", "/sdcard/boot.mp4", film);
+  }
+  return { steps, cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 30)), load: before };
+}
+const threadsOfSystem = () => shell("cat /proc/loadavg").trim();
+async function bootSession(variant) {
+  const run = async (part, count) => {
+    for (let time = 0; time < count; time += 1)
+      await attempt(variant, part, async () => record(variant, part, await bootOnce(null)));
+  };
+  // The first one after an install is slower for reasons he meets once per update.
+  await attempt(variant, "boot-first", async () => record(variant, "boot-first", await bootOnce(null)));
+  await run("boot", 5);
+  await attempt(variant, "boot-film", async () =>
+    record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
+  );
+  // What Android does by itself at night after some days of use: machine code for the whole app.
+  shell(`cmd package compile -m speed -f ${APP}`);
+  await run("boot-compiled", 5);
+  if (!variant.startsWith("pic")) return;
+  shell(`cp ${FILES}/last.jpg /data/local/tmp/last.jpg; chmod 644 /data/local/tmp/last.jpg`);
+  adb("pull", "/data/local/tmp/last.jpg", `${out}/last.jpg`);
+  shell("pm uninstall lab.blank || true");
+  adb("install", "/tmp/apk/blank.apk");
+  for (const part of ["boot", "boot-compiled"]) {
+    if (part === "boot-compiled") shell("cmd package compile -m speed -f lab.blank");
+    for (let time = 0; time < 5; time += 1) {
+      shell("input keyevent HOME; am force-stop lab.blank");
+      await sleep(2000);
+      shell(`logcat -c; am start -n ${blank}`);
+      await sleep(2000);
+      record("blank", part, { steps: startSteps(blank).steps });
+    }
+  }
+}
+
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 for (let round = 0; round < Number(rounds); round += 1)
   for (const variant of variants.filter((name) => !name.startsWith("prof"))) {
@@ -635,6 +717,18 @@ const median = (list) => {
   const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
   return sorted.length ? Math.round(sorted[sorted.length >> 1]) : "-";
 };
+if (process.env.LABEL.includes("boot")) {
+  const names = ["process", "app-create", "native-libraries", "app-created", "activity-create", "activity-created", "picture-drawn", "first-frame", "displayed", "js", "modules", "firstCommit", "message", "uncovered", "drawn"];
+  const table = [`| part | build | n | ${names.join(" | ")} |`, `|${"---|".repeat(names.length + 3)}`];
+  for (const part of new Set(results.map((row) => row.part)))
+    for (const variant of [...variants, "blank"]) {
+      const rows = results.filter((row) => row.part === part && row.variant === variant);
+      if (rows.length) table.push(`| ${part} | ${variant} | ${rows.length} | ${names.map((name) => median(rows.map((row) => row.steps[name]))).join(" | ")} |`);
+    }
+  writeFileSync(`${out}/table.md`, `${table.join("\n")}\n`);
+  console.log(table.join("\n"));
+  process.exit(0);
+}
 const lines = [
   "| part | build | n | drawn ms | committed ms | handled ms | quiet ms | JS thread ms | main thread ms | MB | renders | mounts | views |",
   "|---|---|---|---|---|---|---|---|---|---|---|---|---|",

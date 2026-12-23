@@ -10,6 +10,7 @@ const hook = {
     roots.add(root);
     commits += 1;
     lastCommit = performance.now();
+    firstCommitAt ||= lastCommit;
     global.__mark?.("commit");
     if (counting) {
       const { renders } = counting;
@@ -164,6 +165,7 @@ function isSwitchCoverUp() {
   return Boolean(inTree((fiber) => fiber.type === switchCover && fiber.memoizedProps.value));
 }
 function matches(root, until) {
+  if (until.boot) return bootArrived(root, until);
   if (until.diff) return diffArrived(root, until);
   if (until.chat) {
     // The panel of the chat is the one on screen, and it has a message in it.
@@ -410,9 +412,24 @@ const commands = {
   },
 };
 
+/** The first chat after a start: when it has a message, and when nothing covers it any more. */
+function bootArrived(root, until) {
+  if (!until.messageAt && hasMessage(root.current)) until.messageAt = performance.now();
+  if (!until.messageAt) return false;
+  const covers = ["agent-initial-fill", "agent-history-overlay"];
+  const isCover = (node) =>
+    covers.includes(testIdOf(node)) || (node.type?.name === "LaunchScreen" && node.child !== null);
+  return !walk(root.current, isCover) && !isSwitchCoverUp();
+}
+
 const loaded = performance.now();
+const loadedAtEpoch = Date.now();
+let moduleDone = 0;
+let firstCommitAt = 0;
+setTimeout(() => (moduleDone = performance.now()), 0);
 if (PROFILE) counting = newCounts();
-const coldSeen = watch({ testID: "assistant-message" });
+const boot = { boot: true };
+const coldSeen = watch(boot);
 function connect() {
   const socket = new PlainWebSocket("ws://localhost:6900");
   socket.onopen = () => {
@@ -421,7 +438,17 @@ function connect() {
       const react = counting && summary(counting);
       counting = null;
       socket.send(
-        JSON.stringify({ cold: { react, sinceLoad: drawn - loaded, committed: committed - loaded } }),
+        JSON.stringify({
+          cold: {
+            react,
+            sinceLoad: drawn - loaded,
+            committed: committed - loaded,
+            message: boot.messageAt - loaded,
+            moduleDone: moduleDone - loaded,
+            firstCommit: firstCommitAt - loaded,
+            loadedAtEpoch,
+          },
+        }),
       );
     });
   };
