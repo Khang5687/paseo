@@ -336,11 +336,10 @@ test.describe("the chat beside its question, a phone on its side", () => {
       const [question, chat] = [await boxOf(big), await boxOf(side)];
       expect(question.x + question.width).toBeLessThan(chat.x);
       await shootTo(page, "low-844x390-chat");
-      await pick.click();
-      await expect(big.getByTestId("board-question-Q901-answered")).toBeVisible();
       await side.getByTestId("board-chat-close").click();
       await expect(side).toHaveCount(0);
-      await expect(big).toBeVisible();
+      await pick.click();
+      await expect(big.getByTestId("board-question-Q901-answered")).toBeVisible();
     } finally {
       await cleanChatRound(round);
     }

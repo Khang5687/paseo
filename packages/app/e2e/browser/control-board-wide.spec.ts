@@ -92,8 +92,7 @@ interface AllKinds {
   finished: MockAgentWorkspace;
 }
 
-/** Every key that answers an ask, in every kind of box, with no scroll. */
-async function expectKeysInReach(page: Page, chats: AllKinds): Promise<void> {
+async function expectQuestionKeysInReach(page: Page, chats: AllKinds): Promise<void> {
   await page.getByTestId("board-count-need-you").click();
   const questions = await openRow(page, chats.questions);
   for (const { label } of LONG_ASKS) {
@@ -102,6 +101,12 @@ async function expectKeysInReach(page: Page, chats: AllKinds): Promise<void> {
     await expectInReach(questions.getByTestId(`board-question-${label}-pick`));
     await expectInReach(questions.getByTestId(`board-question-${label}-text`));
   }
+  await expectInReach(page.getByTestId("board-send"));
+}
+
+/** Every key that answers an ask, in every kind of box, with no scroll. */
+async function expectKeysInReach(page: Page, chats: AllKinds): Promise<void> {
+  await expectQuestionKeysInReach(page, chats);
   const steps = await openRow(page, chats.steps);
   await expectInReach(steps.getByTestId("board-big-run-C4"));
   for (const key of await steps.getByTestId(/^board-big-(skip|done)-/).all()) {
@@ -118,7 +123,10 @@ async function expectKeysInReach(page: Page, chats: AllKinds): Promise<void> {
   await expectInReach(page.getByTestId("board-send"));
 }
 
-/** The room an iPad's keyboard leaves. A browser has none, so the board gets the room taken away. */
+/**
+ * The room an iPad's keyboard leaves. A browser has none, so the board gets the room taken away.
+ * The street does not know, and keeps its whole band where a keyboard leaves it a slice.
+ */
 async function withKeyboardRoom(page: Page, run: () => Promise<void>): Promise<void> {
   const style = await page.addStyleTag({
     content: `[data-testid="board-screen"] { padding-bottom: ${KEYBOARD_HEIGHT}px !important; }`,
@@ -157,6 +165,10 @@ for (const size of [SIDEWAYS, UPRIGHT]) {
         await expectKeysInReach(page, chats);
         await shoot(page, `reach-${name}-finished`);
         await withKeyboardRoom(page, () => expectKeysInReach(page, chats));
+        // A Mac window as low as the board goes before it is a phone's.
+        await page.setViewportSize({ width: size.width, height: 500 });
+        await expectKeysInReach(page, chats);
+        await page.setViewportSize(size);
 
         await pickGraphics(page, "low", false);
         await expectStreetLive(page);
@@ -169,7 +181,7 @@ for (const size of [SIDEWAYS, UPRIGHT]) {
         await openRow(page, chats.questions);
         await shoot(page, `reach-${name}-question`);
         await withKeyboardRoom(page, async () => {
-          await expectKeysInReach(page, chats);
+          await expectQuestionKeysInReach(page, chats);
           await shoot(page, `reach-${name}-keyboard`);
         });
 
@@ -426,10 +438,9 @@ test.describe("the owner's round on the wide board", () => {
         await expect(rowOf(page, chat)).toHaveCount(0, { timeout: 30_000 });
       }
       await expect(legend).toContainText("No answers yet");
-      // The chat he was in stays, with what he sent.
-      await expect(site.getByTestId("user-message").filter({ hasText: "Q704" })).toBeVisible({
-        timeout: 30_000,
-      });
+      // Nothing waits any more: the clock, and the results on their lamp.
+      await expect(page.getByTestId("board-idle")).toContainText("Nothing needs you");
+      await expect(page.getByTestId("board-clock")).toBeVisible();
 
       await openAgentRoute(page, two);
       await expect(page.getByTestId("user-message").filter({ hasText: "Q712" })).toContainText(
