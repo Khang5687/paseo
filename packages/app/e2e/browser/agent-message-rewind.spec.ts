@@ -268,7 +268,10 @@ test.describe("Agent message rewind", () => {
       await expect(userMessage).toBeVisible();
       await expectAgentReadyToInterrupt(page);
 
+      // The chat still works, so the rewind asks first.
+      const confirmed = page.waitForEvent("dialog").then((dialog) => dialog.accept());
       await rewindConversation(page, userMessage, prompt);
+      await confirmed;
 
       await expect(page.getByText(rewindError, { exact: true })).toBeVisible();
       await expectAgentReadyToInterrupt(page);

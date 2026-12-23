@@ -364,7 +364,7 @@ test.describe("compact phone tab recovery", () => {
         .click();
       // Closing a root agent's tab archives it, which asks first.
       const confirmArchive = acceptNextDialog(page);
-      await page.getByRole("menuitem", { name: "Close", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Archive chat", exact: true }).click();
       await confirmArchive;
 
       const toast = page.getByText("Agent archived", { exact: true });

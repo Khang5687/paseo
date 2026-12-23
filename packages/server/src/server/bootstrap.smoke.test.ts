@@ -26,6 +26,7 @@ import {
 import { AgentStorage, type StoredAgentRecord } from "./agent/agent-storage.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { AgentManagerShuttingDownError } from "./agent/agent-manager.js";
+import { STOPPED_BY_RESTART_MESSAGE } from "./agent/restart-recovery/index.js";
 import { generateLocalPairingOffer } from "./pairing-offer.js";
 import { ownerRequest } from "./test-utils/owner-request.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
@@ -1689,11 +1690,20 @@ test("disabled recovery closes stale active records without resuming sessions", 
   });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${handle.port}/ws` });
   try {
-    const expected = records.map((record) =>
-      record.lastStatus === "running" || record.lastStatus === "initializing"
-        ? { ...record, resumeOnStartup: false, lastStatus: "closed" as const }
-        : record,
-    );
+    const expected = records.map((record) => {
+      if (record.lastStatus !== "running" && record.lastStatus !== "initializing") return record;
+      const closed = { ...record, resumeOnStartup: false, lastStatus: "closed" as const };
+      if (record.lastStatus === "initializing") return closed;
+      // Nobody goes on with this turn, so the chat says that it was cut off.
+      return {
+        ...closed,
+        lastError: STOPPED_BY_RESTART_MESSAGE,
+        attentionReason: "error",
+        attentionTimestamp: expect.any(String),
+        // The line in the chat touches the record a moment after startup.
+        updatedAt: expect.any(String),
+      };
+    });
     expect(
       (await handle.daemon.agentStorage.listAll()).sort((a, b) => a.id.localeCompare(b.id)),
     ).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
