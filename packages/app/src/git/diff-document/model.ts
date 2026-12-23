@@ -229,7 +229,8 @@ function appendNewFileRows(candidate: {
   bodyTop: number;
   gutterWidth: number;
 }): FileRowsResult {
-  if (candidate.file.status === "binary" || candidate.file.status === "too_large") {
+  const statusLabel = fileStatusLabel(candidate.file, candidate.input.labels);
+  if (statusLabel !== null) {
     const height = candidate.input.typography.lineHeight + 24;
     candidate.rows.push({
       kind: "status",
@@ -238,10 +239,7 @@ function appendNewFileRows(candidate: {
       path: candidate.file.path,
       top: candidate.bodyTop,
       height,
-      label:
-        candidate.file.status === "binary"
-          ? candidate.input.labels.binary
-          : candidate.input.labels.tooLarge,
+      label: statusLabel,
     });
     return {
       bottom: candidate.bodyTop + height + DIFF_BODY_BORDER_HEIGHT,
@@ -302,6 +300,17 @@ function appendNewFileRows(candidate: {
     top += height;
   }
   return { bottom: top + DIFF_BODY_BORDER_HEIGHT, maximumHorizontalOverflow };
+}
+
+/** What stands in for the lines of a file that has none to show, or null when it has them. */
+export function fileStatusLabel(
+  file: BuildDiffDocumentModelInput["files"][number],
+  labels: BuildDiffDocumentModelInput["labels"],
+): string | null {
+  if (file.isArriving) return labels.arriving;
+  if (file.status === "binary") return labels.binary;
+  if (file.status === "too_large") return labels.tooLarge;
+  return null;
 }
 
 function materializeCells(
@@ -949,6 +958,26 @@ export function resolveRelayoutScrollTop(
   }
   const anchor = captureScrollAnchor(previous, scrollTop);
   return anchor ? resolveScrollAnchor(next, anchor) : scrollTop;
+}
+
+/** A place to bring into view that files still arriving can push away. */
+export type DiffScrollTarget = { offset: number } | { path: string };
+
+/**
+ * Where `target` is now, and whether any arrival can still move it. Null while a file above a
+ * saved offset has yet to arrive, because the offset was measured with that file in place.
+ */
+export function resolveScrollTarget(
+  model: DiffDocumentModel,
+  target: DiffScrollTarget,
+): { scrollTop: number; isSettled: boolean } | null {
+  const arriving = model.files.filter((file) => file.file.isArriving && !file.isCollapsed);
+  if ("offset" in target) {
+    if (arriving.some((file) => file.top <= target.offset)) return null;
+    return { scrollTop: target.offset, isSettled: true };
+  }
+  const file = model.files.find((candidate) => candidate.path === target.path);
+  return file ? { scrollTop: file.top, isSettled: arriving.length === 0 } : null;
 }
 
 export function shouldApplyRelayoutScroll(

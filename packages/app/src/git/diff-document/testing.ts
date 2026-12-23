@@ -55,7 +55,7 @@ export function createTestDiffModelInput(
     typography: { family: "monospace", size: 12, lineHeight: 18 },
     measureText,
     palette: testDiffPalette,
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
     ...overrides,
   };
 }

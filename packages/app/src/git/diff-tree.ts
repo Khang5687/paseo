@@ -1,3 +1,4 @@
+import { compareTreeSiblings } from "@getpaseo/protocol/changed-files-order";
 import type { DiffFileHeader } from "@/git/diff-snapshot";
 
 // Builds a directory hierarchy from the `DiffFileHeader[]` the Changes view
@@ -55,16 +56,7 @@ export interface DiffTreeFileRow {
 export type DiffTreeRow = DiffTreeFolderRow | DiffTreeFileRow;
 
 function sortTree(node: DiffTreeDirNode): void {
-  node.children.sort((a, b) => {
-    if (a.kind !== b.kind) {
-      // directories before files within a level
-      return a.kind === "dir" ? -1 : 1;
-    }
-    // Plain ASCII, not localeCompare: the order must not shift with the
-    // device locale, and every surface derives from this comparison.
-    if (a.name === b.name) return 0;
-    return a.name < b.name ? -1 : 1;
-  });
+  node.children.sort(compareTreeSiblings);
   for (const child of node.children) {
     if (child.kind === "dir") {
       sortTree(child);

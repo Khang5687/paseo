@@ -34,6 +34,8 @@ type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminal
 type CheckoutDiffCachePayload = CheckoutDiffSnapshot;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
+const FRAME_MS = 16;
+
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";
   baseRef?: string;
@@ -366,17 +368,34 @@ function reconcileCheckoutDiffSubscriptions(input: {
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
+    const apply = (state: DiffState) => {
+      if (input.active.get(key) !== registration) return;
+      const snapshot = checkoutDiffSnapshot(desired.cwd, state);
+      setCheckoutDiffPayload({
+        activeCheckoutDiffSubscriptions: input.active,
+        queryClient: input.queryClient,
+        serverId: input.serverId,
+        subscriptionId: key,
+        payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
+      });
+    };
+    let arrivals: DiffState | null = null;
     subscription.subscribe({
       snapshot: (state) => {
-        if (input.active.get(key) !== registration) return;
-        const snapshot = checkoutDiffSnapshot(desired.cwd, state);
-        setCheckoutDiffPayload({
-          activeCheckoutDiffSubscriptions: input.active,
-          queryClient: input.queryClient,
-          serverId: input.serverId,
-          subscriptionId: key,
-          payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
-        });
+        if (state.phase !== "loading") {
+          arrivals = null;
+          apply(state);
+          return;
+        }
+        // One screen update takes every file that came in the same frame. A timer, not an animation
+        // frame: a hidden page gets no frames.
+        if (!arrivals) {
+          setTimeout(() => {
+            if (arrivals) apply(arrivals);
+            arrivals = null;
+          }, FRAME_MS);
+        }
+        arrivals = state;
       },
       update: () => {},
       error: (error) => {

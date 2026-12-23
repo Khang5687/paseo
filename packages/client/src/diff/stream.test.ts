@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { DiffStream } from "./stream.js";
-import { DiffOpcode, type DiffBegin } from "@getpaseo/protocol/binary-frames/index";
+import { DiffOpcode, type DiffBegin, type DiffFrame } from "@getpaseo/protocol/binary-frames/index";
 import type { DiffState } from "./index.js";
 const entry = {
   path: "a.ts",
@@ -30,6 +30,44 @@ const end = (revision: number) =>
     omitted: [],
     error: null,
   }) as const;
+const bodies = (revision: number, ...paths: string[]): DiffFrame => ({
+  opcode: DiffOpcode.Bodies,
+  slot: 0,
+  revision,
+  files: paths.map((path) => ({ path, hunks: [] })),
+});
+test("a first load publishes each file as it arrives and never mixes in a replaced revision", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state));
+  const twoFiles = [entry, { ...entry, path: "b.ts" }];
+  stream.receive({ ...begin(1), entries: twoFiles });
+  stream.receive(bodies(1, "a.ts"));
+  expect(states.at(-1)).toMatchObject({
+    phase: "loading",
+    entries: [{ path: "a.ts" }, { path: "b.ts" }],
+    files: [{ path: "a.ts" }],
+  });
+  stream.receive({ ...begin(2), entries: twoFiles });
+  stream.receive(bodies(1, "b.ts"));
+  stream.receive(end(1));
+  expect(states.at(-1)).toMatchObject({ phase: "loading", revision: 2, files: [] });
+  stream.receive(bodies(2, "a.ts", "b.ts"));
+  expect(states.at(-1)?.phase).toBe("loading");
+  stream.receive(end(2));
+  expect(states.at(-1)).toMatchObject({ phase: "ready", revision: 2 });
+});
+test("a stream that breaks after some files reports the error", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state));
+  stream.receive({ ...begin(1), entries: [entry, { ...entry, path: "b.ts" }] });
+  stream.receive(bodies(1, "a.ts"));
+  stream.receive({ ...end(1), error: { code: "UNKNOWN", message: "git died" } });
+  expect(states.at(-1)).toEqual({
+    phase: "error",
+    revision: 1,
+    error: { code: "UNKNOWN", message: "git died" },
+  });
+});
 test("publishes the initial tree, commits on End and buffers refreshes with stable equal files", () => {
   const states: DiffState[] = [];
   const stream = new DiffStream((state) => states.push(state));
@@ -41,9 +79,9 @@ test("publishes the initial tree, commits on End and buffers refreshes with stab
     revision: 1,
     files: [{ path: "a.ts", hunks: [] }],
   });
-  expect(states).toHaveLength(1);
+  expect(states).toHaveLength(2);
   stream.receive(end(1));
-  const ready = states[1];
+  const ready = states[2];
   if (ready.phase !== "ready") throw new Error("Expected ready");
   stream.receive(begin(2, 1));
   stream.receive({
@@ -52,9 +90,9 @@ test("publishes the initial tree, commits on End and buffers refreshes with stab
     revision: 2,
     files: [{ path: "a.ts", hunks: [] }],
   });
-  expect(states).toHaveLength(2);
+  expect(states).toHaveLength(3);
   stream.receive(end(2));
-  const refreshed = states[2];
+  const refreshed = states[3];
   if (refreshed.phase !== "ready") throw new Error("Expected ready");
   expect(refreshed.files[0]).toBe(ready.files[0]);
 });

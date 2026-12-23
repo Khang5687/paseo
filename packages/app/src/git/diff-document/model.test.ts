@@ -8,6 +8,7 @@ import {
   measureFragments,
   resolveScrollAnchor,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
   shouldApplyRelayoutScroll,
 } from "./model";
 import type { BuildDiffDocumentModelInput, DiffCell, TextMeasurer } from "./types";
@@ -65,10 +66,51 @@ function input(overrides: Partial<BuildDiffDocumentModelInput> = {}): BuildDiffD
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { binary: "Binary", tooLarge: "Too large" },
+    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
     ...overrides,
   };
 }
+
+describe("files that are still arriving", () => {
+  const arriving = (path: string) => ({ ...file(path), hunks: [], isArriving: true as const });
+  const build = (files: BuildDiffDocumentModelInput["files"]) =>
+    buildDiffDocumentModel(input({ files }));
+
+  it("says a file is loading in place of its lines", () => {
+    const model = build([arriving("a.ts")]);
+    expect(model.rows).toMatchObject([{ kind: "status", label: "Loading" }]);
+  });
+
+  it("does not move the line being read when a file above it arrives", () => {
+    const before = build([arriving("a.ts"), file("b.ts")]);
+    const after = build([file("a.ts"), file("b.ts")]);
+    const readingTop = before.files[1]!.bodyTop + 4;
+    expect(resolveRelayoutScrollTop(before, after, readingTop)).toBe(after.files[1]!.bodyTop + 4);
+  });
+
+  it("holds a saved offset until every file above it is in", () => {
+    const whole = build([file("a.ts"), file("b.ts"), file("c.ts")]);
+    const offset = whole.files[1]!.bodyTop + 4;
+    const half = build([arriving("a.ts"), arriving("b.ts"), arriving("c.ts")]);
+    const enough = build([file("a.ts"), file("b.ts"), arriving("c.ts")]);
+    expect(resolveScrollTarget(half, { offset })).toBeNull();
+    expect(resolveScrollTarget(enough, { offset })).toEqual({ scrollTop: offset, isSettled: true });
+  });
+
+  it("follows a jumped-to file until nothing can push it away", () => {
+    const half = build([arriving("a.ts"), file("b.ts"), arriving("c.ts")]);
+    const whole = build([file("a.ts"), file("b.ts"), file("c.ts")]);
+    const target = { path: "b.ts" };
+    expect(resolveScrollTarget(half, target)).toEqual({
+      scrollTop: half.files[1]!.top,
+      isSettled: false,
+    });
+    expect(resolveScrollTarget(whole, target)).toEqual({
+      scrollTop: whole.files[1]!.top,
+      isSettled: true,
+    });
+  });
+});
 
 describe("diff document model", () => {
   it("preserves shaped wrap breaks when joining makes a longer prefix narrower", () => {

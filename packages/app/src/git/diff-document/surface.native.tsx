@@ -53,8 +53,10 @@ import {
   buildDiffDocumentModel,
   captureScrollAnchor,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
   retainReusableModels,
   shouldApplyRelayoutScroll,
+  type DiffScrollTarget,
 } from "./model";
 import {
   buildNativeCanvasSlabs,
@@ -105,12 +107,20 @@ export function DiffSurface(props: DiffSurfaceProps) {
   } | null>(null);
   const consumedFocusRef = useRef<string | null>(null);
   const externalScrollStateRef = props.scrollStateRef;
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     externalScrollStateRef && externalScrollStateRef.current.verticalOffset > 0
-      ? externalScrollStateRef.current.verticalOffset
+      ? { offset: externalScrollStateRef.current.verticalOffset }
       : null,
   );
-  const scrollTop = useSharedValue(externalScrollStateRef?.current.verticalOffset ?? 0);
+  const releaseScrollTarget = useCallback(() => {
+    scrollTargetRef.current = null;
+  }, []);
+  // The view stays at the top while a saved offset waits for the files above it.
+  const scrollTop = useSharedValue(
+    props.files.some((file) => file.isArriving)
+      ? 0
+      : (externalScrollStateRef?.current.verticalOffset ?? 0),
+  );
   const syncScrollOffset = useCallback(
     (nextTop: number) => {
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextTop;
@@ -181,6 +191,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       palette: props.palette,
       reviewActions,
       labels: {
+        arriving: t("common.loading"),
         binary: t("workspace.git.diff.binaryFile"),
         tooLarge: t("workspace.git.diff.tooLarge"),
       },
@@ -265,9 +276,14 @@ export function DiffSurface(props: DiffSurfaceProps) {
     [fileWindowTop, model.files, viewport.height],
   );
 
-  const scrollHandler = useAnimatedScrollHandler((event) => {
-    scrollTop.value = event.contentOffset.y;
-    scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+  const scrollHandler = useAnimatedScrollHandler({
+    onScroll: (event) => {
+      scrollTop.value = event.contentOffset.y;
+      scheduleOnRN(syncScrollOffset, event.contentOffset.y);
+    },
+    onBeginDrag: () => {
+      scheduleOnRN(releaseScrollTarget);
+    },
   });
 
   const layout = useCallback((event: LayoutChangeEvent) => {
@@ -277,16 +293,19 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const contentInsetBottom = props.contentInsetBottom ?? 0;
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target) {
+      const nextScrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scrollTop.value = target;
-      scrollRef.current?.scrollTo({ y: target, animated: false });
-      syncScrollOffset(target);
-      pendingScrollRestoreRef.current = null;
+      scrollTop.value = nextScrollTop;
+      scrollRef.current?.scrollTo({ y: nextScrollTop, animated: false });
+      syncScrollOffset(nextScrollTop);
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scrollTop.value);
       if (shouldApplyRelayoutScroll(scrollTop.value, nextScrollTop)) {
@@ -320,7 +339,9 @@ export function DiffSurface(props: DiffSurfaceProps) {
     if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
     const file = model.files.find((entry) => entry.path === focusPath);
     if (file) {
-      pendingScrollRestoreRef.current = null;
+      scrollTargetRef.current = model.files.some((entry) => entry.file.isArriving)
+        ? { path: focusPath }
+        : null;
       scrollTop.value = file.top;
       scrollRef.current?.scrollTo({ y: file.top, animated: false });
       syncScrollOffset(file.top);

@@ -11,11 +11,13 @@ import {
   type ViewStyle,
 } from "react-native";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { ChangedFile } from "@/git/diff-snapshot";
 import { lineNumberGutterWidth } from "@/components/code-insets";
 import { buildUnifiedDiffLines } from "@/utils/diff-layout";
 import { compactHighlightTokens, formatDiffContentText } from "@/utils/diff-rendering";
 import { DocumentFileHeader } from "./document-file-header";
 import { horizontalOffsetForPath, retainHorizontalOffsetsForPaths } from "./horizontal-offsets";
+import { fileStatusLabel } from "./model";
 import type { DiffPalette, DiffSurfaceProps } from "./types";
 
 // GPUI has no Skia canvas, so this surface lays each diff line out with plain React Native
@@ -86,13 +88,17 @@ export function DiffSurface(props: DiffSurfaceProps) {
     },
     [scrollStateRef],
   );
-  const handleContentSizeChange = useCallback((_width: number, height: number) => {
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && height > 0) {
-      pendingScrollRestoreRef.current = null;
-      scrollRef.current?.scrollTo({ y: pendingRestore, animated: false });
-    }
-  }, []);
+  const isArriving = props.files.some((file) => file.isArriving);
+  const handleContentSizeChange = useCallback(
+    (_width: number, height: number) => {
+      const pendingRestore = pendingScrollRestoreRef.current;
+      if (pendingRestore !== null && height > 0 && !isArriving) {
+        pendingScrollRestoreRef.current = null;
+        scrollRef.current?.scrollTo({ y: pendingRestore, animated: false });
+      }
+    },
+    [isArriving],
+  );
   return (
     <ScrollView
       ref={scrollRef}
@@ -122,7 +128,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
 }
 
 interface FileSectionProps {
-  file: ParsedDiffFile;
+  file: ChangedFile;
   fileIndex: number;
   surface: DiffSurfaceProps;
   code: CodeStyle;
@@ -168,7 +174,7 @@ function FileSection({
 }
 
 interface FileBodyProps {
-  file: ParsedDiffFile;
+  file: ChangedFile;
   fileIndex: number;
   wrapLines: boolean;
   palette: DiffPalette;
@@ -191,24 +197,23 @@ const FileBody = memo(function FileBody({
     () => ({ borderTopWidth: StyleSheet.hairlineWidth, borderColor: palette.border }),
     [palette.border],
   );
-  const rows = useMemo(
-    () => (file.status === "binary" || file.status === "too_large" ? [] : bodyRows(file)),
-    [file],
-  );
+  const statusLabel = fileStatusLabel(file, {
+    arriving: t("common.loading"),
+    binary: t("workspace.git.diff.binaryFile"),
+    tooLarge: t("workspace.git.diff.tooLarge"),
+  });
+  const hasLines = statusLabel === null;
+  const rows = useMemo(() => (hasLines ? bodyRows(file) : []), [file, hasLines]);
   const gutterWidth = useMemo(
     () => lineNumberGutterWidth(maxLineNumber(file), code.fontSize),
     [file, code.fontSize],
   );
 
-  if (file.status === "binary" || file.status === "too_large") {
-    const label =
-      file.status === "binary"
-        ? t("workspace.git.diff.binaryFile")
-        : t("workspace.git.diff.tooLarge");
+  if (!hasLines) {
     return (
       <View style={[bodyStyle, styles.status]} testID="diff-status">
         <ColoredText color={palette.foregroundMuted} fontFamily={code.fontFamily}>
-          {label}
+          {statusLabel}
         </ColoredText>
       </View>
     );
