@@ -244,7 +244,11 @@ function createFakeClient(config: { rejectCheckoutDiffSubscribe?: boolean } = {}
 type SubscribedDiffState = DiffState & { subscriptionId: string };
 
 function createDiffStreamClient() {
-  const subscriptions: Array<{ publish(state: DiffState): void }> = [];
+  const subscriptions: Array<{
+    compare: Parameters<RouterClient["observeDiff"]>[0];
+    publish(state: DiffState): void;
+    isReleased(): boolean;
+  }> = [];
   const noSubscription = {
     subscriptionId: "none",
     ready: Promise.resolve(undefined as never),
@@ -257,11 +261,13 @@ function createDiffStreamClient() {
     },
     observeEvents: () => noSubscription,
     observeTerminals: () => noSubscription,
-    observeDiff() {
+    observeDiff(compare) {
       const observers = new Set<SubscriptionObserver<SubscribedDiffState>>();
       let released = false;
       const subscriptionId = `diff-${subscriptions.length + 1}`;
       subscriptions.push({
+        compare,
+        isReleased: () => released,
         publish: (state) => {
           if (released) return;
           for (const observer of observers) observer.snapshot({ ...state, subscriptionId });
@@ -501,7 +507,7 @@ describe("server data push router", () => {
 
     function mountChangesPanel(fake: ReturnType<typeof createDiffStreamClient>) {
       const queryClient = new QueryClient();
-      const route = (enabled: boolean) => ({
+      const route = (enabled: boolean, firstFileOnly = false) => ({
         queryKey,
         queryFn: skipToken as typeof skipToken,
         gcTime: Infinity,
@@ -512,6 +518,7 @@ describe("server data push router", () => {
           cwd,
           subscriptionId: `checkoutDiff:${JSON.stringify(queryKey)}`,
           compare: { mode: "uncommitted", ignoreWhitespace: false },
+          firstFileOnly,
         }),
       });
       const observer = new QueryObserver(queryClient, route(true));
@@ -524,6 +531,7 @@ describe("server data push router", () => {
       return {
         hide: () => observer.setOptions(route(false)),
         show: () => observer.setOptions(route(true)),
+        getFirstFileReady: () => observer.setOptions(route(true, true)),
         writes: () => queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0,
         // What the Changes pane renders from.
         diff: () =>
@@ -603,6 +611,41 @@ describe("server data push router", () => {
         fake.latest().publish(readyState(1, [diffFile("first")]));
         expect(panel.diff()).toMatchObject({ isLoading: false, entries: null });
         expect(panel.diff().files).toHaveLength(1);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("gets the first file ready while hidden, stops there, and keeps it when the panel opens", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts"];
+      const [a, b] = [diffFile("a", "a.ts"), diffFile("b", "b.ts")];
+      try {
+        panel.getFirstFileReady();
+        const ahead = fake.latest();
+        expect(ahead.compare).toMatchObject({ firstFileOnly: true });
+        ahead.publish(loadingState(1, [], paths));
+        expect(ahead.isReleased()).toBe(false);
+        ahead.publish(loadingState(1, [a], paths));
+        expect(ahead.isReleased()).toBe(true);
+        vi.runAllTimers();
+        const ready = panel.diff().files;
+        expect(ready).toEqual([a, expect.objectContaining({ path: "b.ts", isArriving: true })]);
+
+        const asked = fake.subscriptions.length;
+        panel.getFirstFileReady();
+        expect(fake.subscriptions).toHaveLength(asked);
+
+        panel.show();
+        expect(fake.subscriptions).toHaveLength(asked + 1);
+        expect(fake.latest().compare).not.toHaveProperty("firstFileOnly");
+        fake.latest().publish(loadingState(1, [], paths));
+        vi.runAllTimers();
+        expect(panel.diff().files).toBe(ready);
+        fake.latest().publish(readyState(1, [a, b]));
+        expect(panel.diff().files[0]).toBe(ready[0]);
+        expect(panel.diff()).toMatchObject({ isLoading: false, files: [a, b] });
       } finally {
         panel.unmount();
       }

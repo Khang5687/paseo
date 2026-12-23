@@ -51,6 +51,8 @@ interface CheckoutDiffRoute {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  /** Ask for the list and the first file, then stop. */
+  firstFileOnly: boolean;
 }
 
 interface CheckoutDiffRegistration extends CheckoutDiffRoute {
@@ -143,6 +145,7 @@ export function checkoutDiffPushRoute(input: {
   subscriptionId: string;
   cwd: string;
   compare: CheckoutDiffCompare;
+  firstFileOnly?: boolean;
 }): ServerDataQueryMeta {
   return {
     serverData: {
@@ -152,6 +155,7 @@ export function checkoutDiffPushRoute(input: {
       subscriptionId: input.subscriptionId,
       cwd: input.cwd,
       compare: input.compare,
+      firstFileOnly: input.firstFileOnly === true,
     },
   };
 }
@@ -367,6 +371,7 @@ function reconcileCheckoutDiffSubscriptions(input: {
       head: mode === "base" ? { kind: "rev", rev: "HEAD" } : { kind: "worktree" },
       mergeBase: mode !== "uncommitted",
       ignoreWhitespace,
+      ...(desired.firstFileOnly ? { firstFileOnly: true } : {}),
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
@@ -391,6 +396,9 @@ function reconcileCheckoutDiffSubscriptions(input: {
     };
     subscription.subscribe({
       snapshot: (state) => {
+        // It stays in `active`, so the same first file is not asked for again.
+        if (desired.firstFileOnly && (state.phase !== "loading" || state.files.length > 0))
+          void subscription.release().catch(console.error);
         if (state.phase !== "loading") {
           arrivals = null;
           apply(state);
@@ -544,7 +552,8 @@ function getActiveServerDataRoute(
     .map((observer) => getServerDataRoute({ meta: observer.options.meta }))
     .filter((route): route is ServerDataRoute => route !== null);
   if (observerRoutes.length > 0) {
-    return observerRoutes.find((route) => route.enabled && route.serverId === serverId) ?? null;
+    const wanted = observerRoutes.filter((route) => route.enabled && route.serverId === serverId);
+    return wanted.find((route) => !isFirstFileRoute(route)) ?? wanted[0] ?? null;
   }
   const route = getServerDataRoute(query);
   if (route) {
@@ -555,6 +564,10 @@ function getActiveServerDataRoute(
     queryKey: query.queryKey,
     serverId,
   });
+}
+
+function isFirstFileRoute(route: ServerDataRoute): boolean {
+  return route.domain === "checkoutDiff" && route.firstFileOnly;
 }
 
 function getActiveRouteForQueryKey(input: {
@@ -672,6 +685,7 @@ function readServerDataRoute(value: Record<string, unknown>): ServerDataRoute | 
       subscriptionId,
       cwd,
       compare,
+      firstFileOnly: value.firstFileOnly === true,
     };
   }
 
@@ -725,7 +739,8 @@ function areCheckoutDiffRoutesEqual(
     left.cwd === right.cwd &&
     left.compare.mode === right.compare.mode &&
     left.compare.baseRef === right.compare.baseRef &&
-    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace
+    left.compare.ignoreWhitespace === right.compare.ignoreWhitespace &&
+    left.firstFileOnly === right.firstFileOnly
   );
 }
 
