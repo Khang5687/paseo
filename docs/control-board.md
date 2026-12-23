@@ -449,6 +449,7 @@ though the views on screen stayed the same. So nothing on the board renders each
 
 - **One timer counts seconds:** that of the chat in the big area (`ElapsedText`). On a phone or
   tablet its ten digits are all there, and a tick tells the native animation driver which one shows.
+  The driver is faster than a render, so the seconds wait for the new minute's text before they turn.
   In a browser it is a plain text.
 - **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
   "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
@@ -456,9 +457,11 @@ though the views on screen stayed the same. So nothing on the board renders each
 - **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
   platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
 
-This slows the growth and does not end it. On the Android emulator an untouched board still gains 2
-to 5 MB a minute, where it gained 48 to 120 before. Not known yet: whether that is a leak or copies
-that Hermes collects late. A forced collection tells them apart (check route, "Memory, on Android").
+This slows the growth and does not end it. On the Android emulator an untouched board gains about 4 MB
+a minute, where it gained 48 to 120 before. That is late collection and no leak: a forced collection
+gave back all of it, 817 MB at the start, 820 MB after 10 minutes and 820 MB after 30 more. Hermes did
+not collect by itself in those 30 minutes, which ended at 947 MB. Where it levels off over hours is not
+measured.
 Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
 once, memory climbed 67 MB a minute.
 
@@ -556,8 +559,8 @@ on the page record as `screen_board`.
 - Memory, on Android: leave the board open with chats that wait and run
   `adb shell dumpsys meminfo <app id>` once a minute for 30 minutes, with developer mode off
   (`expo start --no-dev --minify`). The "Native Heap" total gains less than 5 MB a minute. To tell a
-  leak from late collection, run `adb shell am send-trim-memory <app id> RUNNING_CRITICAL` twice
-  before and after an untouched stretch; logcat says "running a GC". The same total after both means
-  no leak. `ticks.browser.test.tsx` holds what one second may render.
+  leak from late collection, send Hermes `HeapProfiler.collectGarbage` over its debugger connection
+  twice before and after an untouched stretch. The same total after both means no leak. `adb shell am
+send-trim-memory` works only once per app start. `ticks.browser.test.tsx` holds what one second may render.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180, 390×844 and 844×390.
