@@ -559,12 +559,8 @@ test.describe("iPad landscape", () => {
     }
   });
 
-  test("the street opens a tapped person's question, makes room, and Off takes it away", async ({
-    page,
-    context,
-  }) => {
+  test("the street makes room for the question and opens a tapped person's", async ({ page }) => {
     test.setTimeout(240_000);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const seeded = await seedTwoWaitingChats("board-street-");
     try {
       await openBoard(page, seeded.alpha);
@@ -614,8 +610,23 @@ test.describe("iPad landscape", () => {
       await tapPerson(page, seeded.alpha);
       await expect(page.getByTestId(`board-chat-${seeded.alpha.workspaceId}`)).toBeVisible();
       await expect(page.getByTestId("board-street-half")).toBeVisible();
+    } finally {
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
+    }
+  });
 
-      // The 20 s test runs on the street and leaves its result in Settings.
+  test("the 20 s test leaves its result in Settings, and Off takes the street away", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(240_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const seeded = await seedTwoWaitingChats("board-street-test-");
+    try {
+      await openBoard(page, seeded.alpha);
+      await pickGraphics(page, "low", false);
+      await expectStreetLive(page);
       await page.getByTestId("board-settings-key").click();
       await page.getByTestId("board-street-test").click();
       await expect(page.getByTestId("board-settings-close")).toHaveCount(0);
@@ -665,8 +676,11 @@ test.describe("iPad landscape", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await page.getByTestId("board-street-size").click();
-      await page.getByTestId("board-scene-frame").click({ position: { x: 20, y: 20 } });
       await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await page
+        .frameLocator('[data-testid="board-scene-frame"]')
+        .locator("body")
+        .evaluate(() => window.focus());
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await expect(page.getByTestId("board-big")).toBeVisible();
