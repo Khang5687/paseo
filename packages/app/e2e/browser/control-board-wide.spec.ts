@@ -185,6 +185,80 @@ for (const size of [SIDEWAYS, UPRIGHT]) {
   });
 }
 
+const ONE_WORD = "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichenverordnung";
+const LONG_NAME = "Header, verse size and daily reminder of the reading plan on small phones";
+
+test.describe("many chats on the wide board", () => {
+  test.use({ viewport: SIDEWAYS });
+
+  test("the list, the head and the box hold twenty chats and names of any length", async ({
+    page,
+  }) => {
+    test.setTimeout(600_000);
+    const seeded: MockAgentWorkspace[] = [];
+    const seed = async (chat: Promise<MockAgentWorkspace>, title: string) => {
+      const made = await chat;
+      seeded.push(made);
+      await made.client.setWorkspaceTitle(made.workspaceId, title);
+      return made;
+    };
+    try {
+      const long = await seed(seedAsking("board-many-long-", "Long", LONG_ASKS), LONG_NAME);
+      const word = await seed(
+        seedAsking("board-many-word-", "Word", [
+          { label: "Q821", title: ONE_WORD, body: `${ONE_WORD}?`, pick: ONE_WORD },
+        ]),
+        ONE_WORD,
+      );
+      const choices = await seed(seedPermission("board-many-choices-"), "Widget colors");
+      for (let index = 1; index <= 16; index += 1) {
+        await seed(
+          seedAsking(`board-many-${index}-`, `Topic ${index}`, [
+            { label: `Q${830 + index}`, title: `Point ${index}`, pick: "yes" },
+          ]),
+          `Topic ${index}`,
+        );
+      }
+      const last = seeded[seeded.length - 1];
+      const broken = await seed(seedFailed("board-many-broken-"), "Broken build");
+
+      await openBoard(page, long);
+      await expect(page.getByTestId("board-count-need-you")).toHaveAccessibleName("Need you: 19");
+      await pickGraphics(page, "low", false);
+      await expectStreetLive(page);
+
+      for (const size of [SIDEWAYS, UPRIGHT, { width: 1920, height: 1080 }]) {
+        const at = `${size.width}x${size.height}`;
+        await page.setViewportSize(size);
+        await page.getByTestId("board-count-need-you").click();
+        for (const [name, chat] of [
+          ["long", long],
+          ["word", word],
+          ["choices", choices],
+          ["last", last],
+        ] as const) {
+          // Its row may be below the fold; the pick scrolls to it and the list stays there.
+          await openRow(page, chat);
+          await expectInReach(page.getByTestId("board-next-chat"));
+          await expectInReach(page.getByTestId("board-send"));
+          await expectInside(rowOf(page, chat), page.getByTestId("board-list"));
+          const list = await boxOf(page.getByTestId("board-list"));
+          const panel = await boxOf(panelOf(page, chat));
+          expect(panel.x).toBeGreaterThan(list.x + list.width);
+          expect(panel.x + panel.width).toBeLessThanOrEqual(size.width);
+          await shoot(page, `many-${at}-${name}`);
+        }
+        await page.getByTestId("board-count-ready").click();
+        await openRow(page, broken);
+        await expectInReach(page.getByTestId("board-send"));
+        await shoot(page, `many-${at}-failed`);
+      }
+    } finally {
+      for (const chat of seeded.toReversed()) await chat.cleanup();
+    }
+  });
+});
+
 /** Takes the agent's pick; the box goes on by itself. */
 async function takePick(panel: Locator, label: string): Promise<void> {
   await panel.getByTestId(`board-question-${label}-pick`).click();
@@ -274,6 +348,7 @@ test.describe("the owner's round on the wide board", () => {
       const demo = panelOf(page, command);
       await demo.getByTestId("board-big-run-C1").click();
       const run = demo.getByTestId(/^board-todo-run-view-/);
+      await shoot(page, "round-run");
       await run.getByTestId("code-run-confirm").click();
       await expect(run).toHaveCount(0, { timeout: 30_000 });
       await expect(demo).toBeVisible();
@@ -315,7 +390,8 @@ test.describe("the owner's round on the wide board", () => {
       });
       await expect(rowOf(page, report)).toContainText("Done: yes");
       await openRow(page, build);
-      await expect(finished).toHaveAccessibleName("Finished: 3");
+      // The agent of the command said "Noted." since.
+      await expect(finished).toHaveAccessibleName("Finished: 4");
       await panelOf(page, build).getByTestId("board-held-mark-read").click();
       await expect(rowOf(page, build)).toHaveCount(0, { timeout: 30_000 });
       // It goes on to another one that is not read yet.
@@ -334,6 +410,7 @@ test.describe("the owner's round on the wide board", () => {
       await needYou.click();
       await openRow(page, one);
       await page.getByTestId("board-crumb-project").click();
+      await shoot(page, "round-project");
       const project = page.getByTestId("board-project");
       await expect(project.getByTestId(`board-project-chat-${one.workspaceId}`)).toBeVisible();
       await expect(project.getByTestId(`board-project-chat-${two.workspaceId}`)).toHaveCount(0);
@@ -585,10 +662,11 @@ test.describe("the street of the wide board", () => {
       await page.getByTestId("board-settings-key").click();
       await page.getByTestId("board-street-test").click();
       await expect(page.getByTestId("board-settings-close")).toHaveCount(0);
+      const testing = page.getByText("Testing 20 s", { exact: false });
+      await expect(testing).toBeVisible();
+      await expect(testing).toHaveCount(0, { timeout: 60_000 });
       await page.getByTestId("board-settings-key").click();
-      await expect(page.getByTestId("board-street-run")).toContainText(/20 s run: [\d.]+ fps/, {
-        timeout: 60_000,
-      });
+      await expect(page.getByTestId("board-street-run")).toContainText(/20 s run: [\d.]+ fps/);
       await page.getByTestId("board-street-copy").click();
       await expect.poll(() => readClipboard(page)).toMatch(/^Paseo street test \| device: /);
       await page.getByTestId("board-settings-close").click();
@@ -652,6 +730,7 @@ test.describe("the chat on the wide board", () => {
 
       // The whole height for the chat, and back to the ask.
       await panel.getByTestId("board-dock-read-chat").click();
+      await shoot(page, "chat-read");
       await expect(panel.getByTestId("board-dock-read")).toContainText("Button color");
       await expect(panel.getByTestId("board-question-Q901")).toHaveCount(0);
       await panel.getByTestId("board-dock-answer").click();
@@ -661,6 +740,7 @@ test.describe("the chat on the wide board", () => {
       const second = await openRow(page, invoices);
       await expect(second.getByRole("textbox", { name: "Message agent..." })).toHaveCount(0);
       await second.getByTestId("board-dock-write").click();
+      await shoot(page, "chat-message");
       await expect(second.getByTestId("board-dock-message")).toContainText("The ask stays open.");
       const composer = second.getByRole("textbox", { name: "Message agent..." });
       await composer.fill("Q911 60 days");

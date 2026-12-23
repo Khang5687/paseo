@@ -111,7 +111,11 @@ type HeadTime = "waiting" | "working" | "finished" | "failed";
 export function HeadTimeWords({ state, since }: { state: HeadTime; since: number }): ReactElement {
   const { t } = useTranslation();
   const time = formatElapsedMinutes(useNow(MINUTE_MS) - since);
-  return <HeadWords>{`·  ${t(`board.wide.time.${state}`, { time })}`}</HeadWords>;
+  return (
+    <Text style={[styles.words, styles.time]} numberOfLines={1}>
+      {`·  ${t(`board.wide.time.${state}`, { time })}`}
+    </Text>
+  );
 }
 
 /** The big clock over the street while nothing waits. */
@@ -177,6 +181,10 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 13.5,
     lineHeight: 20,
     textShadow: "0 1px 5px #000000",
+  },
+  // The project and the host give way to it.
+  time: {
+    flexShrink: 0,
   },
   clock: {
     color: "#efe9ff",

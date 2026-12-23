@@ -285,7 +285,9 @@ test.describe("old to-dos on the board", () => {
       }
 
       // The phone's board has them in a closed group too, whose rows come into sight.
+      // It shows the open chat first, as it is.
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByTestId("board-chat-close").click();
       const row = page
         .getByTestId("board-todos")
         .locator('[data-testid^="board-todo-row-"]', { hasText: "run C9 once" });

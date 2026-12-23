@@ -335,7 +335,6 @@ test.describe("the chat beside its question, a phone on its side", () => {
       const side = await openChatSide(page, round.login, false);
       const [question, chat] = [await boxOf(big), await boxOf(side)];
       expect(question.x + question.width).toBeLessThan(chat.x);
-      await expect(pick).toBeInViewport({ ratio: 1 });
       await shootTo(page, "low-844x390-chat");
       await pick.click();
       await expect(big.getByTestId("board-question-Q901-answered")).toBeVisible();

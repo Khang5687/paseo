@@ -377,7 +377,9 @@ const styles = StyleSheet.create((theme) => ({
     gap: 8,
   },
   half: {
-    flex: 1,
+    // By their words: the two do not fit in even halves of the narrow list.
+    flexGrow: 1,
+    flexShrink: 1,
     minWidth: 0,
     paddingHorizontal: 8,
   },
