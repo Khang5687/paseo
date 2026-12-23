@@ -1,0 +1,14 @@
+{
+  "pr": 486,
+  "title": "feat(server): hear voice mode and dictation with Mistral Voxtral",
+  "tests": [
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/screens/settings/voice/speech-provider-form.test.ts",
+    "packages/app/src/screens/settings/voice/voice-settings.test.ts",
+    "packages/server/src/server/speech/providers/cloud/fallback-stt.test.ts",
+    "packages/server/src/server/speech/providers/elevenlabs/stt-config.test.ts",
+    "packages/server/src/server/speech/providers/mistral/realtime-stt.test.ts",
+    "packages/server/src/server/speech/speech-config-resolver.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts"
+  ]
+}
