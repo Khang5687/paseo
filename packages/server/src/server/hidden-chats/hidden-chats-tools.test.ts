@@ -274,7 +274,8 @@ describe("agent tools and hidden chats", () => {
     ).rejects.toThrow("Only the owner can answer this");
     expect(session.responded).toEqual([]);
 
-    await h.catalogFor(visible.id).executeTool("respond_to_permission", {
+    const other = await h.spawn();
+    await h.catalogFor(other.id).executeTool("respond_to_permission", {
       agentId: visible.id,
       requestId: "perm-1",
       response: { behavior: "allow" },

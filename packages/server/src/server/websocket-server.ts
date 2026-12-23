@@ -1289,6 +1289,13 @@ export class VoiceAssistantWebSocketServer {
           { err, agentId: batch.recipientId, messageIds: batch.messageIds },
           "Agent message delivery failed",
         ),
+      onSteer: ({ recipientId, ...report }) =>
+        this.logger.info(
+          { agentId: recipientId, ...report },
+          report.outcome === "deferred"
+            ? "Steer waits in the queue"
+            : "Steer from the queue delivered late",
+        ),
     });
     // Fork (docs/hidden-chats.md): hidden chats reach visible ones only as owner relays.
     this.agentMessages = guardHiddenChatDelivery(deliveryCore, {

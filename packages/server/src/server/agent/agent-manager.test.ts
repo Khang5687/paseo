@@ -48,6 +48,8 @@ import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
 import { PiRpcAgentClient } from "./providers/pi/agent.js";
 import { FakePi } from "./providers/pi/test-utils/fake-pi.js";
+import { OmpAgentClient } from "./providers/omp/agent.js";
+import { FakeOmp } from "./providers/omp/test-utils/fake-omp.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { buildStoredAgentPayload, toAgentPayload } from "./agent-projections.js";
 import { createChangeRequestWatches } from "./change-request-watches/index.js";
@@ -2338,6 +2340,87 @@ test("steers a run Pi started by itself instead of aborting it", async () => {
     expect(fakeSession.controlRequests).toEqual([]);
     expect(fakeSession.prompts).toEqual([]);
   } finally {
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a finish notice enters a run OMP started by itself", async () => {
+  const runtime = new FakeOmp();
+  const manager = new AgentManager({
+    clients: {
+      omp: new OmpAgentClient({
+        runtime,
+        logger,
+        runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+      }),
+    },
+    logger,
+  });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-omp-autonomous-steer-"));
+  const timers = new Set<() => void>();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: (_delayMs, callback) => {
+      timers.add(callback);
+      return () => timers.delete(callback);
+    },
+    isRunning: (agentId) => manager.hasInFlightRun(agentId),
+    canSteer: (agentId) => manager.canSteer(agentId),
+    dispatch: async (batch) => {
+      const { disposition } = await startAgentRun(
+        manager,
+        batch.recipientId,
+        batch.prompt,
+        logger,
+        {
+          activeTurnBehavior: batch.activeTurnBehavior,
+          idleOnly: batch.idleOnly,
+          replaceRunning: batch.replaceRunning,
+          admit: batch.admit,
+        },
+      );
+      return disposition;
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  let agentId: string | null = null;
+
+  try {
+    const agent = await manager.createAgent({ provider: "omp", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const fakeSession = runtime.latestSession();
+    // A background job result starts a run without a Paseo prompt.
+    fakeSession.emit({ type: "agent_start" });
+    fakeSession.beginTurn();
+    await vi.waitFor(() =>
+      expect(manager.getAgent(agent.id)?.activeTurnId).toEqual(expect.any(String)),
+    );
+
+    await delivery.enqueue({
+      recipientId: agent.id,
+      messageId: "finish",
+      text: "Worker finished",
+      source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+      activeTurnBehavior: "steer",
+    });
+    // The quiet window closes.
+    for (const fire of Array.from(timers)) {
+      timers.delete(fire);
+      fire();
+    }
+
+    await vi.waitFor(() => expect(delivery.pendingMessageIds(agent.id)).toEqual([]));
+    expect(fakeSession.steerRequests).toEqual([
+      { message: expect.stringContaining("Worker finished"), imageCount: 0 },
+    ]);
+    expect(fakeSession.abortRequested).toBe(false);
+  } finally {
+    await delivery.close();
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }

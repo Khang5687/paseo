@@ -1,0 +1,7 @@
+{
+  "pr": 469,
+  "title": "perf(app): build no sidebar rows behind a closed drawer while the user types",
+  "tests": [
+    "packages/app/src/components/sidebar/workspaces/internal/near-rows-phone.browser.test.tsx"
+  ]
+}

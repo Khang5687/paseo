@@ -1,5 +1,5 @@
 import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
-import { runnableCommands, type RunnableCommand } from "@/needs-you/todo-runs";
+import { commandSteps, type CommandStep } from "@/needs-you/command-steps";
 
 // The board's To do block (docs/control-board.md, docs/owner-todos.md): the owner's to-dos from
 // every chat, the ones with a command first. Run keys show only where the chat's host takes run
@@ -7,10 +7,15 @@ import { runnableCommands, type RunnableCommand } from "@/needs-you/todo-runs";
 
 export interface BoardTodo {
   row: OwnerTodoRow;
-  /** What Run can start; empty when the item names none or its host cannot take run reports. */
-  commands: RunnableCommand[];
+  /** The commands it names, in order; empty when its host cannot take run reports. */
+  steps: CommandStep[];
   /** The last run that did not end with exit 0, as "C35 ran, exit 1" shows it. */
   failed: { label: string; exitCode: number } | null;
+}
+
+/** Run can start something in it. */
+function hasRun(todo: BoardTodo): boolean {
+  return todo.steps.some((step) => step.run !== null);
 }
 
 export function buildBoardTodos(
@@ -19,7 +24,7 @@ export function buildBoardTodos(
 ): BoardTodo[] {
   const todos = rows.map((row) => ({
     row,
-    commands: hostRunsCommands(row.serverId) ? runnableCommands(row.todo.commands) : [],
+    steps: hostRunsCommands(row.serverId) ? commandSteps(row.todo.commands) : [],
     failed: row.todo.lastRun
       ? { label: row.todo.lastRun.label, exitCode: row.todo.lastRun.exitCode }
       : null,
@@ -28,41 +33,41 @@ export function buildBoardTodos(
   // go last, commands or not, so an old command is never the first thing on the board.
   const current = todos.filter((todo) => !todo.row.todo.old);
   return [
-    ...current.filter((todo) => todo.commands.length > 0),
-    ...current.filter((todo) => todo.commands.length === 0),
+    ...current.filter(hasRun),
+    ...current.filter((todo) => !hasRun(todo)),
     ...todos.filter((todo) => todo.row.todo.old),
   ];
 }
 
-/** A command the big area offers as one big Run key. */
-export interface BigRun {
+/** A to-do the big area shows with its steps. */
+export interface BigTodo {
   todo: BoardTodo;
-  label: string;
-  /** Its last run failed: the key reads Run again. */
-  failed: boolean;
+  /** The C-number of the one step with the lit key; null when that is in another to-do. */
+  lit: string | null;
 }
 
 /**
- * The Run keys a focused chat shows big: only when the chat waits on a command and nothing else
- * (no card, no permission box), and only for commands this board can run.
+ * The to-dos a focused chat shows big: only when the chat waits on a command and nothing else (no
+ * card, no permission box), and only those this board can run. One key in all of them is lit: that
+ * of the first step not run yet.
  */
-export function bigRunCommands(chat: NeedsYouChat, todos: readonly BoardTodo[]): BigRun[] {
+export function bigCommandTodos(chat: NeedsYouChat, todos: readonly BoardTodo[]): BigTodo[] {
   if (chat.waitingCommands.length === 0 || chat.permissions.length > 0) return [];
   if (chat.questionGroups.some((group) => group.questions.length > 0)) return [];
+  let found = false;
   return todos
     .filter(
       (todo) =>
         !todo.row.todo.old &&
         todo.row.serverId === chat.serverId &&
-        todo.row.workspaceId === chat.workspaceId,
+        todo.row.workspaceId === chat.workspaceId &&
+        hasRun(todo),
     )
-    .flatMap((todo) =>
-      todo.commands.map((entry) => ({
-        todo,
-        label: entry.command.label,
-        failed: todo.failed?.label === entry.command.label,
-      })),
-    );
+    .map((todo) => {
+      const next = found ? undefined : todo.steps.find((step) => step.current);
+      found ||= next !== undefined;
+      return { todo, lit: next?.command.label ?? null };
+    });
 }
 
 /** The first line of a command, for the row's mono line. */

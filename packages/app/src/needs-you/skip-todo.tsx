@@ -76,16 +76,15 @@ export function useTodoSkip(row: OwnerTodoRow): TodoSkip {
   };
 }
 
-/**
- * "Skip C19?" under the row: the agent's reasons, each sent with one tap, and a line for his own
- * words. Skip with an empty line gives no reason.
- */
-export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string }): ReactElement {
-  const { t } = useTranslation();
+/** What an open Skip panel does, for each screen that draws one: his line, Enter and Escape. */
+export function useSkipPanel({ close, send, sending }: TodoSkip): {
+  autoFocus: boolean;
+  onChangeText: (text: string) => void;
+  onSkip: () => void;
+} {
   const words = useRef("");
   // With a mouse he can type or press Enter right away; on a phone the keyboard stays down.
   const autoFocus = !useRevealsWithoutHover();
-  const { close, send, sending } = skip;
   const handleKeyDown = useCallback(
     (event: KeyboardInputEvent) => {
       if (event.key !== "Escape") return false;
@@ -110,6 +109,16 @@ export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string
   const handleSkip = useCallback(() => {
     if (!sending) send(words.current);
   }, [send, sending]);
+  return { autoFocus, onChangeText: handleChangeText, onSkip: handleSkip };
+}
+
+/**
+ * "Skip C19?" under the row: the agent's reasons, each sent with one tap, and a line for his own
+ * words. Skip with an empty line gives no reason.
+ */
+export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string }): ReactElement {
+  const { t } = useTranslation();
+  const { autoFocus, onChangeText, onSkip } = useSkipPanel(skip);
   const placeholder = t("needsYou.todos.skipReason");
   return (
     <View style={styles.panel} testID={testID}>
@@ -125,8 +134,8 @@ export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string
         <FormTextInput
           size="sm"
           autoFocus={autoFocus}
-          onChangeText={handleChangeText}
-          onSubmitEditing={handleSkip}
+          onChangeText={onChangeText}
+          onSubmitEditing={onSkip}
           returnKeyType="done"
           placeholder={placeholder}
           accessibilityLabel={placeholder}
@@ -136,9 +145,9 @@ export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string
         <Button
           variant="default"
           size="sm"
-          loading={sending}
+          loading={skip.sending}
           disabled={skip.disabled}
-          onPress={handleSkip}
+          onPress={onSkip}
           style={todoButtonStyles.button}
           testID={`${testID}-send`}
         >

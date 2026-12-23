@@ -68,6 +68,18 @@ export interface AskRoom {
   needed: number;
 }
 
+/** How long a question's first layouts take. */
+const ASK_SETTLES_MS = 500;
+
+/**
+ * A question's room is taken during its first layouts, so later ones do not move what he reads. A
+ * measure that finds the ask still cut off counts at any time: a window squeezed to nothing cannot
+ * say how much is missing, so the first measure may give too little.
+ */
+export function countsAsAskRoom(ask: AskRoom, sinceFirstMs: number): boolean {
+  return sinceFirstMs <= ASK_SETTLES_MS || ask.view < ask.needed;
+}
+
 /** Half the room, less what the first question to answer needs to show its keys. */
 export function streetHeightOver(ask: AskRoom, room: StreetRoom): number {
   const free = Math.floor(ask.view - ask.needed - ASK_GAP);

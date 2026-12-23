@@ -3453,7 +3453,6 @@ export const en = {
     scriptEnded: "This script has ended. Its log stays in its chat.",
     runCommand: "Run {{command}}",
     runAgain: "Run {{command}} again",
-    commandsWaitingHere: "Waiting on you to run {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · project page",

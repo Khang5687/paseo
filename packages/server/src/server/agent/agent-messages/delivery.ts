@@ -45,6 +45,9 @@ import type {
 const QUIET_MS = 2000;
 /** Steady arrivals cannot keep a quiet window open longer than this. */
 const MAX_COLLECTING_MS = 10_000;
+/** A steer the running turn refused is offered again after this long, then at doubling intervals. */
+const STEER_RETRY_MS = 5000;
+const MAX_STEER_RETRY_MS = 60_000;
 
 interface Message {
   recipientId: string;
@@ -91,6 +94,10 @@ interface Admitted extends QueuedContent {
   held: boolean;
   /** True when explicitly released by Send now (`promote`) and allowed to replace a non-steering turn. */
   promoted: boolean;
+  /** A steer that had to wait in the queue. Its fallback is reported once, its delivery later. */
+  steerDeferred: boolean;
+  /** The running turn refused this steer. It is offered again while the turn runs. */
+  retrySteer: boolean;
   outOfBandDeclined: boolean;
   /** Settles once the store holds it. Nothing dispatches it before that. */
   saved: Promise<void>;
@@ -128,6 +135,9 @@ interface Inbox {
   /** The quiet window while collecting, the busy retry while waiting. */
   cancelTimer(): void;
   cancelCap: (() => void) | null;
+  /** The next offer of refused steers to the running turn. */
+  cancelSteerRetry: (() => void) | null;
+  steerRetryMs: number;
   /** A polling queue step is already in line behind the recipient's current operation. */
   advancing: boolean;
   /** Stops seen. A queue step reserved before a Stop is void, whatever is admitted afterwards. */
@@ -198,6 +208,12 @@ export type RecipientStartupStatus =
   | { status: "deleted" }
   | { status: "active" | "archived"; clearedMessageIds?: readonly string[] };
 
+/** What became of a steer that could not enter the running turn when it was sent. */
+export type SteerReport = { recipientId: string; messageIds: readonly string[] } & (
+  | { outcome: "deferred"; reason: string }
+  | { outcome: "delivered_late"; disposition: PromptDispatchDisposition; waitedMs: number }
+);
+
 interface Dependencies {
   /** Holds every admitted message until the provider takes it. */
   store: AgentMessageQueueStore;
@@ -238,6 +254,8 @@ interface Dependencies {
   /** Bound the wait for the provider to admit a direct prompt. Unbounded when absent. */
   awaitStart?(recipientId: string, started: Promise<void>): Promise<void>;
   onError(error: unknown, context: ErrorContext): void;
+  /** A steer fell back to the queue, or such a steer reached its recipient. */
+  onSteer?: (report: SteerReport) => void;
   /** Return a cancellation function. Production uses the daemon's event loop. */
   schedule?: (delayMs: number, callback: () => void) => () => void;
 }
@@ -361,6 +379,8 @@ export interface AgentMessageDelivery {
   /** Completion waits include admitted messages, but return at permission checkpoints and holds. */
   waitForDispatch(recipientId: string, signal: AbortSignal): Promise<void>;
 }
+
+const CANNOT_STEER = "the provider cannot take a message into a running turn";
 
 const isQueued = (message: Admitted): boolean => message.state === "queued";
 const isWithdrawn = (message: Admitted): boolean => message.state === "withdrawn";
@@ -711,9 +731,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.cancelCap = null;
   }
 
+  function clearSteerRetry(inbox: Inbox): void {
+    inbox.cancelSteerRetry?.();
+    inbox.cancelSteerRetry = null;
+  }
+
   function retire(recipientId: string, inbox: Inbox): void {
     inbox.cancelTimer();
     clearCap(inbox);
+    clearSteerRetry(inbox);
     if (inboxes.get(recipientId) === inbox) inboxes.delete(recipientId);
   }
 
@@ -789,7 +815,17 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       recipientId,
       ids,
     );
-    for (const message of messages) claim(message, disposition);
+    for (const message of messages) {
+      claim(message, disposition);
+      if (message.steerDeferred)
+        dependencies.onSteer?.({
+          outcome: "delivered_late",
+          recipientId,
+          messageIds: [message.id],
+          disposition,
+          waitedMs: Date.now() - Date.parse(message.enqueuedAt),
+        });
+    }
     await removed;
   }
 
@@ -890,6 +926,61 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     await write(store.clearUrgency(recipientId, ids), recipientId, ids);
   }
 
+  /** Report each steer among these once, the first time it has to wait in the queue. */
+  function noteDeferred(recipientId: string, messages: Admitted[], reason: string): void {
+    reportDeferred(
+      recipientId,
+      messages.filter((message) => message.urgency === "steer" && !message.steerDeferred),
+      reason,
+    );
+  }
+
+  function reportDeferred(recipientId: string, steers: Admitted[], reason: string): void {
+    if (!steers.length) return;
+    for (const message of steers) message.steerDeferred = true;
+    dependencies.onSteer?.({
+      outcome: "deferred",
+      recipientId,
+      messageIds: idsOf(steers),
+      reason,
+    });
+  }
+
+  /**
+   * The running turn refused these. They wait like queued messages, so nothing changes when the
+   * turn ends first, and are offered again while it runs.
+   */
+  async function deferRefusedSteers(
+    recipientId: string,
+    messages: Admitted[],
+    reason: string,
+  ): Promise<void> {
+    noteDeferred(recipientId, messages, reason);
+    for (const message of messages) if (message.urgency === "steer") message.retrySteer = true;
+    await clearUrgency(recipientId, messages);
+    const inbox = inboxes.get(recipientId);
+    if (inbox && !inbox.cancelSteerRetry) scheduleSteerRetry(recipientId, inbox);
+  }
+
+  function scheduleSteerRetry(recipientId: string, inbox: Inbox): void {
+    inbox.cancelSteerRetry = schedule(inbox.steerRetryMs, () => {
+      inbox.cancelSteerRetry = null;
+      retrySteers(recipientId, inbox);
+    });
+    inbox.steerRetryMs = Math.min(inbox.steerRetryMs * 2, MAX_STEER_RETRY_MS);
+  }
+
+  function retrySteers(recipientId: string, inbox: Inbox): void {
+    if (closed || inboxes.get(recipientId) !== inbox || inbox.phase === "held") return;
+    const refused = inbox.messages.filter((message) => message.retrySteer && isQueued(message));
+    if (!refused.length) return;
+    if (isRunning(recipientId) && canSteer(recipientId) && !isPaused(recipientId)) {
+      for (const message of refused) message.urgency ??= "steer";
+      lineUp(recipientId, inbox);
+    }
+    scheduleSteerRetry(recipientId, inbox);
+  }
+
   /** Return `"retry"` to loop with remaining messages, or `"done"` once handled. */
   async function handleDispatchError(input: {
     error: unknown;
@@ -924,9 +1015,13 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (error instanceof AgentTurnBusyError) {
       await handBack(recipientId, messages);
       // A non-replacing steer that found a busy/non-steering turn drops its urgency so it
-      // waits for turn end rather than spinning immediately.
+      // waits for turn end or the next offer rather than spinning immediately.
       if (!request.idleOnly && !request.replaceRunning && request.activeTurnBehavior === "steer") {
-        await clearUrgency(recipientId, messages);
+        await deferRefusedSteers(
+          recipientId,
+          messages,
+          `the running turn did not take it (${error.message})`,
+        );
       }
       return "done";
     }
@@ -1058,7 +1153,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const [first] = prefix;
     if (!first) return false;
     // Only releasing the switch itself replaces the running turn with it.
-    if (first.providerSwitch && !isUrgent(first)) return false;
+    if (first.providerSwitch && !isUrgent(first)) {
+      if (isRunning(recipientId))
+        noteDeferred(recipientId, prefix, "a queued provider switch goes first");
+      return false;
+    }
     // Do not jump over a queued provider switch ahead of urgent items.
     const segment = first.providerSwitch ? prefix : beforeSwitch(prefix);
     const behavior: QueuedMessageUrgency = prefix.some((message) => message.urgency === "interrupt")
@@ -1079,6 +1178,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // A non-steering provider keeps agent/finish steer messages queued until turn end rather
     // than interrupting it. Human promotions ("Send now") and interrupts still replace it.
     if (running && behavior === "steer" && !replaceActiveTurn && !canSteer(recipientId)) {
+      noteDeferred(recipientId, released, CANNOT_STEER);
       await clearUrgency(recipientId, released);
       return false;
     }
@@ -1086,6 +1186,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // so a daemon restart while the first group runs does not revive consumed urgency.
     const nowIds = new Set(idsOf(now));
     const deferred = prefix.filter((message) => isUrgent(message) && !nowIds.has(message.id));
+    noteDeferred(recipientId, deferred, "an earlier message goes in a prompt of its own");
     await clearUrgency(recipientId, deferred);
     await deliver(recipientId, now, stopped, {
       idleOnly: !replaceActiveTurn && isHumanQueued(head),
@@ -1182,6 +1283,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       (message) =>
         canInterruptOrDirectSteer(message) || (isUrgent(message) && canSteer(recipientId)),
     );
+    if (running && !hasSteerableUrgent)
+      noteDeferred(recipientId, inbox.messages.filter(isQueued), CANNOT_STEER);
     const hasOfferable = Boolean(dependencies.tryRunOutOfBand) && inbox.messages.some(isOfferable);
     if (running && !hasOfferable && !hasSteerableUrgent) return;
     nudge(recipientId, inbox);
@@ -1194,6 +1297,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       restoring: false,
       cancelTimer: () => {},
       cancelCap: null,
+      cancelSteerRetry: null,
+      steerRetryMs: STEER_RETRY_MS,
       advancing: false,
       stops: 0,
     };
@@ -1257,6 +1362,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       reject,
       state: "queued",
       promoted: false,
+      steerDeferred: false,
+      retrySteer: false,
       outOfBandDeclined: false,
       saved: Promise.resolve(),
       persisted: false,
@@ -1354,11 +1461,14 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   function hold(recipientId: string, inbox: Inbox): void {
     inbox.cancelTimer();
     clearCap(inbox);
+    clearSteerRetry(inbox);
     inbox.phase = "held";
     inbox.stops++;
+    noteDeferred(recipientId, inbox.messages, "the queue is on hold");
     for (const message of inbox.messages) {
       message.urgency = null;
       message.promoted = false;
+      message.retrySteer = false;
       message.held = true;
     }
     void write(store.markHeld(recipientId), recipientId);
@@ -1514,6 +1624,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     item.beforeDispatch = message.beforeDispatch;
     item.onDispatch = message.onDispatch;
     item.attachmentRefs = message.attachmentRefs;
+    if (activeTurnBehavior !== requestedBehavior) reportDeferred(recipientId, [item], CANNOT_STEER);
     if (item.state === "queued") admit(item, insertBeforeId);
     item.saved = save(item, insertBeforeId);
     item.saved.catch(() => undefined);
@@ -1923,6 +2034,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       for (const [recipientId, inbox] of inboxes) {
         inbox.cancelTimer();
         clearCap(inbox);
+        clearSteerRetry(inbox);
         dependencies.onFollowUpCleared?.(recipientId);
       }
       closing = drain();
