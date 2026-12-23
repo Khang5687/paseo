@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
 import { ALL, changedParts, Declaration, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
@@ -99,6 +100,99 @@ test("a changed declaration changes the names made from it and no others", () =>
 test("a name whose import moved to another file counts as changed", () => {
   const file = (from) => `import { A } from "${from}";\nexport type B = A;\nexport type C = 1;\n`;
   assert.deepEqual(changedBetween(file("./x"), file("./y")), ["B"]);
+});
+
+test("a name the same type written another way is not a change", () => {
+  const same = (before, after) => assert.deepEqual(changedBetween(before, after), []);
+  same(
+    'export declare function f(a: string | null, b?: "x" | 1): Map<string, A | B> | void;',
+    'export declare function f(a: null | string, b?: 1 | "x"): void | Map<string, B | A>;',
+  );
+  same(
+    'export declare const a: import("react-native").TextStyle;',
+    'export declare const a: import("react-native/Libraries/Text").TextStyle;',
+  );
+  // Which side of a condition a type is on does matter, and so does a bar inside a string.
+  const isChange = (before, after) => assert.deepEqual(changedBetween(before, after), ["T"]);
+  isChange(
+    "export type T<X> = X extends A ? B | C : D;",
+    "export type T<X> = X extends A ? D : B | C;",
+  );
+  isChange('export type T = "a | b";', 'export type T = "b | a";');
+  isChange("export type T = { a: X | Y; b: Z };", "export type T = { a: X | Z; b: Y };");
+});
+
+test("a comment inside a declaration does not hide the names around it", () => {
+  const text = (type) =>
+    `export interface A {\n    /** One line.\nAnother, not indented. */\n    a: ${type};\n}\nexport type B = 1;\n`;
+  assert.deepEqual(changedBetween(text("string"), text("number")), ["A"]);
+});
+
+test("a type used by a global block leads to the names and modules the block adds", () => {
+  const using = (text, ...names) => {
+    const { words, modules } = new Declaration(text).globalsUsing(new Set(names));
+    return [[...words].sort(), [...modules]];
+  };
+  const text =
+    'import { Host } from "./host";\ndeclare global {\n    interface Window {\n        host?: Host;\n    }\n}\ndeclare module "react" {\n    interface Props {\n        host: Other;\n    }\n}\n';
+  assert.deepEqual(using(text, "Host"), [["host"], []]);
+  assert.deepEqual(using(text, "Other"), [[], ["react"]]);
+  assert.deepEqual(using(text, "Unrelated"), [[], []]);
+});
+
+test("a run loads the installed global types that something in it mentions, and no others", () => {
+  const texts = {
+    "node_modules/@types/node/index.d.ts": "declare var process: { env: object };",
+    "node_modules/words/index.d.ts":
+      "// Zap\nexport {};\ndeclare global { interface Zap { inner: 1 } interface Window { zap: Zap } }",
+    "node_modules/script/index.d.ts": 'declare module "script/virtual" { export const a: string; }',
+    "node_modules/plugin/index.d.ts":
+      'import "host";\ndeclare module "host" { interface Commands { bold(): void } }',
+    "node_modules/host/index.d.ts": "export interface Commands {}",
+    "node_modules/user/index.d.ts": 'import { Commands } from "host";\nexport type C = Commands;',
+    "node_modules/zapper/index.d.ts": "export type Z = Zap; export type W = Window;",
+    "node_modules/empty/index.d.ts":
+      "export {};\ndeclare global { interface Window {} interface Blob {} }",
+    "node_modules/odd/index.d.ts": "declare var odd: { a: 1 };\n}",
+  };
+  const file = (name) => `node_modules/${name}/index.d.ts`;
+  const imports = { [file("plugin")]: [file("host")], [file("user")]: [file("host")] };
+  const roots = ["@types/node", "words", "script", "plugin", "empty", "odd"].map(file);
+  const { saved } = InstalledGlobals.build({
+    roots,
+    read: (name) => texts[name],
+    references: (name) => imports[name] ?? [],
+    direct: ["host", "user", "zapper"].map(file),
+    libs: ["interface Window {\n}\ndeclare var window: Window;\ninterface Blob {\n}\n"],
+    targets: [],
+  });
+  const globals = new InstalledGlobals(JSON.parse(JSON.stringify(saved)));
+  const chosen = (text, ...packages) => {
+    const { files, total } = globals.choose([
+      globals.ask(text),
+      globals.askOfImports(packages.map(file)),
+    ]);
+    if (total.isUnknown) return "all";
+    return [...files].map((name) => name.split("/").at(-2)).filter((name) => name !== "node");
+  };
+  // One that cannot be read is always there.
+  assert.deepEqual(chosen("const a = inner; // Zap"), ["odd"]);
+  assert.deepEqual(chosen("let a: Zap;"), ["odd", "words"]);
+  assert.deepEqual(chosen("window as Window"), ["odd", "words"]);
+  assert.deepEqual(chosen('import { a } from "script/virtual";'), ["odd", "script"]);
+  // Additions to a package count when it is loaded, by whoever.
+  assert.deepEqual(chosen("Commands"), ["odd"]);
+  assert.deepEqual(chosen("", "user"), ["odd", "plugin"]);
+  assert.deepEqual(chosen("", "zapper"), ["odd", "words"]);
+  assert.equal(chosen("", "new-package"), "all");
+});
+
+test("a file that only adds to packages is told from one that adds global names too", () => {
+  const adds = 'import "a";\ndeclare module "@s/a/deep" { interface P { b: 1 } }\n';
+  assert.deepEqual(packagesAddedTo(adds), ["@s/a"]);
+  assert.equal(packagesAddedTo(`${adds}declare global { var x: 1 }`), null);
+  assert.equal(packagesAddedTo('declare module "whole" { export const a: 1; }'), null);
+  assert.equal(packagesAddedTo('import "a";\ndeclare module "./own" { interface P {} }'), null);
 });
 
 test("a declaration this cannot read changes as a whole", () => {

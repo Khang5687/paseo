@@ -16,7 +16,7 @@
 //
 // What it cannot see: a type that a declaration does not carry over exactly, such as an inference
 // cycle across files. GitHub runs the plain full check on every PR and build.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
   existsSync,
@@ -29,26 +29,37 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { Ask, importedBy, InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
 import {
   ALL,
   AMBIENT,
   changedParts,
   Declaration,
+  GLOBAL,
   markPrivates,
+  PRIVATE,
   specifiersIn,
   usesChanged,
   usesPrivate,
+  wordsIn,
 } from "./fork-typecheck-names.mjs";
 
 const DECLARATION = /\.d\.[cm]?ts$/;
 const SOURCE = /\.[cm]?[jt]sx?$/;
 // Files checked per run. More at once is faster in total and takes more memory.
 const BATCH_FILES = 250;
+const SMALL_BATCH = 20;
+// With more changed entries than this, the whole state is written again.
+const FEW_CHANGES = 200;
 // With at most this many importers, they are checked along with the change, not in a second run
 // after the first one showed which types changed.
 const CHECK_WITH_CHANGE = 10;
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+
+const states = new Map();
+/** Reads a program's `program.json` before it is known whether the program is needed. */
+export const readAhead = (stateFile) => states.set(stateFile, readJson(stateFile));
 const posix = (file) => file.split(path.sep).join("/");
 const sha1 = (content) => createHash("sha1").update(content).digest("hex");
 
@@ -110,6 +121,34 @@ export function createResolver({ file, references, paths }) {
   };
 }
 
+/** Adds to `loads` all that its files' declarations mention, and to `needed` their `needs`. */
+function followDeclarations(files, { needed, loads }) {
+  for (const file of needed) loads.add(file);
+  // Both sets grow while the loop runs.
+  for (const file of loads) {
+    const { sees = [], needs = [] } = files[file] ?? {};
+    for (const next of sees) loads.add(next);
+    for (const next of needs) {
+      needed.add(next);
+      loads.add(next);
+    }
+  }
+}
+
+function setAsk(entry, field, ask) {
+  const text = `${ask}`;
+  if (text) entry[field] = text;
+  else delete entry[field];
+}
+
+/** A function that lists what a file of a run imports, once each. */
+function referencesOf({ info, names }) {
+  const lists = new Map((info.referencedMap ?? []).map(([id, list]) => [names[id - 1], list]));
+  return (file) => [
+    ...new Set((info.fileIdsList?.[lists.get(file) - 1] ?? []).map((id) => names[id - 1])),
+  ];
+}
+
 /** The files among `references` that a declaration mentions. */
 export function mentionedFiles({ text, file, references, paths }) {
   if (text.includes("/// <reference path")) return references;
@@ -142,9 +181,54 @@ const declarationName = (file) =>
 const isInstalled = (file) => file.startsWith("../") || /(^|\/)node_modules\//.test(file);
 /** Another package's declarations. They stay where they are. */
 const isOtherPackageType = (file) => /\/\.dev\/typecheck\/[^/]+\/types\//.test(file);
+/** Stands for what `declare module "x"` blocks add to an installed package. */
+const additionsTo = (specifier) => `module ${/^(?:@[^/]+\/)?[^/]+/.exec(specifier)?.[0]}`;
+
+const otherDeclarations = new Map();
+/**
+ * Another package's declaration as `{ id, declaration }`. That package was checked before the ones
+ * that use it, so the file stays as it is; the biggest one has 5 MB and seven readers.
+ */
+function otherDeclaration(at) {
+  let known = otherDeclarations.get(at);
+  if (!known) {
+    const id = contentId(at);
+    if (id === null) return { id };
+    known = { id, declaration: new Declaration(readFileSync(at, "utf8")) };
+    otherDeclarations.set(at, known);
+  }
+  return known;
+}
+
 /** Adds to what every file sees, imported or not. */
 const addsAmbientTypes = (text) => /\bdeclare\s+(global\b|module\s+["'])/.test(text);
+
+/** `ambient` and `words` of a file's entry. */
+function globalsOf({ text, declared, isOwn, isGlobal }) {
+  if (isGlobal && !isModule(text)) return { ambient: "file" };
+  if (!addsAmbientTypes(text)) return {};
+  const words = isOwn && declared?.globalWords;
+  if (words) return { ambient: "block", words };
+  const extended = packagesAddedTo(text);
+  return extended ? { ambient: "block", extends: extended } : { ambient: "block" };
+}
+
 const isModule = (text) => /^\s*(import|export)\b/m.test(text);
+
+/**
+ * What a file's change means for others. A changed global block counts as the words it had and
+ * has, or as a change to everything when it holds more than words.
+ */
+function changedNames(before, after) {
+  const names = changedParts(before?.parts, after.parts);
+  if (!names.has(AMBIENT) && before?.ambient === after.ambient) return names;
+  if ([before, after].some((entry) => entry?.ambient && !entry.words)) {
+    return names.add(ALL).add(AMBIENT);
+  }
+  names.delete(AMBIENT);
+  for (const word of [...(before?.words ?? []), ...(after.words ?? [])]) names.add(GLOBAL + word);
+  return names;
+}
 
 function reversed(files, edges) {
   const result = new Map();
@@ -166,8 +250,13 @@ function reversed(files, edges) {
  *   parts    a hash of each name its declaration declares
  *   refs     the files of this repo it imports
  *   sees     those of them its declaration mentions
- *   ambient  it adds global types, so every run loads it: "block" in a `declare` block, "file" when
- *            the whole file is global
+ *   ambient  it adds global types: "block" in a `declare` block, "file" when the whole file is
+ *            global. Every run loads it, unless it has `words` or `extends`
+ *   words    all words its global blocks declare; only runs that have one of them load it
+ *   extends  it only adds to these installed packages; only runs that load one of them load it
+ *   needs    the files with `words` that it, or its declaration, mentions a word of
+ *   asks     what its declaration asks for of the installed global files (see InstalledGlobals)
+ *   brings   what the installed packages it imports ask for
  *   source   its declaration is not exact: other files' checks load its source instead
  *   hides    private members whose types its declaration drops
  *   exposed  another file reads one of those, so it counts as `source`
@@ -185,17 +274,74 @@ export class TypeProgram {
       stateDir,
       otherPaths,
       configKey,
-      idOf,
+      idOf: (file) =>
+        isOtherPackageType(file) ? otherDeclaration(path.join(root, file)).id : idOf(file),
       runTsgo,
     });
     this.showTsgoConfig = options.showTsgoConfig;
+    /** The folder with the compiler's own declarations. */
+    this.libDir = options.libDir;
     // Any value that changes when the declarations of the packages this one imports do.
     this.otherTypesId = options.otherTypesId;
     this.dir = path.join(root, stateDir);
     this.types = `${stateDir}/types`;
     this.stateFile = path.join(this.dir, "program.json");
-    const saved = existsSync(this.stateFile) ? readJson(this.stateFile) : null;
-    this.state = saved?.configKey === configKey ? saved : null;
+    this.changesFile = path.join(this.dir, "changes.json");
+    /** Files whose entries differ from the ones in `stateFile`. */
+    this.touched = new Set();
+    this.state = existsSync(this.stateFile) ? this.load() : null;
+    this.installed = this.state && new InstalledGlobals(this.state.globals);
+  }
+
+  /** The saved state, or null when it is from another config or another version of this script. */
+  load() {
+    const { names, files, ...state } = states.get(this.stateFile) ?? readJson(this.stateFile);
+    states.delete(this.stateFile);
+    if (state.configKey !== this.configKey) return null;
+    const name = (index) => names[index];
+    for (const entry of Object.values(files)) {
+      entry.refs = entry.refs.map(name);
+      entry.sees = entry.sees.map(name);
+    }
+    const later = existsSync(this.changesFile) ? readJson(this.changesFile) : null;
+    if (later?.version !== state.version) return { ...state, files };
+    for (const [file, entry] of Object.entries(later.files)) {
+      this.touched.add(file);
+      if (entry) files[file] = entry;
+      else delete files[file];
+    }
+    return { ...state, ...later, files };
+  }
+
+  /** After a small change only the entries it touched are written. */
+  save() {
+    const { files, ...state } = this.state;
+    if (state.version && this.touched.size <= FEW_CHANGES) {
+      const entries = [...this.touched].map((file) => [file, files[file] ?? null]);
+      // Only a check of the whole program changes these two.
+      const { installed: _installed, globals: _globals, ...changing } = state;
+      writeJson(this.changesFile, { ...changing, files: Object.fromEntries(entries) });
+      return;
+    }
+    const indexes = new Map();
+    const index = (name) => {
+      if (!indexes.has(name)) indexes.set(name, indexes.size);
+      return indexes.get(name);
+    };
+    const packed = Object.entries(files).map(([file, entry]) => [
+      file,
+      { ...entry, refs: entry.refs.map(index), sees: entry.sees.map(index) },
+    ]);
+    this.state.version = randomUUID();
+    this.touched.clear();
+    const version = this.state.version;
+    writeJson(this.stateFile, {
+      ...state,
+      version,
+      names: [...indexes.keys()],
+      files: Object.fromEntries(packed),
+    });
+    rmSync(this.changesFile, { force: true });
   }
 
   /** `rootNames` is any value that changes when a file is added to or removed from the repo. */
@@ -279,7 +425,7 @@ export class TypeProgram {
       paths: config.paths,
       options: { outDir: "./types", rootDir: posix(path.relative(this.dir, this.root)) },
     });
-    const result = await this.runTsgo(["-p", file], { whole: true });
+    const result = await this.runTsgo(["-p", file], { isWhole: true });
     const { errors, rest } = parseErrors(result.output);
     // It crashed, or it is about the config: nothing to build on.
     if (rest.length > 0 || (!result.ok && errors.length === 0) || !existsSync(buildInfo))
@@ -292,6 +438,7 @@ export class TypeProgram {
       otherTypesId: this.otherTypesId,
       files: {},
       installed: [],
+      globals: null,
       pending: [],
     };
     const info = readJson(buildInfo);
@@ -308,13 +455,9 @@ export class TypeProgram {
     }
     this.linkInstalls(names);
     const checked = names.filter((name, index) => !isLib(index) && !isInstalled(name));
+    this.readInstalled({ info, names, isLib });
     this.absorb({ info, names, errors, checked });
     this.expose(checked);
-    this.state.installed = names.filter((name, index) => {
-      if (isLib(index) || !isInstalled(name)) return false;
-      const text = readFileSync(path.join(this.root, name), "utf8");
-      return info.fileInfos[index].affectsGlobalScope || addsAmbientTypes(text);
-    });
     rmSync(buildInfo);
     this.save();
     return this.report();
@@ -344,6 +487,7 @@ export class TypeProgram {
       rmSync(this.locate(file), { force: true });
       rmSync(this.locate(file, { asSource: true }), { force: true });
       delete files[file];
+      this.touched.add(file);
     }
 
     const added = new Set();
@@ -385,7 +529,8 @@ export class TypeProgram {
    */
   updateDeclaration(file) {
     const entry = this.state.files[file];
-    const text = readFileSync(path.join(this.root, file), "utf8");
+    const { id, declaration } = otherDeclaration(path.join(this.root, file));
+    const { text, parts } = declaration;
     const before = entry.parts;
     const { paths } = this.state.config;
     const references = entry.refs;
@@ -398,12 +543,13 @@ export class TypeProgram {
         return target === null || names.has(moduleName(target));
       });
     if (isKnown) {
-      entry.id = this.idOf(file);
-      entry.parts = new Declaration(text).parts;
+      entry.id = id;
+      entry.parts = parts;
       entry.sees = mentionedFiles({ text, file, references, paths });
-      return { isKnown, parts: changedParts(before, entry.parts) };
+      setAsk(entry, "asks", this.installed.ask(text, declaration).add(Ask.from(entry.asks)));
+      this.touched.add(file);
     }
-    return { isKnown, parts: changedParts(before, new Declaration(text).parts) };
+    return { isKnown, parts: changedParts(before, parts) };
   }
 
   /** Adds the repo files `file` imports that the program does not have yet, and theirs. */
@@ -442,21 +588,19 @@ export class TypeProgram {
     const resolve = createResolver({ file, references: files[file].refs, paths: config.paths });
     return (specifier) => {
       const names = new Set();
-      for (const target of resolve(specifier)) {
+      for (const target of [...resolve(specifier), additionsTo(specifier)]) {
         for (const name of changes.get(target) ?? []) names.add(name);
       }
       return names;
     };
   }
 
-  /** The files that use one of the changed names. `changed` maps files to those names. */
-  affectedBy(changed) {
-    if (changed.size === 0) return [];
+  /** A function that reads a file's declaration, once. */
+  declarationReader() {
     const { files } = this.state;
-    const seenBy = reversed(files, "sees");
-    const importedBy = reversed(files, "refs");
     const declarations = new Map();
-    const declarationOf = (file) => {
+    return (file) => {
+      if (isOtherPackageType(file)) return otherDeclaration(path.join(this.root, file)).declaration;
       let declaration = declarations.get(file);
       if (!declaration) {
         const at = this.locate(file, { asSource: files[file].source });
@@ -467,7 +611,22 @@ export class TypeProgram {
       }
       return declaration;
     };
+  }
 
+  /** The files that use one of the changed names. `changed` maps files to those names. */
+  affectedBy(changed) {
+    if (changed.size === 0) return [];
+    const { files } = this.state;
+    const isEverywhere = (file, names) =>
+      files[file]?.ambient && (files[file].ambient === "file" || names.has(ALL));
+    for (const [file, names] of changed) {
+      if (isEverywhere(file, names) || names.has(AMBIENT)) return Object.keys(files);
+    }
+    const seenBy = reversed(files, "sees");
+    const declarationOf = this.declarationReader();
+    const affected = new Set();
+    /** Words and modules of global blocks whose users are in `affected`. */
+    const followed = new Set();
     const changes = new Map();
     const queue = [];
     const grow = (file, names) => {
@@ -479,22 +638,60 @@ export class TypeProgram {
       queue.push(file);
     };
     for (const [file, names] of changed) {
-      grow(file, files[file] && names.size > 0 ? declarationOf(file).spread(names) : names);
+      // A whole file is also what a deleted one counts as, which has no declaration to read.
+      const isPart = files[file] && names.size > 0 && !names.has(ALL);
+      grow(file, isPart ? declarationOf(file).spread(names) : names);
     }
-    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
-      const { ambient } = files[file] ?? {};
-      const names = changes.get(file);
-      if (ambient === "file" || (ambient && (names.has(AMBIENT) || names.has(ALL)))) {
-        return Object.keys(files);
+    /** Adds the users of the changed parts of a file's global blocks to `reached`. */
+    const followGlobals = (file, names, reached) => {
+      const own = [...names].filter((name) => name.startsWith(GLOBAL));
+      if (!names.has(AMBIENT) && own.length === 0) return;
+      const globals = declarationOf(file).globalsUsing(names);
+      for (const name of own) globals.words.add(name.slice(GLOBAL.length));
+      const isNew = (name) => !followed.has(name);
+      const words = new Set([...globals.words].filter(isNew));
+      const modules = [...globals.modules].map(additionsTo).filter(isNew);
+      for (const name of [...words, ...modules]) followed.add(name);
+      for (const module of modules) grow(module, [ALL]);
+      for (const user of this.usersOfGlobals(words, modules)) {
+        affected.add(user);
+        reached.add(user);
+        const using = declarationOf(user).spread(words);
+        if (using.size > words.size || using.has(ALL)) grow(user, using);
       }
-      for (const next of seenBy.get(file) ?? []) {
+    };
+    for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
+      const names = changes.get(file);
+      if (isEverywhere(file, names)) return Object.keys(files);
+      const reached = new Set(seenBy.get(file));
+      followGlobals(file, names, reached);
+      for (const next of reached) {
         grow(next, declarationOf(next).receive(this.changesSeenBy(next, changes)));
       }
     }
+    for (const user of this.usersOf(changes)) affected.add(user);
+    return [...affected];
+  }
 
+  /** The sources that mention one of `words`, or import from a module with changed additions. */
+  usersOfGlobals(words, modules) {
+    if (words.size + modules.length === 0) return [];
+    const either = [...words].map((word) => word.replaceAll("$", "\\$")).join("|");
+    const mention = new RegExp(`(?<![\\w$])(?:${either})(?![\\w$])`);
+    const added = (from) => new Set(modules.includes(additionsTo(from)) ? [ALL] : []);
+    return Object.keys(this.state.files).filter((file) => {
+      if (!SOURCE.test(file) || isOtherPackageType(file)) return false;
+      const text = readFileSync(path.join(this.root, file), "utf8");
+      return (words.size > 0 && mention.test(text)) || usesChanged(text, added);
+    });
+  }
+
+  /** The sources that use one of the changed names of a file they import. */
+  usersOf(changes) {
+    const importersOf = reversed(this.state.files, "refs");
     const affected = new Set();
     for (const file of changes.keys()) {
-      for (const next of importedBy.get(file) ?? []) {
+      for (const next of importersOf.get(file) ?? []) {
         if (affected.has(next) || !SOURCE.test(next) || isOtherPackageType(next)) continue;
         const text = readFileSync(path.join(this.root, next), "utf8");
         if (usesChanged(text, this.changesSeenBy(next, changes))) affected.add(next);
@@ -536,7 +733,8 @@ export class TypeProgram {
     return [...reached].filter((file) => !isOtherPackageType(file) && files[file]);
   }
 
-  async checkBatch(batch) {
+  /** Writes the config of a run that loads `batch` as source. */
+  writePart(batch, { everything }) {
     const { config, files, installed } = this.state;
     const broad = batch.filter((file) => files[file]?.broad);
     const sources = broad.length > 0 ? [...new Set([...batch, ...this.importsOf(broad)])] : batch;
@@ -544,17 +742,20 @@ export class TypeProgram {
     for (const file of sources) this.copyIn(file);
     const inTypes = (file) =>
       isInstalled(file) || isOtherPackageType(file) ? file : `${this.types}/${file}`;
+    const needed = everything ? null : this.globalsFor(sources);
     const ambient = Object.keys(files).filter(
-      (file) => files[file].ambient && !batch.includes(file),
+      (file) => files[file].ambient && !batch.includes(file) && (!needed || needed.has(file)),
     );
-    const { file, buildInfo } = this.writeConfig("part", {
+    return this.writeConfig("part", {
       paths: Object.fromEntries(
         Object.entries(config.paths).map(([name, targets]) => [name, targets.map(inTypes)]),
       ),
       // Global types first and in the order the whole program loads them. The order decides which
       // `setTimeout` wins, Node's or React Native's.
       files: [
-        ...installed.map((name) => path.join(this.root, name)),
+        ...installed
+          .filter((name) => !needed || needed.has(name))
+          .map((name) => path.join(this.root, name)),
         ...ambient.map((name) => this.locate(name, { asSource: files[name].source })),
         ...batch
           .filter((name) => SOURCE.test(name))
@@ -569,11 +770,16 @@ export class TypeProgram {
         types: [],
       },
     });
+  }
+
+  /** One run; `names` are the files it loaded and `back` gives a loaded file's name in the repo. */
+  async runPart(batch, everything) {
+    const { files } = this.state;
+    const { file, buildInfo } = this.writePart(batch, { everything });
     rmSync(path.join(this.dir, "emit"), { recursive: true, force: true });
-    const result = await this.runTsgo(["-p", file], { whole: false });
+    const result = await this.runTsgo(["-p", file], { isSmall: batch.length <= SMALL_BATCH });
     const { errors, rest } = parseErrors(result.output);
     if (rest.length > 0 || (!result.ok && errors.length === 0) || !existsSync(buildInfo)) {
-      this.cleanUp();
       return { failure: { ok: false, output: result.output } };
     }
     const sourceOf = new Map(Object.keys(files).map((name) => [declarationName(name), name]));
@@ -586,6 +792,23 @@ export class TypeProgram {
     };
     const info = readJson(buildInfo);
     const names = info.fileNames.map((name) => back(path.resolve(this.dir, name)));
+    if (!everything && (errors.length > 0 || this.lacksGlobals({ info, names, batch }))) {
+      this.cleanUp();
+      return this.runPart(batch, true);
+    }
+    return { info, names, errors, back };
+  }
+
+  async checkBatch(batch) {
+    const { config, files } = this.state;
+    const { failure, info, names, errors, back } = await this.runPart(
+      batch,
+      this.isBigOrFailing(batch),
+    );
+    if (failure) {
+      this.cleanUp();
+      return { failure };
+    }
     if (config.reportsDeclarationErrors) {
       // A type can be too long to write out when it is made from other declarations, and not when it
       // is made from their sources. Only the second kind is an error.
@@ -593,7 +816,10 @@ export class TypeProgram {
       const retry = inexact.filter(
         (name) => files[name] && !files[name].broad && batch.includes(name),
       );
-      for (const name of retry) files[name].broad = true;
+      for (const name of retry) {
+        files[name].broad = true;
+        this.touched.add(name);
+      }
       if (retry.length > 0) {
         this.cleanUp();
         return this.checkBatch(batch);
@@ -615,13 +841,137 @@ export class TypeProgram {
     const checked = [...new Set([...batch, ...found])];
     const reshaped = this.absorb({ info, names, errors, checked });
     this.cleanUp();
-    const failing = batch.filter((name) => files[name].errors);
+    const failing = batch.filter((name) => files[name].errors?.some((it) => it.includes(PRIVATE)));
     if (this.expose(batch) + this.expose(failing, { loose: true }) === 0) return { reshaped };
     const again = await this.checkBatch(batch);
     for (const [name, parts] of again.reshaped ?? []) {
       reshaped.set(name, new Set([...parts, ...(reshaped.get(name) ?? [])]));
     }
     return { failure: again.failure, reshaped };
+  }
+
+  /** The files with `words` that a text has a word of. */
+  globalsIn(text) {
+    if (!this.globals) {
+      this.globals = new Map();
+      for (const [file, { words }] of Object.entries(this.state.files)) {
+        for (const word of words ?? []) {
+          this.globals.set(word, [...(this.globals.get(word) ?? []), file]);
+        }
+      }
+    }
+    return new Set(wordsIn(text, this.globals).flatMap((word) => this.globals.get(word)));
+  }
+
+  /** Runs that load all global types: many files need most, and an error means a second run. */
+  isBigOrFailing(batch) {
+    return batch.length > SMALL_BATCH || batch.some((file) => this.state.files[file]?.errors);
+  }
+
+  /**
+   * The files with global types that a run of `sources` needs, installed ones and this program's.
+   * `importsOf(source)` is what a source imports and what the packages among that ask for.
+   */
+  globalsFor(sources, importsOf = (source) => this.state.files[source]) {
+    const { files } = this.state;
+    const entries = Object.entries(files);
+    const extending = entries.filter(([, entry]) => entry.extends);
+    const needed = new Set(
+      entries.filter(([, it]) => it.ambient && !it.words && !it.extends).map(([file]) => file),
+    );
+    const loads = new Set(needed);
+    const asks = [];
+    for (const source of sources) {
+      if (!SOURCE.test(source) || isOtherPackageType(source)) continue;
+      const text = readFileSync(path.join(this.root, source), "utf8");
+      const { refs = [], brings } = importsOf(source) ?? {};
+      asks.push(this.installed.ask(text), Ask.from(brings));
+      for (const file of refs) loads.add(file);
+      for (const file of this.globalsIn(text)) needed.add(file);
+    }
+    // A source loads what it imports, not what its declaration mentions.
+    const others = Object.fromEntries(entries.filter(([file]) => !sources.includes(file)));
+    let chosen;
+    for (let before = -1; before !== needed.size; ) {
+      before = needed.size;
+      followDeclarations(others, { needed, loads });
+      for (const file of loads) asks.push(Ask.from(others[file]?.asks));
+      chosen = this.installed.choose(asks);
+      const isLoaded = (name) => this.installed.hasPackage(chosen.total, name);
+      for (const [file, entry] of extending) if (entry.extends.some(isLoaded)) needed.add(file);
+    }
+    if (chosen.total.isUnknown) for (const file of this.state.installed) needed.add(file);
+    for (const file of chosen.files) needed.add(file);
+    return needed;
+  }
+
+  /** Whether the files a run turned out to load use global types it did not have. */
+  lacksGlobals({ info, names, batch }) {
+    const { files } = this.state;
+    const loaded = new Set(names);
+    const refsOf = referencesOf({ info, names });
+    const needed = this.globalsFor(batch, (source) => {
+      const refs = refsOf(source);
+      const text = readFileSync(path.join(this.root, source), "utf8");
+      return {
+        refs: refs.filter((name) => !isInstalled(name)),
+        brings: `${this.installed.askOfImports(importedBy(text, refs.filter(isInstalled)))}`,
+      };
+    });
+    return [...needed].some((file) => !loaded.has(file) && (isInstalled(file) || files[file]));
+  }
+
+  /** Learns what the installed files with global types declare, and who asks for them. */
+  readInstalled({ info, names, isLib }) {
+    const { state } = this;
+    const texts = new Map();
+    const read = (name) => {
+      let text = texts.get(name);
+      if (text === undefined) {
+        text = readFileSync(path.join(this.root, name), "utf8");
+        texts.set(name, text);
+      }
+      return text;
+    };
+    const refsOf = referencesOf({ info, names });
+    state.installed = names.filter(
+      (name, index) =>
+        !isLib(index) &&
+        isInstalled(name) &&
+        (info.fileInfos[index].affectsGlobalScope || addsAmbientTypes(read(name))),
+    );
+    const own = names.filter((name, index) => !isLib(index) && !isInstalled(name));
+    this.installed = InstalledGlobals.build({
+      roots: state.installed,
+      read,
+      references: (name) => refsOf(name).filter(isInstalled),
+      direct: [...new Set(own.flatMap(refsOf).filter(isInstalled))],
+      libs: names
+        .filter((name, index) => isLib(index))
+        .map((name) => path.join(this.libDir, path.basename(name)))
+        .filter(existsSync)
+        .map((file) => readFileSync(file, "utf8")),
+      targets: own.flatMap((name) =>
+        SOURCE.test(name) ? (packagesAddedTo(read(name)) ?? []) : [],
+      ),
+    });
+    state.globals = this.installed.saved;
+  }
+
+  /** Fills in `needs`: for `checked`, or for all files when `words` changed. */
+  updateNeeds(checked) {
+    const { files } = this.state;
+    for (const file of checked) {
+      const entry = files[file];
+      // Another package was checked without this one's globals.
+      if (!SOURCE.test(file) || isOtherPackageType(file)) continue;
+      const text = readFileSync(this.locate(file, { asSource: entry.source }), "utf8");
+      const needs = [...this.globalsIn(text)].filter((name) => name !== file);
+      if (needs.join("\n") === (entry.needs ?? []).join("\n")) continue;
+      if (needs.length > 0) entry.needs = needs;
+      else delete entry.needs;
+      this.touched.add(file);
+    }
   }
 
   /** Loads the classes whose private members `users` read from source from now on. */
@@ -637,59 +987,78 @@ export class TypeProgram {
       for (const file of this.importsOf([user])) {
         const { hides, ...entry } = files[file];
         if (!hides?.some((hidden) => used.has(hidden))) continue;
-        const described = this.describe(file, { refs: entry.refs, isExact: true, exposed: true });
+        const described = this.describe(file, {
+          refs: entry.refs,
+          brings: entry.brings,
+          isExact: true,
+          exposed: true,
+        });
         files[file] = { ...entry, ...described };
+        this.touched.add(file);
+        this.updateNeeds([file]);
         exposed += 1;
       }
     }
     return exposed;
   }
 
+  errorsByFile(errors, inexact) {
+    const errorsOf = new Map();
+    for (const { file, at, code, text } of errors) {
+      const name = path.posix.join(this.packageDir, file);
+      // The package's own check writes no declarations, so it does not report these.
+      if (!this.state.config.reportsDeclarationErrors && inexact.get(name)?.has(code)) continue;
+      errorsOf.set(name, [
+        ...(errorsOf.get(name) ?? []),
+        `${file}(${at}): error TS${code}: ${text}`,
+      ]);
+    }
+    return errorsOf;
+  }
+
   /** Records what a run said about `checked`; returns the names that changed, per file. */
   absorb({ info, names, errors, checked }) {
-    const { files, config } = this.state;
+    const { files } = this.state;
     const index = new Map(names.map((name, position) => [name, position]));
-    const refsOf = new Map((info.referencedMap ?? []).map(([id, list]) => [names[id - 1], list]));
+    const refsOf = referencesOf({ info, names });
     const inexact = new Map(
       (info.emitDiagnosticsPerFile ?? []).map(([id, list]) => [
         names[id - 1],
         new Set(list.map(({ code }) => String(code))),
       ]),
     );
-    const errorsOf = new Map();
-    for (const { file, at, code, text } of errors) {
-      const name = path.posix.join(this.packageDir, file);
-      // The package's own check writes no declarations, so it does not report these.
-      if (!config.reportsDeclarationErrors && inexact.get(name)?.has(code)) continue;
-      errorsOf.set(name, [
-        ...(errorsOf.get(name) ?? []),
-        `${file}(${at}): error TS${code}: ${text}`,
-      ]);
-    }
+    const errorsOf = this.errorsByFile(errors, inexact);
     const reshaped = new Map();
+    const wordsOf = () => JSON.stringify(checked.map((file) => files[file]?.words));
+    const wordsBefore = wordsOf();
     for (const file of checked) {
       const previous = files[file];
-      const refs = (info.fileIdsList?.[refsOf.get(file) - 1] ?? [])
-        .map((id) => names[id - 1])
-        .filter((name) => !isInstalled(name));
+      const refs = refsOf(file);
       const entry = this.describe(file, {
-        refs: [...new Set(refs)],
+        refs: refs.filter((name) => !isInstalled(name)),
+        packages: refs.filter(isInstalled),
         isExact: !inexact.has(file),
         isGlobal: info.fileInfos[index.get(file)]?.affectsGlobalScope === true,
         exposed: previous?.exposed,
       });
       if (errorsOf.has(file)) entry.errors = errorsOf.get(file);
       files[file] = entry;
+      this.touched.add(file);
       if (previous?.broad) entry.broad = true;
-      const parts = changedParts(previous?.parts, entry.parts);
-      if (previous?.ambient !== entry.ambient) parts.add(ALL).add(AMBIENT);
-      if (parts.size > 0) reshaped.set(file, parts);
+      const changed = changedNames(previous, entry);
+      if (changed.size > 0) reshaped.set(file, changed);
     }
+    const isSame = wordsOf() === wordsBefore;
+    if (!isSame) this.globals = null;
+    this.updateNeeds(isSame ? checked : Object.keys(files));
     return reshaped;
   }
 
-  /** A file's entry in the state, from the declaration a run just wrote. */
-  describe(file, { refs, isExact, isGlobal, exposed }) {
+  /**
+   * A file's entry in the state, from the declaration a run just wrote. `packages` are the installed
+   * files it refers to; without them, `brings` is what those ask for.
+   */
+  describe(file, { refs, packages, brings, isExact, isGlobal, exposed }) {
     const declaration = this.locate(file);
     const usesSource = exposed || !isExact || (SOURCE.test(file) && !existsSync(declaration));
     let text = readFileSync(usesSource ? path.join(this.root, file) : declaration, "utf8");
@@ -701,15 +1070,16 @@ export class TypeProgram {
       text = marked.text;
       writeFileSync(declaration, text);
     }
+    const declared = isText ? this.declarationIn(file, text) : null;
     const entry = {
       id: this.idOf(file),
-      parts: isText ? new Declaration(text).parts : { [ALL]: sha1(text) },
+      parts: declared?.parts ?? { [ALL]: sha1(text) },
       refs,
       sees: usesSource ? refs : mentionedFiles({ text, file, references: refs, paths }),
+      ...globalsOf({ text, declared, isOwn, isGlobal }),
     };
-    if (isGlobal && !isModule(text)) entry.ambient = "file";
-    else if (addsAmbientTypes(text)) entry.ambient = "block";
     if (marked.hides.length > 0) entry.hides = marked.hides;
+    if (SOURCE.test(file)) this.describeAsks(entry, file, { text, declared, packages, brings });
     if (exposed) entry.exposed = true;
     if (usesSource) {
       entry.source = true;
@@ -717,6 +1087,26 @@ export class TypeProgram {
       rmSync(declaration, { force: true });
     }
     return entry;
+  }
+
+  /** Fills in `asks` and `brings`; `text` is what other files' checks load of it. */
+  describeAsks(entry, file, { text, declared, packages, brings }) {
+    const { installed } = this;
+    const asks = installed.ask(text, declared ?? {});
+    if (packages) {
+      const source = readFileSync(path.join(this.root, file), "utf8");
+      setAsk(entry, "brings", installed.askOfImports(importedBy(source, packages)));
+      asks.add(installed.askOfImports(importedBy(text, packages)));
+    } else {
+      setAsk(entry, "brings", Ask.from(brings));
+      asks.add(Ask.from(brings));
+    }
+    setAsk(entry, "asks", asks);
+  }
+
+  declarationIn(file, text) {
+    if (isOtherPackageType(file)) return otherDeclaration(this.locate(file)).declaration;
+    return new Declaration(text);
   }
 
   copyIn(file) {
@@ -756,10 +1146,6 @@ export class TypeProgram {
       rmSync(this.locate(file, { asSource: true }), { force: true });
     }
     rmSync(list);
-  }
-
-  save() {
-    writeJson(this.stateFile, this.state);
   }
 
   report() {

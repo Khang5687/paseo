@@ -11,45 +11,201 @@ import { createHash } from "node:crypto";
 export const ALL = "*";
 /** The name of `declare global` and `declare module "x"` blocks. */
 export const AMBIENT = "*ambient";
+/** In front of a word whose `declare global` block changed. */
+export const GLOBAL = "*global ";
 
 const STATEMENT =
   /^(?:export|declare|import|type|interface|abstract|class|function|const|let|var|enum|namespace|module)\b/;
-const LEADING_COMMENTS = /^(?:\s*\/\*[\s\S]*?\*\/|\s*\/\/[^\n]*\n)*\s*/;
+/** Comments on lines of their own; they are never part of a type. */
+const COMMENT_LINES = /^[ \t]*(?:\/\*(?:(?!\*\/)[\s\S])*\*\/[ \t]*|\/\/[^\n]*)(?:\n|$)/gm;
 const NAMED =
   /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:const\s+enum|async\s+function|type|interface|class|function|enum|namespace|module)\s+([\w$]+)/;
 const VARIABLE = /^(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+/;
 const WORDS = /[\w$]+/g;
+const COMMENT_OR_STRING =
+  /("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g;
+/** A variable's name, at the place the search starts. */
+const NAME_AT = /\s*([\w$]+)\s*[:=]/y;
+const GLOBAL_NAME =
+  /^ {4}(?:abstract\s+)?(?:interface|type|class|enum|namespace|function|const|let|var)\s+([\w$]+)/;
+const GLOBAL_MEMBER = /^ {8}(?:readonly\s+)?["']?([\w$]+)["']?\??\s*[:(<]/;
 const INLINE_IMPORT = /\bimport\(\s*["']([^"']+)["']\s*(?:,[^)]*)?\)(?:\s*\.\s*([\w$]+))?/g;
 /** Every way a file names a module. */
 const SPECIFIERS = /(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)["']([^"'\n]+)["']/g;
 
 export const specifiersIn = (text) => [...text.matchAll(SPECIFIERS)].map((match) => match[2]);
 
+export const withoutComments = (text) =>
+  text.replace(COMMENT_OR_STRING, (match, quoted) => quoted ?? " ");
+
+export const allWordsIn = (text) => new Set(withoutComments(text).match(WORDS));
+
 /** Cuts a declaration file at the lines a statement starts on; null for any other layout. */
 function splitStatements(text) {
   const blocks = [];
-  let block = [];
-  let hasStatement = false;
-  for (const line of text.split("\n")) {
-    const starts = STATEMENT.test(line);
-    if (hasStatement && (starts || /^\/[*/]/.test(line))) {
-      blocks.push(block.join("\n"));
-      block = [];
-      hasStatement = false;
-    }
-    if (
-      !starts &&
-      !hasStatement &&
-      !/^\s*(?:$|\/\/|\/\*|\*)/.test(line) &&
-      !/\*\/\s*$/.test(line)
-    ) {
-      return null;
-    }
-    hasStatement ||= starts;
-    block.push(line);
+  for (const line of text.replace(COMMENT_LINES, "").split("\n")) {
+    if (STATEMENT.test(line)) blocks.push([line]);
+    else if (blocks.length > 0) blocks.at(-1).push(line);
+    else if (line.trim() !== "") return null;
   }
-  if (hasStatement) blocks.push(block.join("\n"));
-  return blocks.map((lines) => lines.replace(LEADING_COMMENTS, "").trimEnd());
+  return blocks.map((lines) => lines.join("\n").trimEnd());
+}
+
+/** `import("package/part")` as [the start, the package]. */
+const PACKAGE_PART = /(\bimport\(["'])((?:@[^/"']+\/)?[^./"'@][^/"']*)\/[^"']+/g;
+
+const OPEN = 1;
+const CLOSE = 2;
+const END = 3;
+const PREFIX = 4;
+const BAR = 5;
+const QUESTION = 6;
+const TEXT = 7;
+/** What a character means in a type, by its code. */
+const MEANING = new Uint8Array(128);
+for (const [characters, meaning] of [
+  ["([{<", OPEN],
+  [")]}>", CLOSE],
+  [";,", END],
+  [":=", PREFIX],
+  ["|", BAR],
+  ["?", QUESTION],
+  ["\"'`/", TEXT],
+]) {
+  for (const character of characters) MEANING[character.charCodeAt(0)] = meaning;
+}
+
+/** The last character of the quoted text or comment that starts at `at`. */
+function endOfText(text, at) {
+  if (text[at] === "/") {
+    if (text[at + 1] !== "*") return at;
+    const end = text.indexOf("*/", at + 2);
+    return end === -1 ? text.length : end + 1;
+  }
+  let end = at + 1;
+  while (end < text.length && text[end] !== text[at]) end += text[end] === "\\" ? 2 : 1;
+  return end;
+}
+
+/** Puts the members of every union in one fixed order, in one pass over the text. */
+class UnionSorter {
+  /** `[start, end, new text]` of the unions that moved; none is inside another. */
+  edits = [];
+  stack = [];
+
+  constructor(text) {
+    this.text = text;
+    this.open(0);
+  }
+
+  open(start) {
+    this.part = { start, bars: null, isPlain: true, firstEdit: this.edits.length };
+    this.stack.push(this.part);
+  }
+
+  /** `:`, `=` and `=>` come before a union; a later one means this is no plain union. */
+  startAfter(at) {
+    if (this.part.bars) {
+      this.part.isPlain = false;
+      return;
+    }
+    this.part.start = at + 1;
+    this.part.firstEdit = this.edits.length;
+  }
+
+  member(start, end) {
+    let result = "";
+    let at = start;
+    for (let index = this.part.firstEdit; index < this.edits.length; index += 1) {
+      const [from, to, text] = this.edits[index];
+      if (from < start || to > end) continue;
+      result += this.text.slice(at, from) + text;
+      at = to;
+    }
+    return (result + this.text.slice(at, end)).trim();
+  }
+
+  /** At the `;`, `,` or bracket after a type. */
+  finish(end) {
+    const { start, bars, isPlain, firstEdit } = this.part;
+    if (bars && isPlain) {
+      const members = [...bars, end].map((bar, index) =>
+        this.member(index === 0 ? start : bars[index - 1] + 1, bar),
+      );
+      const sorted = members.toSorted();
+      if (sorted.some((member, index) => member !== members[index])) {
+        this.edits.length = firstEdit;
+        this.edits.push([start, end, ` ${sorted.join(" | ")}`]);
+      }
+    }
+    this.part.start = end + 1;
+    this.part.bars = null;
+    this.part.isPlain = true;
+    this.part.firstEdit = this.edits.length;
+  }
+
+  close(at) {
+    this.finish(at);
+    this.stack.pop();
+    this.part = this.stack.at(-1);
+  }
+
+  /** Takes the character at `at`; returns the last one it covers. */
+  take(at) {
+    const { text } = this;
+    switch (MEANING[text.charCodeAt(at)]) {
+      case OPEN:
+        this.open(at + 1);
+        break;
+      case CLOSE:
+        this.close(at);
+        break;
+      case END:
+        this.finish(at);
+        break;
+      case PREFIX:
+        if (text[at + 1] === ">") at += 1;
+        this.startAfter(at);
+        break;
+      case BAR:
+        if (this.part.bars) this.part.bars.push(at);
+        else this.part.bars = [at];
+        break;
+      case QUESTION:
+        // `A ? B : C`, not `a?: X`.
+        if (/\s/.test(text[at - 1])) this.part.isPlain = false;
+        break;
+      default:
+        return endOfText(text, at);
+    }
+    return at;
+  }
+}
+
+/**
+ * The same text for the same type. tsgo writes a union in the order it met the members in, and an
+ * inferred import through whichever part of a package the program had loaded, so both depend on
+ * which files it was given.
+ */
+export function normalForm(statement) {
+  const text = statement.replace(PACKAGE_PART, "$1$2");
+  if (!text.includes("|")) return text;
+  const sorter = new UnionSorter(text);
+  for (let at = 0; at < text.length; at += 1) {
+    const code = text.charCodeAt(at);
+    if (code > 127 || MEANING[code] === 0) continue;
+    at = sorter.take(at);
+    if (!sorter.part) return text;
+  }
+  if (sorter.stack.length > 1) return text;
+  sorter.finish(text.length);
+  let result = "";
+  let from = 0;
+  for (const [start, end, sorted] of sorter.edits) {
+    result += text.slice(from, start) + sorted;
+    from = end;
+  }
+  return result + text.slice(from);
 }
 
 /** `{ a, b as c }`, `d`, `* as e` as [exported name, local name] pairs; null when unclear. */
@@ -74,22 +230,25 @@ function parseClause(clause) {
   return pairs;
 }
 
-/** The names of `const a: X, b: Y;`: words followed by a colon outside all brackets. */
+/** The names of `const a: X, b: Y;`; none when one of them is something else, like `{ a }: X`. */
 function variableNames(statement) {
   const names = [];
   let depth = 0;
-  const tokens = statement
-    .replace(VARIABLE, "")
-    .matchAll(
-      /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|=>|[([{<]|[)\]}>]|([\w$]+)\s*(?=[:=](?!>))/g,
-    );
-  for (const [token, name] of tokens) {
-    if (name !== undefined) {
-      if (depth === 0) names.push(name);
-    } else if ("([{<".includes(token)) depth += 1;
-    else if (")]}>".includes(token)) depth -= 1;
+  const addName = (at) => {
+    NAME_AT.lastIndex = at;
+    names.push(NAME_AT.exec(statement)?.[1]);
+  };
+  const start = VARIABLE.exec(statement)[0].length;
+  addName(start);
+  for (let at = start; at < statement.length; at += 1) {
+    const code = statement.charCodeAt(at);
+    const meaning = code > 127 ? 0 : MEANING[code];
+    if (meaning === OPEN) depth += 1;
+    else if (meaning === CLOSE && statement[at - 1] !== "=") depth -= 1;
+    else if (meaning === TEXT) at = endOfText(statement, at);
+    else if (depth === 0 && statement[at] === ",") addName(at + 1);
   }
-  return names;
+  return names.includes(undefined) ? [] : names;
 }
 
 function parseStatement(text) {
@@ -128,6 +287,32 @@ function parseStatement(text) {
   return names.length > 0 ? { names } : null;
 }
 
+/**
+ * What a `declare global` block declares, and the members of its interfaces. Nothing in it can be
+ * reached without one of those, except through `Window`, which is in too many places to tell a
+ * thing. Null when a line is something else. tsgo indents each level by four spaces.
+ */
+function declaredWords(text) {
+  const words = [];
+  for (const line of text.split("\n").slice(1)) {
+    if (!/^(?: {4}){1,2}[^\s}]/.test(line)) continue;
+    const word = line[4] === " " ? GLOBAL_MEMBER.exec(line)?.[1] : GLOBAL_NAME.exec(line)?.[1];
+    if (word === undefined) return null;
+    if (word !== "Window") words.push(word);
+  }
+  return words;
+}
+
+/** Which keys of `words` the text has. In a long text it is faster to look for each word. */
+export function wordsIn(text, words) {
+  if (text.length < 1000 * words.size) {
+    return [...new Set(text.match(WORDS))].filter((word) => words.has(word));
+  }
+  return [...words.keys()].filter((word) =>
+    new RegExp(`(?<![\\w$])${word.replaceAll("$", "\\$")}(?![\\w$])`).test(text),
+  );
+}
+
 const hits = (changed, name) =>
   changed.size > 0 && (name === ALL || changed.has(ALL) || changed.has(name));
 
@@ -143,8 +328,18 @@ export class Declaration {
     this.statements = statements?.every(Boolean) ? statements : null;
   }
 
+  get allWords() {
+    this.wordSet ??= allWordsIn(this.text);
+    return this.wordSet;
+  }
+
   /** `{ name: hash }`, to tell later which names changed. */
   get parts() {
+    this.partIds ??= this.hashParts();
+    return this.partIds;
+  }
+
+  hashParts() {
     const hash = (text) => createHash("sha1").update(text).digest("base64url").slice(0, 12);
     if (!this.statements) return { [ALL]: hash(this.text) };
     const texts = new Map();
@@ -161,9 +356,9 @@ export class Declaration {
     }
     return Object.fromEntries(
       [...texts].map(([name, text]) => {
-        const origins = new Set();
-        for (const word of text.match(WORDS)) if (imports.has(word)) origins.add(imports.get(word));
-        return [name, hash([text, ...origins].join("\0"))];
+        const origins = wordsIn(text, imports).map((word) => imports.get(word));
+        const all = [...text.split("\0").map(normalForm), ...[...new Set(origins)].sort()];
+        return [name, hash(all.join("\0"))];
       }),
     );
   }
@@ -191,12 +386,38 @@ export class Declaration {
     return reached;
   }
 
+  /**
+   * Every word its `declare global` blocks declare. A file with none of them cannot tell whether
+   * the blocks are there. Null when that is not so: they add to a module or accept any name.
+   */
+  get globalWords() {
+    if (!this.statements) return null;
+    const blocks = this.statements.filter(({ names }) => names[0] === AMBIENT);
+    const words = blocks.map(({ text }) =>
+      /^declare\s+global\b/.test(text) ? declaredWords(text) : null,
+    );
+    return words.includes(null) ? null : [...new Set(words.flat())];
+  }
+
+  /**
+   * What the `declare global` and `declare module "x"` blocks that use a changed name declare: the
+   * words that lead to it, and the modules it is part of.
+   */
+  globalsUsing(changed) {
+    const words = new Set();
+    const modules = new Set();
+    for (const { names, text } of this.statements ?? []) {
+      if (names[0] !== AMBIENT || !text.match(WORDS).some((word) => changed.has(word))) continue;
+      const module = /^declare\s+module\s+["']([^"']+)["']/.exec(text);
+      if (module) modules.add(module[1]);
+      else for (const word of declaredWords(text) ?? text.match(WORDS)) words.add(word);
+    }
+    return { words, modules };
+  }
+
   /** The names that change when other files do; `changesOf(specifier)` is what changed there. */
   receive(changesOf) {
-    if (!this.statements) {
-      const isReached = specifiersIn(this.text).some((from) => changesOf(from).size > 0);
-      return new Set(isReached ? [ALL] : []);
-    }
+    if (!this.statements) return new Set(usesChanged(this.text, changesOf) ? [ALL] : []);
     const seeds = new Set();
     for (const { imports, exports, star, from, text, names } of this.statements) {
       if (from !== undefined) {
@@ -228,6 +449,8 @@ export function changedParts(before = {}, after = {}) {
   return changed;
 }
 
+export const PRIVATE = "private, unknown to the quick check";
+
 /**
  * A declaration drops the type of a private member, which makes `Class["member"]` an `any` that
  * hides errors. This gives those members a type nothing accepts, so that such a use is an error
@@ -245,7 +468,7 @@ export function markPrivates(text) {
       );
     if (!member) return line;
     hides.push(`${className}.${member[1]}`);
-    return line.replace(/;$/, ': { "private, unknown to the quick check": never };');
+    return line.replace(/;$/, `: { "${PRIVATE}": never };`);
   });
   return { text: lines.join("\n"), hides };
 }
@@ -277,8 +500,11 @@ export function usesChanged(text, changesOf) {
     const changed = changesOf(specifier);
     if (changed.size === 0) continue;
     if (!kind.startsWith("from")) {
-      // `import "x"` takes no names; `import("x")` and `require("x")` can use any.
-      if (kind.includes("(")) return true;
+      // `import "x"` takes no names, the type `import("x").Name` one; other forms can use any.
+      if (!kind.includes("(")) continue;
+      const rest = text.slice(match.index + match[0].length, match.index + match[0].length + 200);
+      const name = /^\s*\)\s*\.\s*(?!(?:then|catch|finally)\b)([\w$]+)/.exec(rest)?.[1];
+      if (hits(changed, name ?? ALL)) return true;
       continue;
     }
     const start = Math.max(

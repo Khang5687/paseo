@@ -26,11 +26,12 @@
 // can copy it to a new worktree). Deleting it is always safe.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
-import { contentId, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
+import { contentId, readAhead, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const STATE_DIR = ".dev/typecheck";
@@ -45,6 +46,8 @@ const SHARED_INPUTS = [
 // Two checkers beat the default four on a busy 12-core machine (36 s against 45 s for a cold app
 // check) and use 1.2 GB less, because each checker holds its own copy of the types.
 const CHECKERS = "2";
+// Go's memory cleanup is a third of a small run, which ends long before it needs the memory back.
+const NO_CLEANUP = { GOGC: "off", GOMEMLIMIT: "2GiB" };
 // Packages whose first check passes 2 GB.
 const BIG = new Set(["packages/app", "packages/server"]);
 
@@ -55,6 +58,7 @@ const GENERATOR_ENTRIES = {
 };
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+const programDir = (pkg, config) => `${pkg.dir}/${STATE_DIR}/${path.basename(config, ".json")}`;
 
 /**
  * The typecheck of one package as steps: `{ config }` for a tsgo run, `{ command }` for anything
@@ -150,6 +154,25 @@ async function visibleFiles(root) {
   return files;
 }
 
+/** Reads the saved programs, the biggest first, for as long as git takes to list the files. */
+async function readStatesUntil(listing, root, packages) {
+  let isListed = false;
+  const stop = () => (isListed = true);
+  listing.then(stop, stop);
+  const states = packages
+    .flatMap((pkg) => pkg.steps.map(({ config }) => config && programDir(pkg, config)))
+    .filter(Boolean)
+    .map((dir) => path.join(root, dir, "program.json"))
+    .map((file) => ({ file, size: statSync(file, { throwIfNoEntry: false })?.size ?? 0 }))
+    .filter(({ size }) => size > 0)
+    .sort((a, b) => b.size - a.size);
+  for (const { file } of states) {
+    await setImmediate();
+    if (isListed) return;
+    readAhead(file);
+  }
+}
+
 /**
  * What decides whether a check must run again besides the package's own files: `prefixes`, the
  * folders it read or globs elsewhere in the repo (a new file there can join the program), and
@@ -184,6 +207,16 @@ class Checker {
     this.force = force;
     this.light = light;
     this.files = files;
+    /** The same files by folder: `packages/app/`, `docs/`, or the name of a file in the root. */
+    this.folders = new Map();
+    for (const [file, id] of files) {
+      const depth = file.startsWith("packages/") ? "packages/".length : 0;
+      const folder = file.slice(0, file.indexOf("/", depth) + 1) || file;
+      const list = this.folders.get(folder);
+      if (list) list.push([file, id]);
+      else this.folders.set(folder, [[file, id]]);
+    }
+    this.folderIds = new Map();
     this.fileNames = createHash("sha1")
       .update([...this.files.keys()].join("\0"))
       .digest("hex");
@@ -192,8 +225,8 @@ class Checker {
     const native = `node_modules/@typescript/native-preview-${process.platform}-${process.arch}`;
     this.tsgo = [path.join(root, native, "lib/tsgo"), path.join(this.bin, "tsgo")].find(existsSync);
     // A worktree of a branch without this script is checked with another checkout's.
-    this.scriptId = ["fork-typecheck.mjs", "fork-typecheck-program.mjs", "fork-typecheck-names.mjs"]
-      .map((name) => contentId(path.join(import.meta.dirname, name)))
+    this.scriptId = ["", "-program", "-names", "-globals"]
+      .map((part) => contentId(path.join(import.meta.dirname, `fork-typecheck${part}.mjs`)))
       .join();
   }
 
@@ -201,14 +234,25 @@ class Checker {
     return path.join(this.root, pkg.dir, STATE_DIR, ...rest);
   }
 
+  /** One id for a file, or for everything in a folder, whose name ends with a slash. */
+  idOf(input) {
+    if (!input.endsWith("/")) return this.files.get(input);
+    let id = this.folderIds.get(input);
+    if (id === undefined) {
+      const inside = [...this.folders]
+        .filter(([folder]) => folder.startsWith(input) || input.startsWith(folder))
+        .flatMap(([, files]) => files.filter(([file]) => file.startsWith(input)));
+      id = createHash("sha1").update(inside.flat().join("\0")).digest("hex");
+      this.folderIds.set(input, id);
+    }
+    return id;
+  }
+
   /** Everything the package's last check read, as one hash. */
   inputKey(pkg, { prefixes, files }) {
     const hash = createHash("sha256").update(this.scriptId);
-    const owned = [...SHARED_INPUTS, `${pkg.dir}/`, ...prefixes];
-    for (const [file, id] of this.files) {
-      if (owned.some((input) => (input.endsWith("/") ? file.startsWith(input) : file === input))) {
-        hash.update(`${file}\0${id}\0`);
-      }
+    for (const input of [...SHARED_INPUTS, `${pkg.dir}/`, ...prefixes]) {
+      hash.update(`${input}\0${this.idOf(input)}\0`);
     }
     for (const file of files) hash.update(`${file}\0${contentId(path.join(this.root, file))}\0`);
     for (const dep of pkg.deps) hash.update(`${dep.dir}\0${dep.typesId}\0`);
@@ -218,11 +262,8 @@ class Checker {
   /** What a generator read and wrote, as one hash. */
   generatorKey(pkg, files) {
     const hash = createHash("sha256");
-    const owned = [...SHARED_INPUTS, `${pkg.dir}/scripts/`, `${pkg.dir}/package.json`];
-    for (const [file, id] of this.files) {
-      if (owned.some((input) => (input.endsWith("/") ? file.startsWith(input) : file === input))) {
-        hash.update(`${file}\0${id}\0`);
-      }
+    for (const input of [...SHARED_INPUTS, `${pkg.dir}/scripts/`, `${pkg.dir}/package.json`]) {
+      hash.update(`${input}\0${this.idOf(input)}\0`);
     }
     for (const file of files) {
       hash.update(`${file}\0${this.files.get(file) ?? contentId(path.join(this.root, file))}\0`);
@@ -238,25 +279,24 @@ class Checker {
       for (const [specifier, file] of Object.entries(dep.typePaths)) otherPaths[specifier] = [file];
     }
     const settings = createHash("sha1").update(this.scriptId).update(JSON.stringify(otherPaths));
-    for (const [file, id] of this.files) {
-      const isSetting =
-        SHARED_INPUTS.some((input) =>
-          input.endsWith("/") ? file.startsWith(input) : file === input,
-        ) ||
-        (path.posix.dirname(file) === pkg.dir &&
-          /^(package|tsconfig.*)\.json$/.test(path.basename(file)));
-      if (isSetting) settings.update(`${file}\0${id}\0`);
+    for (const input of SHARED_INPUTS) settings.update(`${input}\0${this.idOf(input)}\0`);
+    for (const [file, id] of this.folders.get(`${pkg.dir}/`) ?? this.files) {
+      if (path.posix.dirname(file) !== pkg.dir) continue;
+      if (/^(package|tsconfig.*)\.json$/.test(path.basename(file))) {
+        settings.update(`${file}\0${id}\0`);
+      }
     }
     return new TypeProgram({
       root: this.root,
       packageDir: pkg.dir,
       config,
-      stateDir: `${pkg.dir}/${STATE_DIR}/${path.basename(config, ".json")}`,
+      stateDir: programDir(pkg, config),
       otherPaths,
       otherTypesId: [...pkg.deps].map((dep) => dep.typesId).join(),
       configKey: settings.digest("hex"),
       idOf: (file) => this.files.get(file) ?? contentId(path.join(this.root, file)),
       runTsgo: (args, options) => this.runTsgo(pkg, args, options),
+      libDir: path.dirname(this.tsgo),
       showTsgoConfig: (file) => {
         const shown = spawnSync(this.tsgo, ["-p", file, "--showConfig"], {
           encoding: "utf8",
@@ -269,13 +309,14 @@ class Checker {
   }
 
   /** Runs a command in the package. */
-  run(pkg, command, args, { shell = false } = {}) {
+  run(pkg, command, args, { shell = false, env = {} } = {}) {
     return new Promise((resolve, reject) => {
       const child = spawn(command, args, {
         cwd: path.join(this.root, pkg.dir),
         env: {
           ...process.env,
           PATH: `${this.bin}${path.delimiter}${process.env.PATH}`,
+          ...env,
         },
         stdio: ["ignore", "pipe", "pipe"],
         shell,
@@ -290,9 +331,11 @@ class Checker {
   }
 
   /** One tsgo run. A big package's first check goes through `heavy`, where that exists. */
-  runTsgo(pkg, args, { whole }) {
+  runTsgo(pkg, args, { isWhole = false, isSmall = false }) {
     const command = [this.tsgo, ...args, "--checkers", CHECKERS];
-    if (!whole || !BIG.has(pkg.dir)) return this.run(pkg, command[0], command.slice(1));
+    if (!isWhole || !BIG.has(pkg.dir)) {
+      return this.run(pkg, command[0], command.slice(1), { env: isSmall ? NO_CLEANUP : {} });
+    }
     if (this.light) {
       return {
         ok: false,
@@ -425,12 +468,10 @@ async function main() {
   const started = Date.now();
   mkdirSync(path.join(root, STATE_DIR), { recursive: true });
   const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log);
-  const results = await new Checker(
-    root,
-    await visibleFiles(root),
-    loadPackages(root),
-    options,
-  ).checkAll();
+  const listing = visibleFiles(root);
+  const packages = loadPackages(root);
+  if (!options.force) await readStatesUntil(listing, root, packages);
+  const results = await new Checker(root, await listing, packages, options).checkAll();
   release();
   const failed = results.filter((result) => !result.ok).map((result) => result.pkg.dir);
   const skipped = results.filter((result) => result.skipped).length;
@@ -439,7 +480,8 @@ async function main() {
       `${results.length - skipped} checked, ${skipped} unchanged, ` +
       `${((Date.now() - started) / 1000).toFixed(1)}s`,
   );
-  process.exit(failed.length > 0 ? 1 : 0);
+  // `process.exit` would cut off a long list of errors that goes into a pipe.
+  process.exitCode = failed.length > 0 ? 1 : 0;
 }
 
 if (isMainModule(import.meta.url)) await main();

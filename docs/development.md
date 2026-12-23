@@ -758,7 +758,7 @@ It checks the files your change can reach and nothing else, so run it after ever
 
 The saved state is in `packages/*/.dev/typecheck`. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
 
-The quick check checks one file against the declarations of the others. It can miss an error only when a type is inferred in a circle through several files, or when a private member's type changes and another file reads it through a longer path such as `Parameters<typeof f>[0]["member"]`. GitHub's full check catches both.
+The quick check checks one file against the declarations of the others. It can miss an error only in three cases: a type is inferred in a circle through several files; a private member's type changes and another file reads it through a longer path such as `Parameters<typeof f>[0]["member"]`; an installed package lists all members of a global type, such as `keyof Window`, and the file that adds one is not loaded. GitHub's full check catches all three.
 
 ## Worktrees for fork work
 
