@@ -182,6 +182,7 @@ async function session(variant, count) {
 
   const measure = (part, args) => measured(variant, part, { ...args, count });
   const drawer = async () => {
+    if (process.env.LABEL.includes("tablet")) return; // the sidebar is always there
     await ask("press", { testID: "menu-button" });
     await sleep(1200);
     await ask("quiet", { ms: 500 });

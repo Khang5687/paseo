@@ -130,6 +130,7 @@ jobs:
       - run: bash /tmp/lab/native/run.sh
         env:
           VARIANTS: ${{ inputs.sha }}
+          LABEL: ${{ inputs.build }}
           ROUNDS: ${{ inputs.rounds }}
       - if: always()
         uses: actions/upload-artifact@v4

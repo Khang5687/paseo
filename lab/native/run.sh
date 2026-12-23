@@ -18,8 +18,13 @@ adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true
 adb shell wm dismiss-keyguard
 # The same layout in a quarter of the pixels: this machine draws them without a graphics chip.
-adb shell wm size 540x1200
-adb shell wm density 210
+if [[ $LABEL == *tablet* ]]; then
+  adb shell wm size 820x1180
+  adb shell wm density 160
+else
+  adb shell wm size 540x1200
+  adb shell wm density 210
+fi
 
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/speed-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
