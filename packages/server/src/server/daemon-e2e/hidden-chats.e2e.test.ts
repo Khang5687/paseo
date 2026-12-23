@@ -306,13 +306,49 @@ test("hiding a running chat ends an agent CLI's wait on it and drops it from its
   }
 });
 
-test("a CLI that starts a hidden chat gets its answer, then loses sight of it", async () => {
-  const created = await ctx.client.createAgent({
+test("only the owner's app and a hidden chat's own tools start a hidden chat", async () => {
+  const source = { kind: "directory", path: cwd } as const;
+  // New chat in the owner's app: alone, and with the workspace it runs in.
+  const hidden = await owner.createAgent({
     provider: "codex",
     cwd,
-    title: "Hidden from the start",
+    title: "Coach",
     hiddenFromAgents: true,
   });
-  expect(created.hiddenFromAgents).toBe(true);
+  const withWorkspace = await owner.createWorkspace({
+    source,
+    agent: { config: { provider: "codex", cwd }, title: "Coach two", hiddenFromAgents: true },
+  });
+  expect(hidden.hiddenFromAgents).toBe(true);
+  expect(withWorkspace.agent?.hiddenFromAgents).toBe(true);
+
+  const child = await callToolAs(hidden.id, "create_agent", {
+    provider: "codex/gpt-5.4",
+    title: "Coach's helper",
+    initialPrompt: "Look around",
+  });
+  expect(child.isError, JSON.stringify(child)).not.toBe(true);
+  const known = (await owner.fetchAgents()).entries.map(({ agent }) => agent);
+  expect(known).toHaveLength(3);
+  expect(known.every((agent) => agent.hiddenFromAgents)).toBe(true);
   expect(await listedIds(ctx.client)).toEqual([]);
+
+  // An agent's client may neither set the flag nor start work as a hidden chat.
+  const cli = ctx.client;
+  const agent = { config: { provider: "codex", cwd }, title: "Helper" };
+  const asHidden = { callerAgentId: hidden.id };
+  const ownerOnly = "Only the owner's app can do this";
+  const useTools = "Use the create_agent or create_workspace tool";
+  await expect(cli.createAgent({ provider: "codex", cwd, hiddenFromAgents: true })).rejects.toThrow(
+    ownerOnly,
+  );
+  await expect(
+    cli.createWorkspace({ source, agent: { ...agent, hiddenFromAgents: true } }),
+  ).rejects.toThrow(ownerOnly);
+  await expect(cli.createAgent({ provider: "codex", cwd, ...asHidden })).rejects.toThrow(useTools);
+  await expect(cli.createWorkspace({ source, ...asHidden })).rejects.toThrow(useTools);
+  await expect(cli.createWorkspace({ source, agent: { ...agent, ...asHidden } })).rejects.toThrow(
+    useTools,
+  );
+  expect((await owner.fetchAgents()).entries).toHaveLength(3);
 });

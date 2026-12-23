@@ -14,6 +14,7 @@ interface OwnerClient {
   connect(): Promise<void>;
   close(): Promise<void>;
   deleteAgent(agentId: string): Promise<void>;
+  setAgentHiddenFromAgents(agentId: string, hidden: boolean): Promise<void>;
 }
 
 const FROM_COACH = "Finish the export page today, then tell me what is left.";
@@ -43,6 +44,10 @@ async function seedRelayedMessages() {
     repoPrefix: "hidden-chat-relay-",
     title: "Export page",
   });
+  const owner = await connectDaemonClient<OwnerClient>({
+    clientIdPrefix: "hidden-chats-owner",
+    clientType: "browser",
+  });
   const relay = async (title: string, text: string) => {
     const hidden = await builder.client.createAgent({
       provider: "mock",
@@ -50,8 +55,8 @@ async function seedRelayedMessages() {
       workspaceId: builder.workspaceId,
       title,
       model: "e2e-fast-stream",
-      hiddenFromAgents: true,
     });
+    await owner.setAgentHiddenFromAgents(hidden.id, true);
     await sendAs(hidden.id, builder.agentId, text);
     await expect
       .poll(async () => JSON.stringify(await builder.client.fetchAgentTimeline(builder.agentId)), {
@@ -61,18 +66,14 @@ async function seedRelayedMessages() {
     await builder.client.waitForFinish(builder.agentId, 30_000);
     return hidden.id;
   };
-  const goneId = await relay("Old coach", FROM_GONE);
-  const coachId = await relay("Weekly coach", FROM_COACH);
-  const owner = await connectDaemonClient<OwnerClient>({
-    clientIdPrefix: "hidden-chats-owner",
-    clientType: "browser",
-  });
   try {
+    const goneId = await relay("Old coach", FROM_GONE);
+    const coachId = await relay("Weekly coach", FROM_COACH);
     await owner.deleteAgent(goneId);
+    return { builder, coachId };
   } finally {
     await owner.close();
   }
-  return { builder, coachId };
 }
 
 const message = (page: Page, text: string) =>
