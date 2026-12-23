@@ -25,11 +25,10 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   newUpstreamRelease,
-  paseoCli,
-  pickManager,
   syncManagerMessage,
   syncNotifyDecision,
   syncOutcome,
+  tellManager,
 } from "./fork-build-lib.mjs";
 
 const { values: args, positionals } = parseArgs({
@@ -123,22 +122,8 @@ function run() {
     log(`dry run: would send the Paseo manager:\n${message}`);
     return 0;
   }
-  const cli = paseoCli();
-  const manager = findManager(cli, env);
-  if (!manager) {
-    log(
-      "no unarchived agent labelled topic=paseo-manager; the build summaries still say the sync failed",
-    );
-    return 1;
-  }
-  const messageFile = path.join(os.homedir(), ".paseo-fork-sync", "manager-message.md");
-  writeFileSync(messageFile, message);
-  const sent = spawnSync(cli, ["send", manager, "--prompt-file", messageFile, "--no-wait"], {
-    env,
-    encoding: "utf8",
-  });
-  log(`send to ${manager}: exit ${sent.status}\n${sent.stdout}${sent.stderr}`);
-  if (sent.status !== 0) return 1;
+  const file = path.join(os.homedir(), ".paseo-fork-sync", "manager-message.md");
+  if (!tellManager({ message, file, log, env })) return 1;
   writeFileSync(notifiedPath, `${code}\n`);
   return 0;
 }
@@ -167,15 +152,6 @@ function newRelease() {
     lsRemote: listed.stdout,
     mainVersion: JSON.parse(manifest.stdout).version,
   });
-}
-
-function findManager(cli, env) {
-  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-manager", "--json"], {
-    env,
-    encoding: "utf8",
-  });
-  if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
-  return pickManager(JSON.parse(listed.stdout));
 }
 
 function install() {
