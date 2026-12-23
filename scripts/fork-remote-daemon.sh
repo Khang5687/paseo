@@ -33,9 +33,10 @@
 # (or moved in, when <modules> is the folder fork-modules.mjs put together).
 #
 # nightly on installs a systemd user timer (paseo-fork-nightly.timer) that, at 04:00 host time,
-# starts the same waiting switch as restart when a build waits (next differs from current) and no
-# switch is queued yet. Nothing happens when no build waits or the host runs its npm daemon. The
-# waiter runs inside the timer's own service, so it never sits in paseo.service's control group.
+# switches at once to a waiting build (next differs from current), also while agents work; it
+# replaces a switch that waits for a quiet moment. Nothing happens when no build waits or the host
+# runs its npm daemon. The switch runs inside the timer's own service, never in paseo.service's
+# control group.
 #
 # A switch stops the daemon with --keep-terminals and starts the unit again, so terminals survive
 # (the drop-in sets KillMode=process: systemd would otherwise kill the terminal worker with the
@@ -262,7 +263,7 @@ link() {
 switch() {
   case "$1" in
     nightly)
-      # The nightly waiter may wait for hours; the drop-in can be deleted by hand meanwhile.
+      # take_lock may have waited for another switch, such as one back to the npm daemon.
       [[ -f $dropin ]] || { say "nightly: the npm daemon runs here now; not switching"; return 0; }
       switch restart
       ;;
@@ -535,14 +536,14 @@ case "$action" in
     user_units="$HOME/.config/systemd/user"
     if [[ $now == on ]]; then
       mkdir -p "$user_units"
-      # Oneshot with no start timeout: the waiter runs in this service until nothing is working.
-      # 143 is a newer restart request replacing this waiter (take_lock sends TERM). KillMode=process:
+      # Oneshot with no start timeout: the switch runs in this service. 143 is a newer request
+      # replacing it before it began (take_lock sends TERM). KillMode=process:
       # a stop of this service must not kill a switch halfway (the switch ignores TERM; a SIGKILL
       # after the stop timeout would skip the exit guard that starts the daemon again).
       cat >"$user_units/paseo-fork-nightly.service" <<'UNIT'
 # Written by the Paseo fork's scripts/fork-remote-daemon.sh ("nightly off" removes it).
 [Unit]
-Description=Paseo fork: switch to a waiting build once nothing is working
+Description=Paseo fork: switch to a waiting build, also while chats work
 [Service]
 Type=oneshot
 TimeoutStartSec=infinity
@@ -584,11 +585,15 @@ UNIT
       say "nightly: the npm daemon runs here; nothing to switch"
     elif [[ -z $next || $next == "$(readlink "$root/current" 2>/dev/null)" ]]; then
       say "nightly: no build waiting"
-    elif [[ -n "$(lock_holder)" ]]; then
-      say "nightly: a switch already waits (pid $(lock_holder))"
     else
-      say "nightly: $(basename "$next") waits"
-      wait_then_switch nightly
+      # Working chats do not hold this one back (owner, 2026-12-23): some chat always works, so a
+      # waiting switch would never come. It replaces that waiter. Restart recovery sends the chats it
+      # interrupts "Resume working.".
+      say "nightly: $(basename "$next") waits; switching now, working or not:"
+      { idle_check 2>&1 || true; } | sed 's/^/  /'
+      take_lock
+      trap '' TERM
+      switch nightly
     fi
     ;;
 esac
