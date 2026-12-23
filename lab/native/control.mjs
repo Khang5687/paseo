@@ -216,7 +216,7 @@ async function session(variant, count) {
     let pictures = 0;
     // A tap on a word it does not know opens a menu that takes the letters.
     shell("settings put secure spell_checker_enabled 0");
-    const type = (part, workspaceId) =>
+    const type = (part, workspaceId, pause = 0) =>
       attempt(variant, part, async () => {
         await ask("go", { serverId, workspaceId });
         await sleep(5000);
@@ -232,7 +232,10 @@ async function session(variant, count) {
           count,
         });
         const start = performance.now();
-        for (const letter of letters) shell(`input text ${letter}`);
+        for (const letter of letters) {
+          shell(`input text ${letter}`);
+          await sleep(pause);
+        }
         const took = performance.now() - start;
         const js = await typing;
         const after = threads();
@@ -285,6 +288,8 @@ async function session(variant, count) {
       });
     await type("type-idle", home.workspaceId);
     await type("type-long", big.workspaceId);
+    // A fast typist: about four letters a second.
+    if (process.env.LABEL.includes("pace")) await type("type-long-paced", big.workspaceId, 150);
     const client = new DaemonClient({
       url: "ws://127.0.0.1:6812/ws",
       clientId: `speed-${Date.now()}`,
@@ -299,6 +304,8 @@ async function session(variant, count) {
       );
       await type("type-streams", chats[7].workspaceId);
       await type("type-in-stream", world.streams[0].workspaceId);
+      if (process.env.LABEL.includes("pace"))
+        await type("type-in-stream-paced", world.streams[0].workspaceId, 150);
     } finally {
       await Promise.all(world.streaming.map((id) => client.cancelAgent(id).catch(() => {})));
       await client.close();
@@ -826,14 +833,58 @@ async function bootSession(variant) {
   }
 }
 
+/** The same letters in an empty Android app with nothing but a text box: the floor on this machine. */
+async function blankLetters() {
+  shell("input keyevent HOME; am force-stop lab.blank");
+  await sleep(1500);
+  shell(`am start -n ${blank} --ez letters true`);
+  await sleep(3000);
+  shell("input tap 280 600");
+  await sleep(2500);
+  for (const [part, pause] of [
+    ["type-long", 0],
+    ["type-long-paced", 150],
+  ]) {
+    shell("logcat -c; dumpsys gfxinfo lab.blank reset");
+    for (const letter of "thequickbrownfox") {
+      shell(`input text ${letter}`);
+      await sleep(pause);
+    }
+    await sleep(2000);
+    const info = shell("dumpsys gfxinfo lab.blank");
+    const read = (label) => Number(new RegExp(`${label}: (\\d+)`).exec(info)?.[1] ?? NaN);
+    record("blank", part, {
+      js: { commits: 0, worst: 0, late: 0, all: 0 },
+      cpu: {},
+      frames: {
+        all: read("Total frames rendered"),
+        p50: read("50th percentile"),
+        p90: read("90th percentile"),
+        p99: read("99th percentile"),
+      },
+      letters: [...shell("logcat -d -s SPEEDLETTER:I").matchAll(/SPEEDLETTER\s*: (\d+)/g)].map(
+        (match) => Number(match[1]),
+      ),
+    });
+  }
+  writeFileSync(`${out}/blank-letters.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  shell("am force-stop lab.blank");
+}
+const paced = process.env.LABEL.includes("boot") && process.env.LABEL.includes("pace");
+if (paced) adb("install", "-r", "/tmp/apk/blank.apk");
+
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
-for (let round = 0; round < Number(rounds); round += 1)
+for (let round = 0; round < Number(rounds); round += 1) {
   for (const variant of variants.filter((name) => !name.startsWith("prof"))) {
     await session(variant, false).catch((error) =>
       console.log(variant, "SESSION FAILED", error.stack),
     );
     save();
   }
+  if (paced)
+    await blankLetters().catch((error) => console.log("blank", "LETTERS FAILED", error.stack));
+  save();
+}
 const timed = [...results];
 for (const variant of variants.filter((name) => rounds === "0" || name.startsWith("prof"))) {
   await session(variant, true).catch((error) =>
