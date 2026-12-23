@@ -83,7 +83,9 @@ function runningOnGithub() {
         "displayTitle",
       ]),
     );
-    if (runs.length > 0) return `"${runs[0].displayTitle}" is ${status} on GitHub`;
+    // A test- run publishes nothing.
+    const run = runs.find(({ displayTitle }) => !displayTitle.includes(" test-"));
+    if (run) return `"${run.displayTitle}" is ${status} on GitHub`;
   }
   return null;
 }
