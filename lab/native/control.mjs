@@ -421,6 +421,56 @@ async function session(variant, count) {
     }
     return;
   }
+  // The Board and Needs you, timed and on film: what Android draws, and when the last picture is there.
+  if (process.env.LABEL.includes("board")) {
+    for (const [part, testID, until] of [
+      ["board", "sidebar-board", "board-screen"],
+      ["needs-you", "sidebar-project-chip-needs-you", "needs-you-chat-"],
+    ])
+      for (let time = 0; time < 4; time += 1)
+        await attempt(variant, part, async () => {
+          await launch();
+          await sleep(6000);
+          await drawer();
+          if (time < 2) {
+            shell(`dumpsys gfxinfo ${APP} reset`);
+            const sample = await measure(part, { testID, until: { testID: until } });
+            const info = shell(`dumpsys gfxinfo ${APP}`);
+            const read = (label) => Number(new RegExp(`${label}: (\\d+)`).exec(info)?.[1] ?? NaN);
+            console.log(
+              variant,
+              part,
+              "pictures",
+              read("Total frames rendered"),
+              "typical",
+              read("50th percentile"),
+              "slow",
+              read("90th percentile"),
+              "drawn",
+              Math.round(sample.drawn),
+            );
+            if (time === 0)
+              writeFileSync(
+                `${out}/${variant}-${part}.png`,
+                execFileSync("adb", ["exec-out", "screencap", "-p"]),
+              );
+            return;
+          }
+          const film = spawn("adb", [
+            "shell",
+            "screenrecord",
+            "--time-limit",
+            "9",
+            "/sdcard/board.mp4",
+          ]);
+          const ended = new Promise((resolve) => film.on("exit", resolve));
+          await sleep(1500);
+          await ask("press", { testID });
+          await ended;
+          adb("pull", "/sdcard/board.mp4", `${out}/${variant}-film-${part}-${Date.now()}.mp4`);
+        });
+    return;
+  }
   if (process.env.LABEL.includes("arrive")) {
     // Its project is the one with the 30 changed files.
     await ask("go", { serverId, workspaceId: big.workspaceId });
