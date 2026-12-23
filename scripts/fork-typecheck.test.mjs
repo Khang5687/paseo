@@ -1,0 +1,431 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
+import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
+import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
+import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
+
+const scripts = import.meta.dirname;
+
+test("a package's typecheck script becomes steps, nested scripts included", () => {
+  const steps = typecheckSteps({
+    pretypecheck: "npm run generate",
+    generate: "node generate.mjs",
+    typecheck: "tsgo -p tsconfig.a.json --noEmit && npm run typecheck:b",
+    "typecheck:b": "tsgo --noEmit",
+  });
+  assert.deepEqual(steps, [
+    { command: "node generate.mjs" },
+    { config: "tsconfig.a.json" },
+    { config: "tsconfig.json" },
+  ]);
+});
+
+test("exports without types are not importable declarations", () => {
+  assert.deepEqual(
+    exportedTypes({
+      name: "@x/p",
+      exports: {
+        ".": { types: "./dist/index.d.ts" },
+        "./*": { types: "./dist/*.d.ts" },
+        "./css": "./a.css",
+      },
+    }),
+    { "@x/p": "./dist/index.d.ts", "@x/p/*": "./dist/*.d.ts" },
+  );
+});
+
+test("files read or globbed outside the package decide whether it is checked again", () => {
+  const inputs = outsideInputs({
+    programFiles: [
+      "packages/a/src/x.ts",
+      "packages/a/src/gen.ts",
+      "packages/b/src/y.ts",
+      "node_modules/z/i.d.ts",
+    ],
+    includes: ["src/**/*.ts", "../../plugin-examples/**/*.ts"],
+    packageDir: "packages/a",
+    isVisible: (file) => file !== "packages/a/src/gen.ts",
+  });
+  assert.deepEqual(inputs, {
+    prefixes: ["packages/b/src/", "plugin-examples/"],
+    files: ["packages/a/src/gen.ts"],
+  });
+});
+
+test("a declaration mentions only the imports its types need, and all of them when unsure", () => {
+  const references = ["src/a.ts", "src/b.web.tsx", "src/c/index.ts", "p/types/m.d.ts"];
+  const paths = { "@/*": ["src/*"], "@x/p/m": ["p/types/m.d.ts"] };
+  const mentioned = (text) => mentionedFiles({ text, file: "src/f.ts", references, paths });
+  assert.deepEqual(mentioned('import type { A } from "./a";\nexport * from "react";'), [
+    "src/a.ts",
+  ]);
+  assert.deepEqual(mentioned('export declare const x: import("@/b").B;'), ["src/b.web.tsx"]);
+  assert.deepEqual(mentioned('import "@/c";\nimport { M } from "@x/p/m";'), [
+    "src/c/index.ts",
+    "p/types/m.d.ts",
+  ]);
+  assert.deepEqual(mentioned('import { Q } from "./gone";'), references);
+  assert.deepEqual(mentioned("export {};"), []);
+});
+
+const changedBetween = (before, after) => {
+  const declaration = new Declaration(after);
+  const own = changedParts(new Declaration(before).parts, declaration.parts);
+  return [...declaration.spread(own, { isDiff: true })].sort();
+};
+
+test("a changed declaration changes the names made from it and no others", () => {
+  const file = (fields) =>
+    `/** Doc. */\ninterface Own {\n    ${fields}\n}\nexport declare const one: Own, two: number;\nexport type Far = typeof one;\nexport { Own as Renamed };\nexport default one;\n`;
+  assert.deepEqual(changedBetween(file("a: 1;"), file("a: 2;")), [
+    "Far",
+    "Own",
+    "Renamed",
+    "default",
+    "one",
+    "two",
+  ]);
+  const base = file("a: 1;");
+  assert.deepEqual(changedBetween(base, `${base}export declare function added(): void;\n`), [
+    "added",
+  ]);
+  assert.deepEqual(changedBetween(base, base), []);
+});
+
+test("a name whose import moved to another file counts as changed", () => {
+  const file = (from) => `import { A } from "${from}";\nexport type B = A;\nexport type C = 1;\n`;
+  assert.deepEqual(changedBetween(file("./x"), file("./y")), ["B"]);
+});
+
+test("a name the same type written another way is not a change", () => {
+  const same = (before, after) => assert.deepEqual(changedBetween(before, after), []);
+  same(
+    'export declare function f(a: string | null, b?: "x" | 1): Map<string, A | B> | void;',
+    'export declare function f(a: null | string, b?: 1 | "x"): void | Map<string, B | A>;',
+  );
+  same(
+    'export declare const a: import("react-native").TextStyle;',
+    'export declare const a: import("react-native/Libraries/Text").TextStyle;',
+  );
+  // Which side of a condition a type is on does matter, and so does a bar inside a string.
+  const isChange = (before, after) => assert.deepEqual(changedBetween(before, after), ["T"]);
+  isChange(
+    "export type T<X> = X extends A ? B | C : D;",
+    "export type T<X> = X extends A ? D : B | C;",
+  );
+  isChange('export type T = "a | b";', 'export type T = "b | a";');
+  isChange("export type T = { a: X | Y; b: Z };", "export type T = { a: X | Z; b: Y };");
+});
+
+test("a repeated type gets the name it has, and still changes everything it is part of", () => {
+  const object = (fields, indent) =>
+    `z.ZodObject<{\n${indent}    ${fields}\n${indent}}, z.core.$strip>`;
+  const long = (field) => `${field}: z.ZodString; type: z.ZodLiteral<"${"x".repeat(60_000)}">;`;
+  const file = (field, inner = `export declare const Inner: ${object(long(field), "")};`) =>
+    [
+      inner,
+      `export declare const Outer: z.ZodUnion<[${object(long(field), "    ")}, z.ZodPipe<z.ZodNull, (a: 1) => 2>]>;`,
+      "export type Out = z.infer<typeof Outer>;\n",
+    ].join("\n");
+  const short = (text) => shortened(new Declaration(text));
+  assert.match(
+    short(file("a")),
+    /const Outer: z\.ZodUnion<\[typeof\/\*\*\/Inner, z\.ZodPipe<z\.ZodNull, \(a: 1\) => 2>\]>;/,
+  );
+  assert.deepEqual(changedBetween(short(file("a")), short(file("b"))), ["Inner", "Out", "Outer"]);
+  // A name for a type that was there without one does not change that type.
+  assert.deepEqual(changedBetween(short(file("a", "")), short(file("a"))), ["Inner"]);
+  // A change that comes from another file is not in the parts.
+  const imports = 'import { z } from "zod";\nimport { Far } from "./far";\n';
+  const user = new Declaration(short(imports + file("b: Far; a")));
+  const changesOf = (specifier) => new Set(specifier === "./far" ? ["Far"] : []);
+  assert.deepEqual([...user.receive(changesOf)].sort(), ["Far", "Inner", "Out", "Outer"]);
+});
+
+test("the names a file exports keep their types when only a function body changes", () => {
+  const file = (body, parameter = "a: string", field = "x: 1") =>
+    `import { b } from "./b";\nconst own = ${body};\ntype T = {\n  ${field};\n};\nexport function f(${parameter}): T {\n  return ${body};\n}\nexport class C {\n  m(${parameter}): void {\n    b(${body});\n  }\n}\n`;
+  const isSame = (after) => surfaceOf(file("1")) === surfaceOf(after);
+  assert.equal(isSame(file("2")), true);
+  assert.equal(isSame(file("1", "a: number")), false);
+  assert.equal(isSame(file("1", "a: string", "x: 2")), false);
+  assert.equal(isSame(`${file("1")}export const z = 1;\n`), false);
+});
+
+test("a comment inside a declaration does not hide the names around it", () => {
+  const text = (type) =>
+    `export interface A {\n    /** One line.\nAnother, not indented. */\n    a: ${type};\n}\nexport type B = 1;\n`;
+  assert.deepEqual(changedBetween(text("string"), text("number")), ["A"]);
+});
+
+test("a type used by a global block leads to the names and modules the block adds", () => {
+  const using = (text, ...names) => {
+    const { words, modules } = new Declaration(text).globalsUsing(new Set(names));
+    return [[...words].sort(), [...modules]];
+  };
+  const text =
+    'import { Host } from "./host";\ndeclare global {\n    interface Window {\n        host?: Host;\n    }\n}\ndeclare module "react" {\n    interface Props {\n        host: Other;\n    }\n}\n';
+  assert.deepEqual(using(text, "Host"), [["host"], []]);
+  assert.deepEqual(using(text, "Other"), [[], ["react"]]);
+  assert.deepEqual(using(text, "Unrelated"), [[], []]);
+});
+
+test("a run loads the installed global types that something in it mentions, and no others", () => {
+  const texts = {
+    "node_modules/@types/node/index.d.ts": "declare var process: { env: object };",
+    "node_modules/words/index.d.ts":
+      "// Zap\nexport {};\ndeclare global { interface Zap { inner: 1 } interface Window { zap: Zap } }",
+    "node_modules/script/index.d.ts": 'declare module "script/virtual" { export const a: string; }',
+    "node_modules/plugin/index.d.ts":
+      'import "host";\ndeclare module "host" { interface Commands { bold(): void } }',
+    "node_modules/host/index.d.ts": "export interface Commands {}",
+    "node_modules/user/index.d.ts": 'import { Commands } from "host";\nexport type C = Commands;',
+    "node_modules/zapper/index.d.ts": "export type Z = Zap; export type W = Window;",
+    "node_modules/empty/index.d.ts":
+      "export {};\ndeclare global { interface Window {} interface Blob {} }",
+    "node_modules/odd/index.d.ts": "declare var odd: { a: 1 };\n}",
+  };
+  const file = (name) => `node_modules/${name}/index.d.ts`;
+  const imports = { [file("plugin")]: [file("host")], [file("user")]: [file("host")] };
+  const roots = ["@types/node", "words", "script", "plugin", "empty", "odd"].map(file);
+  const { saved } = InstalledGlobals.build({
+    roots,
+    read: (name) => texts[name],
+    references: (name) => imports[name] ?? [],
+    direct: ["host", "user", "zapper"].map(file),
+    libs: ["interface Window {\n}\ndeclare var window: Window;\ninterface Blob {\n}\n"],
+    targets: [],
+  });
+  const globals = new InstalledGlobals(JSON.parse(JSON.stringify(saved)));
+  const chosen = (text, ...packages) => {
+    const { files, total } = globals.choose([
+      globals.ask(text),
+      globals.askOfImports(packages.map(file)),
+    ]);
+    if (total.isUnknown) return "all";
+    return [...files].map((name) => name.split("/").at(-2)).filter((name) => name !== "node");
+  };
+  // One that cannot be read is always there.
+  assert.deepEqual(chosen("const a = inner; // Zap"), ["odd"]);
+  assert.deepEqual(chosen("let a: Zap;"), ["odd", "words"]);
+  assert.deepEqual(chosen("window as Window"), ["odd", "words"]);
+  assert.deepEqual(chosen('import { a } from "script/virtual";'), ["odd", "script"]);
+  // Additions to a package count when it is loaded, by whoever.
+  assert.deepEqual(chosen("Commands"), ["odd"]);
+  assert.deepEqual(chosen("", "user"), ["odd", "plugin"]);
+  assert.deepEqual(chosen("", "zapper"), ["odd", "words"]);
+  assert.equal(chosen("", "new-package"), "all");
+});
+
+test("a file that only adds to packages is told from one that adds global names too", () => {
+  const adds = 'import "a";\ndeclare module "@s/a/deep" { interface P { b: 1 } }\n';
+  assert.deepEqual(packagesAddedTo(adds), ["@s/a"]);
+  assert.equal(packagesAddedTo(`${adds}declare global { var x: 1 }`), null);
+  assert.equal(packagesAddedTo('declare module "whole" { export const a: 1; }'), null);
+  assert.equal(packagesAddedTo('import "a";\ndeclare module "./own" { interface P {} }'), null);
+});
+
+test("a declaration this cannot read changes as a whole", () => {
+  assert.deepEqual(changedBetween("export = a;\n", "export = b;\n"), [ALL]);
+  assert.deepEqual(changedBetween('export * from "./a";\n', 'export * from "./b";\n'), [ALL]);
+});
+
+test("changed names pass through imports, renames and re-exports", () => {
+  const receive = (text, ...names) =>
+    [...new Declaration(text).receive((from) => new Set(from === "./m" ? names : []))].sort();
+  const renamed =
+    'import { A as Local, type Z } from "./m";\nexport type B = Local[];\nexport type C = Z;\n';
+  assert.deepEqual(receive(renamed, "A"), ["B", "Local"]);
+  assert.deepEqual(receive(renamed, "Local"), []);
+  assert.deepEqual(receive('export * from "./m";\n', "A", "default"), ["A"]);
+  assert.deepEqual(receive('export { A as B } from "./m";\n', "A"), ["B"]);
+  assert.deepEqual(receive('export * as M from "./m";\n', "A"), ["M"]);
+  assert.deepEqual(receive('export declare const x: import("./m").A;\n', "A"), ["x"]);
+  assert.deepEqual(receive('export declare const x: import("./m").A;\n', "B"), []);
+  assert.deepEqual(receive('export declare const x: typeof import("./m");\n', "B"), ["x"]);
+});
+
+test("a source file uses a changed name only when it imports it, or when that is unclear", () => {
+  const uses = (text) => usesChanged(text, (from) => new Set(from === "./m" ? ["A"] : []));
+  assert.equal(uses('import { A } from "./m";'), true);
+  assert.equal(uses('import {\n  type B, // A\n  C as A,\n} from "./m";'), false);
+  assert.equal(uses('import type { B } from "./m";\nimport { A } from "./n";'), false);
+  assert.equal(uses('import type * as M from "./m";'), true);
+  assert.equal(uses('import B, { A } from "./m";'), true);
+  assert.equal(uses('import B from "./m";'), false);
+  assert.equal(uses('export * from "./m";'), true);
+  assert.equal(uses('export { B } from "./m";'), false);
+  assert.equal(uses('const m = await import("./m");'), true);
+  assert.equal(uses('vi.mock(import("./m"));'), true);
+});
+
+/** A small repo laid out like this one, checked by the real script and the real tsgo. */
+function createRepo(t) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-typecheck-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file, content) => {
+    mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    writeFileSync(
+      path.join(root, file),
+      typeof content === "string" ? content : JSON.stringify(content),
+    );
+  };
+  const compilerOptions = {
+    strict: true,
+    module: "esnext",
+    moduleResolution: "bundler",
+    target: "esnext",
+    types: [],
+  };
+  write(".gitignore", ".dev/\nnode_modules\n");
+  write("package.json", { workspaces: ["packages/protocol", "packages/app"] });
+  write("packages/protocol/package.json", {
+    name: "@x/protocol",
+    exports: { "./*": { types: "./dist/*.d.ts" } },
+    scripts: { typecheck: "tsgo --noEmit" },
+  });
+  write("packages/protocol/tsconfig.json", {
+    compilerOptions: { ...compilerOptions, declaration: true, rootDir: "src", outDir: "dist" },
+    include: ["src"],
+  });
+  write("packages/protocol/src/file.ts", "export interface File { name: string }\n");
+  write("packages/app/package.json", {
+    name: "@x/app",
+    dependencies: { "@x/protocol": "*" },
+    scripts: { typecheck: "tsgo --noEmit" },
+  });
+  write("packages/app/tsconfig.json", {
+    compilerOptions: { ...compilerOptions, paths: { "@/*": ["./src/*"] } },
+    include: ["src"],
+  });
+  // `use` never imports the protocol, and `load`'s own declaration does not change with it.
+  write(
+    "packages/app/src/load.ts",
+    'import type { File } from "@x/protocol/file";\nexport declare function load(): File;\n',
+  );
+  write(
+    "packages/app/src/use.ts",
+    'import { load } from "@/load";\nexport const shown: string = load().name;\n',
+  );
+  write("packages/app/src/other.ts", "export const other = 1;\n");
+  symlinkSync(path.join(scripts, "../node_modules"), path.join(root, "node_modules"));
+  spawnSync("git", ["init", "-q"], { cwd: root });
+  const env = { ...process.env, HEAVY_HELD: "1" };
+  delete env.GITHUB_ACTIONS;
+  const check = (cwd = root) => {
+    const result = spawnSync(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
+      cwd,
+      encoding: "utf8",
+      env,
+    });
+    return { ok: result.status === 0, output: result.stdout + result.stderr };
+  };
+  return { root, write, check };
+}
+
+test("a type change is caught in a file that only sees it through another package and file", (t) => {
+  const { write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  assert.match(check().output, /0 checked, 2 unchanged/);
+
+  write("packages/protocol/src/file.ts", "export interface File { title: string }\n");
+  const broken = check();
+  assert.equal(broken.ok, false);
+  assert.match(broken.output, /src\/use\.ts\(2,\d+\): error TS2339/);
+  assert.equal(check().ok, false, "a failed check is not remembered as a passed one");
+
+  write(
+    "packages/app/src/use.ts",
+    'import { load } from "@/load";\nexport const shown: string = load().title;\n',
+  );
+  assert.equal(check().ok, true);
+});
+
+test("a type change inside the app is caught two files away", (t) => {
+  const { write, check } = createRepo(t);
+  write("packages/app/src/a.ts", "export interface A { x: number }\n");
+  write(
+    "packages/app/src/b.ts",
+    'import type { A } from "./a";\nexport declare function b(): A;\n',
+  );
+  write("packages/app/src/c.ts", 'import { b } from "./b";\nexport const c = b().x;\n');
+  assert.equal(check().ok, true);
+  write("packages/app/src/a.ts", "export interface A { y: number }\n");
+  assert.match(check().output, /src\/c\.ts\(2,\d+\): error TS2339/);
+});
+
+test("a commit does not start another check of what passed", (t) => {
+  const { root, write, check } = createRepo(t);
+  const git = (...args) => spawnSync("git", args, { cwd: root });
+  check();
+  git("add", ".");
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+  write("packages/app/src/a-new.ts", "export const added = 1;\n");
+  write("packages/app/src/other.ts", "export const other = 2;\n");
+  assert.match(check().output, /passed: 1 checked, 1 unchanged/);
+  git("add", ".");
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+});
+
+test("the first check in another worktree starts from this one's state", (t) => {
+  const { root, check } = createRepo(t);
+  const git = (...args) =>
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  check();
+  git("add", ".");
+  git("commit", "-qm", "first");
+  const other = path.join(root, ".dev/other");
+  git("worktree", "add", "-q", other);
+  symlinkSync(path.join(scripts, "../node_modules"), path.join(other, "node_modules"));
+  assert.match(check(other).output, /passed: 0 checked, 2 unchanged/);
+  writeFileSync(path.join(other, "packages/protocol/src/file.ts"), "export interface File {}\n");
+  assert.match(check(other).output, /src\/use\.ts\(2,\d+\): error TS2339/);
+  assert.equal(check().ok, true);
+});
+
+test("deleting a file and adding one are both noticed", (t) => {
+  const { root, write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  write("packages/app/src/new.ts", "export const wrong: string = 1;\n");
+  assert.match(check().output, /src\/new\.ts\(1,\d+\): error TS2322/);
+  rmSync(path.join(root, "packages/app/src/new.ts"));
+  assert.equal(check().ok, true);
+  rmSync(path.join(root, "packages/protocol/src/file.ts"));
+  assert.match(check().output, /src\/load\.ts\(1,\d+\): error TS2307/);
+  // One of them imports the other, and both are gone.
+  rmSync(path.join(root, "packages/app/src/load.ts"));
+  rmSync(path.join(root, "packages/app/src/use.ts"));
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+});
+
+test("the type of a private member is known where another file reads it", (t) => {
+  const { write, check } = createRepo(t);
+  const box = (type) =>
+    `export class Box {\n  private lid: ${type} = null as never;\n  open(lid: Box["lid"]) { this.lid = lid; }\n}\n`;
+  const use = 'import { Box } from "./box";\nexport const lid: { x: number } = new Box()["lid"];\n';
+  write("packages/app/src/box.ts", box("{ x: number }"));
+  write("packages/app/src/use.ts", use);
+  assert.equal(check().ok, true);
+  write("packages/app/src/use.ts", `${use}new Box().open({ x: 1 });\n`);
+  assert.equal(check().ok, true);
+  write("packages/app/src/box.ts", box("{ y: number }"));
+  assert.match(check().output, /src\/use\.ts\(2,\d+\): error TS2741/);
+  write("packages/app/src/box.ts", box("{ x: number }"));
+  assert.equal(check().ok, true);
+});
+
+test("declarations that cannot be written are not errors in a package that writes none", (t) => {
+  const { write, check } = createRepo(t);
+  write(
+    "packages/app/src/private.ts",
+    "interface Hidden { x: number }\nexport function make() { return class { #x = 1; h!: Hidden }; }\nexport const Made = class { private p = 1 };\n",
+  );
+  assert.equal(check().ok, true);
+  assert.equal(check().ok, true);
+});
