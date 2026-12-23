@@ -466,7 +466,7 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 1,
     borderColor: BOARD.rowBorder,
     backgroundColor: BOARD.row,
-    boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
+    trialShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
   // The keys stand beside the text where they leave it room, else under it in one line.
   rowMain: {

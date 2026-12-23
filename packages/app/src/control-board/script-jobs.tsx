@@ -306,7 +306,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: 12,
     borderRadius: 10,
     backgroundColor: BOARD.window,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
   },
   logScroll: {
     flex: 1,
@@ -357,7 +357,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 3,
     overflow: "hidden",
     backgroundColor: "#202026",
-    boxShadow: "inset 0 1px 2px rgba(0,0,0,0.8)",
+    trialShadow: "inset 0 1px 2px rgba(0,0,0,0.8)",
   },
   trackLarge: {
     width: 220,
@@ -367,7 +367,7 @@ const styles = StyleSheet.create((theme) => ({
   fill: {
     height: "100%",
     backgroundColor: BOARD.green,
-    boxShadow: "0 0 6px rgba(52,211,153,0.6)",
+    trialShadow: "0 0 6px rgba(52,211,153,0.6)",
   },
   fillSlow: {
     backgroundColor: BOARD.amber,
@@ -385,7 +385,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: 4,
     borderRadius: 6,
     backgroundColor: BOARD.window,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
   },
   windowLarge: {
     paddingHorizontal: 12,

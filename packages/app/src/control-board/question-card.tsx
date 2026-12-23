@@ -505,7 +505,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: BOARD.fieldBorder,
     borderRadius: 10,
     backgroundColor: BOARD.field,
-    boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
+    trialShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
   },
   fieldCompact: {
     flexBasis: 0,

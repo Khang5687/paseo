@@ -412,7 +412,7 @@ const styles = StyleSheet.create({
     height: 24,
     borderRadius: 12,
     backgroundColor: "#6b6c73",
-    boxShadow: "0 0 0 3px #17171b, 0 0 0 4px #393a41, 0 2px 4px rgba(0,0,0,0.7)",
+    trialShadow: "0 0 0 3px #17171b, 0 0 0 4px #393a41, 0 2px 4px rgba(0,0,0,0.7)",
   },
   bat: {
     position: "absolute",
@@ -421,7 +421,7 @@ const styles = StyleSheet.create({
     height: 23,
     borderRadius: 3,
     backgroundColor: "#c9cad0",
-    boxShadow: "0 3px 4px rgba(0,0,0,0.55)",
+    trialShadow: "0 3px 4px rgba(0,0,0,0.55)",
   },
   batUp: {
     top: 19,
@@ -436,7 +436,7 @@ const styles = StyleSheet.create({
     height: 11,
     borderRadius: 8.5,
     backgroundColor: "#e9e9ee",
-    boxShadow: "0 2px 3px rgba(0,0,0,0.6)",
+    trialShadow: "0 2px 3px rgba(0,0,0,0.6)",
   },
   batTipUp: {
     top: -5,
@@ -460,7 +460,7 @@ const styles = StyleSheet.create({
     padding: 3,
     borderRadius: 12,
     backgroundColor: "#0a0a0c",
-    boxShadow: "inset 0 2px 5px rgba(0,0,0,0.9), inset 0 0 0 1px #24242a",
+    trialShadow: "inset 0 2px 5px rgba(0,0,0,0.9), inset 0 0 0 1px #24242a",
   },
   step: {
     flex: 1,
@@ -472,7 +472,7 @@ const styles = StyleSheet.create({
   },
   stepOn: {
     backgroundColor: "#33343c",
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.15), 0 1px 2px rgba(0,0,0,0.6)",
+    trialShadow: "inset 0 1px 0 rgba(255,255,255,0.15), 0 1px 2px rgba(0,0,0,0.6)",
   },
   stepText: {
     color: "#8f8f99",

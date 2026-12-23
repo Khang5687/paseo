@@ -257,7 +257,7 @@ const styles = StyleSheet.create((theme) => ({
     height: 10,
     borderRadius: 5,
     backgroundColor: BOARD.lampOff,
-    boxShadow: `inset 0 0 0 1px ${BOARD.lampOffRim}, 0 1px 0 rgba(255,255,255,0.08)`,
+    trialShadow: `inset 0 0 0 1px ${BOARD.lampOffRim}, 0 1px 0 rgba(255,255,255,0.08)`,
   },
   lampSmall: {
     width: 8,
@@ -266,30 +266,30 @@ const styles = StyleSheet.create((theme) => ({
   },
   lampAsk: {
     backgroundColor: theme.colors.signature,
-    boxShadow: `0 0 5px 1px ${theme.colors.signature}, 0 0 12px ${theme.colors.signature}99`,
+    trialShadow: `0 0 5px 1px ${theme.colors.signature}, 0 0 12px ${theme.colors.signature}99`,
   },
   lampGreen: {
     backgroundColor: BOARD.green,
-    boxShadow: `0 0 5px 1px ${BOARD.green}, 0 0 12px rgba(52,211,153,0.6)`,
+    trialShadow: `0 0 5px 1px ${BOARD.green}, 0 0 12px rgba(52,211,153,0.6)`,
   },
   lampWhite: {
     backgroundColor: "#ffffff",
-    boxShadow: "0 0 5px 1px #ffffff, 0 0 12px rgba(255,255,255,0.7)",
+    trialShadow: "0 0 5px 1px #ffffff, 0 0 12px rgba(255,255,255,0.7)",
   },
   lampAmber: {
     backgroundColor: BOARD.amber,
-    boxShadow: `0 0 5px 1px ${BOARD.amber}, 0 0 12px rgba(251,191,36,0.6)`,
+    trialShadow: `0 0 5px 1px ${BOARD.amber}, 0 0 12px rgba(251,191,36,0.6)`,
   },
   lampRed: {
     backgroundColor: BOARD.red,
-    boxShadow: `0 0 5px 1px ${BOARD.red}, 0 0 12px rgba(248,113,113,0.6)`,
+    trialShadow: `0 0 5px 1px ${BOARD.red}, 0 0 12px rgba(248,113,113,0.6)`,
   },
   panel: {
     backgroundColor: BOARD.panelFace,
     borderWidth: 1,
     borderColor: BOARD.panelBorder,
     borderRadius: 14,
-    boxShadow: BOARD.panelShadow,
+    trialShadow: BOARD.panelShadow,
   },
   screw: {
     position: "absolute",
@@ -299,7 +299,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.screw,
     borderWidth: 1,
     borderColor: BOARD.screwRim,
-    boxShadow: "inset 0 0 0 1px #8a8b93",
+    trialShadow: "inset 0 0 0 1px #8a8b93",
   },
   screwTopLeft: { top: SCREW_INSET, left: SCREW_INSET },
   screwTopRight: { top: SCREW_INSET, right: SCREW_INSET },
@@ -320,7 +320,7 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 9,
     paddingHorizontal: 12,
     paddingVertical: 5,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
     alignSelf: "flex-start",
   },
   lcd: {
@@ -342,21 +342,21 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 9,
     padding: 4,
     backgroundColor: BOARD.annunciatorCase,
-    boxShadow:
+    trialShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
   },
   annunciatorCompact: {
     height: 58,
   },
   annunciatorAskHalo: {
-    boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
+    trialShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
   },
   annunciatorGreenHalo: {
-    boxShadow:
+    trialShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(52,211,153,0.22)",
   },
   annunciatorAmberHalo: {
-    boxShadow:
+    trialShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(251,191,36,0.22)",
   },
   annunciatorPressed: {
@@ -367,19 +367,19 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 5,
     overflow: "hidden",
     backgroundColor: BOARD.annunciatorLens,
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -8px 14px rgba(0,0,0,0.35)",
+    trialShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -8px 14px rgba(0,0,0,0.35)",
   },
   lensAsk: {
     backgroundColor: theme.colors.signature,
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
+    trialShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
   },
   lensGreen: {
     backgroundColor: BOARD.greenLens,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
+    trialShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
   },
   lensAmber: {
     backgroundColor: BOARD.amberLens,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.amberLensEdge}`,
+    trialShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.amberLensEdge}`,
   },
   annunciatorCount: {
     flex: 1,
@@ -442,7 +442,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 9,
     borderRadius: 11,
     backgroundColor: BOARD.chip,
-    boxShadow: `inset 0 0 0 1px ${BOARD.chipRim}`,
+    trialShadow: `inset 0 0 0 1px ${BOARD.chipRim}`,
     flexShrink: 0,
   },
   chipSmall: {

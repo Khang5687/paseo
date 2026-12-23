@@ -389,7 +389,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: "#34353d",
     backgroundColor: BOARD.panelFace,
-    boxShadow: "0 -6px 18px rgba(0,0,0,0.5)",
+    trialShadow: "0 -6px 18px rgba(0,0,0,0.5)",
   },
   bar: {
     height: BOARD_CHAT_LAYOUT.phoneBarHeight,

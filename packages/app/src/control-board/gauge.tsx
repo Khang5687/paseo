@@ -185,7 +185,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: 9,
     borderRadius: 6,
     backgroundColor: BOARD.window,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
   },
   windowLarge: {
     paddingTop: 6,
@@ -209,15 +209,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   segmentOn: {
     backgroundColor: "#dfe1e8",
-    boxShadow: "0 0 4px rgba(223,225,232,0.45)",
+    trialShadow: "0 0 4px rgba(223,225,232,0.45)",
   },
   segmentAmber: {
     backgroundColor: "#fbbf24",
-    boxShadow: "0 0 5px rgba(251,191,36,0.6)",
+    trialShadow: "0 0 5px rgba(251,191,36,0.6)",
   },
   segmentRed: {
     backgroundColor: "#ef4444",
-    boxShadow: "0 0 5px rgba(239,68,68,0.7)",
+    trialShadow: "0 0 5px rgba(239,68,68,0.7)",
   },
   ticks: {
     position: "absolute",
@@ -259,7 +259,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: 4,
     borderRadius: 6,
     backgroundColor: BOARD.window,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
   },
   valueWindowLarge: {
     minWidth: 76,

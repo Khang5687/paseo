@@ -1882,7 +1882,7 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: "#141519",
     borderBottomWidth: 1,
     borderBottomColor: "#050506",
-    boxShadow: "0 1px 0 rgba(255,255,255,0.05)",
+    trialShadow: "0 1px 0 rgba(255,255,255,0.05)",
   },
   topTitle: {
     flex: 1,
@@ -2001,7 +2001,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 12,
     borderRadius: 10,
     backgroundColor: BOARD.window,
-    boxShadow: BOARD.windowShadow,
+    trialShadow: BOARD.windowShadow,
   },
   sendLegendPhone: {
     paddingHorizontal: 9,
@@ -2184,7 +2184,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 24,
     borderTopWidth: 1,
     borderTopColor: "#0a0a0c",
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05)",
+    trialShadow: "inset 0 1px 0 rgba(255,255,255,0.05)",
   },
   footPhone: {
     marginTop: 6,
@@ -2348,7 +2348,7 @@ const styles = StyleSheet.create((theme) => ({
     borderWidth: 1,
     borderColor: BOARD.rowBorder,
     backgroundColor: BOARD.row,
-    boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
+    trialShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
   rowKey: {
     // Not absoluteFillObject: React Native 0.86 dropped it, so on a phone the key had no size.
