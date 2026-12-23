@@ -349,6 +349,8 @@ test.describe("send review feedback", () => {
           mimeType: "text/plain",
           buffer: Buffer.from("Unrelated draft attachment"),
         });
+        // The upload has to end first: the draft gets no reference once its composer is gone.
+        await expectComposerText(page, "Keep this thought [File #1] ");
         await selectDiffTab(page);
         await showCompactLayout(page);
         await addSavedReview(page, "Please simplify this.");

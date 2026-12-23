@@ -76,6 +76,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import { useWorkspaceGate, WorkspaceGate } from "@/screens/workspace/gate";
 import { WorkspaceSync } from "@/screens/workspace/sync";
+import { BackToBoardPress } from "@/control-board/back-to-board-button";
 import { WorkspaceDialogs } from "@/screens/workspace/workspace-dialogs";
 import {
   deriveWorkspaceHeaderFields,
@@ -1344,6 +1345,12 @@ function WorkspaceScreenContent({
 
   return (
     <>
+      {/* First, so whatever opened over the workspace gets Android's Back before it. */}
+      <BackToBoardPress
+        serverId={workspace.serverId}
+        workspaceId={workspace.workspaceId}
+        isFocused={isRouteFocused}
+      />
       <WorkspaceActions
         enabled={isRouteFocused}
         focusedPane={focusedPaneTabState}
