@@ -219,17 +219,26 @@ function ImageRenderer({
   node,
   styles,
   parentType,
-  callbacks
+  callbacks,
+  capabilities
 }) {
   const url = node.attributes?.url;
   if (!url) return null;
   const title = node.attributes?.title;
   const markdownAlt = extractNodeText(node).trim();
   const alt = markdownAlt || title || filenameFromUrl(url) || 'Image';
-  const imgStyle = node.attributes?.isInline ? styles.inlineImage : styles.image;
+  const isInline = Boolean(node.attributes?.isInline);
+  const imgStyle = isInline ? styles.inlineImage : styles.image;
+  const CustomImage = capabilities.renderers?.image;
+  const show = imageProps => CustomImage ? /*#__PURE__*/_jsx(CustomImage, {
+    isInline: isInline,
+    imageProps: imageProps
+  }) : /*#__PURE__*/_jsx("img", {
+    ...imageProps
+  });
   const interactive = callbacks.onImagePress != null && parentType !== 'Link';
   if (!interactive) {
-    return /*#__PURE__*/_jsx("img", {
+    return show({
       src: url,
       alt: alt,
       title: title,
@@ -247,7 +256,7 @@ function ImageRenderer({
       press();
     }
   };
-  return /*#__PURE__*/_jsx("img", {
+  return show({
     src: url,
     alt: alt,
     title: title,

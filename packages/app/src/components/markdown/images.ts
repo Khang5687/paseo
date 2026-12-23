@@ -18,11 +18,14 @@ import { resolveMarkdownPreviewImageSource } from "./image-source";
 import { prepareMarkdownSource, type MarkdownDestinations } from "./source";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
+import type { MarkdownImageSizes } from "./image-sizes";
+import type { RasterImageDimensions } from "@/assistant-image/raster-dimensions";
 
 interface AcquiredMarkdownImage {
   uri: string;
   attachment: AttachmentMetadata;
   preDecoded: boolean;
+  size?: RasterImageDimensions;
 }
 
 function retainAcquiredImage({ uri, attachment }: AcquiredMarkdownImage) {
@@ -144,19 +147,23 @@ export function useMarkdownSource(
         return targetCache.acquire(
           acquisition.key,
           async () => {
-            const { attachment, preDecoded } = await acquisition.locate();
+            const { attachment, preDecoded, size } = await acquisition.locate();
             const uri = await resolveAttachmentPreviewUrl(attachment);
-            return { attachment, uri, preDecoded };
+            return { attachment, uri, preDecoded, size };
           },
           isEphemeral ? occurrenceKey : undefined,
         );
       },
     })),
   );
-  const retainedEntries = results.flatMap((result, index) => {
+  // A picture shown before is there from the first frame: no empty box of another height first.
+  const acquired = results.map((result, index) => {
     const acquisition = acquisitions[index];
-    if (!result.data || !acquisition) return [];
-    return [{ key: acquisition.key, value: result.data, acquisition }];
+    return result.data ?? (acquisition ? targetCache.peek(acquisition.key) : undefined);
+  });
+  const retainedEntries = acquired.flatMap((value, index) => {
+    const acquisition = acquisitions[index];
+    return value && acquisition ? [{ key: acquisition.key, value, acquisition }] : [];
   });
   const retainedSignature = retainedEntries
     .map((entry) => `${entry.key}\0${entry.value.uri}`)
@@ -177,18 +184,27 @@ export function useMarkdownSource(
     }
     for (const { acquisition, value } of retainedEntriesRef.current) {
       acquisition.seedSnapshot?.(
-        { attachment: value.attachment, preDecoded: value.preDecoded },
+        { attachment: value.attachment, preDecoded: value.preDecoded, size: value.size },
         itemTimestampMs,
       );
     }
   }, [itemTimestampMs, retainedSignature]);
   const resolved = new Map<string, string>();
-  const preDecodedFlags = sources.map(
-    (_source, index) => results[index]?.data?.preDecoded === true,
-  );
-  results.forEach((result, index) => {
-    if (result.data) resolved.set(sources[index]!, result.data.uri);
+  const preDecodedFlags = acquired.map((image) => image?.preDecoded === true);
+  acquired.forEach((image, index) => {
+    if (image) resolved.set(sources[index]!, image.uri);
   });
+  const imageSizes: MarkdownImageSizes = useMemo(
+    () =>
+      new Map(
+        retainedEntriesRef.current.flatMap(({ value }) =>
+          value.size ? [[value.uri, value.size] as const] : [],
+        ),
+      ),
+    // The signature names every entry by its URL, and a URL's file never changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [retainedSignature],
+  );
   const displayUrls = sources.map(
     (source) =>
       resolved.get(source) ?? (/^(https?:|data:|blob:)/i.test(source) ? source : undefined),
@@ -237,6 +253,12 @@ export function useMarkdownSource(
       : t("agentStream.pictureNotFound.unnamed");
   };
   return {
+    imageSizes,
+    /** Native: every picture on show has a size in its file, so the library can fit each box. */
+    measuredPictures:
+      !isWeb &&
+      acquired.some((image) => image?.size) &&
+      statuses.every((status, index) => status === "unavailable" || acquired[index]?.size),
     markdown: prepared.render(resolved, unavailableImages, pendingImages, describeMissing),
     linkRecognition: prepared.linkRecognition,
     linkSource: prepared.linkSource,
