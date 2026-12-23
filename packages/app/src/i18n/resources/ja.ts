@@ -3298,6 +3298,12 @@ export const ja: TranslationResources = {
     notLoaded: "{{label}} は読み込まれたチャットにありません",
     copyAnswers: "回答をコピー",
     copiedAnswers: "コピーしました",
+    draft: "書きかけのため、送信の対象外です。",
+    useDraft: "これを使う",
+    sentWaiting: "送信済み：「{{text}}」。エージェントを待っています。",
+    notConnected: "接続されていません。回答は保存されています。もう一度送信してください。",
+    pillNotSent_one: "未送信の回答 {{count}} 件",
+    pillNotSent_other: "未送信の回答 {{count}} 件",
   },
   board: {
     title: "ボード",
@@ -3531,7 +3537,10 @@ export const ja: TranslationResources = {
       more_other: "ほかに {{count}} 件待機中",
       openChat: "チャットを開く ›",
       send: "送信",
+      notConnected: "接続されていません。何も送信されていません。もう一度お試しください。",
     },
+    loading: "チャットを読み込み中…",
+    hostsAway: "未接続：{{hosts}}。そのチャットは表示されていない可能性があります。",
   },
   subagents: {
     parent: {

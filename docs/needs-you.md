@@ -10,10 +10,19 @@ or the first chip in the phone's chip row. Route: `/needs-you`
 A chat waits when its sidebar row is `needs_input`, the signature-color status (purple by default): a pending permission or
 question box, open ❓ questions ([docs/questions.md](questions.md)), a to-do that names a command
 for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot reads, through
-`deriveEffectiveWorkspaceStatus`, so the page and the dots never disagree.
+`deriveEffectiveWorkspaceStatus`. One case differs: a chat that failed with questions or commands
+still open keeps its red dot, and waits here all the same.
 
 - Hidden (`background`) and archiving workspaces are left out.
 - The longest waiting chat comes first, by `statusEnteredAt`. A host that sends no time sorts last.
+- The chat you are answering keeps its place, and stays listed when its agent goes back to work.
+  You are answering it while the cursor is in one of its fields or a card holds words you have not
+  sent (`holdPlaces` and `useAnswerableChats`). It leaves once you send or empty the card. The
+  count does not include it while its agent works.
+- "Nothing is waiting" shows only when every connected host has sent its chats. Before that the
+  page says it is loading. A host that is away is named in a gray line, since its chats may be
+  missing.
+- Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
@@ -39,8 +48,9 @@ lives in `packages/app/src/needs-you/send-every-chat.ts`, shared with the
 
 Copy answers, left of Send, copies those lines without sending: each chat's lines under a header line with the chat's heading on the page (`project › chat`), in page order, a blank line between chats (`buildCopyAnswersText`). Questions stay open. Details in [docs/questions.md](questions.md#the-questions-bar).
 
-Half answers are the questions bar's: they save as you type and reach every device, so a card half
-answered on the phone shows the same on the desktop page.
+Half answers are the questions bar's: they save as you type and reach every device. A pick or
+finished words on the phone count on the desktop page too; words you left half-typed show there as
+a draft that Send skips ([docs/questions.md](questions.md#the-questions-bar)).
 
 Permission boxes answer on their own buttons, at once, as in the chat.
 

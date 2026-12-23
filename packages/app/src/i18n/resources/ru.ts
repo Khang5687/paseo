@@ -3359,6 +3359,14 @@ export const ru: TranslationResources = {
     notLoaded: "{{label}} нет в загруженном чате",
     copyAnswers: "Копировать ответы",
     copiedAnswers: "Скопировано",
+    draft: "Не закончено, поэтому не будет отправлено.",
+    useDraft: "Использовать",
+    sentWaiting: "Вы отправили: «{{text}}». Ждём агента.",
+    notConnected: "Нет связи. Ответы сохранены, нажмите «Отправить» ещё раз.",
+    pillNotSent_one: "{{count}} ответ не отправлен",
+    pillNotSent_other: "Не отправлено ответов: {{count}}",
+    pillNotSent_few: "{{count}} ответа не отправлены",
+    pillNotSent_many: "{{count}} ответов не отправлено",
   },
   board: {
     title: "Пульт",
@@ -3618,7 +3626,10 @@ export const ru: TranslationResources = {
       more_many: "Ещё {{count}} ждут",
       openChat: "Открыть чат ›",
       send: "Отправить",
+      notConnected: "Нет связи. Ничего не отправлено, попробуйте ещё раз.",
     },
+    loading: "Загружаем ваши чаты…",
+    hostsAway: "Нет связи: {{hosts}}. Чаты оттуда могут здесь отсутствовать.",
   },
   subagents: {
     parent: {

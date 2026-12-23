@@ -3299,6 +3299,12 @@ export const vi: TranslationResources = {
     notLoaded: "{{label}} không nằm trong phần chat đã tải",
     copyAnswers: "Sao chép câu trả lời",
     copiedAnswers: "Đã sao chép",
+    draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
+    useDraft: "Dùng",
+    sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
+    notConnected: "Chưa kết nối. Câu trả lời vẫn được giữ, hãy bấm Gửi lại.",
+    pillNotSent_one: "{{count}} câu trả lời chưa gửi",
+    pillNotSent_other: "{{count}} câu trả lời chưa gửi",
   },
   board: {
     title: "Bảng điều khiển",
@@ -3531,7 +3537,10 @@ export const vi: TranslationResources = {
       more_other: "Còn {{count}} đang chờ",
       openChat: "Mở chat ›",
       send: "Gửi",
+      notConnected: "Chưa kết nối. Chưa gửi gì cả, hãy thử lại.",
     },
+    loading: "Đang tải các chat của bạn…",
+    hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu chat ở đó.",
   },
   subagents: {
     parent: {

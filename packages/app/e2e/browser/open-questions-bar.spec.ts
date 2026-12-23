@@ -213,7 +213,10 @@ test("a half answer shows on a second device", async ({ page }) => {
     await openAgentRoute(page, workspace);
     await openQuestions(page);
     await page.getByTestId("open-question-Q101-pick").click();
-    await page.getByTestId("open-question-Q104-text").fill("round chips first");
+    const words = page.getByTestId("open-question-Q104-text");
+    await words.fill("round chips first");
+    // Without Enter they are a draft on the other device, which its Send skips.
+    await words.press("Enter");
     await page.screenshot({ path: test.info().outputPath("questions-bar-desktop.png") });
 
     await workspace.client.waitForAgentUpsert(

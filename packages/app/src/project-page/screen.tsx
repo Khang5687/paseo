@@ -3,7 +3,6 @@ import { ScrollView, Text, View } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { openArchivedAgent } from "@/archived-agents";
 import { AgentStatusDot } from "@/components/agent-status-dot";
@@ -12,19 +11,14 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { ProjectIconView, projectIconInitial } from "@/components/project-icon-view";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useToast } from "@/contexts/toast-context";
 import type { SidebarProjectEntry } from "@/hooks/sidebar-workspaces-view-model";
-import { useAppSettings } from "@/hooks/use-settings";
-import { chatLabel, type NeedsYouChat } from "@/needs-you/model";
+import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "@/needs-you/model";
 import { OwnerTodosSection } from "@/needs-you/owner-todos";
+import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
 import { useProjectIcons } from "@/projects/icons";
-import { isQuestionAnswered, resolveAnswer } from "@/questions/answer-message";
-import { questionAnswerScopeKey, useQuestionAnswerStore } from "@/questions/answer-store";
 import { QuestionCard } from "@/questions/question-card";
-import { sendQuestionAnswers } from "@/questions/send-answers";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -383,24 +377,10 @@ function NowLine({ label, text }: { label: string; text: string }): ReactElement
   );
 }
 
-type AnswerFor = (
-  serverId: string,
-  agentId: string,
-  question: AgentOpenQuestion,
-) => AgentQuestionAnswer | undefined;
-
 function WaitingSection({ hosts }: { hosts: readonly ProjectPageHost[] }): ReactElement {
   const { t } = useTranslation();
   const { chats, todos } = useProjectWaiting(hosts);
-  const local = useQuestionAnswerStore((state) => state.answers);
-  const answerFor = useCallback<AnswerFor>(
-    (serverId, agentId, question) =>
-      resolveAnswer(
-        local[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
-        question.answer,
-      ),
-    [local],
-  );
+  const answerFor = useAnswerFor();
   const count = chats.length + todos.length;
   return (
     <Section label={t("projectPage.waiting")} count={count} testID="project-page-waiting">
@@ -423,8 +403,8 @@ function WaitingChat({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
-  }, [chat.serverId, chat.workspaceId]);
+    navigateToWorkspace(openChatInput(chat));
+  }, [chat]);
   return (
     <View style={styles.waitingChat} testID={`project-page-waiting-${chat.workspaceId}`}>
       <PressHighlight
@@ -482,37 +462,9 @@ function SendAnswersButton({
   answerFor: AnswerFor;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const toast = useToast();
-  const { settings } = useAppSettings();
-  const [sending, setSending] = useState(false);
-  const answered = chat.questionGroups.reduce(
-    (sum, group) =>
-      sum +
-      group.questions.filter((question) =>
-        isQuestionAnswered(answerFor(chat.serverId, group.agentId, question)),
-      ).length,
-    0,
-  );
-  const handleSend = useCallback(() => {
-    const client = getHostRuntimeStore().getClient(chat.serverId);
-    if (!client) return;
-    setSending(true);
-    void Promise.all(
-      chat.questionGroups.map((group) =>
-        sendQuestionAnswers({
-          client,
-          serverId: chat.serverId,
-          agentId: group.agentId,
-          questions: group.questions,
-          answerFor: (question) => answerFor(chat.serverId, group.agentId, question),
-          activeTurnBehavior: resolveSendNowBehavior(settings),
-        }),
-      ),
-    )
-      .then(() => toast.show(t("needsYou.sent", { count: 1 })))
-      .catch(() => toast.error(t("needsYou.sendFailed", { title: chat.title })))
-      .finally(() => setSending(false));
-  }, [answerFor, chat, settings, t, toast]);
+  const { sending, send } = useSendEveryChat(answerFor);
+  const { answered } = countAnswers([chat], answerFor);
+  const handleSend = useCallback(() => void send([chat]), [chat, send]);
   if (answered === 0) return null;
   return (
     <View style={styles.sendRow}>

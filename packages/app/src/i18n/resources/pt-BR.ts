@@ -3311,6 +3311,12 @@ export const ptBR: TranslationResources = {
     notLoaded: "{{label}} não está no chat carregado",
     copyAnswers: "Copiar respostas",
     copiedAnswers: "Copiado",
+    draft: "Não terminada, então Enviar a ignora.",
+    useDraft: "Usar",
+    sentWaiting: 'Você enviou: "{{text}}". Aguardando o agente.',
+    notConnected: "Sem conexão. Suas respostas estão guardadas, toque em Enviar de novo.",
+    pillNotSent_one: "{{count}} resposta não enviada",
+    pillNotSent_other: "{{count}} respostas não enviadas",
   },
   board: {
     title: "Painel",
@@ -3544,7 +3550,10 @@ export const ptBR: TranslationResources = {
       more_other: "Mais {{count}} esperando",
       openChat: "Abrir chat ›",
       send: "Enviar",
+      notConnected: "Sem conexão. Nada foi enviado, tente de novo.",
     },
+    loading: "Carregando seus chats…",
+    hostsAway: "Sem conexão: {{hosts}}. Podem faltar chats de lá.",
   },
   subagents: {
     parent: {
