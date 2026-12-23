@@ -160,9 +160,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   edgeGlow: {
     flex: 1,
-    boxShadow: `inset 0 0 60px 22px ${theme.colors.signature}66`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   edgeGlowPhone: {
-    boxShadow: `inset 0 0 36px 12px ${theme.colors.signature}66`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
 }));

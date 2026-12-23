@@ -367,19 +367,19 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 5,
     overflow: "hidden",
     backgroundColor: BOARD.annunciatorLens,
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05), inset 0 -8px 14px rgba(0,0,0,0.35)",
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.05)",
   },
   lensAsk: {
     backgroundColor: theme.colors.signature,
-    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px rgba(20,8,60,0.55)",
+    boxShadow: "inset 0 1px 0 rgba(255,255,255,0.2)",
   },
   lensGreen: {
     backgroundColor: BOARD.greenLens,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.greenLensEdge}`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2)`,
   },
   lensAmber: {
     backgroundColor: BOARD.amberLens,
-    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2), inset 0 -14px 22px ${BOARD.amberLensEdge}`,
+    boxShadow: `inset 0 1px 0 rgba(255,255,255,0.2)`,
   },
   annunciatorCount: {
     flex: 1,

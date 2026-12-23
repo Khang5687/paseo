@@ -460,7 +460,7 @@ const styles = StyleSheet.create({
     padding: 3,
     borderRadius: 12,
     backgroundColor: "#0a0a0c",
-    boxShadow: "inset 0 2px 5px rgba(0,0,0,0.9), inset 0 0 0 1px #24242a",
+    boxShadow: "inset 0 0 0 1px #24242a",
   },
   step: {
     flex: 1,

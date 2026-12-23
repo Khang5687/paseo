@@ -36,7 +36,7 @@ export const BOARD = {
 
   window: "#08080a",
   windowShadow:
-    "inset 0 2px 7px rgba(0,0,0,0.95), inset 0 0 0 1px #24242a, 0 1px 0 rgba(255,255,255,0.07)",
+    "inset 0 0 0 1px #24242a, 0 1px 0 rgba(255,255,255,0.07)",
   lcd: "#e9e1ff",
   lcdGlow: "rgba(196,180,255,0.55)",
   lcdGreen: "#c9f7e3",
