@@ -389,6 +389,8 @@ test("the first check in another worktree starts from this one's state", (t) => 
 
 test("deleting a file and adding one are both noticed", (t) => {
   const { root, write, check } = createRepo(t);
+  // A package without any file is an error of its own.
+  write("packages/protocol/src/kept.ts", "export const kept = 1;\n");
   assert.equal(check().ok, true);
   write("packages/app/src/new.ts", "export const wrong: string = 1;\n");
   assert.match(check().output, /src\/new\.ts\(1,\d+\): error TS2322/);
