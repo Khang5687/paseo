@@ -1,4 +1,5 @@
 import type { TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1189,7 +1190,6 @@ export const vi: TranslationResources = {
       confirmations: {
         close: "Đóng",
         cancel: "Hủy",
-        archive: "Lưu trữ",
         unsavedTitle: "Thay đổi chưa lưu",
         unsavedMessage: "Tab này có thay đổi chưa lưu. Đóng tab sẽ bỏ bản nháp.",
         closeWithoutSaving: "Đóng không lưu",
@@ -1197,8 +1197,6 @@ export const vi: TranslationResources = {
         bulkUnsaved: "{{count}} tab có thay đổi chưa lưu. Đóng sẽ bỏ các bản nháp đó.",
         closeTerminalTitle: "Đóng terminal?",
         closeTerminalMessage: "Mọi tiến trình đang chạy trong terminal này sẽ bị dừng ngay.",
-        archiveRunningAgentTitle: "Lưu trữ agent đang chạy?",
-        archiveRunningAgentMessage: "Agent này vẫn đang chạy. Lưu trữ sẽ dừng agent và đóng tab.",
         closeTabsLeftTitle: "Đóng các tab bên trái?",
         closeTabsRightTitle: "Đóng các tab bên phải?",
         closeOtherTabsTitle: "Đóng các tab khác?",
@@ -3018,7 +3016,6 @@ export const vi: TranslationResources = {
   },
   rewind: {
     tooltip: "Quay lại tin nhắn này",
-    warning: "Không thể hoàn tác thao tác này",
     actions: {
       conversation: "Quay lại cuộc trò chuyện",
       files: "Quay lại tệp",
@@ -5493,8 +5490,6 @@ export const vi: TranslationResources = {
           hint: "Khởi động lại tiến trình daemon. Ứng dụng sẽ tự kết nối lại",
           confirm: "Khởi động lại",
           confirmTitle: "Khởi động lại {{name}}",
-          confirmMessage:
-            "Daemon sẽ được khởi động lại. Các agent đang chạy vẫn tiếp tục; ứng dụng sẽ tự kết nối lại.",
           restarting: "Đang khởi động lại...",
           unableToReconnectTitle: "Không kết nối lại được",
           unableToReconnectMessage:
@@ -5510,8 +5505,6 @@ export const vi: TranslationResources = {
             "Không gửi được yêu cầu khởi động lại. Paseo sẽ tự kết nối lại - hãy thử lại khi máy chủ hiện trực tuyến.",
           closeTerminals: "Khởi động lại và đóng terminal",
           closeTerminalsHint: "Khởi động lại và đóng luôn mọi terminal đang chạy trên máy chủ này.",
-          closeTerminalsConfirmMessage:
-            "Daemon sẽ được khởi động lại và mọi terminal trên đó sẽ bị đóng, kết thúc các chương trình đang chạy trong đó. Ứng dụng sẽ tự kết nối lại.",
           dialogFailedMessage: "Không mở được hộp thoại xác nhận khởi động lại.",
         },
         update: {
@@ -5521,8 +5514,7 @@ export const vi: TranslationResources = {
           hint: "Cập nhật daemon lên bản mới nhất và khởi động lại",
           confirm: "Cập nhật",
           confirmTitle: "Cập nhật {{name}}",
-          confirmMessage:
-            "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại. Các agent đang chạy sẽ bị gián đoạn trong chốc lát.",
+          confirmMessage: "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại.",
           updating: "Đang cập nhật...",
           phaseStarting: "Đang chuẩn bị cập nhật...",
           phaseDownloading: "Đang tải gói xuống...",
@@ -5811,4 +5803,5 @@ export const vi: TranslationResources = {
   },
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,
+  consequences: consequences.vi,
 };

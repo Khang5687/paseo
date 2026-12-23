@@ -1,7 +1,7 @@
 /** What an action stops, removes or starts, said before the owner confirms it. */
 const en = {
-  backgroundJob: "1 background job may stop too.",
-  backgroundJobs: "{{count}} background jobs may stop too.",
+  backgroundJob: "1 background job may stop.",
+  backgroundJobs: "{{count}} background jobs may stop.",
   rewind: {
     note: "Goes back to before this message. You cannot undo this.",
     conversation: "Remove the messages from here on",
@@ -34,8 +34,8 @@ const en = {
 };
 
 const ar: typeof en = {
-  backgroundJob: "قد تتوقف أيضًا مهمة واحدة في الخلفية.",
-  backgroundJobs: "قد تتوقف أيضًا مهام في الخلفية، وعددها {{count}}.",
+  backgroundJob: "قد تتوقف مهمة واحدة في الخلفية.",
+  backgroundJobs: "قد تتوقف مهام في الخلفية، وعددها {{count}}.",
   rewind: {
     note: "يعود إلى ما قبل هذه الرسالة. لا يمكنك التراجع عن ذلك.",
     conversation: "إزالة الرسائل من هنا فصاعدًا",
@@ -67,8 +67,8 @@ const ar: typeof en = {
 };
 
 const es: typeof en = {
-  backgroundJob: "También puede detenerse 1 tarea en segundo plano.",
-  backgroundJobs: "También pueden detenerse {{count}} tareas en segundo plano.",
+  backgroundJob: "Puede detenerse 1 tarea en segundo plano.",
+  backgroundJobs: "Pueden detenerse {{count}} tareas en segundo plano.",
   rewind: {
     note: "Vuelve a antes de este mensaje. No se puede deshacer.",
     conversation: "Quitar los mensajes desde aquí",
@@ -101,8 +101,8 @@ const es: typeof en = {
 };
 
 const fr: typeof en = {
-  backgroundJob: "1 tâche en arrière-plan peut aussi s’arrêter.",
-  backgroundJobs: "{{count}} tâches en arrière-plan peuvent aussi s’arrêter.",
+  backgroundJob: "1 tâche en arrière-plan peut s’arrêter.",
+  backgroundJobs: "{{count}} tâches en arrière-plan peuvent s’arrêter.",
   rewind: {
     note: "Revient à l’état avant ce message. Vous ne pourrez pas annuler.",
     conversation: "Retirer les messages à partir d’ici",
@@ -135,8 +135,8 @@ const fr: typeof en = {
 };
 
 const ja: typeof en = {
-  backgroundJob: "バックグラウンドの作業1件も止まることがあります。",
-  backgroundJobs: "バックグラウンドの作業{{count}}件も止まることがあります。",
+  backgroundJob: "バックグラウンドの作業1件が止まることがあります。",
+  backgroundJobs: "バックグラウンドの作業{{count}}件が止まることがあります。",
   rewind: {
     note: "このメッセージの前に戻ります。元に戻せません。",
     conversation: "ここから後のメッセージを消す",
@@ -168,8 +168,8 @@ const ja: typeof en = {
 };
 
 const ko: typeof en = {
-  backgroundJob: "백그라운드 작업 1개도 멈출 수 있습니다.",
-  backgroundJobs: "백그라운드 작업 {{count}}개도 멈출 수 있습니다.",
+  backgroundJob: "백그라운드 작업 1개가 멈출 수 있습니다.",
+  backgroundJobs: "백그라운드 작업 {{count}}개가 멈출 수 있습니다.",
   rewind: {
     note: "이 메시지 이전으로 돌아갑니다. 되돌릴 수 없습니다.",
     conversation: "여기부터 메시지 지우기",
@@ -201,8 +201,8 @@ const ko: typeof en = {
 };
 
 const ptBR: typeof en = {
-  backgroundJob: "1 tarefa em segundo plano também pode parar.",
-  backgroundJobs: "{{count}} tarefas em segundo plano também podem parar.",
+  backgroundJob: "1 tarefa em segundo plano pode parar.",
+  backgroundJobs: "{{count}} tarefas em segundo plano podem parar.",
   rewind: {
     note: "Volta para antes desta mensagem. Não dá para desfazer.",
     conversation: "Remover as mensagens daqui em diante",
@@ -235,8 +235,8 @@ const ptBR: typeof en = {
 };
 
 const ru: typeof en = {
-  backgroundJob: "Может остановиться и 1 фоновая задача.",
-  backgroundJobs: "Могут остановиться и фоновые задачи: {{count}}.",
+  backgroundJob: "Может остановиться 1 фоновая задача.",
+  backgroundJobs: "Могут остановиться фоновые задачи: {{count}}.",
   rewind: {
     note: "Возврат к моменту до этого сообщения. Это нельзя отменить.",
     conversation: "Убрать сообщения начиная с этого",
@@ -269,8 +269,8 @@ const ru: typeof en = {
 };
 
 const vi: typeof en = {
-  backgroundJob: "1 việc chạy nền cũng có thể dừng.",
-  backgroundJobs: "{{count}} việc chạy nền cũng có thể dừng.",
+  backgroundJob: "1 việc chạy nền có thể dừng.",
+  backgroundJobs: "{{count}} việc chạy nền có thể dừng.",
   rewind: {
     note: "Quay về trước tin nhắn này. Không hoàn tác được.",
     conversation: "Xóa các tin nhắn từ đây trở đi",
@@ -303,8 +303,8 @@ const vi: typeof en = {
 };
 
 const zhCN: typeof en = {
-  backgroundJob: "1 个后台任务也可能停止。",
-  backgroundJobs: "{{count}} 个后台任务也可能停止。",
+  backgroundJob: "1 个后台任务可能停止。",
+  backgroundJobs: "{{count}} 个后台任务可能停止。",
   rewind: {
     note: "回到这条消息之前。无法撤销。",
     conversation: "删除从这里开始的消息",

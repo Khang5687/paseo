@@ -1,11 +1,30 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import type { NavigationContainerRefWithCurrent } from "expo-router/react-navigation";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  oneof,
+  record as shape,
+  uniqueArray,
+} from "fast-check";
 import { isValidElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ToastApi, ToastShowOptions } from "@/components/toast-host";
 import { clearWorkspaceArchivePending } from "@/contexts/session-workspace-upserts";
+import {
+  getFocusedWorkspaceSelection,
+  registerWorkspaceRouteNavigationRef,
+} from "@/navigation/workspace-route-navigation";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
+import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { seedSessionHosts } from "@/test/seed-session";
+import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
+import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
 import {
   archiveWorkspaceWithUndo,
   archiveWorkspacesWithUndo,
@@ -15,6 +34,44 @@ import {
 import { WorkspaceArchiveBlockedError } from "@/workspace/workspace-archive";
 
 const SERVER_ID = "workspace-archive-undo-window";
+
+/** The page on screen. The app's own navigation code moves it through the router. */
+const phone = vi.hoisted(() => ({ path: "/" }));
+
+vi.mock("expo-router", () => {
+  const go = (path: string) => {
+    phone.path = path;
+  };
+  return {
+    router: { replace: go, dismissTo: go },
+    useLocalSearchParams: () => ({}),
+    usePathname: () => phone.path,
+  };
+});
+
+/** Lets the app read the page on screen; returns the function that stops it. */
+function connectPhone(): () => void {
+  const navigation = {
+    isReady: () => true,
+    getRootState: () => ({ routes: [] }),
+    getCurrentRoute: () => {
+      const params = parseHostWorkspaceRouteFromPathname(phone.path);
+      if (params) return { name: "workspace/[workspaceId]/index", params };
+      return { name: phone.path.startsWith("/new") ? "new" : "settings/[section]" };
+    },
+    addListener: () => () => {},
+  };
+  return registerWorkspaceRouteNavigationRef({
+    ...navigation,
+    current: navigation,
+  } as unknown as NavigationContainerRefWithCurrent<ReactNavigation.RootParamList>);
+}
+
+function pageOnScreen(): string {
+  const opened = getFocusedWorkspaceSelection();
+  if (opened) return opened.workspaceId;
+  return phone.path.startsWith("/new") ? "New workspace" : "Settings";
+}
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -180,6 +237,128 @@ afterEach(() => {
   clearWorkspaceArchivePending({ serverId: SERVER_ID, workspaceId: "c" });
   seedSessionHosts([]);
   useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+});
+
+const WORKSPACE_IDS = ["a", "b", "c"] as const;
+
+const undoStep = oneof(
+  { weight: 2, arbitrary: shape({ do: constant("open"), id: constantFrom(...WORKSPACE_IDS) }) },
+  {
+    weight: 3,
+    arbitrary: shape({
+      do: constant("archive"),
+      ids: uniqueArray(constantFrom(...WORKSPACE_IDS), { minLength: 1 }),
+      hostAnswers: boolean(),
+    }),
+  },
+  { weight: 3, arbitrary: shape({ do: constant("undo") }) },
+  shape({ do: constantFrom("open New workspace", "open Settings", "wait out the toast") }),
+);
+
+/** Lets every answer of the host arrive. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
+it("rule: Undo after Archive puts him back in the workspace it took him from, unless he went elsewhere", async () => {
+  vi.useFakeTimers();
+  const disconnectPhone = connectPhone();
+  await assertProperty(
+    asyncProperty(array(undoStep, { maxLength: 8 }), async (steps) => {
+      const toast = createToastHost();
+      getHostRuntimeStore().acceptWorkspaceSnapshots(SERVER_ID, WORKSPACE_IDS.map(workspace));
+      navigateToWorkspace({ serverId: SERVER_ID, workspaceId: "a" });
+
+      // What the rule says: the page he should see, and what brings him back.
+      let page = "a";
+      let takenFrom: string | null = null;
+      let canUndo: readonly string[] = [];
+      const gone = new Set<string>();
+      for (const step of steps) {
+        if ("id" in step) {
+          if (gone.has(step.id)) continue;
+          navigateToWorkspace({ serverId: SERVER_ID, workspaceId: step.id });
+          page = step.id;
+          takenFrom = null;
+        } else if ("ids" in step) {
+          const ids = step.ids.filter((id) => !gone.has(id));
+          if (ids.length === 0) continue;
+          for (const workspaceId of ids) {
+            redirectIfArchivingActiveWorkspace({
+              serverId: SERVER_ID,
+              workspaceId,
+              activeWorkspaceSelection: getFocusedWorkspaceSelection(),
+            });
+          }
+          void archiveWorkspacesWithUndo({
+            entries: ids.map((workspaceId) => ({
+              client: {
+                archiveWorkspace: async () => ({ error: null }) as ArchivePayload,
+                undoWorkspaceArchive: async () => {},
+              },
+              workspace: { serverId: SERVER_ID, workspaceId },
+              onArchiveCommitted: () => {},
+            })),
+            toast: toast.api,
+          });
+          if (step.hostAnswers) await settle();
+          for (const id of ids) gone.add(id);
+          canUndo = ids;
+          if (ids.some((id) => id === page)) {
+            takenFrom = page;
+            page = "New workspace";
+          }
+        } else if (step.do === "undo") {
+          expect(undoLatestWorkspaceArchive()).toBe(canUndo.length > 0);
+          await settle();
+          for (const id of canUndo) gone.delete(id);
+          if (takenFrom !== null && canUndo.includes(takenFrom)) {
+            if (page === "New workspace") page = takenFrom;
+            takenFrom = null;
+          }
+          canUndo = [];
+        } else if (step.do === "wait out the toast") {
+          toast.timeOut();
+          await settle();
+          canUndo = [];
+        } else {
+          const opensNew = step.do === "open New workspace";
+          phone.path = opensNew ? "/new" : "/settings/general";
+          page = opensNew ? "New workspace" : "Settings";
+        }
+        expect(pageOnScreen()).toBe(page);
+      }
+
+      toast.timeOut();
+      await settle();
+      for (const workspaceId of WORKSPACE_IDS) {
+        clearWorkspaceArchivePending({ serverId: SERVER_ID, workspaceId });
+      }
+    }),
+  );
+  disconnectPhone();
+});
+
+it("goes back to the archived workspace on Undo instead of staying on New workspace", async () => {
+  vi.useFakeTimers();
+  const disconnectPhone = connectPhone();
+  const host = createClient();
+  const toast = createToastHost();
+  navigateToWorkspace({ serverId: SERVER_ID, workspaceId: "a" });
+
+  redirectIfArchivingActiveWorkspace({
+    serverId: SERVER_ID,
+    workspaceId: "a",
+    activeWorkspaceSelection: getFocusedWorkspaceSelection(),
+  });
+  const archive = startArchive({ host, toast, workspaceId: "a", committed: [] });
+  expect(pageOnScreen()).toBe("New workspace");
+  undoLatestWorkspaceArchive();
+  host.finishArchive("a", { canceled: true });
+  await archive;
+  host.finishUndo("a");
+  await settle();
+
+  expect(pageOnScreen()).toBe("a");
+  disconnectPhone();
 });
 
 describe("archiveWorkspaceWithUndo", () => {

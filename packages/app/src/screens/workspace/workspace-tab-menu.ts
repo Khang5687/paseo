@@ -18,6 +18,8 @@ export interface WorkspaceTabMenuLabels {
   reloadAgent: string;
   reloadAgentTooltip: string;
   close: string;
+  /** The close row of a chat that closing archives. */
+  archiveChat: string;
 }
 
 export const DEFAULT_WORKSPACE_TAB_MENU_LABELS: WorkspaceTabMenuLabels = {
@@ -33,6 +35,7 @@ export const DEFAULT_WORKSPACE_TAB_MENU_LABELS: WorkspaceTabMenuLabels = {
   reloadAgent: i18n.t("workspace.tabs.menu.reloadAgent"),
   reloadAgentTooltip: i18n.t("workspace.tabs.menu.reloadAgentTooltip"),
   close: i18n.t("workspace.tabs.menu.close"),
+  archiveChat: i18n.t("consequences.archiveChat"),
 };
 
 export type WorkspaceTabMenuEntry =
@@ -85,6 +88,8 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCloseTabsBefore: (tabId: string) => Promise<void> | void;
   onCloseTabsAfter: (tabId: string) => Promise<void> | void;
   onCloseOtherTabs: (tabId: string) => Promise<void> | void;
+  /** `useTabCloseArchivesChat`: the close row then says so. */
+  closeArchivesChat: boolean;
   labels?: WorkspaceTabMenuLabels;
 }
 
@@ -101,6 +106,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCloseTabsToLeft: (tabId: string) => Promise<void> | void;
   onCloseTabsToRight: (tabId: string) => Promise<void> | void;
   onCloseOtherTabs: (tabId: string) => Promise<void> | void;
+  closeArchivesChat: boolean;
   labels?: WorkspaceTabMenuLabels;
 }
 
@@ -310,7 +316,7 @@ export function buildWorkspaceTabMenuEntries(
   entries.push({
     kind: "item",
     key: "close",
-    label: labels.close,
+    label: input.closeArchivesChat ? labels.archiveChat : labels.close,
     icon: "x",
     testID: `${menuTestIDBase}-close`,
     onSelect: () => {
@@ -342,6 +348,7 @@ export function buildWorkspaceDesktopTabActions(
       onCloseTabsBefore: input.onCloseTabsToLeft,
       onCloseTabsAfter: input.onCloseTabsToRight,
       onCloseOtherTabs: input.onCloseOtherTabs,
+      closeArchivesChat: input.closeArchivesChat,
       labels: input.labels,
     }),
     closeButtonTestId: getCloseButtonTestId(input.tab),

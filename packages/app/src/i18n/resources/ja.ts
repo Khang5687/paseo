@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1202,12 +1203,8 @@ export const ja: TranslationResources = {
         bulkUnsaved: "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
         close: "閉じる",
         cancel: "キャンセル",
-        archive: "アーカイブ",
         closeTerminalTitle: "ターミナルを閉じますか？",
         closeTerminalMessage: "このターミナルで実行中のプロセスはすぐに停止されます。",
-        archiveRunningAgentTitle: "実行中のエージェントをアーカイブしますか？",
-        archiveRunningAgentMessage:
-          "このエージェントはまだ実行中です。アーカイブするとエージェントが停止してタブが閉じられます。",
         closeTabsLeftTitle: "左のタブを閉じますか？",
         closeTabsRightTitle: "右のタブを閉じますか？",
         closeOtherTabsTitle: "他のタブを閉じますか？",
@@ -3030,7 +3027,6 @@ export const ja: TranslationResources = {
   },
   rewind: {
     tooltip: "このメッセージに巻き戻す",
-    warning: "この操作は元に戻せません",
     actions: {
       conversation: "会話を巻き戻す",
       files: "ファイルを巻き戻す",
@@ -5454,8 +5450,6 @@ export const ja: TranslationResources = {
           hint: "デーモンプロセスを再起動します。アプリは自動的に再接続します",
           confirm: "再起動",
           confirmTitle: "{{name}}を再起動",
-          confirmMessage:
-            "これによりデーモンが再起動されます。実行中のエージェントは継続し、アプリは自動的に再接続します。",
           restarting: "再起動中...",
           unableToReconnectTitle: "再接続できません",
           unableToReconnectMessage:
@@ -5471,8 +5465,6 @@ export const ja: TranslationResources = {
             "再起動リクエストの送信に失敗しました。Paseoは自動的に再接続します。ホストがオンラインになったら再試行してください。",
           closeTerminals: "再起動してターミナルを閉じる",
           closeTerminalsHint: "再起動し、このホストのすべてのターミナルも閉じます。",
-          closeTerminalsConfirmMessage:
-            "デーモンを再起動し、すべてのターミナルを閉じます。ターミナルで実行中のプログラムは終了します。アプリは自動的に再接続します。",
           dialogFailedMessage: "再起動確認ダイアログを開けませんでした。",
         },
         update: {
@@ -5482,8 +5474,7 @@ export const ja: TranslationResources = {
           hint: "デーモンを最新バージョンに更新して再起動します",
           confirm: "更新",
           confirmTitle: "{{name}}を更新",
-          confirmMessage:
-            "これによりデーモンが最新バージョンに更新され、再起動されます。実行中のエージェントは一時的に中断されます。",
+          confirmMessage: "これによりデーモンが最新バージョンに更新され、再起動されます。",
           updating: "更新中...",
           phaseStarting: "更新を準備中...",
           phaseDownloading: "パッケージをダウンロード中...",
@@ -5772,4 +5763,5 @@ export const ja: TranslationResources = {
     retry: "再試行",
   },
   mcpServer: mcpServer.ja,
+  consequences: consequences.ja,
 } as const;

@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1216,13 +1217,9 @@ export const ru: TranslationResources = {
           "Вкладок с несохранёнными изменениями: {{count}}. При закрытии черновики будут удалены.",
         close: "Закрыть",
         cancel: "Отмена",
-        archive: "Архивировать",
         closeTerminalTitle: "Закрыть терминал?",
         closeTerminalMessage:
           "Любой запущенный процесс в этом терминале будет немедленно остановлен.",
-        archiveRunningAgentTitle: "Архивировать работающего агента?",
-        archiveRunningAgentMessage:
-          "Этот агент всё ещё работает. При архивировании агент будет остановлен, а вкладка закрыта.",
         closeTabsLeftTitle: "Закрыть вкладки слева?",
         closeTabsRightTitle: "Закрыть вкладки справа?",
         closeOtherTabsTitle: "Закрыть другие вкладки?",
@@ -3072,7 +3069,6 @@ export const ru: TranslationResources = {
   },
   rewind: {
     tooltip: "Вернуться к этому сообщению",
-    warning: "Это действие нельзя отменить.",
     actions: {
       conversation: "Откатить диалог",
       files: "Откатить файлы",
@@ -5639,8 +5635,6 @@ export const ru: TranslationResources = {
           hint: "Перезапускает процесс демона. Приложение автоматически переподключится",
           confirm: "Перезапустить",
           confirmTitle: "Перезапустить {{name}}",
-          confirmMessage:
-            "Это перезапустит демон. Агенты, работающие на нём, продолжат работу, а приложение автоматически переподключится.",
           restarting: "Перезапуск...",
           unableToReconnectTitle: "Не удалось переподключиться",
           unableToReconnectMessage:
@@ -5656,8 +5650,6 @@ export const ru: TranslationResources = {
             "Не удалось отправить запрос на перезапуск. Paseo переподключается автоматически. Повторите попытку, когда хост появится в сети.",
           closeTerminals: "Перезапустить и закрыть терминалы",
           closeTerminalsHint: "Перезапускает демон и закрывает все терминалы на этом хосте.",
-          closeTerminalsConfirmMessage:
-            "Демон будет перезапущен, а все его терминалы закрыты вместе с запущенными в них программами. Приложение переподключится автоматически.",
           dialogFailedMessage: "Не удалось открыть диалог подтверждения перезапуска.",
         },
         update: {
@@ -5667,8 +5659,7 @@ export const ru: TranslationResources = {
           hint: "Обновить демон до последней версии и перезапустить его",
           confirm: "Обновить",
           confirmTitle: "Обновить {{name}}",
-          confirmMessage:
-            "Демон будет обновлён до последней версии и перезапущен. Работа агентов будет ненадолго прервана.",
+          confirmMessage: "Демон будет обновлён до последней версии и перезапущен.",
           updating: "Обновление...",
           phaseStarting: "Подготовка обновления...",
           phaseDownloading: "Загрузка пакетов...",
@@ -5961,4 +5952,5 @@ export const ru: TranslationResources = {
     retry: "Повторить",
   },
   mcpServer: mcpServer.ru,
+  consequences: consequences.ru,
 };

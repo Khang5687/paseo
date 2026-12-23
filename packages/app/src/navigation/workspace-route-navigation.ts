@@ -13,6 +13,7 @@ import {
 
 const ROOT_HOST_ROUTE_NAME = "h/[serverId]";
 const HOST_WORKSPACE_ROUTE_NAME = "workspace/[workspaceId]/index";
+const NEW_WORKSPACE_ROUTE_NAME = "new";
 
 interface NavigateToHostWorkspaceRouteDeps {
   dismissTo(route: string): void;
@@ -59,6 +60,12 @@ export function getFocusedWorkspaceSelection(): { serverId: string; workspaceId:
   }
   const workspaceId = decodeWorkspaceIdFromPathSegment(params.workspaceId);
   return workspaceId ? { serverId: params.serverId, workspaceId } : null;
+}
+
+export function isNewWorkspacePageFocused(): boolean {
+  // Typed routes narrow the container's route to `never`, as above.
+  const route = rootNavigationRef?.current?.getCurrentRoute() as { name: string } | undefined;
+  return route?.name === NEW_WORKSPACE_ROUTE_NAME;
 }
 
 interface MountedRouteStack {

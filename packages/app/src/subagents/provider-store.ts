@@ -125,6 +125,18 @@ function parentPrefix(serverId: string, parentAgentId: string): string {
   return `${serverId}\0${parentAgentId}\0`;
 }
 
+/** Subagents the provider runs inside its own process, which end with that process. */
+export function countRunningProviderSubagents(serverId: string, parentAgentId: string): number {
+  const prefix = parentPrefix(serverId, parentAgentId);
+  let count = 0;
+  for (const [key, descriptor] of useProviderSubagentStore.getState().descriptors) {
+    if (key.startsWith(prefix) && descriptor.status === "running" && !descriptor.archivedAt) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * Updates are not replayed across a reconnect, so a child that finished or started while the
  * update feed was down stays stale until its parent is listed again. Call this once the feed has

@@ -1,4 +1,5 @@
 import { type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1192,11 +1193,8 @@ export const zhCN: TranslationResources = {
         bulkUnsaved: "{{count}} 个标签页有未保存的更改。关闭将丢弃这些草稿。",
         close: "关闭",
         cancel: "取消",
-        archive: "归档",
         closeTerminalTitle: "关闭终端？",
         closeTerminalMessage: "此终端中任何正在运行的进程都会立即停止。",
-        archiveRunningAgentTitle: "归档正在运行的智能体？",
-        archiveRunningAgentMessage: "此智能体仍在运行。归档会停止该智能体并关闭标签。",
         closeTabsLeftTitle: "关闭左侧标签？",
         closeTabsRightTitle: "关闭右侧标签？",
         closeOtherTabsTitle: "关闭其他标签？",
@@ -2978,7 +2976,6 @@ export const zhCN: TranslationResources = {
   },
   rewind: {
     tooltip: "回退到此消息",
-    warning: "此操作无法撤销",
     actions: {
       conversation: "回退对话",
       files: "回退文件",
@@ -5405,7 +5402,6 @@ export const zhCN: TranslationResources = {
           hint: "重启守护进程。应用会自动重新连接",
           confirm: "重启",
           confirmTitle: "重启 {{name}}",
-          confirmMessage: "这会重启守护进程。其上运行的智能体会继续运行；应用会自动重新连接。",
           restarting: "正在重启...",
           unableToReconnectTitle: "无法重新连接",
           unableToReconnectMessage: "{{name}} 没有重新上线。请确认它已重启。",
@@ -5417,8 +5413,6 @@ export const zhCN: TranslationResources = {
           requestFailedMessage: "发送重启请求失败。Paseo 会自动重连，请在主机显示在线后重试。",
           closeTerminals: "重启并关闭终端",
           closeTerminalsHint: "重启的同时关闭此主机上的所有终端。",
-          closeTerminalsConfirmMessage:
-            "这将重启守护进程并关闭其所有终端，终端中运行的程序会被结束。应用会自动重新连接。",
           dialogFailedMessage: "无法打开重启确认对话框。",
         },
         update: {
@@ -5427,7 +5421,7 @@ export const zhCN: TranslationResources = {
           hint: "将守护进程更新至最新版本并重启",
           confirm: "更新",
           confirmTitle: "更新 {{name}}",
-          confirmMessage: "这会将守护进程更新至最新版本并重启。正在运行的智能体将短暂中断。",
+          confirmMessage: "这会将守护进程更新至最新版本并重启。",
           updating: "正在更新...",
           phaseStarting: "正在准备更新...",
           phaseDownloading: "正在下载软件包...",
@@ -5709,4 +5703,5 @@ export const zhCN: TranslationResources = {
     retry: "重试",
   },
   mcpServer: mcpServer["zh-CN"],
+  consequences: consequences.zhCN,
 };
