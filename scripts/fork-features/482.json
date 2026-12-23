@@ -1,0 +1,15 @@
+{
+  "pr": 482,
+  "title": "feat(app): one control board layout for the iPad and a Mac window",
+  "tests": [
+    "packages/app/src/control-board/chat-side.test.ts",
+    "packages/app/src/control-board/wide/layout.test.ts",
+    "packages/app/src/control-board/wide/model.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/back-forward.spec.ts",
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
+    "packages/app/e2e/browser/control-board.spec.ts"
+  ]
+}
