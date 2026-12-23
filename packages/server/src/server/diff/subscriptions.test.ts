@@ -1596,3 +1596,41 @@ test.skipIf(process.platform !== "linux")(
   },
   35000,
 );
+
+test("a first-file reader gets the list with every change, and lines only when the first file changed", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-first-file-");
+  const frames: DiffFrame[] = [];
+  const revisionAfter = async (path: string, value: number) => {
+    frames.length = 0;
+    await writeFile(join(fixture.cwd, path), `export const value = ${value};\n`);
+    await expect
+      .poll(() => frames.some((frame) => frame.opcode === DiffOpcode.End), { timeout: 10_000 })
+      .toBe(true);
+    const sent = frames.flatMap((frame) => (frame.opcode === DiffOpcode.Bodies ? frame.files : []));
+    const begin = frames.find((frame) => frame.opcode === DiffOpcode.Begin);
+    return {
+      listed: begin?.opcode === DiffOpcode.Begin ? begin.entries.length : 0,
+      sent: sent.map((file) => file.path),
+    };
+  };
+  try {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstFileOnly: true },
+      async (frame) => {
+        frames.push(frame);
+      },
+    );
+    await subscription.start();
+    expect(frames.map((frame) => frame.opcode)).toEqual([
+      DiffOpcode.Begin,
+      DiffOpcode.Bodies,
+      DiffOpcode.End,
+    ]);
+    expect(frames[1]).toMatchObject({ files: [{ path: "src/0.ts" }] });
+    expect(await revisionAfter("src/12.ts", 900)).toEqual({ listed: 11, sent: [] });
+    expect(await revisionAfter("src/0.ts", 900)).toEqual({ listed: 11, sent: ["src/0.ts"] });
+    expect(await revisionAfter("docs/0.ts", 900)).toEqual({ listed: 12, sent: ["docs/0.ts"] });
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);

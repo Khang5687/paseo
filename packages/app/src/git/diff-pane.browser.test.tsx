@@ -10,7 +10,7 @@ import { checkoutDiffSnapshot } from "@/git/diff-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { DiffDocument } from "@/git/diff-document";
-import { RetainedPanel } from "@/components/retained-panel";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-context";
 import { WorkspaceScreenModelProvider } from "@/workspace/context";
@@ -312,6 +312,29 @@ function TouchReviewOverlayHarness({
 const TEST_WORKSPACE = workspaceRef("srv-1", "ws-1");
 
 describe("inactive DiffDocument unmounting", () => {
+  it("has the code drawn in a closed drawer, and drops it when the drawer cannot open next", async () => {
+    const queryClient = seedWorkingDiffQueryClient();
+    const showClosedDrawer = (opensNext: boolean) =>
+      act(async () => {
+        root?.render(
+          <TestProviders queryClient={queryClient}>
+            <RetainedPanelActivity active={false} opensNext={opensNext}>
+              <RetainedPanel active>
+                <ChangesSurface workspace={TEST_WORKSPACE} cwd="/repo" presentation="diff" />
+              </RetainedPanel>
+            </RetainedPanelActivity>
+          </TestProviders>,
+        );
+      });
+
+    await showClosedDrawer(true);
+    await expect
+      .poll(() => container?.querySelector('[data-testid="diff-file-0"]') !== null)
+      .toBe(true);
+
+    await showClosedDrawer(false);
+    expect(container?.querySelector('[data-testid="diff-file-0"]')).toBeNull();
+  });
   it("unmounts DiffDocument when its RetainedPanel becomes inactive while preserving collapse and review draft state", async () => {
     const queryClient = seedWorkingDiffQueryClient();
     const reviewDraftKey = buildReviewDraftKey({

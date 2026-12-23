@@ -10,6 +10,7 @@ import type { DiffEntry, DiffState } from "./index.js";
 /**
  * Owns revision assembly. End, rather than a local body count, commits the snapshot. Until the
  * first commit the files are published as they arrive; a later revision stays private to its End.
+ * A stream of the first file only never commits: each revision is published as the start of a load.
  */
 export class DiffStream {
   private pending: {
@@ -18,21 +19,12 @@ export class DiffStream {
     files: Map<string, ParsedDiffFile>;
   } | null = null;
   private committed: Extract<DiffState, { phase: "ready" }> | null = null;
-  constructor(private publish: (state: DiffState) => void) {}
+  constructor(
+    private publish: (state: DiffState) => void,
+    private firstFileOnly = false,
+  ) {}
   receive(frame: DiffFrame): void {
-    if (frame.opcode === DiffOpcode.Begin) {
-      if (frame.baseRevision !== 0 && frame.baseRevision !== this.committed?.revision)
-        throw new Error("Unknown diff base revision");
-      if (new Set(frame.entries.map((entry) => entry.path)).size !== frame.entries.length)
-        throw new Error("Duplicate diff entry");
-      this.pending = {
-        begin: frame,
-        announced: frame.entries.map(({ body: _body, ...entry }) => entry),
-        files: new Map(),
-      };
-      this.publishArrivals();
-      return;
-    }
+    if (frame.opcode === DiffOpcode.Begin) return this.begin(frame);
     const pending = this.pending;
     if (!pending || frame.revision !== pending.begin.revision) return;
     if (frame.opcode === DiffOpcode.Bodies) {
@@ -45,6 +37,7 @@ export class DiffStream {
       this.publishArrivals();
       return;
     }
+    if (this.firstFileOnly && !frame.error) return;
     this.pending = null;
     if (frame.error) {
       this.committed = null;
@@ -82,6 +75,31 @@ export class DiffStream {
       diffTooLarge: frame.diffTooLarge,
     };
     this.publish(this.committed);
+  }
+  private begin(frame: DiffBegin): void {
+    if (
+      !this.firstFileOnly &&
+      frame.baseRevision !== 0 &&
+      frame.baseRevision !== this.committed?.revision
+    )
+      throw new Error("Unknown diff base revision");
+    if (new Set(frame.entries.map((entry) => entry.path)).size !== frame.entries.length)
+      throw new Error("Duplicate diff entry");
+    this.pending = {
+      begin: frame,
+      announced: frame.entries.map(({ body: _body, ...entry }) => entry),
+      files: this.firstFileOnly ? this.unchangedFiles(frame) : new Map(),
+    };
+    this.publishArrivals();
+  }
+  /** An entry without a body is as it was in the revision before. */
+  private unchangedFiles(begin: DiffBegin): Map<string, ParsedDiffFile> {
+    const files = new Map<string, ParsedDiffFile>();
+    for (const entry of begin.entries) {
+      const file = entry.body ? undefined : this.pending?.files.get(entry.path);
+      if (file) files.set(entry.path, file);
+    }
+    return files;
   }
   private publishArrivals(): void {
     if (this.committed || !this.pending) return;

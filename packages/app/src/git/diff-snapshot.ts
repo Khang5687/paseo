@@ -13,6 +13,8 @@ export interface CheckoutDiffSnapshot {
   files: ChangedFile[];
   /** Set until every file is in. `files` already lists them all, some still arriving. */
   entries?: DiffEntry[];
+  /** Read ahead for a closed panel: only the first file has its lines. */
+  isFirstFileOnly?: true;
   error: DiffError | null;
   diffTooLarge?: boolean;
 }

@@ -102,7 +102,7 @@ import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { openForgeUrl } from "@/git/open-forge-url";
 import { openWorkspacePullRequest } from "@/workspace-tabs/open-supporting-view";
 import type { WorkspaceRef } from "@/workspace/ref";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useRetainedPanelActive, useRetainedPanelOpensNext } from "@/components/retained-panel";
 import type { PullRequestOpenLocation } from "@/hooks/use-settings";
 
 export type { GitActionId, GitAction, GitActions } from "@/git/policy";
@@ -1749,6 +1749,8 @@ export function ChangesSurface({
   const { settings: appSettings } = useAppSettings();
   const { preferences, updatePreferences } = useChangesPreferences();
   const isActive = resolveSurfaceActive(useRetainedPanelActive(), enabled);
+  // In a closed drawer the document stays drawn, so the drawer slides in with code on it.
+  const opensNext = useRetainedPanelOpensNext();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
   const canUseSplitLayout = isWeb && !isMobile;
@@ -1843,7 +1845,7 @@ export function ChangesSurface({
     workspace,
     cwd,
     ignoreWhitespace: preferences.hideWhitespace,
-    enabled: isActive,
+    enabled: isActive || opensNext,
   });
   const { files, onlyPath } = useDocumentFiles({ presentation, focusPath, files: changedFiles });
   const fileBeside = useChangedFileBeside(workspace.key);
@@ -1981,7 +1983,7 @@ export function ChangesSurface({
   const diffContent: ReactElement = (
     <View style={styles.diffContainer}>
       <DiffBodyContent
-        active={isActive}
+        active={isActive || opensNext}
         isStatusLoading={isStatusLoading}
         statusErrorMessage={statusErrorMessage}
         notGit={notGit}
