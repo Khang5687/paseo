@@ -37,6 +37,8 @@ function createRepo(t) {
     ...process.env,
     HOME: home,
     HEAVY_HELD: "1",
+    // With it, the quick type check of a spare is the full one, which saves nothing.
+    GITHUB_ACTIONS: "",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@t",
@@ -184,7 +186,7 @@ test("a spare that waits for its turn in `heavy` holds up no new worktree", asyn
 for name in highlight client relay plugin server cli; do mkdir -p packages/$name/dist; done
 mkdir -p packages/expo-two-way-audio/build`,
   );
-  const inLine = { PATH, HEAVY_HELD: "", GITHUB_ACTIONS: "" };
+  const inLine = { PATH, HEAVY_HELD: "" };
   const spare = start(["spare"], inLine);
   const ended = once(spare, "exit");
   const waiting = path.join(home, "waiting");
