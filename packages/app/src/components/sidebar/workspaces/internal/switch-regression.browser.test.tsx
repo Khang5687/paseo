@@ -1525,7 +1525,7 @@ describe("arrangement bucket transitions", () => {
     expect(scrollEl().scrollTop).toBeGreaterThan(0);
 
     // Switch project -> status: collapses Show more and resets scroll to 0.
-    act(() => useSidebarViewStore.getState().setGroupMode("status"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("status"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
 
@@ -1536,13 +1536,78 @@ describe("arrangement bucket transitions", () => {
     const scrollBeforeNone = scrollEl().scrollTop;
     expect(scrollBeforeNone).toBeGreaterThan(0);
 
-    act(() => useSidebarViewStore.getState().setGroupMode("none"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("none"));
     await expect.poll(() => lastPinnedRow()).not.toBeNull();
     expect(scrollEl().scrollTop).toBe(scrollBeforeNone);
 
     // Switch none -> project: collapses Show more and resets scroll to 0 again.
-    act(() => useSidebarViewStore.getState().setGroupMode("project"));
+    act(() => void useSidebarViewStore.getState().setGroupMode("project"));
     await expect.poll(() => lastPinnedRow()).toBeNull();
     await expect.poll(() => scrollEl().scrollTop).toBe(0);
+  });
+});
+
+describe("a long list", () => {
+  it("builds only the first screens at once, more at a scroll, and the rest once the app is up", async () => {
+    const idleSteps: IdleRequestCallback[] = [];
+    vi.stubGlobal("requestIdleCallback", (step: IdleRequestCallback) => idleSteps.push(step));
+    vi.stubGlobal("cancelIdleCallback", () => {});
+    const timeouts = vi.spyOn(window, "setTimeout");
+    const count = 150;
+    const container = await mountSidebarWithCommand({
+      compact: false,
+      hosts: [
+        {
+          serverId: SERVER_A,
+          label: "Host A",
+          workspaces: Array.from({ length: count }, (_, index) =>
+            makeWorkspace({ id: `ws-${index}`, name: `Chat ${index}` }),
+          ),
+        },
+      ],
+      groupMode: "none",
+      command: NOOP_SWITCH_COMMAND,
+      readyTestId: "sidebar-status-group-show-more-all",
+    });
+    const builtRows = () =>
+      Array.from(
+        container.querySelectorAll<HTMLElement>('[data-testid^="sidebar-workspace-row-"]'),
+      );
+    const scrollEl = container.querySelector<HTMLElement>(
+      '[data-testid^="sidebar-"][data-testid$="-list-scroll"]',
+    )!;
+    act(() =>
+      container
+        .querySelector<HTMLElement>('[data-testid="sidebar-status-group-show-more-all"]')!
+        .click(),
+    );
+    const fullHeight = scrollEl.scrollHeight;
+    const first = builtRows();
+    expect(first.length).toBeLessThan(60);
+    expect(first.at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(
+      scrollEl.getBoundingClientRect().bottom,
+    );
+
+    // The rows a jump brings on screen are there before the next paint.
+    act(() => {
+      scrollEl.scrollTop = scrollEl.scrollHeight / 2;
+      scrollEl.dispatchEvent(new Event("scroll"));
+    });
+    const bottomEdge = scrollEl.getBoundingClientRect().bottom;
+    expect(builtRows().at(-1)!.getBoundingClientRect().bottom).toBeGreaterThan(bottomEdge);
+    expect(builtRows().length).toBeLessThan(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
+
+    // Nothing is built in between while the open chat still loads.
+    expect(idleSteps).toEqual([]);
+    const [startRest] = timeouts.mock.calls.find(([, delay]) => delay === 10_000)!;
+    (startRest as () => void)();
+    expect(idleSteps.length).toBe(1);
+    while (idleSteps.length > 0) {
+      const step = idleSteps.shift()!;
+      act(() => step({ didTimeout: false, timeRemaining: () => 10 }));
+    }
+    expect(builtRows().length).toBe(count);
+    expect(scrollEl.scrollHeight).toBe(fullHeight);
   });
 });
