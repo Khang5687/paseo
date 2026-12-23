@@ -554,7 +554,7 @@ function NativeCanvasFileHeader({
   if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Canvas androidWarmup pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Picture picture={picture} />
       </Canvas>
       <DocumentFileHeader
@@ -781,7 +781,7 @@ function NativeCanvasSlabView({
   const splitClipWidth = columnWidth - file.gutterWidth - CODE_LEFT_PADDING;
   return (
     <View pointerEvents="none" style={style} testID={`git-diff-canvas-${slab.key}`}>
-      <Canvas style={StyleSheet.absoluteFill}>
+      <Canvas androidWarmup style={StyleSheet.absoluteFill}>
         <Picture picture={pictures.fixed} />
       </Canvas>
       <NativeSlabCode
@@ -815,7 +815,7 @@ function NativeCanvasSlabView({
           />
         </>
       ) : null}
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Canvas androidWarmup pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Picture picture={pictures.gutter} />
       </Canvas>
     </View>
@@ -858,7 +858,7 @@ function NativeSlabCode({
   if (clipWidth <= 0 || height <= 0) return null;
   return (
     <View pointerEvents="none" style={clipStyle}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+      <Canvas androidWarmup pointerEvents="none" style={StyleSheet.absoluteFill}>
         <Group transform={pictureTransform}>
           <Picture picture={picture} />
         </Group>
