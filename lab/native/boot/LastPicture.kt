@@ -29,6 +29,9 @@ object LastPicture {
   fun show(activity: Activity) {
     val picture = loaded?.get() ?: return
     val decor = activity.window.decorView as ViewGroup
+    // Laid out but not drawn: what loads below the picture must not take the graphics thread from the rest.
+    val page = activity.findViewById<View>(android.R.id.content)
+    page.visibility = View.INVISIBLE
     val cover = ImageView(activity)
     cover.scaleType = ImageView.ScaleType.FIT_XY
     cover.setImageBitmap(picture)
@@ -43,7 +46,13 @@ object LastPicture {
       override fun run() {
         if (off.exists()) {
           Log.i("SPEEDMARK", "picture-off")
-          cover.animate().alpha(0f).setDuration(120).withEndAction { decor.removeView(cover) }.start()
+          page.visibility = View.VISIBLE
+          page.viewTreeObserver.registerFrameCommitCallback {
+            Log.i("SPEEDMARK", "chat-drawn")
+            main.post {
+              cover.animate().alpha(0f).setDuration(120).withEndAction { decor.removeView(cover) }.start()
+            }
+          }
         } else {
           main.postDelayed(this, 50)
         }

@@ -785,6 +785,24 @@ async function bootSession(variant) {
     record(variant, "boot-first", await bootOnce(null)),
   );
   await run("boot", 5);
+  // The app is still in memory: with its window (hot), and after Android threw the window away (warm).
+  const back = async (part) => {
+    for (let time = 0; time < 5; time += 1)
+      await attempt(variant, part, async () => {
+        shell("input keyevent HOME");
+        await sleep(3000);
+        shell("logcat -c");
+        const said = shell(`am start -W -n ${APP}/.MainActivity`);
+        await sleep(3000);
+        const { steps } = startSteps(`${APP}/.MainActivity`);
+        steps.displayed ??= Number(/TotalTime: (\d+)/.exec(said)?.[1]);
+        record(variant, part, { steps, kind: /LaunchState: (\w+)/.exec(said)?.[1] });
+      });
+  };
+  await back("hot");
+  shell("settings put global always_finish_activities 1");
+  await back("warm");
+  shell("settings put global always_finish_activities 0");
   await attempt(variant, "boot-film", async () =>
     record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
   );
@@ -837,6 +855,7 @@ if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     "activity-create",
     "activity-created",
     "picture-drawn",
+    "chat-drawn",
     "first-frame",
     "displayed",
     "js",

@@ -26,7 +26,13 @@ const load = "    loadReactNative(this)\n";
 const expo = "    ApplicationLifecycleDispatcher.onApplicationCreate(this)\n";
 edit(app, [
   [create, mark("app-create") + (isPicture ? "    LastPicture.load(filesDir)\n" : "") + create],
-  [load, load + mark("native-libraries")],
+  [
+    load,
+    load +
+      mark("native-libraries") +
+      // The JavaScript engine starts on its own threads while Android still makes the window.
+      (variant.startsWith("pre") ? "    reactHost.start()\n" : ""),
+  ],
   [expo, expo + mark("app-created")],
 ]);
 const activityCreate = "    super.onCreate(null)\n";
