@@ -35,6 +35,8 @@ type CheckoutDiffCachePayload = CheckoutDiffSnapshot;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
 const FRAME_MS = 16;
+/** How long the list of changed files waits for the first file, to come on screen together. */
+const FIRST_FILE_MS = 100;
 
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";
@@ -380,6 +382,13 @@ function reconcileCheckoutDiffSubscriptions(input: {
       });
     };
     let arrivals: DiffState | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let isListAlone = false;
+    const applyArrivals = () => {
+      timer = null;
+      if (arrivals) apply(arrivals);
+      arrivals = null;
+    };
     subscription.subscribe({
       snapshot: (state) => {
         if (state.phase !== "loading") {
@@ -389,13 +398,12 @@ function reconcileCheckoutDiffSubscriptions(input: {
         }
         // One screen update takes every file that came in the same frame. A timer, not an animation
         // frame: a hidden page gets no frames.
-        if (!arrivals) {
-          setTimeout(() => {
-            if (arrivals) apply(arrivals);
-            arrivals = null;
-          }, FRAME_MS);
-        }
         arrivals = state;
+        const hasFiles = state.files.length > 0;
+        if (timer !== null && !(isListAlone && hasFiles)) return;
+        if (timer !== null) clearTimeout(timer);
+        isListAlone = !hasFiles;
+        timer = setTimeout(applyArrivals, hasFiles ? FRAME_MS : FIRST_FILE_MS);
       },
       update: () => {},
       error: (error) => {

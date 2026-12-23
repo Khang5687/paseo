@@ -231,7 +231,10 @@ function appendNewFileRows(candidate: {
 }): FileRowsResult {
   const statusLabel = fileStatusLabel(candidate.file, candidate.input.labels);
   if (statusLabel !== null) {
-    const height = candidate.input.typography.lineHeight + 24;
+    const height = Math.max(
+      candidate.input.typography.lineHeight + 24,
+      arrivingHeight(candidate.file, candidate.input),
+    );
     candidate.rows.push({
       kind: "status",
       index: candidate.rows.length,
@@ -311,6 +314,22 @@ export function fileStatusLabel(
   if (file.status === "binary") return labels.binary;
   if (file.status === "too_large") return labels.tooLarge;
   return null;
+}
+
+/**
+ * About as high as the lines still to come. One line for each file would put every header of a long
+ * list on screen at once, and each of them costs a canvas on a phone.
+ */
+function arrivingHeight(
+  file: BuildDiffDocumentModelInput["files"][number],
+  input: BuildDiffDocumentModelInput,
+): number {
+  if (!file.isArriving) return 0;
+  const lines =
+    input.layout === "split"
+      ? Math.max(file.additions, file.deletions)
+      : file.additions + file.deletions;
+  return lines * input.typography.lineHeight;
 }
 
 function materializeCells(

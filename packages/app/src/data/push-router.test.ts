@@ -638,6 +638,42 @@ describe("server data push router", () => {
       }
     });
 
+    it("waits a moment for the first file, so the list comes on screen with it", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const paths = ["a.ts", "b.ts"];
+      const [a, b] = [diffFile("a", "a.ts"), diffFile("b", "b.ts")];
+      try {
+        fake.latest().publish(loadingState(1, [], paths));
+        vi.advanceTimersByTime(50);
+        expect(panel.writes()).toBe(0);
+        fake.latest().publish(loadingState(1, [a], paths));
+        vi.advanceTimersByTime(16);
+        expect(panel.writes()).toBe(1);
+        expect(panel.diff().files[0]).toEqual(a);
+
+        fake.latest().publish(loadingState(1, [a, b], paths));
+        vi.advanceTimersByTime(16);
+        expect(panel.writes()).toBe(2);
+        vi.runAllTimers();
+        expect(panel.writes()).toBe(2);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("lists the files alone when the first one takes long", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      try {
+        fake.latest().publish(loadingState(1, [], ["a.ts", "b.ts"]));
+        vi.advanceTimersByTime(100);
+        expect(panel.diff().files).toHaveLength(2);
+      } finally {
+        panel.unmount();
+      }
+    });
+
     it("drops files that wait for the next frame when the load ends or starts over first", () => {
       const fake = createDiffStreamClient();
       const panel = mountChangesPanel(fake);

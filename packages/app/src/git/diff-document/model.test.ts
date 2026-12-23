@@ -11,6 +11,7 @@ import {
   resolveScrollTarget,
   shouldApplyRelayoutScroll,
 } from "./model";
+import { resolveVisibleFileSections } from "./header-layout";
 import type { BuildDiffDocumentModelInput, DiffCell, TextMeasurer } from "./types";
 
 const measurer: TextMeasurer = { measure: (text) => Array.from(text).length * 10 };
@@ -79,6 +80,27 @@ describe("files that are still arriving", () => {
   it("says a file is loading in place of its lines", () => {
     const model = build([arriving("a.ts")]);
     expect(model.rows).toMatchObject([{ kind: "status", label: "Loading" }]);
+  });
+
+  it("keeps the room its lines will need, so few files of a long list are on screen", () => {
+    const files = Array.from({ length: 30 }, (_, index) => {
+      const long = arriving(`${index}.ts`);
+      long.additions = 180;
+      long.deletions = 20;
+      return long;
+    });
+    const model = build(files);
+    const onScreen = resolveVisibleFileSections({
+      files: model.files,
+      scrollTop: 0,
+      viewportHeight: 800,
+      overscan: 1600,
+    });
+    expect(onScreen.files.length).toBeLessThan(3);
+
+    const split = buildDiffDocumentModel(input({ files, layout: "split" }));
+    expect(split.height).toBeLessThan(model.height);
+    expect(buildDiffDocumentModel(input({ files, reuseFrom: [model] })).height).toBe(model.height);
   });
 
   it("does not move the line being read when a file above it arrives", () => {

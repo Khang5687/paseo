@@ -635,8 +635,8 @@ describe("inactive DiffDocument unmounting", () => {
           .querySelector<HTMLElement>(`[data-testid="diff-file-${index}"]`)!
           .getBoundingClientRect().top - scroller.getBoundingClientRect().top,
       );
-    // Too short to bring the file to the top yet: the last file has no lines.
-    expect(topOf(1)).toBeGreaterThan(0);
+    // The files still to come keep the room they need, so the jump lands at once and stays.
+    await expect.poll(() => topOf(1)).toBe(0);
     await publish(loading(first, second));
     await expect.poll(() => topOf(1)).toBe(0);
 
