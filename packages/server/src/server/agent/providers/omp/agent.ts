@@ -908,6 +908,9 @@ export class OmpAgentSession implements AgentSession {
     onChange: () => this.publishBackgroundWork(),
   });
   private activeTurnId: string | null = null;
+  // A run OMP starts by itself (background job result, subagent report, leftover steer) has no
+  // Paseo turn. This id names it, so the manager can steer it like a Paseo turn.
+  private autonomousTurnId: string | null = null;
   private pendingClientMessages: OmpPendingClientMessage[] = [];
   private activeAssistantMessageId: string | null = null;
   private readonly activeAssistantContent = new MessageContentStream();
@@ -1218,6 +1221,7 @@ export class OmpAgentSession implements AgentSession {
     const turnId = randomUUID();
     this.live = true;
     this.activeTurnId = turnId;
+    this.autonomousTurnId = null;
     this.turnMeter.begin(Date.now());
     this.activeAssistantMessageId = null;
     this.activeAssistantContent.reset();
@@ -1314,10 +1318,10 @@ export class OmpAgentSession implements AgentSession {
     prompt: AgentPromptInput,
     options: SteerActiveTurnOptions,
   ): Promise<SteerResult> {
-    if (this.closed || this.activeTurnId !== options.expectedTurnId)
+    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId)
       return { status: "unavailable" };
     const payload = await convertPromptInput(prompt, { model: this.state.model });
-    if (this.closed || this.activeTurnId !== options.expectedTurnId)
+    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId)
       return { status: "unavailable" };
     if (this.parseSlashCommandInput(payload.text)) return { status: "unavailable" };
     const submission = this.rememberClientMessage(options.clientMessageId ?? null, payload.text);
@@ -1328,6 +1332,7 @@ export class OmpAgentSession implements AgentSession {
     } catch (error) {
       this.forgetClientMessage(submission);
       if (isOmpSteerTransportFailure(error)) throw error;
+      this.logger.warn({ err: error, turnId: options.expectedTurnId }, "OMP refused a steer");
       return { status: "unavailable" };
     }
     submission.steer = "taken";
@@ -1655,13 +1660,16 @@ export class OmpAgentSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
-    const turnId = this.activeTurnId;
+    const turnId = this.currentTurnIdForEvent();
     const runtime = this.runtimeSession;
     await runtime.abort(
-      () => turnId !== null && this.activeTurnId === turnId && this.runtimeSession === runtime,
+      () =>
+        this.activeTurnId !== null &&
+        this.activeTurnId === turnId &&
+        this.runtimeSession === runtime,
     );
     this.clearPendingExtensionUiRequests();
-    if (turnId && this.activeTurnId === turnId) {
+    if (turnId && this.currentTurnIdForEvent() === turnId) {
       this.usagePoller.stopTurn();
       this.resetActiveTurn({ terminalizeWork: true });
       this.emit({
@@ -1759,6 +1767,7 @@ export class OmpAgentSession implements AgentSession {
     this.clearProviderSilenceWatchdog();
     this.awaitingToolResults = false;
     this.activeTurnId = null;
+    this.autonomousTurnId = null;
     this.activeAssistantMessageId = null;
     this.activeTurnTerminalAssistantMessage = null;
     this.turnEndMessages = null;
@@ -1947,7 +1956,7 @@ export class OmpAgentSession implements AgentSession {
   }
 
   private currentTurnIdForEvent(): string | undefined {
-    return this.activeTurnId ?? undefined;
+    return this.activeTurnId ?? this.autonomousTurnId ?? undefined;
   }
 
   private scheduleNoTurnPromptCompletion(turnId: string): void {
@@ -2671,6 +2680,7 @@ export class OmpAgentSession implements AgentSession {
       this.flushActiveAssistantContent(undefined);
       this.activeAssistantMessageId = null;
       this.terminalizeActiveWork();
+      this.autonomousTurnId = null;
       this.subagentIndex.clear(this.runtimeSession);
       if (!stopped) {
         this.emit({
@@ -2838,7 +2848,12 @@ export class OmpAgentSession implements AgentSession {
         if (this.outOfBandTurnStartAnnounced) {
           this.outOfBandTurnStartAnnounced = false;
         } else {
-          this.emit({ type: "turn_started", provider: this.provider, turnId });
+          if (!this.activeTurnId) this.autonomousTurnId ??= `autonomous-${randomUUID()}`;
+          this.emit({
+            type: "turn_started",
+            provider: this.provider,
+            turnId: this.currentTurnIdForEvent(),
+          });
         }
         return;
       case "message_start":

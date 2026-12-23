@@ -1402,8 +1402,7 @@ describe("OMP agent client and session", () => {
     expect(promptStarted).toEqual({ type: "turn_started", turnId: expect.any(String) });
     expect(promptCompleted).toEqual({ type: "turn_completed", turnId: promptStarted?.turnId });
 
-    // The job's result starts a run OMP owns. It is a turn of its own, with no Paseo turn id,
-    // so the agent manager tracks it as an autonomous run.
+    // The job's result starts a run OMP owns. It is a turn of its own, with its own id.
     const runtime = omp.runtime();
     runtime.state = { ...runtime.state, hasPendingAsyncWork: false, isSettled: true };
     runtime.emit({ type: "agent_start" });
@@ -1413,10 +1412,10 @@ describe("OMP agent client and session", () => {
     runtime.finishTurn();
     await waitForImmediate();
 
-    expect(omp.turnLifecycle().slice(2)).toEqual([
-      { type: "turn_started", turnId: undefined },
-      { type: "turn_completed", turnId: undefined },
-    ]);
+    const [ownStarted, ownCompleted] = omp.turnLifecycle().slice(2);
+    expect(ownStarted).toEqual({ type: "turn_started", turnId: expect.any(String) });
+    expect(ownStarted?.turnId).not.toBe(promptStarted?.turnId);
+    expect(ownCompleted).toEqual({ type: "turn_completed", turnId: ownStarted?.turnId });
     expect(omp.timeline()).toContainEqual(
       expect.objectContaining({
         type: "assistant_message",
@@ -1664,6 +1663,35 @@ describe("OMP agent client and session", () => {
     await session.close();
     answer();
     await expect(steered).resolves.toEqual({ status: "unavailable" });
+  });
+
+  test("a run OMP started by itself takes a steer until it ends or is stopped", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const session = omp.requireSession();
+    const runtime = omp.runtime();
+    const startedTurnIds = () =>
+      omp.turnLifecycle().flatMap((event) => (event.type === "turn_started" ? event.turnId : []));
+
+    runtime.beginTurn();
+    // Each model step starts a "turn" in OMP; the run keeps one id in Paseo.
+    runtime.beginTurn();
+    const [first, sameRun] = startedTurnIds();
+    expect(first).toEqual(expect.any(String));
+    expect(sameRun).toBe(first);
+    const steer = (expectedTurnId: string) => session.steerActiveTurn?.("news", { expectedTurnId });
+    await expect(steer(first!)).resolves.toEqual({ status: "accepted" });
+    runtime.finishTurn();
+    await vi.waitFor(() => expect(omp.completedTurnCount()).toBe(1));
+    await expect(steer(first!)).resolves.toEqual({ status: "unavailable" });
+
+    runtime.beginTurn();
+    const second = startedTurnIds().at(-1)!;
+    expect(second).not.toBe(first);
+    await omp.interrupt();
+    await expect(steer(second)).resolves.toEqual({ status: "unavailable" });
+    expect(omp.turnLifecycle().at(-1)).toEqual({ type: "turn_canceled", turnId: second });
+    expect(runtime.steerRequests).toHaveLength(1);
   });
 
   test("reports a rejected steer as unavailable", async () => {
