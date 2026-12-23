@@ -68,6 +68,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { getAppDeviceKeyStore, type AppDeviceKeyStore } from "@/devices/device-key-store";
+import { whenSavedScreenShown } from "@/native-splash";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import {
   HostConfirmations,
@@ -859,6 +860,32 @@ export function buildRuntimeClientConfig(input: {
   });
 }
 
+/**
+ * The key answers a host's greeting, and the host's data comes right after. At an app start it waits
+ * for the saved chat, which would otherwise be built between two parts of that data.
+ */
+function afterSavedScreen(store: DeviceKeyStore): DeviceKeyStore {
+  const { perDaemon } = store;
+  return {
+    ...store,
+    getOrCreateKeypair: async (serverId) => {
+      await whenSavedScreenShown();
+      return store.getOrCreateKeypair(serverId);
+    },
+    ...(perDaemon
+      ? {
+          perDaemon: {
+            ...perDaemon,
+            getKeypair: async (serverId: string) => {
+              await whenSavedScreenShown();
+              return perDaemon.getKeypair(serverId);
+            },
+          },
+        }
+      : null),
+  };
+}
+
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
 ): HostRuntimeControllerDeps {
@@ -890,7 +917,7 @@ function createDefaultDeps(
           runtimeGeneration,
           capabilities: appCapabilities,
           getConnectedOrigin,
-          getDeviceKeyStore: () => deviceKeys,
+          getDeviceKeyStore: () => afterSavedScreen(deviceKeys),
           enrollNewKey,
         }),
       ),
@@ -929,7 +956,10 @@ function createDefaultDeps(
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
         },
-        { ...defaultDaemonConnectionDependencies, getDeviceKeyStore: () => deviceKeys },
+        {
+          ...defaultDaemonConnectionDependencies,
+          getDeviceKeyStore: () => afterSavedScreen(deviceKeys),
+        },
       );
     },
     getClientId: () => getOrCreateClientId(),

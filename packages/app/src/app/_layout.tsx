@@ -1,5 +1,5 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
-import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
+import { LaunchScreen, useNativeSplashLaunchCommit, whenSavedScreenShown } from "@/native-splash";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -147,7 +147,10 @@ import { ControlBoardSceneHost } from "@/control-board/scene/scene-host";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
-import { reportNativeUserActivity } from "@/hooks/native-user-activity";
+import {
+  reportNativeUserActivity,
+  subscribeNativeUserActivity,
+} from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
 import {
@@ -490,6 +493,28 @@ function AppShellLayoutProvider({
   );
 }
 
+/** After the first screen, a closed drawer is built this much later, or at the first touch. */
+const CLOSED_DRAWER_DELAY_MS = 300;
+
+/** False while the first screen is being built. Work for a screen he cannot see yet waits for it. */
+function useIsFirstScreenDone(): boolean {
+  const [isDone, setIsDone] = useState(isWeb);
+  useEffect(() => {
+    if (isDone) return;
+    let isGone = false;
+    const done = () => {
+      if (!isGone) setIsDone(true);
+    };
+    void whenSavedScreenShown().then(() => setTimeout(done, CLOSED_DRAWER_DELAY_MS));
+    const unsubscribe = subscribeNativeUserActivity(done);
+    return () => {
+      isGone = true;
+      unsubscribe();
+    };
+  }, [isDone]);
+  return isDone;
+}
+
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {
   const daemons = useHosts();
   const { settings, updateSettings } = useAppSettings();
@@ -539,6 +564,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
+  const isFirstScreenDone = useIsFirstScreenDone();
+  const isSidebarBuilt = useLatchedBoolean(
+    hasMountedSidebar && (desktopSidebarVisible || isFirstScreenDone),
+  );
   const sidebarCorners = layout.chromeCorners.leading;
   const outerCorners =
     !isCompactLayout && sidebarCorners === "top-left" ? ("top-right" as const) : ("both" as const);
@@ -549,7 +578,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
   const sidebarChrome = (
     <SidebarChrome
-      mounted={hasMountedSidebar}
+      mounted={isSidebarBuilt}
       presentation={sidebarPresentation}
       keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     />
