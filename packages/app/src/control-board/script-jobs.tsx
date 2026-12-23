@@ -18,8 +18,7 @@ import {
 } from "@/background-work/script-job";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
-import { ElapsedText } from "./elapsed-text";
-import { Lamp } from "./parts";
+import { Lamp, MinutesText } from "./parts";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
@@ -178,7 +177,7 @@ export function ScriptJobReadout({
         </View>
       </View>
       <View style={[styles.window, large ? styles.windowLarge : null]}>
-        <ElapsedText
+        <MinutesText
           since={Date.parse(first.item.startedAt)}
           style={[styles.elapsed, large ? styles.elapsedLarge : null]}
         />
@@ -234,7 +233,7 @@ export function ScriptLogView({
           )}
           <Text style={styles.labelLarge}>{progress.label}</Text>
           <View style={styles.window}>
-            <ElapsedText since={startedAt.getTime()} style={styles.elapsed} />
+            <MinutesText since={startedAt.getTime()} style={styles.elapsed} />
           </View>
         </View>
         <Text style={styles.label}>

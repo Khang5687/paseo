@@ -6,8 +6,10 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BOARD } from "./board-colors";
 import { ElapsedText } from "./elapsed-text";
+import { formatElapsedMinutes } from "./model";
 import { Pulse } from "./pulse";
 import { FLASH, SLOW_FLASH } from "./pulse-cycles";
+import { MINUTE_MS, useNow } from "./use-now";
 
 // The board's hardware (docs/control-board.md): metal panels with a screw in each corner,
 // engraved labels, lamps, lit readout windows and annunciator lenses.
@@ -93,19 +95,36 @@ export function Readout({
   );
 }
 
-/** The time since `since`, counting in a recessed window: how long a chat waits or works. */
+/** The time since `since` in minutes, all of them turning over with the board's clock. */
+export function MinutesText({
+  since,
+  style,
+}: {
+  since: number;
+  style?: StyleProp<TextStyle>;
+}): ReactElement {
+  return <Text style={style}>{formatElapsedMinutes(useNow(MINUTE_MS) - since)}</Text>;
+}
+
+/**
+ * The time since `since` in a recessed window: how long a chat waits or works. Only one timer on
+ * screen counts `seconds`, that of the chat in the big area.
+ */
 export function ElapsedReadout({
   since,
+  seconds = false,
   tone = "ask",
   textStyle,
 }: {
   since: number;
+  seconds?: boolean;
   tone?: "ask" | "green";
   textStyle?: StyleProp<TextStyle>;
 }): ReactElement {
+  const Timer = seconds ? ElapsedText : MinutesText;
   return (
     <View style={styles.window}>
-      <ElapsedText
+      <Timer
         since={since}
         style={[styles.lcd, tone === "green" ? styles.lcdGreen : null, textStyle]}
       />

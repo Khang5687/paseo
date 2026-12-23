@@ -408,21 +408,18 @@ host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 On a phone or tablet every React render that changes something copies the views above the change, in
 native memory. Hermes frees a copy when it collects the small JS handle to it, and it does not see
 how much memory hangs on that handle. A board that rendered each second grew until Android killed it,
-though the views on screen stayed the same. So:
+though the views on screen stayed the same. So nothing on the board renders each second:
 
-- **Nothing renders by the clock unless its text changed.** The clock and the plan gauges take
-  `useNow(MINUTE_MS)`. A counting timer is an `ElapsedText`: a tick renders that text alone, not
-  while it is scrolled off or the app is in the background.
+- **One timer counts seconds:** that of the chat in the big area (`ElapsedText`). On a phone or
+  tablet its ten digits are all there, and a tick tells the native animation driver which one shows.
+  In a browser it is a plain text.
+- **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
+  "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
+  and not one per timer.
 - **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
   platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
-- **Each tick makes 2 MB of garbage that Hermes does count** (`TICK_WEIGHT_BYTES` in `use-now.ts`),
-  so it collects about once a minute and the copies go with it. Fewer renders alone only make the
-  growth slower. Remove it when React Native tells Hermes the size of a copied tree; measure again
-  after that upgrade.
-
-Measured on the Android emulator, native heap, six timers on screen: a board that rendered by the
-clock grew 48 MB a minute, fewer renders without the garbage 43 MB a minute, both together stayed
-between 797 and 847 MB for 10 minutes, and a stopped clock stood still at 787 MB.
+- **Do not try to make Hermes collect sooner.** A 2 MB buffer per tick held the memory level for 10
+  minutes in one run and let it climb 67 MB a minute in the next, with two more chats waiting.
 
 ## Ways in
 

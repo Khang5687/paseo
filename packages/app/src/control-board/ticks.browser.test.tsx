@@ -62,7 +62,10 @@ describe("a second on the board", () => {
     const { getByText, getByTestId } = render(
       <View>
         <Counted id="timer">
-          <ElapsedReadout since={START} />
+          <ElapsedReadout since={START} seconds />
+        </Counted>
+        <Counted id="row">
+          <ElapsedReadout since={START - 3 * MINUTE_MS} />
         </Counted>
         <Counted id="clock">
           <MinuteClock />
@@ -84,13 +87,14 @@ describe("a second on the board", () => {
     // The minute turns over.
     for (let second = 0; second < 50; second++) pass(1000);
     expect(getByTestId("clock").textContent).toBe("10:01");
-    expect(renders).toEqual({ timer: 55, clock: 1, gauge: 1 });
+    expect(getByText("3m")).toBeDefined();
+    expect(renders).toEqual({ timer: 55, row: 1, clock: 1, gauge: 1 });
   });
 
   it("renders nothing while a long wait still reads the same", () => {
     const { getByText } = render(
       <Counted id="timer">
-        <ElapsedReadout since={START - 26 * HOUR_MS} />
+        <ElapsedReadout since={START - 26 * HOUR_MS} seconds />
       </Counted>,
     );
     renders = {};
@@ -103,7 +107,7 @@ describe("a second on the board", () => {
     const { getByText, getByTestId } = render(
       <View testID="page">
         <Counted id="timer">
-          <ElapsedReadout since={START} />
+          <ElapsedReadout since={START} seconds />
         </Counted>
       </View>,
     );
@@ -122,7 +126,7 @@ describe("a second on the board", () => {
   it("renders nothing while the app is in the background", () => {
     const { getByText } = render(
       <Counted id="timer">
-        <ElapsedReadout since={START} />
+        <ElapsedReadout since={START} seconds />
       </Counted>,
     );
     renders = {};
@@ -136,7 +140,7 @@ describe("a second on the board", () => {
   });
 
   it("stops the clock with its last reader", () => {
-    const { unmount } = render(<ElapsedReadout since={START} />);
+    const { unmount } = render(<ElapsedReadout since={START} seconds />);
     expect(vi.getTimerCount()).toBe(1);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
