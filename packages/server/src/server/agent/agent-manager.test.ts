@@ -8752,6 +8752,25 @@ test("open questions from replies stay through reading and close when a message 
   );
   await manager.flush();
   expect(openIds()).toEqual(["Q2"]);
+  await send(
+    formatAgentMessage({
+      id: "m2",
+      source: { kind: "agent-message", agentId: "helper" },
+      text: "Q2 yes: 6768",
+    }),
+  );
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
+  // agent-home's scripts send as the user; their tagged messages answer nothing.
+  for (const text of [
+    "[agent-watchdog] You stopped. Q2 yes: go on.",
+    '<system-agent-home kind="wake-last">Q2 yes: all done.</system-agent-home>',
+  ]) {
+    await send(text);
+    await manager.flush();
+    expect(openIds(), text).toEqual(["Q2"]);
+  }
 
   await send("gwr");
   await manager.flush();
