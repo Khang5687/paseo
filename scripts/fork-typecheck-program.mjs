@@ -815,7 +815,9 @@ export class TypeProgram {
       const reached = new Set(seenBy.get(file));
       followGlobals(file, names, reached);
       for (const next of reached) {
-        grow(next, declarationOf(next).receive(this.changesSeenBy(next, changes)));
+        // Another package has deleted a file without one. It counts as changed already.
+        const declaration = declarationOf(next);
+        if (declaration) grow(next, declaration.receive(this.changesSeenBy(next, changes)));
       }
     }
     for (const user of this.usersOf(changes)) affected.add(user);

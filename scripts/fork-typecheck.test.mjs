@@ -466,6 +466,23 @@ test("a path a package newly exports is found, and one it no longer exports is m
   assert.match(check().output, /src\/extra\.ts\(1,\d+\): error TS2307/);
 });
 
+test("files another package deletes together are missed where they were used", (t) => {
+  const { root, write, check } = createRepo(t);
+  const remove = (file) => rmSync(path.join(root, file));
+  write("packages/protocol/src/inner.ts", "export interface Inner { x: number }\n");
+  const outer = 'import type { Inner } from "./inner";\nexport interface Outer { inner: Inner }\n';
+  write("packages/protocol/src/outer.ts", outer);
+  const user = 'import type { Outer } from "@x/protocol/outer";\nexport type O = Outer;\n';
+  write("packages/app/src/user.ts", user);
+  assert.equal(check().ok, true);
+  remove("packages/protocol/src/inner.ts");
+  remove("packages/protocol/src/outer.ts");
+  assert.match(check().output, /src\/user\.ts\(1,\d+\): error TS2307/);
+  remove("packages/app/src/user.ts");
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+});
+
 test("--bail stops after the first errors and the next check finds the others", (t) => {
   const { write, check } = createRepo(t);
   assert.equal(check().ok, true);
