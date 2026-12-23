@@ -326,7 +326,8 @@ the handle or the size key; half is the first size (40 % of the room, 35 % in a 
 small or half is kept on the device. When a question comes up under half, the street gives up what
 the first card to answer needs to show its keys, never less than small (`scene/ask-room.ts` measures
 it). It does that once for each question, so nothing moves while you read; a turned window measures
-again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
+again, and so does a card whose key is still cut off, since one squeezed to nothing cannot tell how
+much is missing. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
 strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
 the question, or you draw on a picture, and comes back after. A size you pick during that stays.
 Android's Back and Escape take the full street to the size it had before (`step-back.ts`); the next

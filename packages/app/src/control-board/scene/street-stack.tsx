@@ -29,6 +29,7 @@ import { useStreetFeed, type StreetSource } from "./street-feed";
 import { useStreetMemory } from "./street-memory";
 import { findTapped, NO_PROJECT_SHOP } from "./street-model";
 import {
+  countsAsAskRoom,
   hasStreetRoom,
   keepOwnPick,
   nextStreetSize,
@@ -65,8 +66,6 @@ interface StreetStackProps {
 /** A keyboard this far up the board is a real one on the screen, not a bar over a hardware one. */
 const KEYBOARD_FROM = 100;
 const GLIDE_MS = 280;
-/** A question's room is taken once, after its first layouts; later ones must not move what he reads. */
-const ASK_SETTLES_MS = 500;
 
 /**
  * The room the question in the big area needs, as it was when that question came up or the window
@@ -83,7 +82,7 @@ function useAskedRoom(layout: string): {
       const now = performance.now();
       const shownKey = `${layout} ${key}`;
       if (first.current.key !== shownKey) first.current = { key: shownKey, at: now };
-      if (now - first.current.at <= ASK_SETTLES_MS) setAsked(room);
+      if (countsAsAskRoom(room, now - first.current.at)) setAsked(room);
     },
     [layout],
   );
