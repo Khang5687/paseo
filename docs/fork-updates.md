@@ -27,17 +27,18 @@ To compare a swapped app with a full one, build the same commit both ways (`node
 
 The compilers need 5 GB of memory each, which the build host does not have beside its agents. So `.github/workflows/fork-apps.yml` builds the apps, one machine per app, and the build host only downloads and finishes them. `scripts/fork-apps.mjs` is both sides: `make` is what a job runs, `take` waits for a job, checks the download against GitHub's sha256 and its commit against this checkout, and finishes the app.
 
-| Job           | GitHub makes                                               | The build host does                                         |
-| ------------- | ---------------------------------------------------------- | ----------------------------------------------------------- |
-| `mac`         | the whole app, unsigned                                    | signs and packs it (`scripts/fork-mac-sign.mjs`)            |
-| `daemon`      | the built packages and web app                             | adds the `node_modules` of a release with the same lockfile |
-| `daemon-full` | the same and a clean `npm ci`, when no release has it      | unpacks both                                                |
-| `android`     | bytecode and images                                        | puts them into the last whole APK and signs it              |
-| `ios`         | bytecode and images                                        | puts them into the last IPA                                 |
-| `apk`         | the whole APK, when native code changed and it may (below) | checks it and keeps it for the next swaps                   |
+| Job           | GitHub makes                                                               | The build host does                                         |
+| ------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `mac`         | the whole app, unsigned                                                    | signs and packs it (`scripts/fork-mac-sign.mjs`)            |
+| `daemon`      | the built packages and web app                                             | adds the `node_modules` of a release with the same lockfile |
+| `daemon-full` | the same and the daemon's part of a clean `npm ci`, when no release has it | unpacks both                                                |
+| `android`     | bytecode and images                                                        | puts them into the last whole APK and signs it              |
+| `ios`         | bytecode and images                                                        | puts them into the last IPA                                 |
+| `apk`         | the whole APK, when native code changed and it may (below)                 | checks it and keeps it for the next swaps                   |
 
 - **No signing key leaves the build host.** Artifacts of a public repo can be downloaded by anyone signed in to GitHub. They hold what the public source makes.
-- **Who builds a whole APK.** It needs `google-services.debug.json` and `eas.json`, which are not in the repo. With both as repo secrets, `FORK_GOOGLE_SERVICES` and `FORK_EAS_JSON`, GitHub builds it. Without them the build host does, one at a time and never beside an emulator. Setting or deleting the secrets is the whole switch.
+- **Who builds a whole APK.** It needs `google-services.debug.json` and `eas.json`, which are not in the repo. With both as repo secrets, `FORK_GOOGLE_SERVICES` and `FORK_EAS_JSON`, GitHub builds it. Without them the build host does, one at a time and never beside an emulator. Setting or deleting the secrets is the whole switch. Values other than the build host's own two files fail the build, because that APK would never receive a push.
+- **The way here is the slow part.** GitHub's artifact storage gave the build host 0.4 MB/s per connection (2026-12-23), and 4 MB/s over 64. So `scripts/fork-artifacts.mjs` downloads in 64 parts, and an app that was taken before travels as its difference to that one, made with `zstd --patch-from`: 11 MB instead of 224 MB for the Mac app. The build host keeps the last file of each app in `~/.cache/paseo-fork-apps/` and tells the run which one it has. No kept file, one GitHub deleted (14 days), or a wrong sha256 after putting it together means the whole app is downloaded.
 - **Caches.** The jobs read the check's `node_modules` and built packages and never write them. Each keeps Metro's transforms in a cache of its own, saved once a day.
 - **When a job starts.** The run shares GitHub's machines with the check, so a job can wait minutes in the queue; `wait for GitHub` in an app's log holds the queue and the job.
 
