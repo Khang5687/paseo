@@ -1,4 +1,4 @@
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import type {
   AgentMetric,
   AgentProvider,
@@ -165,6 +165,8 @@ export interface ResolvedAuthor {
 export interface UserMessageItem {
   /** Attribution added by presentation for received agent messages. */
   sender?: AgentMessage["sender"];
+  /** Set beside `sender` when a hidden chat passed on the owner's ask (docs/hidden-chats.md). */
+  ownerRelay?: OwnerRelay;
   kind: "user_message";
   id: string;
   clientMessageId?: string;

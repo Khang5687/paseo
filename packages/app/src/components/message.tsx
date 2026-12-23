@@ -1,7 +1,12 @@
 import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { MessageAuthor, MessagePreview, MessageSender } from "@/components/user-message";
+import {
+  MessageAuthor,
+  MessagePreview,
+  MessageRelay,
+  MessageSender,
+} from "@/components/user-message";
 import { TodoRunOutput } from "@/components/user-message/todo-run-output";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -63,7 +68,7 @@ import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import type {
   AgentCapabilityFlags,
   AgentMetric,
@@ -125,6 +130,8 @@ interface UserMessageProps {
   /** The timeline item's id, which keeps the message's expanded state. */
   itemId: string;
   sender?: AgentMessage["sender"];
+  /** The owner's ask, passed on by a hidden chat: reads as the owner's message, with a line under it. */
+  ownerRelay?: OwnerRelay;
   /**
    * Names the human who wrote the prompt above its bubble; null when the thread is solo. Pass the
    * same object for the same author, so a row that did not change stays memoized.
@@ -528,6 +535,7 @@ function shouldShowTrailingRow(input: {
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
+  ownerRelay,
   author = null,
   serverId,
   agentId,
@@ -675,7 +683,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
+        {sender && !ownerRelay ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
         <View style={userMessageStylesheet.bubble}>
           <MessagePreview itemId={itemId}>
@@ -702,6 +710,7 @@ export const UserMessage = memo(function UserMessage({
             ))}
           </MessagePreview>
         </View>
+        {ownerRelay ? <MessageRelay relay={ownerRelay} serverId={serverId} /> : null}
         <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />
         <View
           style={trailingRowStyle}

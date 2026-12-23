@@ -1,14 +1,31 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  commands,
+  constantFrom,
+  modelRun,
+  nat,
+  property,
+  record,
+  tuple,
+  type Command,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import {
+  chatListState,
   countNeedsYouChats,
+  holdPlaces,
   listChatWaitingCommandTodos,
   listHeldQuestionChats,
   listNeedsYouChats,
   listOwnerTodos,
-  waitingCommandLabels,
+  openChatInput,
+  type ChatPlaces,
+  type ListedHost,
   type NeedsYouSessionInput,
   type OwnerTodoSessionInput,
 } from "./model";
@@ -253,7 +270,9 @@ describe("Needs you", () => {
     const runC35: AgentOwnerTodo = {
       id: "t-run",
       text: "run C35",
-      commands: [{ label: "C35", code: "rm -rf ~/tmp/old", info: "bash" }],
+      commands: [
+        { label: "C35", code: "rm -rf ~/tmp/old", info: "bash", title: "deletes the old folder" },
+      ],
       listedAt: "2026-01-01T00:00:00Z",
     };
     const pay: AgentOwnerTodo = { id: "t-pay", text: "pay", listedAt: "2026-01-01T00:00:00Z" };
@@ -274,13 +293,14 @@ describe("Needs you", () => {
 
     const sessions = { omen: host({ ownerTodos: true, ownerTodoCommands: true }) };
     expect(listNeedsYouChats(sessions).map((chat) => chat.waitingCommands)).toEqual([["C35"]]);
+    expect(listNeedsYouChats(sessions)[0].waitingCommandNames).toEqual(["deletes the old folder"]);
     expect(countNeedsYouChats(sessions)).toBe(1);
     expect(
       listNeedsYouChats({ old: host({ ownerTodos: true }) }).map((chat) => chat.waitingCommands),
     ).toEqual([[]]);
   });
 
-  test("the chat's waiting line shows only to-dos with a command, each C-number once", () => {
+  test("the chat's waiting line shows only to-dos with a command", () => {
     const runBoth: AgentOwnerTodo = {
       id: "t-both",
       text: "run C35 then C36",
@@ -311,7 +331,6 @@ describe("Needs you", () => {
       ["t-both", "/agents/a1"],
       ["t-again", "/agents/a1"],
     ]);
-    expect(waitingCommandLabels(rows)).toEqual(["C35", "C36"]);
     // A chat with plain to-dos only never waits, so it shows no line.
     expect(listChatWaitingCommandTodos({ ...base, agent: { ownerTodos: [pay] } })).toEqual([]);
     // A host without command waits, and a hidden chat, show none either.
@@ -323,4 +342,289 @@ describe("Needs you", () => {
       }),
     ).toEqual([]);
   });
+
+  test("a chat that failed with a question open is on the list and counts", () => {
+    const failed = workspace("w", "failed", "2026-01-01T09:00:00Z");
+    const with_ = (openQuestions: AgentOpenQuestion[]) => ({
+      omen: session({ workspaces: [failed], agents: { a: { workspaceId: "w", openQuestions } } }),
+    });
+    expect(listNeedsYouChats(with_([question("Q1")])).map((chat) => chat.key)).toEqual(["omen:w"]);
+    expect(countNeedsYouChats(with_([question("Q1")]))).toBe(1);
+    expect(listNeedsYouChats(with_([]))).toEqual([]);
+  });
+});
+
+// One agent's questions as a chat can hold them: asked, held for later, or none.
+const asks = array(constantFrom("open", "held"), { maxLength: 3 });
+const toQuestions = (states: readonly string[]) =>
+  states.map((state, index) =>
+    state === "open"
+      ? question(`Q${index}`)
+      : { ...question(`Q${index}`), hold: { reason: "", heldAt: "2026-01-01" } },
+  );
+
+test("rule: a failed chat still asks him what it asked, on the list and in the number", () => {
+  const asksHim = (agent: { asks: string[]; command: boolean }) =>
+    agent.asks.includes("open") || agent.command;
+  const chat = record({
+    status: constantFrom<WorkspaceDescriptor["status"]>("failed", "needs_input"),
+    agents: array(record({ asks, command: boolean() }), { maxLength: 3 }),
+    hidden: boolean(),
+  });
+  assertProperty(
+    property(array(chat, { maxLength: 6 }), (chats) => {
+      const workspaces = chats.map(({ status, hidden }, index) =>
+        workspace(`w${index}`, status, null, { background: hidden }),
+      );
+      const agents: NonNullable<Parameters<typeof session>[0]["agents"]> = {};
+      for (const [index, { agents: inChat }] of chats.entries()) {
+        for (const [position, agent] of inChat.entries()) {
+          const openQuestions = toQuestions(agent.asks);
+          agents[`w${index}-${position}`] = { workspaceId: `w${index}`, openQuestions };
+        }
+      }
+      const host = session({ workspaces, agents });
+      host.serverInfo = {
+        serverId: "omen",
+        hostname: null,
+        version: null,
+        features: { ownerTodos: true, ownerTodoCommands: true },
+      };
+      for (const [index, { agents: inChat }] of chats.entries()) {
+        for (const [position, { command }] of inChat.entries()) {
+          const agent = host.agents.get(`w${index}-${position}`);
+          if (!agent || !command) continue;
+          const run = { label: "C1", code: "ls", info: "bash" };
+          agent.ownerTodos = [{ id: "t", text: "run C1", listedAt: "2026-01-01", commands: [run] }];
+        }
+      }
+      const waiting = chats.flatMap(({ status, agents: inChat, hidden }, index) => {
+        const waits = status === "needs_input" || inChat.some(asksHim);
+        return waits && !hidden ? [`omen:w${index}`] : [];
+      });
+      const listed = listNeedsYouChats({ omen: host }).map((entry) => entry.key);
+      expect(listed.sort()).toEqual(waiting.sort());
+      expect(countNeedsYouChats({ omen: host })).toBe(waiting.length);
+    }),
+  );
+});
+
+test("rule: Open chat goes to the agent whose question or box waits, also beside other agents", () => {
+  const agent = record({ asks, box: boolean() });
+  assertProperty(
+    property(array(agent, { minLength: 1, maxLength: 5 }), (inChat) => {
+      const ids = inChat.map((_, index) => `agent-${index}`);
+      const [chat] = listNeedsYouChats({
+        omen: session({
+          workspaces: [workspace("w", "needs_input", "2026-01-01T09:00:00Z")],
+          agents: Object.fromEntries(
+            inChat.map((entry, index) => [
+              ids[index],
+              { workspaceId: "w", openQuestions: toQuestions(entry.asks) },
+            ]),
+          ),
+          permissions: inChat.flatMap((entry, index) =>
+            entry.box ? [permissionBox(ids[index], "p")] : [],
+          ),
+        }),
+      });
+      const target = openChatInput(chat).target;
+      const waitsOnHim = ids.filter(
+        (_, index) => inChat[index].asks.includes("open") || inChat[index].box,
+      );
+      if (waitsOnHim.length === 0) expect(target).toBeUndefined();
+      else {
+        expect(target?.kind).toBe("agent");
+        expect(waitsOnHim).toContain(target?.kind === "agent" ? target.agentId : null);
+      }
+    }),
+  );
+});
+
+const minute = (count: number) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
+
+describe("the list while he answers", () => {
+  test("a card he types in stays when its agent goes to work, and where it is", () => {
+    const list = (status: WorkspaceDescriptor["status"], since: string, places: ChatPlaces) => {
+      const omen = session({
+        workspaces: [workspace("mine", status, since), workspace("next", "needs_input", minute(5))],
+        agents: {
+          a: { workspaceId: "mine", openQuestions: [question("Q1")] },
+          b: { workspaceId: "next", openQuestions: [question("Q2")] },
+        },
+      });
+      return holdPlaces(
+        listNeedsYouChats({ omen }, (_, agentId) => agentId === "a"),
+        places,
+      );
+    };
+    const first = list("needs_input", minute(1), new Map());
+    const working = list("running", minute(8), first.places);
+    const askedMore = list("needs_input", minute(9), working.places);
+    for (const step of [first, working, askedMore]) {
+      expect(step.chats.map((chat) => chat.workspaceId)).toEqual(["mine", "next"]);
+    }
+  });
+});
+
+test("rule: the card he is answering never leaves or moves, whatever the agents do", () => {
+  interface Chat {
+    status: "needs_input" | "running" | "failed";
+    since: number;
+    questions: number;
+  }
+  interface Page {
+    now: number;
+    chats: Chat[];
+    focused: number | null;
+    written: Set<number>;
+    places: ChatPlaces;
+    shown: string[];
+  }
+  const render = (page: Page) => {
+    const omen = session({
+      workspaces: page.chats.map((chat, index) =>
+        workspace(`w${index}`, chat.status, minute(chat.since)),
+      ),
+      agents: Object.fromEntries(
+        page.chats.map((chat, index) => [
+          `a${index}`,
+          {
+            workspaceId: `w${index}`,
+            openQuestions: Array.from({ length: chat.questions }, (_, at) => question(`Q${at}`)),
+          },
+        ]),
+      ),
+    });
+    const isInHand = (_: string, agentId: string, asked: AgentOpenQuestion) => {
+      const index = Number(agentId.slice(1));
+      return asked.id === "Q0" && (page.focused === index || page.written.has(index));
+    };
+    const held = holdPlaces(listNeedsYouChats({ omen }, isInHand), page.places);
+    page.places = held.places;
+    page.shown = held.chats.map((chat) => chat.workspaceId);
+  };
+
+  class Step implements Command<Page, null> {
+    constructor(
+      readonly kind: "ask" | "work" | "fail" | "tap" | "leave" | "type" | "clear",
+      readonly index: number,
+    ) {}
+    // He can only tap or type in a card he sees.
+    check(page: Page) {
+      return !["tap", "type"].includes(this.kind) || page.shown.includes(`w${this.index}`);
+    }
+    run(page: Page) {
+      const { kind, index } = this;
+      const chat = page.chats[index];
+      const before = page.shown;
+      const isInHand = (at: number) => page.focused === at || page.written.has(at);
+      const heldBefore = page.chats.map((_, at) => isInHand(at));
+      page.now += 1;
+      if (kind === "ask") {
+        page.chats[index] = {
+          status: "needs_input",
+          since: page.now,
+          questions: chat.questions + 1,
+        };
+      } else if (kind === "work" || kind === "fail") {
+        const status = kind === "work" ? "running" : "failed";
+        page.chats[index] = { ...chat, status, since: page.now };
+      } else if (kind === "tap") page.focused = index;
+      else if (kind === "leave") page.focused = null;
+      else if (kind === "type") page.written.add(index);
+      else page.written.delete(index);
+      render(page);
+
+      page.chats.forEach((_, at) => {
+        if (!heldBefore[at] || !isInHand(at)) return;
+        const card = `w${at}`;
+        expect(page.shown).toContain(card);
+        // Cards around it stay on their side of it, but for the one whose agent just did
+        // something and the one he just let go or took.
+        const others = before.filter((id) => {
+          const other = Number(id.slice(1));
+          if (other === at || !page.shown.includes(id)) return false;
+          if (heldBefore[other] !== isInHand(other)) return false;
+          return other !== index || isInHand(other);
+        });
+        const above = (shown: string[]) =>
+          others.filter((id) => shown.indexOf(id) < shown.indexOf(card)).sort();
+        expect(above(page.shown)).toEqual(above(before));
+      });
+    }
+    toString() {
+      return `${this.kind} chat ${this.index}`;
+    }
+  }
+
+  const step = tuple(
+    constantFrom("ask", "work", "fail", "tap", "leave", "type", "clear"),
+    nat({ max: 3 }),
+  ).map(([kind, index]) => new Step(kind, index));
+  const openPage = () => {
+    const page: Page = {
+      now: 100,
+      chats: [30, 10, 40, 20].map((since) => ({ status: "needs_input", since, questions: 1 })),
+      focused: null,
+      written: new Set(),
+      places: new Map(),
+      shown: [],
+    };
+    render(page);
+    return { model: page, real: null };
+  };
+  assertProperty(
+    property(commands([step], { maxCommands: 25 }), (steps) => modelRun(openPage, steps)),
+  );
+});
+
+const host = (label: string, state: string): ListedHost => {
+  if (state === "first") {
+    return { label, status: "connecting", connectingFirst: true, listed: false };
+  }
+  if (state === "loading" || state === "here") {
+    return { label, status: "online", connectingFirst: false, listed: state === "here" };
+  }
+  // Away: failed, dropped, or trying again, with or without chats from before.
+  const [status, listed] = state.split("+") as [ListedHost["status"], string?];
+  return { label, status, connectingFirst: false, listed: listed !== undefined };
+};
+
+describe("an empty list", () => {
+  test("says nothing waits only when every host is here", () => {
+    const [omen, mac] = [host("Omen", "here"), host("Mac", "offline+old")];
+    expect(chatListState([omen], true)).toEqual({ whenEmpty: "nothingWaits", away: [] });
+    expect(chatListState([omen, mac], true)).toEqual({ whenEmpty: null, away: ["Mac"] });
+    expect(chatListState([omen, host("Mac", "loading")], true).whenEmpty).toBe("loading");
+    expect(chatListState([], false).whenEmpty).toBe("loading");
+  });
+});
+
+test("rule: it says nothing waits only once every host sent its chats, and names the ones away", () => {
+  const state = constantFrom(
+    "here",
+    "here",
+    "first",
+    "loading",
+    "offline",
+    "offline+old",
+    "error",
+    "error+old",
+    "connecting+old",
+  );
+  assertProperty(
+    property(array(state, { maxLength: 5 }), boolean(), (states, hostListLoaded) => {
+      const hosts = states.map((entry, index) => host(`Host ${index} 🖥`, entry));
+      const said = chatListState(hosts, hostListLoaded);
+      const everyHostIsHere = states.every((entry) => entry === "here");
+      expect(said.whenEmpty === "nothingWaits").toBe(hostListLoaded && everyHostIsHere);
+      const notHere = states.flatMap((entry, index) =>
+        ["here", "first", "loading"].includes(entry) ? [] : [`Host ${index} 🖥`],
+      );
+      expect(said.away).toEqual(notHere);
+      // An empty page never says nothing at all.
+      expect(said.whenEmpty !== null || said.away.length > 0).toBe(true);
+    }),
+  );
 });

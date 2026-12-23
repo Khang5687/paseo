@@ -18,14 +18,16 @@ import {
 } from "@/background-work/script-job";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
-import { formatElapsed } from "./model";
-import { Lamp } from "./parts";
+import { Lamp, MinutesText } from "./parts";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
 // The running long script on the strip (docs/control-board.md, docs/script-jobs.md): any running
 // script job on any host, as a lit readout with its title, elapsed time and bar. It is a key that
 // opens the job's log in the big area. No Stop key.
+
+/** How often the bar and the words beside it catch up; they speak in minutes. */
+const PROGRESS_STEP_MS = 10_000;
 
 export interface BoardScriptJob {
   key: string;
@@ -129,7 +131,7 @@ export function ScriptJobReadout({
   onOpen: (key: string) => void;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const now = useNow();
+  const now = useNow(PROGRESS_STEP_MS);
   const first = jobs[0];
   const firstKey = first?.key ?? null;
   const handlePress = useCallback(() => {
@@ -137,7 +139,6 @@ export function ScriptJobReadout({
   }, [firstKey, onOpen]);
   if (!first) return null;
   const progress = scriptJobProgress(first.item, now);
-  const elapsed = formatElapsed(now - Date.parse(first.item.startedAt));
   return (
     <PressHighlight
       onPress={handlePress}
@@ -176,7 +177,10 @@ export function ScriptJobReadout({
         </View>
       </View>
       <View style={[styles.window, large ? styles.windowLarge : null]}>
-        <Text style={[styles.elapsed, large ? styles.elapsedLarge : null]}>{elapsed}</Text>
+        <MinutesText
+          since={Date.parse(first.item.startedAt)}
+          style={[styles.elapsed, large ? styles.elapsedLarge : null]}
+        />
       </View>
       <Text style={[styles.chevron, large ? styles.chevronLarge : null]}>›</Text>
     </PressHighlight>
@@ -196,7 +200,7 @@ export function ScriptLogView({
   onClose: () => void;
 }): ReactElement {
   const { t, i18n } = useTranslation();
-  const now = useNow();
+  const now = useNow(PROGRESS_STEP_MS);
   const { item } = job;
   const progress = scriptJobProgress(item, now);
   const lines = item.outputTail ?? NO_LINES;
@@ -229,7 +233,7 @@ export function ScriptLogView({
           )}
           <Text style={styles.labelLarge}>{progress.label}</Text>
           <View style={styles.window}>
-            <Text style={styles.elapsed}>{formatElapsed(now - startedAt.getTime())}</Text>
+            <MinutesText since={startedAt.getTime()} style={styles.elapsed} />
           </View>
         </View>
         <Text style={styles.label}>

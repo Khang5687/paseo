@@ -151,6 +151,35 @@ describe("session OS notification filtering", () => {
     ]);
   });
 
+  it("delivers a finish that asks a question under the needs-input switch", () => {
+    const recorder = createNotificationRecorder();
+    const params = makeAgentAttentionParams("finished", 1);
+    const deliver = (agentPermission: boolean) =>
+      deliverAgentAttentionOsNotification({
+        serverId: "srv-1",
+        params: {
+          ...params,
+          notification: {
+            ...params.notification,
+            title: "Sidebar chat asks: Strip icons",
+            data: { ...params.notification.data, question: true },
+          },
+        },
+        isActivelyVisible: false,
+        session: undefined,
+        attentionNotified: new Map(),
+        preferences: {
+          ...DEFAULT_NOTIFICATION_PREFERENCES,
+          events: { ...DEFAULT_NOTIFICATION_PREFERENCES.events, agentPermission },
+        },
+        sendNotification: recorder.sendNotification,
+      });
+
+    expect(deliver(false)).toBe(false);
+    expect(deliver(true)).toBe(true);
+    expect(recorder.sent.map((item) => item.title)).toEqual(["Sidebar chat asks: Strip icons"]);
+  });
+
   it("delivers finished notifications when agentFinished and terminalFinished are enabled", () => {
     const recorder = createNotificationRecorder();
     const attentionNotified = new Map<string, number>();

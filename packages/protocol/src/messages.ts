@@ -1,4 +1,4 @@
-import { AgentMessageSchema } from "./agent-message.js";
+import { AgentMessageSchema, OwnerRelaySchema } from "./agent-message.js";
 import {
   AgentQueueCollection,
   ArchivedAgentHead,
@@ -1182,6 +1182,8 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
           workspaceId: z.string().optional(),
           agentId: z.string(),
           reason: z.enum(["finished", "error", "permission"]),
+          // COMPAT(questionNotification): fork. See the same field on agent_attention_required.
+          question: z.boolean().optional(),
         }),
       })
       .optional(),
@@ -1269,6 +1271,12 @@ export const AgentQuestionAnswerSchema = z.object({
   text: z.string(),
   files: z.array(AgentQuestionAnswerFileSchema).optional(),
   updatedAt: z.number(),
+  // COMPAT(questionAnswerVersion): fork; absent from older apps. The wording it answers
+  // (`questionVersion`): an answer given to an older wording never answers the new one.
+  questionVersion: z.string().optional(),
+  // COMPAT(questionAnswerDraft): fork; absent from older apps, whose typed words always count.
+  // Words the user has not finished: shown on the card, never counted or sent.
+  draft: z.boolean().optional(),
 });
 
 export type AgentQuestionAnswer = z.infer<typeof AgentQuestionAnswerSchema>;
@@ -1281,6 +1289,12 @@ export const AgentQuestionHoldSchema = z.object({
 });
 
 export type AgentQuestionHold = z.infer<typeof AgentQuestionHoldSchema>;
+
+export const AgentQuestionReplySchema = z.object({
+  /** The user's words, without the question's label and title. */
+  text: z.string(),
+  sentAt: z.string(),
+});
 
 /**
  * A question the agent wrote in its reply text, in the grilling format:
@@ -1303,6 +1317,9 @@ export const AgentOpenQuestionSchema = z.object({
   // COMPAT(questionHold): fork; absent on older daemons, which never hold a question. A held
   // question stays open but does not wait on the user until the agent asks it again.
   hold: AgentQuestionHoldSchema.optional(),
+  // COMPAT(questionReply): fork; absent on older daemons. The user's newest message about this
+  // question, when it left the question open ("Q12 why?"), until the agent asks again.
+  reply: AgentQuestionReplySchema.optional(),
 });
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
@@ -1317,6 +1334,15 @@ export const AgentOwnerTodoCommandSchema = z.object({
   code: z.string(),
   /** The fence's info string, `bash host=srv_x`; empty for an inline command. */
   info: z.string(),
+  // COMPAT(ownerTodoSkip): fork; absent on older daemons. Why the owner may not want to run it,
+  // from the agent's `Skip C19 if: a; b` line right under the command.
+  skipReasons: z.array(z.string()).optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons and on to-dos listed before one.
+  // What the command does, in the agent's words after `C19:`; empty when the agent did not say.
+  title: z.string().optional(),
+  // COMPAT(ownerTodoCommandTitle): fork; absent on older daemons. When a run of it last ended with
+  // exit 0, on an item that names other commands too.
+  ranAt: z.string().optional(),
 });
 
 export type AgentOwnerTodoCommand = z.infer<typeof AgentOwnerTodoCommandSchema>;
@@ -1334,6 +1360,12 @@ export const AgentOwnerTodoSchema = z.object({
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons and on to-dos listed before one. When a
+  // reply last listed it.
+  lastListedAt: z.string().optional(),
+  // COMPAT(ownerTodoOld): fork; absent on older daemons. True once no reply has listed it for 7
+  // days: it folds away and makes no chat wait. The host sets it, so every device agrees.
+  old: z.boolean().optional(),
   // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. The last run of one of
   // its commands that did not end with exit 0 (a clean run ticks the to-do off instead).
   lastRun: z
@@ -1445,8 +1477,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
-  // COMPAT(hiddenChats): fork. Messages hidden chats left for the owner to send here, oldest
-  // first. The app puts them into the chat's message box. Absent = none.
+  // COMPAT(ownerDrafts): no longer written since 2026-12-23, remove after 2027-06-23. Messages
+  // hidden chats left for the owner to send here, oldest first. The app puts them into the chat's
+  // message box. Absent = none.
   ownerDrafts: z.array(AgentOwnerDraftSchema).optional(),
   // Private helper marker, retained for exact-ID snapshots and older wire messages.
   internal: z.boolean().optional(),
@@ -2319,6 +2352,12 @@ export const SendAgentMessageRequestSchema = z.object({
   /** Opaque sender identity for agent-originated prompts. */
   sourceAgentId: z.string().min(1).optional(),
   sourceAgentServerId: z.string().min(1).optional(),
+  /**
+   * COMPAT(ownerRelay): fork, sent only to hosts with `features.ownerRelay`. A hidden chat on the
+   * calling daemon passes on the owner's ask; its id stays there. Ignored unless a connected host's
+   * agent tools send it.
+   */
+  ownerRelay: z.boolean().optional(),
   sessionMode: z.string().optional(),
   messageId: z.string().optional(), // Client-provided ID for deduplication
   /** Non-agent senders default to interrupt; agent senders default to queue. */
@@ -3083,6 +3122,8 @@ export const QueuedMessageSenderSchema = z.discriminatedUnion("kind", [
     agentId: z.string(),
     serverId: z.string().optional(),
     title: z.string().optional(),
+    // COMPAT(ownerRelay): fork. The owner's ask, passed on by a hidden chat.
+    ownerRelay: OwnerRelaySchema.optional(),
   }),
   z.object({
     kind: z.literal("agent_notification"),
@@ -4516,6 +4557,17 @@ export const AgentTodoDoneRequestSchema = z.object({
   todoId: z.string(),
 });
 
+// COMPAT(ownerTodoSkip): fork, gated on `features.ownerTodoSkip`. The owner will not run a to-do's
+// commands: it leaves the list like Done, and the chat gets `skipped C19: <reason>`.
+export const AgentTodoSkipRequestSchema = z.object({
+  type: z.literal("agent.todo.skip.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  todoId: z.string(),
+  /** The owner's own words or one of the command's `skipReasons`; absent when he gave none. */
+  reason: z.string().optional(),
+});
+
 // COMPAT(ownerTodoCommands): fork, gated on `features.ownerTodoCommands`. A Run of a to-do's
 // command ended: exit 0 ticks the to-do off like Done; any other code stays on its row. Either way
 // the chat gets `ran C19, exit <n>`.
@@ -5017,6 +5069,8 @@ export const CaptureTerminalRequestSchema = z.object({
   start: z.number().int().optional(),
   end: z.number().int().optional(),
   stripAnsi: z.boolean().default(true),
+  // Older hosts ignore it and answer with the screen's rows, cut at the terminal's width.
+  joinWrapped: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -5504,6 +5558,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetRequestSchema,
   AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
+  AgentTodoSkipRequestSchema,
   AgentRunResultDropRequestSchema,
   AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
@@ -6286,6 +6341,9 @@ export const ServerInfoStatusPayloadSchema = z
         // wait (needs_input) like an open question, and a Run reports its exit code
         // (agent.todo.ran). Without it command to-dos stay quiet and Run reports nothing.
         ownerTodoCommands: z.boolean().optional(),
+        // COMPAT(ownerTodoSkip): fork. The owner can skip a command to-do, with or without a
+        // reason (agent.todo.skip). Without it there is no Skip button.
+        ownerTodoSkip: z.boolean().optional(),
         // COMPAT(runResultChips): fork. A to-do Run's result waits on the chat (`runResults`) and
         // goes with the owner's next message instead of being sent at once; agent.run_result.drop
         // drops one. Without it the host sends `ran C19, exit <n>` when the run ends.
@@ -6304,8 +6362,11 @@ export const ServerInfoStatusPayloadSchema = z
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
         // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
-        // hiddenFromAgents) and owner drafts from hidden chats (agent.owner_drafts.take).
+        // hiddenFromAgents) and old owner drafts (agent.owner_drafts.take).
         hiddenChats: z.boolean().optional(),
+        // COMPAT(ownerRelay): fork. Takes the owner's ask passed on by a hidden chat of a connected
+        // host (send_agent_message_request.ownerRelay).
+        ownerRelay: z.boolean().optional(),
         // COMPAT(usageStore): fork. Daemon reads the usage store (usage_store.get_report) for the
         // Agent usage page. Sent only while the store file exists on the host.
         usageStore: z.boolean().optional(),
@@ -7881,6 +7942,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
           workspaceId: z.string().optional(),
           agentId: z.string(),
           reason: z.enum(["finished", "error", "permission"]),
+          // COMPAT(questionNotification): fork; absent on older daemons, and an older app filters
+          // the alert as a plain finish. The finished reply asks the user something.
+          question: z.boolean().optional(),
         }),
       })
       .optional(),
@@ -8068,6 +8132,18 @@ export const AgentQuestionCloseResponseSchema = z.object({
 
 export const AgentTodoDoneResponseSchema = z.object({
   type: z.literal("agent.todo.done.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    todoId: z.string(),
+    // False when the to-do is no longer listed.
+    accepted: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentTodoSkipResponseSchema = z.object({
+  type: z.literal("agent.todo.skip.response"),
   payload: z.object({
     requestId: z.string(),
     agentId: z.string(),
@@ -10731,6 +10807,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionAnswerSetResponseSchema,
   AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
+  AgentTodoSkipResponseSchema,
   AgentRunResultDropResponseSchema,
   AgentTodoRanResponseSchema,
   AgentPermissionDraftSetResponseSchema,
@@ -11428,6 +11505,7 @@ export type WorkspaceClearAttentionRequest = z.infer<typeof WorkspaceClearAttent
 export type WorkspaceMarkUnreadRequest = z.infer<typeof WorkspaceMarkUnreadRequestSchema>;
 export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSetRequestSchema>;
 export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
+export type AgentTodoSkipRequest = z.infer<typeof AgentTodoSkipRequestSchema>;
 export type AgentTodoRanRequest = z.infer<typeof AgentTodoRanRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;

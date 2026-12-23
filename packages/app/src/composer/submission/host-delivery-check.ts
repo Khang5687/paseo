@@ -8,6 +8,7 @@ import {
 } from "@/composer/submission/delivery";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { fetchAgentTimelineOnce } from "@/timeline/fetch-agent-timeline-once";
 
 /**
  * Resolves with the host's client once it is connected, or null when it stays away for
@@ -61,7 +62,7 @@ export function toDeliveryCheckClient(client: DaemonClient, serverId: string): D
   const queue =
     useSessionStore.getState().sessions[serverId]?.serverInfo?.features?.agentMessageQueue === true;
   return {
-    fetchAgentTimeline: (agentId, options) => client.fetchAgentTimeline(agentId, options),
+    fetchAgentTimeline: (agentId, options) => fetchAgentTimelineOnce(client, agentId, options),
     ...(queue
       ? {
           queueHolds: async (agentId: string, messageId: string) =>
@@ -69,6 +70,14 @@ export function toDeliveryCheckClient(client: DaemonClient, serverId: string): D
         }
       : {}),
   };
+}
+
+/** The connected client to repeat a send with, when its host runs a message id only once. */
+export function getResendClient(serverId: string): DaemonClient | null {
+  const client = getHostRuntimeStore().getSnapshot(serverId)?.client ?? null;
+  // COMPAT(agentRequestReceipts): added in v0.8.0, remove gate after 2027-03-05.
+  const runsOnce = client?.getLastServerInfoMessage()?.features?.agentRequestReceipts === true;
+  return client?.isConnected && runsOnce ? client : null;
 }
 
 /** The end of the agent's history the app has now; a message sent next is recorded after it. */

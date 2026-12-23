@@ -169,18 +169,14 @@ import {
 import type { ProviderPaseoToolsPolicy } from "@getpaseo/protocol/provider-config";
 import { isPaseoToolEnabled } from "../paseo-tool-policy.js";
 import { TOOL_COMPACTORS, ToolDetailInputSchema, isFullDetail } from "./paseo-tool-compaction.js";
-import { createAgentView, scrubHiddenAgents } from "../../hidden-chats/agent-view.js";
 import {
-  OWNER_DRAFT_GUIDANCE,
-  permissionAnswerDraft,
-  REMOTE_SEND_REFUSED,
-} from "../../hidden-chats/owner-drafts.js";
+  createAgentView,
+  hiddenAskerAlias,
+  scrubHiddenAgents,
+} from "../../hidden-chats/agent-view.js";
 
-/** Fork (docs/hidden-chats.md): tools that would put a hidden chat's words into a remote chat. */
-const HIDDEN_CALLER_REMOTE_REFUSED: ReadonlySet<string> = new Set([
-  "send_agent_prompt",
-  "respond_to_permission",
-]);
+/** Fork (docs/hidden-chats.md): a hidden chat's answer to a visible chat's prompt. */
+const OWNER_ONLY_ANSWER = "Only the owner can answer this";
 
 /**
  * The only Paseo tools an ask_agent copy may call: reads. Everything else is refused for copies.
@@ -827,41 +823,6 @@ function createToolCatalog(
   const agentView = createAgentView(agentStorage, callerAgentId);
   const callerIsHidden = (): boolean =>
     callerAgentId ? agentStorage.isHiddenFromAgents(callerAgentId) : false;
-  /** A hidden chat's words to a visible chat become an owner draft (owner decision Q467). */
-  const leavesOwnerDraft = (targetAgentId: string): boolean =>
-    callerIsHidden() && !agentStorage.isHiddenFromAgents(targetAgentId);
-  /** Another host cannot hold a draft for the owner yet. */
-  const assertNotHiddenRemoteSend = (toolName: string, destination: string | undefined): void => {
-    if (
-      destination !== options.serverId &&
-      HIDDEN_CALLER_REMOTE_REFUSED.has(toolName) &&
-      callerIsHidden()
-    ) {
-      throw new PaseoToolInputError(REMOTE_SEND_REFUSED);
-    }
-  };
-  /** send_agent_prompt from a hidden chat to a visible chat on this host: an owner draft. */
-  const draftHiddenSend = async (input: {
-    agentId?: unknown;
-    prompt?: unknown;
-    serverId?: unknown;
-  }): Promise<PaseoToolResult | null> => {
-    const remote = input.serverId !== undefined && input.serverId !== options.serverId;
-    if (remote || !callerIsHidden() || typeof input.agentId !== "string") return null;
-    if (typeof input.prompt !== "string") return null;
-    const agentId = await resolveToolAgentId(input.agentId);
-    await assertQueueRecipientExists(agentId);
-    if (!leavesOwnerDraft(agentId)) return null;
-    await agentManager.addOwnerDraft(agentId, input.prompt);
-    return {
-      content: [],
-      structuredContent: ensureValidJson({
-        success: true,
-        status: agentManager.getAgent(agentId)?.lifecycle ?? "idle",
-        guidance: OWNER_DRAFT_GUIDANCE,
-      }),
-    };
-  };
   const callerPolicy = createAgentCallerPolicy({
     callerAgentId,
     serverId: options.serverId,
@@ -1088,7 +1049,8 @@ function createToolCatalog(
         subscriberAgentId: callerAgentId,
         targetAgentId,
         targetServerId: destination,
-        boundToParent: !detached,
+        // Fork (docs/hidden-chats.md): a hidden caller's create carries no parent link there.
+        boundToParent: !detached && !callerIsHidden(),
         initiallyActive: hasInitialPrompt,
         awaitingInitialRun: hasInitialPrompt,
       });
@@ -1127,6 +1089,7 @@ function createToolCatalog(
     options.askThreads?.().trackRemoteThread(
       {
         askerId: callerAgentId,
+        askerIdThere: callerIsHidden() ? hiddenAskerAlias(callerAgentId) : callerAgentId,
         serverId: destination,
         agentId: input.agentId as string,
         threadId,
@@ -1176,6 +1139,7 @@ function createToolCatalog(
   const hostResolver = createHostResolver({
     serverId: options.serverId ?? "self",
     callerAgentId,
+    callerIsHidden,
     callerTitle,
     caller: () => resolveCallerAgent(),
     callerPolicy,
@@ -1259,8 +1223,14 @@ function createToolCatalog(
       };
       handler = async ({ serverId, detail: _detail, ...input }, context) => {
         const destination = serverId ?? options.serverId;
-        // Fork (docs/hidden-chats.md).
-        assertNotHiddenRemoteSend(name, destination);
+        // Fork (docs/hidden-chats.md): another host's chats never include a hidden chat's own.
+        if (
+          name === "respond_to_permission" &&
+          destination !== options.serverId &&
+          callerIsHidden()
+        ) {
+          throw new PaseoToolInputError(OWNER_ONLY_ANSWER);
+        }
         const operationContext =
           name === "send_agent_prompt" && destination !== options.serverId && callerAgentId
             ? {
@@ -1319,8 +1289,6 @@ function createToolCatalog(
         if (requested && agentView.hides(requested)) {
           throw new PaseoToolInputError(`Agent ${requested} not found`);
         }
-        const drafted = name === "send_agent_prompt" ? await draftHiddenSend(input) : null;
-        if (drafted) return drafted;
         const result = await visibleOnly(input, context);
         return result.structuredContent === undefined
           ? result
@@ -1659,6 +1627,9 @@ function createToolCatalog(
       throw new PaseoToolInputError("Heartbeat operations require an agent-scoped session");
     }
     const schedule = await requireScheduleTarget(id, "agent");
+    if (schedule.target.type === "agent" && agentView.hides(schedule.target.agentId)) {
+      throw new PaseoToolInputError(new ScheduleNotFoundError(id).message);
+    }
     if (schedule.target.type !== "agent" || schedule.target.agentId !== callerAgentId) {
       throw new PaseoToolInputError(`Heartbeat ${id} does not belong to caller ${callerAgentId}`);
     }
@@ -4927,6 +4898,7 @@ function createToolCatalog(
         cursor,
         askerId: callerAgentId,
         askedBy: callerTitle(),
+        hideAsker: callerIsHidden(),
         signal: context.signal,
       });
       return {
@@ -5070,6 +5042,10 @@ function createToolCatalog(
     },
     async ({ agentId: requestedAgentId, requestId, response, answers }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
+      // Fork (docs/hidden-chats.md): the owner's OK for a visible chat comes from the owner.
+      if (callerIsHidden() && !agentStorage.isHiddenFromAgents(agentId)) {
+        throw new PaseoToolInputError(OWNER_ONLY_ANSWER);
+      }
       const resolved = await resolvePermissionResponse({
         agentId,
         requestId,
@@ -5079,14 +5055,6 @@ function createToolCatalog(
       }).catch((error: unknown) => {
         throw new PaseoToolInputError(error instanceof Error ? error.message : String(error));
       });
-      // Fork (docs/hidden-chats.md): a hidden chat's answer to a visible chat waits for the owner.
-      if (leavesOwnerDraft(agentId)) {
-        await agentManager.addOwnerDraft(agentId, permissionAnswerDraft({ answers, response }));
-        return {
-          content: [{ type: "text", text: OWNER_DRAFT_GUIDANCE }],
-          structuredContent: ensureValidJson({ success: true }),
-        };
-      }
       await respondToAgentPermission({
         agentManager,
         agentId,

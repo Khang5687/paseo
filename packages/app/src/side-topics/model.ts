@@ -22,10 +22,17 @@ export function applySideTopicChange(topics: SideTopic[], change: SideTopicChang
   return next;
 }
 
-/** One chat's topics, oldest first, the order of the panel's tabs. A moved topic stays until ✕. */
-export function topicsForAgent(topics: readonly SideTopic[], agentId: string): SideTopic[] {
+/**
+ * One chat's topics, oldest first, the order of the panel's tabs. A moved topic stays until ✕. A
+ * topic in `closing` is gone from view while its Undo is on offer.
+ */
+export function topicsForAgent(
+  topics: readonly SideTopic[],
+  agentId: string,
+  closing: ReadonlySet<string>,
+): SideTopic[] {
   return topics
-    .filter((topic) => topic.agentId === agentId)
+    .filter((topic) => topic.agentId === agentId && !closing.has(topic.id))
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
 }
 
@@ -45,7 +52,10 @@ export function sideTopicsChip(topics: readonly SideTopic[]): SideTopicsChip {
   };
 }
 
-/** The meta line's second half: how old the copy is, in the chat's own turns. */
+/**
+ * The meta line's second half: how old the copy is, in the chat's own turns. `none` says nothing:
+ * the host keeps a topic asleep until its new copy has answered, and that copy is not asleep.
+ */
 export type SideTopicAge =
   | { kind: "none" }
   | { kind: "asleep" }
@@ -53,8 +63,9 @@ export type SideTopicAge =
   | { kind: "behind"; turns: number };
 
 export function sideTopicAge(topic: SideTopic): SideTopicAge {
-  if (topic.copy === "asleep")
-    return topic.entries.length === 0 ? { kind: "none" } : { kind: "asleep" };
+  if (topic.copy === "asleep") {
+    return topic.answering || topic.entries.length === 0 ? { kind: "none" } : { kind: "asleep" };
+  }
   if (topic.sourceTurnsSince > 0) return { kind: "behind", turns: topic.sourceTurnsSince };
   return {
     kind: "fresh",

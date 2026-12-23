@@ -3,6 +3,8 @@
 import assert from "node:assert";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { DaemonClient, type WebSocketLike } from "@getpaseo/client/internal/daemon-client";
+import { WebSocket } from "ws";
 import { createE2ETestContext } from "./helpers/test-daemon.ts";
 
 console.log("=== Schedule Command Tests ===\n");
@@ -319,24 +321,32 @@ try {
 
   {
     console.log("Test 1e: compatibility agent-target schedules remain deletable");
-    const created = await ctx.paseo(
-      [
-        "schedule",
-        "create",
-        "Legacy heartbeat",
-        "--cron",
-        "0 0 1 1 *",
-        "--target",
-        "00000000-0000-4000-8000-000000000001",
-        "--cwd",
-        ctx.workDir,
-        "--json",
-      ],
+    const agentId = "00000000-0000-4000-8000-000000000001";
+    // The CLI schedules prompts only for an agent it can find; the app may name any.
+    const refused = await ctx.paseo(
+      ["schedule", "create", "Heartbeat", "--cron", "0 0 1 1 *", "--target", agentId, "--json"],
       { timeout: 30000 },
     );
-    assert.strictEqual(created.exitCode, 0, created.stderr);
-    const createdJson = JSON.parse(created.stdout);
-    assert.strictEqual(createdJson.target, "agent:0000000");
+    assert.notStrictEqual(refused.exitCode, 0, refused.stdout);
+    assert.match(refused.stdout + refused.stderr, /Agent not found/);
+
+    const app = new DaemonClient({
+      url: `${ctx.wsUrl}/ws`,
+      clientId: "schedule-test-app",
+      clientType: "browser",
+      webSocketFactory: (url, options) => new WebSocket(url, options) as unknown as WebSocketLike,
+      reconnect: { enabled: false },
+    });
+    await app.connect();
+    const { schedule } = await app
+      .scheduleCreate({
+        prompt: "Legacy heartbeat",
+        cadence: { type: "cron", expression: "0 0 1 1 *" },
+        target: { type: "agent", agentId },
+      })
+      .finally(() => app.close());
+    assert(schedule);
+    const createdJson = { id: schedule.id, target: "agent:0000000" };
 
     const human = await ctx.paseo(["schedule", "ls"]);
     assert.strictEqual(human.exitCode, 0, human.stderr);

@@ -349,9 +349,10 @@ function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: strin
     for (const { sender } of items) {
       if (sender.kind !== "agent_message" && sender.kind !== "agent_notification") continue;
       const session = state.sessions[sender.serverId ?? hostId];
-      const agent =
-        session?.agents.get(sender.agentId) ?? session?.agentDetails.get(sender.agentId);
-      if (agent?.title) titles[sender.agentId] = agent.title;
+      const relayedBy = sender.kind === "agent_message" ? sender.ownerRelay?.agentId : undefined;
+      const agentId = relayedBy ?? sender.agentId;
+      const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+      if (agent?.title) titles[agentId] = agent.title;
     }
     return titles;
   };

@@ -65,3 +65,69 @@ index 3185240..f2d53be 100644
    const dummy = element.cloneNode();
    dummy.isDummy = true;
    dummy.style.animationName = '';
+diff --git a/node_modules/react-native-reanimated/src/hook/utils.ts b/node_modules/react-native-reanimated/src/hook/utils.ts
+index 4a9686d8914759be4962a10d91cd14d4629737f1..22af2066dfa9345a0d3b81678bba1b56c7f68ac1 100644
+--- a/node_modules/react-native-reanimated/src/hook/utils.ts
++++ b/node_modules/react-native-reanimated/src/hook/utils.ts
+@@ -17,9 +17,12 @@ export function isAnimated(prop: unknown) {
+ // This function works because `Object.keys`
+ // return empty array of primitives and on arrays
+ // it returns array of its indices.
++// Paseo: lists and objects inside a style are compared by their contents. `transform` is a new
++// array on every run, so a view that never moved was still written once. Such a view then stays in
++// the registry for good, and every React commit clones the way down to it again.
+ export function shallowEqual<
+   T extends Record<string | number | symbol, unknown>,
+->(a: T, b: T) {
++>(a: T, b: T): boolean {
+   'worklet';
+   const aKeys = Object.keys(a);
+   const bKeys = Object.keys(b);
+@@ -27,7 +30,18 @@ export function shallowEqual<
+     return false;
+   }
+   for (let i = 0; i < aKeys.length; i++) {
+-    if (a[aKeys[i]] !== b[aKeys[i]]) {
++    const x = a[aKeys[i]];
++    const y = b[aKeys[i]];
++    if (x === y) {
++      continue;
++    }
++    if (
++      typeof x !== 'object' ||
++      typeof y !== 'object' ||
++      x === null ||
++      y === null ||
++      !shallowEqual(x as Record<string, unknown>, y as Record<string, unknown>)
++    ) {
+       return false;
+     }
+   }
+diff --git a/node_modules/react-native-reanimated/lib/module/hook/utils.js b/node_modules/react-native-reanimated/lib/module/hook/utils.js
+index f3dc69ed0b1c5d3d8fe52baa96638307bde27a7a..02f825e7edaa8081901aff169fd72234db5768ca 100644
+--- a/node_modules/react-native-reanimated/lib/module/hook/utils.js
++++ b/node_modules/react-native-reanimated/lib/module/hook/utils.js
+@@ -18,6 +18,9 @@ export function isAnimated(prop) {
+ // This function works because `Object.keys`
+ // return empty array of primitives and on arrays
+ // it returns array of its indices.
++// Paseo: lists and objects inside a style are compared by their contents. `transform` is a new
++// array on every run, so a view that never moved was still written once. Such a view then stays in
++// the registry for good, and every React commit clones the way down to it again.
+ export function shallowEqual(a, b) {
+   'worklet';
+ 
+@@ -27,7 +30,12 @@ export function shallowEqual(a, b) {
+     return false;
+   }
+   for (let i = 0; i < aKeys.length; i++) {
+-    if (a[aKeys[i]] !== b[aKeys[i]]) {
++    const x = a[aKeys[i]];
++    const y = b[aKeys[i]];
++    if (x === y) {
++      continue;
++    }
++    if (typeof x !== 'object' || typeof y !== 'object' || x === null || y === null || !shallowEqual(x, y)) {
+       return false;
+     }
+   }

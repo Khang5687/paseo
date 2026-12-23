@@ -157,6 +157,7 @@ export function createStreamPresentation() {
             timestamp: item.timestamp,
             text: message.text,
             sender: message.sender,
+            ...(message.ownerRelay ? { ownerRelay: message.ownerRelay } : {}),
           },
         ];
       }

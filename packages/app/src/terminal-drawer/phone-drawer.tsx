@@ -15,6 +15,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
 import { Button } from "@/components/ui/button";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { usePaneContext } from "@/panels/pane-context";
@@ -186,9 +187,10 @@ function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand:
   const client = useHostRuntimeClient(workspace.serverId);
   const terminalId = drawer.activeTerminalId;
   const [line, setLine] = useState("");
+  const shown = useRetainedPanelActive();
 
   useEffect(() => {
-    if (!client || !terminalId) return;
+    if (!shown || !client || !terminalId) return;
     let cancelled = false;
     const poll = async () => {
       try {
@@ -204,7 +206,7 @@ function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand:
       cancelled = true;
       clearInterval(timer);
     };
-  }, [client, terminalId]);
+  }, [client, shown, terminalId]);
 
   return (
     <PressHighlight

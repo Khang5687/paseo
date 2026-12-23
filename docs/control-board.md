@@ -207,10 +207,12 @@ a script from its chat.
 
 ## To do
 
-The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first. A row has
+The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
+[old](owner-todos.md#old-asks) ones last, which never get the big Run key. A row has
 the item, its host and chat, the first command's first line, and Run keys, one per command. Run
 keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
-that ticks a row off. Done is always there.
+that ticks a row off. Skip shows on rows that name a command and opens its reasons
+[inside the row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card in the big area (`TodoRunView`); its output streams there. A
 clean run ticks the row off on every device and the big area goes back to the round. A run that
@@ -397,8 +399,9 @@ from it.
   host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
   The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
-  cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
-  the chat: board cards have no attach.
+  cards. Type on the board and Needs you shows it; the reverse too. Words left half-typed elsewhere
+  are a [draft](questions.md): the box shows them, SEND skips them, and Set or Enter finishes them.
+  Files stay on Needs you and in the chat: board cards have no attach.
 - **Toasts stay clear of the timer and SEND.** App toasts sit at the top. With a chat in the big
   area the board registers its head as toast chrome, so a toast drops to just under the head with
   the wait timer. SEND is at the bottom on every layout.
@@ -408,9 +411,10 @@ from it.
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card does not: on web a scoped
-  theme reaches only what renders together with it, and the card re-renders alone as its output
-  streams, so part of it would fall back to the app theme. It shows in the app's own theme.
+  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card and Skip panel do not: on web
+  a scoped theme reaches only what renders together with it, and part of them re-renders alone (the
+  card as its output streams, the panel's field on focus), so that part would fall back to the app
+  theme. They show in the app's own theme.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 
@@ -420,6 +424,28 @@ Settings → General → "Start in board mode" (`startInBoard`). On start, once 
 host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 `navigation/host-runtime-bootstrap.ts`). While this is on, the board keeps the screen awake
 (`useBoardKeepAwake`, expo-keep-awake tag `paseo-control-board`).
+
+## Left open for hours
+
+On a phone or tablet every React render that changes something copies the views above the change, in
+native memory. Hermes frees a copy when it collects the small JS handle to it, and it does not see
+how much memory hangs on that handle. A board that rendered each second grew until Android killed it,
+though the views on screen stayed the same. So nothing on the board renders each second:
+
+- **One timer counts seconds:** that of the chat in the big area (`ElapsedText`). On a phone or
+  tablet its ten digits are all there, and a tick tells the native animation driver which one shows.
+  In a browser it is a plain text.
+- **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
+  "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
+  for all of them. The big timer's minutes turn at their own second and cost one more.
+- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+  platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
+
+This slows the growth and does not end it. On the Android emulator an untouched board still gains 2
+to 5 MB a minute, where it gained 48 to 120 before. Not known yet: whether that is a leak or copies
+that Hermes collects late. A forced collection tells them apart (check route, "Memory, on Android").
+Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
+once, memory climbed 67 MB a minute.
 
 ## Ways in
 
@@ -452,7 +478,7 @@ on the page record as `screen_board`.
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the pill's Board button, by tapping. It takes a pick in
   one chat, types words in the other, sends once, then checks each chat got only its own lines. Two
-  more cases at 1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to
+  more cases at 1180×820: one to-do's Run and another's Skip tick their rows off; a chat that starts to
   wait while the board is open washes it and flashes Need you, and a click ends it. The round case at
   1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
   and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a
@@ -507,5 +533,11 @@ on the page record as `screen_board`.
   with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
+- Memory, on Android: leave the board open with chats that wait and run
+  `adb shell dumpsys meminfo <app id>` once a minute for 30 minutes, with developer mode off
+  (`expo start --no-dev --minify`). The "Native Heap" total gains less than 5 MB a minute. To tell a
+  leak from late collection, run `adb shell am send-trim-memory <app id> RUNNING_CRITICAL` twice
+  before and after an untouched stretch; logcat says "running a GC". The same total after both means
+  no leak. `ticks.browser.test.tsx` holds what one second may render.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180, 390×844 and 844×390.

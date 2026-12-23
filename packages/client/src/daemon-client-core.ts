@@ -819,6 +819,11 @@ export interface AgentMessageReceipt {
 export interface SendMessageOptions {
   sourceAgentId?: string;
   sourceAgentServerId?: string;
+  /**
+   * The owner's ask, passed on by a hidden chat of the calling daemon (docs/hidden-chats.md). Only
+   * a daemon's own agent tools may set it. Needs `features.ownerRelay`.
+   */
+  ownerRelay?: boolean;
   sessionMode?: string;
   messageId?: string;
   /**
@@ -3441,6 +3446,24 @@ export class DaemonClientCore {
         agentId: input.agentId,
         todoId: input.todoId,
       },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
+  /**
+   * Drops one command to-do the owner will not run; the host sends the chat `skipped C19: <reason>`.
+   * Needs `features.ownerTodoSkip`.
+   */
+  async skipAgentTodo(
+    input: { agentId: string; todoId: string; reason?: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.skip.response">({
+      requestId,
+      message: { type: "agent.todo.skip.request", ...input },
     });
     if (response.error) {
       throw new Error(response.error);
@@ -6480,6 +6503,7 @@ export class DaemonClientCore {
       text,
       sourceAgentId: options.sourceAgentId,
       sourceAgentServerId: options.sourceAgentServerId,
+      ...(options.ownerRelay ? { ownerRelay: true } : {}),
       sessionMode: options.sessionMode,
       ...(messageId ? { messageId } : {}),
       activeTurnBehavior,
@@ -10420,7 +10444,7 @@ export class DaemonClientCore {
 
   async captureTerminal(
     terminalId: string,
-    options?: { start?: number; end?: number; stripAnsi?: boolean },
+    options?: { start?: number; end?: number; stripAnsi?: boolean; joinWrapped?: boolean },
     requestId?: string,
   ): Promise<CaptureTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -10430,6 +10454,7 @@ export class DaemonClientCore {
       ...(options?.start === undefined ? {} : { start: options.start }),
       ...(options?.end === undefined ? {} : { end: options.end }),
       ...(options?.stripAnsi === undefined ? {} : { stripAnsi: options.stripAnsi }),
+      ...(options?.joinWrapped === undefined ? {} : { joinWrapped: options.joinWrapped }),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({
@@ -11585,6 +11610,9 @@ export class DaemonClientCore {
     this.frameTransport.enabled =
       serverInfo.features?.binaryChunkingV1 === true &&
       this.config.capabilities?.[CLIENT_CAPS.binaryChunkingV1] !== false;
+    this.frameTransport.background =
+      this.frameTransport.enabled &&
+      this.config.capabilities?.[CLIENT_CAPS.backgroundOutput] !== false;
     // COMPAT(frameCodecs): added in v0.20.0; older daemons omit features.frameCodecs and stay uncompressed.
     this.frameTransport.codec = selectFrameCodec(
       serverInfo.features?.frameCodecs,

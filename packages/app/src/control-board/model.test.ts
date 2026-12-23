@@ -13,6 +13,7 @@ import {
   buildBoardQueue,
   countReadyToSend,
   formatElapsed,
+  formatElapsedMinutes,
   hideSentQuestions,
   isChatFullyAnswered,
   listPicksToTake,
@@ -274,5 +275,13 @@ describe("control board", () => {
     expect(formatElapsed(247_000)).toBe("4:07");
     expect(formatElapsed(3_847_000)).toBe("1:04:07");
     expect(formatElapsed(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
+  });
+
+  test("speaks in minutes where the seconds do not count", () => {
+    expect(formatElapsedMinutes(-5000)).toBe("<1m");
+    expect(formatElapsedMinutes(59_999)).toBe("<1m");
+    expect(formatElapsedMinutes(60_000)).toBe("1m");
+    expect(formatElapsedMinutes(3_847_000)).toBe("1h 04m");
+    expect(formatElapsedMinutes(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
   });
 });

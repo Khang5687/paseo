@@ -125,7 +125,14 @@ import {
   setQuestionAnswer,
   type QuestionChatStep,
 } from "./text-questions.js";
-import { applyReplyTodos, markTodoDone, recordTodoRun, type TodoRunResult } from "./owner-todos.js";
+import {
+  applyReplyTodos,
+  foldOldTodos,
+  isTodoSkipMessage,
+  markTodoDone,
+  recordTodoRun,
+  type TodoRunResult,
+} from "./owner-todos.js";
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
@@ -189,7 +196,10 @@ import {
   getNotificationOnlySourceAgentIds,
   parseAgentMessage,
   projectAgentMessages,
+  queuedMessageSender,
+  withRelaySender,
   type AgentPromptSource,
+  type MessageStamp,
 } from "./agent-messages/index.js";
 import { splitInlineRefNotes } from "./prompt-attachments.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
@@ -269,8 +279,15 @@ function applyHiddenChatPatch<
   return target;
 }
 
-// Messages other agents send arrive as user messages too; only the user's own words answer.
+// How the owner's scripts (agent-home's watchdog and wake-last hook) open what they send with
+// `paseo send`. It reaches the daemon as the user's own message.
+const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
+
+// Messages other agents send arrive as user messages too; only the user's own words answer. A
+// skipped command's message can carry the agent's own reason, so it answers nothing either, and
+// neither does a script's.
 function ownerWords(text: string): string | null {
+  if (isTodoSkipMessage(text) || SCRIPT_MESSAGE.test(text)) return null;
   const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
   if (message?.source) return null;
   return message?.text ?? text;
@@ -823,8 +840,8 @@ export interface AgentPromptSubmissionOptions extends AgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
@@ -832,8 +849,8 @@ export interface AgentPromptSteerOptions extends AgentSteerOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Whether unavailable/rejected mid-turn steering may cancel and replace the running turn. */
   allowReplace?: boolean;
 }
@@ -851,13 +868,14 @@ function formatSubmittedTimelineItem(input: {
   clientMessageId: string;
   messageId: string | undefined;
   perMessageImages: ReadonlyMap<string, readonly UploadedImage[]> | undefined;
-  authorsByMessageId: ReadonlyMap<string, UserMessageAuthor> | undefined;
+  authorsByMessageId: ReadonlyMap<string, MessageStamp> | undefined;
 }): AgentTimelineItem {
   const { item, clientMessageId, messageId, perMessageImages, authorsByMessageId } = input;
-  if (item.type !== "user_message") return item;
+  if (item.type !== "user_message") return withRelaySender(item, authorsByMessageId);
   const rowClientMessageId = item.clientMessageId ?? messageId ?? clientMessageId;
   const rowImages = perMessageImages ? [...(perMessageImages.get(rowClientMessageId) ?? [])] : null;
-  const author = authorsByMessageId?.get(rowClientMessageId);
+  const stamp = authorsByMessageId?.get(rowClientMessageId);
+  const author = stamp && "accountId" in stamp ? stamp : undefined;
   return {
     ...item,
     ...(messageId ? { messageId: item.clientMessageId ?? messageId } : {}),
@@ -1662,7 +1680,7 @@ export class AgentManager {
       agentId: string;
       displayText: string;
       providerPromptText: string;
-      authorsByMessageId: ReadonlyMap<string, UserMessageAuthor> | undefined;
+      authorsByMessageId: ReadonlyMap<string, MessageStamp> | undefined;
     }
   >();
   private readonly agentStreamCoalescer: AgentStreamCoalescer;
@@ -4440,9 +4458,8 @@ export class AgentManager {
     const hasAnyQueue = pendingSources.length > 0 || pendingIdCount > 0;
     const queuedMessageSenders = new Set<string>();
     for (const source of pendingSources) {
-      if (source?.kind === "agent-message") {
-        queuedMessageSenders.add(source.agentId);
-      }
+      const sender = queuedMessageSender(source);
+      if (sender) queuedMessageSenders.add(sender.agentId);
     }
     return {
       wasActive: hasOwnNonQueueWork || hasAnyQueue,
@@ -5165,23 +5182,9 @@ export class AgentManager {
   }
 
   /**
-   * Leaves text for the owner to send to this chat (docs/hidden-chats.md): it waits on the
-   * agent until the app puts it into the chat's message box. Drafts pile up oldest first; none
-   * replaces another. Returns the new draft.
+   * COMPAT(ownerDrafts): drafts are no longer written since 2026-12-23, remove after 2027-06-23.
+   * Forgets drafts the app put into the message box. Unknown ids are ignored.
    */
-  async addOwnerDraft(agentId: string, text: string): Promise<AgentOwnerDraft> {
-    const draft: AgentOwnerDraft = {
-      id: randomUUID(),
-      text,
-      createdAt: new Date().toISOString(),
-    };
-    await this.updateHiddenChatFields(agentId, (current) => ({
-      ownerDrafts: [...(current.ownerDrafts ?? []), draft],
-    }));
-    return draft;
-  }
-
-  /** Forgets drafts the app put into the message box. Unknown ids are ignored. */
   async takeOwnerDrafts(agentId: string, draftIds: readonly string[]): Promise<boolean> {
     const taken = new Set(draftIds);
     return await this.updateHiddenChatFields(agentId, (current) => {
@@ -5502,6 +5505,18 @@ export class AgentManager {
     return this.changeOwnerTodos(agentId, (todos, done) =>
       recordTodoRun(todos, done, { ...run, at }),
     );
+  }
+
+  /**
+   * Folds away every chat's to-dos that no reply has listed for 7 days (owner decision Q643). They
+   * stop making the chat wait on every device, with no new message.
+   */
+  async foldOldOwnerTodos(now = Date.now()): Promise<void> {
+    const stored = await this.requireRegistry().listActive();
+    const agentIds = new Set([...this.agents.keys(), ...stored.map((record) => record.id)]);
+    for (const agentId of agentIds) {
+      await this.changeOwnerTodos(agentId, (todos) => foldOldTodos(todos, now));
+    }
   }
 
   /**
@@ -6171,8 +6186,8 @@ export class AgentManager {
   ): UserMessageAuthor | undefined {
     for (const pending of this.pendingSubmittedPrompts.values()) {
       if (pending.agentId !== agentId) continue;
-      const author = pending.authorsByMessageId?.get(clientMessageId);
-      if (author) return author;
+      const stamp = pending.authorsByMessageId?.get(clientMessageId);
+      if (stamp && "accountId" in stamp) return stamp;
     }
     return undefined;
   }
@@ -6783,8 +6798,12 @@ export class AgentManager {
       return { status: "inactive" };
     }
 
-    const result = agent.session.steerActiveTurn
-      ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
+    // The turn ended before the provider took the message: the message starts its own turn.
+    const turnIsOver = () => agent.activeTurnId === null && !this.hasInFlightRun(agent.id);
+    let result: SteerResult = { status: "unavailable" };
+    if (agent.session.steerActiveTurn) {
+      try {
+        result = await this.runSteerAdmission(agent, expectedTurnId, async () => {
           const admission = await agent.session.steerActiveTurn!(prompt, {
             ...toProviderSteerOptions(options),
             expectedTurnId,
@@ -6806,11 +6825,16 @@ export class AgentManager {
             );
           }
           return admission;
-        })
-      : { status: "unavailable" as const };
+        });
+      } catch (error) {
+        if (error instanceof AgentTurnChangedError && turnIsOver()) return { status: "inactive" };
+        throw error;
+      }
+    }
     if (result.status === "accepted") {
       return { status: "steered" };
     }
+    if (turnIsOver()) return { status: "inactive" };
 
     // Providers without autonomous steering keep their existing dispatch behavior. The shared
     // admission may recognize the turn, but only an accepted steer can own it without replacement.
@@ -6993,7 +7017,7 @@ export class AgentManager {
     providerMessageId: string | undefined,
     uploadedImages?: readonly UploadedImage[],
     uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>,
-    authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>,
+    authorsByMessageId?: ReadonlyMap<string, MessageStamp>,
   ): Promise<void> {
     if (!clientMessageId) {
       return;
@@ -9348,6 +9372,11 @@ export class AgentManager {
       )
         continue;
 
+      // The daemon records an owner relay when the provider takes it, with the hidden chat behind
+      // it. The provider's echo knows no hidden chat and would wipe it from the row.
+      if (!options?.fromHistory && item.type === "tool_call" && item.agentMessage?.ownerRelay)
+        continue;
+
       if (options?.fromHistory) {
         await this.timeline.append({ agentId: agent.id }, [toTimelineEntry({ ...event, item })]);
         continue;
@@ -9815,7 +9844,7 @@ export class AgentManager {
       turnId?: string;
       uploadedImages?: readonly UploadedImage[];
       uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-      authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+      authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
     },
   ): Promise<void> {
     const images = options?.uploadedImages ? [...options.uploadedImages] : [];

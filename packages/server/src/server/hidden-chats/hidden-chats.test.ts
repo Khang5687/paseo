@@ -9,8 +9,7 @@ import { AgentDirectory } from "../agent/directory.js";
 import type { AgentMessageDelivery } from "../agent/agent-messages/delivery.js";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import { createAgentView, scrubHiddenAgents, type AgentView } from "./agent-view.js";
-import { guardHiddenChatDelivery, OWNER_DRAFT_GUIDANCE } from "./delivery-guard.js";
-import { permissionAnswerDraft } from "./owner-drafts.js";
+import { guardHiddenChatDelivery } from "./delivery-guard.js";
 import {
   hiddenAgentInRequest,
   isAgentFacingClient,
@@ -124,6 +123,18 @@ describe("agent view", () => {
   });
 });
 
+test("an owner relay loses its chat for every agent, even one shown to agents since", () => {
+  const relayedBy = (agentId: string) => ({
+    items: [{ agentMessage: { text: "Ship it", ownerRelay: { agentId } } }],
+  });
+  const view = createAgentView(storage, "visible-parent");
+  for (const agentId of ["hidden-child", "visible-parent"]) {
+    const scrubbed = scrubHiddenAgents(relayedBy(agentId), view);
+    expect(scrubbed).toEqual({ items: [{ agentMessage: { text: "Ship it", ownerRelay: {} } }] });
+    expect(scrubHiddenAgents(scrubbed, view)).toBe(scrubbed);
+  }
+});
+
 describe("agent directory", () => {
   function directoryWith(view: AgentView) {
     return new AgentDirectory({
@@ -170,10 +181,11 @@ describe("agent directory", () => {
 describe("delivery guard", () => {
   function guarded() {
     const delivered: string[] = [];
-    const drafts: Array<{ recipientId: string; text: string }> = [];
+    const sources: unknown[] = [];
     const core = {
-      enqueue: async (message: { recipientId: string; messageId?: string }) => {
+      enqueue: async (message: { recipientId: string; messageId?: string; source?: unknown }) => {
         delivered.push(message.recipientId);
+        sources.push(message.source);
         return {
           status: "queued" as const,
           messageId: message.messageId ?? "m",
@@ -186,7 +198,6 @@ describe("delivery guard", () => {
     const delivery = guardHiddenChatDelivery(core, {
       serverId: "srv_local",
       isHidden: (id) => storage.isHiddenFromAgents(id),
-      addOwnerDraft: async (recipientId, text) => drafts.push({ recipientId, text }),
     });
     const send = (
       from: string,
@@ -199,23 +210,21 @@ describe("delivery guard", () => {
         text: `${from} says hi`,
         source: { kind, agentId: from, ...(event ? { event } : {}) },
       } as Parameters<AgentMessageDelivery["enqueue"]>[0]);
-    return { delivered, drafts, send };
+    return { delivered, sources, send };
   }
 
-  test("a hidden chat's message to a visible chat becomes an owner draft", async () => {
-    const { delivered, drafts, send } = guarded();
-    const receipt = await send("hidden-child", "visible-parent", "agent-message");
-    expect(delivered).toEqual([]);
-    expect(drafts).toEqual([{ recipientId: "visible-parent", text: "hidden-child says hi" }]);
-    expect(receipt.guidance).toBe(OWNER_DRAFT_GUIDANCE);
+  test("a hidden chat's message to a visible chat becomes an owner relay", async () => {
+    const { delivered, sources, send } = guarded();
+    await send("hidden-child", "visible-parent", "agent-message");
+    expect(delivered).toEqual(["visible-parent"]);
+    expect(sources).toEqual([{ kind: "owner-relay", agentId: "hidden-child" }]);
   });
 
   test("news about a hidden chat never reaches a visible subscriber", async () => {
-    const { delivered, drafts, send } = guarded();
+    const { delivered, send } = guarded();
     await send("hidden-child", "visible-parent", "agent-notification");
     await send("hidden-child", "visible-parent", "agent-notification", "finished");
     expect(delivered).toEqual([]);
-    expect(drafts).toEqual([]);
   });
 
   test("the closed notice that ends a subscription on hiding passes", async () => {
@@ -225,10 +234,14 @@ describe("delivery guard", () => {
   });
 
   test("hidden to hidden and visible to anyone pass", async () => {
-    const { delivered, send } = guarded();
+    const { delivered, sources, send } = guarded();
     await send("hidden-child", "hidden-grandchild", "agent-message");
     await send("visible-parent", "hidden-child", "agent-message");
     expect(delivered).toEqual(["hidden-grandchild", "hidden-child"]);
+    expect(sources).toEqual([
+      { kind: "agent-message", agentId: "hidden-child" },
+      { kind: "agent-message", agentId: "visible-parent" },
+    ]);
   });
 });
 
@@ -274,11 +287,4 @@ describe("agent-facing sockets", () => {
     // Delivery authorizes by object identity: a second pass must return the same object.
     expect(scrubHiddenChats(scrubbed, view)).toBe(scrubbed);
   });
-});
-
-test("a permission answer reads as plain words in the owner's message box", () => {
-  expect(permissionAnswerDraft({ answers: { Database: ["Postgres", "SQLite"] } })).toBe(
-    "Database: Postgres, SQLite",
-  );
-  expect(permissionAnswerDraft({ response: { behavior: "deny", message: "no" } })).toBe("Deny: no");
 });

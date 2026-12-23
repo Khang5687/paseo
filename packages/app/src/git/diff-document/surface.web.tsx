@@ -35,6 +35,8 @@ import {
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
+  type DiffScrollTarget,
 } from "./model";
 import { paintWebFileHeader, paintWebViewport } from "./paint.web";
 import {
@@ -112,7 +114,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const consumedFocusRef = useRef<string | null>(null);
   const scrollTopRef = useRef(readInitialVerticalOffset(props.scrollStateRef));
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     readPendingVerticalRestore(props.scrollStateRef),
   );
   const horizontalOffsetsRef = useRef(readInitialHorizontalOffsets(props.scrollStateRef));
@@ -215,6 +217,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       palette: props.palette,
       reviewActions,
       labels: {
+        arriving: t("common.loading"),
         binary: t("workspace.git.diff.binaryFile"),
         tooLarge: t("workspace.git.diff.tooLarge"),
       },
@@ -466,21 +469,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
     const scroll = scrollRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && scroll && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target && scroll) {
+      scroll.scrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scroll.scrollTop = target;
       scrollTopRef.current = scroll.scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scroll.scrollTop;
-      pendingScrollRestoreRef.current = null;
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && scroll && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scroll.scrollTop);
       scrollTopRef.current = nextScrollTop;
       scroll.scrollTop = nextScrollTop;
-      if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      // A saved offset still waiting for its files must outlive this view.
+      if (externalScrollStateRef && !scrollTargetRef.current) {
+        externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      }
     }
     previousModelRef.current = model;
   }, [contentInsetBottom, externalScrollStateRef, model, viewport.height, viewport.width]);
@@ -539,7 +547,9 @@ export function DiffSurface(props: DiffSurfaceProps) {
     if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
     const file = model.files.find((entry) => entry.path === focusPath);
     if (file && scrollRef.current) {
-      pendingScrollRestoreRef.current = null;
+      scrollTargetRef.current = model.files.some((entry) => entry.file.isArriving)
+        ? { path: focusPath }
+        : null;
       scrollRef.current.scrollTop = file.top;
       scrollTopRef.current = scrollRef.current.scrollTop;
       if (externalScrollStateRef) {
@@ -553,6 +563,8 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const handleVerticalScroll = useCallback(
     (scrollElement: HTMLDivElement) => {
       const scrollTop = scrollElement.scrollTop;
+      const isReaderScrolling = Math.abs(scrollTop - scrollTopRef.current) > 1;
+      if (isReaderScrolling) scrollTargetRef.current = null;
       scrollTopRef.current = scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scrollTop;
       const clearedActiveHeader = activeHeaderPathRef.current !== null;
@@ -1258,9 +1270,11 @@ function readInitialVerticalOffset(scrollStateRef?: { current: DiffScrollState }
   return scrollStateRef?.current.verticalOffset ?? 0;
 }
 
-function readPendingVerticalRestore(scrollStateRef?: { current: DiffScrollState }): number | null {
+function readPendingVerticalRestore(scrollStateRef?: {
+  current: DiffScrollState;
+}): DiffScrollTarget | null {
   const offset = scrollStateRef?.current.verticalOffset ?? 0;
-  return offset > 0 ? offset : null;
+  return offset > 0 ? { offset } : null;
 }
 
 function readInitialHorizontalOffsets(scrollStateRef?: {

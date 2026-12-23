@@ -20,11 +20,13 @@ import {
   DaemonConnectionError,
   type FetchAgentsEntry,
   type FetchWorkspacesEntry,
+  type SendMessageOptions,
   type WaitForFinishResult,
 } from "@getpaseo/client/internal/daemon-client";
 import type { DaemonTransportFactory } from "@getpaseo/client/internal/daemon-client-transport-types";
 import type { HostDirectory } from "@getpaseo/protocol/hosts";
 import type { ConnectedHosts } from "../../connected-hosts/index.js";
+import { hiddenAskerAlias } from "../../hidden-chats/agent-view.js";
 import { resolveRequiredProviderModel } from "../mcp-shared.js";
 import {
   selectCompatAgentMcpList,
@@ -132,6 +134,9 @@ export interface ToolHosts {
   ): Promise<T>;
 }
 
+/** What the destination daemon sees as the opener of a route agent tools use. */
+export const AGENT_TOOLS_SOURCE_ID = "mcp";
+
 /**
  * Routes MCP tool calls to connected hosts with the caller's authority. The destination then
  * bounds it further by its admission of the link. Agent MCP holds every permission; MCP Server
@@ -157,7 +162,7 @@ export function createToolHosts(
           .openRoute({
             serverId,
             scopeId: randomUUID(),
-            sourceId: "mcp",
+            sourceId: AGENT_TOOLS_SOURCE_ID,
             originSessionId: "mcp",
             permissions,
             signal: signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal,
@@ -421,9 +426,33 @@ export function createHostResolver(input: {
   caller: () => (BackgroundCaller & { provider: string; currentModeId: string | null }) | null;
   callerPolicy: Pick<AgentCallerPolicy, "assertMutableLabels">;
   lockedCwd?: string;
+  /** Fork (docs/hidden-chats.md): the owner hid the caller, so no other host learns its id or title. */
+  callerIsHidden?: () => boolean;
   /** Title of the calling agent, shown to an agent it asks. */
   callerTitle?: () => string | undefined;
 }) {
+  /** Who the destination hears a prompt is from. A hidden caller's id never leaves this host. */
+  function promptSender(
+    client: DaemonClient,
+    destination: string,
+  ): Pick<SendMessageOptions, "ownerRelay" | "sourceAgentId" | "sourceAgentServerId"> {
+    if (!input.callerAgentId) return {};
+    if (!input.callerIsHidden?.())
+      return { sourceAgentId: input.callerAgentId, sourceAgentServerId: input.serverId };
+    if (client.getLastServerInfoMessage()?.features?.ownerRelay === true)
+      return { ownerRelay: true };
+    throw new HostOperationRejectedError(
+      new Error(
+        `Nothing was sent: Paseo on ${destination} is too old to take messages from a hidden chat. Ask the owner to update that host.`,
+      ),
+    );
+  }
+  /** Who the destination hears is asking. */
+  function asker(): { askedBy?: string; askerAgentId?: string } {
+    if (input.callerAgentId && input.callerIsHidden?.())
+      return { askerAgentId: hiddenAskerAlias(input.callerAgentId) };
+    return { askedBy: input.callerTitle?.(), askerAgentId: input.callerAgentId };
+  }
   return {
     directory: () => input.hosts().directory(),
     async use<T>(
@@ -449,13 +478,15 @@ export function createHostResolver(input: {
             if (!workspace) throw new Error(`Workspace ${parsed.workspaceId} not found`);
             const detached = parsed.detached === true;
             // A detached create is a root agent on the host: no parent link, so it is neither
-            // listed as the caller's subagent nor archived with it.
+            // listed as the caller's subagent nor archived with it. A hidden caller's create is one
+            // too, since the link would name the caller there.
+            const unlinked = detached || input.callerIsHidden?.() === true;
             const {
               [PARENT_AGENT_ID_LABEL]: _parent,
               [PARENT_SERVER_ID_LABEL]: _parentServer,
               ...callerLabels
             } = parsed.labels ?? {};
-            const labels = detached
+            const labels = unlinked
               ? callerLabels
               : {
                   ...parsed.labels,
@@ -538,6 +569,7 @@ export function createHostResolver(input: {
             if (!agent)
               throw new HostOperationRejectedError(new Error(`Agent ${requestedId} not found`));
             const agentId = agent.id;
+            const sender = promptSender(client, destination);
             // Human sends retain the established mode RPC on older connected hosts.
             // Agent sends apply their requested mode when the recipient dispatches the batch.
             if (!input.callerAgentId && args.sessionMode !== undefined) {
@@ -548,8 +580,7 @@ export function createHostResolver(input: {
                 sessionMode: input.callerAgentId
                   ? (args.sessionMode as string | undefined)
                   : undefined,
-                sourceAgentId: input.callerAgentId,
-                sourceAgentServerId: input.callerAgentId ? input.serverId : undefined,
+                ...sender,
                 activeTurnBehavior: args.activeTurnBehavior as AgentActiveTurnBehavior | undefined,
               })
               .catch((error) => {
@@ -613,8 +644,7 @@ export function createHostResolver(input: {
               agentId,
               (args.question as string | undefined) ?? "",
               {
-                askedBy: input.callerTitle?.(),
-                askerAgentId: input.callerAgentId,
+                ...asker(),
                 threadId: args.threadId as string | undefined,
                 ...(askAction === "ask" ? {} : { threadAction: askAction }),
                 ...(askAction === "read" ? { readCursor: args.cursor as string } : {}),

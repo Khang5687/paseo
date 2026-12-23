@@ -96,6 +96,7 @@ describe("message submission authority", () => {
         clientMessageId,
         providerAcknowledged: false,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
     ]);
     store.clearSession(serverId);
