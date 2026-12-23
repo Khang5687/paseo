@@ -1172,11 +1172,21 @@ function RoundView({
   );
 }
 
-/** Takes the agent's pick on every listed question, keeping files already attached. */
+/**
+ * Takes the agent's pick on every listed question, keeping files already attached. The cards fold,
+ * so an answer box with the cursor in it loses it first.
+ */
 function takePicks(picks: readonly PickToTake[]): void {
-  for (const { serverId, agentId, questionId, files } of picks) {
-    saveQuestionAnswer({ serverId, agentId, questionId, answer: { pick: true, text: "", files } });
-  }
+  afterTyping(() => {
+    for (const { serverId, agentId, questionId, files } of picks) {
+      saveQuestionAnswer({
+        serverId,
+        agentId,
+        questionId,
+        answer: { pick: true, text: "", files },
+      });
+    }
+  });
 }
 
 /** The Run key, big, for a chat that waits only on a command; the run opens in the big area. */

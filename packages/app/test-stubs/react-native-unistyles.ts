@@ -1,4 +1,4 @@
-import { createElement, useSyncExternalStore, type ElementType } from "react";
+import { createElement, useSyncExternalStore, type ElementType, type ReactNode } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight/themes";
 import { lightTheme, REGISTERED_THEMES } from "../src/styles/theme";
 
@@ -193,6 +193,9 @@ export const withUnistyles = <T>(Component: T, mapping?: UniPropsMapping): T => 
   }
   return ThemedComponent as T;
 };
+
+/** The stub has one theme, so a scope changes nothing. */
+export const ScopedTheme = ({ children }: { name?: string; children?: ReactNode }) => children;
 
 export const useUnistyles = () => ({
   theme: useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot),
