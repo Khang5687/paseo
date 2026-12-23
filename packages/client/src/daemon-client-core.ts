@@ -3449,6 +3449,24 @@ export class DaemonClientCore {
   }
 
   /**
+   * Drops one command to-do the owner will not run; the host sends the chat `skipped C19: <reason>`.
+   * Needs `features.ownerTodoSkip`.
+   */
+  async skipAgentTodo(
+    input: { agentId: string; todoId: string; reason?: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.skip.response">({
+      requestId,
+      message: { type: "agent.todo.skip.request", ...input },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
+  /**
    * Reports that a Run of a to-do's command ended. Exit 0 ticks the to-do off. A host with
    * `features.runResultChips` keeps the result on the chat for the owner's next message; an older
    * one sends the chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.

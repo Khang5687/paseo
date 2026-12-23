@@ -3472,6 +3472,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodos: true,
         // COMPAT(ownerTodoCommands): fork, command to-dos make the chat wait; Run reports its exit.
         ownerTodoCommands: true,
+        // COMPAT(ownerTodoSkip): fork, command to-dos can be skipped, with or without a reason.
+        ownerTodoSkip: true,
         // COMPAT(runResultChips): fork, a Run's result waits on the chat for the next message.
         runResultChips: true,
         // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.

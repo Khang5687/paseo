@@ -8741,6 +8741,11 @@ test("open questions from replies stay through reading and close when a message 
   await manager.flush();
   expect(openIds()).toEqual(["Q2"]);
 
+  // A skipped command's reason may name Q2 without answering it.
+  await send("skipped C3: you said no to Q2");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
   // Another agent's message names Q2, but only the user's own words answer.
   await send(
     '<paseo-system version="1" kind="agent-message" source-agent-id="helper" message-id="m1">\nQ2 is done on my side\n</paseo-system>',

@@ -125,7 +125,13 @@ import {
   setQuestionAnswer,
   type QuestionChatStep,
 } from "./text-questions.js";
-import { applyReplyTodos, markTodoDone, recordTodoRun, type TodoRunResult } from "./owner-todos.js";
+import {
+  applyReplyTodos,
+  isTodoSkipMessage,
+  markTodoDone,
+  recordTodoRun,
+  type TodoRunResult,
+} from "./owner-todos.js";
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
@@ -269,8 +275,10 @@ function applyHiddenChatPatch<
   return target;
 }
 
-// Messages other agents send arrive as user messages too; only the user's own words answer.
+// Messages other agents send arrive as user messages too; only the user's own words answer. A
+// skipped command's message can carry the agent's own reason, so it answers nothing either.
 function ownerWords(text: string): string | null {
+  if (isTodoSkipMessage(text)) return null;
   const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
   if (message?.source) return null;
   return message?.text ?? text;

@@ -1,6 +1,7 @@
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
 import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
+import { formatTodoSkip } from "./agent/owner-todos.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
 import { DiffSession } from "./diff/index.js";
 import pLimit from "p-limit";
@@ -30,7 +31,7 @@ import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
 } from "./session/workspace-base-branch/service.js";
-import type { WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
+import type { AgentOwnerTodo, WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
 import {
   AuthenticationSession,
   createAuthenticationSession,
@@ -4543,6 +4544,8 @@ export class Session {
         return this.handleAgentQuestionCloseRequest(msg);
       case "agent.todo.done.request":
         return this.handleAgentTodoDoneRequest(msg);
+      case "agent.todo.skip.request":
+        return this.handleAgentTodoSkipRequest(msg);
       case "agent.todo.ran.request":
         return this.handleAgentTodoRanRequest(msg);
       case "agent.run_result.drop.request":
@@ -12790,32 +12793,42 @@ export class Session {
     }
   }
 
-  // Done ticks the to-do off first, so every device drops it at once, then tells the chat
-  // `done: <text>` the way a queued user message goes: now when idle, after the turn when running.
   private async handleAgentTodoDoneRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
   ): Promise<void> {
-    const respond = (agentId: string, accepted: boolean, error: string | null) =>
-      this.emit({
-        type: "agent.todo.done.response",
-        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, error },
-      });
-    const resolved = await this.resolveAgentIdentifier(msg.agentId);
-    if (!resolved.ok) {
-      respond(msg.agentId, false, resolved.error);
-      return;
-    }
+    const result = await this.closeOwnerTodo(msg, (todo) => `done: ${todo.text}`);
+    this.emit({
+      type: "agent.todo.done.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  private async handleAgentTodoSkipRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.skip.request" }>,
+  ): Promise<void> {
+    const result = await this.closeOwnerTodo(msg, (todo) => formatTodoSkip(todo, msg.reason));
+    this.emit({
+      type: "agent.todo.skip.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  // Ticks the to-do off first, so every device drops it at once, then tells the chat `message`
+  // the way a queued user message goes: now when idle, after the turn when running.
+  private async closeOwnerTodo(
+    request: { agentId: string; todoId: string },
+    message: (todo: AgentOwnerTodo) => string,
+  ): Promise<{ agentId: string; accepted: boolean; error: string | null }> {
+    const resolved = await this.resolveAgentIdentifier(request.agentId);
+    if (!resolved.ok) return { agentId: request.agentId, accepted: false, error: resolved.error };
     const agentId = resolved.agentId;
     try {
-      const todo = await this.agentManager.markOwnerTodoDone(agentId, msg.todoId);
-      if (!todo) {
-        respond(agentId, false, null);
-        return;
-      }
-      await this.queueTodoMessage(agentId, `done: ${todo.text}`);
-      respond(agentId, true, null);
+      const todo = await this.agentManager.markOwnerTodoDone(agentId, request.todoId);
+      if (todo) await this.queueTodoMessage(agentId, message(todo));
+      return { agentId, accepted: todo !== null, error: null };
     } catch (error) {
-      respond(agentId, false, error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      return { agentId, accepted: false, error: reason };
     }
   }
 

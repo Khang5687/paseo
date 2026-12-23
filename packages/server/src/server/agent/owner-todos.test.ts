@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import {
   applyReplyTodos,
+  formatTodoSkip,
+  isTodoSkipMessage,
   markTodoDone,
   parseOwnerTodoTexts,
   parseReplyCommands,
@@ -109,6 +111,79 @@ describe("parseReplyCommands", () => {
   });
 });
 
+describe("the Skip line under a command", () => {
+  const block = ["C3: puts the code back", "```bash", "git restore x.py", "```"];
+  const reasonsOf = (...after: string[]) =>
+    parseReplyCommands([...block, ...after].join("\n")).get("C3")?.skipReasons;
+
+  it("gives the command its reasons, in order", () => {
+    expect(reasonsOf("Skip C3 if: you pick option 1")).toEqual(["you pick option 1"]);
+    expect(reasonsOf("", "Skip C3 if: you pick option 1; Khánh has already sent the form")).toEqual(
+      ["you pick option 1", "Khánh has already sent the form"],
+    );
+    expect(reasonsOf("**skip c3 IF:** you pick `option 1`; ; you pick option 1;")).toEqual([
+      "you pick option 1",
+    ]);
+  });
+
+  it("gives none without the line, for another command, or lower in the reply", () => {
+    expect(reasonsOf()).toBeUndefined();
+    expect(reasonsOf("Skip C4 if: you pick option 1")).toBeUndefined();
+    expect(reasonsOf("Skip C3 if:")).toBeUndefined();
+    expect(reasonsOf("Then tell me.", "Skip C3 if: you pick option 1")).toBeUndefined();
+  });
+
+  it("keeps the first four and leaves out one too long for a button", () => {
+    expect(reasonsOf("Skip C3 if: a; b; c; d; e")).toEqual(["a", "b", "c", "d"]);
+    expect(reasonsOf(`Skip C3 if: ${"x".repeat(81)}; ${"y".repeat(80)}`)).toEqual(["y".repeat(80)]);
+  });
+
+  it("reads it under an inline command, and never into the command or the to-do", async () => {
+    const reply = [
+      "C20: `systemctl --user restart bridge`",
+      "Skip C20 if: the bridge is up",
+      "",
+      "Left to do:",
+      "- **You:** run C20",
+    ].join("\n");
+    const todos = await apply(reply);
+    expect(todos?.map((todo) => todo.text)).toEqual(["run C20"]);
+    expect(todos?.[0].commands).toEqual([
+      {
+        label: "C20",
+        code: "systemctl --user restart bridge",
+        info: "",
+        skipReasons: ["the bridge is up"],
+      },
+    ]);
+    // A later reply that only names the command keeps them.
+    const next = await apply("Left to do:\n- **You:** run C20 now", { previous: todos ?? [] });
+    expect(next?.[0].commands?.[0].skipReasons).toEqual(["the bridge is up"]);
+  });
+});
+
+describe("formatTodoSkip", () => {
+  const todo = (...labels: string[]): AgentOwnerTodo => ({
+    id: "t1",
+    text: "run them",
+    listedAt: NOW,
+    commands: labels.map((label) => ({ label, code: "true", info: "" })),
+  });
+
+  it("names every command and the reason, on one line", () => {
+    expect(formatTodoSkip(todo("C3"), "  I pick\noption 1 ")).toBe("skipped C3: I pick option 1");
+    expect(formatTodoSkip(todo("C19", "C20"), "later")).toBe("skipped C19, C20: later");
+    expect(formatTodoSkip(todo("C3"), undefined)).toBe("skipped C3, no reason given");
+    expect(formatTodoSkip(todo("C3"), "  ")).toBe("skipped C3, no reason given");
+  });
+
+  it("is told apart from the owner's own messages", () => {
+    expect(isTodoSkipMessage(formatTodoSkip(todo("C19", "C20"), "Q12 yes"))).toBe(true);
+    expect(isTodoSkipMessage(formatTodoSkip(todo("C3"), undefined))).toBe(true);
+    expect(isTodoSkipMessage("skipped C3 because it failed. Q12 yes")).toBe(false);
+    expect(isTodoSkipMessage("done: run C3")).toBe(false);
+  });
+});
 function commandLabels(todo: AgentOwnerTodo): string[] | undefined {
   return todo.commands?.map((command) => command.label);
 }

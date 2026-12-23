@@ -97,7 +97,11 @@ function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactEl
     null;
 
   return (
-    <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+    >
       <ManagersSection
         project={project}
         managers={managers}

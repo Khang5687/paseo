@@ -39,7 +39,11 @@ function NeedsYouScreenContent(): ReactElement {
   return (
     <View style={styles.container} testID="needs-you-screen">
       <MenuHeader title={t("needsYou.title")} rightContent={watchColumnShowButton} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        keyboardShouldPersistTaps="handled"
+      >
         {empty ? null : <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>}
         <View style={empty ? styles.emptyNotice : null}>
           <ChatListNotice empty={empty} />

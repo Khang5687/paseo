@@ -111,6 +111,27 @@ test("a run's end sends nothing and leaves a chip every device sees; ✕ drops i
   expect(await userMessages(agentId)).toEqual(before);
 });
 
+test("a skipped command leaves every device, tells the chat why, and stays away", async () => {
+  const { agentId, todo } = await chatWithCommandTodo();
+  const reason = "you pick option 1";
+  expect(await ctx.client.skipAgentTodo({ agentId, todoId: todo.id, reason })).toBe(true);
+  await waitOnB(agentId, (snapshot) => !snapshot.ownerTodos);
+  expect(await clientB.skipAgentTodo({ agentId, todoId: todo.id })).toBe(false);
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect((await userMessages(agentId)).at(-1)).toBe("skipped C1: you pick option 1");
+
+  // A later reply lists the same words again, and then a new item.
+  await ctx.client.sendMessage(agentId, "respond with exactly: Left to do: **You:** Run C1.");
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect((await ctx.client.fetchAgent(agentId))?.agent.ownerTodos).toBeUndefined();
+  await ctx.client.sendMessage(agentId, "respond with exactly: Left to do: **You:** run C1 twice");
+  await ctx.client.waitForFinish(agentId, 10000);
+  const after = await waitOnB(agentId, (snapshot) => Boolean(snapshot.ownerTodos));
+  expect(await clientB.skipAgentTodo({ agentId, todoId: after.ownerTodos![0]!.id })).toBe(true);
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect((await userMessages(agentId)).at(-1)).toBe("skipped C1, no reason given");
+});
+
 test("the next message from any device carries every waiting result and clears them", async () => {
   const { agentId, todo } = await chatWithCommandTodo();
   await ctx.client.reportAgentTodoRun({
