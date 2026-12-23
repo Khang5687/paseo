@@ -486,6 +486,26 @@ test("--bail stops after the first errors and the next check finds the others", 
   assert.equal(check().output.match(/error TS2322/g).length, 300);
 });
 
+test("a check that was stopped forgets nothing, a new file included", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (const delay of [100, 150, 200, 250, 300, 400]) {
+    write(`packages/app/src/new-${delay}.ts`, "export const wrong: string = 1;\n");
+    const running = spawn(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+      detached: true,
+    });
+    const ended = once(running, "exit");
+    await sleep(delay);
+    if (running.exitCode === null) process.kill(-running.pid, "SIGTERM");
+    await ended;
+    const { output } = check();
+    assert.match(output, new RegExp(`new-${delay}\\.ts\\(1,14\\): error TS2322`));
+  }
+});
+
 test("an edit during a check, undone after it, leaves no wrong answer", async (t) => {
   const { root, write, check, env } = createRepo(t);
   const file = "packages/app/src/other.ts";

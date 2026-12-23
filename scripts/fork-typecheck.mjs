@@ -271,7 +271,9 @@ class Checker {
       hash.update(`${input}\0${this.idOf(input)}\0`);
     }
     for (const file of files) hash.update(`${file}\0${contentId(path.join(this.root, file))}\0`);
-    for (const dep of pkg.deps) hash.update(`${dep.dir}\0${dep.typesId}\0`);
+    for (const dep of pkg.deps) {
+      hash.update(`${dep.dir}\0${dep.typesId}\0${JSON.stringify(dep.typePaths)}\0`);
+    }
     return hash.digest("hex");
   }
 

@@ -846,7 +846,8 @@ export class TypeProgram {
 
   async checkFiles(changed, reached) {
     const { state } = this;
-    const stillThere = state.pending.filter((file) => state.files[file]);
+    // Also new files, which have no entry before their first check.
+    const stillThere = state.pending.filter((file) => this.idOf(file) !== null);
     const pending = new Set([...changed, ...reached, ...stillThere]);
     const retyped = new Set([...changed].filter((file) => this.canHaveNewTypes(file)));
     const importers = Object.keys(state.files).filter((file) =>
